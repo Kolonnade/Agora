@@ -3,6 +3,7 @@ package runner
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -482,8 +483,21 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		out.Files = append(out.Files, f)
 		out.Outbox[f] = true
 	}
-	if rt == Codex && res.SessionID != "" {
-		out.Files = append(out.Files, newFiles(filepath.Join(codexHome, "generated_images", safeName(res.SessionID, "x")), start)...)
+	// Codex keeps its own copy of every generated image. Attach those only
+	// when the agent did not curate an outbox, and never the same bytes twice.
+	if rt == Codex && res.SessionID != "" && len(out.Files) == 0 {
+		seen := map[[32]byte]bool{}
+		for _, f := range newFiles(filepath.Join(codexHome, "generated_images", safeName(res.SessionID, "x")), start) {
+			b, err := os.ReadFile(f)
+			if err != nil {
+				continue
+			}
+			h := sha256.Sum256(b)
+			if !seen[h] {
+				seen[h] = true
+				out.Files = append(out.Files, f)
+			}
+		}
 	}
 	return out, nil
 }
