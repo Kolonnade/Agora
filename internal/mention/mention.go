@@ -24,7 +24,7 @@ func (m Mention) String() string {
 	return m.Handle + "/" + m.Label
 }
 
-var re = regexp.MustCompile(`(^|[^A-Za-z0-9_.@/])@([a-z0-9][a-z0-9-]{0,30}[a-z0-9]|[a-z0-9])(?:/([a-z0-9][a-z0-9-]{0,30}[a-z0-9]|[a-z0-9]))?`)
+var re = regexp.MustCompile(`(^|[^A-Za-z0-9_.@/])@([a-z0-9][a-z0-9_-]{0,30}[a-z0-9_]|[a-z0-9])(?:/([a-z0-9][a-z0-9-]{0,30}[a-z0-9]|[a-z0-9]))?`)
 
 var fence = regexp.MustCompile("(?s)```.*?(```|$)")
 var span = regexp.MustCompile("`[^`\n]*`")

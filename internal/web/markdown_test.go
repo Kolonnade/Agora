@@ -60,6 +60,8 @@ func TestMarkdownMentions(t *testing.T) {
 		{"@alex hi", `<p><span class="mention mention-me">@alex</span> hi</p>` + "\n"},
 		{"@Alex hi", `<p><span class="mention mention-me">@Alex</span> hi</p>` + "\n"},
 		{"ask @alex/fizz-mini.", `<p>ask <span class="mention mention-agent">@alex/fizz-mini</span>.</p>` + "\n"},
+		{"@worker_1 take this", `<p><span class="mention">@worker_1</span> take this</p>` + "\n"},
+		{"ask @worker_1/runner.", `<p>ask <span class="mention mention-agent">@worker_1/runner</span>.</p>` + "\n"},
 		{"mail a@alex.org", "<p>mail a@alex.org</p>\n"},
 		{"`@alex` in code", "<p><code>@alex</code> in code</p>\n"},
 		{"```\n@alex\n```", "<pre><code>@alex</code></pre>\n"},

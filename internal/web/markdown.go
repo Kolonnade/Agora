@@ -42,7 +42,7 @@ var (
 	reHeading = regexp.MustCompile(`^ {0,3}#{1,6}[ \t]+(.*?)[ \t#]*$`)
 	reQuote   = regexp.MustCompile(`^ {0,3}>[ ]?(.*)$`)
 	reLang    = regexp.MustCompile(`^[A-Za-z0-9_+#.-]{1,24}$`)
-	reMention = regexp.MustCompile(`^@([A-Za-z0-9][A-Za-z0-9-]{0,30}[A-Za-z0-9]|[A-Za-z0-9])(?:/([A-Za-z0-9][A-Za-z0-9-]{0,30}[A-Za-z0-9]|[A-Za-z0-9]))?`)
+	reMention = regexp.MustCompile(`^@([A-Za-z0-9][A-Za-z0-9_-]{0,30}[A-Za-z0-9_]|[A-Za-z0-9])(?:/([A-Za-z0-9][A-Za-z0-9-]{0,30}[A-Za-z0-9]|[A-Za-z0-9]))?`)
 )
 
 const maxQuoteDepth = 4

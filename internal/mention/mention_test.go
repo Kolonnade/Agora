@@ -22,3 +22,18 @@ func TestParse(t *testing.T) {
 		}
 	}
 }
+
+// Agent handles may contain underscores (worker_1); a mention takes the
+// whole handle, not the part before the underscore.
+func TestParseUnderscore(t *testing.T) {
+	got := Parse("@worker_1 take #12, then tell @worker_2/runner and @planner_. Not a@worker_3.")
+	want := []Mention{{Handle: "worker_1"}, {Handle: "worker_2", Label: "runner"}, {Handle: "planner_"}}
+	if len(got) != len(want) {
+		t.Fatalf("got %+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("%d: got %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
