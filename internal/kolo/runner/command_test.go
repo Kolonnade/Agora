@@ -49,7 +49,7 @@ func TestBuildClaude(t *testing.T) {
 	}
 	for flag, want := range map[string]string{"--output-format": "json", "--model": "claude-opus-5-5", "--effort": "high",
 		"--append-system-prompt": j.Prompt.System, "--permission-mode": "dontAsk", "--permission-prompts": "none",
-		"--tools": "Read,Write,Edit,Glob,Grep,Bash,WebFetch,WebSearch", "--settings": claudeSettings(j, true)} {
+		"--tools": "Read,Write,Edit,Glob,Grep,Bash,WebFetch,WebSearch,Skill", "--settings": claudeSettings(j, true)} {
 		if v, ok := flagValue(a, flag); !ok || v != want {
 			t.Errorf("%s = %q, want %q", flag, v, want)
 		}
@@ -103,6 +103,67 @@ func TestBuildClaude(t *testing.T) {
 	inv, _ = Build(Claude, "/bin/claude", j)
 	if !slices.Contains(inv.Args, "--dangerously-skip-permissions") || slices.Contains(inv.Args, "--restricted") || slices.Contains(inv.Args, "--permission-mode") {
 		t.Errorf("full: %q", inv.Args)
+	}
+}
+
+// Chat and workspace runs offer the Skill tool and load the owner's skills
+// folder as a skills-only plugin, without giving up --restricted.
+func TestBuildClaudeSkills(t *testing.T) {
+	skills := t.TempDir()
+	os.MkdirAll(filepath.Join(skills, "issues"), 0o700)
+	os.WriteFile(filepath.Join(skills, "issues", "SKILL.md"), []byte("---\nname: issues\n---\n"), 0o600)
+	for _, access := range []string{AccessChat, AccessWorkspace} {
+		j := job(t, Claude, access, "", "", "")
+		j.Skills = skills
+		inv, err := Build(Claude, "/bin/claude", j)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := inv.Args
+		for _, flag := range []string{"--tools", "--allowedTools"} {
+			if v, _ := flagValue(a, flag); !slices.Contains(strings.Split(v, ","), "Skill") {
+				t.Errorf("%s: %s %q has no Skill", access, flag, v)
+			}
+		}
+		for _, want := range []string{"--restricted", "--strict-mcp-config"} {
+			if !slices.Contains(a, want) {
+				t.Errorf("%s: no %s in %q", access, want, a)
+			}
+		}
+		if v, _ := flagValue(a, "--permission-mode"); v != "dontAsk" {
+			t.Errorf("%s: --permission-mode %q", access, v)
+		}
+		if slices.Contains(a, "--setting-sources") {
+			t.Errorf("%s: loads settings files: %q", access, a)
+		}
+		plug, ok := flagValue(a, "--plugin-dir")
+		if !ok || filepath.Dir(plug) != j.StateDir {
+			t.Fatalf("%s: --plugin-dir %q", access, plug)
+		}
+		entries, _ := os.ReadDir(plug)
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		if strings.Join(names, ",") != ".claude-plugin,skills" {
+			t.Errorf("%s: plugin holds %q, want only the manifest and skills", access, names)
+		}
+		if _, err := os.Stat(filepath.Join(plug, "skills", "issues", "SKILL.md")); err != nil {
+			t.Errorf("%s: skill not reachable: %v", access, err)
+		}
+		var m map[string]string
+		b, _ := os.ReadFile(filepath.Join(plug, ".claude-plugin", "plugin.json"))
+		if json.Unmarshal(b, &m) != nil || m["name"] != claudeSkillsPlugin {
+			t.Errorf("%s: manifest %s", access, b)
+		}
+	}
+
+	// No skills folder: no plugin.
+	j := job(t, Claude, AccessWorkspace, "", "", "")
+	j.Skills = filepath.Join(t.TempDir(), "missing")
+	inv, _ := Build(Claude, "/bin/claude", j)
+	if slices.Contains(inv.Args, "--plugin-dir") {
+		t.Errorf("plugin without skills: %q", inv.Args)
 	}
 }
 

@@ -46,6 +46,10 @@ type Job struct {
 	// NetHosts are the hosts the CLI's own sandbox may reach (Claude Code,
 	// without the outer sandbox).
 	NetHosts []string
+	// Skills is the owner's Claude Code skills folder (~/.claude/skills).
+	// --restricted skips it, so chat and workspace runs load it as a
+	// skills-only plugin instead. "" or a missing folder loads none.
+	Skills string
 }
 
 func (j *Job) scratch() string {
@@ -120,11 +124,44 @@ type Result struct {
 	Err string
 }
 
-// Claude Code tools per access level.
+// Claude Code tools per access level. Skill runs the owner's installed
+// skills; a skill can only use the tools listed here.
 var (
-	claudeChatTools      = []string{"Read", "Write", "Edit", "Glob", "Grep"}
-	claudeWorkspaceTools = []string{"Read", "Write", "Edit", "Glob", "Grep", "Bash", "WebFetch", "WebSearch"}
+	claudeChatTools      = []string{"Read", "Write", "Edit", "Glob", "Grep", "Skill"}
+	claudeWorkspaceTools = []string{"Read", "Write", "Edit", "Glob", "Grep", "Bash", "WebFetch", "WebSearch", "Skill"}
 )
+
+// claudeSkillsPlugin is the name of the plugin that carries the owner's
+// skills; they show up as "user:<skill>".
+const claudeSkillsPlugin = "user"
+
+// claudeSkills makes a plugin in the run's state directory whose only
+// content is the owner's skills folder, and returns its path ("" when there
+// are no skills). --restricted ignores user settings, and with them
+// ~/.claude/skills; a plugin made of skills alone loads them without the
+// hooks, permission rules or MCP servers in the owner's settings.json.
+func claudeSkills(j *Job) (string, error) {
+	if j.Skills == "" {
+		return "", nil
+	}
+	if fi, err := os.Stat(j.Skills); err != nil || !fi.IsDir() {
+		return "", nil
+	}
+	dir := filepath.Join(j.StateDir, "skills-plugin")
+	if err := os.MkdirAll(filepath.Join(dir, ".claude-plugin"), 0o700); err != nil {
+		return "", err
+	}
+	manifest, _ := json.Marshal(map[string]string{"name": claudeSkillsPlugin, "description": "The owner's Claude Code skills"})
+	if err := os.WriteFile(filepath.Join(dir, ".claude-plugin", "plugin.json"), manifest, 0o600); err != nil {
+		return "", err
+	}
+	link := filepath.Join(dir, "skills")
+	_ = os.Remove(link)
+	if err := os.Symlink(j.Skills, link); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
 
 // Build returns the invocation for a job. bin is the runtime's executable.
 func Build(rt, bin string, j *Job) (*Invocation, error) {
@@ -183,6 +220,15 @@ func buildClaude(bin string, j *Job) (*Invocation, error) {
 	a = append(a, "--strict-mcp-config", "--mcp-config", mcp)
 	if j.Prompt.System != "" {
 		a = append(a, "--append-system-prompt", j.Prompt.System)
+	}
+	if acc := j.Run.access(); acc == AccessChat || acc == AccessWorkspace {
+		plug, err := claudeSkills(j)
+		if err != nil {
+			return nil, err
+		}
+		if plug != "" {
+			a = append(a, "--plugin-dir", plug)
+		}
 	}
 	switch j.Run.access() {
 	case AccessChat:

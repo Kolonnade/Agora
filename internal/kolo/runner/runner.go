@@ -615,6 +615,9 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		}
 		job := &Job{Run: run, WorkDir: ws.Dir, Scratch: work, StateDir: stateDir, Prompt: BuildPrompt(run, last), MCPURL: mcpURL, CodexHome: codexHome,
 			Deny: ws.Deny, Outer: r.Outer != "", CodexNetwork: r.CodexNetwork, NetHosts: r.netHosts(run, rt)}
+		if r.Home != "" {
+			job.Skills = filepath.Join(r.Home, ".claude", "skills")
+		}
 		if resumed {
 			job.SessionID = sess.SessionID
 		}
