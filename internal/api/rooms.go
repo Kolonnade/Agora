@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -117,8 +118,20 @@ func (a *API) updateRoom(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Name  *string `json:"name"`
 		Topic *string `json:"topic"`
+		// Agents waking agents: null resets a limit to the server default.
+		AgentHops          optInt `json:"agent_hops"`
+		AgentBudget        optInt `json:"agent_budget"`
+		RouteAgentMessages *bool  `json:"route_agent_messages"`
 	}
 	if !decode(w, r, &in) {
+		return
+	}
+	if in.AgentHops.Set && in.AgentHops.V != nil && (*in.AgentHops.V < 0 || *in.AgentHops.V > MaxAgentHops) {
+		bad(w, "agent_hops must be 0–10 (null for the default, 3)")
+		return
+	}
+	if in.AgentBudget.Set && in.AgentBudget.V != nil && (*in.AgentBudget.V < 0 || *in.AgentBudget.V > MaxAgentBudget) {
+		bad(w, "agent_budget must be 0–200 (null for the default, 30)")
 		return
 	}
 	if in.Name != nil {
@@ -133,9 +146,18 @@ func (a *API) updateRoom(w http.ResponseWriter, r *http.Request) {
 		bad(w, "topic is at most 300 characters")
 		return
 	}
-	if err := a.st.UpdateRoom(r.Context(), rm.ID, in.Name, in.Topic); err != nil {
-		a.fail(w, r, err)
-		return
+	if in.Name != nil || in.Topic != nil {
+		if err := a.st.UpdateRoom(r.Context(), rm.ID, in.Name, in.Topic); err != nil {
+			a.fail(w, r, err)
+			return
+		}
+	}
+	if in.AgentHops.Set || in.AgentBudget.Set || in.RouteAgentMessages != nil {
+		if err := a.st.UpdateRoomAgents(r.Context(), rm.ID, store.AgentSettings{
+			Hops: in.AgentHops.limit(), Budget: in.AgentBudget.limit(), Route: in.RouteAgentMessages}); err != nil {
+			a.fail(w, r, err)
+			return
+		}
 	}
 	a.audit(r, "room.update", rm.ID, rm.Slug)
 	rm, _ = a.st.RoomFor(r.Context(), rm.ID, principal(r).MemberID)
@@ -189,6 +211,10 @@ func (a *API) addMember(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		Member string `json:"member"` // handle or email
+		// For an agent added by its owner: who in this room may wake it,
+		// "room" (people and agents here) or "owner"; empty falls back to
+		// the agent's mention_policy.
+		Wake string `json:"wake"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -223,7 +249,27 @@ func (a *API) addMember(w http.ResponseWriter, r *http.Request) {
 	} else if !ownerOnly(w, rm) {
 		return
 	}
-	if err := a.st.AddRoomMember(r.Context(), rm.ID, m.ID); err != nil {
+	wake := ""
+	if m.Kind == "agent" {
+		switch in.Wake {
+		case "", "room", "owner":
+		default:
+			bad(w, "wake must be room (anyone in this room, people and agents, can wake it, on your subscription) or owner (only you, your keys and your agents)")
+			return
+		}
+		// Only the agent's owner chooses; empty keeps the agent's own
+		// mention_policy (the web form offers "room" first).
+		if m.OwnerID == principal(r).Person() {
+			wake = in.Wake
+		} else if in.Wake != "" {
+			writeErr(w, http.StatusForbidden, "forbidden", "only the agent's owner chooses who can wake it")
+			return
+		}
+	} else if in.Wake != "" {
+		bad(w, "wake applies to agents only")
+		return
+	}
+	if err := a.st.AddRoomMemberWake(r.Context(), rm.ID, m.ID, wake); err != nil {
 		a.fail(w, r, err)
 		return
 	}
@@ -351,3 +397,41 @@ func (a *API) search(w http.ResponseWriter, r *http.Request) {
 }
 
 var errNoBody = errors.New("empty")
+
+// Caps on a room's agent limits.
+const (
+	MaxAgentHops   = 10
+	MaxAgentBudget = 200
+)
+
+// optInt is a JSON field that may be absent, null or a number.
+type optInt struct {
+	Set bool
+	V   *int
+}
+
+func (o *optInt) UnmarshalJSON(b []byte) error {
+	o.Set = true
+	if string(b) == "null" {
+		o.V = nil
+		return nil
+	}
+	var n int
+	if err := json.Unmarshal(b, &n); err != nil {
+		return err
+	}
+	o.V = &n
+	return nil
+}
+
+// limit is the store's form: nil keeps, -1 resets to the default.
+func (o optInt) limit() *int {
+	if !o.Set {
+		return nil
+	}
+	if o.V == nil {
+		reset := -1
+		return &reset
+	}
+	return o.V
+}

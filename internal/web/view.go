@@ -371,11 +371,14 @@ func (b *msgBuilder) needsHuman(m store.Message) string {
 	if len(targets) > 0 {
 		target = strings.Join(targets, ", ")
 	}
+	if m.HeldReason != "" {
+		return "Agents paused: " + m.HeldReason + ". Waiting for a person to reply."
+	}
 	maxHops := b.u.cfg.API.Config().Limits.MaxHops
 	if maxHops > 0 && m.Hop >= maxHops {
-		return fmt.Sprintf("Mention of %s was not delivered: %d agent hops reached. Needs a human.", target, m.Hop)
+		return fmt.Sprintf("Agents paused: %d agent messages in a row, so %s was not woken. Waiting for a person to reply.", m.Hop, target)
 	}
-	return fmt.Sprintf("Mention of %s was not delivered: this room's budget for agents mentioning agents is used up. Needs a human.", target)
+	return fmt.Sprintf("Agents paused: this room's budget for agents waking agents is used up, so %s was not woken. Waiting for a person to reply.", target)
 }
 
 const thumbMax = 320

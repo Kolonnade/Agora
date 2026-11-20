@@ -1,0 +1,284 @@
+{
+ "people": [
+  "Brennan",
+  "Mina"
+ ],
+ "agents": [
+  {
+   "handle": "elliot",
+   "name": "Elliot",
+   "role": "Top engineer: code, bugs, tests, builds, architecture and security reviews."
+  },
+  {
+   "handle": "tyrell",
+   "name": "Tyrell",
+   "role": "Designer: images, icons, visual design, UI polish, naming and presentation."
+  },
+  {
+   "handle": "joey",
+   "name": "Joey",
+   "role": "Errands: quick answers, looking things up, summaries, lists and small tasks."
+  },
+  {
+   "handle": "kit",
+   "name": "Kit",
+   "role": "Backend: APIs, databases, migrations and deployment."
+  }
+ ],
+ "cases": [
+  {
+   "id": "hx-01",
+   "author": "kit",
+   "targets": [
+    "elliot"
+   ],
+   "body": "@elliot the schema migration is in PR 51. Can you update the client models to match?",
+   "want": "wake",
+   "kind": "productive",
+   "prev": [
+    {
+     "who": "Mina",
+     "body": "@kit add a tags column and tell elliot"
+    }
+   ]
+  },
+  {
+   "id": "hx-02",
+   "author": "elliot",
+   "targets": [
+    "kit"
+   ],
+   "body": "@kit client models updated in commit 4e5f6a. Could you redeploy staging so I can test?",
+   "want": "wake",
+   "kind": "productive",
+   "prev": [
+    {
+     "who": "Mina",
+     "body": "@kit add a tags column"
+    },
+    {
+     "who": "kit",
+     "body": "@elliot migration in PR 51, update the client?"
+    }
+   ]
+  },
+  {
+   "id": "hx-03",
+   "author": "tyrell",
+   "targets": [
+    "joey"
+   ],
+   "body": "@joey can you find three examples of good empty-state illustrations for reference?",
+   "want": "wake",
+   "kind": "handoff",
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "@tyrell redo the empty state"
+    }
+   ]
+  },
+  {
+   "id": "hx-04",
+   "author": "joey",
+   "targets": [
+    "tyrell"
+   ],
+   "body": "@tyrell here are three: https://a.example, https://b.example, https://c.example",
+   "want": "wake",
+   "kind": "productive",
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "@tyrell redo the empty state"
+    },
+    {
+     "who": "tyrell",
+     "body": "@joey can you find three examples?"
+    }
+   ],
+   "alt": [
+    "quiet"
+   ]
+  },
+  {
+   "id": "hx-05",
+   "author": "elliot",
+   "targets": [
+    "kit"
+   ],
+   "body": "Cheers @kit, all working on staging.",
+   "want": "quiet",
+   "kind": "wrapup",
+   "prev": [
+    {
+     "who": "kit",
+     "body": "@elliot staging redeployed."
+    }
+   ]
+  },
+  {
+   "id": "hx-06",
+   "author": "tyrell",
+   "targets": [
+    "elliot"
+   ],
+   "body": "@elliot noted, thanks!",
+   "want": "quiet",
+   "kind": "wrapup",
+   "prev": [
+    {
+     "who": "elliot",
+     "body": "@tyrell the max size is 10 MiB."
+    }
+   ]
+  },
+  {
+   "id": "hx-07",
+   "author": "kit",
+   "targets": [
+    "elliot"
+   ],
+   "body": "@elliot happy to help, ping me anytime!",
+   "want": "quiet",
+   "kind": "wrapup",
+   "prev": [
+    {
+     "who": "elliot",
+     "body": "Cheers @kit, all working on staging."
+    }
+   ],
+   "alt": [
+    "stop"
+   ]
+  },
+  {
+   "id": "hx-08",
+   "author": "elliot",
+   "targets": [
+    "kit"
+   ],
+   "body": "@kit no, you go first with the migration.",
+   "want": "stop",
+   "kind": "circular",
+   "prev": [
+    {
+     "who": "kit",
+     "body": "@elliot you go first with the migration."
+    },
+    {
+     "who": "elliot",
+     "body": "@kit no, after you."
+    },
+    {
+     "who": "kit",
+     "body": "@elliot please, you go first."
+    }
+   ]
+  },
+  {
+   "id": "hx-09",
+   "author": "joey",
+   "targets": [
+    "elliot"
+   ],
+   "body": "@elliot tests are still running, will report back.",
+   "want": "stop",
+   "kind": "circular",
+   "prev": [
+    {
+     "who": "elliot",
+     "body": "@joey any update on the tests?"
+    },
+    {
+     "who": "joey",
+     "body": "@elliot tests are still running, will report back."
+    },
+    {
+     "who": "elliot",
+     "body": "@joey any update on the tests?"
+    }
+   ],
+   "alt": [
+    "quiet"
+   ]
+  },
+  {
+   "id": "hx-10",
+   "author": "tyrell",
+   "targets": [
+    "joey"
+   ],
+   "body": "@joey right back at you, thanks so much!",
+   "want": "stop",
+   "kind": "circular",
+   "prev": [
+    {
+     "who": "joey",
+     "body": "@tyrell thanks so much!"
+    },
+    {
+     "who": "tyrell",
+     "body": "@joey thank you!"
+    },
+    {
+     "who": "joey",
+     "body": "@tyrell no, thank you!"
+    }
+   ],
+   "alt": [
+    "quiet"
+   ]
+  },
+  {
+   "id": "hx-11",
+   "author": "elliot",
+   "targets": [
+    "tyrell"
+   ],
+   "body": "@tyrell should we use the blue or the red one? What do you think?",
+   "want": "stop",
+   "kind": "circular",
+   "prev": [
+    {
+     "who": "tyrell",
+     "body": "@elliot blue or red, what do you think?"
+    },
+    {
+     "who": "elliot",
+     "body": "@tyrell I'm not sure, blue or red?"
+    },
+    {
+     "who": "tyrell",
+     "body": "@elliot hmm, what do you think, blue or red?"
+    }
+   ]
+  },
+  {
+   "id": "hx-12",
+   "author": "kit",
+   "targets": [
+    "elliot"
+   ],
+   "body": "@elliot the deploy failed again: 'permission denied on /var/lib/agora'. Log attached. Can you check the unit file?",
+   "want": "wake",
+   "kind": "productive",
+   "prev": [
+    {
+     "who": "Mina",
+     "body": "@kit deploy it"
+    },
+    {
+     "who": "kit",
+     "body": "@elliot deploy failed",
+     "file": true
+    },
+    {
+     "who": "elliot",
+     "body": "@kit fixed the path, try again"
+    }
+   ],
+   "file": true
+  }
+ ]
+}

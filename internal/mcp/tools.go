@@ -195,22 +195,44 @@ func init() {
 		})
 
 	type updateRoom struct {
-		Room  string  `json:"room"`
-		Name  *string `json:"name,omitempty"`
-		Topic *string `json:"topic,omitempty"`
+		Room               string  `json:"room"`
+		Name               *string `json:"name,omitempty"`
+		Topic              *string `json:"topic,omitempty"`
+		AgentHops          *int    `json:"agent_hops,omitempty" jsonschema:"agent messages in a row (without a person) after which mentions between agents wait for a person: 0-10, default 3"`
+		AgentBudget        *int    `json:"agent_budget,omitempty" jsonschema:"agent-to-agent wakes per 10 minutes in this room: 0-200, default 30"`
+		RouteAgentMessages *bool   `json:"route_agent_messages,omitempty" jsonschema:"let an agent's message that mentions nobody reach the agent it clearly asks (default false)"`
 	}
-	passthrough("update_room", "Rename a room or change its topic (rooms your member owns).", "rooms:manage",
+	passthrough("update_room", "Rename a room, change its topic, or set its limits on agents waking agents (rooms your member owns).", "rooms:manage",
 		func(in updateRoom) (string, string, any, error) {
-			return "PATCH", "/api/v1/rooms/" + esc(in.Room), map[string]any{"name": in.Name, "topic": in.Topic}, need("room", in.Room)
+			body := map[string]any{"name": in.Name, "topic": in.Topic}
+			if in.AgentHops != nil {
+				body["agent_hops"] = *in.AgentHops
+			}
+			if in.AgentBudget != nil {
+				body["agent_budget"] = *in.AgentBudget
+			}
+			if in.RouteAgentMessages != nil {
+				body["route_agent_messages"] = *in.RouteAgentMessages
+			}
+			return "PATCH", "/api/v1/rooms/" + esc(in.Room), body, need("room", in.Room)
 		})
 
 	type memberIn struct {
 		Room   string `json:"room"`
 		Member string `json:"member" jsonschema:"handle (without @) or email address"`
 	}
-	passthrough("add_room_member", "Add a person to a room you own (by handle or email), or one of your hosted agents to any room you are in (by handle).", "rooms:manage",
-		func(in memberIn) (string, string, any, error) {
-			return "POST", "/api/v1/rooms/" + esc(in.Room) + "/members", map[string]string{"member": in.Member}, need("member", in.Member)
+	type addMemberIn struct {
+		Room   string `json:"room"`
+		Member string `json:"member" jsonschema:"handle (without @) or email address"`
+		Wake   string `json:"wake,omitempty" jsonschema:"for your own agent: who in this room can wake it. room = anyone here, people and agents (their requests use your CLI subscription); owner = only you, your keys and your agents. Omit to keep the agent's own mention_policy. Adding an agent that is already in the room with wake changes it."`
+	}
+	passthrough("add_room_member", "Add a person to a room you own (by handle or email), or one of your hosted agents to any room you are in (by handle), choosing who in the room can wake it.", "rooms:manage",
+		func(in addMemberIn) (string, string, any, error) {
+			body := map[string]string{"member": in.Member}
+			if in.Wake != "" {
+				body["wake"] = in.Wake
+			}
+			return "POST", "/api/v1/rooms/" + esc(in.Room) + "/members", body, need("member", in.Member)
 		})
 	passthrough("remove_room_member", "Remove a member from a room you own.", "rooms:manage",
 		func(in memberIn) (string, string, any, error) {

@@ -55,6 +55,9 @@ type Config struct {
 	// Posted, if set, is told about every message posted through the API
 	// after it is stored (System 1 routing). It must not block.
 	Posted func(store.Message)
+	// Guard, if set, checks a post before it is stored and may hold some of
+	// its agent wakes (System 1's guard on agents waking agents).
+	Guard func(context.Context, store.Post) store.Post
 	// Invites bounds who may create sign-up invites.
 	Invites InviteSettings
 }

@@ -40,14 +40,17 @@ type Message struct {
 	LastReplyAt *time.Time `json:"last_reply_at"`
 	Hop         int        `json:"hop"`
 	NeedsHuman  bool       `json:"needs_human"`
-	Task        *Task      `json:"task,omitempty"`
-	CreatedAt   time.Time  `json:"created_at"`
-	EditedAt    *time.Time `json:"edited_at"`
-	Deleted     bool       `json:"deleted"`
+	// HeldReason says why the message's agent wakes were held for a person
+	// when it was not the hop limit or budget ("going in circles").
+	HeldReason string     `json:"held_reason,omitempty"`
+	Task       *Task      `json:"task,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	EditedAt   *time.Time `json:"edited_at"`
+	Deleted    bool       `json:"deleted"`
 }
 
 var msgCols = `m.id, m.room_id, r.slug, m.seq, m.thread_id, a.id, a.handle, a.name, ` + avatarExpr("a") + `, a.kind, m.via_key_id, m.via_label,
-	m.body, m.reply_count, m.last_reply_at, m.hop, m.needs_human, m.created_at, m.edited_at, m.deleted_at IS NOT NULL`
+	m.body, m.reply_count, m.last_reply_at, m.hop, m.needs_human, m.created_at, m.edited_at, m.deleted_at IS NOT NULL, m.held_reason`
 
 const msgFrom = ` FROM messages m JOIN rooms r ON r.id = m.room_id JOIN members a ON a.id = m.author_id`
 
@@ -58,7 +61,7 @@ func scanMessage(row pgx.Row) (Message, error) {
 		label string
 	)
 	err := row.Scan(&m.ID, &m.RoomID, &m.Room, &m.Seq, &m.ThreadID, &m.Author.ID, &m.Author.Handle, &m.Author.Name, &m.Author.Avatar, &m.Author.Kind,
-		&keyID, &label, &m.Body, &m.ReplyCount, &m.LastReplyAt, &m.Hop, &m.NeedsHuman, &m.CreatedAt, &m.EditedAt, &m.Deleted)
+		&keyID, &label, &m.Body, &m.ReplyCount, &m.LastReplyAt, &m.Hop, &m.NeedsHuman, &m.CreatedAt, &m.EditedAt, &m.Deleted, &m.HeldReason)
 	if err != nil {
 		return m, notFound(err)
 	}
@@ -186,6 +189,12 @@ type Post struct {
 	Body     string
 	ThreadID string
 	AssetIDs []string
+	// Hold lists agents this message must not wake (System 1's guard on
+	// agents waking agents). When one is held and HoldReason is set, the
+	// message is flagged needs_human with that reason; with no reason the
+	// wake is just dropped (a wrap-up, thanks or status report).
+	Hold       map[string]bool
+	HoldReason string
 }
 
 // Limits on agents waking agents.
@@ -197,15 +206,29 @@ type Limits struct {
 // DefaultLimits are the proposal's defaults.
 var DefaultLimits = Limits{MaxHops: 3, RoomBudget: 30}
 
+// ForRoom applies a room's own settings (nil keeps l's).
+func (l Limits) ForRoom(hops, budget *int) Limits {
+	if hops != nil {
+		l.MaxHops = *hops
+	}
+	if budget != nil {
+		l.RoomBudget = *budget
+	}
+	return l
+}
+
 // PostMessage stores a message, links its attachments, and delivers its
 // mentions and thread-reply notices, all in one transaction.
 func (s *Store) PostMessage(ctx context.Context, p Post, lim Limits) (Message, error) {
 	var out Message
 	err := s.tx(ctx, func(tx pgx.Tx) error {
 		var seq int64
-		if err := tx.QueryRow(ctx, `UPDATE rooms SET last_seq = last_seq + 1 WHERE id = $1 AND status = 'active' RETURNING last_seq`, p.RoomID).Scan(&seq); err != nil {
+		var hops, budget *int
+		if err := tx.QueryRow(ctx, `UPDATE rooms SET last_seq = last_seq + 1 WHERE id = $1 AND status = 'active' RETURNING last_seq, agent_hops, agent_budget`,
+			p.RoomID).Scan(&seq, &hops, &budget); err != nil {
 			return notFound(err)
 		}
+		lim = lim.ForRoom(hops, budget)
 		// Thread parent must be a live top-level message in this room.
 		var parentAuthor, parentKey string
 		if p.ThreadID != "" {
@@ -250,12 +273,16 @@ func (s *Store) PostMessage(ctx context.Context, p Post, lim Limits) (Message, e
 			}
 		}
 
-		needsHuman, err := s.deliverMentions(ctx, tx, id, p, hop, lim, parentAuthor, parentKey)
+		needsHuman, guarded, err := s.deliverMentions(ctx, tx, id, p, hop, lim, parentAuthor, parentKey)
 		if err != nil {
 			return err
 		}
+		reason := ""
+		if guarded && p.HoldReason != "" {
+			needsHuman, reason = true, p.HoldReason
+		}
 		if needsHuman {
-			if _, err := tx.Exec(ctx, `UPDATE messages SET needs_human = true WHERE id = $1`, id); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE messages SET needs_human = true, held_reason = $2 WHERE id = $1`, id, reason); err != nil {
 				return err
 			}
 		}
@@ -292,8 +319,9 @@ type recipient struct {
 
 // deliverMentions writes inbox rows for everyone a new message addresses. It
 // reports whether a key mention was held back by the hop limit or the room
-// budget, which flags the message as needing a human.
-func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p Post, hop int, lim Limits, parentAuthor, parentKey string) (bool, error) {
+// budget, which flags the message as needing a human, and whether an agent
+// wake was held by p.Hold.
+func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p Post, hop int, lim Limits, parentAuthor, parentKey string) (bool, bool, error) {
 	var recips []recipient
 	seen := map[string]bool{}
 	add := func(r recipient) {
@@ -312,7 +340,7 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 		seen[k] = true
 		recips = append(recips, r)
 	}
-	held := false
+	held, guarded := false, false
 	keyDeliveryAllowed := func() (bool, error) {
 		if p.KeyID == "" {
 			return true, nil
@@ -330,7 +358,7 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 	// The person behind the author: themselves, or an agent's owner.
 	authorOwner := p.AuthorID
 	if err := tx.QueryRow(ctx, `SELECT COALESCE(owner_id, id)::text FROM members WHERE id = $1`, p.AuthorID).Scan(&authorOwner); err != nil {
-		return false, err
+		return false, false, err
 	}
 	// wake decides whether a hosted agent hears this message.
 	wake := func(agentID, owner, policy, reason string) error {
@@ -338,6 +366,10 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 			return nil
 		}
 		if policy == "owner" && authorOwner != owner {
+			return nil
+		}
+		if p.Hold[agentID] {
+			guarded = true
 			return nil
 		}
 		ok, err := keyDeliveryAllowed()
@@ -353,7 +385,7 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 	}
 	// agentIn looks up an active agent (with an active owner) in this room.
 	agentIn := func(where string, arg any) (id, owner, policy string, ok bool, err error) {
-		err = tx.QueryRow(ctx, `SELECT m.id, m.owner_id, g.mention_policy FROM members m
+		err = tx.QueryRow(ctx, `SELECT m.id, m.owner_id, COALESCE(rm.wake_policy, g.mention_policy) FROM members m
 			JOIN agents g ON g.member_id = m.id JOIN members o ON o.id = m.owner_id
 			JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $2
 			WHERE `+where+` AND m.status = 'active' AND o.status = 'active'`, arg, p.RoomID).Scan(&id, &owner, &policy)
@@ -366,10 +398,10 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 	for _, mm := range mention.Parse(p.Body) {
 		if mm.Label == "" {
 			if aid, owner, policy, ok, err := agentIn(`m.handle = $1`, mm.Handle); err != nil {
-				return false, err
+				return false, false, err
 			} else if ok {
 				if err := wake(aid, owner, policy, "mention"); err != nil {
-					return false, err
+					return false, false, err
 				}
 				continue
 			}
@@ -380,7 +412,7 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 				continue
 			}
 			if err != nil {
-				return false, err
+				return false, false, err
 			}
 			add(recipient{memberID: mid, reason: "mention"})
 			continue
@@ -399,7 +431,7 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 			continue
 		}
 		if err != nil {
-			return false, err
+			return false, false, err
 		}
 		if !contains(scopes, "rooms:read") || (rooms != nil && !contains(rooms, p.RoomID)) {
 			continue
@@ -409,7 +441,7 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 		}
 		ok, err := keyDeliveryAllowed()
 		if err != nil {
-			return false, err
+			return false, false, err
 		}
 		if !ok {
 			held = true
@@ -422,38 +454,38 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 		// reply in a thread an agent has answered in.
 		aid, owner, policy, isAgent, err := agentIn(`m.id = $1`, parentAuthor)
 		if err != nil {
-			return false, err
+			return false, false, err
 		}
 		if isAgent {
 			if err := wake(aid, owner, policy, "reply"); err != nil {
-				return false, err
+				return false, false, err
 			}
 		}
 		if p.KeyID == "" {
 			rows, err := tx.Query(ctx, `SELECT DISTINCT m.author_id::text FROM messages m JOIN members a ON a.id = m.author_id AND a.kind = 'agent'
 				WHERE m.thread_id = $1 AND m.author_id <> $2`, p.ThreadID, parentAuthor)
 			if err != nil {
-				return false, err
+				return false, false, err
 			}
 			ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
 			if err != nil {
-				return false, err
+				return false, false, err
 			}
 			for _, id := range ids {
 				aid, owner, policy, ok, err := agentIn(`m.id = $1`, id)
 				if err != nil {
-					return false, err
+					return false, false, err
 				}
 				if ok {
 					if err := wake(aid, owner, policy, "reply"); err != nil {
-						return false, err
+						return false, false, err
 					}
 				}
 			}
 		}
 		var parentKind string
 		if err := tx.QueryRow(ctx, `SELECT kind FROM members WHERE id = $1`, parentAuthor).Scan(&parentKind); err != nil {
-			return false, err
+			return false, false, err
 		}
 		if parentKind == "agent" {
 			// Agents hear replies through runs (above), never the inbox.
@@ -468,7 +500,7 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 				AND (mention_policy = 'room' OR member_id = $3::uuid))`, parentKey, p.RoomID, p.AuthorID).Scan(&reachable)
 			if reachable {
 				if ok, err := keyDeliveryAllowed(); err != nil {
-					return false, err
+					return false, false, err
 				} else if ok {
 					add(recipient{memberID: parentAuthor, keyID: parentKey, reason: "reply"})
 				} else {
@@ -482,15 +514,15 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 	for _, r := range recips {
 		if r.agent {
 			if err := insertRun(ctx, tx, r.memberID, p.RoomID, msgID, p.ThreadID, r.reason); err != nil {
-				return false, err
+				return false, false, err
 			}
 			continue
 		}
 		if err := insertInbox(ctx, tx, r, p.RoomID, msgID, ""); err != nil {
-			return false, err
+			return false, false, err
 		}
 	}
-	return held, nil
+	return held, guarded, nil
 }
 
 func insertInbox(ctx context.Context, tx pgx.Tx, r recipient, roomID, msgID, taskID string) error {
@@ -595,7 +627,7 @@ func (s *Store) Search(ctx context.Context, roomIDs []string, q string, limit in
 			label string
 		)
 		if err := rows.Scan(&h.ID, &h.RoomID, &h.Room, &h.Seq, &h.ThreadID, &h.Author.ID, &h.Author.Handle, &h.Author.Name, &h.Author.Avatar, &h.Author.Kind,
-			&keyID, &label, &h.Body, &h.ReplyCount, &h.LastReplyAt, &h.Hop, &h.NeedsHuman, &h.CreatedAt, &h.EditedAt, &h.Deleted, &h.Snippet); err != nil {
+			&keyID, &label, &h.Body, &h.ReplyCount, &h.LastReplyAt, &h.Hop, &h.NeedsHuman, &h.CreatedAt, &h.EditedAt, &h.Deleted, &h.HeldReason, &h.Snippet); err != nil {
 			return nil, err
 		}
 		if label != "" {

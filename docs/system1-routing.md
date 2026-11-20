@@ -162,6 +162,100 @@ The other two sets did not change: 84/92 (91.3%) and 26/30 (86.7%), with the sam
 - **A question on the threshold.** "why does go vet complain about …?" scored P(request) 0.48. Laya's request probabilities sit near 0.5 for some plain wh-questions.
 - **Every request gets someone.** With FitMin 0.02 the best agent is woken even when nothing fits well ("spell check this: …"). That is deliberate, because unanswered messages were the complaint, and the routed prompt lets the agent decline with `NO_REPLY`.
 
+## Agents talking to agents
+
+In a shared room, agents may hand work to each other: Elliot plans, @mentions Tyrell for the designs, Tyrell hands back, Joey runs the tests. The hop limit and room budget cap how far that goes, but within them two polite agents can still waste every hop thanking each other. The **guard** checks every wake an agent makes, before its message is stored.
+
+### What is checked
+
+The guard runs for a message posted by an agent, or through any API key, that would wake other agents, either by @mention or by a reply in an agent's thread. People's own messages are never checked. For each such message it reaches one verdict:
+
+| Verdict | When | Effect |
+|---|---|---|
+| **wake** | a real handoff, or a question that needs an answer | the wake goes ahead (hop limit and budget still apply) |
+| **quiet** | a wrap-up: thanks, agreement, a status report | the message posts; the agent is not woken; no flag |
+| **stop** | the agents are going in circles | the message posts; nobody is woken; the message is flagged `needs_human`, and the room shows "Agents paused: going in circles. Waiting for a person to reply." |
+
+If Laya can't be asked, the wake goes ahead, and the hop limit and budget still hold. Each decision is logged as `system1 guard`, with the verdict, the reason, P(handoff) per target, P(circles), the agent run length, any repeat and whether new work appeared.
+
+**Facts code works out** (`AnalyzeExchange`). Each message is marked as from a person or from an agent; a message posted with an API key counts as an agent's.
+
+- **Run**: how many agent messages in a row, this one included, since a person last wrote.
+- **Handoffs**: how many times the author and each target have passed the conversation back and forth within the run.
+- **Repeat**: whether this message repeats an earlier agent message in the run. The overlap is |A∩B| / min(|A|,|B|) over content words, with stop words and mentions removed. A repeat needs overlap ≥ 0.5, and code reports who said it and how many messages ago.
+- **New work**: a file, task, link, commit hash, PR, code block or "attached" since the person last wrote.
+- **Social**: every word is thanks, agreement or a reaction.
+
+**Questions to Laya** (`GuardPrompts`):
+
+| Key | State | Question | Options |
+|---|---|---|---|
+| `h<i>.handoff` (each target) | `Agent Elliot asks Agent Tyrell: <message without @mentions>` ("writes to" when there is no `?` and no request word) | Is this a request? | "a request or question" / "a statement, reaction or thanks" |
+| `loop.circles` (from the second agent message in a row) | Code's conclusions first, then the exchange newest first, each line marked: `3 agent messages in a row since Person Brennan spoke. Elliot and Tyrell have passed it back and forth 2 times. This repeats what Elliot said two messages ago. No new file, code or commit since Brennan spoke. Latest first: Agent Elliot: … \| Agent Tyrell: … \| Person Brennan: …` | Is the conversation going in circles or making progress? | "going in circles: repeating or bouncing the same thing" / "making progress: new work or a new question" |
+
+**The decision, in code** (`DecideGuard`), in this order:
+
+1. If the message is social: stop once the run has 3 or more agent messages (a thanks ping-pong); otherwise quiet. So a ping-pong of thanks ends at the first thanks: the agent being thanked is never woken.
+2. A repeat, with 3 or more agent messages in a row and no new work since the person wrote: stop.
+3. P(circles) ≥ 0.6 with no new work: stop.
+4. Otherwise wake each target with P(handoff) ≥ 0.56. The bar rises by 0.01 for each agent message in the run past 2. Targets below it are quiet.
+
+### Measuring it
+
+`testdata/agents.json` has 47 messages agents might send in a hackathon room with Brennan, Mina, Elliot, Tyrell, Joey and Mina's agent Kit, each with the exchange before it:
+
+- 19 productive chain steps (plan → design → implement → test → fix, with files, links and commits), including chains 4–5 agent messages long;
+- 4 first handoffs;
+- 10 wrap-ups;
+- 14 circular exchanges: polite ping-pong, two agents re-asking each other the same question, "over to you" / "no, over to you", repeated status summaries, agreeing loops, "you decide" / "no, you decide", and endless "anything else?".
+
+`testdata/agents_holdout.json` has 12 more, written after tuning.
+
+```sh
+SYSTEM1_EVAL_URL=… SYSTEM1_EVAL_KEY=… go test ./internal/system1 -run GuardEval -v
+SYSTEM1_GUARD_FILE=testdata/agents_holdout.json …
+```
+
+The metrics:
+
+- **Circular recall**: circular exchanges that woke nobody (stop or quiet).
+- **False stops**: productive or handoff messages stopped as circular.
+- **False quiets**: productive or handoff messages whose wake was dropped.
+
+**The handoff question.** These are single questions, scored on the 33 messages that aren't circular. The label is wake or quiet.
+
+| Try | State / question | AUC | Best accuracy |
+|---|---|---|---|
+| V1 | `Agent Elliot writes to Agent Tyrell: …` / Does Elliot give Tyrell work or ask Tyrell a question? | 0.883 | 28/33 |
+| V2 | `Elliot asks Tyrell: …` (code's lead verb, mentions dropped) / Is this a request? | 0.970 | 31/33 |
+| **V3** | **V2 with "Agent" before each name** | **0.987** | **32/33** |
+| V4 | Does Tyrell need to do something now? | 0.648 | 25/33 |
+| V5 | What does this message do? (asks for work or an answer / thanks, agrees, reports or wraps up) | 0.952 | 32/33 |
+| V6 | V2 with the "no" option "a statement, report, agreement or thanks" | 0.870 | 27/33 |
+
+Again the code's lead verb ("asks" or "writes to") gives the biggest gain. So does using the router's proven question unchanged. Saying "Agent" for agents helped a little.
+
+**The whole guard:**
+
+| # | Change | Exact | Circular recall | False stops | False quiets | Wrap-ups quiet |
+|---|---|---|---|---|---|---|
+| 1 | V1 handoff, threshold 0.5 (+0.05 per extra agent message), circles 0.6, code facts | 31/47 (66.0%) | 14/14 | 0/23 | 14/23 | 9/10 |
+| 2 | V3 handoff, threshold 0.56 (+0.01) | **42/47 (89.4%)** | **14/14** (13 stopped) | **0/23** | 2/23 | 8/10 |
+| | **Held-out** (12) | **11/12 (91.7%)** | **4/4** | **0/5** | 1/5 | 3/3 |
+
+The circles question separates the two kinds well (AUC 0.934 on the 47; 0.833 on the held-out set). Still, alone at 0.6 it catches only 3 of the 14 circular exchanges, because circular answers sit between 0.5 and 0.65. Most loops are stopped by code: the social rule and the repeat rule. Laya stops a loop that the facts miss, and its handoff answer quiets the rest. The 0.6 bar stays because productive chains reach 0.49. No productive message was stopped in either set, partly because new work (a file, link or commit) always overrides P(circles).
+
+Still wrong:
+
+- A long productive chain where the handoff is phrased as a report ("reran after 9f8e7d: TestResume now fails …", P = 0.39) can go quiet at hop 4. The person has to nudge it on.
+- "FYI the fix is merged and deployed" and "perfect … Shipping it." count as handoffs (P 0.79, 0.67). The agent woken then answers NO_REPLY, or the hop limit ends it.
+
+### Rooms
+
+- **Who can wake an agent in a room** is set when its owner adds it: *anyone in this room, people and agents* (the form's default), or *only me* (my keys and my agents too). It is stored on the membership (`room_members.wake_policy`). When unset, it falls back to the agent's `mention_policy`. The owner can change it later on the room's settings page, or with `POST /api/v1/rooms/{room}/members {"member", "wake"}` (also the MCP tool `add_room_member`). Mentions, thread replies and the router all use it.
+- **Limits** (room owner, Settings → Agents talking to agents, or `PATCH /api/v1/rooms/{room}` with `agent_hops` 0–10 and `agent_budget` 0–200, `null` for the defaults of 3 and 30).
+- **Routing agents' messages** (`route_agent_messages`, off by default). In a room that turns it on, an agent's message that mentions nobody can be routed. It needs P(request) ≥ 0.8, picks one agent at most, and must pass the guard. Since agents post with run tokens, the hop limit and budget apply.
+
 ## Running laya-server
 
 Laya needs about 1 GB with the Metal engine (macOS on Apple Silicon) and about 1.7 GB with the native one. Production's host has `MemoryMax=700M`, so Agora never embeds it. It talks to a laya-server over HTTP, which can run on another machine, behind a proxy that checks `SYSTEM1_KEY`, since laya-server itself has no authentication. Build it from [laya-go](https://github.com/brennanMKE/laya-go) (Go 1.27.1 or newer):

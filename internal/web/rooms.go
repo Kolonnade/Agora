@@ -2,8 +2,10 @@ package web
 
 import (
 	"bytes"
+	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -360,10 +362,15 @@ type settingsData struct {
 	HasAgentMembers bool
 	InviteURL       string
 	InviteNote      string
-	ConfirmErr      string
-	Messages        string
-	Tasks           string
-	Bytes           string
+	// Agents talking to agents (room owner).
+	Hops, Budget               string
+	RouteAgents                bool
+	AgentsError                string
+	DefaultHops, DefaultBudget int
+	ConfirmErr                 string
+	Messages                   string
+	Tasks                      string
+	Bytes                      string
 }
 
 type memberRow struct {
@@ -374,6 +381,10 @@ type memberRow struct {
 	You                                                bool
 	Removable                                          bool
 	Action                                             string
+	// For an agent: who may wake it here ("room", "owner" or "default"),
+	// and whether the viewer (its owner) may change that.
+	Wake, WakeText, WakeAction string
+	WakeEdit                   bool
 }
 
 func (u *UI) roomSettings(w http.ResponseWriter, r *http.Request, v *viewer) {
@@ -412,7 +423,14 @@ func (u *UI) renderSettings(w http.ResponseWriter, r *http.Request, v *viewer, s
 			}
 			if m.OwnerID == v.M.ID {
 				row.Owner = "you"
+				row.WakeEdit = true
+				row.WakeAction = base + "/members"
 			}
+			row.Wake = "default"
+			if m.WakePolicy != nil {
+				row.Wake = *m.WakePolicy
+			}
+			row.WakeText = wakeText(row.Wake)
 		}
 		if rc.View.IsOwner && m.Role != "owner" && !row.You {
 			row.Removable = true
@@ -424,6 +442,16 @@ func (u *UI) renderSettings(w http.ResponseWriter, r *http.Request, v *viewer, s
 	for i := range d.AgentChoices {
 		d.AgentChoices[i].Checked = d.Picked[d.AgentChoices[i].Handle]
 	}
+	if d.Hops == "" && d.Budget == "" && d.AgentsError == "" {
+		if rc.Room.AgentHops != nil {
+			d.Hops = strconv.Itoa(*rc.Room.AgentHops)
+		}
+		if rc.Room.AgentBudget != nil {
+			d.Budget = strconv.Itoa(*rc.Room.AgentBudget)
+		}
+		d.RouteAgents = rc.Room.RouteAgentMessages
+	}
+	d.DefaultHops, d.DefaultBudget = store.DefaultLimits.MaxHops, store.DefaultLimits.RoomBudget
 	d.Messages = plural(rc.Room.LastSeq, "message", "messages")
 	d.Tasks = plural(int64(len(rc.Tasks)), "task", "tasks")
 	d.Bytes = humanSize(rc.Room.BytesUsed)
@@ -448,6 +476,10 @@ func (u *UI) roomPath(r *http.Request) string {
 }
 
 func (u *UI) updateRoom(w http.ResponseWriter, r *http.Request, v *viewer) {
+	if r.PostFormValue("section") == "agents" {
+		u.updateRoomAgents(w, r, v)
+		return
+	}
 	name, topic := r.PostFormValue("name"), r.PostFormValue("topic")
 	res := u.apiCall(r, "PATCH", u.roomPath(r), map[string]string{"name": name, "topic": strings.TrimSpace(topic)})
 	if !res.OK() {
@@ -469,10 +501,75 @@ func (u *UI) updateRoom(w http.ResponseWriter, r *http.Request, v *viewer) {
 	http.Redirect(w, r, roomURL(slug)+"/settings?done=saved", http.StatusSeeOther)
 }
 
+// updateRoomAgents saves the "Agents talking to agents" card: the hop
+// limit, the budget (blank for the defaults) and agent routing.
+func (u *UI) updateRoomAgents(w http.ResponseWriter, r *http.Request, v *viewer) {
+	in := map[string]any{"route_agent_messages": r.PostFormValue("route_agents") != ""}
+	hops, budget := strings.TrimSpace(r.PostFormValue("hops")), strings.TrimSpace(r.PostFormValue("budget"))
+	for _, f := range []struct {
+		key, val, what string
+		max            int
+	}{{"agent_hops", hops, "Agent messages in a row", 10}, {"agent_budget", budget, "Agent-to-agent wakes per 10 minutes", 200}} {
+		if f.val == "" {
+			in[f.key] = nil
+			continue
+		}
+		n, err := strconv.Atoi(f.val)
+		msg := ""
+		if err != nil {
+			msg = "Enter whole numbers, or leave a box empty for the default."
+		} else if n < 0 || n > f.max {
+			msg = fmt.Sprintf("%s must be between 0 and %d.", f.what, f.max)
+		}
+		if msg != "" {
+			u.renderSettings(w, r, v, http.StatusUnprocessableEntity, &settingsData{Hops: hops, Budget: budget, RouteAgents: in["route_agent_messages"].(bool),
+				AgentsError: msg})
+			return
+		}
+		in[f.key] = n
+	}
+	res := u.apiCall(r, "PATCH", u.roomPath(r), in)
+	if !res.OK() {
+		if res.Status == http.StatusNotFound || res.Status == http.StatusForbidden {
+			u.apiFailure(w, r, res)
+			return
+		}
+		u.renderSettings(w, r, v, http.StatusUnprocessableEntity, &settingsData{Hops: hops, Budget: budget, RouteAgents: in["route_agent_messages"].(bool),
+			AgentsError: res.Message()})
+		return
+	}
+	http.Redirect(w, r, roomURL(r.PathValue("room"))+"/settings?done=saved#s-agent-talk", http.StatusSeeOther)
+}
+
+// wakeText says who may wake an agent in a room.
+func wakeText(p string) string {
+	switch p {
+	case "room":
+		return "anyone here, people and agents, can wake it"
+	case "owner":
+		return "only its owner can wake it here"
+	}
+	return "its own setting decides who can wake it"
+}
+
 func (u *UI) addMember(w http.ResponseWriter, r *http.Request, v *viewer) {
 	who := strings.TrimSpace(r.PostFormValue("member"))
-	if r.PostFormValue("kind") == "agent" {
+	switch r.PostFormValue("kind") {
+	case "agent":
 		u.addAgentsToRoom(w, r, v)
+		return
+	case "wake":
+		// Change who may wake one of the viewer's agents in this room.
+		wake := r.PostFormValue("wake")
+		if wake == "default" {
+			wake = ""
+		}
+		res := u.apiCall(r, "POST", u.roomPath(r)+"/members", map[string]string{"member": who, "wake": wake})
+		if !res.OK() {
+			u.apiFailure(w, r, res)
+			return
+		}
+		http.Redirect(w, r, roomURL(r.PathValue("room"))+"/settings?done=saved#s-members", http.StatusSeeOther)
 		return
 	}
 	if who == "" {
@@ -498,6 +595,16 @@ func (u *UI) addMember(w http.ResponseWriter, r *http.Request, v *viewer) {
 // addAgentsToRoom is the "Add agents" control: the checked agents, or all
 // of them with the "Add all" button.
 func (u *UI) addAgentsToRoom(w http.ResponseWriter, r *http.Request, v *viewer) {
+	// Only the viewer's own agents take a wake setting; shared agents keep
+	// their owner's.
+	mine := map[string]bool{}
+	if agents, res := u.listAgents(r); res.OK() {
+		for _, a := range agents {
+			if a.Owner.ID == v.M.ID {
+				mine[a.Handle] = true
+			}
+		}
+	}
 	var handles []string
 	if r.PostFormValue("all") != "" {
 		rc, err := u.loadRoom(r.Context(), v, r.PathValue("room"))
@@ -519,10 +626,18 @@ func (u *UI) addAgentsToRoom(w http.ResponseWriter, r *http.Request, v *viewer) 
 		u.renderSettings(w, r, v, http.StatusUnprocessableEntity, &settingsData{AgentError: "Choose at least one agent."})
 		return
 	}
+	wake := r.PostFormValue("wake")
+	if wake != "owner" {
+		wake = "room"
+	}
 	added := 0
 	var failed []string
 	for _, h := range handles {
-		res := u.apiCall(r, "POST", u.roomPath(r)+"/members", map[string]string{"member": h})
+		body := map[string]string{"member": h}
+		if mine[h] {
+			body["wake"] = wake
+		}
+		res := u.apiCall(r, "POST", u.roomPath(r)+"/members", body)
 		if !res.OK() {
 			if res.Status == http.StatusNotFound && strings.Contains(strings.ToLower(res.Message()), "room") {
 				u.apiFailure(w, r, res)

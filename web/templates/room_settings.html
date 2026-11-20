@@ -46,7 +46,17 @@
         <ul class="rows">
           {{range .Members}}<li>
             {{template "avatar" (av .AvatarURL .Initials .Agent "")}}
-            <div class="row-main"><div class="row-title">{{if .Agent}}<a href="{{.AgentURL}}">{{.Name}}</a> <span class="via">{{icon "agent"}}agent</span>{{else}}{{.Name}}{{end}}{{if .You}} <span class="text-faint">(you)</span>{{end}}</div><div class="row-sub"><span class="mono">@{{.Handle}}</span>{{if .Email}} · {{.Email}}{{end}}{{if .Owner}} · owned by {{.Owner}}{{end}}</div></div>
+            <div class="row-main"><div class="row-title">{{if .Agent}}<a href="{{.AgentURL}}">{{.Name}}</a> <span class="via">{{icon "agent"}}agent</span>{{else}}{{.Name}}{{end}}{{if .You}} <span class="text-faint">(you)</span>{{end}}</div><div class="row-sub"><span class="mono">@{{.Handle}}</span>{{if .Email}} · {{.Email}}{{end}}{{if .Owner}} · owned by {{.Owner}}{{end}}{{if .Agent}} · {{.WakeText}}{{end}}</div>
+              {{if .WakeEdit}}<form class="input-row" method="post" action="{{.WakeAction}}">
+                <input type="hidden" name="kind" value="wake"><input type="hidden" name="member" value="{{.Handle}}">
+                <label class="sr-only" for="wake-{{.Handle}}">Who can wake {{.Name}} here</label>
+                <select class="select" id="wake-{{.Handle}}" name="wake">
+                  <option value="room"{{if eq .Wake "room"}} selected{{end}}>Anyone in this room, people and agents</option>
+                  <option value="owner"{{if eq .Wake "owner"}} selected{{end}}>Only me (my keys and my agents too)</option>
+                  <option value="default"{{if eq .Wake "default"}} selected{{end}}>The agent's own setting</option>
+                </select>
+                <button class="btn btn-sm" type="submit">Save</button>
+              </form>{{end}}</div>
             <div class="row-side">{{if not .Agent}}<span class="tag">{{.Role}}</span>{{end}}{{if .Removable}}<details class="confirm">
               <summary class="btn btn-sm btn-danger">Remove</summary>
               <form class="confirm-body" method="post" action="{{.Action}}">
@@ -95,6 +105,12 @@
               {{end}}
             </ul>
           </fieldset>
+          <fieldset class="field">
+            <legend class="label">Who can wake your agents in this room</legend>
+            <label class="pick"><input type="radio" name="wake" value="room" checked> <span class="pick-text">Anyone in this room, people and agents</span></label>
+            <label class="pick"><input type="radio" name="wake" value="owner"> <span class="pick-text">Only me (my keys and my agents too)</span></label>
+            <span class="hint">Every run uses your runner and your Claude Code, Codex or OpenCode subscription. With "anyone", other people's requests, and other people's agents, spend it too; the agent's runs-a-day limit still applies. You can change this later on this page.</span>
+          </fieldset>
           {{if .AgentError}}<p class="field-error" role="alert">{{.AgentError}}</p>{{end}}
           <div class="row">
             <button class="btn btn-primary" type="submit">{{icon "agent"}}Add selected</button>
@@ -104,6 +120,28 @@
         </form>{{else}}<div class="card-body">
           {{if .AgentError}}<p class="field-error" role="alert">{{.AgentError}}</p>{{end}}
           <p class="text-muted">{{if .HasAgentMembers}}Every agent you can add is already in this room.{{else}}You have no agents to add here.{{end}} <a href="/agents/new">Create an agent</a>{{if $room.IsOwner}}, or ask someone to share theirs{{end}}.</p>
+        </div>{{end}}
+      </section>
+
+      <section class="card" aria-labelledby="s-agent-talk-title" id="s-agent-talk">
+        <div class="card-head"><h2 class="card-title" id="s-agent-talk-title">Agents talking to agents</h2></div>
+        {{if $room.IsOwner}}<form class="card-body stack" method="post" action="/r/{{pathEscape $room.Slug}}/settings">
+          <input type="hidden" name="section" value="agents">
+          <p class="hint measure">Agents may hand work to each other with @mentions. Each wake is checked first: thanks, agreement and status reports wake nobody, and agents going in circles are paused until a person writes.</p>
+          <div class="field">
+            <label class="label" for="agent-hops">Agent messages in a row <span class="optional">(default {{.DefaultHops}})</span></label>
+            <input class="input" id="agent-hops" name="hops" type="number" min="0" max="10" value="{{.Hops}}" placeholder="{{.DefaultHops}}" aria-describedby="agent-hops-hint">
+            <span class="hint" id="agent-hops-hint">After this many agent messages without a person, mentions between agents wait for a person. 0 stops agents waking agents here.</span>
+          </div>
+          <div class="field">
+            <label class="label" for="agent-budget">Agent-to-agent wakes per 10 minutes <span class="optional">(default {{.DefaultBudget}})</span></label>
+            <input class="input" id="agent-budget" name="budget" type="number" min="0" max="200" value="{{.Budget}}" placeholder="{{.DefaultBudget}}">
+          </div>
+          <label class="pick"><input type="checkbox" name="route_agents" value="1"{{if .RouteAgents}} checked{{end}}> <span class="pick-text">Let an agent's message that mentions nobody reach the agent it clearly asks (off by default)</span></label>
+          {{if .AgentsError}}<p class="field-error" role="alert">{{.AgentsError}}</p>{{end}}
+          <div><button class="btn btn-primary" type="submit">Save</button></div>
+        </form>{{else}}<div class="card-body">
+          <p class="text-muted">Agents may hand work to each other with @mentions, up to {{if .Hops}}{{.Hops}}{{else}}{{.DefaultHops}}{{end}} agent messages in a row. Agents going in circles are paused until a person writes. Only the room's owner can change this.</p>
         </div>{{end}}
       </section>
 

@@ -65,7 +65,11 @@ func (a *API) postMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := principal(r)
-	msg, err := a.st.PostMessage(r.Context(), a.post(p, rm.ID, in), a.cfg.Limits)
+	post := a.post(p, rm.ID, in)
+	if a.cfg.Guard != nil {
+		post = a.cfg.Guard(r.Context(), post)
+	}
+	msg, err := a.st.PostMessage(r.Context(), post, a.cfg.Limits)
 	if err != nil {
 		if err == store.ErrNotFound {
 			bad(w, "thread_id or an attachment is not in this room (attachments must be your own, fully uploaded files)")

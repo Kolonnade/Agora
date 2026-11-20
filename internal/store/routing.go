@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/Kolonnade/Agora/internal/mention"
 )
 
 // RouteAgent is a hosted agent the router may wake for a message.
@@ -32,19 +34,27 @@ type RouteContext struct {
 	Woke bool
 	// Woken maps each message in Prev to the agents it started runs for.
 	Woken map[string][]string
+	// RouteAgentMessages: the room lets the router route agents' unmentioned
+	// messages (off by default).
+	RouteAgentMessages bool
+	// Limits are the room's limits on agents waking agents.
+	Limits Limits
 }
 
 // RoutingContext loads what the router needs for msg.
 func (s *Store) RoutingContext(ctx context.Context, msg Message) (RouteContext, error) {
 	var rc RouteContext
-	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_runs WHERE message_id = $1)`, msg.ID).Scan(&rc.Woke); err != nil {
-		return rc, err
+	var hops, budget *int
+	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_runs WHERE message_id = $1), r.route_agent_messages, r.agent_hops, r.agent_budget
+		FROM rooms r WHERE r.id = $2`, msg.ID, msg.RoomID).Scan(&rc.Woke, &rc.RouteAgentMessages, &hops, &budget); err != nil {
+		return rc, notFound(err)
 	}
+	rc.Limits = DefaultLimits.ForRoom(hops, budget)
 	rows, err := s.Pool.Query(ctx, `SELECT m.id, m.handle, m.name, g.role FROM members m
 		JOIN agents g ON g.member_id = m.id JOIN members o ON o.id = m.owner_id
 		JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $1
 		WHERE m.status = 'active' AND o.status = 'active' AND m.id <> $2
-		  AND (g.mention_policy = 'room' OR m.owner_id = (SELECT COALESCE(owner_id, id) FROM members WHERE id = $2))
+		  AND (COALESCE(rm.wake_policy, g.mention_policy) = 'room' OR m.owner_id = (SELECT COALESCE(owner_id, id) FROM members WHERE id = $2))
 		  AND `+runnerOnlineSQL("m.owner_id", "g.runtime")+` AND `+underLimitSQL("g")+`
 		ORDER BY lower(m.name)`, msg.RoomID, msg.Author.ID)
 	if err != nil {
@@ -120,19 +130,21 @@ func (s *Store) RouteRuns(ctx context.Context, msg Message, agentIDs []string, l
 	var started []string
 	err := s.tx(ctx, func(tx pgx.Tx) error {
 		var (
-			authorOwner string
-			viaKey      bool
-			hop         int
-			deleted     bool
-			woke        bool
+			authorOwner    string
+			viaKey         bool
+			hop            int
+			deleted        bool
+			woke           bool
+			hops, budgetsz *int
 		)
 		err := tx.QueryRow(ctx, `SELECT COALESCE(a.owner_id, a.id)::text, m.via_key_id IS NOT NULL OR m.via_label <> '', m.hop, m.deleted_at IS NOT NULL,
-			EXISTS (SELECT 1 FROM agent_runs WHERE message_id = m.id)
+			EXISTS (SELECT 1 FROM agent_runs WHERE message_id = m.id), r.agent_hops, r.agent_budget
 			FROM messages m JOIN members a ON a.id = m.author_id JOIN rooms r ON r.id = m.room_id AND r.status = 'active'
-			WHERE m.id = $1 FOR UPDATE OF m`, msg.ID).Scan(&authorOwner, &viaKey, &hop, &deleted, &woke)
+			WHERE m.id = $1 FOR UPDATE OF m`, msg.ID).Scan(&authorOwner, &viaKey, &hop, &deleted, &woke, &hops, &budgetsz)
 		if err != nil {
 			return notFound(err)
 		}
+		lim = lim.ForRoom(hops, budgetsz)
 		if deleted || woke {
 			return nil
 		}
@@ -146,13 +158,17 @@ func (s *Store) RouteRuns(ctx context.Context, msg Message, agentIDs []string, l
 				JOIN agents g ON g.member_id = m.id JOIN members o ON o.id = m.owner_id
 				JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $2
 				WHERE m.id = $1 AND m.id <> $3 AND m.status = 'active' AND o.status = 'active'
-				  AND (g.mention_policy = 'room' OR m.owner_id::text = $4)
+				  AND (COALESCE(rm.wake_policy, g.mention_policy) = 'room' OR m.owner_id::text = $4)
 				  AND `+runnerOnlineSQL("m.owner_id", "g.runtime")+`)`, id, msg.RoomID, msg.Author.ID, authorOwner).Scan(&ok)
 			if err != nil {
 				return err
 			}
 			if !ok {
 				continue
+			}
+			// Two messages routed at once must not both see "no queued run".
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1 || '/' || $2 || '/' || $3, 0))`, id, msg.RoomID, thread); err != nil {
+				return err
 			}
 			var queued bool
 			var recent int
@@ -198,4 +214,48 @@ func (s *Store) RouteRuns(ctx context.Context, msg Message, agentIDs []string, l
 		return nil
 	})
 	return started, err
+}
+
+// WakeTargets lists the hosted agents a new post would wake by mention or
+// by replying in a thread an agent started: active agents in the room,
+// other than the author. Wake policy, hop limit and budget are applied
+// later, by PostMessage.
+func (s *Store) WakeTargets(ctx context.Context, p Post) ([]RouteAgent, error) {
+	var handles []string
+	for _, mm := range mention.Parse(p.Body) {
+		if mm.Label == "" {
+			handles = append(handles, mm.Handle)
+		}
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT DISTINCT m.id, m.handle, m.name, g.role FROM members m
+		JOIN agents g ON g.member_id = m.id JOIN members o ON o.id = m.owner_id
+		JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $1
+		WHERE m.status = 'active' AND o.status = 'active' AND m.id <> $2
+		  AND (m.handle = ANY($3) OR m.id = (SELECT author_id FROM messages WHERE id = NULLIF($4, '')::uuid AND room_id = $1))`,
+		p.RoomID, p.AuthorID, handles, p.ThreadID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (RouteAgent, error) {
+		var a RouteAgent
+		err := r.Scan(&a.ID, &a.Handle, &a.Name, &a.Role)
+		return a, err
+	})
+}
+
+// ConversationTail returns the latest messages of a conversation, oldest
+// first: a thread (its root first) or the room's top level.
+func (s *Store) ConversationTail(ctx context.Context, roomID, threadID string, limit int) ([]Message, error) {
+	if threadID == "" {
+		return s.ListMessages(ctx, roomID, ListOptions{Limit: limit})
+	}
+	root, err := s.MessageByID(ctx, threadID)
+	if err != nil {
+		return nil, err
+	}
+	replies, err := s.ListMessages(ctx, roomID, ListOptions{ThreadID: threadID, Limit: limit - 1})
+	if err != nil {
+		return nil, err
+	}
+	return append([]Message{root}, replies...), nil
 }

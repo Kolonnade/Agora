@@ -170,6 +170,7 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 		OnRoomDeleted: s.Wake,
 		Wait:          hub.Wait,
 		Posted:        s.System1.Posted,
+		Guard:         s.System1.GuardPost,
 
 		AllowSharedAgents: c.AllowSharedAgents,
 		Invites:           s.inviteSettings(),

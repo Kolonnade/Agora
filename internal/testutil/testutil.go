@@ -187,6 +187,8 @@ type Options struct {
 	RecheckEvery time.Duration
 	// Posted is told about every message posted through the API.
 	Posted func(store.Message)
+	// Guard checks posts before they are stored.
+	Guard func(context.Context, store.Post) store.Post
 	// AllowSharedAgents turns on ALLOW_SHARED_AGENTS.
 	AllowSharedAgents bool
 }
@@ -243,6 +245,7 @@ func NewEnv(t testing.TB, o Options) *Env {
 		OnRoomDeleted: func() { e.RoomDeletions.Add(1) },
 		Wait:          e.Hub.Wait,
 		Posted:        o.Posted,
+		Guard:         o.Guard,
 
 		AllowSharedAgents: o.AllowSharedAgents,
 	})

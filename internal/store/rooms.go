@@ -26,13 +26,19 @@ type Room struct {
 	LastReadSeq int64  `json:"last_read_seq"`
 	Unread      int64  `json:"unread"`
 	Mentions    int64  `json:"mentions"`
+	// Agent chains: nil hops or budget means the server default.
+	AgentHops          *int `json:"agent_hops"`
+	AgentBudget        *int `json:"agent_budget"`
+	RouteAgentMessages bool `json:"route_agent_messages"`
 }
 
-const roomCols = `r.id, r.slug, r.name, r.topic, r.owner_id, r.bucket, r.status, r.last_seq, r.bytes_used, r.created_at, rm.role, rm.last_read_seq`
+const roomCols = `r.id, r.slug, r.name, r.topic, r.owner_id, r.bucket, r.status, r.last_seq, r.bytes_used, r.created_at, rm.role, rm.last_read_seq,
+	r.agent_hops, r.agent_budget, r.route_agent_messages`
 
 func scanRoom(row pgx.Row) (Room, error) {
 	var r Room
-	err := row.Scan(&r.ID, &r.Slug, &r.Name, &r.Topic, &r.OwnerID, &r.Bucket, &r.Status, &r.LastSeq, &r.BytesUsed, &r.CreatedAt, &r.Role, &r.LastReadSeq)
+	err := row.Scan(&r.ID, &r.Slug, &r.Name, &r.Topic, &r.OwnerID, &r.Bucket, &r.Status, &r.LastSeq, &r.BytesUsed, &r.CreatedAt, &r.Role, &r.LastReadSeq,
+		&r.AgentHops, &r.AgentBudget, &r.RouteAgentMessages)
 	if err == nil {
 		r.Unread = max(r.LastSeq-r.LastReadSeq, 0)
 	}
@@ -89,7 +95,8 @@ func (s *Store) RoomsFor(ctx context.Context, memberID string) ([]Room, error) {
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Room, error) {
 		var r Room
-		err := row.Scan(&r.ID, &r.Slug, &r.Name, &r.Topic, &r.OwnerID, &r.Bucket, &r.Status, &r.LastSeq, &r.BytesUsed, &r.CreatedAt, &r.Role, &r.LastReadSeq, &r.Mentions)
+		err := row.Scan(&r.ID, &r.Slug, &r.Name, &r.Topic, &r.OwnerID, &r.Bucket, &r.Status, &r.LastSeq, &r.BytesUsed, &r.CreatedAt, &r.Role, &r.LastReadSeq,
+			&r.AgentHops, &r.AgentBudget, &r.RouteAgentMessages, &r.Mentions)
 		r.Unread = max(r.LastSeq-r.LastReadSeq, 0)
 		return r, err
 	})
@@ -134,16 +141,74 @@ func (s *Store) UpdateRoom(ctx context.Context, roomID string, name, topic *stri
 	})
 }
 
+// SetWakePolicy sets who in a room may wake an agent: "room", "owner", or
+// "" to fall back to the agent's mention_policy.
+func (s *Store) SetWakePolicy(ctx context.Context, roomID, memberID, wake string) error {
+	tag, err := s.Pool.Exec(ctx, `UPDATE room_members SET wake_policy = NULLIF($3, '') WHERE room_id = $1 AND member_id = $2`, roomID, memberID, wake)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// AgentSettings are a room's limits on agents waking agents. A nil field
+// stays; a negative limit resets it to the server default.
+type AgentSettings struct {
+	Hops   *int
+	Budget *int
+	Route  *bool
+}
+
+// UpdateRoomAgents applies a.
+func (s *Store) UpdateRoomAgents(ctx context.Context, roomID string, a AgentSettings) error {
+	return s.tx(ctx, func(tx pgx.Tx) error {
+		set := func(col string, v *int) error {
+			if v == nil {
+				return nil
+			}
+			var x any = *v
+			if *v < 0 {
+				x = nil
+			}
+			_, err := tx.Exec(ctx, `UPDATE rooms SET `+col+` = $2, updated_at = now() WHERE id = $1`, roomID, x)
+			return err
+		}
+		if err := set("agent_hops", a.Hops); err != nil {
+			return err
+		}
+		if err := set("agent_budget", a.Budget); err != nil {
+			return err
+		}
+		if a.Route != nil {
+			if _, err := tx.Exec(ctx, `UPDATE rooms SET route_agent_messages = $2, updated_at = now() WHERE id = $1`, roomID, *a.Route); err != nil {
+				return err
+			}
+		}
+		var slug, name, topic string
+		if err := tx.QueryRow(ctx, `SELECT slug, name, topic FROM rooms WHERE id = $1`, roomID).Scan(&slug, &name, &topic); err != nil {
+			return notFound(err)
+		}
+		_, err := emit(ctx, tx, roomID, "", "room.updated", map[string]any{"room": slug, "name": name, "topic": topic})
+		return err
+	})
+}
+
 // RoomMember is one person in a room.
 type RoomMember struct {
 	Member
 	Role     string    `json:"role"`
 	JoinedAt time.Time `json:"joined_at"`
+	// For an agent: who in this room may wake it ("room" or "owner"); nil
+	// falls back to the agent's mention_policy.
+	WakePolicy *string `json:"wake_policy,omitempty"`
 }
 
 // RoomMembers lists a room's members.
 func (s *Store) RoomMembers(ctx context.Context, roomID string) ([]RoomMember, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT `+memberColsFor("m")+`, rm.role, rm.joined_at
+	rows, err := s.Pool.Query(ctx, `SELECT `+memberColsFor("m")+`, rm.role, rm.joined_at, rm.wake_policy
 		FROM room_members rm JOIN members m ON m.id = rm.member_id WHERE rm.room_id = $1
 		ORDER BY rm.role DESC, lower(m.name)`, roomID)
 	if err != nil {
@@ -151,7 +216,7 @@ func (s *Store) RoomMembers(ctx context.Context, roomID string) ([]RoomMember, e
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (RoomMember, error) {
 		var m RoomMember
-		err := r.Scan(&m.ID, &m.Subject, &m.Email, &m.Name, &m.Avatar, &m.Handle, &m.Status, &m.IsAdmin, &m.CreatedAt, &m.Kind, &m.OwnerID, &m.Role, &m.JoinedAt)
+		err := r.Scan(&m.ID, &m.Subject, &m.Email, &m.Name, &m.Avatar, &m.Handle, &m.Status, &m.IsAdmin, &m.CreatedAt, &m.Kind, &m.OwnerID, &m.Role, &m.JoinedAt, &m.WakePolicy)
 		return m, err
 	})
 }
@@ -165,15 +230,25 @@ func (s *Store) IsRoomMember(ctx context.Context, roomID, memberID string) (bool
 
 // AddRoomMember adds memberID to a room. Adding someone already there is not an error.
 func (s *Store) AddRoomMember(ctx context.Context, roomID, memberID string) error {
+	return s.AddRoomMemberWake(ctx, roomID, memberID, "")
+}
+
+// AddRoomMemberWake adds memberID (an agent) with a wake policy for this
+// room: "room", "owner", or "" for the agent's own mention_policy. For an
+// agent already in the room, a non-empty wake changes its policy.
+func (s *Store) AddRoomMemberWake(ctx context.Context, roomID, memberID, wake string) error {
 	return s.tx(ctx, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `INSERT INTO room_members (room_id, member_id, last_read_seq)
-			SELECT $1, $2, last_seq FROM rooms WHERE id = $1 AND status = 'active'
-			ON CONFLICT DO NOTHING`, roomID, memberID)
+		tag, err := tx.Exec(ctx, `INSERT INTO room_members (room_id, member_id, last_read_seq, wake_policy)
+			SELECT $1, $2, last_seq, NULLIF($3, '') FROM rooms WHERE id = $1 AND status = 'active'
+			ON CONFLICT DO NOTHING`, roomID, memberID, wake)
 		if err != nil {
 			return notFound(err)
 		}
 		if tag.RowsAffected() == 0 {
-			return nil
+			if wake != "" {
+				_, err = tx.Exec(ctx, `UPDATE room_members SET wake_policy = $3 WHERE room_id = $1 AND member_id = $2`, roomID, memberID, wake)
+			}
+			return err
 		}
 		m, err := scanMember(tx.QueryRow(ctx, `SELECT `+memberCols+` FROM members WHERE id = $1`, memberID))
 		if err != nil {

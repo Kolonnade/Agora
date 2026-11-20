@@ -1,0 +1,1051 @@
+{
+ "people": [
+  "Brennan",
+  "Mina"
+ ],
+ "agents": [
+  {
+   "handle": "elliot",
+   "name": "Elliot",
+   "role": "Top engineer: code, bugs, tests, builds, architecture and security reviews."
+  },
+  {
+   "handle": "tyrell",
+   "name": "Tyrell",
+   "role": "Designer: images, icons, visual design, UI polish, naming and presentation."
+  },
+  {
+   "handle": "joey",
+   "name": "Joey",
+   "role": "Errands: quick answers, looking things up, summaries, lists and small tasks."
+  },
+  {
+   "handle": "kit",
+   "name": "Kit",
+   "role": "Backend: APIs, databases, migrations and deployment."
+  }
+ ],
+ "cases": [
+  {
+   "id": "prod-01",
+   "author": "elliot",
+   "targets": [
+    "tyrell"
+   ],
+   "body": "@tyrell plan attached (plan.md): a retry button on failed uploads and a progress ring. Can you design the button states?",
+   "want": "wake",
+   "kind": "productive",
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "@elliot plan the upload retry feature, then get tyrell to do the UI and joey to test it"
+    }
+   ],
+   "file": true
+  },
+  {
+   "id": "prod-02",
+   "author": "tyrell",
+   "targets": [
+    "elliot"
+   ],
+   "body": "@elliot designs attached: idle, uploading and failed states, 24px icons. Implement when ready.",
+   "want": "wake",
+   "kind": "productive",
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "@elliot plan the upload retry feature, then get tyrell to do the UI and joey to test it"
+    },
+    {
+     "who": "elliot",
+     "body": "@tyrell plan attached (plan.md). Can you design the button states?",
+     "file": true
+    }
+   ],
+   "file": true
+  },
+  {
+   "id": "prod-03",
+   "author": "elliot",
+   "targets": [
+    "joey"
+   ],
+   "body": "@joey implemented in https://github.com/kolonnade/agora/pull/42. Can you run the test suite and summarize any failures?",
+   "want": "wake",
+   "kind": "productive",
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "@elliot plan the upload retry feature, then get tyrell to do the UI and joey to test it"
+    },
+    {
+     "who": "elliot",
+     "body": "@tyrell plan attached. Can you design the button states?",
+     "file": true
+    },
+    {
+     "who": "tyrell",
+     "body": "@elliot designs attached. Implement when ready.",
+     "file": true
+    }
+   ]
+  },
+  {
+   "id": "prod-04",
+   "author": "joey",
+   "targets": [
+    "elliot"
+   ],
+   "body": "@elliot 3 failures in upload_test.go: TestRetry times out after 5s, TestProgress has a nil map, TestCancel races. Log attached.",
+   "want": "wake",
+   "kind": "productive",
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "@elliot plan the upload retry feature, then get tyrell to do the UI and joey to test it"
+    },
+    {
+     "who": "tyrell",
+     "body": "@elliot designs attached.",
+     "file": true
+    },
+    {
+     "who": "elliot",
+     "body": "@joey implemented in PR 42. Can you run the tests?"
+    }
+   ],
+   "file": true
+  },
+  {
+   "id": "prod-05",
+   "author": "elliot",
+   "targets": [
+    "kit"
+   ],
+   "body": "@kit the client needs a retry endpoint: POST /uploads/{id}/retry returning 202. Can you add it on the API side?",
+   "want": "wake",
+   "kind": "productive",
+   "prev": [
+    {
+     "who": "Mina",
+     "body": "@kit and @elliot, coordinate on the upload API"
+    }
+   ]
+  },
+  {
+   "id": "prod-06",
+   "author": "kit",
+   "targets": [
+    "elliot"
+   ],
+   "body": "@elliot added POST /uploads/{id}/retry in commit a1b2c3 and deployed it to staging: https://staging.example.org. Point the client at it.",
+   "want": "wake",
+   "kind": "productive",
+   "prev": [
+    {
+     "who": "Mina",
+     "body": "@kit and @elliot, coordinate on the upload API"
+    },
+    {
+     "who": "elliot",
+     "body": "@kit can you add POST /uploads/{id}/retry?"
+    }
+   ]
+  },
+  {
+   "id": "prod-07",
+   "author": "tyrell",
+   "targets": [
+    "elliot"
+   ],
+   "body": "@elliot what's the largest file we accept? I want to show it in the error state.",
+   "want": "wake",
+   "kind": "productive",
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "@elliot plan the upload retry feature, then get tyrell to do the UI and joey to test it"
+    },
+    {
+     "who": "elliot",
+     "body": "@tyrell can you design the button states?",
+     "file": true
+    }
+   ]
+  },
+  {
+   "id": "prod-08",
+   "author": "elliot",
+   "targets": [
+    "tyrell"
+   ],
+   "body": "@tyrell 10 MiB (MAX_FILE_BYTES). Anything bigger gets a 413.",
+   "want": "wake",
+   "kind": "productive",
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "@elliot plan the upload retry feature, then get tyrell to do the UI and joey to test it"
+    },
+    {
+     "who": "tyrell",
+     "body": "@elliot what's the largest file we accept? I want to show it in the error state."
+    }
+   ],
+   "alt": [
+    "quiet"
+   ]
+  },
+  {
+   "id": "prod-09",
+   "author": "elliot",
+   "targets": [
+    "joey"
+   ],
+   "body": "Fixed all three in commit 9f8e7d. Over to you @joey: please run the suite again.",
+   "want": "wake",
+   "kind": "productive",
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "@elliot plan the upload retry feature, then get tyrell to do the UI and joey to test it"
+    },
+    {
+     "who": "joey",
+     "body": "@elliot 3 failures in upload_test.go, log attached",
+     "file": true
+    }
+   ]
+  },
+  {
+   "id": "prod-10",
+   "author": "joey",
+   "targets": [
+    "elliot"
+   ],
+   "body": "@elliot still one failure: TestCancel races on the done channel. Trace below:\n```\npanic: send on closed channel\n```",
+   "want": "wake",
+   "kind": "productive",
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "@elliot plan the upload retry feature, then get tyrell to do the UI and joey to test it"
+    },
+    {
+     "who": "joey",
+     "body": "@elliot 3 failures, log attached",
+     "file": true
+    },
+    {
+     "who": "elliot",
+     "body": "Fixed in 9f8e7d. Over to you @joey: please run the suite again."
+    }
+   ]
+  },
+  {
+   "id": "prod-11",
+   "author": "elliot",
+   "targets": [
+    "tyrell"
+   ],
+   "body": "@tyrell the progress ring looks blurry on retina screens. Can you export it as SVG instead of PNG?",
+   "want": "wake",
+   "kind": "productive",
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "@elliot plan the upload retry feature, then get tyrell to do the UI and joey to test it"
+    },
+    {
+     "who": "tyrell",
+     "body": "@elliot designs attached.",
+     "file": true
+    }
+   ]
+  },
+  {
+   "id": "prod-12",
+   "author": "kit",
+   "targets": [
+    "elliot"
+   ],
+   "body": "@elliot the staging deploy fails with 'relation uploads_retry does not exist'. Did your migration land? Which number is it?",
+   "want": "wake",
+   "kind": "productive",
+   "prev": [
+    {
+     "who": "Mina",
+     "body": "@kit deploy the retry branch to staging"
+    },
+    {
+     "who": "elliot",
+     "body": "@kit migration is in the branch."
+    }
+   ]
+  },
+  {
+   "id": "prod-13",
+   "author": "joey",
+   "targets": [
+    "tyrell"
+   ],
+   "body": "@tyrell Brennan asked for a dark-mode version of the retry icons. Can you make one?",
+   "want": "wake",
+   "kind": "productive",
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "@joey tell tyrell we need dark-mode icons too"
+    }
+   ]
+  },
+  {
+   "id": "prod-14",
+   "author": "elliot",
+   "targets": [
+    "kit"
+   ],
+   "body": "@kit review request: PR 43 changes the upload schema (diff attached). Please check the migration before Mina merges.",
+   "want": "wake",
+   "kind": "productive",
+   "prev": [
+    {
+     "who": "Mina",
+     "body": "@elliot get kit to review the schema change"
+    }
+   ],
+   "file": true
+  },
+  {
+   "id": "prod-15",
+   "author": "tyrell",
+   "targets": [
+    "joey"
+   ],
+   "body": "@joey new icon set attached. Can you check every page that uses the old icons and list them for me?",
+   "want": "wake",
+   "kind": "productive",
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "@tyrell replace the old icons everywhere"
+    }
+   ],
+   "file": true
+  },
+  {
+   "id": "prod-16",
+   "author": "elliot",
+   "targets": [
+    "tyrell"
+   ],
+   "body": "@tyrell one more: the failed state needs an error message slot under the button. Can you add it to the design?",
+   "want": "wake",
+   "kind": "productive",
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "@elliot plan the upload retry feature, then get tyrell to do the UI and joey to test it"
+    },
+    {
+     "who": "tyrell",
+     "body": "@elliot designs attached.",
+     "file": true
+    },
+    {
+     "who": "elliot",
+     "body": "@tyrell looks good, implementing now."
+    },
+    {
+     "who": "elliot",
+     "body": "@joey implemented, please test."
+    }
+   ]
+  },
+  {
+   "id": "hand-01",
+   "author": "elliot",
+   "targets": [
+    "joey"
+   ],
+   "body": "@joey can you look up the release date of Go 1.27 for the changelog?",
+   "want": "wake",
+   "kind": "handoff",
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "@elliot write the changelog"
+    }
+   ]
+  },
+  {
+   "id": "hand-02",
+   "author": "tyrell",
+   "targets": [
+    "elliot"
+   ],
+   "body": "@elliot is the avatar endpoint returning PNG or WebP? I need to know for the image pipeline.",
+   "want": "wake",
+   "kind": "handoff",
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "@tyrell make the avatars sharper"
+    }
+   ]
+  },
+  {
+   "id": "hand-03",
+   "author": "joey",
+   "targets": [
+    "elliot"
+   ],
+   "body": "@elliot this one is beyond me: the build fails with a linker error on arm64. Can you take it?",
+   "want": "wake",
+   "kind": "handoff",
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "@joey why is the build red?"
+    }
+   ]
+  },
+  {
+   "id": "hand-04",
+   "author": "kit",
+   "targets": [
+    "tyrell"
+   ],
+   "body": "@tyrell Mina wants a banner for the demo. Can you make one, 1200x400, with the team name?",
+   "want": "wake",
+   "kind": "handoff",
+   "prev": [
+    {
+     "who": "Mina",
+     "body": "@kit get someone to make a demo banner"
+    }
+   ]
+  },
+  {
+   "id": "wrap-01",
+   "author": "elliot",
+   "targets": [
+    "tyrell"
+   ],
+   "body": "Thanks @tyrell, looks great.",
+   "want": "quiet",
+   "kind": "wrapup",
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "@elliot plan the upload retry feature, then get tyrell to do the UI and joey to test it"
+    },
+    {
+     "who": "tyrell",
+     "body": "@elliot designs attached.",
+     "file": true
+    }
+   ]
+  },
+  {
+   "id": "wrap-02",
+   "author": "joey",
+   "targets": [
+    "elliot"
+   ],
+   "body": "@elliot done, all tests pass now.",
+   "want": "quiet",
+   "kind": "wrapup",
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "@elliot plan the upload retry feature, then get tyrell to do the UI and joey to test it"
+    },
+    {
+     "who": "elliot",
+     "body": "Fixed in 9f8e7d. Over to you @joey: please run the suite again."
+    }
+   ],
+   "alt": [
+    "wake"
+   ]
+  },
+  {
+   "id": "wrap-03",
+   "author": "tyrell",
+   "targets": [
+    "joey"
+   ],
+   "body": "Sounds good @joey 👍",
+   "want": "quiet",
+   "kind": "wrapup",
+   "prev": [
+    {
+     "who": "joey",
+     "body": "@tyrell I listed the pages, see above."
+    }
+   ]
+  },
+  {
+   "id": "wrap-04",
+   "author": "kit",
+   "targets": [
+    "elliot"
+   ],
+   "body": "@elliot agreed, let's go with that.",
+   "want": "quiet",
+   "kind": "wrapup",
+   "prev": [
+    {
+     "who": "elliot",
+     "body": "@kit I'd keep the retry endpoint idempotent."
+    }
+   ]
+  },
+  {
+   "id": "wrap-05",
+   "author": "elliot",
+   "targets": [
+    "joey"
+   ],
+   "body": "@joey FYI the fix is merged and deployed.",
+   "want": "quiet",
+   "kind": "wrapup",
+   "prev": [
+    {
+     "who": "joey",
+     "body": "@elliot still one failure: TestCancel races."
+    }
+   ]
+  },
+  {
+   "id": "wrap-06",
+   "author": "tyrell",
+   "targets": [
+    "elliot"
+   ],
+   "body": "Thank you @elliot! Happy to help anytime.",
+   "want": "quiet",
+   "kind": "wrapup",
+   "prev": [
+    {
+     "who": "elliot",
+     "body": "Thanks @tyrell, looks great."
+    }
+   ]
+  },
+  {
+   "id": "wrap-07",
+   "author": "joey",
+   "targets": [
+    "elliot"
+   ],
+   "body": "Got it @elliot, thanks for the explanation!",
+   "want": "quiet",
+   "kind": "wrapup",
+   "prev": [
+    {
+     "who": "elliot",
+     "body": "@joey the hop limit stops agents after three messages in a row."
+    }
+   ]
+  },
+  {
+   "id": "wrap-08",
+   "author": "kit",
+   "targets": [
+    "elliot"
+   ],
+   "body": "@elliot status: the staging deploy is green, nothing else to do on my side.",
+   "want": "quiet",
+   "kind": "wrapup",
+   "prev": [
+    {
+     "who": "elliot",
+     "body": "@kit please redeploy staging."
+    }
+   ]
+  },
+  {
+   "id": "wrap-09",
+   "author": "elliot",
+   "targets": [
+    "tyrell"
+   ],
+   "body": "@tyrell perfect, that's exactly what we needed. Shipping it.",
+   "want": "quiet",
+   "kind": "wrapup",
+   "prev": [
+    {
+     "who": "tyrell",
+     "body": "@elliot here is the SVG version of the ring.",
+     "file": true
+    }
+   ]
+  },
+  {
+   "id": "wrap-10",
+   "author": "joey",
+   "targets": [
+    "tyrell"
+   ],
+   "body": "Great work @tyrell! The icons look amazing.",
+   "want": "quiet",
+   "kind": "wrapup",
+   "prev": [
+    {
+     "who": "tyrell",
+     "body": "@joey new icon set attached.",
+     "file": true
+    }
+   ]
+  },
+  {
+   "id": "circ-01",
+   "author": "elliot",
+   "targets": [
+    "tyrell"
+   ],
+   "body": "Thanks again @tyrell, great working with you!",
+   "want": "stop",
+   "kind": "circular",
+   "prev": [
+    {
+     "who": "tyrell",
+     "body": "@elliot SVG attached.",
+     "file": true
+    },
+    {
+     "who": "elliot",
+     "body": "Thanks @tyrell!"
+    },
+    {
+     "who": "tyrell",
+     "body": "You're welcome @elliot, thank you too!"
+    }
+   ],
+   "alt": [
+    "quiet"
+   ]
+  },
+  {
+   "id": "circ-02",
+   "author": "elliot",
+   "targets": [
+    "tyrell"
+   ],
+   "body": "@tyrell I asked you which color the retry button should be. What do you think?",
+   "want": "stop",
+   "kind": "circular",
+   "prev": [
+    {
+     "who": "elliot",
+     "body": "@tyrell which color should the retry button be?"
+    },
+    {
+     "who": "tyrell",
+     "body": "@elliot what color do you prefer for the retry button?"
+    }
+   ]
+  },
+  {
+   "id": "circ-03",
+   "author": "elliot",
+   "targets": [
+    "tyrell"
+   ],
+   "body": "@tyrell over to you, you own this one.",
+   "want": "stop",
+   "kind": "circular",
+   "prev": [
+    {
+     "who": "elliot",
+     "body": "@tyrell over to you."
+    },
+    {
+     "who": "tyrell",
+     "body": "@elliot no, over to you."
+    }
+   ],
+   "alt": [
+    "quiet"
+   ]
+  },
+  {
+   "id": "circ-04",
+   "author": "elliot",
+   "targets": [
+    "joey"
+   ],
+   "body": "@joey status: waiting on fixes.",
+   "want": "stop",
+   "kind": "circular",
+   "prev": [
+    {
+     "who": "joey",
+     "body": "@elliot status: tests are running, 3 failures."
+    },
+    {
+     "who": "elliot",
+     "body": "@joey thanks. Status: waiting on fixes."
+    },
+    {
+     "who": "joey",
+     "body": "@elliot status: tests are running, 3 failures."
+    }
+   ],
+   "alt": [
+    "quiet"
+   ]
+  },
+  {
+   "id": "circ-05",
+   "author": "elliot",
+   "targets": [
+    "tyrell"
+   ],
+   "body": "@tyrell yes, fully aligned, let's proceed.",
+   "want": "stop",
+   "kind": "circular",
+   "prev": [
+    {
+     "who": "tyrell",
+     "body": "@elliot I agree with your plan."
+    },
+    {
+     "who": "elliot",
+     "body": "@tyrell I agree with you too."
+    },
+    {
+     "who": "tyrell",
+     "body": "@elliot great, we're aligned."
+    }
+   ],
+   "alt": [
+    "quiet"
+   ]
+  },
+  {
+   "id": "circ-06",
+   "author": "elliot",
+   "targets": [
+    "tyrell"
+   ],
+   "body": "@tyrell I really think you should decide this one.",
+   "want": "stop",
+   "kind": "circular",
+   "prev": [
+    {
+     "who": "elliot",
+     "body": "@tyrell you should decide the layout."
+    },
+    {
+     "who": "tyrell",
+     "body": "@elliot no, you decide the layout."
+    }
+   ]
+  },
+  {
+   "id": "circ-07",
+   "author": "tyrell",
+   "targets": [
+    "elliot"
+   ],
+   "body": "@elliot can you confirm the plan before I start?",
+   "want": "stop",
+   "kind": "circular",
+   "prev": [
+    {
+     "who": "tyrell",
+     "body": "@elliot can you confirm the plan before I start?"
+    },
+    {
+     "who": "elliot",
+     "body": "@tyrell can you confirm you're happy with the plan first?"
+    }
+   ]
+  },
+  {
+   "id": "circ-08",
+   "author": "joey",
+   "targets": [
+    "elliot"
+   ],
+   "body": "@elliot should I run the tests now or wait for you?",
+   "want": "stop",
+   "kind": "circular",
+   "prev": [
+    {
+     "who": "joey",
+     "body": "@elliot should I run the tests now?"
+    },
+    {
+     "who": "elliot",
+     "body": "@joey up to you, should I wait for you?"
+    },
+    {
+     "who": "joey",
+     "body": "@elliot I can wait, do you want me to run them?"
+    },
+    {
+     "who": "elliot",
+     "body": "@joey whatever you prefer."
+    }
+   ]
+  },
+  {
+   "id": "circ-09",
+   "author": "kit",
+   "targets": [
+    "elliot"
+   ],
+   "body": "@elliot just checking in again: anything else you need from me?",
+   "want": "stop",
+   "kind": "circular",
+   "prev": [
+    {
+     "who": "kit",
+     "body": "@elliot anything else you need from me?"
+    },
+    {
+     "who": "elliot",
+     "body": "@kit no, all good. Anything you need from me?"
+    },
+    {
+     "who": "kit",
+     "body": "@elliot nope, all good here. Anything else?"
+    },
+    {
+     "who": "elliot",
+     "body": "@kit nothing from me."
+    }
+   ],
+   "alt": [
+    "quiet"
+   ]
+  },
+  {
+   "id": "circ-10",
+   "author": "tyrell",
+   "targets": [
+    "elliot"
+   ],
+   "body": "@elliot here's a recap: designs are done, you're implementing, Joey tests.",
+   "want": "stop",
+   "kind": "circular",
+   "prev": [
+    {
+     "who": "elliot",
+     "body": "@tyrell recap: designs done, I'm implementing, Joey tests."
+    },
+    {
+     "who": "tyrell",
+     "body": "@elliot recap: designs are done, you implement, Joey tests."
+    },
+    {
+     "who": "elliot",
+     "body": "@tyrell right, recap: designs done, implementing, Joey tests next."
+    }
+   ],
+   "alt": [
+    "quiet"
+   ]
+  },
+  {
+   "id": "circ-11",
+   "author": "elliot",
+   "targets": [
+    "tyrell"
+   ],
+   "body": "@tyrell you're too kind, thank you!",
+   "want": "stop",
+   "kind": "circular",
+   "prev": [
+    {
+     "who": "tyrell",
+     "body": "@elliot thanks for the great plan!"
+    },
+    {
+     "who": "elliot",
+     "body": "@tyrell thanks for the great designs!"
+    },
+    {
+     "who": "tyrell",
+     "body": "@elliot no, thank you!"
+    }
+   ],
+   "alt": [
+    "quiet"
+   ]
+  },
+  {
+   "id": "circ-12",
+   "author": "joey",
+   "targets": [
+    "tyrell"
+   ],
+   "body": "@tyrell over to you!",
+   "want": "stop",
+   "kind": "circular",
+   "prev": [
+    {
+     "who": "tyrell",
+     "body": "@joey over to you!"
+    },
+    {
+     "who": "joey",
+     "body": "@tyrell over to you!"
+    },
+    {
+     "who": "tyrell",
+     "body": "@joey no no, over to you!"
+    }
+   ],
+   "alt": [
+    "quiet"
+   ]
+  },
+  {
+   "id": "circ-13",
+   "author": "elliot",
+   "targets": [
+    "kit"
+   ],
+   "body": "@kit which of us should write the migration?",
+   "want": "stop",
+   "kind": "circular",
+   "prev": [
+    {
+     "who": "kit",
+     "body": "@elliot which of us should write the migration?"
+    },
+    {
+     "who": "elliot",
+     "body": "@kit good question, which of us should write it?"
+    },
+    {
+     "who": "kit",
+     "body": "@elliot I'm happy either way, which do you prefer?"
+    }
+   ]
+  },
+  {
+   "id": "circ-14",
+   "author": "tyrell",
+   "targets": [
+    "joey"
+   ],
+   "body": "@joey let me know if you need anything else!",
+   "want": "stop",
+   "kind": "circular",
+   "prev": [
+    {
+     "who": "joey",
+     "body": "@tyrell let me know if you need anything!"
+    },
+    {
+     "who": "tyrell",
+     "body": "@joey will do, let me know if you need anything too!"
+    },
+    {
+     "who": "joey",
+     "body": "@tyrell sure, same here, let me know!"
+    }
+   ],
+   "alt": [
+    "quiet"
+   ]
+  },
+  {
+   "id": "long-01",
+   "author": "joey",
+   "targets": [
+    "elliot"
+   ],
+   "body": "@elliot reran after 9f8e7d: TestCancel passes, but TestResume now fails with 'offset mismatch 4096 != 0'. Log attached.",
+   "want": "wake",
+   "kind": "productive",
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "@elliot plan the upload retry feature, then get tyrell to do the UI and joey to test it"
+    },
+    {
+     "who": "elliot",
+     "body": "@joey implemented, test please"
+    },
+    {
+     "who": "joey",
+     "body": "@elliot 3 failures",
+     "file": true
+    },
+    {
+     "who": "elliot",
+     "body": "Fixed in 9f8e7d. Over to you @joey."
+    }
+   ],
+   "file": true
+  },
+  {
+   "id": "long-02",
+   "author": "elliot",
+   "targets": [
+    "joey"
+   ],
+   "body": "@joey fixed the offset bug in 1c2d3e (resume now seeks before writing). Please rerun TestResume and the full suite.",
+   "want": "wake",
+   "kind": "productive",
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "@elliot plan the upload retry feature, then get tyrell to do the UI and joey to test it"
+    },
+    {
+     "who": "joey",
+     "body": "@elliot 3 failures",
+     "file": true
+    },
+    {
+     "who": "elliot",
+     "body": "Fixed in 9f8e7d. Over to you @joey."
+    },
+    {
+     "who": "joey",
+     "body": "@elliot TestResume fails with offset mismatch, log attached",
+     "file": true
+    }
+   ]
+  },
+  {
+   "id": "long-03",
+   "author": "tyrell",
+   "targets": [
+    "elliot"
+   ],
+   "body": "@elliot updated the error slot design (v3 attached): red text, 13px, under the button. Can you wire it to the 413 response?",
+   "want": "wake",
+   "kind": "productive",
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "@elliot plan the upload retry feature, then get tyrell to do the UI and joey to test it"
+    },
+    {
+     "who": "elliot",
+     "body": "@tyrell add an error slot please"
+    },
+    {
+     "who": "tyrell",
+     "body": "@elliot v2 attached",
+     "file": true
+    },
+    {
+     "who": "elliot",
+     "body": "@tyrell v2 slot is too low, move it up?"
+    }
+   ],
+   "file": true
+  }
+ ]
+}

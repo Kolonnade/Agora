@@ -19,6 +19,11 @@ type Service struct {
 	Limits store.Limits
 	Burst  int // most routed runs per agent per conversation per minute (0 = no limit)
 	Log    *slog.Logger
+	// Guard tunes the check on agents waking agents.
+	Guard GuardSettings
+	// AgentRouting tunes routing agents' unmentioned messages, in rooms that
+	// turn it on. Zero values take AgentRoutingSettings.
+	AgentRouting Settings
 
 	once sync.Once
 	sem  chan struct{}
@@ -36,10 +41,21 @@ func Eligible(msg store.Message) bool {
 		strings.TrimSpace(msg.Body) != "" && !msg.Deleted
 }
 
+// EligibleAgent reports whether an agent's message may be routed (only in
+// rooms with route_agent_messages on): no @mentions, not held, with text.
+func EligibleAgent(msg store.Message) bool {
+	return msg.Author.Kind == "agent" && !msg.NeedsHuman && len(msg.Mentions) == 0 &&
+		strings.TrimSpace(msg.Body) != "" && !msg.Deleted
+}
+
+// AgentRoutingSettings are stricter than people's: an agent's unmentioned
+// message must be clearly a request.
+var AgentRoutingSettings = Settings{Threshold: 0.8, FollowThreshold: 0.8, MaxResponders: 1}
+
 // Posted is called after a message is stored. It returns at once; routing
 // runs in the background.
 func (s *Service) Posted(msg store.Message) {
-	if s == nil || !Eligible(msg) {
+	if s == nil || !(Eligible(msg) || EligibleAgent(msg)) {
 		return
 	}
 	s.once.Do(func() { s.sem = make(chan struct{}, MaxPending) })
@@ -81,6 +97,10 @@ func (s *Service) Route(ctx context.Context, msg store.Message) ([]string, error
 	if rc.Woke || len(rc.Agents) == 0 {
 		return nil, nil
 	}
+	fromAgent := msg.Author.Kind == "agent"
+	if fromAgent && !rc.RouteAgentMessages {
+		return nil, nil
+	}
 	sit := Situation{AuthorID: msg.Author.ID, Author: msg.Author.Name, Body: msg.Body, People: rc.People, At: msg.CreatedAt}
 	if sit.Author == "" {
 		sit.Author = msg.Author.Handle
@@ -92,13 +112,42 @@ func (s *Service) Route(ctx context.Context, msg store.Message) ([]string, error
 		sit.Prev = append(sit.Prev, Line{AuthorID: m.Author.ID, Author: m.Author.Name, Agent: m.Author.Kind == "agent", Body: m.Body,
 			At: m.CreatedAt, To: rc.Woken[m.ID]})
 	}
-	d, f, err := s.Router.Route(ctx, sit)
+	router := s.Router
+	if fromAgent {
+		set := s.AgentRouting
+		if set == (Settings{}) {
+			set = AgentRoutingSettings
+		}
+		router = &Router{Ask: s.Router.Ask, Settings: set}
+	}
+	d, f, err := router.Route(ctx, sit)
 	if err != nil {
 		return nil, err
 	}
 	var ids []string
 	for _, p := range d.Picks {
 		ids = append(ids, p.Agent.ID)
+	}
+	// An agent's message also passes the guard: no wrap-ups, no circles.
+	if fromAgent && len(ids) > 0 {
+		x := exchangeFor(msg.Author.ID, sit.Author, true, msg.Body, len(msg.Attachments) > 0 || msg.Task != nil, rc.Prev)
+		for _, p := range d.Picks {
+			x.Targets = append(x.Targets, p.Agent)
+		}
+		g, err := s.guard(ctx, x)
+		if err != nil {
+			return nil, err
+		}
+		ids = ids[:0]
+		for _, p := range d.Picks {
+			if !g.Hold[p.Agent.ID] {
+				ids = append(ids, p.Agent.ID)
+			}
+		}
+		if len(ids) == 0 {
+			d.Picks = nil
+			d.Why += "; guard: " + g.Why
+		}
 	}
 	var started []string
 	if len(ids) > 0 {
@@ -183,4 +232,94 @@ func describeFacts(s Situation, f Facts) string {
 		b = append(b, "continues:"+s.Agents[i].Handle)
 	}
 	return strings.Join(b, " ")
+}
+
+// exchangeFor builds an Exchange from stored messages, marking each as from
+// a person or an agent (a message posted with an API key counts as an
+// agent's: a program wrote it).
+func exchangeFor(authorID, author string, agent bool, body string, artifact bool, prev []store.Message) Exchange {
+	x := Exchange{AuthorID: authorID, Author: author, Agent: agent, Body: body, Artifact: artifact}
+	for _, m := range prev {
+		name := m.Author.Name
+		if name == "" {
+			name = m.Author.Handle
+		}
+		x.Prev = append(x.Prev, Turn{AuthorID: m.Author.ID, Author: name, Agent: m.Author.Kind == "agent" || m.Via != nil,
+			Body: m.Body, Artifact: len(m.Attachments) > 0 || m.Task != nil})
+	}
+	return x
+}
+
+func (s *Service) guard(ctx context.Context, x Exchange) (GuardDecision, error) {
+	start := time.Now()
+	f := AnalyzeExchange(x, s.Guard)
+	var ans Answers
+	if !f.Social {
+		var err error
+		if ans, err = s.Router.Ask.Ask(ctx, GuardPrompts(x, f)); err != nil {
+			return GuardDecision{}, err
+		}
+	}
+	d := DecideGuard(x, f, ans, s.Guard)
+	var targets []string
+	for _, t := range x.Targets {
+		targets = append(targets, t.Handle)
+	}
+	s.log().Info("system1 guard", "author", x.Author, "targets", strings.Join(targets, ","), "verdict", d.Verdict, "why", d.Why,
+		"handoff", fmt.Sprint(d.Handoff), "circles", round2(d.Circles), "run", f.AgentRun, "repeat", f.RepeatOf, "artifact", f.NewArtifact,
+		"ms", time.Since(start).Milliseconds())
+	return d, nil
+}
+
+// HoldReason is shown when the guard stops agents going in circles.
+const HoldReason = "going in circles"
+
+// GuardPost checks a post before it is stored. When an agent's message (or
+// one posted with an API key) would wake other agents, it asks whether each
+// wake is a real handoff and whether the agents are going in circles, and
+// sets p.Hold (and p.HoldReason to stop a loop). People's own messages pass
+// untouched. If the model cannot be asked, the post passes and the hop limit
+// and room budget still apply.
+func (s *Service) GuardPost(ctx context.Context, p store.Post) store.Post {
+	if s == nil {
+		return p
+	}
+	kind, _, err := s.Store.MemberKind(ctx, p.AuthorID)
+	if err != nil || (kind == "person" && p.KeyID == "") {
+		return p
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	targets, err := s.Store.WakeTargets(ctx, p)
+	if err != nil || len(targets) == 0 {
+		return p
+	}
+	tail, err := s.Store.ConversationTail(ctx, p.RoomID, p.ThreadID, 8)
+	if err != nil {
+		s.log().Warn("system1 guard: conversation", "err", err)
+		return p
+	}
+	author := ""
+	if m, err := s.Store.MemberByID(ctx, p.AuthorID); err == nil {
+		author = m.Name
+		if author == "" {
+			author = m.Handle
+		}
+	}
+	x := exchangeFor(p.AuthorID, author, true, p.Body, len(p.AssetIDs) > 0, tail)
+	for _, t := range targets {
+		x.Targets = append(x.Targets, Agent{ID: t.ID, Handle: t.Handle, Name: t.Name, Role: t.Role})
+	}
+	d, err := s.guard(ctx, x)
+	if err != nil {
+		s.log().Warn("system1 guard: model not asked; hop limits only", "err", err)
+		return p
+	}
+	if len(d.Hold) > 0 {
+		p.Hold = d.Hold
+		if d.Verdict == Stop {
+			p.HoldReason = HoldReason
+		}
+	}
+	return p
 }
