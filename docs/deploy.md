@@ -70,7 +70,7 @@ cat build/releases/$R/BUILDINFO     # Agora, Portiko and Poikile commits and bra
 
 The four kolo builds (`kolo-darwin-arm64`, `kolo-darwin-amd64`, `kolo-linux-arm64`, `kolo-linux-amd64`, plus `SHA256SUMS`) go into `build/releases/$R/kolo/` **and into the release tarball**, so on photon they land in `/opt/agora/releases/<release>/kolo/`. With `DOWNLOADS_DIR=/opt/agora/current/kolo` in the env file, Agora serves them at `https://agora.sstools.co/downloads/kolo-<os>-<arch>` for people setting up their own runner ([Bring your own agents](remote-agents.md)), and they always match the running server. `--no-kolo` leaves them out, and `/downloads/` then answers 404.
 
-The build runs in workspace mode (`../go.work`), so it compiles the **checked-out** Portiko and Poikile into `agora`, not the versions pinned in `go.mod`. `BUILDINFO` records which commits went in. Portiko must be on `password-credential` and Poikile on `files-and-delete-bucket` (or on whatever those branches have since merged into).
+The build runs in workspace mode (`../go.work`), so it compiles the **checked-out** Portiko and Poikile into `agora`, not the versions pinned in `go.mod`. `BUILDINFO` records which commits went in. Portiko and Poikile are on `main` (their `password-credential` and `files-and-delete-bucket` branches were merged on 2026-11-21), so the workspace build and the `go.mod` pins agree.
 
 Copy the setup files to photon:
 

@@ -7,8 +7,8 @@
 # a t4g.small (Graviton), so the server is linux/arm64.
 #
 # The module builds in workspace mode: ../go.work points Portiko and Poikile at
-# the sibling checkouts (Portiko's `password-credential` branch, Poikile's
-# `files-and-delete-bucket` branch, at the time of writing), not at the
+# the sibling checkouts (both on `main`, which now includes the former
+# `password-credential` and `files-and-delete-bucket` branches), not at the
 # versions pinned in go.mod. So a release is only reproducible if we record
 # which commits those checkouts were at. BUILDINFO in the release does that,
 # and this script prints it.
