@@ -322,3 +322,36 @@ func TestRunnerRefusesSecretEnv(t *testing.T) {
 		t.Errorf("exit %d: %s %s", code, ta.out.String(), ta.errb.String())
 	}
 }
+
+func TestConfigWorkspace(t *testing.T) {
+	ta := newTestApp(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	home, _ = filepath.EvalSymlinks(home)
+	os.MkdirAll(filepath.Join(home, "Developer", "app"), 0o700)
+	if code := ta.do("config", "set", "--workspace", "~/Developer", "--workspace-for", "elliot=~/Developer/app", "--workspace-deny", "~/Developer/AWS/**", "--codex-network"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, ta.errb.String())
+	}
+	file, _ := ta.store.Load()
+	rs := file.Profiles["default"].Runner
+	if rs == nil || rs.Workspace != filepath.Join(home, "Developer") || rs.WorkspaceFor["elliot"] != filepath.Join(home, "Developer", "app") ||
+		!reflect.DeepEqual(rs.WorkspaceDeny, []string{"~/Developer/AWS/**"}) || !rs.CodexNetwork {
+		t.Fatalf("runner settings %+v", rs)
+	}
+	ta.do("config", "show")
+	if !strings.Contains(ta.out.String(), "runner: workspace "+filepath.Join(home, "Developer")) {
+		t.Errorf("show:\n%s", ta.out.String())
+	}
+	for _, bad := range []string{"~", "/", "~/missing"} {
+		if code := ta.do("config", "set", "--workspace", bad); code != exitUsage {
+			t.Errorf("--workspace %s: exit %d", bad, code)
+		}
+	}
+	if code := ta.do("config", "set", "--no-workspace"); code != exitOK {
+		t.Fatal(ta.errb.String())
+	}
+	file, _ = ta.store.Load()
+	if file.Profiles["default"].Runner != nil {
+		t.Error("--no-workspace kept the settings")
+	}
+}

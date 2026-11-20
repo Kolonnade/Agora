@@ -1,0 +1,436 @@
+package runner
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestGlobRegex(t *testing.T) {
+	ws := "/Users/b/Developer"
+	deny := newGlobMatcher(DenyPatterns(ws, "/Users/b", append(slices.Clone(DefaultWorkspaceDeny), "AWS/**", "~/Private/**")))
+	for _, p := range []string{
+		ws + "/.env", ws + "/app/.env.local", ws + "/a/b/c/.ENV", ws + "/app/tls/server.pem", ws + "/app/.aws/credentials",
+		ws + "/AWS/Secrets.md", ws + "/AWS/notes/x.txt", ws + "/app/secrets.yaml", ws + "/app/Secrets.md", ws + "/k/id_rsa", ws + "/k/id_ed25519.pub",
+		ws + "/app/credentials.json", "/Users/b/Private/diary.txt", ws + "/app/.env/inner",
+	} {
+		if !deny.Match(p) {
+			t.Errorf("%s should be denied", p)
+		}
+	}
+	for _, p := range []string{ws + "/app/README.md", ws + "/app/environment.go", ws + "/AWSome/x", ws + "/app/main.go", "/Users/b/Developer2/.env", ws + "/app/id_card.png.txt"} {
+		if deny.Match(p) {
+			t.Errorf("%s should be allowed", p)
+		}
+	}
+	// The regex is plain POSIX ERE (what Seatbelt takes): no (?i), no \d.
+	for _, g := range DefaultWorkspaceDeny {
+		re := globRegex(ws + "/" + g)
+		if strings.Contains(re, "(?") || strings.Contains(re, `\d`) {
+			t.Errorf("%s: %s", g, re)
+		}
+		if _, err := regexp.CompilePOSIX(re); err != nil {
+			t.Errorf("%s: %v", g, err)
+		}
+	}
+}
+
+func TestCheckWorkspace(t *testing.T) {
+	home := t.TempDir()
+	home, _ = filepath.EvalSymlinks(home)
+	dev := filepath.Join(home, "Developer")
+	os.MkdirAll(dev, 0o700)
+	if got, err := CheckWorkspace("~/Developer", home); err != nil || got != dev {
+		t.Errorf("%q %v", got, err)
+	}
+	for _, bad := range []string{"~", "/", home, filepath.Dir(home), "~/missing", ""} {
+		if _, err := CheckWorkspace(bad, home); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+func TestScanWorkspace(t *testing.T) {
+	ws := t.TempDir()
+	for _, p := range []string{"app/.env", "app/main.go", "app/certs/server.pem", "AWS/Secrets.md", "app/node_modules/x/.env", "app/service-account-prod.json", "app/my_secret_notes.txt"} {
+		os.MkdirAll(filepath.Join(ws, filepath.Dir(p)), 0o700)
+		os.WriteFile(filepath.Join(ws, p), []byte("x"), 0o600)
+	}
+	res := ScanWorkspace(ws, DenyPatterns(ws, "/nohome", DefaultWorkspaceDeny), 6, 1000, time.Second)
+	rel := func(ps []string) []string {
+		var out []string
+		for _, p := range ps {
+			r, _ := filepath.Rel(ws, p)
+			out = append(out, r)
+		}
+		return out
+	}
+	if d := rel(res.Denied); !slices.Equal(d, []string{"AWS/Secrets.md", "app/.env", "app/certs/server.pem"}) {
+		t.Errorf("denied %q", d)
+	}
+	if u := rel(res.Uncovered); !slices.Equal(u, []string{"app/my_secret_notes.txt", "app/service-account-prod.json"}) {
+		t.Errorf("uncovered %q", u)
+	}
+}
+
+func testJail(home, ws, scratch string) *Jail {
+	return &Jail{
+		Home: home, RW: []string{ws, scratch, filepath.Join(home, ".claude")}, RO: []string{filepath.Join(home, ".gitconfig")},
+		RWPatterns: []string{"^" + regexp.QuoteMeta(filepath.Join(home, ".claude.json")) + `\..*$`},
+		ROFiles:    []string{filepath.Join(home, "Library/Keychains/login.keychain-db")},
+		Deny:       DenyPatterns(ws, home, append(slices.Clone(DefaultWorkspaceDeny), "AWS/**")),
+		NoWrite:    DenyPatterns(ws, home, writeProtected),
+	}
+}
+
+func TestSeatbeltProfile(t *testing.T) {
+	j := testJail("/Users/b", "/Users/b/Developer", "/Users/b/.local/share/agora-runner/elliot/studio")
+	j.ProxyPort = 4321
+	p := j.Seatbelt()
+	order := []string{
+		"(allow default)",
+		`(deny file-read* file-write* (subpath "/Users/b"))`,
+		`(allow file-read-metadata (subpath "/Users/b"))`,
+		`(allow file-read* (subpath "/Users/b/.gitconfig"))`,
+		`(allow file-read* file-write* (subpath "/Users/b/Developer"))`,
+		`(deny file-read* file-write* (subpath "/Users/b/.ssh"))`,
+		`(deny file-write* (regex #"^/[uU][sS][eE][rR][sS]/`,
+		`(deny file-read* file-write* (regex #"^/[uU][sS][eE][rR][sS]/`,
+		`(allow file-read* (literal "/Users/b/Library/Keychains/login.keychain-db"))`,
+		"(deny network-outbound)",
+		`(allow network-outbound (remote ip "localhost:*"))`,
+	}
+	last := -1
+	for _, s := range order {
+		i := strings.Index(p, s)
+		if i < 0 || i < last {
+			t.Fatalf("profile lacks %q in order:\n%s", s, p)
+		}
+		last = i
+	}
+	j.ProxyPort = 0
+	if strings.Contains(j.Seatbelt(), "network-outbound") {
+		t.Error("no proxy: the network is not restricted")
+	}
+}
+
+// TestSeatbeltEnforces applies a generated profile with sandbox-exec, with
+// a temporary folder standing in for the home folder.
+func TestSeatbeltEnforces(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS only")
+	}
+	if _, err := OuterSandbox(context.Background()); err != nil {
+		t.Skipf("no Seatbelt here: %v", err)
+	}
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	ws, scratch := filepath.Join(home, "Developer"), filepath.Join(home, "runner", "scratch")
+	files := map[string]string{
+		"Developer/app/main.go": "ok", "Developer/app/.env": "S", "Developer/AWS/Secrets.md": "S", "Developer/app/.git/config": "[core]",
+		"Documents/private.txt": "S", ".ssh/id_rsa": "S", ".gitconfig": "[user]", "runner/other-agent/notes.txt": "S",
+	}
+	for p, b := range files {
+		os.MkdirAll(filepath.Join(home, filepath.Dir(p)), 0o700)
+		os.WriteFile(filepath.Join(home, p), []byte(b), 0o600)
+	}
+	os.MkdirAll(scratch, 0o700)
+	j := testJail(home, ws, scratch)
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	j.ProxyPort = ln.Addr().(*net.TCPAddr).Port
+	for _, c := range []struct {
+		cmd  string
+		want bool
+	}{
+		{"cat Developer/app/main.go", true},
+		{"cat .gitconfig", true},
+		{"echo x > Developer/app/new.txt", true},
+		{"echo x > runner/scratch/out.txt", true},
+		{"mkdir -p Developer/app/.git/objects/ab && echo x > Developer/app/.git/objects/ab/cd", true},
+		{"cat Developer/app/.env", false},
+		{"cat Developer/AWS/Secrets.md", false},
+		{"cat Documents/private.txt", false},
+		{"ls Documents", false},
+		{"cat .ssh/id_rsa", false},
+		{"cat runner/other-agent/notes.txt", false},
+		{"echo x > Documents/new.txt", false},
+		{"echo x >> Developer/app/.git/config", false},
+		{"mkdir -p Developer/app/.git/hooks && echo x > Developer/app/.git/hooks/pre-commit", false},
+		{"cat Developer/app/.git/config", true},
+		{"/usr/bin/nc -z -w 2 127.0.0.1 " + itoa(j.ProxyPort), true},
+		{"/usr/bin/nc -z -w 2 1.1.1.1 443", false},
+	} {
+		cmd := exec.Command(SandboxExec, "-p", j.Seatbelt(), "/bin/sh", "-c", c.cmd)
+		cmd.Dir = home
+		out, err := cmd.CombinedOutput()
+		if (err == nil) != c.want {
+			t.Errorf("%q: allowed=%v, want %v (%s)", c.cmd, err == nil, c.want, strings.TrimSpace(string(out)))
+		}
+	}
+}
+
+func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }
+
+func TestBwrapArgs(t *testing.T) {
+	home := t.TempDir()
+	ws := filepath.Join(home, "Developer")
+	os.MkdirAll(filepath.Join(ws, "app"), 0o700)
+	os.WriteFile(filepath.Join(ws, "app", ".env"), []byte("S"), 0o600)
+	j := testJail(home, ws, filepath.Join(home, "missing"))
+	denied := ScanDenied(ws, j.Deny, 8, 1000, time.Second)
+	a := strings.Join(j.Bwrap(denied), " ")
+	for _, want := range []string{"--ro-bind / /", "--tmpfs " + home, "--bind " + ws + " " + ws, "--ro-bind /dev/null " + filepath.Join(ws, "app", ".env")} {
+		if !strings.Contains(a, want) {
+			t.Errorf("bwrap args lack %q: %s", want, a)
+		}
+	}
+	if strings.Contains(a, "missing") {
+		t.Error("missing paths are not bound")
+	}
+}
+
+func TestProxy(t *testing.T) {
+	up, _ := net.Listen("tcp", "127.0.0.1:0")
+	defer up.Close()
+	go func() {
+		for {
+			c, err := up.Accept()
+			if err != nil {
+				return
+			}
+			go func() { defer c.Close(); io.Copy(c, c) }()
+		}
+	}()
+	var logs []string
+	p := &Proxy{Allow: []string{"api.anthropic.com", "*.github.com"}, Logf: func(f string, a ...any) { logs = append(logs, f) }}
+	if err := p.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	for host, want := range map[string]bool{"api.anthropic.com": true, "x.api.github.com": true, "github.com": true, "evil.com": false, "anthropic.com.evil.com": false, "localhost": true} {
+		if p.Allowed(host) != want {
+			t.Errorf("Allowed(%s) != %v", host, want)
+		}
+	}
+	connect := func(target string) (int, net.Conn) {
+		c, err := net.Dial("tcp", p.ln.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.WriteString(c, "CONNECT "+target+" HTTP/1.1\r\nHost: "+target+"\r\n\r\n")
+		resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, c
+	}
+	code, c := connect(up.Addr().String())
+	if code != 200 {
+		t.Fatalf("local CONNECT: %d", code)
+	}
+	io.WriteString(c, "ping")
+	buf := make([]byte, 4)
+	c.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := io.ReadFull(c, buf); err != nil || string(buf) != "ping" {
+		t.Errorf("tunnel: %q %v", buf, err)
+	}
+	c.Close()
+	if code, c := connect("evil.com:443"); code != 403 {
+		t.Errorf("evil.com: %d", code)
+	} else {
+		c.Close()
+	}
+	if b := p.Blocked(); !slices.Equal(b, []string{"evil.com"}) || len(logs) != 1 {
+		t.Errorf("blocked %q logs %q", b, logs)
+	}
+}
+
+func shared(t *testing.T, rt, access string, outer bool) *Job {
+	j := job(t, rt, access, "", "", "")
+	os.MkdirAll(j.StateDir, 0o700)
+	j.Scratch = filepath.Join(j.StateDir, "scratch")
+	j.WorkDir = "/Users/b/Developer"
+	j.Deny = DenyPatterns(j.WorkDir, "/Users/b", DefaultWorkspaceDeny)
+	j.Outer = outer
+	j.NetHosts = []string{"api.anthropic.com", "github.com"}
+	return j
+}
+
+func TestBuildWithWorkspace(t *testing.T) {
+	// Claude under the outer sandbox: scratch added, deny rules, no inner sandbox.
+	j := shared(t, Claude, AccessWorkspace, true)
+	inv, _ := Build(Claude, "/bin/claude", j)
+	if inv.Dir != j.WorkDir {
+		t.Errorf("dir %s", inv.Dir)
+	}
+	if v, _ := flagValue(inv.Args, "--add-dir"); v != j.Scratch {
+		t.Errorf("--add-dir %q", v)
+	}
+	v, _ := flagValue(inv.Args, "--settings")
+	var set struct {
+		Permissions struct {
+			Deny                  []string `json:"deny"`
+			AdditionalDirectories []string `json:"additionalDirectories"`
+		} `json:"permissions"`
+		Sandbox *struct {
+			Filesystem map[string][]string `json:"filesystem"`
+			Network    map[string][]string `json:"network"`
+		} `json:"sandbox"`
+	}
+	if err := json.Unmarshal([]byte(v), &set); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(set.Permissions.Deny, "Read(//Users/b/Developer/**/.env*)") || !slices.Contains(set.Permissions.Deny, "Edit(//Users/b/Developer/**/.env*)") {
+		t.Errorf("deny %q", set.Permissions.Deny)
+	}
+	if set.Sandbox != nil {
+		t.Error("the inner sandbox cannot nest inside the outer one")
+	}
+	// Without the outer sandbox, Claude's own sandbox carries the policy.
+	j = shared(t, Claude, AccessWorkspace, false)
+	inv, _ = Build(Claude, "/bin/claude", j)
+	v, _ = flagValue(inv.Args, "--settings")
+	set.Sandbox = nil
+	json.Unmarshal([]byte(v), &set)
+	if set.Sandbox == nil || !slices.Contains(set.Sandbox.Filesystem["allowWrite"], j.Scratch) || !slices.Contains(set.Sandbox.Filesystem["denyRead"], "~/.ssh") ||
+		!slices.Equal(set.Sandbox.Network["allowedDomains"], j.NetHosts) {
+		t.Errorf("inner sandbox %+v", set.Sandbox)
+	}
+
+	// Codex: the outer sandbox replaces Codex's own.
+	j = shared(t, Codex, AccessWorkspace, true)
+	inv, _ = Build(Codex, "/bin/codex", j)
+	if v, _ := flagValue(inv.Args, "-C"); v != j.WorkDir || !slices.Contains(inv.Args, "--dangerously-bypass-approvals-and-sandbox") || slices.Contains(inv.Args, "-s") {
+		t.Errorf("codex outer %q", inv.Args)
+	}
+	j = shared(t, Codex, AccessWorkspace, false)
+	j.CodexNetwork = true
+	inv, _ = Build(Codex, "/bin/codex", j)
+	if !slices.Contains(inv.Args, `sandbox_workspace_write.writable_roots=["`+j.Scratch+`"]`) || !slices.Contains(inv.Args, "sandbox_workspace_write.network_access=true") ||
+		slices.Contains(inv.Args, "--dangerously-bypass-approvals-and-sandbox") {
+		t.Errorf("codex inner %q", inv.Args)
+	}
+
+	// OpenCode: only the scratch directory outside the workspace; denied globs.
+	j = shared(t, OpenCode, AccessWorkspace, true)
+	inv, _ = Build(OpenCode, "/bin/opencode", j)
+	var cfg struct {
+		Permission map[string]json.RawMessage `json:"permission"`
+	}
+	json.Unmarshal([]byte(strings.TrimPrefix(inv.Env[0], "OPENCODE_CONFIG_CONTENT=")), &cfg)
+	var ext, read map[string]string
+	json.Unmarshal(cfg.Permission["external_directory"], &ext)
+	json.Unmarshal(cfg.Permission["read"], &read)
+	if ext["*"] != "deny" || ext[j.Scratch+"/**"] != "allow" || read["/Users/b/Developer/**/.env*"] != "deny" || read["*"] != "allow" {
+		t.Errorf("opencode permissions ext=%v read=%v", ext, read)
+	}
+	if v, _ := flagValue(inv.Args, "--dir"); v != j.WorkDir {
+		t.Errorf("--dir %q", v)
+	}
+}
+
+func TestPolicyOuterKeepsOpenCodeShell(t *testing.T) {
+	r := sampleRun()
+	r.Agent.Runtime, r.Agent.Access = OpenCode, AccessWorkspace
+	if notes := (Policy{Outer: true}).Decide(r); r.access() != AccessWorkspace || len(notes) != 0 {
+		t.Errorf("%s %q", r.access(), notes)
+	}
+}
+
+func TestPromptWorkspace(t *testing.T) {
+	r := sampleRun()
+	r.ws = &Workspace{Dir: "/Users/b/Developer", Shared: true, Scratch: "/Users/b/.local/share/agora-runner/elliot/studio", Outbox: "/Users/b/.local/share/agora-runner/elliot/studio/outbox",
+		Deny: DenyPatterns("/Users/b/Developer", "/Users/b", []string{"**/.env*", "~/Developer/AWS/**"})}
+	p := BuildPrompt(r, 0)
+	for _, want := range []string{
+		"save them in /Users/b/.local/share/agora-runner/elliot/studio/outbox", "Your scratch directory", "# Your workspace",
+		"Your working directory is /Users/b/Developer", "owner's own repositories", "git switch -c agent/elliot/", "Never change", "denied", "**/.env*", "AWS/**",
+	} {
+		if !strings.Contains(p.System, want) && !strings.Contains(strings.ToLower(p.System), strings.ToLower(want)) {
+			t.Errorf("system prompt lacks %q", want)
+		}
+	}
+	r.ws.Shared, r.ws.Dir = false, r.ws.Scratch
+	if p := BuildPrompt(r, 0); strings.Contains(p.System, "# Your workspace") || !strings.Contains(p.System, r.ws.Outbox) {
+		t.Errorf("private workspace prompt:\n%s", p.System)
+	}
+}
+
+func TestRunnerSharedWorkspace(t *testing.T) {
+	s := newSetup(t, Claude, `pwd > "$(dirname "$0")/pwd.txt"
+for d in "$@"; do :; done
+echo '{"type":"result","is_error":false,"result":"see AWS/Secrets.md","session_id":"s"}'`)
+	ws, _ := filepath.EvalSymlinks(t.TempDir())
+	s.r.Workspace = ws
+	s.r.WorkspaceDeny = []string{"AWS/**"}
+	s.r.Home = s.home
+	work := filepath.Join(s.dir, "elliot", "studio", "outbox")
+	os.MkdirAll(work, 0o700)
+	os.WriteFile(filepath.Join(work, "Secrets.md"), []byte("S"), 0o600)
+	os.WriteFile(filepath.Join(work, "report.md"), []byte("ok"), 0o600)
+	fin := s.runOne(t, sampleRun())
+	if fin["status"] != "done" {
+		t.Fatalf("finish %v", fin)
+	}
+	if b, _ := os.ReadFile(filepath.Join(s.bin, "pwd.txt")); strings.TrimSpace(string(b)) != ws {
+		t.Errorf("cwd %q, want %q", b, ws)
+	}
+	args, _ := os.ReadFile(s.argsF)
+	if !strings.Contains(string(args), "--add-dir\n") || !strings.Contains(string(args), "# Your workspace") {
+		t.Errorf("args:\n%s", args)
+	}
+	ids, _ := s.f.posts()[0].Body["attachments"].([]any)
+	if len(ids) != 1 || ids[0] != "as-report.md" {
+		t.Errorf("attachments %v (Secrets.md must be held back)", ids)
+	}
+}
+
+func TestKeychainFor(t *testing.T) {
+	r := &Runner{Client: nil}
+	mk := func(rt, access string) *Run {
+		run := sampleRun()
+		run.Agent.Runtime, run.Agent.Access = rt, access
+		return run
+	}
+	cases := []struct {
+		env   []string
+		rt    string
+		acc   string
+		hosts []string
+		want  bool
+	}{
+		{nil, Claude, AccessChat, providerHosts[Claude], true}, // its sign-in
+		{[]string{"CLAUDE_CODE_OAUTH_TOKEN=x"}, Claude, AccessChat, providerHosts[Claude], false},
+		{[]string{"CLAUDE_CODE_OAUTH_TOKEN=x"}, Claude, AccessWorkspace, append(providerHosts[Claude], gitHosts...), true}, // git push
+		{nil, Codex, AccessWorkspace, providerHosts[Codex], false},
+		{nil, Codex, AccessWorkspace, []string{"*"}, true},
+		{nil, OpenCode, AccessChat, []string{"*"}, false},
+	}
+	for i, c := range cases {
+		r.Environ = c.env
+		if got := r.keychainFor(mk(c.rt, c.acc), c.rt, c.hosts); got != c.want {
+			t.Errorf("case %d: %v", i, got)
+		}
+	}
+}

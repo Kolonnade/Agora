@@ -11,6 +11,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -48,7 +49,29 @@ type Runner struct {
 	PassEnv []string
 	// Policy is what the runner allows beyond the agents' settings.
 	Policy Policy
-	Logf   func(format string, args ...any)
+
+	// Workspace is the directory agents work in (the owner's repositories,
+	// e.g. ~/Developer); "" keeps each agent in its private work
+	// directory. WorkspaceFor overrides it per agent handle.
+	Workspace    string
+	WorkspaceFor map[string]string
+	// WorkspaceDeny adds globs to DefaultWorkspaceDeny.
+	WorkspaceDeny []string
+	// CodexNetwork gives Codex agents network access beyond their
+	// provider (git push, package installs).
+	CodexNetwork bool
+	// AllowHosts are extra hosts every run may reach under the outer
+	// sandbox.
+	AllowHosts []string
+	// Outer is the outer sandbox mechanism ("seatbelt", "bwrap"), or ""
+	// for none (the CLIs' own sandboxes only).
+	Outer string
+	// SandboxRead and SandboxWrite are extra home paths the outer sandbox
+	// lets CLIs read, or read and write.
+	SandboxRead, SandboxWrite []string
+	// Home is the user's home folder (default os.UserHomeDir).
+	Home string
+	Logf func(format string, args ...any)
 
 	// HeartbeatEvery is how often the runner and each run report in
 	// (default 30s). ClaimWait is the long-poll in seconds (default 25).
@@ -66,6 +89,8 @@ type Runner struct {
 	ownAgents map[string]bool
 	// urlNoted is set once the server's own URL was found to differ.
 	urlNoted bool
+	// codexReadsNoted is set once the Codex read warning was logged.
+	codexReadsNoted bool
 }
 
 // DefaultDir is ~/.local/share/agora-runner.
@@ -128,6 +153,14 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 	// Work directories hold agents' files and sessions: only this user.
 	_ = os.Chmod(r.Dir, 0o700)
+	if r.Home == "" {
+		r.Home, _ = os.UserHomeDir()
+	}
+	if h, err := filepath.EvalSymlinks(r.Home); err == nil {
+		r.Home = h
+	}
+	r.Policy.Outer = r.Outer != ""
+	r.describeSandbox()
 	st, err := LoadState(filepath.Join(r.Dir, "state.json"))
 	if err != nil {
 		return err
@@ -508,6 +541,9 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		r.logf("run %s: requested by %s, not the owner (access %s)", short(run.ID), run.Requester(), run.access())
 	}
 	work := r.WorkDir(run)
+	if w, err := filepath.EvalSymlinks(filepath.Dir(work)); err == nil {
+		work = filepath.Join(w, filepath.Base(work))
+	}
 	outbox := filepath.Join(work, "outbox")
 	if err := os.MkdirAll(outbox, 0o700); err != nil {
 		return nil, err
@@ -520,6 +556,17 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		return nil, err
 	}
 	defer os.RemoveAll(stateDir)
+	ws := r.workspace(run, work, outbox)
+	run.ws = ws
+	if rt == Codex && r.Outer == "" && ws.Shared {
+		r.mu.Lock()
+		first := !r.codexReadsNoted
+		r.codexReadsNoted = true
+		r.mu.Unlock()
+		if first {
+			r.logf("note: without the outer sandbox Codex cannot restrict reads: a Codex agent can read files outside %s (writes stay inside)", ws.Dir)
+		}
+	}
 
 	// Everything goes to the URL this runner was configured with, never to
 	// the URLs the run names: the server's BASE_URL may not be reachable
@@ -544,7 +591,8 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		if resumed {
 			last = sess.LastSeq
 		}
-		job := &Job{Run: run, WorkDir: work, StateDir: stateDir, Prompt: BuildPrompt(run, last), MCPURL: mcpURL, CodexHome: codexHome}
+		job := &Job{Run: run, WorkDir: ws.Dir, Scratch: work, StateDir: stateDir, Prompt: BuildPrompt(run, last), MCPURL: mcpURL, CodexHome: codexHome,
+			Deny: ws.Deny, Outer: r.Outer != "", CodexNetwork: r.CodexNetwork, NetHosts: r.netHosts(run, rt)}
 		if resumed {
 			job.SessionID = sess.SessionID
 		}
@@ -555,7 +603,12 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		if inv.LastMessage != "" {
 			os.Remove(inv.LastMessage)
 		}
+		inv, cleanup, err := r.confine(run, rt, inv, ws, stateDir, codexHome)
+		if err != nil {
+			return nil, fmt.Errorf("outer sandbox: %w", err)
+		}
 		stdout, stderr, runErr := r.runCLI(ctx, inv, env, run)
+		cleanup()
 		if ctx.Err() != nil {
 			if errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
 				return nil, fmt.Errorf("timed out after %s", r.Timeout)
@@ -808,8 +861,12 @@ func (r *Runner) deliver(ctx context.Context, run *Run, tag string, out *Output,
 	var notes []string
 	var blocked []string
 	n := 0
+	var denied globMatcher
+	if run.ws != nil {
+		denied = basenamePatterns(run.ws.Deny)
+	}
 	for _, f := range out.Files {
-		if BlockedFile(f) {
+		if BlockedFile(f) || denied.Match("/"+filepath.Base(f)) {
 			r.logf("%s: not uploading %s: the name looks like a secrets file", tag, filepath.Base(f))
 			notes = append(notes, fmt.Sprintf("(not attached: %s looks like a secrets file)", filepath.Base(f)))
 			blocked = append(blocked, f)
@@ -931,4 +988,184 @@ func looksText(b []byte) bool {
 		i += size
 	}
 	return true
+}
+
+// workspace decides where a run's CLI works.
+func (r *Runner) workspace(run *Run, scratch, outbox string) *Workspace {
+	dir := r.Workspace
+	if d, ok := r.WorkspaceFor[run.Agent.Handle]; ok {
+		dir = d
+	}
+	ws := &Workspace{Dir: scratch, Scratch: scratch, Outbox: outbox}
+	if dir != "" {
+		ws.Dir, ws.Shared = dir, true
+	}
+	ws.Deny = DenyPatterns(ws.Dir, r.Home, append(slices.Clone(DefaultWorkspaceDeny), r.WorkspaceDeny...))
+	return ws
+}
+
+// netHosts are the hosts a run may reach: its provider, the Agora server,
+// git hosts for agents with a shell, and --allow-host. Full access, and
+// Codex with --codex-network, may reach any host.
+func (r *Runner) netHosts(run *Run, rt string) []string {
+	access := run.access()
+	if access == AccessFull || (rt == Codex && r.CodexNetwork) {
+		return []string{"*"}
+	}
+	hosts := slices.Clone(providerHosts[rt])
+	if u, err := url.Parse(r.Client.BaseURL); err == nil && u.Hostname() != "" {
+		hosts = append(hosts, u.Hostname())
+	}
+	if access == AccessWorkspace && rt != Codex {
+		hosts = append(hosts, gitHosts...)
+	}
+	return append(hosts, r.AllowHosts...)
+}
+
+// confine wraps an invocation in the outer sandbox and starts the run's
+// network proxy. cleanup stops the proxy.
+func (r *Runner) confine(run *Run, rt string, inv *Invocation, ws *Workspace, stateDir, codexHome string) (*Invocation, func(), error) {
+	if r.Outer == "" {
+		return inv, func() {}, nil
+	}
+	j := r.jail(rt, ws, stateDir, codexHome)
+	if r.keychainFor(run, rt, r.netHosts(run, rt)) {
+		j.ROFiles = append(j.ROFiles, loginKeychain(r.Home))
+	}
+	if run.access() == AccessFull || !ws.Shared {
+		j.NoWrite = nil
+	}
+	cleanup := func() {}
+	hosts := r.netHosts(run, rt)
+	if r.Outer == "seatbelt" && !slices.Contains(hosts, "*") {
+		p := &Proxy{Allow: hosts, Logf: func(f string, a ...any) { r.logf("run %s: "+f, append([]any{short(run.ID)}, a...)...) }}
+		if err := p.Start(); err != nil {
+			return nil, nil, err
+		}
+		j.ProxyPort = p.Port()
+		u := p.URL()
+		inv.Env = append(inv.Env, "HTTPS_PROXY="+u, "HTTP_PROXY="+u, "https_proxy="+u, "http_proxy="+u, "ALL_PROXY="+u, "all_proxy="+u,
+			"NO_PROXY=localhost,127.0.0.1,::1", "no_proxy=localhost,127.0.0.1,::1")
+		cleanup = p.Close
+	}
+	out, err := j.wrap(r.Outer, inv)
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	return out, cleanup, nil
+}
+
+// keychainFor reports whether a run may read the login Keychain file:
+// Claude Code needs it to sign in (unless CLAUDE_CODE_OAUTH_TOKEN or
+// ANTHROPIC_API_KEY is set), and git needs it to push over HTTPS. A shell
+// in such a run can ask the Keychain for what the security tool and git's
+// credential helper may read; see docs/kolo.md.
+func (r *Runner) keychainFor(run *Run, rt string, hosts []string) bool {
+	if rt == Claude {
+		token := false
+		for _, kv := range r.Environ {
+			if strings.HasPrefix(kv, "CLAUDE_CODE_OAUTH_TOKEN=") || strings.HasPrefix(kv, "ANTHROPIC_API_KEY=") {
+				token = len(kv) > strings.Index(kv, "=")+1
+			}
+		}
+		if !token {
+			return true
+		}
+	}
+	if run.access() == AccessChat {
+		return false
+	}
+	return slices.Contains(hosts, "*") || slices.Contains(hosts, "github.com")
+}
+
+// jail is the outer sandbox's file policy for a run.
+func (r *Runner) jail(rt string, ws *Workspace, stateDir, codexHome string) *Jail {
+	rw, ro, roFiles, patterns := cliState(rt, r.Home, codexHome)
+	tro, trw := toolchains(r.Home)
+	j := &Jail{Home: r.Home, RWPatterns: patterns, ROFiles: roFiles, Deny: ws.Deny}
+	j.RO = append(append(append(j.RO, ro...), tro...), r.SandboxRead...)
+	j.RW = append(append(append(j.RW, trw...), rw...), r.SandboxWrite...)
+	j.RW = append(j.RW, ws.Dir, ws.Scratch, stateDir)
+	j.NoWrite = DenyPatterns(ws.Dir, r.Home, writeProtected)
+	return j
+}
+
+// describeSandbox logs the workspace, deny list and sandbox at start, and
+// scans each workspace for secret-looking files the deny list misses.
+func (r *Runner) describeSandbox() {
+	switch r.Outer {
+	case "seatbelt":
+		r.logf("outer sandbox: Seatbelt (sandbox-exec): your home folder is closed to agents except their workspace, scratch and CLI state; network only through the runner's allow-list proxy")
+	case "bwrap":
+		r.logf("outer sandbox: bubblewrap: your home folder is hidden from agents except their workspace, scratch and CLI state (no network filtering on Linux)")
+	default:
+		r.logf("WARNING: no outer sandbox (--outer-sandbox=false): agents are confined only by their CLI's own sandbox, and Codex can read your home folder")
+	}
+	dirs := map[string]bool{}
+	if r.Workspace != "" {
+		dirs[r.Workspace] = true
+		r.logf("workspace: %s (agents work here; their outbox and notes stay in %s)", r.Workspace, r.Dir)
+	}
+	var hs []string
+	for h, d := range r.WorkspaceFor {
+		hs = append(hs, "@"+h+"="+d)
+		dirs[d] = true
+	}
+	sort.Strings(hs)
+	if len(hs) > 0 {
+		r.logf("workspace for %s", strings.Join(hs, ", "))
+	}
+	if len(dirs) == 0 {
+		r.logf("workspace: none (each agent works in its private directory under %s; --workspace ~/Developer shares your projects)", r.Dir)
+	}
+	var shown []string
+	for _, g := range DefaultWorkspaceDeny {
+		if !strings.HasPrefix(g, "**/credentials*.") && !strings.HasPrefix(g, "**/secrets*.") {
+			shown = append(shown, g)
+		}
+	}
+	shown = append(shown, "**/{credentials,secrets}*.{"+strings.Join(secretDataExts, ",")+"}")
+	r.logf("denied in workspaces (read, write and upload): %s", strings.Join(append(shown, r.WorkspaceDeny...), " "))
+	r.logf("write-protected in shared workspaces: %s", strings.Join(writeProtected, " "))
+	if r.CodexNetwork {
+		r.logf("--codex-network: Codex agents may reach any host")
+	}
+	var ds []string
+	for d := range dirs {
+		ds = append(ds, d)
+	}
+	sort.Strings(ds)
+	for _, d := range ds {
+		deny := DenyPatterns(d, r.Home, append(slices.Clone(DefaultWorkspaceDeny), r.WorkspaceDeny...))
+		res := ScanWorkspace(d, deny, 6, 50000, 3*time.Second)
+		more := ""
+		if res.Truncated {
+			more = " (scan stopped early; there may be more)"
+		}
+		if len(res.Denied) > 0 {
+			r.logf("%s: %d secret-looking files, denied to agents%s: %s", d, len(res.Denied), more, listShort(res.Denied, d, 8))
+		}
+		if len(res.Uncovered) > 0 {
+			r.logf("WARNING: %s: %d secret-looking files NOT on the deny list%s: %s; add --workspace-deny for them", d, len(res.Uncovered), more, listShort(res.Uncovered, d, 8))
+		}
+		if len(res.Denied) == 0 && len(res.Uncovered) == 0 {
+			r.logf("%s: no secret-looking files found%s", d, more)
+		}
+	}
+}
+
+func listShort(paths []string, base string, n int) string {
+	var out []string
+	for i, p := range paths {
+		if i == n {
+			out = append(out, fmt.Sprintf("and %d more", len(paths)-n))
+			break
+		}
+		if rel, err := filepath.Rel(base, p); err == nil {
+			p = rel
+		}
+		out = append(out, p)
+	}
+	return strings.Join(out, ", ")
 }

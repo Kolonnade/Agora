@@ -24,6 +24,21 @@ type Profile struct {
 	// Daemon configures `kolo daemon` for this profile. Nil means the daemon
 	// ignores the profile.
 	Daemon *Daemon `json:"daemon,omitempty"`
+	// Runner configures `kolo runner` for this profile.
+	Runner *Runner `json:"runner,omitempty"`
+}
+
+// Runner holds `kolo runner` settings kept with a profile. Command-line
+// flags override Workspace and add to the rest.
+type Runner struct {
+	// Workspace is the directory agents work in, e.g. ~/Developer.
+	Workspace string `json:"workspace,omitempty"`
+	// WorkspaceFor overrides the workspace per agent handle.
+	WorkspaceFor map[string]string `json:"workspace_for,omitempty"`
+	// WorkspaceDeny are extra globs agents may never read, write or upload.
+	WorkspaceDeny []string `json:"workspace_deny,omitempty"`
+	// CodexNetwork gives Codex agents open network access.
+	CodexNetwork bool `json:"codex_network,omitempty"`
 }
 
 // Daemon is what `kolo daemon` runs for each inbox item. The command comes

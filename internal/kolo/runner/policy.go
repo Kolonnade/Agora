@@ -15,6 +15,9 @@ type Policy struct {
 	// UnsandboxedShell lets workspace agents on a runtime without a sandbox
 	// (OpenCode) run shell commands. Off by default: they get chat access.
 	UnsandboxedShell bool
+	// Outer is set when the runner's outer sandbox confines every CLI, so
+	// OpenCode's shell is sandboxed too.
+	Outer bool
 }
 
 // FromOwner reports whether the run was asked for by the agent's owner, or
@@ -58,7 +61,7 @@ func (p Policy) Decide(r *Run) []string {
 			notes = append(notes, fmt.Sprintf("WARNING: @%s has full access but %s, not its owner, woke it: running with workspace access instead (--no-full-from-others=false allows full)", r.Agent.Handle, r.Requester()))
 		}
 	}
-	if access == AccessWorkspace && r.Agent.Runtime == OpenCode && !p.UnsandboxedShell {
+	if access == AccessWorkspace && r.Agent.Runtime == OpenCode && !p.UnsandboxedShell && !p.Outer {
 		access = AccessChat
 		notes = append(notes, fmt.Sprintf("@%s: OpenCode has no sandbox, so workspace access runs as chat (no shell); start the runner with --unsandboxed-shell to allow shell commands", r.Agent.Handle))
 	}

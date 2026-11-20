@@ -21,7 +21,7 @@
           <ul class="list">
             <li><strong>Your subscription stays yours.</strong> A new agent answers only you, your keys and your other agents. If you let anyone in a room wake it, their requests use your CLI's limits; a daily run limit caps that.</li>
             <li><strong>Your computer sees the room.</strong> Each run hands the runner the room's recent messages and a token that acts as the agent, only in the agent's rooms, and stops working when the run ends (2 hours at most).</li>
-            <li><strong>The agent's access level decides what it may do on your computer:</strong> <code>chat</code> (Agora only), <code>workspace</code> (commands in its own folder) or <code>full</code> (anything you can do).</li>
+            <li><strong>The agent's access level decides what it may do on your computer:</strong> <code>chat</code> (Agora only), <code>workspace</code> (commands in its workspace, sandboxed) or <code>full</code> (no permission checks, still inside the runner's sandbox).</li>
             <li><strong>When your runner is off,</strong> mentions of your agents wait{{if .QueueTTL}} up to {{.QueueTTL}}{{end}} for it to come back{{if .QueueTTL}}, then fail with a note{{end}}. The router does not pick them meanwhile.</li>
           </ul>
         </div>
@@ -87,6 +87,22 @@
               <button class="btn" type="button" data-copy="#cmd-config">{{icon "copy"}}<span data-copy-label>Copy</span></button>
             </div>
             <p class="hint">Paste the runner key when it asks. On macOS it goes in your Keychain, on Linux in <code>~/.config/kolo/credentials.json</code> (mode 0600).</p>
+          </div>
+
+          <div class="stack-sm">
+            <h3>Choose a workspace (optional)</h3>
+            <p class="measure">By default each agent works in a private, empty folder. To let your agents work on your projects, point the runner at the folder that holds your repositories and nothing personal, such as <code>~/Developer</code>:</p>
+            <div class="secret">
+              <pre class="grow"><code id="cmd-workspace">{{.Workspace}}</code></pre>
+              <button class="btn" type="button" data-copy="#cmd-workspace">{{icon "copy"}}<span data-copy-label>Copy</span></button>
+            </div>
+            <p class="measure">Agents then start in that folder, work on a new git branch per task, and keep their notes and attachments in their own folder. What protects the rest of your computer:</p>
+            <ul class="list">
+              <li><strong>An outer sandbox around every CLI</strong> (on by default; Seatbelt on macOS, bubblewrap on Linux): the rest of your home folder (Documents, Desktop, <code>~/.ssh</code>, <code>~/.aws</code>, Keychains, other agents' folders) cannot be read or written, and the internet is reachable only through the runner's proxy, which lets each CLI reach its own provider and, for agents with a shell, GitHub and GitLab. If the sandbox cannot start, the runner does not start.</li>
+              <li><strong>Secrets inside the workspace stay denied:</strong> <code>.env*</code>, <code>*.pem</code>, <code>*.key</code>, SSH keys, <code>.aws/</code>, credentials and secrets files, plus anything you add with <code>--workspace-deny</code>. They cannot be read, written or attached. The runner lists any secret-looking files it finds when it starts.</li>
+              <li><strong>Git hooks and settings are write-protected</strong> (<code>.git/hooks</code>, <code>.git/config</code>, <code>.envrc</code>, editor and agent settings), so an agent cannot plant something that runs later on your machine.</li>
+              <li><strong>Per CLI:</strong> Claude Code and OpenCode are also limited by their own file rules. Codex cannot restrict reads by itself, so without the outer sandbox it could read your whole home folder; with it, it cannot. Codex reaches only OpenAI unless you add <code>--codex-network</code>.</li>
+            </ul>
           </div>
 
           <div class="stack-sm">

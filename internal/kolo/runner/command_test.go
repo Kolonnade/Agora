@@ -49,7 +49,7 @@ func TestBuildClaude(t *testing.T) {
 	}
 	for flag, want := range map[string]string{"--output-format": "json", "--model": "claude-opus-5-5", "--effort": "high",
 		"--append-system-prompt": j.Prompt.System, "--permission-mode": "dontAsk", "--permission-prompts": "none",
-		"--tools": "Read,Write,Edit,Glob,Grep,Bash,WebFetch,WebSearch", "--settings": claudeSandbox} {
+		"--tools": "Read,Write,Edit,Glob,Grep,Bash,WebFetch,WebSearch", "--settings": claudeSettings(j, true)} {
 		if v, ok := flagValue(a, flag); !ok || v != want {
 			t.Errorf("%s = %q, want %q", flag, v, want)
 		}
@@ -88,8 +88,8 @@ func TestBuildClaude(t *testing.T) {
 	if v, _ := flagValue(a, "--tools"); strings.Contains(v, "Bash") {
 		t.Errorf("chat has Bash: %q", v)
 	}
-	if slices.Contains(a, "--settings") {
-		t.Error("chat should not need the sandbox")
+	if v, _ := flagValue(a, "--settings"); strings.Contains(v, `"sandbox"`) {
+		t.Errorf("chat has no shell to sandbox: %s", v)
 	}
 
 	j = job(t, Claude, AccessFull, "", "", "")

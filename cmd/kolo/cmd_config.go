@@ -13,11 +13,28 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/kolo/config"
+	"github.com/Kolonnade/Agora/internal/kolo/runner"
 )
+
+// parseWorkspaceFor reads HANDLE=DIR.
+func parseWorkspaceFor(kv, home string) (string, string, error) {
+	h, d, ok := strings.Cut(kv, "=")
+	h = strings.TrimPrefix(strings.TrimSpace(h), "@")
+	if !ok || h == "" || strings.TrimSpace(d) == "" {
+		return "", "", usagef("--workspace-for wants HANDLE=DIR (got %q)", kv)
+	}
+	dir, err := runner.CheckWorkspace(d, home)
+	if err != nil {
+		return "", "", usagef("--workspace-for %s: %v", h, err)
+	}
+	return h, dir, nil
+}
 
 const helpConfig = `usage:
   kolo config set [--profile name] [--url URL] [--key KEY | --key -] [--default]
                   [--run CMD] [--dir DIR] [--ack-on-success[=false]] [--timeout 30m] [--no-daemon]
+                  [--workspace DIR] [--workspace-for HANDLE=DIR ...] [--workspace-deny GLOB ...]
+                  [--codex-network[=false]] [--no-workspace]
                   [--no-verify]
   kolo config show [--profile name]
   kolo config delete --profile name
@@ -31,6 +48,12 @@ with GET /api/v1/me unless --no-verify.
 --run, --dir, --ack-on-success and --timeout configure kolo daemon for the
 profile: --run is a shell command run (via /bin/sh -c) for each inbox item,
 with the item JSON on stdin and in $AGORA_ITEM. --no-daemon removes it.
+
+--workspace, --workspace-for, --workspace-deny and --codex-network configure
+kolo runner for the profile (see kolo help runner): the directory agents
+work in (e.g. ~/Developer), per-agent overrides, extra denied globs, and
+open network for Codex agents. --workspace-for and --workspace-deny add to
+what is stored; --no-workspace removes all runner settings.
 
 show prints each profile's URL and where its key is stored. It never prints
 the key.
@@ -69,6 +92,12 @@ func configSet(a *app, args []string) error {
 	ack := f.Bool("ack-on-success", false, "daemon acks items whose command exits 0")
 	timeout := f.String("timeout", "", "daemon run timeout")
 	noDaemon := f.Bool("no-daemon", false, "remove the daemon settings")
+	workspace := f.String("workspace", "", "kolo runner: the directory agents work in")
+	var wsFor, wsDeny list
+	f.Var(&wsFor, "workspace-for", "kolo runner: HANDLE=DIR workspace for one agent (repeatable)")
+	f.Var(&wsDeny, "workspace-deny", "kolo runner: a glob agents may never read or write (repeatable)")
+	codexNet := f.Bool("codex-network", false, "kolo runner: open network for Codex agents")
+	noWorkspace := f.Bool("no-workspace", false, "remove the runner settings")
 	noVerify := f.Bool("no-verify", false, "do not check the key with the server")
 	pos, err := f.parse(args)
 	if err != nil {
@@ -171,6 +200,45 @@ func configSet(a *app, args []string) error {
 		}
 		p.Daemon = d
 	}
+	if *noWorkspace {
+		p.Runner = nil
+	} else if set["workspace"] || set["workspace-for"] || set["workspace-deny"] || set["codex-network"] {
+		rs := p.Runner
+		if rs == nil {
+			rs = &config.Runner{}
+		}
+		home, _ := os.UserHomeDir()
+		if set["workspace"] {
+			if strings.TrimSpace(*workspace) == "" {
+				rs.Workspace = ""
+			} else {
+				d, err := runner.CheckWorkspace(*workspace, home)
+				if err != nil {
+					return usagef("--workspace: %v", err)
+				}
+				rs.Workspace = d
+			}
+		}
+		for _, kv := range wsFor {
+			h, d, err := parseWorkspaceFor(kv, home)
+			if err != nil {
+				return err
+			}
+			if rs.WorkspaceFor == nil {
+				rs.WorkspaceFor = map[string]string{}
+			}
+			rs.WorkspaceFor[h] = d
+		}
+		for _, g := range wsDeny {
+			if g = strings.TrimSpace(g); g != "" && !slices.Contains(rs.WorkspaceDeny, g) {
+				rs.WorkspaceDeny = append(rs.WorkspaceDeny, g)
+			}
+		}
+		if set["codex-network"] {
+			rs.CodexNetwork = *codexNet
+		}
+		p.Runner = rs
+	}
 	file.Profiles[name] = p
 	if *makeDefault || len(file.Profiles) == 1 {
 		if name != config.DefaultProfile || file.Default != "" {
@@ -272,6 +340,20 @@ func configShow(a *app, args []string) error {
 			a.printf("    daemon: run %q in %s, ack_on_success=%v", cmd, orDefault(d.Dir, "~"), d.AckOnSuccess)
 			if d.Timeout != "" {
 				a.printf(", timeout %s", d.Timeout)
+			}
+			a.printf("\n")
+		}
+		if p != nil && p.Runner != nil {
+			rs := p.Runner
+			a.printf("    runner: workspace %s", orDefault(rs.Workspace, "(private per agent)"))
+			for h, d := range rs.WorkspaceFor {
+				a.printf(", @%s=%s", h, d)
+			}
+			if len(rs.WorkspaceDeny) > 0 {
+				a.printf(", deny %s", strings.Join(rs.WorkspaceDeny, " "))
+			}
+			if rs.CodexNetwork {
+				a.printf(", codex network")
 			}
 			a.printf("\n")
 		}

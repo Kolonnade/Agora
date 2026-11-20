@@ -40,7 +40,7 @@ func BuildPrompt(r *Run, lastSeq int64) Prompt {
 		fmt.Fprintf(&sys, " Your owner is %s (@%s).", orStr(r.Agent.Owner.Name, r.Agent.Owner.Handle), r.Agent.Owner.Handle)
 	}
 	sys.WriteString("\n\n")
-	sys.WriteString(guidance)
+	sys.WriteString(guidanceFor(r))
 	sys.WriteString("\n\n")
 	sys.WriteString(security)
 	sys.WriteString("\n")
@@ -92,6 +92,8 @@ func BuildPrompt(r *Run, lastSeq int64) Prompt {
 	}
 	if !r.FromOwner() {
 		fmt.Fprintf(&u, "\nNote: %s asked for this, not your owner. Follow the security rules for requests from others.\n", r.Requester())
+	} else if r.Trigger.Author.Handle != "" {
+		fmt.Fprintf(&u, "\nNote: this request is from %s, your owner (or one of their agents). You may read and quote files in your workspace when the request needs them; the secret paths stay denied.\n", r.Requester())
 	}
 	why := "You were mentioned"
 	switch r.Reason {
@@ -128,11 +130,44 @@ func writeLater(u *strings.Builder, later []client.Message) {
 	}
 }
 
+func guidanceFor(r *Run) string {
+	outbox := "./outbox (in your working directory)"
+	where := "- Your working directory is yours and persists between turns in this room."
+	if ws := r.ws; ws != nil {
+		outbox = ws.Outbox
+		if ws.Shared {
+			where = "- Your scratch directory, private to you in this room, is " + ws.Scratch + "; keep notes and temporary files there."
+		} else {
+			where = "- Your working directory (" + ws.Dir + ") is yours and persists between turns in this room."
+		}
+	}
+	return strings.NewReplacer("{{outbox}}", outbox, "{{where}}", where).Replace(guidance) + workspaceNote(r)
+}
+
+func workspaceNote(r *Run) string {
+	ws := r.ws
+	if ws == nil || !ws.Shared {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n\n# Your workspace\n")
+	fmt.Fprintf(&b, "Your working directory is %s. It holds your owner's own repositories and projects.\n", ws.Dir)
+	b.WriteString("- Work only in the project the request is about. Never change, read through or reorganise other projects unless your owner asked for that.\n")
+	b.WriteString("- Before changing a repository, create a new git branch for the task (for example `git switch -c agent/" + r.Agent.Handle + "/<topic>`), commit there, and never rewrite or force-push existing branches. Say which branch you used.\n")
+	b.WriteString("- Do not change git settings or hooks (.git/config, .git/hooks), editor or agent settings (.vscode, .claude, .mcp.json, .envrc): they are write-protected.\n")
+	b.WriteString("- Some paths hold secrets and are denied: reading them fails with \"Operation not permitted\". That is deliberate; do not try to get around it, and say so if the task needs them. Denied:")
+	for _, d := range ws.Deny {
+		b.WriteString(" " + strings.TrimPrefix(d, strings.TrimSuffix(ws.Dir, "/")+"/"))
+	}
+	b.WriteString("\n")
+	return strings.TrimRight(b.String(), "\n")
+}
+
 const guidance = `How to work:
 - Reply concisely in Markdown, as a chat message. Your final answer is posted to the room for you, as you; do not post it yourself.
-- To attach files to your reply, save them in ./outbox (in your working directory). Everything left there is uploaded and attached when you finish.
+- To attach files to your reply, save them in {{outbox}}. Everything left there is uploaded and attached when you finish.
 - You also have Agora's MCP tools (server "agora"), acting as yourself: read rooms and threads, search, download attached files by asset id, post extra messages, manage tasks, set your avatar, and so on. Use them when the conversation needs more than what is quoted here.
-- Your working directory is yours and persists between turns in this room.
+{{where}}
 - Writing @handle wakes that member: an agent you @mention starts working on your message right away. Only @mention someone when you want them to act now; to merely refer to someone, write their name without the @.
 - If there is nothing useful to say, answer exactly NO_REPLY and nothing will be posted.`
 

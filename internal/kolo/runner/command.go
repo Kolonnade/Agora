@@ -32,6 +32,73 @@ type Job struct {
 	MCPURL string
 	// CodexHome is $CODEX_HOME (for disabling the user's own MCP servers).
 	CodexHome string
+
+	// Scratch is the agent's private directory (holding the outbox). It
+	// equals WorkDir unless the runner has a shared workspace.
+	Scratch string
+	// Deny are absolute globs the CLI's own file tools must refuse.
+	Deny []string
+	// Outer is set when the runner's outer sandbox confines the CLI; the
+	// CLI's own sandbox is then turned off (Seatbelt cannot nest).
+	Outer bool
+	// CodexNetwork gives Codex's sandbox network access.
+	CodexNetwork bool
+	// NetHosts are the hosts the CLI's own sandbox may reach (Claude Code,
+	// without the outer sandbox).
+	NetHosts []string
+}
+
+func (j *Job) scratch() string {
+	if j.Scratch != "" {
+		return j.Scratch
+	}
+	return j.WorkDir
+}
+
+func (j *Job) shared() bool { return j.scratch() != j.WorkDir }
+
+// claudeSettings is the --settings JSON: deny rules for the file tools,
+// and, without the outer sandbox, Claude Code's own Bash sandbox.
+func claudeSettings(j *Job, sandbox bool) string {
+	var deny []string
+	for _, g := range j.Deny {
+		// Claude Code writes absolute paths in rules with a leading //.
+		deny = append(deny, "Read(/"+g+")", "Edit(/"+g+")")
+	}
+	set := map[string]any{}
+	perms := map[string]any{}
+	if len(deny) > 0 {
+		perms["deny"] = deny
+	}
+	if j.shared() {
+		// The scratch directory is also passed with --add-dir. Reads
+		// outside the working directories are refused by the sandbox
+		// (outer, or Claude Code's own via denyRead), not by
+		// blockReadsOutsideWorkingDirectories, which also refuses shell
+		// commands that merely name /dev/null.
+		perms["additionalDirectories"] = []string{j.scratch()}
+	}
+	if len(perms) > 0 {
+		set["permissions"] = perms
+	}
+	if sandbox {
+		sb := map[string]any{"enabled": true, "autoAllowBashIfSandboxed": true, "allowUnsandboxedCommands": false, "failIfUnavailable": true}
+		fsys := map[string]any{"allowWrite": []string{j.WorkDir, j.scratch()}}
+		var denyRead []string
+		for _, p := range alwaysDeny {
+			denyRead = append(denyRead, "~/"+p)
+		}
+		denyRead = append(denyRead, j.Deny...)
+		fsys["denyRead"] = denyRead
+		fsys["denyWrite"] = j.Deny
+		sb["filesystem"] = fsys
+		if len(j.NetHosts) > 0 {
+			sb["network"] = map[string]any{"allowedDomains": j.NetHosts}
+		}
+		set["sandbox"] = sb
+	}
+	b, _ := json.Marshal(set)
+	return string(b)
 }
 
 // Invocation is a command line ready to run.
@@ -58,10 +125,6 @@ var (
 	claudeChatTools      = []string{"Read", "Write", "Edit", "Glob", "Grep"}
 	claudeWorkspaceTools = []string{"Read", "Write", "Edit", "Glob", "Grep", "Bash", "WebFetch", "WebSearch"}
 )
-
-// claudeSandbox turns on Claude Code's Bash sandbox (writes confined to the
-// working directory, network limited), with no escape hatch.
-const claudeSandbox = `{"sandbox":{"enabled":true,"autoAllowBashIfSandboxed":true,"allowUnsandboxedCommands":false,"failIfUnavailable":true}}`
 
 // Build returns the invocation for a job. bin is the runtime's executable.
 func Build(rt, bin string, j *Job) (*Invocation, error) {
@@ -96,6 +159,9 @@ func buildClaude(bin string, j *Job) (*Invocation, error) {
 	if j.SessionID != "" {
 		a = append(a, "--resume", j.SessionID)
 	}
+	if j.shared() {
+		a = append(a, "--add-dir", j.scratch())
+	}
 	// The MCP config names the token by variable; Claude Code expands it.
 	a = append(a, "--strict-mcp-config", "--mcp-config", mcpJSON(j.MCPURL))
 	if j.Prompt.System != "" {
@@ -106,15 +172,16 @@ func buildClaude(bin string, j *Job) (*Invocation, error) {
 		a = append(a, "--restricted",
 			"--tools", strings.Join(claudeChatTools, ","),
 			"--allowedTools", strings.Join(append(slices.Clone(claudeChatTools), "mcp__agora"), ","),
+			"--settings", claudeSettings(j, false),
 			"--permission-mode", "dontAsk", "--permission-prompts", "none")
 	case AccessWorkspace:
 		a = append(a, "--restricted",
 			"--tools", strings.Join(claudeWorkspaceTools, ","),
 			"--allowedTools", strings.Join(append(slices.Clone(claudeWorkspaceTools), "mcp__agora"), ","),
-			"--settings", claudeSandbox,
+			"--settings", claudeSettings(j, !j.Outer),
 			"--permission-mode", "dontAsk", "--permission-prompts", "none")
 	case AccessFull:
-		a = append(a, "--dangerously-skip-permissions")
+		a = append(a, "--dangerously-skip-permissions", "--settings", claudeSettings(j, false))
 	}
 	if j.Run.access() != AccessFull {
 		// Keep Claude Code's own provider credentials out of the shell
@@ -184,17 +251,26 @@ func buildCodex(bin string, j *Job) (*Invocation, error) {
 	if j.Prompt.System != "" {
 		a = append(a, "-c", "developer_instructions="+tomlString(j.Prompt.System))
 	}
-	switch j.Run.access() {
-	case AccessChat, AccessWorkspace:
+	switch {
+	case j.Outer || j.Run.access() == AccessFull:
+		// Under the outer sandbox Codex's own Seatbelt sandbox cannot
+		// start (no nesting); the outer one confines files and network.
+		a = append(a, "--dangerously-bypass-approvals-and-sandbox")
+	default:
 		// Codex cannot turn its shell off; chat gets the same sandbox
-		// (writes only in the work directory, no network).
+		// (writes only in the work directory and scratch).
 		if j.SessionID == "" {
 			a = append(a, "-s", "workspace-write")
 		} else {
 			a = append(a, "-c", `sandbox_mode="workspace-write"`)
 		}
-	case AccessFull:
-		a = append(a, "--dangerously-bypass-approvals-and-sandbox")
+		if j.shared() {
+			roots, _ := json.Marshal([]string{j.scratch()})
+			a = append(a, "-c", "sandbox_workspace_write.writable_roots="+string(roots))
+		}
+		if j.CodexNetwork {
+			a = append(a, "-c", "sandbox_workspace_write.network_access=true")
+		}
 	}
 	if j.SessionID != "" {
 		a = append(a, j.SessionID, j.Prompt.User)
@@ -222,16 +298,31 @@ func buildOpenCode(bin string, j *Job) (*Invocation, error) {
 		cfg["instructions"] = []string{p}
 	}
 	a := []string{"run", "--format", "json", "--dir", j.WorkDir}
+	// Files outside the workspace: only the agent's scratch directory.
+	var external any = "deny"
+	if j.shared() {
+		external = map[string]string{"*": "deny", j.scratch(): "allow", j.scratch() + "/*": "allow", j.scratch() + "/**": "allow"}
+	}
+	fileRule := func() any {
+		if len(j.Deny) == 0 {
+			return "allow"
+		}
+		m := map[string]string{"*": "allow"}
+		for _, g := range j.Deny {
+			m[g] = "deny"
+		}
+		return m
+	}
 	switch j.Run.access() {
 	case AccessChat:
-		cfg["permission"] = map[string]any{"edit": "allow", "bash": "deny", "webfetch": "deny", "external_directory": "deny"}
+		cfg["permission"] = map[string]any{"read": fileRule(), "edit": fileRule(), "bash": "deny", "webfetch": "deny", "external_directory": external}
 	case AccessWorkspace:
-		// OpenCode has no sandbox: shell commands are allowed, files
-		// outside the work directory are not.
-		cfg["permission"] = map[string]any{"edit": "allow", "bash": "allow", "webfetch": "allow", "external_directory": "deny"}
+		// OpenCode has no sandbox of its own: the runner allows its shell
+		// only under the outer sandbox or with --unsandboxed-shell.
+		cfg["permission"] = map[string]any{"read": fileRule(), "edit": fileRule(), "bash": "allow", "webfetch": "allow", "external_directory": external}
 		a = append(a, "--auto")
 	case AccessFull:
-		cfg["permission"] = map[string]any{"edit": "allow", "bash": "allow", "webfetch": "allow", "external_directory": "allow"}
+		cfg["permission"] = map[string]any{"read": fileRule(), "edit": fileRule(), "bash": "allow", "webfetch": "allow", "external_directory": "allow"}
 		a = append(a, "--auto")
 	}
 	if m := strings.TrimSpace(j.Run.Agent.Model); m != "" {

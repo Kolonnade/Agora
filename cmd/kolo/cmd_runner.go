@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"html"
 	"log"
 	"net"
@@ -18,6 +19,9 @@ import (
 const helpRunner = `usage: kolo runner [--profile name] [--name NAME] [--concurrency 3] [--timeout 20m]
                    [--runtime claude,codex,opencode] [--dir DIR] [--env NAME ...]
                    [--pass-env NAME ...] [--no-full-from-others=false] [--unsandboxed-shell]
+                   [--workspace DIR] [--workspace-for HANDLE=DIR ...] [--workspace-deny GLOB ...]
+                   [--codex-network] [--allow-host HOST ...] [--outer-sandbox=false]
+                   [--sandbox-read PATH ...] [--sandbox-write PATH ...]
                    [--print-launchd | --print-systemd]
 
 Runs hosted Agora agents on this machine. The profile's key needs the
@@ -55,11 +59,37 @@ dropped. --env NAME passes another non-secret variable to every run;
 --pass-env NAME passes a secret one, and only to agents with full access.
 Sign in to each CLI first as the user that runs kolo runner.
 
+Workspace. By default each agent works in a private, empty directory under
+--dir. --workspace ~/Developer makes the CLI start in that directory instead
+(your repositories); --workspace-for elliot=~/Developer/app sets one
+agent's. Agents keep their notes and outbox in their private directory and
+are told to work on a git branch per task. Store the setting with
+kolo config set --workspace. Inside a workspace these stay unreadable,
+unwritable and are never uploaded: .env*, *.pem, *.key, *.p12, SSH keys,
+.aws/, .ssh/, credentials and secrets data files, Secrets*.md, plus each
+--workspace-deny glob (relative to the workspace, or ~/...). Git hooks and
+config, .envrc and editor/agent settings are write-protected. At start the
+runner lists secret-looking files it finds and which ones the list misses.
+
+Outer sandbox (on by default). Every CLI runs inside the runner's own
+sandbox: Seatbelt (sandbox-exec) on macOS, bubblewrap on Linux. The home
+folder is closed except the workspace, the agent's directory, the CLI's
+own state (~/.claude, ~/.codex, ~/.local/share/opencode, ...), Git settings
+and toolchains (read only) and build caches; secrets in the workspace stay
+denied. On macOS the network is limited to a per-run proxy that allows the
+CLI's provider, Agora, GitHub/GitLab for agents with a shell, and
+--allow-host; full access and --codex-network open it. Seatbelt does not
+nest, so the CLIs' own sandboxes are turned off under it. If the sandbox
+cannot start, the runner refuses to start; --outer-sandbox=false falls back
+to the CLIs' own sandboxes (Codex can then read your home folder). Linux
+has no network filtering. --sandbox-read and --sandbox-write open more home
+paths.
+
 --no-full-from-others (on by default) runs an agent with full access at
 workspace access when someone other than its owner, or the owner's own
 agents, woke it; --no-full-from-others=false keeps full access and logs a
-warning each such run. OpenCode has no sandbox, so its workspace agents run
-as chat (no shell) unless --unsandboxed-shell is given.
+warning each such run. Without the outer sandbox, OpenCode (which has none
+of its own) runs workspace agents as chat unless --unsandboxed-shell.
 
 It talks to the profile's URL only (HTTPS, through HTTPS_PROXY if set),
 long-polls for at most 25 s at a time, and when the server is unreachable
@@ -82,7 +112,16 @@ func cmdRunner(a *app, args []string) error {
 	var passEnv list
 	f.Var(&passEnv, "pass-env", "pass this secret environment variable to agents with full access (repeatable)")
 	noFullFromOthers := f.Bool("no-full-from-others", true, "run full-access agents at workspace access when someone other than the owner woke them")
-	unsandboxed := f.Bool("unsandboxed-shell", false, "let workspace agents on runtimes without a sandbox (OpenCode) run shell commands")
+	unsandboxed := f.Bool("unsandboxed-shell", false, "without the outer sandbox, let OpenCode workspace agents run shell commands")
+	workspace := f.String("workspace", "", "the directory agents work in, e.g. ~/Developer (default: a private directory per agent)")
+	var wsFor, wsDeny, allowHosts, sbRead, sbWrite list
+	f.Var(&wsFor, "workspace-for", "HANDLE=DIR: this agent's workspace (repeatable)")
+	f.Var(&wsDeny, "workspace-deny", "a glob agents may never read, write or upload (repeatable)")
+	codexNet := f.Bool("codex-network", false, "give Codex agents open network access (git push, package installs)")
+	outer := f.Bool("outer-sandbox", true, "confine every CLI in the runner's own sandbox (Seatbelt on macOS, bubblewrap on Linux)")
+	f.Var(&allowHosts, "allow-host", "another host runs may reach through the outer sandbox (repeatable; *.example.com for subdomains)")
+	f.Var(&sbRead, "sandbox-read", "another home path the outer sandbox lets CLIs read (repeatable)")
+	f.Var(&sbWrite, "sandbox-write", "another home path the outer sandbox lets CLIs read and write (repeatable)")
 	launchd := f.Bool("print-launchd", false, "print a launchd LaunchAgent plist")
 	systemd := f.Bool("print-systemd", false, "print a systemd user unit")
 	if pos, err := f.parse(args); err != nil {
@@ -138,19 +177,73 @@ func cmdRunner(a *app, args []string) error {
 		}
 	}
 	logger := log.New(a.stderr, "kolo runner: ", log.LstdFlags)
+	home, _ := os.UserHomeDir()
+	ws, wsMap, deny := "", map[string]string{}, []string{}
+	cnet := *codexNet
+	if rs := res.Profile; rs != nil && rs.Runner != nil {
+		ws, deny, cnet = rs.Runner.Workspace, append(deny, rs.Runner.WorkspaceDeny...), cnet || rs.Runner.CodexNetwork
+		for h, dd := range rs.Runner.WorkspaceFor {
+			wsMap[h] = dd
+		}
+	}
+	if *workspace != "" {
+		ws = *workspace
+	}
+	if ws != "" {
+		if ws, err = runner.CheckWorkspace(ws, home); err != nil {
+			return usagef("--workspace: %v", err)
+		}
+	}
+	for _, kv := range wsFor {
+		h, dd, err := parseWorkspaceFor(kv, home)
+		if err != nil {
+			return err
+		}
+		wsMap[h] = dd
+	}
+	for h, dd := range wsMap {
+		if wsMap[h], err = runner.CheckWorkspace(dd, home); err != nil {
+			return usagef("workspace for @%s: %v", h, err)
+		}
+	}
+	deny = append(deny, wsDeny...)
+	expand := func(ps []string) []string {
+		var out []string
+		for _, p := range ps {
+			out = append(out, runner.ExpandHome(p, home))
+		}
+		return out
+	}
+	mech := ""
+	if *outer {
+		m, err := runner.OuterSandbox(a.ctx)
+		if err != nil {
+			return fmt.Errorf("the outer sandbox is unavailable: %v. Runs would not be confined, so the runner will not start. Fix it, or start with --outer-sandbox=false to rely on each CLI's own sandbox (Codex can then read your home folder)", err)
+		}
+		mech = m
+	}
 	r := &runner.Runner{
-		Client:      c,
-		Name:        n,
-		Hostname:    host,
-		Version:     versionString(),
-		Concurrency: *concurrency,
-		Timeout:     to,
-		Dir:         d,
-		Detector:    &runner.Detector{Only: only},
-		ExtraEnv:    envs,
-		PassEnv:     passEnv,
-		Policy:      runner.Policy{FullFromOthers: !*noFullFromOthers, UnsandboxedShell: *unsandboxed},
-		Logf:        func(format string, args ...any) { logger.Printf(format, args...) },
+		Client:        c,
+		Name:          n,
+		Hostname:      host,
+		Version:       versionString(),
+		Concurrency:   *concurrency,
+		Timeout:       to,
+		Dir:           d,
+		Detector:      &runner.Detector{Only: only},
+		ExtraEnv:      envs,
+		PassEnv:       passEnv,
+		Policy:        runner.Policy{FullFromOthers: !*noFullFromOthers, UnsandboxedShell: *unsandboxed},
+		Workspace:     ws,
+		WorkspaceFor:  wsMap,
+		WorkspaceDeny: deny,
+		CodexNetwork:  cnet,
+		AllowHosts:    allowHosts,
+		Outer:         mech,
+		SandboxRead:   expand(sbRead),
+		SandboxWrite:  expand(sbWrite),
+		Home:          home,
+		Logf:          func(format string, args ...any) { logger.Printf(format, args...) },
 	}
 	if to == 0 {
 		r.Timeout = 24 * time.Hour

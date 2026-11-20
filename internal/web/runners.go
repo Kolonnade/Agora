@@ -158,7 +158,7 @@ type runnersData struct {
 	// QueueTTL says how long a mention waits for a runner ("" when forever).
 	QueueTTL string
 	// Commands for each step, with this server's URL filled in.
-	Mac, Linux, Config, Start, Launchd, Systemd string
+	Mac, Linux, Config, Workspace, Start, Launchd, Systemd string
 }
 
 type runnerRow struct {
@@ -228,6 +228,7 @@ func (u *UI) renderRunners(w http.ResponseWriter, r *http.Request, v *viewer, st
 		"curl -fsS " + base + "/downloads/SHA256SUMS | grep \" kolo-linux-$arch$\" | sha256sum -c\n" +
 		"sudo install -m 0755 kolo-linux-$arch /usr/local/bin/kolo"
 	d.Config = "kolo config set --profile agora --url " + base + " --key -"
+	d.Workspace = "kolo config set --profile agora --workspace ~/Developer \\\n  --workspace-deny '~/Developer/AWS/**'   # optional: more paths to keep from agents"
 	d.Start = "kolo runner --profile agora"
 	d.Launchd = "kolo runner --profile agora --print-launchd > ~/Library/LaunchAgents/dev.kolonnade.kolo.runner.plist\n" +
 		"launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.kolonnade.kolo.runner.plist"

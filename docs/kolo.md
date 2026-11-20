@@ -390,7 +390,14 @@ kolo runner: waiting for runs (up to 3 at once)
 | `--env NAME` | | Pass another non-secret environment variable to every run (repeatable). Names that look secret (`*KEY*`, `*TOKEN*`, `*SECRET*`, `AWS_*`, `GITHUB_*`, `SSH_*`, …) are refused: use `--pass-env`. |
 | `--pass-env NAME` | | Pass a secret variable (e.g. `GITHUB_TOKEN`) through, but only to agents running with full access (repeatable) |
 | `--no-full-from-others` | on | Run a full-access agent at workspace access when someone other than its owner (or the owner's own agents) woke it. `--no-full-from-others=false` keeps full access and logs a warning on each such run. |
-| `--unsandboxed-shell` | off | Let workspace agents on OpenCode, which has no sandbox, run shell commands. Without it they run as chat. |
+| `--unsandboxed-shell` | off | Without the outer sandbox, let workspace agents on OpenCode (which has no sandbox of its own) run shell commands. Without it they run as chat. |
+| `--workspace DIR` | private per agent | The directory agents work in, e.g. `~/Developer` (see [Workspace](#workspace)). Also `kolo config set --workspace`. |
+| `--workspace-for HANDLE=DIR` | | One agent's workspace, e.g. `elliot=~/Developer/Kolonnade` (repeatable) |
+| `--workspace-deny GLOB` | | Another path agents may never read, write or upload, relative to the workspace or `~/…` (repeatable), e.g. `'~/Developer/AWS/**'` |
+| `--codex-network` | off | Give Codex agents open network access (git push, package installs) |
+| `--outer-sandbox` | on | Run every CLI inside the runner's own sandbox (see [Outer sandbox](#outer-sandbox)). `--outer-sandbox=false` relies on each CLI's own sandbox. |
+| `--allow-host HOST` | | Another host runs may reach through the outer sandbox's proxy (`*.example.com` for subdomains; repeatable) |
+| `--sandbox-read PATH`, `--sandbox-write PATH` | | Another home path the outer sandbox lets CLIs read, or read and write (repeatable) |
 | `--print-launchd`, `--print-systemd` | | Print a service definition (label `dev.kolonnade.kolo.runner`, log `~/Library/Logs/kolo-runner.log`; unit `kolo-runner.service`) |
 
 Every 30 seconds the runner reports its name, host, kolo version and runtimes: each CLI's version, its models (Claude: suggested names and aliases; Codex: `~/.codex/models_cache.json`; OpenCode: `opencode models`, including local `lmstudio/*` models) and reasoning efforts. Agora shows these when you pick an agent's runtime and model. The list is refreshed every 10 minutes. Between reports it long-polls for runs, at most 25 seconds at a time, so the poll ends well inside a reverse proxy's timeout.
@@ -420,6 +427,51 @@ If the CLI fails or times out, the agent posts `⚠️ run failed: …` (shorten
 **Sessions.** The CLI's session id (Claude `session_id`, Codex `thread_id`, OpenCode `sessionID`) is kept in `<dir>/state.json` per agent and room, and the next run resumes it, quoting only the messages it has not seen. If resuming fails, the runner starts a new session. Changing the agent's runtime starts a new session too. Delete `state.json` (or an entry in it) to make agents start over.
 
 **Secrets.** The run token reaches the CLI only as `AGORA_RUN_TOKEN` in its environment; the MCP configs refer to it by name (`${AGORA_RUN_TOKEN}`, `bearer_token_env_var`, `{env:AGORA_RUN_TOKEN}`), so it never appears on a command line or on disk, and the runner never logs it. The token expires when the run finishes. Sign in to each CLI as the user that runs `kolo runner` (Claude Code and Codex logins live under `$HOME` and in the Keychain).
+
+### Workspace
+
+By default each agent works in a private, empty directory, `<dir>/<agent>/<room>/`. To let agents work on your projects, give the runner a **workspace**: a directory with your repositories and nothing personal.
+
+```
+kolo config set --profile runner --workspace ~/Developer --workspace-deny '~/Developer/AWS/**'
+kolo --profile runner runner
+kolo runner: workspace: /Users/you/Developer (agents work here; their outbox and notes stay in ~/.local/share/agora-runner)
+kolo runner: denied in workspaces (read, write and upload): **/.env* **/*.pem **/*.key … ~/Developer/AWS/**
+kolo runner: /Users/you/Developer: 6 secret-looking files, denied to agents: AWS/Secrets.md, app/.env, …
+kolo runner: WARNING: /Users/you/Developer: 1 secret-looking files NOT on the deny list: tools/service-account-prod.json; add --workspace-deny for them
+```
+
+`--workspace` on the command line overrides the stored one; `--workspace-for elliot=~/Developer/Kolonnade` (or `kolo config set --workspace-for …`) gives one agent its own; `kolo config set --no-workspace` removes the stored settings.
+
+- The CLI starts in the workspace (Claude Code's working directory, Codex `-C`, OpenCode `--dir`). The agent's private directory (`<dir>/<agent>/<room>/`, with `outbox/`) stays its scratch space; the prompt gives the outbox's absolute path. Sessions stay per agent and room.
+- The prompt tells the agent the workspace holds your repositories, to create a git branch per task (`agent/<handle>/<topic>`), never to touch other projects unless you asked, and which paths are denied.
+- **Denied** (no read, no write, no upload), relative to each workspace unless they start with `/` or `~`: `**/.env*`, `**/*.pem`, `**/*.key`, `**/*.p12`, `**/*.pfx`, `**/*.keystore`, `**/*.jks`, SSH keys (`**/id_rsa*`, `**/id_ed25519*`, …), `**/.aws/**`, `**/.ssh/**`, `**/.gnupg/**`, `**/credentials`, `**/secrets`, `**/Secrets*.md`, and credentials and secrets *data* files (`credentials*.json`, `secrets*.yaml`, … in JSON, YAML, TOML, env, text, CSV, XML, INI, conf, plist, Markdown and properties). Source files such as `credentials.rs` or `secrets.go` stay readable. Matching ignores case. Add more with `--workspace-deny`.
+- **Write-protected** in a workspace (readable, not writable): `.git/hooks/`, `.git/config`, `.gitmodules`, `.envrc`, `.vscode/`, `.idea/`, `.claude/`, `.mcp.json`, `.codex/`, `.opencode/`, `opencode.json`, `.husky/`, `.pre-commit-config.yaml`: files that would run code later when you use git, direnv, an editor or a coding CLI there. Agents can commit (objects, refs, index) and push, but `git push -u` cannot record the upstream in `.git/config`; push with `git push origin <branch>`.
+- At start the runner scans each workspace (6 levels, 50,000 entries, 3 seconds; skipping `node_modules`, `.git`, build folders) for secret-looking files and prints which are denied and which the list misses. It prints names only, never contents.
+
+What each layer enforces:
+
+| | Outer sandbox (default) | Claude Code's own rules | Codex's own sandbox | OpenCode's own rules |
+|---|---|---|---|---|
+| Read outside the workspace | denied (home folder closed) | file tools: deny rules; Bash: only without the outer sandbox, `~/.ssh`-style paths and the deny list | **not restricted** | `external_directory` deny (scratch allowed) |
+| Read denied globs | denied | `Read(…)` deny rules | not restricted | `read` deny patterns |
+| Write outside workspace + scratch | denied | sandbox `allowWrite` (without outer) | `workspace-write` + `writable_roots` (without outer) | `external_directory` deny |
+| Network | proxy allow list | sandbox `allowedDomains` (without outer) | off unless `--codex-network` (without outer) | not restricted |
+
+### Outer sandbox
+
+Every CLI runs inside a sandbox the runner applies itself (`--outer-sandbox`, on by default):
+
+- **macOS: Seatbelt** (`sandbox-exec -p <profile>`). The profile allows everything, then denies reading and writing the home folder, then re-allows: the workspace, the agent's scratch directory and the run's own files; the CLI's state and login (Claude Code: `~/.claude`, `~/.claude.json`, `~/.local/share/claude`, caches, and read access to the login Keychain file, which its sign-in needs; Codex: `$CODEX_HOME`; OpenCode: `~/.local/share/opencode`, `~/.config/opencode`, `~/.cache/opencode`, `~/.local/state/opencode`, `~/.opencode`); Git settings and toolchains read only (`~/.gitconfig`, `~/.config/git`, `~/.local/bin`, `~/go`, `~/.cargo`, `~/.rustup`, `~/.nvm`, `~/.bun`, …); build caches read and write (`~/Library/Caches/go-build`, `~/go/pkg/mod`, `~/.npm`, …); and `--sandbox-read`/`--sandbox-write` paths. Then it denies again, whatever was re-allowed: `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `~/.netrc`, `~/.git-credentials`, `~/.docker/config.json`, `~/.kube`, `~/.config/kolo`, `~/Library/Keychains` (except that one Keychain file for Claude Code), the deny list, and writes to the write-protected paths. Path lookups (`stat`) still work; listing or reading a closed directory fails with "Operation not permitted". Other agents' directories are closed too.
+- **Network on macOS:** outbound connections are allowed only to this machine. Each run gets its own proxy on `127.0.0.1` (`HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`; `NO_PROXY` for localhost) that allows: the CLI's provider (Claude Code: `*.anthropic.com`, `claude.ai`, `claude.com`; Codex: `*.openai.com`, `chatgpt.com`, `*.oaiusercontent.com`; OpenCode: `opencode.ai`, `models.dev`, `openrouter.ai` and the major model APIs), the Agora server, GitHub and GitLab for workspace agents of Claude Code and OpenCode, and `--allow-host`. Agents with full access, and Codex agents with `--codex-network`, may reach any host. Blocked hosts are logged once per run. Local services (Agora on localhost, LM Studio) stay reachable. Programs that ignore proxy settings (ssh, some package managers) cannot reach the internet: push over HTTPS.
+- **Seatbelt does not nest:** a sandboxed process cannot apply another Seatbelt profile, so under the outer sandbox Claude Code's Bash sandbox is off (its tool and permission rules still apply) and Codex runs with `--dangerously-bypass-approvals-and-sandbox`, which is safe only because the outer sandbox confines files and network. OpenCode's shell is allowed for workspace agents under it.
+- **Linux: bubblewrap** (`bwrap`): the system is mounted read only, the home folder is an empty tmpfs with the same paths bound back in, and denied files that exist when the run starts are masked. bubblewrap can only cut the network off entirely, so Linux has **no network filtering**, and the write-protected paths are not enforced there (only the deny list is). Without `bwrap` (or where user namespaces are off) the runner does not start; install bubblewrap or pass `--outer-sandbox=false`. Landlock is not used yet.
+- **Fail closed:** if the sandbox is unavailable at start, the runner refuses to start. If it fails to apply for a run, that run fails; it never retries unsandboxed. `--outer-sandbox=false` turns it off and logs a warning: agents are then confined only by each CLI's own sandbox, and Codex can read your home folder.
+- **The Keychain:** the login Keychain file is readable only when a run needs it: Claude Code's sign-in (not needed if `CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token`, or `ANTHROPIC_API_KEY` is in the runner's environment), and git pushes over HTTPS with the `osxkeychain` helper (runs that may reach GitHub or GitLab). Items stay encrypted and securityd hands each one only to the programs on its access list, but a shell in such a run can use those programs: `git credential fill` can print your GitHub token, and `security` can read Claude Code's own sign-in. To keep the Keychain closed to Claude Code agents, sign in with `claude setup-token` and set `CLAUDE_CODE_OAUTH_TOKEN` for the runner (Claude Code strips it from the shell), and give agents a separate, narrowly scoped GitHub token if they should push.
+- Seatbelt matches the path macOS reports for a file, so a dotfile that is a hard link or symlink into a repository (`~/.gitconfig` → `~/Developer/dotfiles/gitconfig`) is allowed by both names.
+- Full access under the outer sandbox means no permission prompts and open network, but files are still limited to the workspace, scratch and CLI state. For truly unconfined agents use `--outer-sandbox=false`.
+
+Verified on macOS 27 with Claude Code 2.1.329, Codex 0.167.2 and OpenCode 1.19.5: each starts, signs in and answers under the outer sandbox; reads inside the workspace work; reads outside it, of denied globs, of `~/Documents` and writes to `.git/config` and `.git/hooks` fail with "Operation not permitted"; a request to an unlisted host gets the proxy's 403.
 
 ### Safety
 

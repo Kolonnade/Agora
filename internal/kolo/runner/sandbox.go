@@ -1,0 +1,277 @@
+package runner
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+)
+
+// The outer sandbox is applied by the runner around the whole CLI, on top
+// of (or instead of) the CLI's own sandbox: the home folder is unreadable
+// and unwritable except for the workspace, the agent's scratch directory
+// and the CLI's own state; secret paths inside the workspace stay denied;
+// and network traffic goes through the runner's host-filtering proxy.
+//
+// macOS uses Seatbelt (sandbox-exec), Linux bubblewrap (bwrap). Seatbelt
+// cannot be nested: a CLI that applies its own Seatbelt sandbox fails
+// inside the outer one, so under the outer sandbox the runner turns the
+// CLIs' own sandboxes off and enforces writes and network itself.
+
+// SandboxExec is macOS's Seatbelt launcher.
+var SandboxExec = "/usr/bin/sandbox-exec"
+
+// OuterSandbox reports whether the outer sandbox can run on this machine.
+// It returns the mechanism ("seatbelt" or "bwrap") or an error.
+func OuterSandbox(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	switch runtime.GOOS {
+	case "darwin":
+		if _, err := os.Stat(SandboxExec); err != nil {
+			return "", fmt.Errorf("%s is missing", SandboxExec)
+		}
+		out, err := exec.CommandContext(ctx, SandboxExec, "-p", "(version 1)(allow default)", "/usr/bin/true").CombinedOutput()
+		if err != nil {
+			return "", fmt.Errorf("sandbox-exec does not work here (already inside a sandbox?): %v %s", err, strings.TrimSpace(string(out)))
+		}
+		return "seatbelt", nil
+	case "linux":
+		bw, err := exec.LookPath("bwrap")
+		if err != nil {
+			return "", errors.New("bubblewrap (bwrap) is not installed; install it (apt install bubblewrap, dnf install bubblewrap)")
+		}
+		out, err := exec.CommandContext(ctx, bw, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "/bin/true").CombinedOutput()
+		if err != nil {
+			return "", fmt.Errorf("bwrap does not work here (user namespaces off?): %v %s", err, strings.TrimSpace(string(out)))
+		}
+		return "bwrap", nil
+	}
+	return "", fmt.Errorf("no outer sandbox for %s", runtime.GOOS)
+}
+
+// Jail is the outer sandbox for one run.
+type Jail struct {
+	Home string
+	// RW are directories (and files) the CLI may read and write; RO it may
+	// only read. They are allowed although they lie in the home folder.
+	RW, RO []string
+	// RWPatterns are regexes for files next to RW entries (Claude Code's
+	// ~/.claude.json and its atomic-rename temp files).
+	RWPatterns []string
+	// ROFiles are single files the CLI may read (the login Keychain).
+	ROFiles []string
+	// Deny are absolute globs never readable or writable, even inside RW.
+	Deny []string
+	// NoWrite are absolute globs readable but never writable.
+	NoWrite []string
+	// ProxyPort, when set, limits network traffic to this machine: the CLI
+	// reaches the internet only through the runner's proxy on this port.
+	ProxyPort int
+}
+
+// alwaysDeny are home paths denied even if a workspace or extra path would
+// cover them.
+var alwaysDeny = []string{".ssh", ".aws", ".gnupg", ".config/gh", ".netrc", ".git-credentials", ".docker/config.json", ".kube", ".config/kolo", "Library/Keychains"}
+
+func sbQuote(p string) string { return strings.ReplaceAll(strings.ReplaceAll(p, `\`, `\\`), `"`, `\"`) }
+
+// Seatbelt returns the sandbox-exec profile. Later rules win.
+func (j *Jail) Seatbelt() string {
+	var b strings.Builder
+	w := func(s string) { b.WriteString(s + "\n") }
+	w("(version 1)")
+	w("(allow default)")
+	home := sbQuote(j.Home)
+	w(fmt.Sprintf(`(deny file-read* file-write* (subpath "%s"))`, home))
+	// Path lookups (stat) still work, so the CLI can find its way to what
+	// it may read; listing and reading denied directories do not.
+	w(fmt.Sprintf(`(allow file-read-metadata (subpath "%s"))`, home))
+	for _, p := range withCanonical(j.RO) {
+		w(fmt.Sprintf(`(allow file-read* (subpath "%s"))`, sbQuote(p)))
+	}
+	for _, p := range withCanonical(j.RW) {
+		w(fmt.Sprintf(`(allow file-read* file-write* (subpath "%s"))`, sbQuote(p)))
+	}
+	for _, re := range j.RWPatterns {
+		w(fmt.Sprintf(`(allow file-read* file-write* (regex #"%s"))`, re))
+	}
+	for _, p := range alwaysDeny {
+		w(fmt.Sprintf(`(deny file-read* file-write* (subpath "%s"))`, sbQuote(filepath.Join(j.Home, p))))
+	}
+	for _, g := range j.NoWrite {
+		w(fmt.Sprintf(`(deny file-write* (regex #"%s"))`, globRegex(g)))
+	}
+	for _, g := range j.Deny {
+		w(fmt.Sprintf(`(deny file-read* file-write* (regex #"%s"))`, globRegex(g)))
+	}
+	for _, f := range withCanonical(j.ROFiles) {
+		w(fmt.Sprintf(`(allow file-read* (literal "%s"))`, sbQuote(f)))
+	}
+	if j.ProxyPort > 0 {
+		w("(deny network-outbound)")
+		w(`(allow network-outbound (remote ip "localhost:*"))`)
+	}
+	return b.String()
+}
+
+// Bwrap returns bubblewrap arguments for the same model: the system read
+// only, an empty home with the allowed paths bound back in, and denied
+// files that exist at the start masked. Linux gets no network filtering:
+// bwrap can only cut the network off entirely.
+func (j *Jail) Bwrap(existingDenied []string) []string {
+	a := []string{"--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", j.Home}
+	for _, p := range j.RO {
+		if exists(p) {
+			a = append(a, "--ro-bind", p, p)
+		}
+	}
+	for _, p := range j.RW {
+		if exists(p) {
+			a = append(a, "--bind", p, p)
+		}
+	}
+	for _, f := range j.ROFiles {
+		if exists(f) {
+			a = append(a, "--ro-bind", f, f)
+		}
+	}
+	for _, p := range existingDenied {
+		if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+			a = append(a, "--tmpfs", p)
+		} else if err == nil {
+			a = append(a, "--ro-bind", "/dev/null", p)
+		}
+	}
+	return a
+}
+
+func exists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+// loginKeychain is the file the Security framework reads Keychain items
+// from. Claude Code's sign-in and git's osxkeychain credential helper need
+// it; the items stay encrypted and securityd releases each one only to the
+// programs its access list names.
+func loginKeychain(home string) string {
+	return filepath.Join(home, "Library/Keychains/login.keychain-db")
+}
+
+// cliState are the home paths each CLI needs for its login, settings,
+// sessions and caches: read and write.
+func cliState(rt, home, codexHome string) (rw, ro, roFiles, patterns []string) {
+	h := func(p string) string { return filepath.Join(home, p) }
+	switch rt {
+	case Claude:
+		rw = []string{h(".claude"), h(".claude.json"), h(".local/share/claude"), h(".local/state/claude"), h(".cache/claude"),
+			h("Library/Caches/claude-cli-nodejs"), h(".config/claude")}
+		patterns = []string{"^" + regexp.QuoteMeta(h(".claude.json")) + `\..*$`}
+	case Codex:
+		rw = []string{codexHome}
+	case OpenCode:
+		rw = []string{h(".local/share/opencode"), h(".config/opencode"), h(".cache/opencode"), h(".local/state/opencode")}
+		ro = []string{h(".opencode")}
+	}
+	return
+}
+
+// toolchains are home paths shell commands commonly need: Git settings,
+// language toolchains and installed tools (read only), and build caches
+// (read and write).
+func toolchains(home string) (ro, rw []string) {
+	h := func(p string) string { return filepath.Join(home, p) }
+	ro = []string{h(".gitconfig"), h(".config/git"), h(".gitignore_global"), h(".local/bin"), h("go"), h(".cargo"), h(".rustup"),
+		h(".nvm"), h(".bun"), h(".deno"), h(".pyenv"), h(".rbenv"), h(".volta"), h(".local/share/mise"), h(".swiftpm")}
+	rw = []string{h("Library/Caches/go-build"), h("go/pkg/mod"), h(".npm"), h(".cache/pip"), h(".cache/uv"), h(".cargo/registry"),
+		h("Library/Caches/org.swift.swiftpm"), h("Library/Developer/Xcode/DerivedData")}
+	return ro, rw
+}
+
+// wrap puts an invocation inside the outer sandbox.
+func (j *Jail) wrap(mech string, inv *Invocation) (*Invocation, error) {
+	out := *inv
+	switch mech {
+	case "seatbelt":
+		out.Bin = SandboxExec
+		out.Args = append([]string{"-p", j.Seatbelt(), inv.Bin}, inv.Args...)
+	case "bwrap":
+		bw, err := exec.LookPath("bwrap")
+		if err != nil {
+			return nil, err
+		}
+		var denied []string
+		for _, d := range j.denyRoots() {
+			denied = append(denied, ScanDenied(d, j.Deny, 8, 50000, 3*time.Second)...)
+		}
+		args := j.Bwrap(denied)
+		if inv.Dir != "" {
+			args = append(args, "--chdir", inv.Dir)
+		}
+		out.Bin = bw
+		out.Args = append(append(args, "--", inv.Bin), inv.Args...)
+	default:
+		return nil, fmt.Errorf("unknown outer sandbox %q", mech)
+	}
+	return &out, nil
+}
+
+// denyRoots are the RW directories (workspace, scratch) the deny list can
+// match in, for bwrap's up-front masking.
+func (j *Jail) denyRoots() []string {
+	var out []string
+	for _, p := range j.RW {
+		if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// ScanDenied lists existing paths under dir that the deny globs match
+// (directories once, not their contents).
+func ScanDenied(dir string, deny []string, maxDepth, maxEntries int, budget time.Duration) []string {
+	m := newGlobMatcher(deny)
+	var out []string
+	start := time.Now()
+	n := 0
+	base := strings.Count(filepath.Clean(dir), string(filepath.Separator))
+	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if n++; n > maxEntries || time.Since(start) > budget {
+			return filepath.SkipAll
+		}
+		if m.Match(p) {
+			out = append(out, p)
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() && (d.Name() == "node_modules" || strings.Count(p, string(filepath.Separator))-base >= maxDepth) {
+			return filepath.SkipDir
+		}
+		return nil
+	})
+	return out
+}
+
+// withCanonical adds, for each existing path, the path macOS reports for
+// it when that differs (a hard-linked or symlinked dotfile): Seatbelt
+// matches that one.
+func withCanonical(paths []string) []string {
+	out := slices.Clone(paths)
+	for _, p := range paths {
+		if c := canonicalPath(p); c != "" && c != p && !slices.Contains(out, c) {
+			out = append(out, c)
+		}
+	}
+	return out
+}

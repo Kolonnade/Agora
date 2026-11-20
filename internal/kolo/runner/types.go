@@ -72,6 +72,7 @@ type Run struct {
 	// Set by the runner's policy (see policy.go), not by Agora.
 	effAccess string          // the access the CLI really gets
 	ownAgents map[string]bool // ids of the owner's agents (from the heartbeat)
+	ws        *Workspace      // where the CLI works (nil: the private work directory)
 }
 
 // roomRef is how the REST API names the run's room.
