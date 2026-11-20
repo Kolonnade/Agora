@@ -36,14 +36,14 @@ var Runtimes = []Runtime{
 	{ID: "claude", Name: "Claude Code",
 		Models:    []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", "opus", "sonnet", "haiku"},
 		Efforts:   []string{"low", "medium", "high", "xhigh", "max"},
-		ModelHint: "a model id or alias; empty uses Claude Code's default"},
+		ModelHint: "Default uses Claude Code's own default model"},
 	{ID: "codex", Name: "Codex",
 		Efforts:   []string{"minimal", "low", "medium", "high", "xhigh"},
-		ModelHint: "a model slug; empty uses Codex's default"},
+		ModelHint: "Default uses Codex's own default model; the list comes from the runner's Codex"},
 	{ID: "opencode", Name: "OpenCode",
 		Models:    []string{"lmstudio/qwen/qwen3.6-27b", "lmstudio/openai/gpt-oss-20b", "openrouter/~anthropic/claude-haiku-latest"},
 		Efforts:   []string{"minimal", "low", "medium", "high", "max"},
-		ModelHint: "provider/model, e.g. lmstudio/… for a local model or openrouter/…"},
+		ModelHint: "lmstudio/… models run locally in LM Studio; openrouter/… run through OpenRouter"},
 }
 
 func runtimeByID(id string) (Runtime, bool) {
