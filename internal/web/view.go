@@ -373,23 +373,36 @@ func (b *msgBuilder) build(m store.Message) msgView {
 
 func (b *msgBuilder) needsHuman(m store.Message) string {
 	var targets []string
+	seen := map[string]bool{}
 	for _, mm := range mention.Parse(m.Body) {
-		if mm.Label != "" {
-			targets = append(targets, "@"+mm.String())
+		h := strings.ToLower(mm.Handle)
+		if mm.Label == "" && (b.rc == nil || !b.rc.Agents[h]) {
+			continue // a person: nobody is held back from waking them
 		}
+		if strings.EqualFold(mm.Handle, m.Author.Handle) && mm.Label == "" || seen[mm.String()] {
+			continue
+		}
+		seen[mm.String()] = true
+		targets = append(targets, "@"+mm.String())
 	}
-	target := "an agent"
+	target, verb := "an agent", "was"
 	if len(targets) > 0 {
 		target = strings.Join(targets, ", ")
+		if len(targets) > 1 {
+			verb = "were"
+		}
 	}
 	if m.HeldReason != "" {
-		return "Agents paused: " + m.HeldReason + ". Waiting for a person to reply."
+		return fmt.Sprintf("Agents paused: %s, so %s %s not woken. Waiting for a person to reply.", m.HeldReason, target, verb)
 	}
 	maxHops := b.u.cfg.API.Config().Limits.MaxHops
-	if maxHops > 0 && m.Hop >= maxHops {
-		return fmt.Sprintf("Agents paused: %d agent messages in a row, so %s was not woken. Waiting for a person to reply.", m.Hop, target)
+	if b.rc != nil && b.rc.Room.AgentHops != nil {
+		maxHops = *b.rc.Room.AgentHops
 	}
-	return fmt.Sprintf("Agents paused: this room's budget for agents waking agents is used up, so %s was not woken. Waiting for a person to reply.", target)
+	if maxHops > 0 && m.Hop >= maxHops {
+		return fmt.Sprintf("Agents paused: %d agent turns in a row, so %s %s not woken. Waiting for a person to reply.", m.Hop, target, verb)
+	}
+	return fmt.Sprintf("Agents paused: this room's budget for agents waking agents is used up, so %s %s not woken. Waiting for a person to reply.", target, verb)
 }
 
 const thumbMax = 320

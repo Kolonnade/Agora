@@ -47,6 +47,10 @@ type fake struct {
 	// unavailable is how many "finish" and "post" calls answer 503 first,
 	// as a restarting server behind a proxy does.
 	unavailable map[string]int
+	// listed is what GET .../messages returns after the run starts: the
+	// first listing (the runner's starting point) gets only last_seq 10.
+	listed []map[string]any
+	lists  int
 }
 
 func newFake(t *testing.T) *fake {
@@ -136,6 +140,15 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"asset": map[string]any{"id": id, "status": "ready"}})
 	case r.Method == "POST" && strings.HasSuffix(p, "/messages"):
 		writeJSON(w, 201, map[string]any{"message": map[string]any{"id": "m-reply"}})
+	case r.Method == "GET" && strings.HasSuffix(p, "/messages"):
+		f.mu.Lock()
+		f.lists++
+		msgs := []map[string]any{}
+		if f.lists > 1 && r.URL.Query().Get("thread") == "" {
+			msgs = append(msgs, f.listed...)
+		}
+		f.mu.Unlock()
+		writeJSON(w, 200, map[string]any{"messages": msgs, "last_seq": 10})
 	default:
 		writeJSON(w, 404, map[string]any{"error": map[string]string{"code": "not_found", "message": p}})
 	}
@@ -144,7 +157,7 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 func (f *fake) posts() []req {
 	var out []req
 	for _, r := range f.requests() {
-		if strings.HasSuffix(r.Path, "/messages") {
+		if r.Method == "POST" && strings.HasSuffix(r.Path, "/messages") {
 			out = append(out, r)
 		}
 	}
@@ -461,5 +474,36 @@ func TestTransient(t *testing.T) {
 		if d := jitter(10 * time.Second); d < 8*time.Second || d > 12*time.Second {
 			t.Fatalf("jitter %s", d)
 		}
+	}
+}
+
+// An agent that already posted its answer with Agora's post tool is not
+// posted a second time; its task announcements and other members' messages
+// do not count.
+func TestRunnerSkipsFinalTextAfterToolPost(t *testing.T) {
+	s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"I posted the summary above.","session_id":"s"}'`)
+	s.f.listed = []map[string]any{
+		{"id": "m-other", "seq": 11, "author": map[string]any{"id": "u-alex"}, "body": "thanks"},
+		{"id": "m-task", "seq": 12, "author": map[string]any{"id": "ag1"}, "body": "Task", "task": map[string]any{"id": "t1"}},
+		{"id": "m-mine", "seq": 13, "author": map[string]any{"id": "ag1"}, "body": "Summary: …"},
+	}
+	fin := s.runOne(t, sampleRun())
+	if fin["status"] != "done" || fin["reply_message_id"] != "m-mine" {
+		t.Fatalf("finish %v", fin)
+	}
+	if posts := s.f.posts(); len(posts) != 0 {
+		t.Fatalf("posted again: %v", posts)
+	}
+}
+
+// Only a task announcement by the agent: the final text is still posted.
+func TestRunnerPostsWhenOnlyTaskAnnounced(t *testing.T) {
+	s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"Made a task for it.","session_id":"s"}'`)
+	s.f.listed = []map[string]any{
+		{"id": "m-task", "seq": 12, "author": map[string]any{"id": "ag1"}, "body": "Task", "task": map[string]any{"id": "t1"}},
+	}
+	fin := s.runOne(t, sampleRun())
+	if fin["reply_message_id"] != "m-reply" || len(s.f.posts()) != 1 {
+		t.Fatalf("finish %v posts %v", fin, s.f.posts())
 	}
 }

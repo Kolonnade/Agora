@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -467,6 +468,7 @@ func (r *Runner) Handle(ctx context.Context, run *Run) {
 		return
 	}
 	start := time.Now()
+	run.baseSeq = r.lastSeq(rctx, run)
 	out, err := r.Execute(rctx, run)
 	lock.Unlock()
 	cancelledByAgora := errors.Is(context.Cause(rctx), errCancelled)
@@ -926,6 +928,16 @@ func (r *Runner) deliver(ctx context.Context, run *Run, tag string, out *Output,
 		finish("done", "", "")
 		return
 	}
+	// An agent that already answered with Agora's post tool would otherwise
+	// be posted twice: its final text is usually the same answer, or a note
+	// that it posted. Files still go out, with the text.
+	if len(ids) == 0 {
+		if posted := r.postedDuring(ctx, rc, run); posted != "" {
+			r.logf("%s: already posted during the run; not posting the final text", tag)
+			finish("done", "", posted)
+			return
+		}
+	}
 	id, err := post(reply, ids)
 	if err != nil {
 		fail(fmt.Errorf("posting the reply: %w", err))
@@ -935,6 +947,51 @@ func (r *Runner) deliver(ctx context.Context, run *Run, tag string, out *Output,
 	moveAside(blocked, out.Outbox, "blocked")
 	r.logf("%s: replied (%d attachments)", tag, len(ids))
 	finish("done", "", id)
+}
+
+// lastSeq is the room's latest message seq when the run starts (0 when it
+// cannot be read), so postedDuring can tell the agent's new messages from
+// older ones by the server's own numbering rather than by clocks.
+func (r *Runner) lastSeq(ctx context.Context, run *Run) int64 {
+	rc := client.New(r.Client.BaseURL, run.Token)
+	rc.HTTP = r.Client.HTTP
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	var resp struct {
+		LastSeq int64 `json:"last_seq"`
+	}
+	if _, err := rc.JSON(ctx, "GET", "/api/v1/rooms/"+client.Esc(run.roomRef())+"/messages?limit=1", nil, &resp); err != nil {
+		return 0
+	}
+	return resp.LastSeq
+}
+
+// postedDuring returns the id of the latest message the agent itself posted
+// in the run's room (top level, and the run's thread) since the run started,
+// task announcements aside, or "" when there is none or it cannot tell.
+func (r *Runner) postedDuring(ctx context.Context, rc *client.Client, run *Run) string {
+	if run.baseSeq <= 0 || run.Agent.ID == "" {
+		return ""
+	}
+	paths := []string{"?since=" + strconv.FormatInt(run.baseSeq, 10) + "&limit=100"}
+	if run.ThreadID != nil && *run.ThreadID != "" {
+		paths = append(paths, paths[0]+"&thread="+url.QueryEscape(*run.ThreadID))
+	}
+	var last client.Message
+	for _, q := range paths {
+		var resp struct {
+			Messages []client.Message `json:"messages"`
+		}
+		if _, err := rc.JSON(ctx, "GET", "/api/v1/rooms/"+client.Esc(run.roomRef())+"/messages"+q, nil, &resp); err != nil {
+			return ""
+		}
+		for _, m := range resp.Messages {
+			if m.Author.ID == run.Agent.ID && !m.Deleted && len(m.Task) == 0 && m.Seq > last.Seq {
+				last = m
+			}
+		}
+	}
+	return last.ID
 }
 
 // moveSent moves uploaded outbox files into outbox/sent, so they are not

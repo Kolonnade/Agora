@@ -222,18 +222,20 @@ type Asset struct {
 
 // Message is one message.
 type Message struct {
-	ID          string    `json:"id"`
-	Room        string    `json:"room"`
-	Seq         int64     `json:"seq"`
-	ThreadID    *string   `json:"thread_id"`
-	Author      Author    `json:"author"`
-	Via         *Via      `json:"via"`
-	Body        string    `json:"body"`
-	Attachments []Asset   `json:"attachments"`
-	ReplyCount  int       `json:"reply_count"`
-	NeedsHuman  bool      `json:"needs_human"`
-	Deleted     bool      `json:"deleted"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID          string  `json:"id"`
+	Room        string  `json:"room"`
+	Seq         int64   `json:"seq"`
+	ThreadID    *string `json:"thread_id"`
+	Author      Author  `json:"author"`
+	Via         *Via    `json:"via"`
+	Body        string  `json:"body"`
+	Attachments []Asset `json:"attachments"`
+	ReplyCount  int     `json:"reply_count"`
+	NeedsHuman  bool    `json:"needs_human"`
+	Deleted     bool    `json:"deleted"`
+	// Task is set on a task's announcement (shape left to the caller).
+	Task      json.RawMessage `json:"task,omitempty"`
+	CreatedAt time.Time       `json:"created_at"`
 }
 
 // InboxItem is one unacknowledged item addressed to the key.

@@ -47,8 +47,13 @@ func (h *Handler) Register(mux *http.ServeMux) {
 		text(w, "text/markdown; charset=utf-8", h.LLMs())
 	})
 	mux.HandleFunc("GET /docs/agents.md", func(w http.ResponseWriter, r *http.Request) {
-		text(w, "text/markdown; charset=utf-8", strings.ReplaceAll(agentsGuide, "https://<host>", h.BaseURL))
+		text(w, "text/markdown; charset=utf-8", Guide(h.BaseURL))
 	})
+}
+
+// Guide is the agent guide with its links pointing at base.
+func Guide(base string) string {
+	return strings.ReplaceAll(agentsGuide, "https://<host>", strings.TrimRight(base, "/"))
 }
 
 func text(w http.ResponseWriter, ct, body string) {

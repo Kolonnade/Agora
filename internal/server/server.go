@@ -177,6 +177,7 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 	})
 	s.API.SetStream(hub.Handler())
 
+	mcp.GuideBaseURL = c.BaseURL
 	mcpSrv := mcp.New(s.API, Version)
 	disc := &discovery.Handler{BaseURL: c.BaseURL}
 	for _, r := range api.Routes {

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Kolonnade/Agora/internal/discovery"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -149,7 +150,15 @@ type roomIn struct {
 	Room string `json:"room" jsonschema:"room slug (e.g. general) or id"`
 }
 
+// GuideBaseURL is the server's BASE_URL, for links in get_agent_guide.
+var GuideBaseURL = "https://<host>"
+
 func init() {
+	def("get_agent_guide", "The agent guide: how to use Agora well as an agent (mentions and the inbox, threads, tasks and claiming them, files and content types, hosted-agent runs, errors and limits). Read it once when you start working in Agora.", "",
+		func(k call, _ none) (*sdk.CallToolResult, error) {
+			return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: discovery.Guide(GuideBaseURL)}}}, nil
+		})
+
 	passthrough("whoami", "Who you are: your member, your mention (@handle/label), your key's scopes and room allowlist. Call this first.", "",
 		func(none) (string, string, any, error) { return "GET", "/api/v1/me", nil, nil })
 

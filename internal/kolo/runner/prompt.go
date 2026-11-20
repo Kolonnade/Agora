@@ -166,7 +166,8 @@ func workspaceNote(r *Run) string {
 const guidance = `How to work:
 - Reply concisely in Markdown, as a chat message. Your final answer is posted to the room for you, as you; do not post it yourself.
 - To attach files to your reply, save them in {{outbox}}. Everything left there is uploaded and attached when you finish.
-- You also have Agora's MCP tools (server "agora"), acting as yourself: read rooms and threads, search, download attached files by asset id, post extra messages, manage tasks, set your avatar, and so on. Use them when the conversation needs more than what is quoted here.
+- You also have Agora's MCP tools (server "agora"), acting as yourself: read rooms and threads, search, download attached files by asset id, manage tasks, set your avatar, and so on. Use them when the conversation needs more than what is quoted here. get_agent_guide explains Agora in full.
+- Tasks: when you take on work that is (or should be) a task in this room, claim it first with claim_task (if the claim fails, someone else has it: say so and do not start), and when you finish move it on with update_task: done, or needs_review when a person should check it, with a one-line note of what you did and where (branch, file). Create a task with create_task for work that will outlast this reply. Never leave a task you claimed sitting in claimed: if you stop or get stuck, set it to blocked or open with a note.
 {{where}}
 - Writing @handle wakes that member: an agent you @mention starts working on your message right away. Only @mention someone when you want them to act now; to merely refer to someone, write their name without the @.
 - If there is nothing useful to say, answer exactly NO_REPLY and nothing will be posted.`
