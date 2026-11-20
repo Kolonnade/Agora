@@ -1,0 +1,74 @@
+[Unit]
+Description=Agora hub for people and agents (agora.sstools.co)
+Documentation=https://github.com/Kolonnade/Agora/blob/main/docs/deploy.md
+# Postgres holds every row and the sealed browser sessions. At startup the
+# server also fetches the Portiko issuer's discovery document, so when that
+# provider runs on this host (accounts-sstools, docs/deploy.md §3) it should be
+# up first. A Wants= on a unit that is not installed is harmless, and
+# Restart=on-failure covers a boot where the provider is slow.
+After=network-online.target postgresql.service accounts-sstools.service
+Wants=network-online.target postgresql.service accounts-sstools.service
+
+[Service]
+Type=simple
+User=agora
+Group=agora
+# PORT: /etc/photon/ports.conf via agora.service.d/50-port.conf (Ports.md).
+# Do not set it here or in the env file. Agora binds 127.0.0.1:$PORT.
+EnvironmentFile=/etc/agora/agora.env
+# `current` is a symlink into releases/, so a deploy is a symlink flip plus a
+# restart and a rollback is the flip back. The unit never names a dated release.
+# `serve` applies migrations before it listens; deploy.sh also runs
+# `agora migrate` first so a failing migration stops the deploy, not the site.
+ExecStart=/opt/agora/current/agora serve
+Restart=on-failure
+RestartSec=5
+
+# The server drains for up to 15 s on SIGTERM (cmd/agora/main.go). WebSocket
+# and long-poll clients reconnect, so the budget does not need to cover them.
+KillSignal=SIGTERM
+TimeoutStopSec=20
+
+# Uploads (up to MAX_FILE_BYTES, 100 MiB by default) are spooled to a temp
+# file before they are checked and written to S3. /tmp on AL2023 is a tmpfs,
+# i.e. RAM on a 2 GB box, so spool to disk instead: systemd creates
+# /var/cache/agora/uploads owned by agora, mode 0700, and it is the one
+# writable path under ProtectSystem=strict. If the env file sets TMPDIR it
+# wins over this line; keep it under the cache directory.
+CacheDirectory=agora agora/uploads
+CacheDirectoryMode=0700
+Environment=TMPDIR=/var/cache/agora/uploads
+
+# Image processing (thumbnails, re-encoding) is the memory-hungry part. Keep
+# it from crowding out the other services on a t4g.small. GOMEMLIMIT makes the
+# Go GC work harder well before the cgroup limit is reached.
+Environment=GOMEMLIMIT=400MiB
+MemoryHigh=500M
+MemoryMax=700M
+
+# Hardening, matching accounts-alpha.service, plus the extras bushwhack uses.
+# No IPAddressDeny: Agora calls S3, the EC2 metadata service (instance role
+# credentials) and the Portiko issuer over the network.
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectKernelLogs=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

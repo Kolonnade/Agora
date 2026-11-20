@@ -1,0 +1,40 @@
+[Unit]
+Description=Portiko identity provider for sstools.co tools (accounts.sstools.co)
+Documentation=https://github.com/Kolonnade/Agora/blob/main/docs/deploy.md
+# A stock `portiko` provider, separate from every AccountsWeb instance on this
+# host (accountsweb, accounts-alpha, accounts-coupledozen): its own database
+# (accounts_sstools_db), signing keys, WebAuthn RP ID and clients. Agora is its
+# first client. Built from the Kolonnade workspace by deploy/build-release.sh.
+After=network-online.target postgresql.service
+Wants=network-online.target postgresql.service
+
+[Service]
+Type=simple
+User=accounts-sstools
+Group=accounts-sstools
+# PORT: /etc/photon/ports.conf via accounts-sstools.service.d/50-port.conf (Ports.md).
+# Do not set it here.
+EnvironmentFile=/etc/accounts-sstools/accounts-sstools.env
+# `current` is a symlink into releases/, as for accounts-alpha.
+ExecStart=/opt/accounts-sstools/current/portiko serve
+Restart=on-failure
+RestartSec=5
+# Portiko drains for up to 15 s on SIGTERM.
+TimeoutStopSec=20
+
+# Hardening, matching accounts-alpha.service. No IPAddressDeny: it sends mail
+# through SES SMTP.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

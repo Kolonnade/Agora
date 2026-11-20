@@ -1,0 +1,20 @@
+# Line(s) to add to /etc/photon/ports.conf on photon (Ports.md).
+#
+# Allocate on the box, because the mirror in the AWS repo can be stale:
+#
+#   sudo photon-ports next 2      # prints the first run of 2 free ports
+#
+# Suggested: a new block of ten for Kolonnade on sstools.co, 8130-8139. In the
+# mirrored registry (AWS repo remote/etc/photon/ports.conf, 2026-11) the used
+# ports are 8080-8086, 8090-8094, 8100-8102, 8110-8114 and 8120-8122, so
+# 8130 and 8131 are free. If `next` disagrees, use what it prints and keep the
+# unit names: the Apache variables are derived from them (PORT_AGORA,
+# PORT_ACCOUNTS_SSTOOLS), not from the number.
+#
+# Append to the end of the file, then `sudo photon-ports render`.
+# The second line is only needed with the recommended dedicated Portiko
+# (docs/deploy.md §3); leave it out if Agora uses accounts.shouteureka.com.
+
+# 8130-8139: Kolonnade on sstools.co (Agora docs/deploy.md)
+8130    agora                  loopback  agora.sstools.co        # Agora hub; binds 127.0.0.1:$PORT
+8131    accounts-sstools       any       accounts.sstools.co     # stock Portiko provider for sstools.co tools; portiko binds :PORT (SG-confined), like accounts-alpha
