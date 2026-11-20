@@ -849,3 +849,7 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 @media (max-width: 800px) { .pick { min-height: 44px; } .pick > input { width: 20px; height: 20px; } }
 .select-mono { font-family: var(--font-mono); }
 .agent-role { margin-top: 2px; color: var(--text); font-size: var(--fs-sm); }
+/* "Filter models" above a long model list (added by agora.js). */
+.model-filter { display: flex; align-items: center; margin-bottom: var(--space-2); }
+.model-filter > .input { flex: 1 1 0; min-width: 0; }
+.model-filter-count { flex: none; margin-left: var(--space-2); color: var(--text-muted); font-family: var(--font-mono); font-size: var(--fs-xs); white-space: nowrap; }

@@ -220,7 +220,10 @@ func sentence(s string) string {
 	if s == "" {
 		return ""
 	}
-	s = strings.ToUpper(s[:1]) + s[1:]
+	// A leading machine value such as "lmstudio/…" keeps its spelling.
+	if first, _, _ := strings.Cut(s, " "); !strings.ContainsAny(first, "/:_") {
+		s = strings.ToUpper(s[:1]) + s[1:]
+	}
 	if !strings.HasSuffix(s, ".") {
 		s += "."
 	}

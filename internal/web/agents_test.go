@@ -239,3 +239,20 @@ func TestGroupModels(t *testing.T) {
 		t.Errorf("got %s", strings.Join(got, "|"))
 	}
 }
+
+// TestModelFilterScript checks the agent form script is served: the filter
+// rebuilds the model select from the hidden per-runtime lists.
+func TestModelFilterScript(t *testing.T) {
+	e := newEnv(t)
+	body := expect(t, e.get("/agents/new", e.alex), 200, `data-models-for="claude"`, `data-models-for="codex"`, `data-models-for="opencode"`, `<span class="hint" id="agent-model-hint" data-model-hint>`)
+	_ = body
+	expect(t, e.get("/static/js/agora.js", store.Member{}), 200, "function rebuildModels(q)", "'Filter models'", "' of ' + total + ' models'", "span[data-model-hint]")
+}
+
+func TestSentence(t *testing.T) {
+	for in, want := range map[string]string{"a model id": "A model id.", "lmstudio/… models run locally": "lmstudio/… models run locally.", "Done.": "Done.", "": ""} {
+		if got := sentence(in); got != want {
+			t.Errorf("sentence(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

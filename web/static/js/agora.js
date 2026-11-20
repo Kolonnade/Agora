@@ -186,25 +186,116 @@
     var runtime = $('[data-runtime]', form);
     var model = $('[data-model]', form);
     var effort = $('[data-effort]', form);
+    // The model <select> stays the source of truth. Each runtime's full
+    // list is in a hidden [data-models-for] select; the visible one is
+    // rebuilt from it (never by hiding options, which iOS Safari ignores).
+    var customOpt = model ? $('option[data-custom]', model) : null;
+    var filterBox = null, filterInput = null, filterCount = null;
+    var filterMin = 15;
+
+    function currentRuntime() {
+      return runtime ? runtime.value : '';
+    }
+
+    function addOption(parent, value, label, selected) {
+      var o = d.createElement('option');
+      o.value = value;
+      o.textContent = label;
+      if (selected) { o.selected = true; }
+      parent.appendChild(o);
+      return o;
+    }
+
+    // rebuildModels fills the model select with the runtime's models that
+    // contain q, keeping Default, a custom model and the current choice.
+    function rebuildModels(q) {
+      if (!model) { return; }
+      var want = model.value;
+      var src = $('[data-models-for="' + currentRuntime() + '"]', form);
+      var first = model.options[0];
+      while (first && first.nextSibling) { model.removeChild(first.nextSibling); }
+      if (customOpt) { model.appendChild(customOpt); }
+      q = (q || '').toLowerCase();
+      var total = 0, shown = 0, haveWant = want === '' || (customOpt && customOpt.value === want);
+      if (src) {
+        each(src.children, function (c) {
+          var isGroup = c.tagName === 'OPTGROUP';
+          var opts = isGroup ? c.children : [c];
+          var target = model, group = null;
+          each(opts, function (o) {
+            total++;
+            var v = o.value;
+            var match = !q || v.toLowerCase().indexOf(q) !== -1;
+            if (!match && v !== want) { return; }
+            if (isGroup && !group) {
+              group = d.createElement('optgroup');
+              group.label = c.label;
+              model.appendChild(group);
+            }
+            target = group || model;
+            addOption(target, v, o.textContent, v === want);
+            if (v === want) { haveWant = true; }
+            if (match) { shown++; }
+          });
+        });
+      }
+      if (!haveWant) {
+        // The choice is not in this runtime's list: fall back to Default.
+        want = '';
+      }
+      model.selectedIndex = 0;
+      each(model.options, function (o, i) { if (o.value === want) { model.selectedIndex = i; } });
+      updateFilter(total, shown, q);
+    }
+
+    function updateFilter(total, shown, q) {
+      if (!model) { return; }
+      if (!filterBox && total > filterMin) {
+        filterBox = d.createElement('div');
+        filterBox.className = 'model-filter';
+        filterInput = d.createElement('input');
+        filterInput.type = 'search';
+        filterInput.className = 'input input-mono';
+        filterInput.id = 'agent-model-filter';
+        filterInput.placeholder = 'Filter models';
+        filterInput.setAttribute('aria-label', 'Filter models');
+        filterInput.setAttribute('aria-controls', model.id);
+        filterInput.setAttribute('autocomplete', 'off');
+        filterInput.setAttribute('autocapitalize', 'none');
+        filterInput.setAttribute('autocorrect', 'off');
+        filterInput.setAttribute('spellcheck', 'false');
+        filterCount = d.createElement('span');
+        filterCount.className = 'model-filter-count';
+        filterCount.setAttribute('aria-live', 'polite');
+        filterBox.appendChild(filterInput);
+        filterBox.appendChild(filterCount);
+        model.parentNode.insertBefore(filterBox, model);
+        on(filterInput, 'input', function () { rebuildModels(filterInput.value); });
+        // Enter in the filter must not submit the form.
+        on(filterInput, 'keydown', function (e) {
+          if (e.key === 'Enter' || e.keyCode === 13) { e.preventDefault(); model.focus(); }
+        });
+      }
+      if (!filterBox) { return; }
+      filterBox.hidden = total <= filterMin;
+      text(filterCount, q ? shown + ' of ' + total + ' models' : total + ' models');
+    }
+
     function syncRuntime() {
       if (!runtime) { return; }
       var opt = runtime.options[runtime.selectedIndex];
       if (!opt) { return; }
       if (model) {
-        // Swap in this runtime's models; keep the choice only if it is there.
-        var wantModel = model.value;
         var defModel = attr(opt, 'data-default-model');
         var first = model.options[0];
-        while (first && first.nextSibling) { model.removeChild(first.nextSibling); }
         if (first) { text(first, defModel ? 'Default (' + defModel + ')' : 'Default'); }
-        var src = $('[data-models-for="' + opt.value + '"]', form);
-        if (src) {
-          each(src.children, function (c) { model.appendChild(c.cloneNode(true)); });
-        }
-        model.selectedIndex = 0;
-        each(model.options, function (o, i) { if (o.value === wantModel) { model.selectedIndex = i; } });
+        // A custom model belongs to the runtime it was saved with.
+        if (customOpt && customOpt.parentNode) { customOpt.parentNode.removeChild(customOpt); }
+        customOpt = null;
+        if (filterInput) { filterInput.value = ''; }
+        rebuildModels('');
       }
-      text($('[data-model-hint]', form), attr(opt, 'data-model-hint'));
+      text($('span[data-model-hint]', form), attr(opt, 'data-model-hint'));
       if (!effort) { return; }
       var defEffort = attr(opt, 'data-default-effort');
       text(effort.options[0], defEffort ? 'Default (' + defEffort + ')' : 'Default');
@@ -223,6 +314,8 @@
       if (!found) { effort.selectedIndex = 0; }
     }
     on(runtime, 'change', syncRuntime);
+    // Offer the filter for a long list from the start.
+    if (model) { rebuildModels(''); }
     var warn = $('[data-access-warning]', form);
     function syncAccess() {
       var c = $('input[name="access"]:checked', form);
