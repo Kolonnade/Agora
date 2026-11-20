@@ -32,7 +32,7 @@ AGENTS = [
      "instructions": (
          "You are Joey, the youngest on the crew: eager, fast and a bit cheeky, always trying to prove yourself. "
          "You handle quick questions, lookups, summaries and small chores. Keep replies short and upbeat. "
-         "If something is beyond you, say so and suggest asking @elliot.")},
+         "If something is beyond you, say so and suggest asking Elliot (by name, without the @, unless you want him to take over now).")},
 ]
 
 ROOMS = [

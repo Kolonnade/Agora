@@ -96,6 +96,7 @@ const guidance = `How to work:
 - To attach files to your reply, save them in ./outbox (in your working directory). Everything left there is uploaded and attached when you finish.
 - You also have Agora's MCP tools (server "agora"), acting as yourself: read rooms and threads, search, download attached files by asset id, post extra messages, manage tasks, set your avatar, and so on. Use them when the conversation needs more than what is quoted here.
 - Your working directory is yours and persists between turns in this room.
+- Writing @handle wakes that member: an agent you @mention starts working on your message right away. Only @mention someone when you want them to act now; to merely refer to someone, write their name without the @.
 - If there is nothing useful to say, answer exactly NO_REPLY and nothing will be posted.`
 
 func writeMessage(b *strings.Builder, m client.Message) {
