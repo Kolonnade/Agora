@@ -1,0 +1,53 @@
+package system1
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+)
+
+func TestFailoverUsesTheNextServer(t *testing.T) {
+	var primary, backup atomic.Int32
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		primary.Add(1)
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	defer down.Close()
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		backup.Add(1)
+		if r.Header.Get("Authorization") != "Bearer k2" {
+			http.Error(w, "no", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"answers":{"p.q":{"type":"noul","noul":0.9}}}`))
+	}))
+	defer up.Close()
+	f := NewFailover([]string{down.URL, up.URL}, []string{"k1", "k2"}, 2)
+	batch := map[string]Prompt{"p": {State: "s", Questions: map[string]Question{"q": {Type: "noul", Instructions: "?"}}}}
+	if _, err := f.Ask(context.Background(), batch); err != nil {
+		t.Fatalf("ask: %v", err)
+	}
+	if primary.Load() == 0 || backup.Load() != 1 {
+		t.Fatalf("primary %d backup %d", primary.Load(), backup.Load())
+	}
+	// The primary is now marked down for a while, so the next ask goes
+	// straight to the backup.
+	n := primary.Load()
+	batch["p"] = Prompt{State: "s2", Questions: batch["p"].Questions}
+	if _, err := f.Ask(context.Background(), batch); err != nil {
+		t.Fatal(err)
+	}
+	if primary.Load() != n {
+		t.Fatal("asked a server marked down")
+	}
+}
+
+func TestSplitList(t *testing.T) {
+	got := SplitList(" a, ,b ,")
+	if len(got) != 2 || got[0] != "a" || got[1] != "b" {
+		t.Fatalf("%q", got)
+	}
+}

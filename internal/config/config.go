@@ -43,8 +43,8 @@ type Config struct {
 	LogLevel string // LOG_LEVEL: debug, info, warn, error
 
 	// System 1 routing (docs/system1-routing.md). Off when System1URL is empty.
-	System1URL           string        // SYSTEM1_URL, laya-server base URL, e.g. http://127.0.0.1:8000
-	System1Key           string        // SYSTEM1_KEY, optional bearer token
+	System1URL           string        // SYSTEM1_URL: laya-server base URLs, comma-separated, fastest first; the rest are fallbacks
+	System1Key           string        // SYSTEM1_KEY: bearer tokens, one for all servers or one per URL in the same order
 	System1Timeout       time.Duration // SYSTEM1_TIMEOUT_MS (default 3000)
 	System1InFlight      int           // SYSTEM1_INFLIGHT, requests at once (default 4)
 	System1Burst         int           // SYSTEM1_BURST, routed runs per agent per conversation per minute (default 3)
@@ -112,9 +112,12 @@ func Load() (*Config, error) {
 	}
 	c.System1URL = strings.TrimSpace(os.Getenv("SYSTEM1_URL"))
 	c.System1Key = os.Getenv("SYSTEM1_KEY")
-	if c.System1URL != "" {
-		if u, err := url.Parse(c.System1URL); err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-			errs = append(errs, "SYSTEM1_URL must be http(s)://host[:port]")
+	for _, s := range strings.Split(c.System1URL, ",") {
+		if s = strings.TrimSpace(s); s == "" {
+			continue
+		}
+		if u, err := url.Parse(s); err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+			errs = append(errs, "SYSTEM1_URL must be http(s)://host[:port][/path], comma-separated for fallbacks")
 		}
 	}
 	if n, err := envInt("SYSTEM1_TIMEOUT_MS", 3000); err != nil {

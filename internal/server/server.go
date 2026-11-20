@@ -135,8 +135,10 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 	s.Hub = hub
 
 	if c.System1URL != "" {
-		cl := system1.NewClient(c.System1URL, c.System1Key, c.System1InFlight)
-		cl.Timeout = c.System1Timeout
+		cl := system1.NewFailover(system1.SplitList(c.System1URL), system1.SplitList(c.System1Key), c.System1InFlight)
+		for _, one := range cl {
+			one.Timeout = c.System1Timeout
+		}
 		s.System1 = &system1.Service{
 			Store: st, Log: log, Limits: store.DefaultLimits, Burst: c.System1Burst,
 			Router: &system1.Router{Ask: cl, Settings: system1.Settings{
@@ -144,13 +146,15 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 				Margin: c.System1Margin, MaxResponders: c.System1MaxResponders, FollowMargin: c.System1FollowMargin,
 			}},
 		}
-		hctx, cancel := context.WithTimeout(ctx, c.System1Timeout)
-		if err := cl.Health(hctx); err != nil {
-			log.Warn("system1: laya-server not reachable yet; routing falls back to mentions until it is", "url", c.System1URL, "err", err)
-		} else {
-			log.Info("system1 routing on", "url", c.System1URL)
+		for _, one := range cl {
+			hctx, cancel := context.WithTimeout(ctx, c.System1Timeout)
+			if err := one.Health(hctx); err != nil {
+				log.Warn("system1: laya-server not reachable yet; it is skipped until it is", "url", one.URL, "err", err)
+			} else {
+				log.Info("system1 routing on", "url", one.URL)
+			}
+			cancel()
 		}
-		cancel()
 	}
 
 	s.API = api.New(api.Config{
