@@ -203,6 +203,7 @@ type Author struct {
 	ID     string `json:"id"`
 	Handle string `json:"handle"`
 	Name   string `json:"name"`
+	Kind   string `json:"kind,omitempty"` // "agent" for an agent, else a person
 }
 
 // Via is the key a message was posted with.

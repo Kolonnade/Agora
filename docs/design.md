@@ -398,7 +398,7 @@ Filters are plain links, so they work without script and can be bookmarked. The 
     <div class="composer-bar">
       <label class="icon-btn" title="Attach files"><svg class="icon">…</svg><span class="sr-only">Attach files</span>
         <input class="sr-only" type="file" name="files" multiple></label>
-      <span class="composer-hint hide-phone"><kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>Return</kbd> to send</span>
+      <span class="composer-hint hide-phone"><kbd>⌘</kbd><kbd>Return</kbd> to send</span>
       <button class="btn btn-primary" type="submit"><svg class="icon">…</svg>Send</button>
     </div>
   </div>
@@ -550,7 +550,7 @@ The mockups carry three small inline scripts as reference behavior. Everything w
 | Message list position | Server renders the newest page; the list starts at the top | Scroll `.main .msg-list` to the bottom on load, and on a new message if the reader was already at the bottom |
 | Phone sidebar | `<a href="#sidebar">` and `.sidebar:target` | Optional: toggle `.is-open`, close on Escape |
 | Thread panel | A URL; the server adds `.has-thread` and renders the `<aside>` | Optional: load the thread in place and push the URL |
-| Composer | A normal form post; the page reloads | Return adds a line, the Send button or Cmd/Ctrl+Return sends, the textarea grows to its `max-height`, uploads show as chips in `.composer-files` |
+| Composer | A normal form post; the page reloads | Return adds a line, the Send button or Cmd+Return sends, the textarea grows to its `max-height`, uploads show as chips in `.composer-files` |
 | Key presets | The server takes scopes from `preset` unless it is `custom`. Scope boxes for a preset render `checked` and `disabled` | Changing the preset checks and locks the boxes; `custom` unlocks them (toggle `.is-locked` on the `.check`) |
 | Copy key | The value selects whole on click (`user-select: all`) | `[data-copy="#new-key"]` copies and changes its label to "Copied" |
 | Delete room | The button is enabled; the server compares the typed name | `[data-confirm-form]`: disable `[data-confirm-submit]` until the input equals `data-confirm-value` |
