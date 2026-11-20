@@ -23,6 +23,7 @@ import (
 	pstore "github.com/Kolonnade/Poikile/store"
 	"github.com/Kolonnade/Poikile/store/fs"
 	s3store "github.com/Kolonnade/Poikile/store/s3"
+	"github.com/Kolonnade/Portiko/provider"
 	"github.com/Kolonnade/Portiko/rp"
 	"github.com/Kolonnade/Portiko/rp/session"
 	"github.com/Kolonnade/Portiko/rp/session/pgstore"
@@ -32,6 +33,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/authz"
 	"github.com/Kolonnade/Agora/internal/config"
 	"github.com/Kolonnade/Agora/internal/discovery"
+	"github.com/Kolonnade/Agora/internal/idp"
 	"github.com/Kolonnade/Agora/internal/mcp"
 	"github.com/Kolonnade/Agora/internal/store"
 	"github.com/Kolonnade/Agora/internal/stream"
@@ -44,13 +46,15 @@ var Version = "dev"
 
 // Server is a running Agora.
 type Server struct {
-	Cfg     *config.Config
-	Log     *slog.Logger
-	Store   *store.Store
-	Assets  *assets.Service
-	API     *api.API
-	Hub     *stream.Hub
-	RP      *rp.Client
+	Cfg    *config.Config
+	Log    *slog.Logger
+	Store  *store.Store
+	Assets *assets.Service
+	API    *api.API
+	Hub    *stream.Hub
+	RP     *rp.Client
+	// IdP is the embedded identity provider (PORTIKO_EMBEDDED=1), else nil.
+	IdP     *provider.Provider
 	Handler http.Handler
 	// System1 routes unmentioned messages to agents; nil when SYSTEM1_URL
 	// is unset.
@@ -106,8 +110,19 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 
 	s := &Server{Cfg: c, Log: log, Store: st, Assets: as, wake: make(chan struct{}, 1)}
 
+	// An embedded provider is reached in-process, so sign-in works before (and
+	// without) the public URL routing back to this process.
+	var rpHTTP *http.Client
+	if c.Embedded != nil {
+		if s.IdP, err = idp.Start(ctx, c, pool, log); err != nil {
+			return nil, err
+		}
+		rpHTTP = idp.Loopback(c.Issuer, s.IdP.Handler())
+	}
+
 	rpc, err := rp.New(ctx, rp.Config{
 		Issuer: c.Issuer, ClientID: c.ClientID, ClientSecret: c.ClientSecret,
+		HTTPClient:  rpHTTP,
 		RedirectURL: c.BaseURL + "/auth/callback",
 		Sessions:    sessions,
 		Scopes:      []string{"profile", "email"},
@@ -194,6 +209,11 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 		sessionAPI.ServeHTTP(w, r)
 	}))
 	mux.Handle("/mcp", mcpSrv.Handler())
+	if s.IdP != nil {
+		// Mounted unmodified: the provider strips its own prefix and 404s
+		// anything outside it (Portiko docs/path-prefix.md).
+		mux.Handle(config.IssuerPath+"/", s.IdP.Handler())
+	}
 	mux.Handle("GET /auth/login", rpc.LoginHandler())
 	mux.Handle("GET /auth/callback", rpc.CallbackHandler())
 	mux.Handle("POST /auth/logout", rpc.EndSessionHandler("/"))
@@ -211,7 +231,7 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 	disc.Register(mux)
 	ui.Register(mux)
 
-	s.Handler = securityHeaders(c.Insecure, originOf(c.Issuer), wsOrigin(c.BaseURL), mux)
+	s.Handler = securityHeaders(c.Insecure, originOf(c.Issuer), wsOrigin(c.BaseURL), s.IdP != nil, mux)
 	return s, nil
 }
 
@@ -274,6 +294,9 @@ func (s *Server) Wake() {
 func (s *Server) Run(ctx context.Context) {
 	go s.Hub.Run(ctx)
 	go s.deletionWorker(ctx)
+	if s.IdP != nil {
+		go s.IdP.Sweep(ctx)
+	}
 }
 
 // deletionWorker finishes room deletions: every object of every asset (cache
@@ -357,8 +380,13 @@ func wsOrigin(base string) string {
 }
 
 // securityHeaders sets the headers every response gets.
-func securityHeaders(insecure bool, issuer, ws string, next http.Handler) http.Handler {
+//
+// The embedded identity provider's pages under /id use inline scripts and
+// styles, so they get only the framing and base restrictions; Portiko serves
+// them without a policy of its own when it runs alone.
+func securityHeaders(insecure bool, issuer, ws string, embedded bool, next http.Handler) http.Handler {
 	// Sign-out may redirect a form post on to the identity provider.
+	idCSP := "frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
 	csp := "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self' " + ws + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self' " + issuer
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -368,7 +396,11 @@ func securityHeaders(insecure bool, issuer, ws string, next http.Handler) http.H
 		if !insecure {
 			h.Set("Strict-Transport-Security", "max-age=31536000")
 		}
-		if h.Get("Content-Security-Policy") == "" && !strings.HasPrefix(r.URL.Path, "/api/v1/assets/") {
+		switch {
+		case h.Get("Content-Security-Policy") != "" || strings.HasPrefix(r.URL.Path, "/api/v1/assets/"):
+		case embedded && (r.URL.Path == config.IssuerPath || strings.HasPrefix(r.URL.Path, config.IssuerPath+"/")):
+			h.Set("Content-Security-Policy", idCSP)
+		default:
 			h.Set("Content-Security-Policy", csp)
 		}
 		next.ServeHTTP(w, r)

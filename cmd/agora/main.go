@@ -94,6 +94,7 @@ func serve() error {
 	if err != nil {
 		return err
 	}
+	defer srv.Close()
 	srv.Run(ctx)
 
 	hs := &http.Server{

@@ -23,6 +23,9 @@ type Config struct {
 	ClientSecret string // PORTIKO_CLIENT_SECRET
 	CookieKey    []byte // COOKIE_KEY, hex, at least 32 bytes
 	SessionKey   []byte // SESSION_KEY, hex, exactly 32 bytes (pgstore sealing)
+	// Embedded is the identity provider Agora runs itself (PORTIKO_EMBEDDED=1);
+	// nil when PORTIKO_ISSUER names an external one. See portiko.go.
+	Embedded *Embedded
 
 	// Storage.
 	S3Region     string // S3_REGION (default us-east-1)
@@ -84,8 +87,6 @@ func Load() (*Config, error) {
 	}
 	need("BASE_URL", c.BaseURL)
 	need("DATABASE_URL", c.DatabaseURL)
-	need("PORTIKO_ISSUER", c.Issuer)
-	need("PORTIKO_CLIENT_ID", c.ClientID)
 	if u, err := url.Parse(c.BaseURL); c.BaseURL != "" && (err != nil || u.Host == "" || u.Path != "" || (u.Scheme != "https" && !(c.Insecure && u.Scheme == "http"))) {
 		errs = append(errs, "BASE_URL must be https://host (http only with INSECURE=1), with no path")
 	}
@@ -154,6 +155,7 @@ func Load() (*Config, error) {
 			*f.dst = x
 		}
 	}
+	errs = append(errs, loadPortiko(c)...)
 	if len(errs) > 0 {
 		return nil, fmt.Errorf("config:\n  %s", strings.Join(errs, "\n  "))
 	}
