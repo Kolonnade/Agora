@@ -532,7 +532,10 @@ body.app { height: 100%; overflow: hidden; }
 .msg-text > * + * { margin-top: var(--space-2); }
 .msg-text ul { list-style: disc; padding-left: var(--space-5); }
 .msg-text ol { list-style: decimal; padding-left: var(--space-5); }
-.msg-text pre { font-size: var(--fs-sm); }
+/* Code in a message wraps instead of scrolling sideways: a horizontal
+   scrollbar on the pre (classic scrollbars in Safari/WebKit) painted past the
+   block's laid-out height and covered the text after it. */
+.msg-text pre { font-size: var(--fs-sm); white-space: pre-wrap; word-wrap: break-word; overflow-wrap: break-word; overflow-x: visible; }
 .msg-edited { color: var(--text-faint); font-size: var(--fs-xs); }
 /* A message that mentions the reader. */
 .msg.is-mentioned { background: var(--accent-subtle); border-left-color: var(--accent); }
