@@ -261,6 +261,21 @@ echo '{"type":"result","is_error":false,"result":"Here is the chart.","session_i
 	if !strings.Contains(string(args), "--resume\nsess-42\n") {
 		t.Errorf("not resumed:\n%s", args)
 	}
+
+	// A request from someone else (here: the owner instead of a teammate)
+	// changes the rules in the prompt, so it starts a new session rather
+	// than inheriting the earlier conversation.
+	run3 := sampleRun()
+	run3.ID = "run-3"
+	run3.Trigger.Author = client.Author{ID: run3.Agent.Owner.ID, Handle: run3.Agent.Owner.Handle, Name: run3.Agent.Owner.Name}
+	if run3.Agent.Owner.Handle == "" {
+		t.Skip("sample run has no owner")
+	}
+	s.runOne(t, run3)
+	args, _ = os.ReadFile(s.argsF)
+	if strings.Contains(string(args), "--resume") {
+		t.Errorf("resumed across a change of requester:\n%s", args)
+	}
 }
 
 func TestRunnerNoReply(t *testing.T) {

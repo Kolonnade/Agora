@@ -16,6 +16,10 @@ type Session struct {
 	// LastSeq is the newest message seq the session has seen.
 	LastSeq   int64     `json:"last_seq,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// Fingerprint identifies the system prompt, model and access the session
+	// started with. A different one starts a new session, so a changed rule,
+	// owner or requester never inherits an earlier conversation.
+	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
 // State is the runner's state file: sessions by "agent/room".

@@ -584,7 +584,13 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	}
 
 	start := time.Now()
+	fp := sessionFingerprint(run)
 	sess, resumed := r.state.Get(agentKey, roomKey, rt)
+	if resumed && sess.Fingerprint != fp {
+		r.logf("run %s: instructions, rules or requester changed since the last session; starting a new one", short(run.ID))
+		_ = r.state.Forget(agentKey, roomKey)
+		resumed = false
+	}
 	var res Result
 	for attempt := 0; ; attempt++ {
 		last := int64(0)
@@ -632,7 +638,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		return nil, fmt.Errorf("%s failed: %s", rt, describe(runErr, err, res.Err, stderr))
 	}
 	if res.SessionID != "" {
-		if err := r.state.Put(agentKey, roomKey, Session{Runtime: rt, SessionID: res.SessionID, LastSeq: maxSeq}); err != nil {
+		if err := r.state.Put(agentKey, roomKey, Session{Runtime: rt, SessionID: res.SessionID, LastSeq: maxSeq, Fingerprint: fp}); err != nil {
 			r.logf("run %s: saving session: %v", short(run.ID), err)
 		}
 	}
@@ -1168,4 +1174,18 @@ func listShort(paths []string, base string, n int) string {
 		out = append(out, p)
 	}
 	return strings.Join(out, ", ")
+}
+
+// sessionFingerprint hashes what a session's behaviour depends on:
+// instructions, owner, the security rules, who is asking, model, effort and
+// access. (Paths are left out: the same directory can be spelled two ways.)
+func sessionFingerprint(run *Run) string {
+	h := sha256.New()
+	who := "owner"
+	if !run.FromOwner() {
+		who = notOwnerNote(run)
+	}
+	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s", run.Agent.Instructions, run.Agent.Owner.ID+"/"+run.Agent.Owner.Handle,
+		security, who, run.Agent.Model, run.Agent.Effort, run.access(), run.Agent.Runtime)
+	return fmt.Sprintf("%x", h.Sum(nil))[:16]
 }
