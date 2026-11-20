@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -86,7 +87,7 @@ func (errBudget) Error() string { return "store: room storage budget exceeded" }
 
 // MarkAssetReady finishes an upload, charging its bytes to the room. The total
 // bytes stored for the variants count too (Poikile rule 8).
-func (s *Store) MarkAssetReady(ctx context.Context, id string, r Ready, roomBudget int64) (Asset, error) {
+func (s *Store) MarkAssetReady(ctx context.Context, id string, r Ready, roomBudget, daily int64) (Asset, error) {
 	var a Asset
 	err := s.tx(ctx, func(tx pgx.Tx) error {
 		var total int64 = r.Size
@@ -103,6 +104,18 @@ func (s *Store) MarkAssetReady(ctx context.Context, id string, r Ready, roomBudg
 		}
 		if roomBudget > 0 && used > roomBudget {
 			return ErrBudget
+		}
+		if daily > 0 {
+			// Every upload counted, this one at its real size; pending ones at
+			// their declared size, so parallel uploads cannot slip past.
+			var recent int64
+			if err := tx.QueryRow(ctx, `SELECT COALESCE(sum(size), 0) FROM assets WHERE room_id = $1 AND id <> $2
+				AND created_at > now() - interval '24 hours'`, roomID, id).Scan(&recent); err != nil {
+				return err
+			}
+			if recent+r.Size > daily {
+				return ErrDailyLimit
+			}
 		}
 		vb, _ := json.Marshal(r.Variants)
 		if r.Variants == nil {
@@ -187,4 +200,15 @@ func (s *Store) StalePending(ctx context.Context, olderThan time.Duration) ([]As
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Asset, error) { return scanAssetWith(r) })
+}
+
+// ErrDailyLimit means a room has taken its 24-hour upload allowance.
+var ErrDailyLimit = errors.New("store: room daily upload limit reached")
+
+// UploadedSince sums the bytes uploaded (or being uploaded) to a room within d.
+func (s *Store) UploadedSince(ctx context.Context, roomID string, d time.Duration) (int64, error) {
+	var n int64
+	err := s.Pool.QueryRow(ctx, `SELECT COALESCE(sum(size), 0) FROM assets WHERE room_id = $1
+		AND created_at > now() - make_interval(secs => $2)`, roomID, int(d.Seconds())).Scan(&n)
+	return n, err
 }

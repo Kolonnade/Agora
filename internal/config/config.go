@@ -32,7 +32,8 @@ type Config struct {
 	BucketPrefix string // BUCKET_PREFIX (default "agora-")
 	StorageDir   string // STORAGE_DIR: use Poikile's filesystem store instead of S3 (development)
 	LogBucket    string // S3_LOG_BUCKET, optional access-log bucket
-	MaxFileBytes int64  // MAX_FILE_BYTES (default 100 MiB)
+	MaxFileBytes int64  // MAX_FILE_BYTES (default 10 MiB)
+	DailyUpload  int64  // ROOM_DAILY_UPLOAD_BYTES (default 200 MiB per room per 24 hours; 0 turns it off)
 	RoomBudget   int64  // ROOM_BUDGET_BYTES (default 10 GiB)
 
 	// Development.
@@ -84,10 +85,15 @@ func Load() (*Config, error) {
 	if c.S3Endpoint != "" && (c.S3AccessKey == "" || c.S3SecretKey == "") {
 		errs = append(errs, "S3_ENDPOINT needs S3_ACCESS_KEY and S3_SECRET_KEY")
 	}
-	if c.MaxFileBytes, err = envInt("MAX_FILE_BYTES", 100<<20); err != nil {
+	if c.MaxFileBytes, err = envInt("MAX_FILE_BYTES", 10<<20); err != nil {
 		errs = append(errs, err.Error())
 	}
 	if c.RoomBudget, err = envInt("ROOM_BUDGET_BYTES", 10<<30); err != nil {
+		errs = append(errs, err.Error())
+	}
+	if v := os.Getenv("ROOM_DAILY_UPLOAD_BYTES"); v == "0" {
+		c.DailyUpload = 0
+	} else if c.DailyUpload, err = envInt("ROOM_DAILY_UPLOAD_BYTES", 200<<20); err != nil {
 		errs = append(errs, err.Error())
 	}
 	if len(errs) > 0 {

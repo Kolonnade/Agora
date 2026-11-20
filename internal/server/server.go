@@ -132,7 +132,7 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 
 	s.API = api.New(api.Config{
 		Store: st, Assets: as, Log: log, BaseURL: c.BaseURL,
-		MaxFileBytes: c.MaxFileBytes, RoomBudget: c.RoomBudget,
+		MaxFileBytes: c.MaxFileBytes, RoomBudget: c.RoomBudget, DailyUpload: c.DailyUpload,
 		Sessions:      s.sessionPrincipal,
 		OnRoomDeleted: s.Wake,
 		Wait:          hub.Wait,

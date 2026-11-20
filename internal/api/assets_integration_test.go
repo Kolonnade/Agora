@@ -289,3 +289,23 @@ func TestAssetLimits(t *testing.T) {
 	}
 	_ = api.MaxBody
 }
+
+func TestDailyUploadLimit(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{MaxFileBytes: 1000, DailyUpload: 2500})
+	alex := e.Member("alex")
+	rm := e.Room(alex, "Uploads")
+	a := e.As(alex)
+	a.Do("POST", "/api/v1/rooms/"+rm.Slug+"/assets", map[string]any{"filename": "big.bin", "content_type": "application/octet-stream", "size": 1001}).
+		Expect(t, http.StatusRequestEntityTooLarge)
+	a.Upload(rm.Slug, "a.bin", "application/octet-stream", make([]byte, 1000))
+	a.Upload(rm.Slug, "b.bin", "application/octet-stream", make([]byte, 1000))
+	r := a.Do("POST", "/api/v1/rooms/"+rm.Slug+"/assets", map[string]any{"filename": "c.bin", "content_type": "application/octet-stream", "size": 600}).
+		Expect(t, http.StatusRequestEntityTooLarge)
+	if r.ErrCode() != "daily_limit" {
+		t.Fatalf("code %q", r.ErrCode())
+	}
+	a.Upload(rm.Slug, "d.bin", "application/octet-stream", make([]byte, 500))
+	// Another room has its own allowance.
+	other := e.Room(alex, "Other")
+	a.Upload(other.Slug, "e.bin", "application/octet-stream", make([]byte, 1000))
+}

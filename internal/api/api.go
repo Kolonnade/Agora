@@ -35,6 +35,9 @@ type Config struct {
 	// MaxFileBytes bounds one upload; RoomBudget bounds a room's total bytes.
 	MaxFileBytes int64
 	RoomBudget   int64
+	// DailyUpload bounds the bytes uploaded to one room in any 24 hours, so a
+	// runaway agent cannot fill storage; 0 turns it off.
+	DailyUpload int64
 	// InlineMax bounds text returned inline by the MCP get_asset tool and
 	// accepted inline by upload_asset.
 	InlineMax int64
@@ -62,7 +65,7 @@ func New(cfg Config) *API {
 		cfg.Log = slog.Default()
 	}
 	if cfg.MaxFileBytes == 0 {
-		cfg.MaxFileBytes = 100 << 20
+		cfg.MaxFileBytes = 10 << 20
 	}
 	if cfg.RoomBudget == 0 {
 		cfg.RoomBudget = 10 << 30

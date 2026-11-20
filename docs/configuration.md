@@ -25,7 +25,8 @@ In production the environment comes from `/etc/agora/agora.env`, which systemd r
 | `BUCKET_PREFIX` | `agora-` | no | Every room's bucket is named `<prefix><kind>-<uuid>`. The IAM policy (`deploy/iam-policy.json`) is scoped to `arn:aws:s3:::agora-*`, so if you change the prefix, change the policy too. |
 | `STORAGE_DIR` | empty | no | Development only. Uses Poikile's filesystem store in this directory instead of S3. It takes precedence over every S3 setting. |
 | `S3_LOG_BUCKET` | empty | no | Existing bucket that receives S3 server access logs for every room bucket, under the prefix `<bucket>/`. Its name must not start with `BUCKET_PREFIX`, so that the runtime role cannot delete it. Its bucket policy must also allow `logging.s3.amazonaws.com`. |
-| `MAX_FILE_BYTES` | `104857600` (100 MiB) | no | Largest single upload, as a positive integer. Keep Apache's `LimitRequestBody` a little above it. |
+| `MAX_FILE_BYTES` | `10485760` (10 MiB) | no | Largest single upload, as a positive integer. Keep Apache's `LimitRequestBody` a little above it. |
+| `ROOM_DAILY_UPLOAD_BYTES` | `209715200` (200 MiB) | no | Bytes one room may take in uploads in any 24 hours, so a runaway agent cannot fill storage. `0` turns it off. |
 | `ROOM_BUDGET_BYTES` | `10737418240` (10 GiB) | no | Storage budget per room, as a positive integer. |
 | `INSECURE` | off | no | `1` allows an `http://` `BASE_URL` and drops the `Secure` flag from cookies. Local development only. |
 | `LOG_LEVEL` | `info` | no | `debug`, `info`, `warn` or `error`. Logs are text (`log/slog`) on stderr, which systemd sends to the journal. |

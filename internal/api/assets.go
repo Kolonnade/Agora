@@ -90,6 +90,18 @@ func (a *API) createAsset(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusRequestEntityTooLarge, "room_full", "this room has used its storage budget; delete files to make space")
 		return
 	}
+	if a.cfg.DailyUpload > 0 {
+		recent, err := a.st.UploadedSince(r.Context(), rm.ID, 24*time.Hour)
+		if err != nil {
+			a.fail(w, r, err)
+			return
+		}
+		if recent+in.Size > a.cfg.DailyUpload {
+			writeErr(w, http.StatusRequestEntityTooLarge, "daily_limit",
+				fmt.Sprintf("this room may take %d bytes of uploads in 24 hours and has had %d; try again later", a.cfg.DailyUpload, recent))
+			return
+		}
+	}
 	p := principal(r)
 	as, err := a.st.CreateAsset(r.Context(), rm.ID, p.MemberID, p.KeyID, name, ct, in.Size)
 	if err != nil {
@@ -146,13 +158,17 @@ func (a *API) uploadContent(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	out, err := a.st.MarkAssetReady(r.Context(), as.ID, ready, a.cfg.RoomBudget)
+	out, err := a.st.MarkAssetReady(r.Context(), as.ID, ready, a.cfg.RoomBudget, a.cfg.DailyUpload)
 	if err != nil {
 		as.Variants = ready.Variants
 		_ = a.cfg.Assets.Delete(r.Context(), rm.Bucket, as)
 		_, _ = a.st.DeleteAsset(r.Context(), as.ID)
 		if errors.Is(err, store.ErrBudget) {
 			writeErr(w, http.StatusRequestEntityTooLarge, "room_full", "this room has used its storage budget; delete files to make space")
+			return
+		}
+		if errors.Is(err, store.ErrDailyLimit) {
+			writeErr(w, http.StatusRequestEntityTooLarge, "daily_limit", "this room has reached its 24-hour upload limit; try again later")
 			return
 		}
 		a.fail(w, r, err)

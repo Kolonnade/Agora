@@ -180,6 +180,7 @@ type Options struct {
 	Limits        store.Limits
 	MaxFileBytes  int64
 	RoomBudget    int64
+	DailyUpload   int64
 	RatePerMinute int
 	// Recheck and RecheckEvery configure the stream hub.
 	Recheck      func(ctx context.Context, p *authz.Principal) bool
@@ -233,7 +234,7 @@ func NewEnv(t testing.TB, o Options) *Env {
 
 	e.API = api.New(api.Config{
 		Store: e.Store, Assets: e.Assets, Log: log, BaseURL: e.URL,
-		MaxFileBytes: o.MaxFileBytes, RoomBudget: o.RoomBudget, Limits: o.Limits, RatePerMinute: o.RatePerMinute,
+		MaxFileBytes: o.MaxFileBytes, RoomBudget: o.RoomBudget, DailyUpload: o.DailyUpload, Limits: o.Limits, RatePerMinute: o.RatePerMinute,
 		Sessions:      e.session,
 		OnRoomDeleted: func() { e.RoomDeletions.Add(1) },
 		Wait:          e.Hub.Wait,
