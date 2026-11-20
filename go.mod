@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/Kolonnade/Poikile v0.0.0-20261120080848-c6d80696a6ba
-	github.com/Kolonnade/Portiko v0.0.0-20261120081513-c11427d4977b
+	github.com/Kolonnade/Portiko v0.0.0-20261120182049-a349512d648a
 	github.com/aws/aws-sdk-go-v2 v1.48.0
 	github.com/aws/aws-sdk-go-v2/config v1.33.21
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.3
