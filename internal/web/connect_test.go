@@ -2,6 +2,8 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -214,4 +217,66 @@ func TestInstallScript(t *testing.T) {
 	// runner reports in.
 	expect(t, e.get("/agents/runners", e.alex), 200, "Connect a computer", "curl -fsSL http://agora.test/install | sh", "Manual setup")
 	expect(t, e.get("/settings/keys", e.alex), 200, "Connect your computer with one command")
+
+	// Run it for real against a server (a fresh env, so last): it installs
+	// the build for this computer and execs kolo connect; a tampered build
+	// installs nothing.
+	if _, err := exec.LookPath("curl"); err == nil && (runtime.GOOS == "darwin" || runtime.GOOS == "linux") {
+		runInstall(t, body)
+	}
+}
+
+func runInstall(t *testing.T, script string) {
+	t.Helper()
+	arch := runtime.GOARCH
+	dl := t.TempDir()
+	name := "kolo-" + runtime.GOOS + "-" + arch
+	fake := []byte("#!/bin/sh\necho \"FAKE KOLO: $*\"\n")
+	if err := os.WriteFile(filepath.Join(dl, name), fake, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e := newEnvWith(t, envOpts{DownloadsDir: dl})
+	srv := httptest.NewServer(e.h)
+	defer srv.Close()
+	script = strings.ReplaceAll(script, testBase, srv.URL)
+	home := t.TempDir()
+	run := func() (string, error) {
+		cmd := exec.Command("sh", "-s", "--", "--no-service")
+		cmd.Stdin = strings.NewReader(script)
+		cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	out, err := run()
+	if err != nil || !strings.Contains(out, "FAKE KOLO: connect "+srv.URL+" --no-service") || !strings.Contains(out, "is not on your PATH") {
+		t.Fatalf("install: %v\n%s", err, out)
+	}
+	if fi, err := os.Stat(filepath.Join(home, ".local", "bin", "kolo")); err != nil || fi.Mode().Perm()&0o111 == 0 {
+		t.Fatalf("installed kolo: %v", err)
+	}
+	// Tampered after the sums were taken: refuse.
+	os.Remove(filepath.Join(home, ".local", "bin", "kolo"))
+	e.ui.sums.sums = nil
+	sum := sha256.Sum256(fake)
+	if err := os.WriteFile(filepath.Join(dl, name), append(fake, '#'), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The server recomputes its sums from the file, so serve a stale list
+	// the way a swapped download would look: SHA256SUMS for the old bytes.
+	tampered := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/SHA256SUMS") {
+			_, _ = w.Write([]byte(hex.EncodeToString(sum[:]) + "  " + name + "\n"))
+			return
+		}
+		e.h.ServeHTTP(w, r)
+	}))
+	defer tampered.Close()
+	script = strings.ReplaceAll(script, srv.URL, tampered.URL)
+	out, err = run()
+	if err == nil || !strings.Contains(out, "checksum mismatch") || strings.Contains(out, "FAKE KOLO") {
+		t.Fatalf("tampered install: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".local", "bin", "kolo")); err == nil {
+		t.Fatal("installed a tampered build")
+	}
 }

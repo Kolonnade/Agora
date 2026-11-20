@@ -1,0 +1,169 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+const connectKey = "agora_ConnectKey0123456789abcdefghijklmnopqrstu"
+
+// fakeConnect is just enough of Agora's connect API: pending for `waits`
+// polls, then the given final answer.
+type fakeConnect struct {
+	*httptest.Server
+	mu     sync.Mutex
+	waits  int
+	final  int // status of the final answer
+	body   map[string]any
+	start  map[string]any
+	polls  int
+	authed bool // a request carried an Authorization header
+}
+
+func newFakeConnect(t *testing.T, waits, final int, body map[string]any) *fakeConnect {
+	f := &fakeConnect{waits: waits, final: final, body: body}
+	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if r.Header.Get("Authorization") != "" {
+			f.authed = true
+		}
+		var in map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/connect":
+			f.start = in
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"device_code": "dev-123", "user_code": "BCDF-GHJK",
+				"verify_url": f.URL + "/connect?code=BCDF-GHJK", "interval": 0, "expires_in": 600})
+		case "/api/v1/connect/poll":
+			if in["device_code"] != "dev-123" {
+				w.WriteHeader(http.StatusGone)
+				return
+			}
+			f.polls++
+			if f.polls <= f.waits {
+				w.WriteHeader(http.StatusPreconditionRequired)
+				_ = json.NewEncoder(w).Encode(map[string]any{"status": "pending"})
+				return
+			}
+			w.WriteHeader(f.final)
+			_ = json.NewEncoder(w).Encode(f.body)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(f.Close)
+	return f
+}
+
+func stubConnect(t *testing.T, rts []string) (opened *string, installed *string) {
+	t.Helper()
+	o, i := "", ""
+	oldOpen, oldInstall, oldDetect, oldPoll := openBrowser, installService, detectRuntimes, minConnectPoll
+	openBrowser = func(u string) error { o = u; return nil }
+	installService = func(a *app, profile string) (string, error) { i = profile; return "test service", nil }
+	detectRuntimes = func(context.Context) []string { return rts }
+	minConnectPoll = 5 * time.Millisecond
+	t.Cleanup(func() {
+		openBrowser, installService, detectRuntimes, minConnectPoll = oldOpen, oldInstall, oldDetect, oldPoll
+	})
+	return &o, &i
+}
+
+func TestConnectApproved(t *testing.T) {
+	opened, installed := stubConnect(t, []string{"claude", "codex"})
+	f := newFakeConnect(t, 2, http.StatusOK, map[string]any{"status": "approved", "key": connectKey, "label": "runner-mac",
+		"member": map[string]any{"handle": "brennan", "name": "Brennan"}, "agents": []string{"claude"}})
+	ta := newTestApp(t)
+	home, _ := filepath.EvalSymlinks(t.TempDir()) // the workspace is stored resolved
+	t.Setenv("HOME", home)
+	if err := os.Mkdir(filepath.Join(home, "Developer"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ta.stdin = strings.NewReader("\n") // Return: take ~/Developer
+
+	if code := ta.do("connect", f.URL); code != 0 {
+		t.Fatalf("connect: %d\n%s\n%s", code, ta.out, ta.errb)
+	}
+	out := ta.out.String()
+	for _, want := range []string{"Found: Claude Code, Codex", "BCDF-GHJK", f.URL + "/connect?code=BCDF-GHJK", "Approved by Brennan (@brennan)",
+		`Saved profile "agora"`, "Agents work in " + filepath.Join(home, "Developer"), "starts at every login (test service)", "Your agents: @claude."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, connectKey) || strings.Contains(ta.errb.String(), connectKey) {
+		t.Error("printed the key")
+	}
+	if *opened != f.URL+"/connect?code=BCDF-GHJK" || *installed != "agora" {
+		t.Errorf("opened %q, installed %q", *opened, *installed)
+	}
+	if f.authed {
+		t.Error("sent an Authorization header before having a key")
+	}
+	if rts, _ := f.start["runtimes"].([]any); len(rts) != 2 || f.start["hostname"] == "" {
+		t.Errorf("start request %v", f.start)
+	}
+
+	// The profile is saved, is the default, and holds the key.
+	file, err := ta.store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := file.Profiles["agora"]
+	if p == nil || p.URL != f.URL || file.Default != "agora" || p.Runner == nil || p.Runner.Workspace != filepath.Join(home, "Developer") {
+		t.Fatalf("profile %+v default %q", p, file.Default)
+	}
+	if k, err := ta.store.Keys.Get("agora"); err != nil || k != connectKey {
+		t.Fatalf("key %q %v", k, err)
+	}
+}
+
+func TestConnectDenied(t *testing.T) {
+	stubConnect(t, nil)
+	f := newFakeConnect(t, 0, http.StatusForbidden, map[string]any{"status": "denied", "error": map[string]any{"message": "cancelled"}})
+	ta := newTestApp(t)
+	t.Setenv("HOME", t.TempDir())
+	if code := ta.do("connect", f.URL, "--no-open", "--yes"); code != exitErr {
+		t.Fatalf("connect: %d\n%s", code, ta.out)
+	}
+	if !strings.Contains(ta.errb.String(), "cancelled in the browser") || !strings.Contains(ta.out.String(), "No Claude Code, Codex or OpenCode found") {
+		t.Errorf("out %s\nerr %s", ta.out, ta.errb)
+	}
+	if file, _ := ta.store.Load(); file != nil && file.Profiles["agora"] != nil {
+		t.Error("saved a profile after a denial")
+	}
+}
+
+func TestConnectNoServiceNoWorkspace(t *testing.T) {
+	_, installed := stubConnect(t, []string{"opencode"})
+	f := newFakeConnect(t, 0, http.StatusOK, map[string]any{"status": "approved", "key": connectKey, "label": "runner-x",
+		"member": map[string]any{"handle": "mina"}})
+	ta := newTestApp(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	os.Mkdir(filepath.Join(home, "Developer"), 0o755)
+	if code := ta.do("--profile", "work", "connect", f.URL, "--no-service", "--no-workspace", "--no-open"); code != 0 {
+		t.Fatalf("connect: %d\n%s\n%s", code, ta.out, ta.errb)
+	}
+	if *installed != "" || !strings.Contains(ta.out.String(), "kolo --profile work runner") || strings.Contains(ta.out.String(), "Agents work in") {
+		t.Errorf("installed %q\n%s", *installed, ta.out)
+	}
+	file, _ := ta.store.Load()
+	if p := file.Profiles["work"]; p == nil || (p.Runner != nil && p.Runner.Workspace != "") {
+		t.Fatalf("profile %+v", p)
+	}
+	if code := ta.do("connect"); code != exitUsage {
+		t.Errorf("no URL: %d", code)
+	}
+}

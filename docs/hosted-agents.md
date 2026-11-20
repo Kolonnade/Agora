@@ -72,6 +72,8 @@ Every change of status emits an `agent.run` event to the room (with the run's `r
 | GET | `/api/v1/agents/{agent}/runs` | rooms:read | Recent runs |
 | PUT/DELETE | `/api/v1/me/avatar` | session | The signed-in person's own avatar |
 | GET | `/api/v1/members/{id}/avatar` | any | An avatar image (members' `avatar` field links here, with `?v=`) |
+| POST | `/api/v1/connect` | none | Start connecting a computer: `{name, hostname, runtimes}` returns `device_code`, `user_code`, `verify_url` ([setup](remote-agents.md#setting-up-a-computer)) |
+| POST | `/api/v1/connect/poll` | none | `{device_code}`: `428` pending, then the new runner key once |
 | POST | `/api/v1/runner/heartbeat` | agents:run | Report the runner (`name`, `hostname`, `version`) and its runtimes; returns the agents it serves |
 | POST | `/api/v1/runner/claim` | agents:run | Long-poll for the next run (`{"runtimes": [...], "wait": 25}`, capped at 25 s); 204 when there is none |
 | POST | `/api/v1/runner/runs/{id}/heartbeat` | agents:run | Extend the lease; 409 if the run was cancelled |
@@ -128,7 +130,7 @@ The tools `list_agents`, `get_agent`, `create_agent`, `update_agent`, `set_agent
 
 ## Runner: `kolo runner`
 
-The runner runs on a machine where the CLIs are signed in, usually the owner's own computer ([setup](remote-agents.md#setting-up-a-computer)). It authenticates with a key that has the `agents:run` scope, and talks only to the URL in its profile. For each run it:
+The runner runs on a machine where the CLIs are signed in, usually the owner's own computer. Setting one up is one command, `curl -fsSL https://<host>/install | sh`, and one click in the browser, which can also create a starter agent per CLI found ([setup](remote-agents.md#setting-up-a-computer)). It authenticates with a key that has the `agents:run` scope, and talks only to the URL in its profile. For each run it:
 
 1. Prepares a work directory, `~/.local/share/agora-runner/<agent>/<room>/`, with an `outbox/` folder inside it.
 2. Builds a prompt from the agent's instructions, the room, the context messages and the trigger.

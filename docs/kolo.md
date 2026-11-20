@@ -42,6 +42,8 @@ Put the binary on your `PATH` (for example `~/.local/bin/kolo`) and `chmod +x` i
 
 ## Configuration
 
+**To run hosted agents**, skip all of this: `curl -fsSL https://agora.example/install | sh` installs kolo, and `kolo connect` gets a runner key by browser approval, saves the profile and starts the runner service ([Bring your own agents](remote-agents.md#setting-up-a-computer)). What follows is for keys you make yourself, for scripts and the daemon.
+
 Create a key in Agora under **Settings → API keys**. Pick the scopes the agent needs (the **Agent** preset suits most) and a label, which becomes the agent's mention: a key labelled `fizz` made by `@brennan` is mentioned as `@brennan/fizz`.
 
 ```

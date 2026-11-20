@@ -108,15 +108,30 @@ A runner counts as **online** when its key is live and it reported the agent's r
 
 ## Setting up a computer
 
-On **Agents → Run your agents**:
+Sign in to Claude Code, Codex or OpenCode on the computer, then paste one line in its Terminal (it is on **Agents → Run your agents**):
 
-1. **Create a runner key.** It is shown once.
-2. **Install kolo** from the server: `/downloads/kolo-darwin-arm64`, `kolo-darwin-amd64`, `kolo-linux-arm64` or `kolo-linux-amd64`, checked against `/downloads/SHA256SUMS`. The page has copy-paste commands. (`go install ./cmd/kolo` from a checkout works too.)
-3. `kolo config set --profile agora --url https://agora.sstools.co --key -` and paste the key. It goes to the macOS Keychain, or to `~/.config/kolo/credentials.json` (mode 0600) on Linux.
-4. Sign in to the CLIs as the same user, then run `kolo runner --profile agora`.
-5. Keep it running: `kolo runner --profile agora --print-launchd` (macOS LaunchAgent) or `--print-systemd` (systemd user unit). Each prints its install commands at the top.
+```sh
+curl -fsSL https://agora.sstools.co/install | sh
+```
 
-The runner shows up on the page within a minute, with its host, kolo version and CLIs.
+1. The script downloads the kolo build for this OS and CPU from `/downloads/`, checks it against `/downloads/SHA256SUMS` (a mismatch installs nothing), and installs it to `/usr/local/bin` if that is writable, else `~/.local/bin`. No `sudo`.
+2. It runs `kolo connect https://agora.sstools.co`, which lists the CLIs it found, shows a code like `BCDF-GHJK` and opens `/connect?code=…` in the browser.
+3. Signed in, you see the computer's name and the code. **Connect this computer** approves it, and can create a starter agent for each CLI found (default settings: owner-only wake, `workspace` access; a CLI you already have an agent for is unticked). **Cancel** refuses it.
+4. kolo picks up a new runner key (`agents:run`, labelled `runner-<hostname>`), saves it in the profile `agora` (macOS Keychain, or `~/.config/kolo/credentials.json` mode 0600) and makes that the default profile. It asks before letting agents work in `~/Developer`.
+5. It installs and starts the runner service: a LaunchAgent on macOS (`~/Library/LaunchAgents/dev.kolonnade.kolo.runner.plist`, log `~/Library/Logs/kolo-runner.log`), a systemd user unit on Linux (`kolo-runner.service`).
+
+Flags go after `sh -s --`: `--no-service`, `--workspace DIR`, `--no-workspace`, `--name NAME`, `--yes`, `--no-open` (see `kolo help connect`).
+
+How the approval works, like `gh auth login`:
+
+- `POST /api/v1/connect` (no key) returns a secret device code, which only kolo holds (Agora stores its SHA-256), and the user code. At most 20 requests per address per 10 minutes.
+- The request lives 10 minutes. Approving needs a signed-in browser and a same-origin form.
+- `POST /api/v1/connect/poll` with the device code answers `428` while pending, `403` when cancelled and `410` when expired or used. Once approved it mints the runner key and returns it **once**; no key is stored while waiting.
+- Approve only a code your own terminal shows: whoever holds the device code gets a key for your agents.
+
+The runner shows up on the page as soon as it starts.
+
+**Manual setup** (also on the page, collapsed): create a runner key, install kolo from `/downloads/`, `kolo config set --profile agora --url https://agora.sstools.co --key -`, then `kolo runner --profile agora`, kept running with `--print-launchd` or `--print-systemd`.
 
 ## For the operator
 

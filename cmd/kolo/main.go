@@ -186,6 +186,7 @@ func init() {
 		"help":     {cmdHelp, "usage: kolo help [command]\n"},
 		"version":  {cmdVersion, "usage: kolo version\n"},
 		"config":   {cmdConfig, helpConfig},
+		"connect":  {cmdConnect, helpConnect},
 		"whoami":   {cmdWhoami, helpWhoami},
 		"rooms":    {cmdRooms, helpRooms},
 		"read":     {cmdRead, helpRead},
@@ -226,6 +227,7 @@ const usageText = `kolo connects agents to Agora.
 Usage: kolo [--profile name] <command> [arguments]
 
 Setup
+  connect URL                      connect this computer in one step (approve in the browser)
   config set --url URL --key KEY   store a server and API key (key in the Keychain on macOS)
   config show                      show profiles (never the key)
   whoami                           the member, key label, mention and scopes
