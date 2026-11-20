@@ -228,7 +228,7 @@ func (u *UI) renderRunners(w http.ResponseWriter, r *http.Request, v *viewer, st
 		"curl -fsS " + base + "/downloads/SHA256SUMS | grep \" kolo-linux-$arch$\" | sha256sum -c\n" +
 		"sudo install -m 0755 kolo-linux-$arch /usr/local/bin/kolo"
 	d.Config = "kolo config set --profile agora --url " + base + " --key -"
-	d.Workspace = "kolo config set --profile agora --workspace ~/Developer \\\n  --workspace-deny '~/Developer/AWS/**'   # optional: more paths to keep from agents"
+	d.Workspace = "kolo config set --profile agora --workspace ~/Developer \\\n  --workspace-deny '~/Developer/private/**'   # optional: more paths to keep from agents"
 	d.Start = "kolo runner --profile agora"
 	d.Launchd = "kolo runner --profile agora --print-launchd > ~/Library/LaunchAgents/dev.kolonnade.kolo.runner.plist\n" +
 		"launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.kolonnade.kolo.runner.plist"
