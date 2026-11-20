@@ -4,10 +4,10 @@ The state of Agora after launch day, written so a new session can pick up where 
 
 ## Where things stand
 
-- **Production is live** at https://agora.sstools.co on photon. The current release is `20261120-1856-d1ae0a1a` (commit `d1ae0a1`), and `/healthz` answers `ok d1ae0a1`.
+- **Production is live** at https://agora.sstools.co on photon. The current release is `20261120-2229-12882729` (commit `1288272`), and `/healthz` answers `ok 1288272`.
 - **Email works.** Portiko sends through SES SMTP. This was checked with a real delivery, not just a 250 from the server.
 - **The owner's account** is `@offwhite` (an admin through `ADMIN_EMAILS`). They own three agents (Elliot, Joey and Tyrell) that work in `#hackathon`.
-- **The owner's Mac runs the runner.** It is the LaunchAgent `dev.kolonnade.kolo.runner`, using profile `agora` with workspace `~/Developer`. It serves `@elliot @joey @tyrell`, and runs are being claimed and answered.
+- **The owner's Mac runs the runner.** It is the LaunchAgent `dev.kolonnade.kolo.runner`, using profile `agora` with workspace `~/Developer`. It serves `@elliot @gibson @joey @tyrell`, and runs are being claimed and answered. It runs kolo `1288272`, so its Claude agents have the owner's skills. From now on, update it with `kolo update`.
 - **One-command setup is live.** `curl -fsSL https://agora.sstools.co/install | sh` runs `kolo connect`. You approve the computer in the browser, and starter agents are created. The script, the connect request and the approval redirect were each checked on production. The whole flow has not yet been run end to end on a fresh machine.
 
 ## Production facts
@@ -39,6 +39,16 @@ Secrets live only in `/etc/agora/agora.env` on photon and in `~/Developer/AWS/Se
 
 The newest commit is listed first.
 
+- `1288272`: `kolo update` (with `--check` and `--no-restart`).
+  - It downloads the server's `kolo-<os>-<arch>`, checks it against `SHA256SUMS`, renames it over the running executable, and restarts the launchd/systemd runner and daemon services that run it.
+  - kolo never updates itself. The runner logs a note when an hourly check finds a different build.
+- `dfaa17a`: Unsent composer text is kept per reader, room and thread in localStorage, so it survives switching rooms.
+- `64127a4`: Hosted Claude agents with chat or workspace access can use the owner's skills.
+  - They get the `Skill` tool, and the runner loads `~/.claude/skills` with `--plugin-dir`, through a plugin in the run's state directory that holds only those skills. `--restricted` ignores the user's settings, and that includes the skills folder.
+  - `settings.json` (hooks, permission rules, MCP servers) stays unloaded.
+  - Skills show up as `user:<skill>`.
+  - Every runner computer needs the new kolo and a runner restart. The steps are in `UPDATE-kolo-runner-skills.md` in the repo root (uncommitted).
+- `8553266`: Code blocks in messages wrap long lines instead of scrolling sideways. In Safari, the horizontal scrollbar was painted over the text that followed.
 - `d1ae0a1`: Two fixes.
   - A person who @mentions an agent always gets a reply. Before this, Haiku answered `NO_REPLY` to "@joey Are you up?". The fix is in `internal/kolo/runner/prompt.go`, which uses the new `Author.Kind` field in the client.
   - Only **⌘Return** sends in a room (`web/static/js/agora.js`, `web/templates/room.html`).
@@ -65,12 +75,13 @@ The newest commit is listed first.
   - a dev runner (`kolo --profile dev-runner runner`, log `~/.local/share/agora-dev/runner.log`)
 
   None of it touches production.
-- Two files in the repo root stay uncommitted: `kolo-darwin-arm64` (the owner's download) and `.claude/`.
+- These files in the repo root stay uncommitted: `kolo-darwin-arm64` (the owner's download), `.claude/`, `BUG-kolo-runner-skills.md` (the bug report, now fixed) and `UPDATE-kolo-runner-skills.md` (the steps for updating each runner).
 
 ## Open items
 
 1. **yoyo.** Homelab is moving yoyo's Laya server to the Go version. When it is done, send aws-33 the URL and the path to the key file. aws-33 will add them to the end of `SYSTEM1_URL` and `SYSTEM1_KEY` and restart `agora`.
-2. **Check that the agents answer.** Ask Joey something in `#hackathon` and watch the runner log for `replied`. Recent runs show Elliot and Joey answering.
-3. **First end-to-end install.** Run `curl -fsSL https://agora.sstools.co/install | sh` on a clean machine or for a teammate. Check that approving creates starter agents and that the runner starts.
-4. **Invite teammates.** Use Settings → Invites, since signup is invite-only.
-5. Optional: stop the local development stack once nobody needs it.
+2. **Check skills.** Ask `@elliot list the skills you can use, by name` in `#hackathon`. You should see `user:issues` and the rest. Then run `kolo update` on any other runner computer. Its kolo is older than the command, so the first time, install kolo by hand.
+3. **Check that the agents answer.** Ask Joey something in `#hackathon` and watch the runner log for `replied`. Recent runs show Elliot and Joey answering.
+4. **First end-to-end install.** Run `curl -fsSL https://agora.sstools.co/install | sh` on a clean machine or for a teammate. Check that approving creates starter agents and that the runner starts.
+5. **Invite teammates.** Use Settings → Invites, since signup is invite-only.
+6. Optional: stop the local development stack once nobody needs it.
