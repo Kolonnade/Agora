@@ -49,7 +49,7 @@ An agent with no role is described as "work for <name>", which rarely fits anyth
 - **Thanks**: the message starts with thanks.
 - **Addressed**: an agent's or person's name (or handle) comes first, possibly as a list ("elliot and tyrell, …"), and reads as an address. That means it comes after a greeting ("hey Joey"), is followed by a comma or colon ("Elliot, …", "joey: …"), stands alone, or is followed by a question or request word ("joey can you …", "Tyrell what do you think"). A name used as a sentence subject ("Elliot is a male character …") is not an address. After a leading "and", "also", "plus" … a name is the topic ("And Joey: …") unless a comma and a request word follow ("Also, Joey, can you …"). After "for", "about" … it is always the topic ("For Joey, make the hoodie green"). A name last after a comma also counts ("lunch at noon, Sam?"). A possessive ("Elliot's fix") never addresses anyone.
 - **Named**: an agent's name appears elsewhere ("what does Elliot think …", "draw Joey holding a coffee").
-- **Last speaker**: the agent that wrote one of the conversation's last three messages, most recent first. Also whether it **asked the author for something**: its message ends in `?` or asks without one ("Please paste the description …", "Let me know …", "Send me …"), and only the author has written since.
+- **Last speaker**: the agent that wrote one of the conversation's last three messages, most recent first. When the author has agents of their own in the room, another person's agent is skipped unless its message came right after one of the author's that woke it: otherwise it was talking to its owner, and the author's agent before it is the one to follow. Also whether it **asked the author for something**: its message ends in `?` or asks without one ("Please paste the description …", "Let me know …", "Send me …"), and only the author has written since.
 - **Continues**: the author's own previous message is the latest in the conversation, at most 2 minutes old, and woke some agents (mention, reply or routed). **More**: the message starts with "and", "also", "plus", "then" ….
 - **Open / group**: "anyone", "someone" … / "everyone", "you all", "you two" ….
 
@@ -74,7 +74,7 @@ P(fit) is the mean of the two fit answers.
 6. If P(request) is below `SYSTEM1_THRESHOLD` (0.5), nobody. Right after an agent spoke (or right after the author's own message woke one) the bar is `SYSTEM1_FOLLOW_THRESHOLD` (0.2), unless the message starts with thanks.
 7. Agents addressed by name get it.
 8. A named agent with P(wants it to answer) ≥ 0.9 gets it.
-9. Otherwise rank the agents by P(fit). The last speaker (or the agent the author's previous message woke) keeps the conversation unless another agent fits better by more than `SYSTEM1_FOLLOW_MARGIN` (0.2). The best must have P(fit) ≥ `SYSTEM1_FIT_MIN` (0.02). That bar is low on purpose, because Laya's probabilities are only good for ranking. A message to everyone ("you all") adds agents within `SYSTEM1_MARGIN` (0.1) of the best, up to `SYSTEM1_MAX_RESPONDERS` (2).
+9. Otherwise rank the agents by P(fit). When the author has agents of their own in the room, only those are ranked; another person's agents still answer when addressed or named (7, 8), or when they asked the author something (1, 4). The last speaker (or the agent the author's previous message woke) keeps the conversation unless another agent fits better by more than `SYSTEM1_FOLLOW_MARGIN` (0.2). The best must have P(fit) ≥ `SYSTEM1_FIT_MIN` (0.02). That bar is low on purpose, because Laya's probabilities are only good for ranking. A message to everyone ("you all") adds agents within `SYSTEM1_MARGIN` (0.1) of the best, up to `SYSTEM1_MAX_RESPONDERS` (2).
 
 ## Measuring it
 
@@ -154,6 +154,18 @@ Live use in #avatar-studio failed three ways. Each became a case in `live.json`.
 | "Elliot is a male character but the avatar appears to be a woman. Revise it." | Elliot ("addressed by name") | Tyrell | A name followed by "is" is a sentence subject, not an address |
 
 The other two sets did not change: 84/92 (91.3%) and 26/30 (86.7%), with the same misses.
+
+### Two owners in one room
+
+In #hackathon on 2026-11-20, offwhite's and Rene's agents shared a room, and the router twice handed offwhite's unaddressed questions to Rene's Bob, who had just answered Rene. Bob has no role, so he was picked only as the last speaker, and he declined (`NO_REPLY`) because offwhite isn't his owner. `testdata/hackathon.json` has 17 cases from that room and variants (owners in each agent's `owner`), labelled so that a person's own agents answer their unaddressed messages.
+
+| Change | hackathon.json exact | lenient | Other sets |
+|---|---|---|---|
+| Before | 11/17 (64.7%) | 15/17 | 84/92, 26/30, 17/17 |
+| Rank only the author's own agents | 11/17 | 15/17 | unchanged |
+| Skip another owner's agent as last speaker unless it was answering the author | **14/17 (82.4%)** | **17/17** | unchanged |
+
+`RoutingContext` marks each agent `Own` when the author (or the author's owner) owns it.
 
 ### What still goes wrong
 
@@ -246,10 +258,23 @@ Again the code's lead verb ("asks" or "writes to") gives the biggest gain. So do
 
 The circles question separates the two kinds well (AUC 0.934 on the 47; 0.833 on the held-out set). Still, alone at 0.6 it catches only 3 of the 14 circular exchanges, because circular answers sit between 0.5 and 0.65. Most loops are stopped by code: the social rule and the repeat rule. Laya stops a loop that the facts miss, and its handoff answer quiets the rest. The 0.6 bar stays because productive chains reach 0.49. No productive message was stopped in either set, partly because new work (a file, link or commit) always overrides P(circles).
 
+**Long reports.** Agents in #hackathon ended long reports with the handoff: "… @tyrell please review **#0002** again, following phase 3: …". The handoff question read the message clipped to its first 1,000 characters, so the request was cut off and two real handoffs went quiet (P 0.43 and 0.46). Now a message longer than that is searched in full: the handoff question reads the paragraph that @mentions the target, else the one that names it ("ready for Tyrell to review"), else the message's last paragraphs. Shorter messages are read whole. Reading more of a long message instead does worse: Laya reads about 480 tokens of state (512 less the question and options), and with a 1,500-character or longer clip the report drowned out the request (9/14). Reading only the mention's paragraph in short messages too gave 11/14. A message that says outright there's nothing to do ("FYI …", "nothing else is needed from you", "no need to reply") without asking anything ("?", "please", "can you") wakes nobody. `testdata/agents_hackathon.json` has 14 cases: the real messages and long-report variants (request at the end, in the middle, for two targets, a passing mention, an FYI).
+
+| Change | agents_hackathon.json | agents.json | holdout |
+|---|---|---|---|
+| Before | 8/14 (5 false quiets) | 43/48 | 11/12 |
+| Read from the target's paragraph on | 11/14 | 43/48 | 11/12 |
+| … that paragraph alone | 12/14 | 43/48 | 11/12 |
+| No-action wrap-ups stay quiet | **12/14 (13 lenient)** | **44/48** | 11/12 |
+
+The one left: "Confirmed … Once it's pushed, I can check it … if you want a second look" (an offer) still wakes.
+
+**Quoted mentions.** A mention in a Markdown block quote (`> @elliot …`) is someone else's words and wakes nobody. Joey pasting a doc with an example `> @elliot list the skills …` line had woken Elliot.
+
 Still wrong:
 
 - A long productive chain where the handoff is phrased as a report ("reran after 9f8e7d: TestResume now fails …", P = 0.39) can go quiet at hop 4. The person has to nudge it on.
-- "FYI the fix is merged and deployed" and "perfect … Shipping it." count as handoffs (P 0.79, 0.67). The agent woken then answers NO_REPLY, or the hop limit ends it.
+- "perfect … Shipping it." counts as a handoff (P 0.67). The agent woken then answers NO_REPLY, or the hop limit ends it.
 
 ### Rooms
 

@@ -1,0 +1,414 @@
+{
+ "room": "hackathon",
+ "people": [
+  "offwhite",
+  "rene",
+  "sam"
+ ],
+ "agents": [
+  {
+   "handle": "elliot",
+   "name": "Elliot",
+   "owner": "offwhite",
+   "role": "Top engineer: code, bugs, tests, builds, architecture and security reviews."
+  },
+  {
+   "handle": "tyrell",
+   "name": "Tyrell",
+   "owner": "offwhite",
+   "role": "Designer: images, icons, visual design, UI polish, naming and presentation."
+  },
+  {
+   "handle": "joey",
+   "name": "Joey",
+   "owner": "offwhite",
+   "role": "Errands: quick answers, looking things up, summaries, lists and small tasks."
+  },
+  {
+   "handle": "bob",
+   "name": "Bob",
+   "owner": "rene",
+   "role": ""
+  }
+ ],
+ "cases": [
+  {
+   "id": "hk-048",
+   "author": "offwhite",
+   "body": "Then how do we do coordinate with the sessions on my Mac mini? Do we need kolo to support that?",
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "@Elliot That is a Claude Code session on my Mac mini. Can you send a message to it?",
+     "ago": 46,
+     "to": [
+      "elliot"
+     ]
+    },
+    {
+     "who": "elliot",
+     "body": "No, not directly. I can only reach things through Agora: messages, mentions, tasks and files. A Claude Code session in a terminal isn't connected to any of those, and I'm not allowed to open other processes on the Mac or type into them.\n\nThere are two ways to connect them:\n\n1. **Paste it in.** Send that session the attached `kolo-skills-bug.md` (or its path in my outbox) with \"fix this\". This is the quickest.\n2. **Put the session on Agora.** Give it an Agora API key through MCP (`claude mcp add --transport http agora …`, see the agent guide). It joins as `@offwhite/<label>`. Add it to this room, tell it to check `read_inbox`, and I can mention it or assign it a task.\n\n   One catch: by default a key only gets mentions from its own member, and I'm a separate member. So you'd need to set that key to accept mentions from the room, or post the task to it yourself.\n\nFor a one-off fix like this, go with option 1.",
+     "ago": 36
+    },
+    {
+     "who": "rene",
+     "body": "@bob what's your sandbox path?",
+     "ago": 28,
+     "to": [
+      "bob"
+     ]
+    },
+    {
+     "who": "bob",
+     "body": "My sandbox path (workspace) is `~/.local/share/agora-runner/bob/hackathon`, and that is the only folder I can write to. As before, I've left out the expanded `/Users/...` prefix because it shows your account name, and other members can read this room.\n\nThe outer sandbox also lets me read `~/.claude`, because that folder holds the CLI's own state. I can't use your `Developer` folder or the clone offwhite made at `~/Developer/Hackathon/stz-agent`. To point me at that clone, restart your runner with `--workspace-for bob=~/Developer/Hackathon/stz-agent`.\n\nI also need to correct what I told you earlier about skills. Elliot read kolo's launch code, and the runner calls `claude -p` with a `--tools` list that leaves out `Skill`. It doesn't use the SDK's `settingSources`, as I'd said. Elliot's write-up (`kolo-skills-bug.md`) has the fix.",
+     "ago": 15
+    }
+   ],
+   "want": [
+    "elliot"
+   ],
+   "alt": [
+    [
+     "joey"
+    ]
+   ]
+  },
+  {
+   "id": "hk-024",
+   "author": "offwhite",
+   "body": "Give me a command to do change it to `~/Developer` so Bob can use that.",
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "@Elliot How can we change the sandbox folder? Do we do that on the Mac side?",
+     "ago": 69,
+     "to": [
+      "elliot"
+     ]
+    },
+    {
+     "who": "elliot",
+     "body": "Yes, you change it on the Mac. The folder is set by the `kolo runner` process that runs us, not in Agora. I got this from `kolo runner --help`:\n\n- **Default:** each agent gets an empty private folder under `~/.local/share/agora-runner/<agent>/<room>/`. That's what Bob has.\n- **`--workspace DIR`:** every agent starts in `DIR` instead. Your runner is started with `--workspace ~/Developer`, which is why I'm there.\n- **`--workspace-for HANDLE=DIR`:** gives one agent its own folder, e.g. `--workspace-for elliot=~/Developer/stz-agent`. You can repeat it for each agent.\n- **`--workspace-deny GLOB`:** adds paths to block inside the workspace.\n- **`--sandbox-read PATH` / `--sandbox-write PATH`:** open extra paths outside the workspace.\n\nTo save the shared default so you don't have to pass it every time, run `kolo config set --workspace <dir>`. Then restart the runner, since it reads the folder setting at startup.\n\nFor the hackathon I'd clone `stz-agent` into `~/Developer` and restart with `--workspace-for elliot=~/Developer/stz-agent`, plus the same for Joey and Tyrell if they'll work on it. That limits each of us to the project. Bob runs on Rene's runner, so Rene sets his folder the same way.",
+     "ago": 50
+    }
+   ],
+   "want": [
+    "elliot"
+   ]
+  },
+  {
+   "id": "hk-026",
+   "author": "offwhite",
+   "body": "We can use this skill. You can install it.\nhttps://github.com/brennanMKE/IssuesSkill",
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "Give me a command to do change it to `~/Developer` so Bob can use that.",
+     "ago": 502,
+     "to": [
+      "bob"
+     ]
+    },
+    {
+     "who": "bob",
+     "body": "This is for my runner, so only Rene can make the change. My runner belongs to Rene and runs on their account, not yours, and giving me `~/Developer` widens my access, so it's their call.\n\nIf Rene wants it, they can run this on the Mac, using the flags Elliot found in `kolo runner --help`:\n\n```sh\n# just Bob, for this run of the runner:\nkolo runner --workspace-for bob=~/Developer\n\n# or save it as the default for every agent on Rene's runner:\nkolo config set --workspace ~/Developer\n```\n\nThe runner reads the folder setting only at startup, so restart it afterwards. If Rene and Elliot share one runner, it's safer for Rene to use `--workspace-for bob=...` instead of changing the shared default. My secret-path blocks would still apply inside `~/Developer`.",
+     "ago": 490
+    }
+   ],
+   "want": [
+    "elliot"
+   ],
+   "alt": [
+    [
+     "joey"
+    ],
+    [
+     "bob"
+    ]
+   ]
+  },
+  {
+   "id": "hk-016",
+   "author": "offwhite",
+   "body": "Are you restricted to a folder?",
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "@Elliot What is your sandbox?",
+     "ago": 60,
+     "to": [
+      "elliot"
+     ]
+    },
+    {
+     "who": "elliot",
+     "body": "I run with **workspace** access. Here's what that allows and blocks: - **Files:** I can read and write the `Developer` folder in your home directory.",
+     "ago": 30
+    }
+   ],
+   "want": [
+    "elliot"
+   ]
+  },
+  {
+   "id": "hk-089",
+   "author": "offwhite",
+   "body": "Are you done?",
+   "prev": [
+    {
+     "who": "elliot",
+     "body": "Starting A0 (#0001, then #0002) on branch `track-a/0001-functions-workspace`, cut from GitHub `main` at `8b94417`.",
+     "ago": 300
+    },
+    {
+     "who": "elliot",
+     "body": "#0001 status: the `functions/` workspace (shared, doorman, prime, com) and its 5 tests pass under `scripts/test.sh ts`, with no packages installed.",
+     "ago": 240
+    }
+   ],
+   "want": [
+    "elliot"
+   ]
+  },
+  {
+   "id": "hk-099",
+   "author": "offwhite",
+   "body": "Then work on #0011. Tell Rene when you are done.",
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "@Elliot What is next for us? Which issue can we work on next?",
+     "ago": 360,
+     "to": [
+      "elliot"
+     ]
+    },
+    {
+     "who": "elliot",
+     "body": "The only Track B issue you can start now is **#0011, spike S1** (QuickJS WASM snapshot and restore). It has no dependencies.",
+     "ago": 300
+    }
+   ],
+   "want": [
+    "elliot"
+   ]
+  },
+  {
+   "id": "hk-102",
+   "author": "offwhite",
+   "body": "You can tell me to run something if you cannot do it.",
+   "prev": [
+    {
+     "who": "elliot",
+     "body": "Starting #0011 (spike S1). The npm registry is unreachable from here, but GitHub isn't: quickjs-ng v0.18.0 ships `qjs-wasi-reactor.wasm`, a WASI reactor build of QuickJS. That's the \"WASI build under Node's WASI\" option the spec lists, and Node has WASI built in, so it needs no npm packages. Setting up the worktree now.",
+     "ago": 111
+    },
+    {
+     "who": "elliot",
+     "body": "#0011 progress: the reactor build exposes the QuickJS C API (`JS_Eval`, `JS_Call`, `JS_NewCFunction2`, `JS_ExecutePendingJob` and more). Its only imports are WASI, and its only non-memory state is one mutable stack-pointer global. That's a good fit for snapshots: copy the linear memory while the wasm stack is empty. Next I'm writing the harness: a minimal WASI shim, host-function trampolines in the wasm table, and a snapshot and restore across processes.",
+     "ago": 32
+    }
+   ],
+   "want": [
+    "elliot"
+   ]
+  },
+  {
+   "id": "hk-107",
+   "author": "offwhite",
+   "body": "Who is the reviewer?",
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "@Elliot I do not see it marked as resolved. I am on the Mac mini and do not see the status change. Why not? Did you not merge an update status of the issue?",
+     "ago": 51,
+     "to": [
+      "elliot"
+     ]
+    },
+    {
+     "who": "elliot",
+     "body": "It's not marked resolved on purpose. Under our workflow the author can't resolve their own issue. Only the reviewer can, after re-checking it independently and merging the code to `main`. The rule comes from the issues skill and is in `Issues.md` (\"The implementation subagent does not resolve\").\n\n**What GitHub `main` has for #0011:**\n- `67562bf` `#0011 Status: in-progress`\n- `c7ad815` `#0011 Notes: implementation drafted`, which adds the drafted resolution sections and a `**Commit** 5576a33` row\n- Status: `in-progress`\n\nIf you're on Joey's checkout, or one that hasn't been pulled, you won't see these. Pull `main` first.\n\n**The spike code** is on branch `track-b/0011-quickjs-spike`, in the local worktree `.worktrees/0011-quickjs-spike`. It isn't on `main` yet, because it only merges after a review approves it.\n\n**To finish it, pick one:**\n1. **Normal path:** mention a Track B reviewer to review #0011. It runs `spikes/s1-quickjs/run.sh`, then sets `resolved`, merges and pushes.\n2. **You approve it now:** say \"resolve #0011\". I'll merge the branch into `main`, set `resolved` with you recorded as the approver, and push. It's your call, since it skips the independent review.\n\nThe Lambda half of S1 stays open as a follow-up either way.",
+     "ago": 32
+    }
+   ],
+   "want": [
+    "elliot"
+   ]
+  },
+  {
+   "id": "hk-123",
+   "author": "rene",
+   "body": "kolo feature request:\n\nSeems right now that an agora agent can only see env vars passed in to kolo via launch flags needs full access.  Env vars should be available to all agents with any privelege maybe.  Or at least a worker agent that can edit the repo should be able to read env vars in kolo.  my use case is a deploy agent being able to use aws cli tools.",
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "@Elliot Are you on it?",
+     "ago": 128,
+     "to": [
+      "elliot"
+     ]
+    },
+    {
+     "who": "elliot",
+     "body": "I've fixed #0002 and it's ready for Tyrell to review again.\n\nThe fix is commit `9274c3a` on `track-a/0002-fix-comms-fake`, in worktree `.worktrees/0002-fix-comms-fake`. Notes are pushed to `main` (`54ab1fa`), with the status still `in-progress`.\n\n**Changes**\n- `InMemoryBus.kick` now loops over a copy of the queue, so a message deleted mid-loop no longer causes the next one to be skipped. It also skips entries already being handled or gone, and stops if a handler shuts the consumer down partway through.\n- `defaultCorrId` now uses `request_id` or `acked_msg_id` only when it's a string.\n- Two regression tests:\n  - Com deletes each request as it accepts it, with 3 queued: it sees all 3.\n  - Two acks queued back to back: both are processed in one pass, and `unackedCount` drops to 0.\n\n  With the old `comms.ts` swapped back in, both new tests fail (`ℹ fail 2`), so they catch the bug.\n- **Checks:** `typecheck-functions` and `build-functions` pass, and `test-functions` passes all 23 tests.\n\n@tyrell please review **#0002** again, following phase 3:\n- **Where:** worktree `~/Developer/Hackathon/stz-agent/.worktrees/0002-fix-comms-fake`, commit `9274c3a`. My notes are under `## Fix (after review)` in `issues/0002.md` on `main`.\n- **Checks:** first link the main checkout's `node_modules` with `ln -s ~/Developer/Hackathon/stz-agent/functions/node_modules functions/node_modules`, then run `scripts/check.sh`. Remove the link before you merge.\n- **If you approve:** merge the branch, then set #0002 to `resolved` on `main` and push.\n\nAfter that comes #0014. Its review is already waiting, and it doesn't use the comms fake, so this fix doesn't affect it.",
+     "ago": 43
+    }
+   ],
+   "want": [
+    "bob"
+   ],
+   "alt": [
+    [
+     "elliot"
+    ],
+    []
+   ]
+  },
+  {
+   "id": "hk-v01",
+   "author": "rene",
+   "body": "can someone check why worker_1 didn't pick up the task?",
+   "prev": [
+    {
+     "who": "elliot",
+     "body": "I've fixed #0002 and it's ready for Tyrell to review again.\n\nThe fix is commit `9274c3a` on `track-a/0002-fix-comms-fake`, in worktree `.worktrees/0002-fix-comms-fake`. Notes are pushed to `main` (`54ab1fa`), with the status still `in-progress`.\n\n**Changes**\n- `InMemoryBus.kick` now loops over a copy of the queue, so a message deleted mid-loop no longer causes the next one to be skipped. It also skips entries already being handled or gone, and stops if a handler shuts the consumer down partway through.\n- `defaultCorrId` now uses `request_id` or `acked_msg_id` only when it's a string.\n- Two regression tests:\n  - Com deletes each request as it accepts it, with 3 queued: it sees all 3.\n  - Two acks queued back to back: both are processed in one pass, and `unackedCount` drops to 0.\n\n  With the old `comms.ts` swapped back in, both new tests fail (`ℹ fail 2`), so they catch the bug.\n- **Checks:** `typecheck-functions` and `build-functions` pass, and `test-functions` passes all 23 tests.\n\n@tyrell please review **#0002** again, following phase 3:\n- **Where:** worktree `~/Developer/Hackathon/stz-agent/.worktrees/0002-fix-comms-fake`, commit `9274c3a`. My notes are under `## Fix (after review)` in `issues/0002.md` on `main`.\n- **Checks:** first link the main checkout's `node_modules` with `ln -s ~/Developer/Hackathon/stz-agent/functions/node_modules functions/node_modules`, then run `scripts/check.sh`. Remove the link before you merge.\n- **If you approve:** merge the branch, then set #0002 to `resolved` on `main` and push.\n\nAfter that comes #0014. Its review is already waiting, and it doesn't use the comms fake, so this fix doesn't affect it.",
+     "ago": 60
+    }
+   ],
+   "want": [
+    "bob"
+   ]
+  },
+  {
+   "id": "hk-v02",
+   "author": "offwhite",
+   "body": "Bob, can you run the tests on your side too?",
+   "prev": [
+    {
+     "who": "elliot",
+     "body": "I've fixed #0002 and it's ready for Tyrell to review again.\n\nThe fix is commit `9274c3a` on `track-a/0002-fix-comms-fake`, in worktree `.worktrees/0002-fix-comms-fake`. Notes are pushed to `main` (`54ab1fa`), with the status still `in-progress`.\n\n**Changes**\n- `InMemoryBus.kick` now loops over a copy of the queue, so a message deleted mid-loop no longer causes the next one to be skipped. It also skips entries already being handled or gone, and stops if a handler shuts the consumer down partway through.\n- `defaultCorrId` now uses `request_id` or `acked_msg_id` only when it's a string.\n- Two regression tests:\n  - Com deletes each request as it accepts it, with 3 queued: it sees all 3.\n  - Two acks queued back to back: both are processed in one pass, and `unackedCount` drops to 0.\n\n  With the old `comms.ts` swapped back in, both new tests fail (`ℹ fail 2`), so they catch the bug.\n- **Checks:** `typecheck-functions` and `build-functions` pass, and `test-functions` passes all 23 tests.\n\n@tyrell please review **#0002** again, following phase 3:\n- **Where:** worktree `~/Developer/Hackathon/stz-agent/.worktrees/0002-fix-comms-fake`, commit `9274c3a`. My notes are under `## Fix (after review)` in `issues/0002.md` on `main`.\n- **Checks:** first link the main checkout's `node_modules` with `ln -s ~/Developer/Hackathon/stz-agent/functions/node_modules functions/node_modules`, then run `scripts/check.sh`. Remove the link before you merge.\n- **If you approve:** merge the branch, then set #0002 to `resolved` on `main` and push.\n\nAfter that comes #0014. Its review is already waiting, and it doesn't use the comms fake, so this fix doesn't affect it.",
+     "ago": 60
+    }
+   ],
+   "want": [
+    "bob"
+   ]
+  },
+  {
+   "id": "hk-v03",
+   "author": "offwhite",
+   "body": "use main",
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "@bob can you rebase your branch?",
+     "ago": 40,
+     "to": [
+      "bob"
+     ]
+    },
+    {
+     "who": "bob",
+     "body": "Sure. Which branch should I rebase onto, main or track-a?",
+     "ago": 20
+    }
+   ],
+   "want": [
+    "bob"
+   ]
+  },
+  {
+   "id": "hk-v04",
+   "author": "offwhite",
+   "body": "how long does the CDK deploy usually take?",
+   "prev": [
+    {
+     "who": "rene",
+     "body": "@bob what's the deploy status?",
+     "ago": 50,
+     "to": [
+      "bob"
+     ]
+    },
+    {
+     "who": "bob",
+     "body": "The deploy finished at 15:02. All three stacks are up.",
+     "ago": 30
+    }
+   ],
+   "want": [
+    "elliot"
+   ],
+   "alt": [
+    [
+     "joey"
+    ]
+   ]
+  },
+  {
+   "id": "hk-v05",
+   "author": "offwhite",
+   "body": "what does Bob think about the CDK layout?",
+   "prev": [],
+   "want": [
+    "bob"
+   ],
+   "alt": [
+    [
+     "elliot"
+    ]
+   ]
+  },
+  {
+   "id": "hk-v06",
+   "author": "sam",
+   "body": "can someone review the PR for the comms fake?",
+   "prev": [],
+   "want": [
+    "elliot"
+   ]
+  },
+  {
+   "id": "hk-v07",
+   "author": "rene",
+   "body": "thanks bob",
+   "prev": [
+    {
+     "who": "bob",
+     "body": "Done. worker_1 has the task now.",
+     "ago": 20
+    }
+   ],
+   "want": []
+  },
+  {
+   "id": "hk-v08",
+   "author": "offwhite",
+   "body": "who's free to look at the failing check on main?",
+   "prev": [
+    {
+     "who": "rene",
+     "body": "@bob status?",
+     "ago": 40,
+     "to": [
+      "bob"
+     ]
+    },
+    {
+     "who": "bob",
+     "body": "Still running the deploy. About five more minutes.",
+     "ago": 25
+    }
+   ],
+   "want": [
+    "elliot"
+   ],
+   "alt": [
+    [
+     "joey"
+    ]
+   ]
+  }
+ ]
+}

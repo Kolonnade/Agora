@@ -106,7 +106,7 @@ func (s *Service) Route(ctx context.Context, msg store.Message) ([]string, error
 		sit.Author = msg.Author.Handle
 	}
 	for _, a := range rc.Agents {
-		sit.Agents = append(sit.Agents, Agent{ID: a.ID, Handle: a.Handle, Name: a.Name, Role: a.Role})
+		sit.Agents = append(sit.Agents, Agent{ID: a.ID, Handle: a.Handle, Name: a.Name, Role: a.Role, Foreign: !a.Own})
 	}
 	for _, m := range rc.Prev {
 		sit.Prev = append(sit.Prev, Line{AuthorID: m.Author.ID, Author: m.Author.Name, Agent: m.Author.Kind == "agent", Body: m.Body,

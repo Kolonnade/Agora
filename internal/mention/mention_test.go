@@ -37,3 +37,11 @@ func TestParseUnderscore(t *testing.T) {
 		}
 	}
 }
+
+// A mention in a block quote is someone else's words and wakes nobody.
+func TestParseQuote(t *testing.T) {
+	got := Parse("Here's the doc:\n\n> @elliot list the skills you can use\n>\n> then tell @joey\n\n@tyrell can you check it?")
+	if len(got) != 1 || got[0].Handle != "tyrell" {
+		t.Errorf("got %+v", got)
+	}
+}

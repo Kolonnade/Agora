@@ -29,10 +29,15 @@ var re = regexp.MustCompile(`(^|[^A-Za-z0-9_.@/])@([a-z0-9][a-z0-9_-]{0,30}[a-z0
 var fence = regexp.MustCompile("(?s)```.*?(```|$)")
 var span = regexp.MustCompile("`[^`\n]*`")
 
+// quote is a Markdown block quote line: someone else's words, so a mention
+// in it ("> @elliot list the skills …" in a pasted doc) wakes nobody.
+var quote = regexp.MustCompile(`(?m)^[ \t]*>.*$`)
+
 // Parse returns the distinct mentions in body, in order of first appearance.
 func Parse(body string) []Mention {
 	body = fence.ReplaceAllString(body, " ")
 	body = span.ReplaceAllString(body, " ")
+	body = quote.ReplaceAllString(body, " ")
 	var out []Mention
 	seen := map[string]bool{}
 	for _, m := range re.FindAllStringSubmatch(strings.ToLower(body), -1) {

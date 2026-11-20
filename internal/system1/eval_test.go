@@ -23,6 +23,7 @@ type evalFile struct {
 		Handle string `json:"handle"`
 		Name   string `json:"name"`
 		Role   string `json:"role"`
+		Owner  string `json:"owner"` // a person; "" for the author's own
 	} `json:"agents"`
 	Cases []evalCase `json:"cases"`
 }
@@ -51,10 +52,8 @@ func loadEval(t *testing.T) (evalFile, []Situation) {
 	if err := json.Unmarshal(b, &e); err != nil {
 		t.Fatal(err)
 	}
-	var agents []Agent
 	isAgent := map[string]bool{}
 	for _, a := range e.Agents {
-		agents = append(agents, Agent{ID: a.Handle, Handle: a.Handle, Name: a.Name, Role: a.Role})
 		isAgent[a.Handle] = true
 	}
 	var sits []Situation
@@ -62,6 +61,10 @@ func loadEval(t *testing.T) (evalFile, []Situation) {
 		author := c.Author
 		if author == "" {
 			author = "Brennan"
+		}
+		var agents []Agent
+		for _, a := range e.Agents {
+			agents = append(agents, Agent{ID: a.Handle, Handle: a.Handle, Name: a.Name, Role: a.Role, Foreign: a.Owner != "" && a.Owner != author})
 		}
 		now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 		s := Situation{Author: author, Body: c.Body, Agents: agents, At: now}

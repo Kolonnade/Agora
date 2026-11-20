@@ -15,6 +15,9 @@ type RouteAgent struct {
 	Handle string
 	Name   string
 	Role   string
+	// Own is set when the message's author owns the agent (or, for an
+	// agent's message, the author's owner does).
+	Own bool
 }
 
 // RouteContext is what the System 1 router needs to know about a message.
@@ -50,7 +53,8 @@ func (s *Store) RoutingContext(ctx context.Context, msg Message) (RouteContext, 
 		return rc, notFound(err)
 	}
 	rc.Limits = DefaultLimits.ForRoom(hops, budget)
-	rows, err := s.Pool.Query(ctx, `SELECT m.id, m.handle, m.name, g.role FROM members m
+	rows, err := s.Pool.Query(ctx, `SELECT m.id, m.handle, m.name, g.role,
+		m.owner_id = (SELECT COALESCE(owner_id, id) FROM members WHERE id = $2) FROM members m
 		JOIN agents g ON g.member_id = m.id JOIN members o ON o.id = m.owner_id
 		JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $1
 		WHERE m.status = 'active' AND o.status = 'active' AND m.id <> $2
@@ -62,7 +66,7 @@ func (s *Store) RoutingContext(ctx context.Context, msg Message) (RouteContext, 
 	}
 	rc.Agents, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (RouteAgent, error) {
 		var a RouteAgent
-		err := r.Scan(&a.ID, &a.Handle, &a.Name, &a.Role)
+		err := r.Scan(&a.ID, &a.Handle, &a.Name, &a.Role, &a.Own)
 		return a, err
 	})
 	if err != nil {

@@ -96,3 +96,45 @@ func TestAnalyzeExchangeCountsTurns(t *testing.T) {
 		t.Fatalf("turns: %+v", f)
 	}
 }
+
+// A long message is read from the paragraph that mentions the target, so a
+// request at the end of a report is seen; a short one is read whole.
+func TestHandoffText(t *testing.T) {
+	tyrell := Agent{ID: "t", Handle: "tyrell", Name: "Tyrell"}
+	report := strings.Repeat("The adapters are written and all 31 tests pass. ", 30)
+	long := report + "\n\nOne more thing.\n\n@Tyrell please review #0014 next.\n\nThanks."
+	if got := handoffText(long, tyrell); got != "@Tyrell please review #0014 next." {
+		t.Errorf("long: %q", got)
+	}
+	if !strings.Contains(HandoffPrompt(Exchange{Author: "Elliot", Agent: true, Body: long}, tyrell).State, "please review #0014") {
+		t.Error("the prompt lacks the request")
+	}
+	short := "Done.\n\n@tyrell please review."
+	if got := handoffText(short, tyrell); got != short {
+		t.Errorf("short: %q", got)
+	}
+	// Named without an @: the paragraph that names it.
+	if got := handoffText(report+"\n\nIt's ready for Tyrell to review again.\n\nNotes are on main.", tyrell); got != "It's ready for Tyrell to review again." {
+		t.Errorf("named: %q", got)
+	}
+	// No mention (a thread reply): the end of the message.
+	if got := handoffText(report+"\n\nCan you review it?", tyrell); !strings.HasSuffix(got, "Can you review it?") || len(got) > maxState {
+		t.Errorf("no mention: %q", got)
+	}
+}
+
+func TestNoAction(t *testing.T) {
+	for text, want := range map[string]bool{
+		"@joey FYI the fix is merged and deployed.":                         true,
+		"@elliot it's merged. Nothing else is needed from you on this one.": true,
+		"no need to reply, just closing the loop":                           true,
+		"FYI the build is red. Can you take a look?":                        false,
+		"FYI, please rerun the suite":                                       false,
+		"@tyrell please review #0002 again":                                 false,
+		"I've fixed #0002 and it's ready for Tyrell to review again.":       false,
+	} {
+		if got := NoAction(text); got != want {
+			t.Errorf("NoAction(%q) = %v", text, got)
+		}
+	}
+}

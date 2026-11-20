@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -16,6 +17,11 @@ type Agent struct {
 	Handle string
 	Name   string
 	Role   string // one line: what the agent is for
+	// Foreign is set when someone other than the author (or the author's
+	// owner, for an agent's message) owns the agent. A person's own agents
+	// answer their unaddressed messages; other people's agents answer
+	// when named or when they asked the author something.
+	Foreign bool
 }
 
 // Line is an earlier message in the conversation.
@@ -399,6 +405,14 @@ func Analyze(s Situation) Facts {
 		}
 		return !l.Agent && strings.EqualFold(l.Author, s.Author)
 	}
+	// When the author has agents here, another owner's agent counts only
+	// when it was answering the author: its message came right after one
+	// of the author's that woke it. Otherwise it was talking to its owner,
+	// and the author's agent before it is the one to follow.
+	own := false
+	for _, a := range s.Agents {
+		own = own || !a.Foreign
+	}
 	onlyAuthorSince := true
 	for j := len(s.Prev) - 1; j >= 0 && j >= len(s.Prev)-3; j-- {
 		l := s.Prev[j]
@@ -406,13 +420,21 @@ func Analyze(s Situation) Facts {
 			onlyAuthorSince = onlyAuthorSince && byAuthor(l)
 			continue
 		}
-		for ai, a := range s.Agents {
+		ai := -1
+		for i, a := range s.Agents {
 			if a.ID == l.AuthorID || (l.AuthorID == "" && strings.EqualFold(a.Handle, l.Author)) {
-				f.Last = ai
-				body := strings.TrimSpace(codeRE.ReplaceAllString(l.Body, ""))
-				f.LastAsked = onlyAuthorSince && (strings.HasSuffix(body, "?") || askRE.MatchString(body))
+				ai = i
 				break
 			}
+		}
+		if ai >= 0 && own && s.Agents[ai].Foreign && !(j > 0 && byAuthor(s.Prev[j-1]) && slices.Contains(s.Prev[j-1].To, s.Agents[ai].ID)) {
+			onlyAuthorSince = false
+			continue
+		}
+		if ai >= 0 {
+			f.Last = ai
+			body := strings.TrimSpace(codeRE.ReplaceAllString(l.Body, ""))
+			f.LastAsked = onlyAuthorSince && (strings.HasSuffix(body, "?") || askRE.MatchString(body))
 		}
 		break
 	}
@@ -630,9 +652,19 @@ func Decide(s Situation, f Facts, ans Answers, set Settings) Decision {
 		d.Why = "continues the author's previous message"
 		return d
 	}
+	// When the author has agents of their own here, someone else's agent
+	// is not followed up with or ranked: it was talking to its owner.
+	own := false
+	for _, a := range s.Agents {
+		own = own || !a.Foreign
+	}
+	skip := func(i int) bool { return own && s.Agents[i].Foreign }
 	// The agent the author is talking to: the last to speak, else whoever
 	// the author's previous message woke.
 	follow := f.Last
+	if follow >= 0 && skip(follow) {
+		follow = -1
+	}
 	if follow < 0 && len(f.Continues) > 0 {
 		follow = f.Continues[0]
 	}
@@ -661,9 +693,11 @@ func Decide(s Situation, f Facts, ans Answers, set Settings) Decision {
 		return d
 	}
 
-	order := make([]int, len(s.Agents))
-	for i := range order {
-		order[i] = i
+	var order []int
+	for i := range s.Agents {
+		if !skip(i) {
+			order = append(order, i)
+		}
 	}
 	fit := func(i int) float64 { return d.Fit[s.Agents[i].Handle] }
 	sort.SliceStable(order, func(x, y int) bool { return fit(order[x]) > fit(order[y]) })

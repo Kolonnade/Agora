@@ -342,3 +342,53 @@ func TestClientUnauthorizedIsDown(t *testing.T) {
 		t.Fatalf("err %v calls %d", err, calls.Load())
 	}
 }
+
+// With agents of their own in the room, a person's unaddressed message goes
+// to their own agents: another owner's agent that was answering its owner
+// is neither followed up with nor ranked.
+func TestOwnAgentsFirst(t *testing.T) {
+	mixed := []Agent{crew[0], crew[1], crew[2], {ID: "b", Handle: "bob", Name: "Bob", Foreign: true}}
+	s := Situation{AuthorID: "me", Author: "Brennan", Body: "how do we coordinate the sessions?", Agents: mixed, Prev: []Line{
+		{AuthorID: "me", Author: "Brennan", Body: "@elliot can you send it?", To: []string{"e"}},
+		{AuthorID: "e", Author: "Elliot", Agent: true, Body: "Not directly."},
+		{AuthorID: "rene", Author: "Rene", Body: "@bob what's your sandbox path?", To: []string{"b"}},
+		{AuthorID: "b", Author: "Bob", Agent: true, Body: "It's ~/.local/share/agora-runner/bob."},
+	}}
+	f := Analyze(s)
+	if f.Last != 0 {
+		t.Errorf("last speaker = %d, want Elliot (0)", f.Last)
+	}
+	// Bob fits best, but is not the author's.
+	if got := picks(Decide(s, f, answers(0.7, 0.19, 0.19, 0.18, 0.9), Settings{})); !slices.Equal(got, []string{"elliot"}) {
+		t.Errorf("picked %v", got)
+	}
+
+	// Bob answering the author counts: it follows up, and its question
+	// gets the answer.
+	s.Prev = []Line{
+		{AuthorID: "me", Author: "Brennan", Body: "@bob can you rebase?", To: []string{"b"}},
+		{AuthorID: "b", Author: "Bob", Agent: true, Body: "Which branch, main or track-a?"},
+	}
+	s.Body = "use main"
+	f = Analyze(s)
+	if got := picks(Decide(s, f, Answers{}, Settings{})); !slices.Equal(got, []string{"bob"}) {
+		t.Errorf("answer to Bob's question went to %v", got)
+	}
+
+	// Named by the author, another owner's agent still answers.
+	s.Prev, s.Body = nil, "Bob, can you run the tests on your side?"
+	f = Analyze(s)
+	if got := picks(Decide(s, f, answers(0.9, 0.5, 0.1, 0.3, 0.2), Settings{})); !slices.Equal(got, []string{"bob"}) {
+		t.Errorf("addressed Bob, got %v", got)
+	}
+
+	// A person with no agents here: everyone's agents are candidates.
+	for i := range mixed {
+		mixed[i].Foreign = true
+	}
+	s.Body = "can someone review the PR?"
+	f = Analyze(s)
+	if got := picks(Decide(s, f, answers(0.9, 0.8, 0.1, 0.3, 0.2), Settings{})); !slices.Equal(got, []string{"elliot"}) {
+		t.Errorf("no own agents, got %v", got)
+	}
+}

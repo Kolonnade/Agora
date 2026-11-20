@@ -275,7 +275,7 @@ var handoffAskRE = regexp.MustCompile(`(?i)\b(please|pls|can you|could you|would
 // Agent Tyrell: …" when there is a question mark or a request word, else
 // "writes to". @mentions are dropped from the quoted text.
 func HandoffPrompt(x Exchange, t Agent) Prompt {
-	body := strings.TrimSpace(mentionRE.ReplaceAllString(x.Body, ""))
+	body := strings.TrimSpace(mentionRE.ReplaceAllString(handoffText(x.Body, t), ""))
 	verb := "writes to"
 	if strings.Contains(body, "?") || handoffAskRE.MatchString(body) {
 		verb = "asks"
@@ -286,6 +286,68 @@ func HandoffPrompt(x Exchange, t Agent) Prompt {
 			Criteria: map[string]string{"handoff": "a request or question", "close": "a statement, reaction or thanks"}}},
 	}
 }
+
+// handoffText is the part of a message the handoff question reads. Laya
+// reads about 480 tokens of state, and a message is clipped to maxState, so
+// a message longer than that is searched in full for the target: the
+// paragraph that @mentions it, else the one that names it, else the
+// message's end, where a request usually is. Agents often end a long report
+// with "@tyrell please review …", and the clipped start of the report reads
+// as a statement. Reading more than maxState doesn't help: the report then
+// drowns out the request (agents_hackathon.json: 9/14 at 1,500 characters
+// or more, 12/14 this way).
+func handoffText(body string, t Agent) string {
+	if len(strings.Join(strings.Fields(body), " ")) <= maxState {
+		return body
+	}
+	paras := paragraphRE.Split(strings.TrimSpace(body), -1)
+	for _, p := range paras {
+		for _, m := range mentionAnyCaseRE.FindAllString(p, -1) {
+			h := strings.ToLower(strings.TrimPrefix(m, "@"))
+			if h, _, _ = strings.Cut(h, "/"); h == strings.ToLower(t.Handle) {
+				return p
+			}
+		}
+	}
+	// No @mention: the paragraph that names the target ("ready for Tyrell
+	// to review").
+	nameRE := regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(firstName(t.Name)) + `\b`)
+	for _, p := range paras {
+		if nameRE.MatchString(p) {
+			return p
+		}
+	}
+	// Not named either: the last paragraphs that fit.
+	n := 0
+	i := len(paras)
+	for i > 0 && n+len(paras[i-1]) <= maxState {
+		i--
+		n += len(paras[i]) + 2
+	}
+	if i == len(paras) {
+		i--
+	}
+	return strings.Join(paras[i:], "\n\n")
+}
+
+// noActionRE: the writer says there is nothing to do ("FYI …", "nothing
+// else is needed from you", "no need to reply"). politeAskRE: … but asks
+// anyway.
+var (
+	noActionRE  = regexp.MustCompile(`(?i)\b(fyi|for your information|just so you know|no action (is )?needed|nothing (else )?(is )?needed|nothing (else )?(for you|you need) to do|no need to (reply|respond|answer|do anything))\b`)
+	politeAskRE = regexp.MustCompile(`(?i)\b(please|pls|can you|could you|would you)\b`)
+)
+
+// NoAction reports whether the text tells its reader there is nothing to
+// do, without asking for anything.
+func NoAction(text string) bool {
+	return noActionRE.MatchString(text) && !strings.Contains(text, "?") && !politeAskRE.MatchString(text)
+}
+
+var (
+	paragraphRE      = regexp.MustCompile(`\n[ \t]*\n`)
+	mentionAnyCaseRE = regexp.MustCompile(`(?i)@[a-z0-9][a-z0-9_-]*(/[a-z0-9_-]+)?`)
+)
 
 // CirclesPrompt asks whether the agents are going in circles. The state
 // leads with code's conclusions, then the exchange newest first, each line
@@ -400,6 +462,10 @@ func DecideGuard(x Exchange, f ExchangeFacts, ans Answers, set GuardSettings) Gu
 	}
 	woke := 0
 	for _, t := range x.Targets {
+		if NoAction(handoffText(x.Body, t)) {
+			d.Hold[t.ID] = true
+			continue
+		}
 		if d.Handoff[t.Handle] < threshold {
 			d.Hold[t.ID] = true
 		} else {
