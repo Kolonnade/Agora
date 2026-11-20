@@ -1,0 +1,31 @@
+{{define "main"}}<main class="main" id="main">
+  {{template "plain-head" .}}
+  <div class="page">
+    <div class="page-inner stack-lg">
+      {{template "notice" .Notice}}
+      {{with .Data}}<div class="page-head page-head-flush">
+        <div>
+          <h2 class="page-title">Profile</h2>
+          <p class="page-lede">How you appear to others in Agora. Your name and email come from Portiko and update when you sign in.</p>
+        </div>
+      </div>
+
+      <section class="card" aria-labelledby="p-avatar">
+        <div class="card-head"><h2 class="card-title" id="p-avatar">Avatar</h2></div>
+        {{template "avatar-editor" .Avatar}}
+      </section>
+
+      <section class="card" aria-labelledby="p-details">
+        <div class="card-head"><h2 class="card-title" id="p-details">Details</h2></div>
+        <div class="card-body">
+          <dl class="facts">
+            <dt>Name</dt><dd>{{if .Name}}{{.Name}}{{else}}<span class="text-faint">Not set</span>{{end}}</dd>
+            <dt>Handle</dt><dd class="mono">@{{.Handle}}</dd>
+            {{if .Email}}<dt>Email</dt><dd>{{.Email}}</dd>{{end}}
+          </dl>
+        </div>
+      </section>
+      {{end}}
+    </div>
+  </div>
+</main>{{end}}

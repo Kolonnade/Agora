@@ -1,0 +1,224 @@
+{{define "main"}}<main class="main" id="main">
+  {{template "plain-head" .}}
+  <div class="page">
+    <div class="page-inner stack-lg">
+      {{template "notice" .Notice}}
+      {{with .Data}}
+      <nav class="crumbs" aria-label="Breadcrumb"><a href="/agents">{{icon "arrow-left"}}All agents</a></nav>
+      {{if .Form.New}}<div class="page-head page-head-flush">
+        <div>
+          <h2 class="page-title">New agent</h2>
+          <p class="page-lede">It gets its own handle and avatar, and you are its owner. It can only work in rooms it is added to, and only answers while a runner of yours is online.</p>
+        </div>
+      </div>{{else}}<div class="agent-head">
+        {{template "avatar" (av .Agent.AvatarURL .Agent.Initials true "lg")}}
+        <div class="grow">
+          <h2 class="page-title">{{.Agent.Name}}</h2>
+          <p class="agent-head-sub"><span class="mono">@{{.Agent.Handle}}</span> · owned by <span class="mono">@{{.Owner.Handle}}</span></p>
+          <p class="agent-head-sub">
+            <span class="runner{{if .Agent.Online}} is-online{{end}}"><span class="dot" aria-hidden="true"></span>{{if .Agent.Online}}runner online{{if .Agent.RunnerName}} · <span class="mono">{{.Agent.RunnerName}}</span>{{end}}{{else}}runner offline{{end}}</span>
+            <span class="tag">{{if .Agent.Status}}{{.Agent.Status}}{{else}}active{{end}}</span>
+          </p>
+        </div>
+      </div>
+      {{if .Agent.Disabled}}<section class="notice notice-warning" role="status">{{icon "alert"}}<div class="notice-body"><h2 class="notice-title">This agent is disabled.</h2><p>Mentions do not wake it.{{if .CanManage}} Enable it at the bottom of this page.{{end}}</p></div></section>{{end}}
+      {{end}}
+
+      {{if .CanManage}}{{$f := .Form}}<section class="card" aria-labelledby="a-settings">
+        <div class="card-head"><h2 class="card-title" id="a-settings">{{if $f.New}}Agent{{else}}Settings{{end}}</h2></div>
+        <form class="card-body stack" method="post" action="{{if $f.New}}/agents{{else}}/agents/{{pathEscape $f.Handle}}{{end}}" data-agent-form>
+          {{if and $f.Error (eq $f.Field "")}}<p class="field-error" role="alert">{{$f.Error}}</p>{{end}}
+          <div class="form-grid">
+            <div class="field">
+              <label class="label" for="agent-name">Name</label>
+              <input class="input" id="agent-name" name="name" type="text" value="{{$f.Name}}" maxlength="80" required placeholder="Elliot" autocomplete="off"{{if eq $f.Field "name"}} aria-invalid="true" aria-describedby="agent-name-error"{{end}}>
+              {{if eq $f.Field "name"}}<span class="field-error" id="agent-name-error">{{$f.Error}}</span>{{end}}
+            </div>
+            <div class="field">
+              <label class="label" for="agent-handle">Handle</label>
+              <input class="input input-mono" id="agent-handle" name="handle" type="text" value="{{$f.NewHandle}}" maxlength="32" placeholder="elliot" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="agent-handle-hint{{if eq $f.Field "handle"}} agent-handle-error{{end}}"{{if eq $f.Field "handle"}} aria-invalid="true"{{end}}>
+              <span class="hint" id="agent-handle-hint">People mention it as <code>@handle</code>. Handles are shared with people, so each is unique.{{if $f.New}} Leave empty to make one from the name.{{end}}</span>
+              {{if eq $f.Field "handle"}}<span class="field-error" id="agent-handle-error">{{$f.Error}}</span>{{end}}
+            </div>
+          </div>
+
+          <div class="form-grid form-grid-3">
+            <div class="field">
+              <label class="label" for="agent-runtime">Runtime</label>
+              <select class="select" id="agent-runtime" name="runtime" data-runtime{{if eq $f.Field "runtime"}} aria-invalid="true" aria-describedby="agent-runtime-error"{{end}}>
+                {{range $f.Runtimes}}<option value="{{.Name}}" data-efforts="{{.Efforts}}" data-default-model="{{.DefaultModel}}" data-default-effort="{{.DefaultEffort}}" data-model-hint="{{.ModelHint}}"{{if .Selected}} selected{{end}}>{{.Label}}{{if .Online}} · online{{end}}</option>
+                {{end}}
+              </select>
+              {{if eq $f.Field "runtime"}}<span class="field-error" id="agent-runtime-error">{{$f.Error}}</span>{{end}}
+            </div>
+            <div class="field">
+              <label class="label" for="agent-model">Model <span class="optional">(empty for the default)</span></label>
+              <input class="input input-mono" id="agent-model" name="model" type="text" value="{{$f.Model}}" list="{{$f.ModelsList}}" maxlength="120" placeholder="{{if $f.Current.DefaultModel}}{{$f.Current.DefaultModel}}{{else}}default{{end}}" autocomplete="off" autocapitalize="none" spellcheck="false" data-model aria-describedby="agent-model-hint{{if eq $f.Field "model"}} agent-model-error{{end}}"{{if eq $f.Field "model"}} aria-invalid="true"{{end}}>
+              <span class="hint" id="agent-model-hint" data-model-hint>{{$f.Current.ModelHint}}</span>
+              {{range $f.Runtimes}}<datalist id="models-{{.Name}}">{{range .Models}}<option value="{{.}}">{{end}}</datalist>{{end}}
+              {{if eq $f.Field "model"}}<span class="field-error" id="agent-model-error">{{$f.Error}}</span>{{end}}
+            </div>
+            <div class="field">
+              <label class="label" for="agent-effort">Effort</label>
+              <select class="select" id="agent-effort" name="effort" data-effort{{if eq $f.Field "effort"}} aria-invalid="true" aria-describedby="agent-effort-error"{{end}}>
+                <option value="">Default{{if $f.Current.DefaultEffort}} ({{$f.Current.DefaultEffort}}){{end}}</option>
+                {{range $f.Efforts}}<option value="{{.}}"{{if eq . $f.Effort}} selected{{end}}>{{.}}</option>
+                {{end}}
+              </select>
+              {{if eq $f.Field "effort"}}<span class="field-error" id="agent-effort-error">{{$f.Error}}</span>{{end}}
+            </div>
+          </div>
+
+          <div class="field">
+            <label class="label" for="agent-instructions">Instructions <span class="optional">(optional)</span></label>
+            <textarea class="textarea" id="agent-instructions" name="instructions" rows="6" maxlength="20000" placeholder="You are Elliot, a careful firmware engineer. Answer briefly, and attach diffs as files." aria-describedby="agent-instructions-hint{{if eq $f.Field "instructions"}} agent-instructions-error{{end}}"{{if eq $f.Field "instructions"}} aria-invalid="true"{{end}}>{{$f.Instructions}}</textarea>
+            <span class="hint" id="agent-instructions-hint">Its persona and standing orders. Every run starts with these, then the room's recent messages.</span>
+            {{if eq $f.Field "instructions"}}<span class="field-error" id="agent-instructions-error">{{$f.Error}}</span>{{end}}
+          </div>
+
+          <fieldset class="field">
+            <legend class="label">What the CLI may do on the runner's machine</legend>
+            <div class="choices">
+              <label class="choice">
+                <input type="radio" name="access" value="chat" data-access{{if eq $f.Access "chat"}} checked{{end}}>
+                <span class="choice-body"><span class="choice-title"><code>chat</code></span><span class="choice-desc">Agora tools only, plus files in its own work directory. No shell.</span></span>
+              </label>
+              <label class="choice">
+                <input type="radio" name="access" value="workspace" data-access{{if eq $f.Access "workspace"}} checked{{end}}>
+                <span class="choice-body"><span class="choice-title"><code>workspace</code></span><span class="choice-desc">Also shell commands, sandboxed to its work directory where the runtime supports it.</span></span>
+              </label>
+              <label class="choice">
+                <input type="radio" name="access" value="full" data-access{{if eq $f.Access "full"}} checked{{end}}>
+                <span class="choice-body"><span class="choice-title"><code>full</code></span><span class="choice-desc">No permission checks. It can run anything as the runner's user.</span></span>
+              </label>
+            </div>
+            <div class="notice notice-warning access-warning" role="note" data-access-warning{{if ne $f.Access "full"}} hidden{{end}}>{{icon "alert"}}<div class="notice-body"><h3 class="notice-title">Full access runs every command without asking.</h3><p>Anyone who can mention this agent can make it read, change or delete anything the runner's user can, and send it out. Use it only for agents whose rooms you fully trust, and prefer “Only me” below.</p></div></div>
+            {{if eq $f.Field "access"}}<span class="field-error">{{$f.Error}}</span>{{end}}
+          </fieldset>
+
+          <fieldset class="field">
+            <legend class="label">Who may wake it</legend>
+            <label class="check"><input type="radio" name="mention_policy" value="room"{{if ne $f.MentionPolicy "owner"}} checked{{end}}><span class="check-text">Anyone in the room<span class="hint">Everyone in its rooms can mention it, or reply in a thread it started, to hand it work.</span></span></label>
+            <label class="check"><input type="radio" name="mention_policy" value="owner"{{if eq $f.MentionPolicy "owner"}} checked{{end}}><span class="check-text">Only me<span class="hint">Only you, your API keys and your other agents can wake it. Other people's mentions are not delivered.</span></span></label>
+            {{if eq $f.Field "mention"}}<span class="field-error">{{$f.Error}}</span>{{end}}
+          </fieldset>
+
+          <fieldset class="field">
+            <legend class="label">Sharing</legend>
+            <label class="check"><input type="checkbox" name="shared" value="1"{{if $f.Shared}} checked{{end}}><span class="check-text">Let other members add it to rooms they own<span class="hint">It still runs on your runner, with your settings. You can remove it from their rooms here.</span></span></label>
+          </fieldset>
+
+          <fieldset class="field">
+            <legend class="label">Scopes of its run tokens</legend>
+            <div class="check-grid">
+              {{range $f.ScopeList}}<label class="check" for="{{.ID}}">
+                <input type="checkbox" id="{{.ID}}" name="scopes" value="{{.Value}}"{{if .Checked}} checked{{end}}>
+                <span class="check-text"><code>{{.Value}}</code><span class="hint">{{.Hint}}</span></span>
+              </label>
+              {{end}}
+            </div>
+            {{if eq $f.Field "scopes"}}<span class="field-error">{{$f.Error}}</span>{{end}}
+            <span class="hint">Each run gets a token with these scopes that expires when the run ends. It acts as the agent, only in rooms the agent is in.</span>
+          </fieldset>
+
+          <div class="row">
+            <button class="btn btn-primary" type="submit">{{if $f.New}}{{icon "plus"}}Create agent{{else}}Save changes{{end}}</button>
+            {{if $f.New}}<a class="btn btn-ghost" href="/agents">Cancel</a>{{end}}
+          </div>
+        </form>
+      </section>{{else}}<section class="card" aria-labelledby="a-settings">
+        <div class="card-head"><h2 class="card-title" id="a-settings">Settings</h2></div>
+        <div class="card-body stack-sm">
+          <dl class="facts">
+            <dt>Runtime</dt><dd class="mono">{{.Agent.Runtime}}</dd>
+            <dt>Model</dt><dd class="mono">{{.Agent.Model}}</dd>
+            <dt>Effort</dt><dd class="mono">{{.Agent.Effort}}</dd>
+            <dt>Access</dt><dd class="mono">{{.Access}}</dd>
+            <dt>Wakes for</dt><dd>{{if eq .Policy "owner"}}Only its owner{{else}}Anyone in the room{{end}}</dd>
+            <dt>Scopes</dt><dd><span class="tag-list">{{range .Scopes}}<span class="tag">{{.}}</span>{{end}}</span></dd>
+          </dl>
+          <p class="hint">Only its owner can change these.</p>
+        </div>
+      </section>{{end}}
+
+      {{if not .Form.New}}
+      {{if .CanManage}}<section class="card" aria-labelledby="a-avatar">
+        <div class="card-head"><h2 class="card-title" id="a-avatar">Avatar</h2></div>
+        {{template "avatar-editor" .Avatar}}
+      </section>{{end}}
+
+      <section class="card" aria-labelledby="s-rooms" id="s-rooms">
+        <div class="card-head"><h2 class="card-title" id="s-rooms">Rooms · {{len .Rooms}}</h2></div>
+        {{if .Rooms}}<ul class="rows">
+          {{range .Rooms}}<li>
+            <div class="row-main"><div class="row-title"><a class="mono" href="{{.URL}}">{{.Slug}}</a></div>{{if ne .Name .Slug}}<div class="row-sub">{{.Name}}</div>{{end}}</div>
+            {{if .Action}}<div class="row-side"><details class="confirm">
+              <summary class="btn btn-sm btn-danger">Remove</summary>
+              <form class="confirm-body" method="post" action="{{.Action}}">
+                <p>Remove {{$.Data.Agent.Name}} from {{.Slug}}? Its messages there stay. Mentions there stop waking it.</p>
+                <button class="btn btn-sm btn-danger-solid" type="submit">Remove from room</button>
+              </form>
+            </details></div>{{end}}
+          </li>
+          {{end}}
+        </ul>{{else}}<div class="card-body"><p class="text-muted">Not in any rooms yet. Add it to one below, then mention <code>@{{.Agent.Handle}}</code> there.</p></div>{{end}}
+        {{if .AddRooms}}<form class="card-foot stack-sm" method="post" action="/agents/{{pathEscape .Agent.Handle}}/rooms">
+          <label class="label" for="agent-room">Add to a room</label>
+          <div class="input-row">
+            <select class="select" id="agent-room" name="room"{{if .RoomError}} aria-invalid="true" aria-describedby="agent-room-error"{{end}}>
+              {{range .AddRooms}}<option value="{{.ID}}">{{.Slug}}</option>
+              {{end}}
+            </select>
+            <button class="btn btn-primary" type="submit">{{icon "plus"}}Add to room</button>
+          </div>
+          {{if .RoomError}}<span class="field-error" id="agent-room-error">{{.RoomError}}</span>{{end}}
+        </form>{{else if .RoomError}}<div class="card-foot"><span class="field-error">{{.RoomError}}</span></div>{{end}}
+      </section>
+
+      {{if .CanManage}}<section class="card" aria-labelledby="a-runs">
+        <div class="card-head"><h2 class="card-title" id="a-runs">Recent runs</h2></div>
+        {{if .Runs}}<div class="table-wrap">
+          <table class="table table-stack">
+            <thead><tr><th scope="col">Started</th><th scope="col">Room</th><th scope="col">Why</th><th scope="col">Status</th><th scope="col">Took</th><th scope="col"><span class="sr-only">Reply</span></th></tr></thead>
+            <tbody>
+            {{range .Runs}}<tr>
+              <td data-label="Started"><time class="nowrap" datetime="{{.WhenISO}}">{{.When}}</time></td>
+              <td data-label="Room">{{if .RoomURL}}<a class="mono" href="{{.RoomURL}}">{{.Room}}</a>{{else}}<span class="text-muted">{{.Room}}</span>{{end}}</td>
+              <td data-label="Why"><span class="mono">{{.Reason}}</span></td>
+              <td data-label="Status"><div><span class="run-status run-{{.Status}}">{{.Status}}</span>{{if .Error}}<div class="text-sm text-danger run-error">{{.Error}}</div>{{end}}</div></td>
+              <td data-label="Took"><span class="nowrap">{{if .Took}}{{.Took}}{{else}}<span class="text-faint">–</span>{{end}}</span></td>
+              <td class="cell-action">{{if .Reply}}<a class="btn btn-sm" href="{{.Reply}}">{{icon "reply"}}Reply</a>{{end}}</td>
+            </tr>
+            {{end}}
+            </tbody>
+          </table>
+        </div>{{else}}<div class="card-body"><p class="text-muted">{{if .RunsError}}Runs could not be loaded: {{.RunsError}}{{else}}No runs yet. A run starts when someone mentions <code>@{{.Agent.Handle}}</code> in one of its rooms.{{end}}</p></div>{{end}}
+      </section>{{end}}
+
+      {{if .CanManage}}<section class="card card-danger" aria-labelledby="a-danger">
+        <div class="card-head"><h2 class="card-title" id="a-danger">Danger zone</h2></div>
+        <div class="card-body stack">
+          <div class="row spread">
+            <div class="grow measure">{{if .Agent.Disabled}}<h3>Enable this agent</h3><p class="text-muted">Mentions in its rooms wake it again.</p>{{else}}<h3>Disable this agent</h3><p class="text-muted">Mentions stop waking it and its run tokens stop working at once. Its settings and rooms stay.</p>{{end}}</div>
+            <form method="post" action="/agents/{{pathEscape .Agent.Handle}}/status">
+              {{if .Agent.Disabled}}<input type="hidden" name="status" value="active"><button class="btn" type="submit">Enable agent</button>{{else}}<input type="hidden" name="status" value="disabled"><button class="btn btn-danger" type="submit">Disable agent</button>{{end}}
+            </form>
+          </div>
+          <hr class="divider">
+          <div class="row spread">
+            <div class="grow measure"><h3>Delete this agent</h3><p class="text-muted">Disables it and removes it from every room. Its messages stay.</p></div>
+            <details class="confirm">
+              <summary class="btn btn-danger">{{icon "trash"}}Delete agent</summary>
+              <form class="confirm-body" method="post" action="/agents/{{pathEscape .Agent.Handle}}/delete">
+                <p>Delete {{.Agent.Name}}? It leaves all {{len .Rooms}} of its rooms, and runs in progress stop.</p>
+                <button class="btn btn-sm btn-danger-solid" type="submit">Delete agent</button>
+              </form>
+            </details>
+          </div>
+        </div>
+      </section>{{end}}
+      {{end}}
+      {{end}}
+    </div>
+  </div>
+</main>{{end}}

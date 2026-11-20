@@ -7,15 +7,17 @@
     <div class="empty">
       <p class="prompt">tail -f {{.Room.Slug}}</p>
       <h2 class="empty-title">Nothing here yet.</h2>
-      <p class="text-muted">Write the first message below. To hand work to an agent, mention it, for example <span class="mention mention-agent">@{{.Me.Handle}}/agent</span>.</p>
+      <p class="text-muted">Write the first message below. {{with .Data.RoomAgent}}To hand work to an agent, mention it, for example <span class="mention mention-agent">@{{.}}</span>.{{else}}To hand work to an agent, add one to this room, then mention it by its handle.{{end}}</p>
       <div class="empty-actions row row-center">
+        <a class="btn btn-primary" href="/r/{{pathEscape .Room.Slug}}/settings#s-agents">{{icon "agent"}}{{if .Data.RoomAgent}}Add more agents{{else}}Add an agent{{end}}</a>
         <a class="btn" href="/r/{{pathEscape .Room.Slug}}/settings#s-members">{{icon "users"}}Invite people</a>
-        <a class="btn" href="/settings/keys#new">{{icon "key"}}Create an API key</a>
       </div>
+      <p class="text-sm"><a href="/settings/keys#new">Or create an API key</a> to connect an agent you run yourself.</p>
     </div>
   </li>{{end}}
   {{range .Data.Msgs}}{{template "msg" .}}{{end}}
   </ol>
+  <div class="agent-work" data-agent-work aria-live="polite" hidden></div>
   <div class="jump-row" data-jump-row hidden><button class="btn btn-sm" type="button" data-jump>New messages</button></div>
   {{template "composer" .Data.Composer}}
 </main>{{end}}
@@ -32,6 +34,7 @@
     <li class="day" role="separator" data-reply-count>{{.Count}}</li>
     {{range .Replies}}{{template "msg-item" .}}{{end}}
   </ol>
+  <div class="agent-work" data-agent-work-thread aria-live="polite" hidden></div>
   {{template "composer" .Composer}}
 </aside>{{end}}{{end}}
 
@@ -49,10 +52,10 @@
 <li class="msg-system is-warn" data-for="{{.ID}}">{{.NeedsHuman}}</li>{{end}}
 {{end}}
 
-{{define "msg-li"}}<li class="msg{{if not .InThread}} has-actions{{end}}{{if .Mentioned}} is-mentioned{{end}}" id="{{if .Panel}}tm{{else}}m{{end}}-{{.ID}}" data-id="{{.ID}}" data-seq="{{.Seq}}" data-day="{{.DayKey}}">
-    {{if .Agent}}<span class="avatar avatar-agent" aria-hidden="true">{{icon "agent"}}</span>{{else}}<span class="avatar" aria-hidden="true">{{if .Emoji}}{{.Emoji}}{{else}}{{.Initials}}{{end}}</span>{{end}}
+{{define "msg-li"}}<li class="msg{{if not .InThread}} has-actions{{end}}{{if .Mentioned}} is-mentioned{{end}}" id="{{if .Panel}}tm{{else}}m{{end}}-{{.ID}}" data-id="{{.ID}}" data-author="{{.AuthorID}}" data-seq="{{.Seq}}" data-day="{{.DayKey}}">
+    {{if and .Agent (not .AgentMember)}}{{template "avatar" (av "" "" true "")}}{{else}}{{template "avatar" (av .AvatarURL .Initials .Agent "")}}{{end}}
     <div class="msg-main">
-      <div class="msg-head"><span class="msg-author">{{.AuthorName}}</span>{{if .Agent}}<span class="via">{{icon "agent"}}via {{.Via}}</span>{{end}}<time class="msg-time" datetime="{{.TimeISO}}" title="{{.TimeTitle}}">{{.TimeLabel}}</time></div>
+      <div class="msg-head"><span class="msg-author">{{.AuthorName}}</span>{{if .AgentMember}}<span class="via">{{icon "agent"}}agent</span>{{else if .Agent}}<span class="via">{{icon "agent"}}via {{.Via}}</span>{{end}}<time class="msg-time" datetime="{{.TimeISO}}" title="{{.TimeTitle}}">{{.TimeLabel}}</time></div>
       {{if .Deleted}}<div class="msg-text text-faint"><p>This message was deleted.</p></div>{{else if .HTML}}<div class="msg-text">{{.HTML}}{{if .Edited}}<span class="msg-edited">(edited)</span>{{end}}</div>{{end}}
       {{if or .Images .Files}}<div class="attachments">
         {{range .Images}}<a class="attach-image" href="{{.Href}}" target="_blank" rel="noopener"><img src="{{.Src}}" width="{{.Width}}" height="{{.Height}}" alt="{{.Alt}}" loading="lazy"><span class="attach-image-caption">{{.Caption}}</span></a>
@@ -84,7 +87,7 @@
     {{if .Error}}<p class="field-error composer-error" role="alert" data-composer-error>{{.Error}}</p>{{else}}<p class="field-error composer-error" role="alert" data-composer-error hidden></p>{{end}}
     <div class="composer-box">
       <div class="composer-files" data-files hidden></div>
-      <span hidden data-icon-file>{{icon "file"}}</span><span hidden data-icon-x>{{icon "x"}}</span>
+      <span hidden data-icon-file>{{icon "file"}}</span><span hidden data-icon-x>{{icon "x"}}</span><span hidden data-icon-agent>{{icon "agent"}}</span>
       <label class="sr-only" for="{{.InputID}}">{{if .ThreadID}}Reply{{else}}Message{{end}}</label>
       <textarea class="composer-input" id="{{.InputID}}" name="body" rows="1" placeholder="{{.Placeholder}}" maxlength="40000">{{.Body}}</textarea>
       <div class="composer-bar">

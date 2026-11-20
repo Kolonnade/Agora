@@ -773,3 +773,77 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
   .room-notice { padding: var(--space-2) var(--space-3) 0; }
 }
 .attachments { align-items: flex-start; }
+
+/* ── 18. Hosted agents, avatars and profiles ───────────────────────────── */
+.avatar-lg { width: 64px; height: 64px; font-size: var(--fs-lg); }
+.avatar-lg .icon { width: 28px; height: 28px; }
+/* An agent's own image keeps a clay edge so it still reads as an agent. */
+.avatar-agent > img { border: var(--border-w) solid var(--agent); border-radius: var(--radius); }
+
+/* Room header: member count as a link, and "Add agent". */
+.side-count { display: inline-flex; align-items: center; margin-right: var(--space-3); color: var(--text-muted); font-size: var(--fs-sm); text-decoration: none; white-space: nowrap; }
+.side-count .icon { margin-right: var(--space-1); }
+.side-count:hover { color: var(--text); text-decoration: underline; }
+.room-head-top > .room-head-members { margin-left: auto; margin-right: calc(var(--space-2) * -1); }
+
+/* "Elliot is working…" above the composer. */
+.agent-work { flex: none; padding: var(--space-1) var(--space-4) 0; background: var(--bg-panel); }
+.agent-work-row { display: flex; align-items: center; min-height: 28px; color: var(--text-muted); font-size: var(--fs-sm); }
+.agent-work-row > .avatar { margin-right: var(--space-2); }
+.agent-work-row strong { color: var(--agent); font-weight: 700; }
+.agent-work-row.is-failed { color: var(--danger); }
+.agent-work-row.is-failed strong { color: var(--danger); }
+.agent-work-dots::after { content: '…'; }
+
+/* Runner state: a dot and always a word. */
+.runner { display: inline-flex; align-items: center; color: var(--text-muted); font-family: var(--font-mono); font-size: var(--fs-xs); white-space: nowrap; }
+.dot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; border: var(--border-w) solid var(--border-strong); background: transparent; flex: none; }
+.runner.is-online { color: var(--text); }
+.runner.is-online .dot { border-color: var(--accent); background: var(--accent); }
+
+.agent-row.is-disabled .row-title a { color: var(--text-muted); }
+.agent-meta .mono { color: var(--text); }
+.crumbs a { display: inline-flex; align-items: center; color: var(--text-muted); font-size: var(--fs-sm); text-decoration: none; }
+.crumbs a:hover { color: var(--text); text-decoration: underline; }
+.crumbs .icon { margin-right: var(--space-1); }
+.agent-head { display: flex; align-items: center; }
+.agent-head > .avatar { margin-right: var(--space-4); }
+.agent-head-sub { margin-top: var(--space-1); color: var(--text-muted); font-size: var(--fs-sm); }
+.agent-head-sub > .tag { margin-left: var(--space-2); }
+
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; grid-column-gap: var(--space-4); column-gap: var(--space-4); }
+.form-grid-3 { grid-template-columns: 1fr 1fr 1fr; }
+.form-grid > .field { margin-bottom: 0; min-width: 0; }
+.choice-title code { background: none; padding: 0; font-weight: 700; }
+.access-warning { margin-top: var(--space-3); }
+
+.run-status { font-family: var(--font-mono); font-size: var(--fs-xs); font-weight: 700; }
+.run-done { color: var(--accent); }
+.run-failed { color: var(--danger); }
+.run-running, .run-queued { color: var(--info); }
+.run-cancelled { color: var(--text-muted); text-decoration: line-through; }
+.run-error { margin-top: 2px; max-width: 40ch; word-break: break-word; }
+
+.avatar-editor { display: flex; align-items: flex-start; }
+.avatar-editor-preview { flex: none; margin-right: var(--space-4); }
+.avatar-editor-main { flex: 1 1 0; min-width: 0; }
+.input-file { display: block; max-width: 100%; font-size: var(--fs-sm); color: var(--text-muted); }
+
+@media (max-width: 800px) {
+  .form-grid, .form-grid-3 { grid-template-columns: 1fr; }
+  .form-grid > .field { margin-bottom: var(--space-4); }
+  .form-grid > .field:last-child { margin-bottom: 0; }
+  .agent-work { padding: var(--space-1) var(--space-3) 0; }
+  .input-file { font-size: 16px; }
+}
+.choices-2 { grid-template-columns: 1fr 1fr; }
+@media (max-width: 800px) { .choices-2 { grid-template-columns: 1fr; } }
+
+/* A checkbox list with avatars (add agents to a room). */
+.pick-list > li + li { border-top: var(--border-w) solid var(--border); }
+.pick { display: flex; align-items: center; min-height: 40px; padding: var(--space-1) 0; cursor: pointer; }
+.pick > input { flex: none; width: 16px; height: 16px; margin: 0 var(--space-3) 0 0; accent-color: var(--accent); }
+.pick > .avatar { margin-right: var(--space-2); }
+.pick-text { min-width: 0; }
+.pick-name { font-weight: 600; }
+@media (max-width: 800px) { .pick { min-height: 44px; } .pick > input { width: 20px; height: 20px; } }

@@ -65,7 +65,7 @@ type UI struct {
 
 // pageFiles are the templates under web/templates that are full pages. Each
 // is parsed together with layout.html.
-var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "room_settings", "invite", "keys", "activity", "admin_members"}
+var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agent", "profile"}
 
 // New parses the templates and fingerprints the static files.
 func New(cfg Config) (*UI, error) {
@@ -111,6 +111,16 @@ func New(cfg Config) (*UI, error) {
 		},
 		"pathEscape": func(s string) string {
 			return url.PathEscape(s)
+		},
+		"avatarURL": func(m *store.Member) string {
+			if m == nil {
+				return ""
+			}
+			return localAvatar(m.Avatar)
+		},
+		// av builds the data for the "avatar" template.
+		"av": func(src, initials string, agent bool, size string) avatarView {
+			return avatarView{URL: src, Initials: initials, Agent: agent, Size: size}
 		},
 	}
 	layout, err := fs.ReadFile(webroot.Files, "templates/layout.html")
@@ -227,6 +237,22 @@ func (u *UI) Register(mux *http.ServeMux) {
 	post("/settings/keys", u.createKey)
 	post("/settings/keys/{id}/revoke", u.revokeKey)
 	get("/settings/activity", u.activityPage)
+
+	get("/agents", u.agentsPage)
+	get("/agents/new", u.agentNew)
+	post("/agents", u.createAgent)
+	get("/agents/{agent}", u.agentPage)
+	post("/agents/{agent}", u.updateAgent)
+	post("/agents/{agent}/status", u.setAgentStatus)
+	post("/agents/{agent}/delete", u.deleteAgent)
+	post("/agents/{agent}/avatar", u.agentAvatar)
+	post("/agents/{agent}/avatar/remove", u.agentAvatarRemove)
+	post("/agents/{agent}/rooms", u.agentAddRoom)
+	post("/agents/{agent}/rooms/{room}/remove", u.agentRemoveRoom)
+
+	get("/settings/profile", u.profilePage)
+	post("/settings/profile/avatar", u.profileAvatar)
+	post("/settings/profile/avatar/remove", u.profileAvatarRemove)
 
 	get("/admin/members", u.adminMembers)
 	post("/admin/members/{id}/status", u.adminSetStatus)
@@ -448,6 +474,15 @@ type liveData struct {
 	ThreadID string
 	LastSeq  int64
 	Page     string
+}
+
+// avatarView is one avatar: an image when there is one on this site, else
+// initials, or the agent chip for a key's post.
+type avatarView struct {
+	URL      string
+	Initials string
+	Agent    bool
+	Size     string // "", "sm" or "lg"
 }
 
 type notice struct {

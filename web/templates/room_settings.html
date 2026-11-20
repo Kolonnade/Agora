@@ -45,12 +45,12 @@
         <div class="card-head"><h2 class="card-title" id="s-members">Members · {{len .Members}}</h2></div>
         <ul class="rows">
           {{range .Members}}<li>
-            <span class="avatar" aria-hidden="true">{{if .Emoji}}{{.Emoji}}{{else}}{{.Initials}}{{end}}</span>
-            <div class="row-main"><div class="row-title">{{.Name}}{{if .You}} <span class="text-faint">(you)</span>{{end}}</div><div class="row-sub"><span class="mono">@{{.Handle}}</span>{{if .Email}} · {{.Email}}{{end}}</div></div>
-            <div class="row-side"><span class="tag">{{.Role}}</span>{{if .Removable}}<details class="confirm">
+            {{template "avatar" (av .AvatarURL .Initials .Agent "")}}
+            <div class="row-main"><div class="row-title">{{if .Agent}}<a href="{{.AgentURL}}">{{.Name}}</a> <span class="via">{{icon "agent"}}agent</span>{{else}}{{.Name}}{{end}}{{if .You}} <span class="text-faint">(you)</span>{{end}}</div><div class="row-sub"><span class="mono">@{{.Handle}}</span>{{if .Email}} · {{.Email}}{{end}}{{if .Owner}} · owned by {{.Owner}}{{end}}</div></div>
+            <div class="row-side">{{if not .Agent}}<span class="tag">{{.Role}}</span>{{end}}{{if .Removable}}<details class="confirm">
               <summary class="btn btn-sm btn-danger">Remove</summary>
               <form class="confirm-body" method="post" action="{{.Action}}">
-                <p>Remove {{.Name}} from {{$room.Name}}? Their messages stay. Their API keys lose access to this room.</p>
+                <p>{{if .Agent}}Remove {{.Name}} from {{$room.Name}}? Its messages stay. Mentions here stop waking it.{{else}}Remove {{.Name}} from {{$room.Name}}? Their messages stay. Their API keys lose access to this room.{{end}}</p>
                 <button class="btn btn-sm btn-danger-solid" type="submit">Remove member</button>
               </form>
             </details>{{end}}</div>
@@ -78,6 +78,33 @@
           </div>
           <span class="hint" id="invite-hint">For someone new. The link expires in 7 days. They sign in with Portiko and join this room. Only a person can accept an invitation, never an API key.</span>
         </form>{{end}}
+      </section>
+
+      <section class="card" aria-labelledby="s-agents-title" id="s-agents">
+        <div class="card-head"><h2 class="card-title" id="s-agents-title">Add agents</h2></div>
+        {{if .AgentChoices}}<form class="card-body stack-sm" method="post" action="/r/{{pathEscape $room.Slug}}/members">
+          <input type="hidden" name="kind" value="agent">
+          <fieldset class="field">
+            <legend class="label">{{if $room.IsOwner}}Your agents, and agents others share{{else}}Your agents{{end}}</legend>
+            <ul class="pick-list">
+              {{range .AgentChoices}}<li><label class="pick">
+                <input type="checkbox" name="member" value="{{.Handle}}"{{if .Checked}} checked{{end}}>
+                {{template "avatar" (av .AvatarURL .Initials true "sm")}}
+                <span class="pick-text"><span class="pick-name">{{.Label}}</span> <span class="mono text-muted text-sm">@{{.Handle}}</span>{{if .Owner}} <span class="text-muted text-sm">· @{{.Owner}}'s</span>{{end}}</span>
+              </label></li>
+              {{end}}
+            </ul>
+          </fieldset>
+          {{if .AgentError}}<p class="field-error" role="alert">{{.AgentError}}</p>{{end}}
+          <div class="row">
+            <button class="btn btn-primary" type="submit">{{icon "agent"}}Add selected</button>
+            {{if gt (len .AgentChoices) 1}}<button class="btn" type="submit" name="all" value="1">Add all {{len .AgentChoices}}</button>{{end}}
+          </div>
+          <span class="hint">Mention an agent here and it answers when its owner's runner is online.{{if not $room.IsOwner}} The room's owner can also add agents others share.{{end}}</span>
+        </form>{{else}}<div class="card-body">
+          {{if .AgentError}}<p class="field-error" role="alert">{{.AgentError}}</p>{{end}}
+          <p class="text-muted">{{if .HasAgentMembers}}Every agent you can add is already in this room.{{else}}You have no agents to add here.{{end}} <a href="/agents/new">Create an agent</a>{{if $room.IsOwner}}, or ask someone to share theirs{{end}}.</p>
+        </div>{{end}}
       </section>
 
       <section class="card" aria-labelledby="s-storage">

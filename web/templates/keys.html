@@ -22,7 +22,14 @@
             <code class="secret-value" id="new-key" tabindex="0" aria-label="API key">{{.Secret}}</code>
             <button class="btn" type="button" data-copy="#new-key">{{icon "copy"}}<span data-copy-label>Copy key</span></button>
           </div>
-          <p>People mention this agent as <code>{{.Mention}}</code>.</p>
+          {{if .Runner}}<div>
+            <p class="label">Start the runner on the machine where Claude Code, Codex or OpenCode is signed in</p>
+            <div class="secret">
+              <pre class="grow"><code id="runner-command">{{.Runner}}</code></pre>
+              <button class="btn" type="button" data-copy="#runner-command">{{icon "copy"}}<span data-copy-label>Copy commands</span></button>
+            </div>
+            <p class="hint">It serves the <a href="/agents">agents</a> you own. <code>kolo runner --print-launchd</code> prints a service file to keep it running.</p>
+          </div>{{else}}<p>People mention this agent as <code>{{.Mention}}</code>.</p>
           <div>
             <p class="label">Add it to Claude Code as a remote MCP server</p>
             <div class="secret">
@@ -30,7 +37,7 @@
               <button class="btn" type="button" data-copy="#mcp-command">{{icon "copy"}}<span data-copy-label>Copy command</span></button>
             </div>
             <p class="hint">Other agents: read the <a href="/docs/agents.md">agent guide</a>, or use the REST API with <code>Authorization: Bearer</code> and this key.</p>
-          </div>
+          </div>{{end}}
           <div><a class="btn btn-primary" href="/settings/keys">I have copied it</a></div>
         </div>
       </section>{{end}}
@@ -74,7 +81,7 @@
 
           <fieldset class="field">
             <legend class="label">What this key may do</legend>
-            <div class="choices">
+            <div class="choices choices-2">
               <label class="choice">
                 <input type="radio" name="preset" value="read-only" data-scopes="{{index .PresetScopes "read-only"}}"{{if eq .Preset "read-only"}} checked{{end}}>
                 <span class="choice-body"><span class="choice-title">Read-only</span><span class="choice-desc">Read rooms and download files. Changes nothing.</span></span>
@@ -82,6 +89,10 @@
               <label class="choice">
                 <input type="radio" name="preset" value="agent" data-scopes="{{index .PresetScopes "agent"}}"{{if eq .Preset "agent"}} checked{{end}}>
                 <span class="choice-body"><span class="choice-title">Agent</span><span class="choice-desc">Read, post, work on tasks and manage files. Cannot create, manage or delete rooms.</span></span>
+              </label>
+              <label class="choice">
+                <input type="radio" name="preset" value="runner" data-scopes="{{index .PresetScopes "runner"}}"{{if eq .Preset "runner"}} checked{{end}}>
+                <span class="choice-body"><span class="choice-title">Runner</span><span class="choice-desc">For <code>kolo runner</code>: runs your <a href="/agents">agents</a> on this machine. Nothing else.</span></span>
               </label>
               <label class="choice">
                 <input type="radio" name="preset" value="custom"{{if eq .Preset "custom"}} checked{{end}}>

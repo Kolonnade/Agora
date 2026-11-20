@@ -66,6 +66,7 @@ type roomContext struct {
 	Members []store.RoomMember
 	ByID    map[string]store.RoomMember
 	ByHandl map[string]store.RoomMember
+	Agents  map[string]bool // lower-case handles of agent members
 	Tasks   []store.Task
 	View    *roomView
 }
@@ -87,6 +88,12 @@ func (u *UI) loadRoom(ctx context.Context, v *viewer, ref string) (*roomContext,
 	for _, m := range ms {
 		rc.ByID[m.ID] = m
 		rc.ByHandl[m.Handle] = m
+		if m.Kind == "agent" {
+			if rc.Agents == nil {
+				rc.Agents = map[string]bool{}
+			}
+			rc.Agents[strings.ToLower(m.Handle)] = true
+		}
 	}
 	open := 0
 	for _, t := range ts {
@@ -121,30 +128,32 @@ type whoView struct {
 // --- messages ---
 
 type msgView struct {
-	ID, Room   string
-	Seq        int64
-	AuthorName string
-	Initials   string
-	Emoji      string
-	Agent      bool
-	Via        string
-	TimeISO    string
-	TimeLabel  string
-	TimeTitle  string
-	HTML       template.HTML
-	Edited     bool
-	Deleted    bool
-	Mentioned  bool
-	Images     []imageView
-	Files      []fileView
-	Task       *taskView
-	Replies    string
-	LastReply  string
-	ThreadURL  string
-	TaskURL    string
-	InThread   bool // a reply, or the root shown in the thread panel: no actions
-	Panel      bool // rendered in the thread panel (ids are tm-…)
-	NeedsHuman string
+	ID, Room    string
+	Seq         int64
+	AuthorName  string
+	Initials    string
+	AvatarURL   string
+	Agent       bool // clay avatar: posted by an agent member or with a key
+	AgentMember bool // the author is an agent member (badge, no "via")
+	AuthorID    string
+	Via         string
+	TimeISO     string
+	TimeLabel   string
+	TimeTitle   string
+	HTML        template.HTML
+	Edited      bool
+	Deleted     bool
+	Mentioned   bool
+	Images      []imageView
+	Files       []fileView
+	Task        *taskView
+	Replies     string
+	LastReply   string
+	ThreadURL   string
+	TaskURL     string
+	InThread    bool // a reply, or the root shown in the thread panel: no actions
+	Panel       bool // rendered in the thread panel (ids are tm-…)
+	NeedsHuman  string
 
 	DayKey   string
 	DayLabel string
@@ -283,7 +292,7 @@ func (b *msgBuilder) build(m store.Message) msgView {
 	t := m.CreatedAt.In(v.Loc)
 	mv := msgView{
 		ID: m.ID, Room: rc.Room.Slug, Seq: m.Seq,
-		AuthorName: m.Author.Name, Initials: initials(m.Author.Name, m.Author.Handle), Emoji: m.Author.Avatar,
+		AuthorName: m.Author.Name, Initials: initials(m.Author.Name, m.Author.Handle), AvatarURL: localAvatar(m.Author.Avatar), AuthorID: m.Author.ID,
 		TimeISO: m.CreatedAt.UTC().Format(time.RFC3339), TimeLabel: t.Format("15:04"), TimeTitle: t.Format("Mon 2 Jan 2006 15:04 MST"),
 		Edited: m.EditedAt != nil && !m.Deleted, Deleted: m.Deleted, InThread: b.inThread || m.ThreadID != nil, Panel: b.panel,
 		DayKey: dayKey(t), DayLabel: dayLabel(t, v.Now.In(v.Loc)),
@@ -291,10 +300,15 @@ func (b *msgBuilder) build(m store.Message) msgView {
 	if mv.AuthorName == "" {
 		mv.AuthorName = "@" + m.Author.Handle
 	}
-	if m.Via != nil {
+	switch {
+	case m.Author.Kind == "agent":
+		// An agent member posts with a run token; its label is noise.
+		mv.Agent, mv.AgentMember = true, true
+	case m.Via != nil:
 		mv.Agent = true
 		mv.Via = m.Via.Label
 		mv.AuthorName = firstName(mv.AuthorName)
+		mv.AvatarURL = "" // a key's post shows the agent chip
 	}
 	if mv.DayKey != b.lastDay {
 		mv.DaySep = true
@@ -310,7 +324,7 @@ func (b *msgBuilder) build(m store.Message) msgView {
 		mv.TaskURL = base + "/tasks?from=" + m.ID + "#new"
 	}
 	if !m.Deleted {
-		mv.HTML = Markdown(m.Body, v.M.Handle)
+		mv.HTML = MarkdownWith(m.Body, v.M.Handle, rc.Agents)
 		for _, h := range m.Mentions {
 			if h == strings.ToLower(v.M.Handle) {
 				mv.Mentioned = true

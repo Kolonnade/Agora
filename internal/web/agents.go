@@ -1,0 +1,826 @@
+package web
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Kolonnade/Agora/internal/api"
+	"github.com/Kolonnade/Agora/internal/authz"
+)
+
+// Hosted agents: members backed by a coding-agent CLI. Every read and change
+// goes through /api/v1/agents, so the page sees exactly what the API allows.
+
+// --- API shapes ---
+
+type apiRef struct {
+	ID     string `json:"id"`
+	Handle string `json:"handle"`
+	Slug   string `json:"slug"`
+	Name   string `json:"name"`
+}
+
+type apiAgent struct {
+	ID            string   `json:"id"`
+	Handle        string   `json:"handle"`
+	Name          string   `json:"name"`
+	Avatar        string   `json:"avatar"`
+	Status        string   `json:"status"`
+	Owner         apiRef   `json:"owner"`
+	Runtime       string   `json:"runtime"`
+	Model         string   `json:"model"`
+	Effort        string   `json:"effort"`
+	Instructions  string   `json:"instructions"`
+	Scopes        []string `json:"scopes"`
+	Access        string   `json:"access"`
+	MentionPolicy string   `json:"mention_policy"`
+	Shared        bool     `json:"shared"`
+	Rooms         []apiRef `json:"rooms"`
+	Runner        *struct {
+		Online bool       `json:"online"`
+		Name   string     `json:"name"`
+		SeenAt *time.Time `json:"seen_at"`
+	} `json:"runner"`
+}
+
+// apiRun is one row of GET /agents/{agent}/runs. The room may be an object
+// or an id.
+type apiRun struct {
+	ID             string     `json:"id"`
+	Status         string     `json:"status"`
+	Reason         string     `json:"reason"`
+	Error          string     `json:"error"`
+	Attempts       int        `json:"attempts"`
+	Room           flexRef    `json:"room"`
+	RoomID         string     `json:"room_id"`
+	ThreadID       *string    `json:"thread_id"`
+	MessageID      string     `json:"message_id"`
+	ReplyMessageID *string    `json:"reply_message_id"`
+	CreatedAt      time.Time  `json:"created_at"`
+	StartedAt      *time.Time `json:"started_at"`
+	FinishedAt     *time.Time `json:"finished_at"`
+}
+
+// flexRef decodes either {"id","slug","name"} or a bare slug.
+type flexRef struct{ apiRef }
+
+func (f *flexRef) UnmarshalJSON(b []byte) error {
+	var s string
+	if json.Unmarshal(b, &s) == nil {
+		f.Slug = s
+		return nil
+	}
+	return json.Unmarshal(b, &f.apiRef)
+}
+
+// runtimeInfo is one runtime from GET /agents/runtimes.
+type runtimeInfo struct {
+	Name          string
+	Label         string
+	Models        []string
+	Efforts       []string
+	ModelHint     string
+	DefaultModel  string
+	DefaultEffort string
+	Online        bool
+}
+
+// fallbackRuntimes is used when the runtimes endpoint does not answer, so
+// the form still works.
+var fallbackRuntimes = []runtimeInfo{
+	{Name: "claude", Label: "Claude Code", Efforts: []string{"low", "medium", "high", "xhigh", "max"}},
+	{Name: "codex", Label: "Codex", Efforts: []string{"minimal", "low", "medium", "high", "xhigh"}},
+	{Name: "opencode", Label: "OpenCode"},
+}
+
+// decodeRuntimes reads the runtimes answer. A runtime is online when an
+// online runner reports it.
+func decodeRuntimes(body []byte) []runtimeInfo {
+	var out struct {
+		Runtimes []api.Runtime `json:"runtimes"`
+		Runners  []struct {
+			Online   bool            `json:"online"`
+			Runtimes json.RawMessage `json:"runtimes"`
+		} `json:"runners"`
+	}
+	if json.Unmarshal(body, &out) != nil {
+		return nil
+	}
+	online := map[string]bool{}
+	for _, rn := range out.Runners {
+		if !rn.Online {
+			continue
+		}
+		var m map[string]json.RawMessage
+		if json.Unmarshal(rn.Runtimes, &m) == nil {
+			for k := range m {
+				online[k] = true
+			}
+			continue
+		}
+		var l []string
+		if json.Unmarshal(rn.Runtimes, &l) == nil {
+			for _, k := range l {
+				online[k] = true
+			}
+		}
+	}
+	var rs []runtimeInfo
+	for _, rt := range out.Runtimes {
+		ri := runtimeInfo{Name: rt.ID, Label: rt.Name, Models: rt.Models, Efforts: rt.Efforts, ModelHint: rt.ModelHint,
+			DefaultModel: rt.DefaultModel, DefaultEffort: rt.DefaultEffort, Online: online[rt.ID]}
+		if ri.Label == "" {
+			ri.Label = ri.Name
+		}
+		rs = append(rs, ri)
+	}
+	return rs
+}
+
+func (u *UI) runtimes(r *http.Request) []runtimeInfo {
+	res := u.apiCall(r, "GET", "/api/v1/agents/runtimes", nil)
+	if res.OK() {
+		if rs := decodeRuntimes(res.Body); len(rs) > 0 {
+			return rs
+		}
+	}
+	return fallbackRuntimes
+}
+
+// listAgents returns the agents the viewer can see.
+func (u *UI) listAgents(r *http.Request) ([]apiAgent, apiResult) {
+	res := u.apiCall(r, "GET", "/api/v1/agents", nil)
+	if !res.OK() {
+		return nil, res
+	}
+	var out struct {
+		Agents []apiAgent `json:"agents"`
+	}
+	_ = res.Decode(&out)
+	return out.Agents, res
+}
+
+func (u *UI) getAgent(r *http.Request, ref string) (apiAgent, apiResult) {
+	res := u.apiCall(r, "GET", "/api/v1/agents/"+url.PathEscape(ref), nil)
+	var a apiAgent
+	if !res.OK() {
+		return a, res
+	}
+	var wrap struct {
+		Agent *apiAgent `json:"agent"`
+	}
+	if res.Decode(&wrap) == nil && wrap.Agent != nil {
+		return *wrap.Agent, res
+	}
+	_ = res.Decode(&a)
+	return a, res
+}
+
+// --- views ---
+
+type agentRow struct {
+	Handle, Name, Initials, AvatarURL string
+	Runtime, Model, Effort            string
+	Status                            string
+	Disabled                          bool
+	Online                            bool
+	RunnerName                        string
+	Rooms                             []apiRef
+	Owner                             string
+	Mine                              bool
+	Shared                            bool
+	URL                               string
+}
+
+func agentRowOf(a apiAgent, meID string) agentRow {
+	row := agentRow{Handle: a.Handle, Name: a.Name, Initials: initials(a.Name, a.Handle), AvatarURL: localAvatar(a.Avatar),
+		Runtime: a.Runtime, Model: orDefault(a.Model), Effort: orDefault(a.Effort), Status: a.Status, Disabled: a.Status != "" && a.Status != "active",
+		Rooms: a.Rooms, Owner: a.Owner.Handle, Mine: a.Owner.ID == meID, Shared: a.Shared, URL: "/agents/" + url.PathEscape(a.Handle)}
+	if row.Name == "" {
+		row.Name = "@" + a.Handle
+	}
+	if a.Runner != nil {
+		row.Online = a.Runner.Online
+		row.RunnerName = a.Runner.Name
+	}
+	return row
+}
+
+// sentence capitalizes s and ends it with a period.
+func sentence(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	s = strings.ToUpper(s[:1]) + s[1:]
+	if !strings.HasSuffix(s, ".") {
+		s += "."
+	}
+	return s
+}
+
+func orDefault(s string) string {
+	if s == "" {
+		return "default"
+	}
+	return s
+}
+
+type agentsData struct {
+	Mine, Shared []agentRow
+	Error        string
+}
+
+func (u *UI) agentsPage(w http.ResponseWriter, r *http.Request, v *viewer) {
+	side, _, err := u.sidebar(r.Context(), v, "", "agents")
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	d := &agentsData{}
+	agents, res := u.listAgents(r)
+	if !res.OK() {
+		d.Error = "Agora could not list agents: " + res.Message()
+	}
+	for _, a := range agents {
+		row := agentRowOf(a, v.M.ID)
+		if row.Mine {
+			d.Mine = append(d.Mine, row)
+		} else {
+			d.Shared = append(d.Shared, row)
+		}
+	}
+	p := &page{Title: "Agents · Agora", Me: &v.M, Side: side, Heading: "Settings", Data: d}
+	p.Notice = agentNotice(r)
+	u.render(w, r, http.StatusOK, "agents", p)
+}
+
+func agentNotice(r *http.Request) *notice {
+	switch r.URL.Query().Get("done") {
+	case "created":
+		return &notice{Kind: "success", Title: "Agent created.", Text: "Add it to a room below, then mention it there to hand it work. A runner must be online for it to answer."}
+	case "saved":
+		return &notice{Kind: "success", Title: "Changes saved.", Text: "Runs that start from now on use them."}
+	case "disabled":
+		return &notice{Kind: "success", Title: "Agent disabled.", Text: "Mentions no longer wake it, and its run tokens stopped working."}
+	case "active":
+		return &notice{Kind: "success", Title: "Agent enabled.", Text: "Mentions in its rooms wake it again."}
+	case "deleted":
+		return &notice{Kind: "success", Title: "Agent deleted.", Text: "It was disabled and removed from every room. Its messages stay."}
+	case "avatar":
+		return &notice{Kind: "success", Title: "Avatar updated."}
+	case "avatar-removed":
+		return &notice{Kind: "success", Title: "Avatar removed.", Text: "Initials show in its place."}
+	case "room-added":
+		return &notice{Kind: "success", Title: "Added to the room.", Text: "Mention it there to hand it work."}
+	case "room-removed":
+		return &notice{Kind: "success", Title: "Removed from the room.", Text: "Its messages there stay."}
+	}
+	return nil
+}
+
+// --- the form ---
+
+type agentForm struct {
+	New           bool
+	Handle        string // the agent's current handle, for edit actions
+	Name          string
+	NewHandle     string
+	Runtime       string
+	Model         string
+	Effort        string
+	Instructions  string
+	Access        string
+	MentionPolicy string
+	Shared        bool
+	Scopes        map[string]bool
+
+	Error string
+	Field string
+
+	Runtimes   []runtimeOption
+	Efforts    []string
+	ScopeList  []scopeOption
+	ModelsList string // id of the datalist for the chosen runtime
+	Current    runtimeOption
+}
+
+type runtimeOption struct {
+	Name, Label   string
+	Models        []string
+	Efforts       string // space separated, for the script
+	ModelHint     string
+	DefaultModel  string
+	DefaultEffort string
+	Online        bool
+	Selected      bool
+}
+
+func (f *agentForm) fill(rs []runtimeInfo) {
+	if f.Runtime == "" {
+		f.Runtime = "claude"
+	}
+	f.Runtimes = nil
+	for _, ri := range rs {
+		o := runtimeOption{Name: ri.Name, Label: ri.Label, Models: ri.Models, Efforts: strings.Join(ri.Efforts, " "), ModelHint: sentence(ri.ModelHint),
+			DefaultModel: ri.DefaultModel, DefaultEffort: ri.DefaultEffort, Online: ri.Online, Selected: ri.Name == f.Runtime}
+		if o.Selected {
+			f.Efforts = ri.Efforts
+			f.Current = o
+		}
+		f.Runtimes = append(f.Runtimes, o)
+	}
+	if f.Effort != "" && !slices.Contains(f.Efforts, f.Effort) {
+		// Keep a value the runtime list does not know, so saving does not drop it.
+		f.Efforts = append(append([]string(nil), f.Efforts...), f.Effort)
+	}
+	f.ModelsList = "models-" + f.Runtime
+	if f.Scopes == nil {
+		f.Scopes = map[string]bool{}
+	}
+	f.ScopeList = nil
+	for _, s := range authz.AllScopes {
+		if !authz.ValidAgentScope(string(s)) {
+			continue
+		}
+		f.ScopeList = append(f.ScopeList, scopeOption{Value: string(s), ID: "scope-" + strings.ReplaceAll(string(s), ":", "-"),
+			Hint: authz.ScopeInfo[s] + ".", Checked: f.Scopes[string(s)]})
+	}
+}
+
+func formOfAgent(a apiAgent) agentForm {
+	f := agentForm{Handle: a.Handle, Name: a.Name, NewHandle: a.Handle, Runtime: a.Runtime, Model: a.Model, Effort: a.Effort,
+		Instructions: a.Instructions, Access: a.Access, MentionPolicy: a.MentionPolicy, Shared: a.Shared, Scopes: map[string]bool{}}
+	for _, s := range a.Scopes {
+		f.Scopes[s] = true
+	}
+	return f
+}
+
+func readAgentForm(r *http.Request) agentForm {
+	_ = r.ParseForm()
+	f := agentForm{
+		Name:          strings.TrimSpace(r.PostFormValue("name")),
+		NewHandle:     strings.TrimPrefix(strings.TrimSpace(r.PostFormValue("handle")), "@"),
+		Runtime:       r.PostFormValue("runtime"),
+		Model:         strings.TrimSpace(r.PostFormValue("model")),
+		Effort:        r.PostFormValue("effort"),
+		Instructions:  r.PostFormValue("instructions"),
+		Access:        r.PostFormValue("access"),
+		MentionPolicy: r.PostFormValue("mention_policy"),
+		Shared:        r.PostFormValue("shared") != "",
+		Scopes:        map[string]bool{},
+	}
+	for _, s := range r.PostForm["scopes"] {
+		f.Scopes[s] = true
+	}
+	if f.Access != "chat" && f.Access != "full" {
+		f.Access = "workspace"
+	}
+	if f.MentionPolicy != "owner" {
+		f.MentionPolicy = "room"
+	}
+	return f
+}
+
+func (f agentForm) body() map[string]any {
+	return map[string]any{
+		"name": f.Name, "handle": f.NewHandle, "runtime": f.Runtime, "model": f.Model, "effort": f.Effort,
+		"instructions": f.Instructions, "access": f.Access, "mention_policy": f.MentionPolicy, "shared": f.Shared,
+		"scopes": sortedKeys(f.Scopes),
+	}
+}
+
+// fieldOf guesses which field an API error is about.
+func fieldOf(msg string) string {
+	m := strings.ToLower(msg)
+	for _, f := range []string{"handle", "runtime", "model", "effort", "instructions", "access", "scope", "mention", "name"} {
+		if strings.Contains(m, f) {
+			if f == "scope" {
+				return "scopes"
+			}
+			return f
+		}
+	}
+	return ""
+}
+
+// --- detail page ---
+
+type agentPageData struct {
+	Agent     agentRow
+	Owner     apiRef
+	CanManage bool
+	Form      agentForm
+	Avatar    avatarEditor
+	Rooms     []agentRoomRow
+	AddRooms  []apiRef
+	RoomError string
+	Runs      []runRow
+	RunsError string
+	Access    string
+	Policy    string
+	Scopes    []string
+	Instr     string
+}
+
+type agentRoomRow struct {
+	apiRef
+	URL    string
+	Action string
+}
+
+type runRow struct {
+	When, WhenISO, Status, Reason, Room, RoomURL, Took, Error, Reply string
+}
+
+// avatarEditor is the avatar upload control, shared by agents and profiles.
+type avatarEditor struct {
+	URL, Initials string
+	Agent         bool
+	Action        string // multipart form post, without script
+	RemoveAction  string
+	API           string // PUT target for the script
+	Error         string
+}
+
+func (u *UI) agentNew(w http.ResponseWriter, r *http.Request, v *viewer) {
+	f := agentForm{New: true, Runtime: "claude", Access: "workspace", MentionPolicy: "room", Scopes: map[string]bool{}}
+	for _, s := range authz.Presets["agent"] {
+		f.Scopes[string(s)] = true
+	}
+	u.renderAgentNew(w, r, v, http.StatusOK, f)
+}
+
+func (u *UI) renderAgentNew(w http.ResponseWriter, r *http.Request, v *viewer, status int, f agentForm) {
+	side, _, err := u.sidebar(r.Context(), v, "", "agents")
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	f.New = true
+	f.fill(u.runtimes(r))
+	d := &agentPageData{CanManage: true, Form: f}
+	u.render(w, r, status, "agent", &page{Title: "New agent · Agora", Me: &v.M, Side: side, Heading: "Settings", Data: d})
+}
+
+func (u *UI) createAgent(w http.ResponseWriter, r *http.Request, v *viewer) {
+	f := readAgentForm(r)
+	if f.Name == "" {
+		f.Error, f.Field = "Enter a name for the agent.", "name"
+		u.renderAgentNew(w, r, v, http.StatusUnprocessableEntity, f)
+		return
+	}
+	res := u.apiCall(r, "POST", "/api/v1/agents", f.body())
+	if !res.OK() {
+		f.Error = res.Message()
+		f.Field = fieldOf(f.Error)
+		u.renderAgentNew(w, r, v, http.StatusUnprocessableEntity, f)
+		return
+	}
+	var out struct {
+		Agent apiAgent `json:"agent"`
+	}
+	_ = res.Decode(&out)
+	h := out.Agent.Handle
+	if h == "" {
+		h = f.NewHandle
+	}
+	http.Redirect(w, r, "/agents/"+url.PathEscape(h)+"?done=created", http.StatusSeeOther)
+}
+
+func (u *UI) agentPage(w http.ResponseWriter, r *http.Request, v *viewer) {
+	u.renderAgent(w, r, v, http.StatusOK, nil, "", "")
+}
+
+// renderAgent shows one agent. form, when set, is a form being re-shown with
+// an error.
+func (u *UI) renderAgent(w http.ResponseWriter, r *http.Request, v *viewer, status int, form *agentForm, roomErr, avatarErr string) {
+	ctx := r.Context()
+	a, res := u.getAgent(r, r.PathValue("agent"))
+	if !res.OK() {
+		u.apiFailure(w, r, res)
+		return
+	}
+	side, rooms, err := u.sidebar(ctx, v, "", "agents")
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	base := "/agents/" + url.PathEscape(a.Handle)
+	d := &agentPageData{Agent: agentRowOf(a, v.M.ID), Owner: a.Owner, CanManage: a.Owner.ID == v.M.ID || v.M.IsAdmin, RoomError: roomErr,
+		Access: a.Access, Policy: a.MentionPolicy, Instr: a.Instructions}
+	d.Scopes = append(d.Scopes, a.Scopes...)
+	slices.Sort(d.Scopes)
+	if form != nil {
+		d.Form = *form
+	} else {
+		d.Form = formOfAgent(a)
+	}
+	d.Form.Handle = a.Handle
+	d.Form.fill(u.runtimes(r))
+	d.Avatar = avatarEditor{URL: localAvatar(a.Avatar), Initials: initials(a.Name, a.Handle), Agent: true,
+		Action: base + "/avatar", RemoveAction: base + "/avatar/remove", API: "/api/v1/agents/" + url.PathEscape(a.ID) + "/avatar", Error: avatarErr}
+
+	in := map[string]bool{}
+	for _, rm := range a.Rooms {
+		in[rm.ID] = true
+		row := agentRoomRow{apiRef: rm, URL: roomURL(rm.Slug)}
+		if d.CanManage {
+			row.Action = base + "/rooms/" + url.PathEscape(rm.ID) + "/remove"
+		}
+		d.Rooms = append(d.Rooms, row)
+	}
+	// Rooms the viewer may add it to: any of theirs when it is their agent,
+	// only rooms they own otherwise.
+	for _, rm := range rooms {
+		if in[rm.ID] {
+			continue
+		}
+		if !d.CanManage && rm.Role != "owner" {
+			continue
+		}
+		d.AddRooms = append(d.AddRooms, apiRef{ID: rm.ID, Slug: rm.Slug, Name: rm.Name})
+	}
+
+	runs := u.apiCall(r, "GET", "/api/v1/agents/"+url.PathEscape(a.ID)+"/runs", nil)
+	if runs.OK() {
+		var out struct {
+			Runs []apiRun `json:"runs"`
+		}
+		_ = runs.Decode(&out)
+		slugs := map[string]apiRef{}
+		for _, rm := range rooms {
+			slugs[rm.ID] = apiRef{ID: rm.ID, Slug: rm.Slug, Name: rm.Name}
+		}
+		now := v.Now.In(v.Loc)
+		for _, run := range out.Runs {
+			d.Runs = append(d.Runs, runRowOf(run, slugs, v.Loc, now))
+		}
+	} else if runs.Status != http.StatusNotFound {
+		d.RunsError = runs.Message()
+	}
+
+	p := &page{Title: d.Agent.Name + " · Agents · Agora", Me: &v.M, Side: side, Heading: "Settings", Data: d}
+	if status == http.StatusOK {
+		p.Notice = agentNotice(r)
+	}
+	u.render(w, r, status, "agent", p)
+}
+
+func runRowOf(run apiRun, rooms map[string]apiRef, loc *time.Location, now time.Time) runRow {
+	t := run.CreatedAt.In(loc)
+	row := runRow{WhenISO: run.CreatedAt.UTC().Format(time.RFC3339), Status: run.Status, Reason: run.Reason, Error: run.Error}
+	if dayKey(t) == dayKey(now) {
+		row.When = t.Format("15:04")
+	} else {
+		row.When = shortDate(t, now) + " " + t.Format("15:04")
+	}
+	ref := run.Room.apiRef
+	if ref.ID == "" {
+		ref.ID = run.RoomID
+	}
+	if known, ok := rooms[ref.ID]; ok && ref.Slug == "" {
+		ref = known
+	}
+	if ref.Slug != "" {
+		row.Room = ref.Slug
+		row.RoomURL = roomURL(ref.Slug)
+		if run.ReplyMessageID != nil && *run.ReplyMessageID != "" {
+			if run.ThreadID != nil && *run.ThreadID != "" {
+				row.Reply = row.RoomURL + "/t/" + url.PathEscape(*run.ThreadID) + "#tm-" + *run.ReplyMessageID
+			} else {
+				row.Reply = row.RoomURL + "#m-" + *run.ReplyMessageID
+			}
+		}
+	} else {
+		row.Room = "(a room you are not in)"
+	}
+	if run.StartedAt != nil && run.FinishedAt != nil {
+		row.Took = duration(run.FinishedAt.Sub(*run.StartedAt))
+	}
+	return row
+}
+
+func duration(d time.Duration) string {
+	switch {
+	case d < time.Second:
+		return "under 1 s"
+	case d < time.Hour:
+		return d.Round(time.Second).String()
+	}
+	return d.Round(time.Minute).String()
+}
+
+func (u *UI) updateAgent(w http.ResponseWriter, r *http.Request, v *viewer) {
+	f := readAgentForm(r)
+	ref := r.PathValue("agent")
+	if f.Name == "" {
+		f.Error, f.Field = "Enter a name for the agent.", "name"
+		u.renderAgent(w, r, v, http.StatusUnprocessableEntity, &f, "", "")
+		return
+	}
+	res := u.apiCall(r, "PATCH", "/api/v1/agents/"+url.PathEscape(ref), f.body())
+	if !res.OK() {
+		if res.Status == http.StatusNotFound || res.Status == http.StatusForbidden {
+			u.apiFailure(w, r, res)
+			return
+		}
+		f.Error = res.Message()
+		f.Field = fieldOf(f.Error)
+		u.renderAgent(w, r, v, http.StatusUnprocessableEntity, &f, "", "")
+		return
+	}
+	h := f.NewHandle
+	var out struct {
+		Agent apiAgent `json:"agent"`
+	}
+	if res.Decode(&out) == nil && out.Agent.Handle != "" {
+		h = out.Agent.Handle
+	}
+	if h == "" {
+		h = ref
+	}
+	http.Redirect(w, r, "/agents/"+url.PathEscape(h)+"?done=saved", http.StatusSeeOther)
+}
+
+func (u *UI) setAgentStatus(w http.ResponseWriter, r *http.Request, v *viewer) {
+	status := r.PostFormValue("status")
+	if status != "active" {
+		status = "disabled"
+	}
+	ref := r.PathValue("agent")
+	res := u.apiCall(r, "PATCH", "/api/v1/agents/"+url.PathEscape(ref), map[string]string{"status": status})
+	if !res.OK() {
+		u.apiFailure(w, r, res)
+		return
+	}
+	http.Redirect(w, r, "/agents/"+url.PathEscape(ref)+"?done="+status, http.StatusSeeOther)
+}
+
+func (u *UI) deleteAgent(w http.ResponseWriter, r *http.Request, v *viewer) {
+	res := u.apiCall(r, "DELETE", "/api/v1/agents/"+url.PathEscape(r.PathValue("agent")), nil)
+	if !res.OK() {
+		u.apiFailure(w, r, res)
+		return
+	}
+	http.Redirect(w, r, "/agents?done=deleted", http.StatusSeeOther)
+}
+
+func (u *UI) agentAddRoom(w http.ResponseWriter, r *http.Request, v *viewer) {
+	ref := r.PathValue("agent")
+	room := r.PostFormValue("room")
+	if room == "" {
+		u.renderAgent(w, r, v, http.StatusUnprocessableEntity, nil, "Choose a room.", "")
+		return
+	}
+	a, res := u.getAgent(r, ref)
+	if !res.OK() {
+		u.apiFailure(w, r, res)
+		return
+	}
+	res = u.apiCall(r, "POST", "/api/v1/rooms/"+url.PathEscape(room)+"/members", map[string]string{"member": a.Handle})
+	if !res.OK() {
+		u.renderAgent(w, r, v, http.StatusUnprocessableEntity, nil, res.Message(), "")
+		return
+	}
+	http.Redirect(w, r, "/agents/"+url.PathEscape(a.Handle)+"?done=room-added#s-rooms", http.StatusSeeOther)
+}
+
+func (u *UI) agentRemoveRoom(w http.ResponseWriter, r *http.Request, v *viewer) {
+	ref := r.PathValue("agent")
+	a, res := u.getAgent(r, ref)
+	if !res.OK() {
+		u.apiFailure(w, r, res)
+		return
+	}
+	res = u.apiCall(r, "DELETE", "/api/v1/rooms/"+url.PathEscape(r.PathValue("room"))+"/members/"+url.PathEscape(a.ID), nil)
+	if !res.OK() {
+		u.renderAgent(w, r, v, http.StatusUnprocessableEntity, nil, res.Message(), "")
+		return
+	}
+	http.Redirect(w, r, "/agents/"+url.PathEscape(a.Handle)+"?done=room-removed#s-rooms", http.StatusSeeOther)
+}
+
+// --- avatars ---
+
+const maxAvatarBytes = 8 << 20
+
+// putAvatar sends the image in the form's "avatar" file to apiPath. It
+// returns a message for the person when it fails.
+func (u *UI) putAvatar(w http.ResponseWriter, r *http.Request, apiPath string) string {
+	r.Body = http.MaxBytesReader(w, r.Body, maxAvatarBytes+(1<<20))
+	if err := r.ParseMultipartForm(1 << 20); err != nil {
+		return "The image was not uploaded. It is larger than the 8 MB limit for avatars."
+	}
+	defer r.MultipartForm.RemoveAll()
+	f, fh, err := r.FormFile("avatar")
+	if err != nil {
+		return "Choose an image to upload."
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxAvatarBytes+1))
+	if err != nil {
+		return "The image could not be read."
+	}
+	if len(b) > maxAvatarBytes {
+		return "The image was not uploaded. It is larger than the 8 MB limit for avatars."
+	}
+	ct := fh.Header.Get("Content-Type")
+	if ct == "" || ct == "application/octet-stream" {
+		ct = http.DetectContentType(b)
+	}
+	res := u.apiCallType(r, "PUT", apiPath, ct, int64(len(b)), bytes.NewReader(b))
+	if !res.OK() {
+		return "The image was not uploaded. " + res.Message()
+	}
+	return ""
+}
+
+func (u *UI) agentAvatar(w http.ResponseWriter, r *http.Request, v *viewer) {
+	a, res := u.getAgent(r, r.PathValue("agent"))
+	if !res.OK() {
+		u.apiFailure(w, r, res)
+		return
+	}
+	if msg := u.putAvatar(w, r, "/api/v1/agents/"+url.PathEscape(a.ID)+"/avatar"); msg != "" {
+		u.renderAgent(w, r, v, http.StatusUnprocessableEntity, nil, "", msg)
+		return
+	}
+	http.Redirect(w, r, "/agents/"+url.PathEscape(a.Handle)+"?done=avatar", http.StatusSeeOther)
+}
+
+func (u *UI) agentAvatarRemove(w http.ResponseWriter, r *http.Request, v *viewer) {
+	a, res := u.getAgent(r, r.PathValue("agent"))
+	if !res.OK() {
+		u.apiFailure(w, r, res)
+		return
+	}
+	res = u.apiCall(r, "DELETE", "/api/v1/agents/"+url.PathEscape(a.ID)+"/avatar", nil)
+	if !res.OK() {
+		u.apiFailure(w, r, res)
+		return
+	}
+	http.Redirect(w, r, "/agents/"+url.PathEscape(a.Handle)+"?done=avatar-removed", http.StatusSeeOther)
+}
+
+// --- profile ---
+
+type profileData struct {
+	Avatar avatarEditor
+	Name   string
+	Handle string
+	Email  string
+}
+
+func (u *UI) profilePage(w http.ResponseWriter, r *http.Request, v *viewer) {
+	u.renderProfile(w, r, v, http.StatusOK, "")
+}
+
+func (u *UI) renderProfile(w http.ResponseWriter, r *http.Request, v *viewer, status int, avatarErr string) {
+	side, _, err := u.sidebar(r.Context(), v, "", "profile")
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	d := &profileData{Name: v.M.Name, Handle: v.M.Handle, Email: v.M.Email,
+		Avatar: avatarEditor{URL: localAvatar(v.M.Avatar), Initials: initials(v.M.Name, v.M.Handle), Action: "/settings/profile/avatar",
+			RemoveAction: "/settings/profile/avatar/remove", API: "/api/v1/me/avatar", Error: avatarErr}}
+	p := &page{Title: "Profile · Agora", Me: &v.M, Side: side, Heading: "Settings", Data: d}
+	if status == http.StatusOK {
+		p.Notice = agentNotice(r)
+	}
+	u.render(w, r, status, "profile", p)
+}
+
+func (u *UI) profileAvatar(w http.ResponseWriter, r *http.Request, v *viewer) {
+	if msg := u.putAvatar(w, r, "/api/v1/me/avatar"); msg != "" {
+		u.renderProfile(w, r, v, http.StatusUnprocessableEntity, msg)
+		return
+	}
+	http.Redirect(w, r, "/settings/profile?done=avatar", http.StatusSeeOther)
+}
+
+func (u *UI) profileAvatarRemove(w http.ResponseWriter, r *http.Request, v *viewer) {
+	res := u.apiCall(r, "DELETE", "/api/v1/me/avatar", nil)
+	if !res.OK() {
+		u.apiFailure(w, r, res)
+		return
+	}
+	http.Redirect(w, r, "/settings/profile?done=avatar-removed", http.StatusSeeOther)
+}
+
+// localAvatar returns an avatar URL the page may load: only paths on this
+// site, since the CSP allows images from 'self' alone.
+func localAvatar(s string) string {
+	if strings.HasPrefix(s, "/") && !strings.HasPrefix(s, "//") && !strings.ContainsAny(s, "\\\"'<> ") {
+		return s
+	}
+	return ""
+}

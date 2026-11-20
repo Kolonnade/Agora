@@ -561,7 +561,7 @@ func TestPagesHaveNoInlineCode(t *testing.T) {
 	w := e.post("/r/"+slug+"/messages", e.alex, url.Values{"body": {"hello"}})
 	mid := strings.TrimPrefix(w.Header().Get("Location"), "/r/"+slug+"#m-")
 	pages := []string{"/r/" + slug, "/r/" + slug + "/t/" + mid, "/r/" + slug + "/tasks", "/r/" + slug + "/settings",
-		"/settings/keys", "/settings/activity", "/admin/members", "/rooms/new"}
+		"/settings/keys", "/settings/activity", "/admin/members", "/rooms/new", "/agents", "/agents/new", "/settings/profile"}
 	bad := regexp.MustCompile(`(?i)<script>|<script [^>]*>[^<]|\son[a-z]+=|\sstyle=|javascript:`)
 	for _, p := range pages {
 		body := expect(t, e.get(p, e.alex), 200)

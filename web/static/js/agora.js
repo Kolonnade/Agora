@@ -181,6 +181,108 @@
     sync();
   });
 
+  // ── agent form: runtime picks the model list and efforts ───────────────
+  each($$('[data-agent-form]'), function (form) {
+    var runtime = $('[data-runtime]', form);
+    var model = $('[data-model]', form);
+    var effort = $('[data-effort]', form);
+    function syncRuntime() {
+      if (!runtime) { return; }
+      var opt = runtime.options[runtime.selectedIndex];
+      if (!opt) { return; }
+      if (model) {
+        model.setAttribute('list', 'models-' + opt.value);
+        model.setAttribute('placeholder', attr(opt, 'data-default-model') || 'default');
+      }
+      text($('[data-model-hint]', form), attr(opt, 'data-model-hint'));
+      if (!effort) { return; }
+      var defEffort = attr(opt, 'data-default-effort');
+      text(effort.options[0], defEffort ? 'Default (' + defEffort + ')' : 'Default');
+      var want = effort.value;
+      var efforts = attr(opt, 'data-efforts').split(' ');
+      while (effort.options.length > 1) { effort.options[1].parentNode.removeChild(effort.options[1]); }
+      var found = false;
+      each(efforts, function (e) {
+        if (!e) { return; }
+        var o = d.createElement('option');
+        o.value = e;
+        o.textContent = e;
+        if (e === want) { o.selected = true; found = true; }
+        effort.appendChild(o);
+      });
+      if (!found) { effort.selectedIndex = 0; }
+    }
+    on(runtime, 'change', syncRuntime);
+    var warn = $('[data-access-warning]', form);
+    function syncAccess() {
+      var c = $('input[name="access"]:checked', form);
+      if (warn) { warn.hidden = !c || c.value !== 'full'; }
+    }
+    each($$('[data-access]', form), function (r) { on(r, 'change', syncAccess); });
+  });
+
+  // ── avatar editor: upload on choosing a file, with a preview ───────────
+  each($$('[data-avatar-editor]'), function (box) {
+    var form = $('[data-avatar-form]', box);
+    var input = $('input[type="file"]', box);
+    var preview = $('[data-avatar-preview] .avatar', box);
+    var errBox = $('[data-avatar-error]', box);
+    var submitBtn = $('[data-avatar-submit]', box);
+    var apiURL = attr(box, 'data-api');
+    if (!form || !input || !preview || !apiURL || typeof window.FileReader !== 'function' || typeof XMLHttpRequest !== 'function') { return; }
+    if (submitBtn) { submitBtn.hidden = true; }
+    var before = preview.innerHTML;
+    function showError(msg) { text(errBox, msg || ''); if (errBox) { errBox.hidden = !msg; } }
+    function setImage(src) {
+      var img = d.createElement('img');
+      img.alt = '';
+      img.src = src;
+      preview.innerHTML = '';
+      preview.appendChild(img);
+    }
+    on(input, 'change', function () {
+      var file = input.files && input.files[0];
+      if (!file) { return; }
+      showError('');
+      if (file.size > 8 * 1024 * 1024) { showError('The image was not uploaded. It is larger than the 8 MB limit for avatars.'); input.value = ''; return; }
+      if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type || '')) { showError('The image was not uploaded. Use a PNG, JPEG, GIF or WebP file.'); input.value = ''; return; }
+      var reader = new window.FileReader();
+      reader.onload = function () { if (typeof reader.result === 'string') { setImage(reader.result); } };
+      reader.readAsDataURL(file);
+      var xhr = new XMLHttpRequest();
+      xhr.open('PUT', apiURL);
+      xhr.setRequestHeader('Content-Type', file.type);
+      box.className += ' is-uploading';
+      xhr.onload = function () {
+        box.className = box.className.replace(/\s*is-uploading/g, '');
+        input.value = '';
+        if (xhr.status >= 200 && xhr.status < 300) {
+          var url = '';
+          try {
+            var data = JSON.parse(xhr.responseText);
+            var obj = data && (data.agent || data.member || data);
+            url = (obj && obj.avatar) || '';
+          } catch (e) {}
+          if (/^\/[^\/]/.test(url)) { setImage(url); }
+          before = preview.innerHTML;
+          // Without a remove button yet, reload so it appears.
+          if (!$('[data-avatar-remove]', box)) { window.location.reload(); }
+          return;
+        }
+        var msg = 'The upload failed (' + xhr.status + ').';
+        try { msg = JSON.parse(xhr.responseText).error.message; } catch (e) {}
+        preview.innerHTML = before;
+        showError('The image was not uploaded. ' + msg.charAt(0).toUpperCase() + msg.slice(1));
+      };
+      xhr.onerror = function () {
+        box.className = box.className.replace(/\s*is-uploading/g, '');
+        preview.innerHTML = before;
+        showError('Agora could not be reached. Check the connection and try again.');
+      };
+      xhr.send(file);
+    });
+  });
+
   // ── the room ───────────────────────────────────────────────────────────
   var shell = $('#shell');
   var live = shell && attr(shell, 'data-live') === '1';
@@ -618,6 +720,123 @@
     });
   }
 
+  // ── agents at work ─────────────────────────────────────────────────────
+  // agent.run events say when an agent is queued, working, done or failed.
+  var mainWork = $('[data-agent-work]');
+  var threadWork = $('[data-agent-work-thread]');
+  var runs = {};
+  var runOrder = [];
+
+  function workRow(run, inMain) {
+    var a = run.agent || {};
+    var row = d.createElement('div');
+    row.className = 'agent-work-row' + (run.status === 'failed' ? ' is-failed' : '');
+    var av = d.createElement('span');
+    av.className = 'avatar avatar-sm avatar-agent';
+    av.setAttribute('aria-hidden', 'true');
+    if (a.avatar && /^\/[^\/]/.test(a.avatar)) {
+      var img = d.createElement('img');
+      img.alt = '';
+      img.src = a.avatar;
+      av.appendChild(img);
+    } else {
+      var icon = $('[data-icon-agent] svg');
+      if (icon) { av.innerHTML = icon.outerHTML; }
+    }
+    row.appendChild(av);
+    var line = d.createElement('span');
+    var who = d.createElement('strong');
+    who.textContent = a.name || ('@' + (a.handle || 'agent'));
+    line.appendChild(who);
+    var rest = '';
+    switch (run.status) {
+      case 'queued': rest = ' is queued'; break;
+      case 'running': rest = ' is working'; break;
+      case 'failed': rest = ' could not finish' + (run.error ? ': ' + run.error : '.'); break;
+    }
+    line.appendChild(d.createTextNode(rest));
+    if (inMain && run.thread_id && run.thread_id !== threadID && run.status !== 'failed') {
+      line.appendChild(d.createTextNode(' in '));
+      var link = d.createElement('a');
+      link.href = '/r/' + enc(room) + '/t/' + enc(run.thread_id);
+      link.textContent = 'a thread';
+      line.appendChild(link);
+    }
+    if (run.status !== 'failed') {
+      var dots = d.createElement('span');
+      dots.className = 'agent-work-dots';
+      line.appendChild(dots);
+    }
+    row.appendChild(line);
+    return row;
+  }
+
+  function renderWork() {
+    each([[mainWork, true], [threadWork, false]], function (spec) {
+      var box = spec[0];
+      if (!box) { return; }
+      var list = spec[1] ? mainList : threadList;
+      var wasBottom = atBottom(list);
+      box.innerHTML = '';
+      var n = 0;
+      each(runOrder, function (id) {
+        var run = runs[id];
+        if (!run) { return; }
+        if (spec[1]) {
+          // The room shows every run, except those the open thread shows.
+          if (run.thread_id && run.thread_id === threadID && threadWork) { return; }
+        } else if (!run.thread_id || run.thread_id !== threadID) {
+          return;
+        }
+        box.appendChild(workRow(run, spec[1]));
+        n++;
+      });
+      box.hidden = n === 0;
+      if (wasBottom) { toBottom(list); }
+    });
+  }
+
+  function dropRun(id) {
+    delete runs[id];
+    var i = runOrder.indexOf(id);
+    if (i !== -1) { runOrder.splice(i, 1); }
+    renderWork();
+  }
+
+  function agentRun(data) {
+    var id = data.run_id;
+    if (!id) { return; }
+    var known = runs[id];
+    if (known && known.timer) { window.clearTimeout(known.timer); }
+    if (data.status === 'queued' || data.status === 'running' || data.status === 'failed') {
+      runs[id] = data;
+      if (runOrder.indexOf(id) === -1) { runOrder.push(id); }
+      if (data.status === 'failed') {
+        // Show a failure briefly, then clear it.
+        data.timer = window.setTimeout(function () { dropRun(id); }, 10000);
+      }
+      renderWork();
+      return;
+    }
+    dropRun(id);
+  }
+
+  // memberChanged swaps a member's avatar in messages already on the page.
+  function memberChanged(m) {
+    each($$('li.msg[data-author="' + m.id + '"] > .avatar'), function (av) {
+      if (m.avatar && /^\/[^\/]/.test(m.avatar)) {
+        var img = $('img', av);
+        if (!img) {
+          img = d.createElement('img');
+          img.alt = '';
+          av.innerHTML = '';
+          av.appendChild(img);
+        }
+        img.src = m.avatar;
+      }
+    });
+  }
+
   // ── the live stream ────────────────────────────────────────────────────
   function handle(ev) {
     var data = ev.data || {};
@@ -678,6 +897,13 @@
         break;
       case 'room.created':
         refreshSidebar();
+        break;
+      case 'agent.run':
+        if (here && pageKind === 'chat') { agentRun(data); }
+        break;
+      case 'member.updated':
+        // An avatar or name changed: the next page load shows it everywhere.
+        if (here && data.member && data.member.id) { memberChanged(data.member); }
         break;
       case 'inbox.item':
         if (data.key_id) { break; }

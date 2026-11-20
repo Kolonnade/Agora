@@ -303,6 +303,10 @@ func flashNotice(r *http.Request) *notice {
 		return &notice{Kind: "success", Title: "Member added.", Text: "They can open the room now."}
 	case "removed":
 		return &notice{Kind: "success", Title: "Member removed.", Text: "Their messages stay. Their API keys lost access to this room."}
+	case "agents-added":
+		return &notice{Kind: "success", Title: "Agents added.", Text: "Mention one in the room to hand it work. Each answers when its owner's runner is online."}
+	case "agent-added":
+		return &notice{Kind: "success", Title: "Agent added.", Text: "Mention it in the room to hand it work. It answers when its owner's runner is online."}
 	case "revoked":
 		return &notice{Kind: "success", Title: "Key revoked.", Text: "Anything using it stopped working."}
 	}
@@ -311,26 +315,65 @@ func flashNotice(r *http.Request) *notice {
 
 // --- room settings ---
 
+type agentChoice struct {
+	Handle, Label, Initials, AvatarURL, Owner string
+	Checked                                   bool
+}
+
+// agentChoices are the agents the viewer may add to the room: the room's
+// owner may add any agent they can see, anyone else only their own.
+func (u *UI) agentChoices(r *http.Request, v *viewer, rc *roomContext) []agentChoice {
+	agents, res := u.listAgents(r)
+	if !res.OK() {
+		return nil
+	}
+	var out []agentChoice
+	for _, a := range agents {
+		if _, in := rc.ByID[a.ID]; in || (a.Status != "" && a.Status != "active") {
+			continue
+		}
+		if !rc.View.IsOwner && a.Owner.ID != v.M.ID {
+			continue
+		}
+		c := agentChoice{Handle: a.Handle, Label: a.Name, Initials: initials(a.Name, a.Handle), AvatarURL: localAvatar(a.Avatar)}
+		if c.Label == "" {
+			c.Label = "@" + a.Handle
+		}
+		if a.Owner.ID != v.M.ID {
+			c.Owner = a.Owner.Handle
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
 type settingsData struct {
-	Members    []memberRow
-	Name       string
-	Topic      string
-	NameError  string
-	AddValue   string
-	AddError   string
-	InviteURL  string
-	InviteNote string
-	ConfirmErr string
-	Messages   string
-	Tasks      string
-	Bytes      string
+	Members         []memberRow
+	Name            string
+	Topic           string
+	NameError       string
+	AddValue        string
+	AddError        string
+	AgentError      string
+	AgentChoices    []agentChoice
+	Picked          map[string]bool
+	HasAgentMembers bool
+	InviteURL       string
+	InviteNote      string
+	ConfirmErr      string
+	Messages        string
+	Tasks           string
+	Bytes           string
 }
 
 type memberRow struct {
-	ID, Handle, Name, Email, Initials, Emoji, Role string
-	You                                            bool
-	Removable                                      bool
-	Action                                         string
+	ID, Handle, Name, Email, Initials, AvatarURL, Role string
+	Agent                                              bool
+	Owner                                              string // an agent's owner, as a name
+	AgentURL                                           string
+	You                                                bool
+	Removable                                          bool
+	Action                                             string
 }
 
 func (u *UI) roomSettings(w http.ResponseWriter, r *http.Request, v *viewer) {
@@ -352,16 +395,34 @@ func (u *UI) renderSettings(w http.ResponseWriter, r *http.Request, v *viewer, s
 	}
 	base := roomURL(rc.Room.Slug)
 	for _, m := range rc.Members {
-		row := memberRow{ID: m.ID, Handle: m.Handle, Name: m.Name, Email: m.Email, Initials: initials(m.Name, m.Handle), Emoji: m.Avatar,
-			Role: m.Role, You: m.ID == v.M.ID}
+		row := memberRow{ID: m.ID, Handle: m.Handle, Name: m.Name, Email: m.Email, Initials: initials(m.Name, m.Handle), AvatarURL: localAvatar(m.Avatar),
+			Role: m.Role, You: m.ID == v.M.ID, Agent: m.Kind == "agent"}
 		if row.Name == "" {
 			row.Name = "@" + m.Handle
+		}
+		if row.Agent {
+			d.HasAgentMembers = true
+			row.Email = ""
+			row.AgentURL = "/agents/" + url.PathEscape(m.Handle)
+			if o, ok := rc.ByID[m.OwnerID]; ok {
+				row.Owner = o.Name
+				if row.Owner == "" {
+					row.Owner = "@" + o.Handle
+				}
+			}
+			if m.OwnerID == v.M.ID {
+				row.Owner = "you"
+			}
 		}
 		if rc.View.IsOwner && m.Role != "owner" && !row.You {
 			row.Removable = true
 			row.Action = base + "/members/" + url.PathEscape(m.ID) + "/remove"
 		}
 		d.Members = append(d.Members, row)
+	}
+	d.AgentChoices = u.agentChoices(r, v, rc)
+	for i := range d.AgentChoices {
+		d.AgentChoices[i].Checked = d.Picked[d.AgentChoices[i].Handle]
 	}
 	d.Messages = plural(rc.Room.LastSeq, "message", "messages")
 	d.Tasks = plural(int64(len(rc.Tasks)), "task", "tasks")
@@ -410,6 +471,10 @@ func (u *UI) updateRoom(w http.ResponseWriter, r *http.Request, v *viewer) {
 
 func (u *UI) addMember(w http.ResponseWriter, r *http.Request, v *viewer) {
 	who := strings.TrimSpace(r.PostFormValue("member"))
+	if r.PostFormValue("kind") == "agent" {
+		u.addAgentsToRoom(w, r, v)
+		return
+	}
 	if who == "" {
 		u.renderSettings(w, r, v, http.StatusUnprocessableEntity, &settingsData{AddError: "Enter a handle, such as @mina, or an email address."})
 		return
@@ -428,6 +493,63 @@ func (u *UI) addMember(w http.ResponseWriter, r *http.Request, v *viewer) {
 		return
 	}
 	http.Redirect(w, r, roomURL(r.PathValue("room"))+"/settings?done=added#s-members", http.StatusSeeOther)
+}
+
+// addAgentsToRoom is the "Add agents" control: the checked agents, or all
+// of them with the "Add all" button.
+func (u *UI) addAgentsToRoom(w http.ResponseWriter, r *http.Request, v *viewer) {
+	var handles []string
+	if r.PostFormValue("all") != "" {
+		rc, err := u.loadRoom(r.Context(), v, r.PathValue("room"))
+		if err != nil {
+			u.serverError(w, r, err)
+			return
+		}
+		for _, c := range u.agentChoices(r, v, rc) {
+			handles = append(handles, c.Handle)
+		}
+	} else {
+		for _, h := range r.PostForm["member"] {
+			if h = strings.TrimPrefix(strings.TrimSpace(h), "@"); h != "" {
+				handles = append(handles, h)
+			}
+		}
+	}
+	if len(handles) == 0 {
+		u.renderSettings(w, r, v, http.StatusUnprocessableEntity, &settingsData{AgentError: "Choose at least one agent."})
+		return
+	}
+	added := 0
+	var failed []string
+	for _, h := range handles {
+		res := u.apiCall(r, "POST", u.roomPath(r)+"/members", map[string]string{"member": h})
+		if !res.OK() {
+			if res.Status == http.StatusNotFound && strings.Contains(strings.ToLower(res.Message()), "room") {
+				u.apiFailure(w, r, res)
+				return
+			}
+			failed = append(failed, "@"+h+": "+res.Message())
+			continue
+		}
+		added++
+	}
+	if len(failed) > 0 {
+		picked := map[string]bool{}
+		for _, h := range handles {
+			picked[h] = true
+		}
+		msg := strings.Join(failed, " ")
+		if added > 0 {
+			msg = plural(int64(added), "agent was", "agents were") + " added. Not added: " + msg
+		}
+		u.renderSettings(w, r, v, http.StatusUnprocessableEntity, &settingsData{AgentError: msg, Picked: picked})
+		return
+	}
+	done := "agent-added"
+	if added > 1 {
+		done = "agents-added"
+	}
+	http.Redirect(w, r, roomURL(r.PathValue("room"))+"/settings?done="+done+"#s-members", http.StatusSeeOther)
 }
 
 func (u *UI) removeMember(w http.ResponseWriter, r *http.Request, v *viewer) {

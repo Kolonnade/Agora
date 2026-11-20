@@ -64,10 +64,11 @@ type expiryOption struct {
 
 type createdKey struct {
 	Label, Secret, Mention, MCP string
+	Runner                      string // the kolo commands, for a runner key
 }
 
 func presetName(scopes []string) string {
-	for _, p := range []struct{ key, name string }{{"read-only", "Read-only"}, {"agent", "Agent"}} {
+	for _, p := range []struct{ key, name string }{{"read-only", "Read-only"}, {"agent", "Agent"}, {"runner", "Runner"}} {
 		want := authz.Presets[p.key]
 		if len(want) != len(scopes) {
 			continue
@@ -225,7 +226,7 @@ func (u *UI) createKey(w http.ResponseWriter, r *http.Request, v *viewer) {
 		Scopes:   map[string]bool{},
 		Rooms:    map[string]bool{},
 	}
-	if f.Preset != "read-only" && f.Preset != "agent" && f.Preset != "custom" {
+	if f.Preset != "read-only" && f.Preset != "agent" && f.Preset != "runner" && f.Preset != "custom" {
 		f.Preset = "agent"
 	}
 	if f.RoomMode != "list" {
@@ -282,6 +283,9 @@ func (u *UI) createKey(w http.ResponseWriter, r *http.Request, v *viewer) {
 	mention := "@" + v.M.Handle + "/" + k.Label
 	created := &createdKey{Label: k.Label, Secret: secret, Mention: mention,
 		MCP: "claude mcp add --transport http agora " + u.cfg.BaseURL + "/mcp \\\n  --header \"Authorization: Bearer " + secret + "\""}
+	if f.Preset == "runner" {
+		created.Runner = "kolo config set --profile " + k.Label + " --url " + u.cfg.BaseURL + " --key " + secret + "\nkolo runner --profile " + k.Label
+	}
 	u.renderKeys(w, r, v, http.StatusOK, keyForm{Preset: "agent", RoomMode: "all", Policy: "owner", Expiry: "90"}, created)
 }
 
@@ -349,9 +353,9 @@ func (u *UI) activityPage(w http.ResponseWriter, r *http.Request, v *viewer) {
 // --- admin ---
 
 type adminRow struct {
-	ID, Name, Handle, Email, Initials, Emoji, Status, Joined string
-	Admin, You                                               bool
-	Action                                                   string
+	ID, Name, Handle, Email, Initials, AvatarURL, Status, Joined string
+	Admin, You, Agent                                            bool
+	Action                                                       string
 }
 
 func (u *UI) adminMembers(w http.ResponseWriter, r *http.Request, v *viewer) {
@@ -373,7 +377,7 @@ func (u *UI) adminMembers(w http.ResponseWriter, r *http.Request, v *viewer) {
 	now := v.Now.In(v.Loc)
 	var rows []adminRow
 	for _, m := range ms {
-		row := adminRow{ID: m.ID, Name: m.Name, Handle: m.Handle, Email: m.Email, Initials: initials(m.Name, m.Handle), Emoji: m.Avatar,
+		row := adminRow{ID: m.ID, Name: m.Name, Handle: m.Handle, Email: m.Email, Initials: initials(m.Name, m.Handle), AvatarURL: localAvatar(m.Avatar), Agent: m.Kind == "agent",
 			Status: m.Status, Admin: m.IsAdmin, You: m.ID == v.M.ID, Joined: shortDate(m.CreatedAt.In(v.Loc), now),
 			Action: "/admin/members/" + url.PathEscape(m.ID) + "/status"}
 		if row.Name == "" {

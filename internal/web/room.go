@@ -22,6 +22,7 @@ type roomPageData struct {
 	EarlierBefore int64
 	Thread        *threadData
 	Composer      composerData
+	RoomAgent     string // an agent in the room, for the empty state's example
 }
 
 type threadData struct {
@@ -79,6 +80,12 @@ func (u *UI) room(w http.ResponseWriter, r *http.Request, v *viewer, threadID, c
 		data.Msgs = append(data.Msgs, b.build(m))
 	}
 	data.LastDay = b.lastDay
+	for _, m := range rc.Members {
+		if m.Kind == "agent" && m.Status == "active" {
+			data.RoomAgent = m.Handle
+			break
+		}
+	}
 	if len(msgs) == pageSize && msgs[0].Seq > 1 {
 		data.EarlierBefore = msgs[0].Seq
 		data.Earlier = base + "?before=" + strconv.FormatInt(msgs[0].Seq, 10)

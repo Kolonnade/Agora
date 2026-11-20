@@ -61,8 +61,10 @@
     <div>
       <div class="sidebar-label"><span>Account</span></div>
       <ul>
+        <li><a class="side-link" href="/agents"{{if eq .Side.Section "agents"}} aria-current="page"{{end}}>{{icon "agent"}}<span class="room-name">Agents</span></a></li>
         <li><a class="side-link" href="/settings/keys"{{if eq .Side.Section "keys"}} aria-current="page"{{end}}>{{icon "key"}}<span class="room-name">API keys</span></a></li>
         <li><a class="side-link" href="/settings/activity"{{if eq .Side.Section "activity"}} aria-current="page"{{end}}>{{icon "clock"}}<span class="room-name">Activity</span></a></li>
+        <li><a class="side-link" href="/settings/profile"{{if eq .Side.Section "profile"}} aria-current="page"{{end}}>{{icon "settings"}}<span class="room-name">Profile</span></a></li>
         {{if .Side.IsAdmin}}<li><a class="side-link" href="/admin/members"{{if eq .Side.Section "admin"}} aria-current="page"{{end}}>{{icon "users"}}<span class="room-name">Members</span></a></li>{{end}}
       </ul>
     </div>
@@ -79,7 +81,11 @@
   </div>
 </nav>{{end}}
 
-{{define "avatar-me"}}<span class="avatar" aria-hidden="true">{{if .Avatar}}{{.Avatar}}{{else}}{{initialsOf .}}{{end}}</span>{{end}}
+{{define "avatar-me"}}{{template "avatar" (av (avatarURL .) (initialsOf .) false "")}}{{end}}
+
+{{/* One avatar: the image when there is one, else initials, else (a key's
+     post) the agent chip. Agent members and key posts are clay. */}}
+{{define "avatar"}}<span class="avatar{{if .Size}} avatar-{{.Size}}{{end}}{{if .Agent}} avatar-agent{{end}}" aria-hidden="true">{{if .URL}}<img src="{{.URL}}" alt="" loading="lazy">{{else if .Initials}}{{.Initials}}{{else}}{{icon "agent"}}{{end}}</span>{{end}}
 
 {{/* The room list, also served alone at /sidebar for live refresh. */}}
 {{define "room-list"}}<div id="room-list-wrap">
@@ -95,7 +101,8 @@
       <a class="icon-btn only-phone" href="#sidebar" aria-label="Rooms" data-open-sidebar>{{icon "menu"}}</a>
       <h1 class="room-title">{{icon "hash"}}<span data-room-name>{{.Room.Name}}</span></h1>
       <p class="room-topic" data-room-topic>{{if .Room.Topic}}{{.Room.Topic}}{{else}}No topic yet.{{end}}</p>
-      <div class="room-head-side hide-phone"><span class="text-muted text-sm nowrap">{{icon "users"}} {{plural (int64 .Room.Members) "member" "members"}}</span></div>
+      <div class="room-head-side hide-phone"><a class="side-count" href="/r/{{pathEscape .Room.Slug}}/settings#s-members">{{icon "users"}}{{plural (int64 .Room.Members) "member" "members"}}</a><a class="btn btn-sm" href="/r/{{pathEscape .Room.Slug}}/settings#s-agents">{{icon "agent"}}Add agent</a></div>
+      <a class="icon-btn only-phone room-head-members" href="/r/{{pathEscape .Room.Slug}}/settings#s-members" aria-label="Members and agents">{{icon "users"}}</a>
     </div>
     <nav class="tabs" aria-label="Room sections">
       <a class="tab" href="/r/{{pathEscape .Room.Slug}}"{{if eq .Tab "chat"}} aria-current="page"{{end}}>Chat</a>
@@ -119,3 +126,19 @@
     {{if .Text}}<p>{{.Text}}</p>{{end}}
   </div>
 </section>{{end}}{{end}}
+
+{{/* Avatar upload for a profile or an agent. Works as a plain form post;
+     agora.js uploads on choosing a file and previews it. */}}
+{{define "avatar-editor"}}<div class="card-body avatar-editor" data-avatar-editor data-api="{{.API}}">
+          <div class="avatar-editor-preview" data-avatar-preview>{{template "avatar" (av .URL .Initials .Agent "lg")}}</div>
+          <div class="avatar-editor-main stack-sm">
+            <form class="stack-sm" method="post" action="{{.Action}}" enctype="multipart/form-data" data-avatar-form>
+              <label class="label" for="avatar-file">Upload an image</label>
+              <input class="input-file" id="avatar-file" name="avatar" type="file" accept="image/png,image/jpeg,image/gif,image/webp" aria-describedby="avatar-hint{{if .Error}} avatar-error{{end}}"{{if .Error}} aria-invalid="true"{{end}}>
+              <span class="hint" id="avatar-hint">PNG, JPEG, GIF or WebP, up to 8 MB. It is cropped to a square and resized to 256 × 256.</span>
+              <p class="field-error" id="avatar-error" role="alert" data-avatar-error{{if not .Error}} hidden{{end}}>{{.Error}}</p>
+              <div class="row"><button class="btn btn-primary" type="submit" data-avatar-submit>{{icon "image"}}Upload avatar</button></div>
+            </form>
+            {{if .URL}}<form method="post" action="{{.RemoveAction}}" data-avatar-remove><button class="btn btn-danger btn-sm" type="submit">{{icon "trash"}}Remove avatar</button></form>{{end}}
+          </div>
+        </div>{{end}}

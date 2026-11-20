@@ -169,5 +169,31 @@ func seed(t *testing.T, e *env, a *api.API, base string) {
 	_, _ = e.st.Pool.Exec(ctx, `UPDATE messages SET needs_human = true, hop = 3 WHERE id = $1`, held)
 	post(e.mina, "/r/website/messages", url.Values{"body": {"New landing copy is up for review."}})
 	post(e.jonas, "/r/workshop-kit/messages", url.Values{"body": {"@alex the kits ship Friday."}})
+
+	// Hosted agents: Elliot (Alex's, with an avatar) in the room, and a
+	// shared one of Mina's.
+	post(e.alex, "/agents", url.Values{"name": {"Elliot"}, "handle": {"elliot"}, "runtime": {"claude"}, "model": {"claude-opus-5-5"}, "effort": {"high"},
+		"instructions": {"You are Elliot, a careful firmware engineer."}, "access": {"workspace"}, "mention_policy": {"room"},
+		"scopes": {"rooms:read", "messages:write", "tasks:write", "assets:read", "assets:write"}})
+	post(e.mina, "/agents", url.Values{"name": {"Quill"}, "handle": {"quill"}, "runtime": {"codex"}, "shared": {"1"}, "scopes": {"rooms:read", "messages:write"}})
+	av := image.NewRGBA(image.Rect(0, 0, 96, 96))
+	for x := 0; x < 96; x++ {
+		for y := 0; y < 96; y++ {
+			c := color.RGBA{240, 144, 106, 255}
+			if (x-48)*(x-48)+(y-40)*(y-40) < 400 || (y > 66 && (x-48)*(x-48)+(y-100)*(y-100) < 1300) {
+				c = color.RGBA{46, 26, 18, 255}
+			}
+			av.Set(x, y, c)
+		}
+	}
+	var avBuf bytes.Buffer
+	_ = png.Encode(&avBuf, av)
+	if w := e.postFile("/agents/elliot/avatar", e.alex, avBuf.Bytes(), "image/png"); w.Code >= 400 {
+		t.Fatalf("seed avatar: %d %s", w.Code, w.Body.String())
+	}
+	post(e.alex, "/agents/elliot/rooms", url.Values{"room": {rm.ID}})
+	if el, err := e.st.MemberByHandleOrEmail(ctx, "elliot"); err == nil {
+		_, _ = e.st.PostMessage(ctx, store.Post{RoomID: rm.ID, AuthorID: el.ID, KeyLabel: "run-7f3a", Body: "Checked rev D: the timer is pinned there, so the flicker does not reproduce. Notes are in `rev-d.md`."}, store.DefaultLimits)
+	}
 	_ = rm
 }

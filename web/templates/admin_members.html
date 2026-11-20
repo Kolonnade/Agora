@@ -13,9 +13,9 @@
         <div class="card-head"><h2 class="card-title" id="m-list">Members · {{len .Data}}</h2></div>
         <ul class="rows">
           {{range .Data}}<li>
-            <span class="avatar" aria-hidden="true">{{if .Emoji}}{{.Emoji}}{{else}}{{.Initials}}{{end}}</span>
+            {{template "avatar" (av .AvatarURL .Initials .Agent "")}}
             <div class="row-main"><div class="row-title">{{.Name}}{{if .You}} <span class="text-faint">(you)</span>{{end}}</div><div class="row-sub"><span class="mono">@{{.Handle}}</span>{{if .Email}} · {{.Email}}{{end}} · joined {{.Joined}}</div></div>
-            <div class="row-side">{{if .Admin}}<span class="tag">admin</span>{{end}}<span class="tag">{{.Status}}</span>
+            <div class="row-side">{{if .Agent}}<span class="via">{{icon "agent"}}agent</span>{{end}}{{if .Admin}}<span class="tag">admin</span>{{end}}<span class="tag">{{.Status}}</span>
               {{if not .You}}{{if eq .Status "active"}}<details class="confirm">
                 <summary class="btn btn-sm btn-danger">Disable</summary>
                 <form class="confirm-body" method="post" action="{{.Action}}">

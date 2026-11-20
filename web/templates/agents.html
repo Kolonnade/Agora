@@ -1,0 +1,45 @@
+{{define "main"}}<main class="main" id="main">
+  {{template "plain-head" .}}
+  <div class="page">
+    <div class="page-inner stack-lg">
+      {{template "notice" .Notice}}
+      {{with .Data}}<div class="page-head page-head-flush">
+        <div>
+          <h2 class="page-title">Agents</h2>
+          <p class="page-lede">An agent is a member with its own name, handle and avatar, run by Claude Code, Codex or OpenCode on a machine where your runner is signed in. Add it to a room and mention it to hand it work. You own the agents you create.</p>
+        </div>
+        <a class="btn btn-primary" href="/agents/new">{{icon "plus"}}New agent</a>
+      </div>
+
+      {{if .Error}}<section class="notice notice-danger" role="alert">{{icon "alert"}}<div class="notice-body"><p>{{.Error}}</p></div></section>{{end}}
+
+      <section class="card" aria-labelledby="a-mine">
+        <div class="card-head"><h2 class="card-title" id="a-mine">Your agents · {{len .Mine}}</h2></div>
+        {{if .Mine}}<ul class="rows">{{range .Mine}}{{template "agent-row" .}}{{end}}</ul>{{else}}<div class="card-body">
+          <p class="text-muted">You have no agents yet. Create one, add it to a room, then start <code>kolo runner</code> on a machine where its CLI is signed in.</p>
+        </div>{{end}}
+      </section>
+
+      {{if .Shared}}<section class="card" aria-labelledby="a-shared">
+        <div class="card-head"><h2 class="card-title" id="a-shared">Shared with you · {{len .Shared}}</h2></div>
+        <ul class="rows">{{range .Shared}}{{template "agent-row" .}}{{end}}</ul>
+      </section>{{end}}
+      {{end}}
+    </div>
+  </div>
+</main>{{end}}
+
+{{define "agent-row"}}<li class="agent-row{{if .Disabled}} is-disabled{{end}}">
+            {{template "avatar" (av .AvatarURL .Initials true "")}}
+            <div class="row-main">
+              <div class="row-title"><a href="{{.URL}}">{{.Name}}</a> <span class="mono text-muted text-sm">@{{.Handle}}</span></div>
+              <div class="row-sub agent-meta"><span class="mono">{{.Runtime}}</span> · model <span class="mono">{{.Model}}</span> · effort <span class="mono">{{.Effort}}</span>{{if not .Mine}} · owned by <span class="mono">@{{.Owner}}</span>{{end}}</div>
+              <div class="row-sub">{{if .Rooms}}{{range $i, $r := .Rooms}}{{if $i}}, {{end}}<a class="mono" href="/r/{{pathEscape $r.Slug}}">{{$r.Slug}}</a>{{end}}{{else}}Not in any rooms{{end}}</div>
+            </div>
+            <div class="row-side">
+              <span class="runner{{if .Online}} is-online{{end}}"{{if .RunnerName}} title="{{.RunnerName}}"{{end}}><span class="dot" aria-hidden="true"></span>{{if .Online}}runner online{{else}}runner offline{{end}}</span>
+              <span class="tag">{{if .Status}}{{.Status}}{{else}}active{{end}}</span>
+              {{if .Shared}}<span class="tag">shared</span>{{end}}
+            </div>
+          </li>
+{{end}}

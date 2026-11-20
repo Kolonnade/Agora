@@ -16,18 +16,23 @@ import (
 // HTML is never passed through, in any position.
 //
 // me is the reader's handle; a mention of it is highlighted as theirs.
-func Markdown(src, me string) template.HTML {
+func Markdown(src, me string) template.HTML { return MarkdownWith(src, me, nil) }
+
+// MarkdownWith is Markdown, with agents naming the handles of agent members,
+// whose mentions are shown in the agent color.
+func MarkdownWith(src, me string, agents map[string]bool) template.HTML {
 	src = strings.ReplaceAll(src, "\r\n", "\n")
 	src = strings.ReplaceAll(src, "\r", "\n")
 	src = strings.ReplaceAll(src, "\x00", "�")
 	var b strings.Builder
-	md := &mdRenderer{me: strings.ToLower(me)}
+	md := &mdRenderer{me: strings.ToLower(me), agents: agents}
 	md.blocks(&b, strings.Split(src, "\n"), 0)
 	return template.HTML(b.String())
 }
 
 type mdRenderer struct {
-	me string
+	me     string
+	agents map[string]bool
 }
 
 var (
@@ -313,7 +318,7 @@ func (md *mdRenderer) inline(s string, links bool) string {
 				handle := strings.ToLower(s[i+m[2] : i+m[3]])
 				class := "mention"
 				switch {
-				case m[4] >= 0:
+				case m[4] >= 0, md.agents[handle]:
 					class += " mention-agent"
 				case handle == md.me && md.me != "":
 					class += " mention-me"
