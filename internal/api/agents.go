@@ -366,7 +366,7 @@ func (a *API) agentRuntimes(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			for _, m := range rep[rt.ID].Models {
-				if !slices.Contains(rt.Models, m) && len(rt.Models) < 300 {
+				if !slices.Contains(rt.Models, m) && len(rt.Models) < 2000 {
 					rt.Models = append(rt.Models, m)
 				}
 			}
