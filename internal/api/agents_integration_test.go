@@ -313,6 +313,16 @@ func TestAvatars(t *testing.T) {
 		t.Fatalf("author %+v vs %q", msg.Author, mine.Member.Avatar)
 	}
 	e.As(blake).Do("DELETE", "/api/v1/me/avatar", nil).Expect(t, http.StatusNoContent)
+	// A new upload after a removal gets a new URL, so browsers do not show
+	// the cached old picture.
+	var again struct {
+		Member store.Member `json:"member"`
+	}
+	e.As(blake).DoHeader("PUT", "/api/v1/me/avatar", tu.PNG(t, 90, 90), http.Header{"Content-Type": {"image/png"}}).Expect(t, http.StatusOK).JSON(t, &again)
+	if again.Member.Avatar == mine.Member.Avatar {
+		t.Fatalf("avatar URL reused after removal: %q", again.Member.Avatar)
+	}
+	e.As(blake).Do("DELETE", "/api/v1/me/avatar", nil).Expect(t, http.StatusNoContent)
 	e.Anon().Do("GET", strings.Split(mine.Member.Avatar, "?")[0], nil).Expect(t, http.StatusUnauthorized)
 }
 

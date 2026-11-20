@@ -301,7 +301,7 @@ func (s *Store) ClearAvatar(ctx context.Context, memberID string) error {
 func (s *Store) avatar(ctx context.Context, memberID string, png []byte) error {
 	return s.tx(ctx, func(tx pgx.Tx) error {
 		m, err := scanMember(tx.QueryRow(ctx, `UPDATE members SET avatar_image = $2,
-			avatar_version = CASE WHEN $2::bytea IS NULL THEN 0 ELSE GREATEST(avatar_version, 0) + 1 END, updated_at = now()
+			avatar_version = avatar_version + 1, updated_at = now()
 			WHERE id = $1 RETURNING `+memberCols, memberID, png))
 		if err != nil {
 			return err

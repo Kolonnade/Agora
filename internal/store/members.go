@@ -31,7 +31,7 @@ func avatarExpr(alias string) string {
 	if alias != "" {
 		a = alias + "."
 	}
-	return `CASE WHEN ` + a + `avatar_version > 0 THEN '/api/v1/members/' || ` + a + `id || '/avatar?v=' || ` + a + `avatar_version ELSE ` + a + `avatar END`
+	return `CASE WHEN ` + a + `avatar_image IS NOT NULL THEN '/api/v1/members/' || ` + a + `id || '/avatar?v=' || ` + a + `avatar_version ELSE ` + a + `avatar END`
 }
 
 func memberColsFor(alias string) string {
