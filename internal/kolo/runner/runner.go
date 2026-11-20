@@ -73,6 +73,11 @@ type Runner struct {
 	// Home is the user's home folder (default os.UserHomeDir).
 	Home string
 	Logf func(format string, args ...any)
+	// UpdateAvailable reports whether the server serves a different kolo
+	// build. The runner asks at start and every UpdateEvery (default 1h),
+	// and logs a note when the answer turns true. It never updates itself.
+	UpdateAvailable func(ctx context.Context) (bool, error)
+	UpdateEvery     time.Duration
 
 	// HeartbeatEvery is how often the runner and each run report in
 	// (default 30s). ClaimWait is the long-poll in seconds (default 25).
@@ -187,6 +192,13 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 
 	var wg sync.WaitGroup
+	if r.UpdateAvailable != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r.watchUpdates(ctx)
+		}()
+	}
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -266,6 +278,33 @@ loop:
 	}
 	wg.Wait()
 	return ferr
+}
+
+// watchUpdates logs, once per change, that the server serves a different
+// kolo build than this one.
+func (r *Runner) watchUpdates(ctx context.Context) {
+	every := r.UpdateEvery
+	if every <= 0 {
+		every = time.Hour
+	}
+	noted := false
+	for {
+		avail, err := r.UpdateAvailable(ctx)
+		switch {
+		case ctx.Err() != nil:
+			return
+		case err != nil:
+			// The server may not serve downloads; stay quiet.
+		case avail && !noted:
+			r.logf("a newer kolo is available from %s; run `kolo update` to install it and restart the runner", r.Client.BaseURL)
+			noted = true
+		case !avail:
+			noted = false
+		}
+		if !sleep(ctx, every) {
+			return
+		}
+	}
 }
 
 // jitter spreads d by ±20%, so runners that lost the server together do not

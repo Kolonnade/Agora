@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"html"
 	"log"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/kolo/daemon"
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
+	"github.com/Kolonnade/Agora/internal/kolo/update"
 )
 
 const helpRunner = `usage: kolo runner [--profile name] [--name NAME] [--concurrency 3] [--timeout 20m]
@@ -244,6 +246,13 @@ func cmdRunner(a *app, args []string) error {
 		SandboxWrite:  expand(sbWrite),
 		Home:          home,
 		Logf:          func(format string, args ...any) { logger.Printf(format, args...) },
+		UpdateAvailable: func(ctx context.Context) (bool, error) {
+			st, err := update.Check(ctx, c.HTTP, res.URL)
+			if err != nil {
+				return false, err
+			}
+			return !st.Current(), nil
+		},
 	}
 	if to == 0 {
 		r.Timeout = 24 * time.Hour

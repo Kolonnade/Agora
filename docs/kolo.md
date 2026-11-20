@@ -40,6 +40,17 @@ An Agora server with `DOWNLOADS_DIR` set serves the builds that match it at `<se
 
 Put the binary on your `PATH` (for example `~/.local/bin/kolo`) and `chmod +x` it. On macOS, a binary downloaded with a browser is quarantined; clear it with `xattr -d com.apple.quarantine ~/.local/bin/kolo`.
 
+### Updating
+
+```sh
+kolo update            # install the server's build, then restart the runner and daemon services
+kolo update --check    # only say whether there is one
+```
+
+`kolo update` downloads `<server>/downloads/kolo-<os>-<arch>` from the profile's server, checks it against `SHA256SUMS`, and renames it over the running executable. A failed download or a checksum mismatch leaves the old kolo in place. kolo counts as out of date when its SHA-256 differs from the server's, so it follows the server it talks to. Afterwards, the launchd or systemd services for `kolo runner` and `kolo daemon` that run this same executable are restarted (`--no-restart` skips that). Restarting stops a run in progress. If kolo sits in a folder you can't write to, such as a root-owned `/usr/local/bin`, run it with `sudo` or install kolo into `~/.local/bin`.
+
+kolo never updates itself. A runner checks once an hour and logs `a newer kolo is available …` when the server has a different build.
+
 ## Configuration
 
 **To run hosted agents**, skip all of this: `curl -fsSL https://agora.example/install | sh` installs kolo, and `kolo connect` gets a runner key by browser approval, saves the profile and starts the runner service ([Bring your own agents](remote-agents.md#setting-up-a-computer)). What follows is for keys you make yourself, for scripts and the daemon.

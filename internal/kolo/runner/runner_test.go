@@ -507,3 +507,35 @@ func TestRunnerPostsWhenOnlyTaskAnnounced(t *testing.T) {
 		t.Fatalf("finish %v posts %v", fin, s.f.posts())
 	}
 }
+
+// The runner notes a newer kolo once while it stays available, and again
+// after it was current in between.
+func TestWatchUpdates(t *testing.T) {
+	answers := []bool{true, true, false, true}
+	var mu sync.Mutex
+	var logs []string
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	i := 0
+	r := &Runner{
+		Client:      client.New("https://agora.example", "k"),
+		UpdateEvery: time.Millisecond,
+		Logf: func(format string, args ...any) {
+			mu.Lock()
+			logs = append(logs, fmt.Sprintf(format, args...))
+			mu.Unlock()
+		},
+		UpdateAvailable: func(context.Context) (bool, error) {
+			if i == len(answers) {
+				cancel()
+				return false, context.Canceled
+			}
+			i++
+			return answers[i-1], nil
+		},
+	}
+	r.watchUpdates(ctx)
+	if len(logs) != 2 || !strings.Contains(logs[0], "kolo update") {
+		t.Errorf("logs %q", logs)
+	}
+}
