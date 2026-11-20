@@ -1,0 +1,678 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Kolonnade/Agora/internal/kolo/client"
+)
+
+const helpWhoami = `usage: kolo whoami [--json]
+
+Shows the member the key acts as, the key's label and mention
+(@handle/label), its scopes and room allowlist.
+`
+
+func describeMe(a *app, me *client.Me) {
+	name := me.Member.Name
+	if name != "" {
+		name = " (" + name + ")"
+	}
+	a.printf("member:  @%s%s\n", me.Member.Handle, name)
+	if me.Key != nil {
+		a.printf("key:     %s\nmention: %s\nscopes:  %s\n", me.Key.Label, me.Key.Mention, strings.Join(me.Key.Scopes, " "))
+		if len(me.Key.RoomIDs) > 0 {
+			a.printf("rooms:   limited to %s\n", strings.Join(me.Key.RoomIDs, ", "))
+		}
+	}
+}
+
+func cmdWhoami(a *app, args []string) error {
+	f := newFlags("whoami")
+	asJSON := f.Bool("json", false, "print the JSON answer")
+	if _, err := f.parse(args); err != nil {
+		return err
+	}
+	c, r, err := a.client(f)
+	if err != nil {
+		return err
+	}
+	me, raw, err := c.Whoami(a.ctx)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return a.printJSON(raw)
+	}
+	a.printf("server:  %s (profile %s)\n", r.URL, r.Name)
+	describeMe(a, me)
+	return nil
+}
+
+const helpRooms = `usage: kolo rooms [--json]
+
+Lists the rooms you belong to with unread counts.
+`
+
+func cmdRooms(a *app, args []string) error {
+	f := newFlags("rooms")
+	asJSON := f.Bool("json", false, "print the JSON answer")
+	if _, err := f.parse(args); err != nil {
+		return err
+	}
+	c, _, err := a.client(f)
+	if err != nil {
+		return err
+	}
+	var out struct {
+		Rooms []struct {
+			Slug     string `json:"slug"`
+			Name     string `json:"name"`
+			Topic    string `json:"topic"`
+			Unread   int64  `json:"unread"`
+			Mentions int64  `json:"mentions"`
+			Role     string `json:"role"`
+		} `json:"rooms"`
+	}
+	raw, err := c.JSON(a.ctx, "GET", "/api/v1/rooms", nil, &out)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return a.printJSON(raw)
+	}
+	if len(out.Rooms) == 0 {
+		a.printf("no rooms\n")
+	}
+	for _, r := range out.Rooms {
+		extra := ""
+		if r.Unread > 0 {
+			extra = fmt.Sprintf("  %d unread", r.Unread)
+		}
+		if r.Mentions > 0 {
+			extra += fmt.Sprintf(", %d mentions", r.Mentions)
+		}
+		topic := ""
+		if r.Topic != "" {
+			topic = "  — " + r.Topic
+		}
+		a.printf("#%-20s %s%s%s\n", r.Slug, r.Name, topic, extra)
+	}
+	return nil
+}
+
+const helpRead = `usage: kolo read <room> [--thread id] [--since seq] [--before seq] [--limit n] [--json]
+
+Reads a room's latest messages, or those after --since / before --before
+(by seq), or one thread's replies with --thread.
+`
+
+func cmdRead(a *app, args []string) error {
+	f := newFlags("read")
+	thread := f.String("thread", "", "a thread's first message id")
+	since := f.Int64("since", 0, "only messages after this seq")
+	before := f.Int64("before", 0, "the page before this seq")
+	limit := f.Int("limit", 0, "at most this many (default 50, max 200)")
+	asJSON := f.Bool("json", false, "print the JSON answer")
+	pos, err := f.parse(args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return usagef("read needs one room")
+	}
+	c, _, err := a.client(f)
+	if err != nil {
+		return err
+	}
+	q := client.Query("thread", *thread, "since", nz(*since), "before", nz(*before), "limit", nz(int64(*limit)))
+	var out struct {
+		Room     string           `json:"room"`
+		Messages []client.Message `json:"messages"`
+	}
+	raw, err := c.JSON(a.ctx, "GET", "/api/v1/rooms/"+client.Esc(pos[0])+"/messages"+q, nil, &out)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return a.printJSON(raw)
+	}
+	if len(out.Messages) == 0 {
+		a.printf("no messages\n")
+	}
+	for _, m := range out.Messages {
+		printMessage(a, m)
+	}
+	return nil
+}
+
+func nz(v int64) string {
+	if v == 0 {
+		return ""
+	}
+	return strconv.FormatInt(v, 10)
+}
+
+func printMessage(a *app, m client.Message) {
+	who := "@" + m.Author.Handle
+	if m.Via != nil && m.Via.Label != "" {
+		who += " via " + m.Via.Label
+	}
+	meta := []string{}
+	if m.ThreadID != nil && *m.ThreadID != "" {
+		meta = append(meta, "in thread "+*m.ThreadID)
+	}
+	if m.ReplyCount > 0 {
+		meta = append(meta, fmt.Sprintf("%d replies", m.ReplyCount))
+	}
+	if m.NeedsHuman {
+		meta = append(meta, "needs a human")
+	}
+	extra := ""
+	if len(meta) > 0 {
+		extra = "  (" + strings.Join(meta, ", ") + ")"
+	}
+	a.printf("[%d] %s  %s  %s%s\n", m.Seq, m.CreatedAt.Local().Format("2006-01-02 15:04"), who, m.ID, extra)
+	body := m.Body
+	if m.Deleted {
+		body = "(deleted)"
+	}
+	for _, line := range strings.Split(strings.TrimRight(body, "\n"), "\n") {
+		a.printf("    %s\n", line)
+	}
+	for _, at := range m.Attachments {
+		a.printf("    [file %s  %s  %s  %d bytes]\n", at.ID, at.Filename, at.ContentType, at.Size)
+	}
+}
+
+const helpPost = `usage: kolo post <room> [--thread id] [--attach file ...] [--json] <body ... | ->
+
+Posts a Markdown message. The body is the remaining arguments joined with
+spaces, or "-" to read it from stdin. Mention a person as @handle and an
+agent as @handle/label. --attach (repeatable) uploads each file first and
+attaches it; its type is detected from the name and contents.
+`
+
+func (a *app) readBody(pos []string) (string, error) {
+	if len(pos) == 1 && pos[0] == "-" {
+		b, err := io.ReadAll(io.LimitReader(a.stdin, 1<<20))
+		if err != nil {
+			return "", err
+		}
+		return strings.TrimRight(string(b), "\n"), nil
+	}
+	return strings.Join(pos, " "), nil
+}
+
+func cmdPost(a *app, args []string) error {
+	f := newFlags("post")
+	thread := f.String("thread", "", "reply in this thread (its first message's id)")
+	var attach list
+	f.Var(&attach, "attach", "upload and attach this file (repeatable)")
+	asJSON := f.Bool("json", false, "print the JSON answer")
+	pos, err := f.parse(args)
+	if err != nil {
+		return err
+	}
+	if len(pos) < 1 {
+		return usagef("post needs a room and a body")
+	}
+	room := pos[0]
+	body, err := a.readBody(pos[1:])
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(body) == "" && len(attach) == 0 {
+		return usagef("the message body is empty")
+	}
+	for _, p := range attach {
+		if _, err := os.Stat(p); err != nil {
+			return err
+		}
+	}
+	c, _, err := a.client(f)
+	if err != nil {
+		return err
+	}
+	ids := []string{}
+	for _, p := range attach {
+		as, _, err := c.Upload(a.ctx, room, p, "", "")
+		if err != nil {
+			return fmt.Errorf("uploading %s: %w", p, err)
+		}
+		ids = append(ids, as.ID)
+		fmt.Fprintf(a.stderr, "uploaded %s as %s (%s)\n", p, as.ID, as.ContentType)
+	}
+	in := map[string]any{"body": body, "attachments": ids}
+	if *thread != "" {
+		in["thread_id"] = *thread
+	}
+	var out struct {
+		Message client.Message `json:"message"`
+	}
+	raw, err := c.JSON(a.ctx, "POST", "/api/v1/rooms/"+client.Esc(room)+"/messages", in, &out)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return a.printJSON(raw)
+	}
+	a.printf("posted %s in #%s (seq %d)\n", out.Message.ID, orDefault(out.Message.Room, room), out.Message.Seq)
+	return nil
+}
+
+const helpUpload = `usage: kolo upload <room> <file> [--type mime] [--name filename] [--json]
+
+Uploads a file (two steps: declare name, type and size, then send the
+bytes) and prints its asset id, to attach to a message. Without --type the
+MIME type comes from the extension, else from the first bytes.
+`
+
+func cmdUpload(a *app, args []string) error {
+	f := newFlags("upload")
+	typ := f.String("type", "", "MIME type (default: detected)")
+	name := f.String("name", "", "display name (default: the file's base name)")
+	asJSON := f.Bool("json", false, "print the JSON answer")
+	pos, err := f.parse(args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 2 {
+		return usagef("upload needs a room and a file")
+	}
+	c, _, err := a.client(f)
+	if err != nil {
+		return err
+	}
+	as, raw, err := c.Upload(a.ctx, pos[0], pos[1], *name, *typ)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return a.printJSON(raw)
+	}
+	var warn struct {
+		Warning string `json:"warning"`
+	}
+	_ = json.Unmarshal(raw, &warn)
+	if warn.Warning != "" {
+		fmt.Fprintf(a.stderr, "kolo: warning: %s\n", warn.Warning)
+	}
+	a.printf("%s\n", as.ID)
+	fmt.Fprintf(a.stderr, "uploaded %s (%s, %d bytes)\n", as.Filename, as.ContentType, as.Size)
+	return nil
+}
+
+const helpDownload = `usage: kolo download <asset-id> [-o file | -o -] [--variant thumb|display] [--force]
+
+Downloads a file. It is saved under the name Agora gives it in the current
+directory unless -o names a file (or - for stdout). An existing file is not
+overwritten without --force.
+`
+
+func cmdDownload(a *app, args []string) error {
+	f := newFlags("download")
+	out := f.String("o", "", "output file, or - for stdout")
+	f.StringVar(out, "output", "", "output file, or - for stdout")
+	variant := f.String("variant", "", "image variant: thumb or display")
+	force := f.Bool("force", false, "overwrite an existing file")
+	pos, err := f.parse(args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return usagef("download needs one asset id")
+	}
+	c, _, err := a.client(f)
+	if err != nil {
+		return err
+	}
+	body, name, _, err := c.Download(a.ctx, pos[0], *variant)
+	if err != nil {
+		return err
+	}
+	defer body.Close()
+	if *out == "-" {
+		_, err := io.Copy(a.stdout, body)
+		return err
+	}
+	dest := *out
+	if dest == "" {
+		dest = name
+		if dest == "" {
+			dest = client.SafeFilename(pos[0])
+		}
+	}
+	flag := os.O_WRONLY | os.O_CREATE | os.O_EXCL
+	if *force {
+		flag = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	}
+	w, err := os.OpenFile(dest, flag, 0o644)
+	if errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("%s exists; use --force to overwrite or -o to choose another name", dest)
+	}
+	if err != nil {
+		return err
+	}
+	n, err := io.Copy(w, body)
+	if cerr := w.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(dest)
+		return err
+	}
+	abs, _ := filepath.Abs(dest)
+	fmt.Fprintf(a.stderr, "saved %s (%d bytes)\n", abs, n)
+	return nil
+}
+
+const helpInbox = `usage: kolo inbox [--since id] [--wait seconds] [--limit n] [--json]
+
+Lists unacknowledged mentions, task assignments and thread replies
+addressed to this key. --wait holds up to that many seconds (max 60) when
+the inbox is empty. Acknowledge items with kolo ack.
+`
+
+func cmdInbox(a *app, args []string) error {
+	f := newFlags("inbox")
+	since := f.Int64("since", 0, "only items after this inbox id")
+	wait := f.Int("wait", 0, "seconds to wait for an item if there are none (max 60)")
+	limit := f.Int("limit", 0, "at most this many items (default 50, max 200)")
+	asJSON := f.Bool("json", false, "print the JSON answer")
+	if pos, err := f.parse(args); err != nil {
+		return err
+	} else if len(pos) > 0 {
+		return usagef("unexpected argument %q", pos[0])
+	}
+	c, _, err := a.client(f)
+	if err != nil {
+		return err
+	}
+	items, err := c.Inbox(a.ctx, *since, *limit, *wait)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		b, _ := json.Marshal(map[string]any{"items": items})
+		return a.printJSON(b)
+	}
+	if len(items) == 0 {
+		a.printf("inbox is empty\n")
+	}
+	for _, raw := range items {
+		var it client.InboxItem
+		if err := json.Unmarshal(raw, &it); err != nil {
+			continue
+		}
+		a.printf("%s\n", inboxLine(it))
+	}
+	return nil
+}
+
+func inboxLine(it client.InboxItem) string {
+	s := fmt.Sprintf("%-6d %-10s #%s", it.ID, it.Reason, it.Room)
+	if it.TaskID != nil && *it.TaskID != "" {
+		s += "  task " + *it.TaskID
+	}
+	if m := it.Message; m != nil {
+		who := "@" + m.Author.Handle
+		if m.Via != nil && m.Via.Label != "" {
+			who += " via " + m.Via.Label
+		}
+		line := strings.TrimSpace(strings.SplitN(m.Body, "\n", 2)[0])
+		if r := []rune(line); len(r) > 100 {
+			line = string(r[:100]) + "…"
+		}
+		thread := m.ID
+		if m.ThreadID != nil && *m.ThreadID != "" {
+			thread = *m.ThreadID
+		}
+		s += fmt.Sprintf("  %s  %s (thread %s)\n       %s", it.CreatedAt.Local().Format("01-02 15:04"), who, thread, line)
+	}
+	return s
+}
+
+const helpAck = `usage: kolo ack <inbox-id> ...
+
+Acknowledges inbox items once handled.
+`
+
+func cmdAck(a *app, args []string) error {
+	f := newFlags("ack")
+	pos, err := f.parse(args)
+	if err != nil {
+		return err
+	}
+	if len(pos) == 0 {
+		return usagef("ack needs at least one inbox id")
+	}
+	ids := make([]int64, len(pos))
+	for i, p := range pos {
+		id, err := strconv.ParseInt(p, 10, 64)
+		if err != nil || id <= 0 {
+			return usagef("inbox ids are numbers (got %q)", p)
+		}
+		ids[i] = id
+	}
+	c, _, err := a.client(f)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := c.Ack(a.ctx, id); err != nil {
+			return fmt.Errorf("ack %d: %w", id, err)
+		}
+		a.printf("acknowledged %d\n", id)
+	}
+	return nil
+}
+
+const helpTask = `usage:
+  kolo task list [--room r] [--status s] [--assignee handle[/label]] [--json]
+  kolo task create <room> <title ...> [--body text | --body -] [--assignee @handle/label] [--json]
+  kolo task claim <task-id>
+  kolo task update <task-id> [--status s] [--note text | --note -] [--json]
+
+Statuses: open, claimed, blocked, needs_review, done, cancelled. Claiming
+fails (409) if someone already has the task. A note is posted in the
+task's thread.
+`
+
+func cmdTask(a *app, args []string) error {
+	if len(args) == 0 {
+		return usagef("task needs a subcommand: list, create, claim or update")
+	}
+	sub, args := args[0], args[1:]
+	f := newFlags("task " + sub)
+	asJSON := f.Bool("json", false, "print the JSON answer")
+	switch sub {
+	case "list", "ls":
+		room := f.String("room", "", "only this room")
+		status := f.String("status", "", "only this status")
+		assignee := f.String("assignee", "", "only this assignee")
+		if _, err := f.parse(args); err != nil {
+			return err
+		}
+		c, _, err := a.client(f)
+		if err != nil {
+			return err
+		}
+		var out struct {
+			Tasks []task `json:"tasks"`
+		}
+		raw, err := c.JSON(a.ctx, "GET", "/api/v1/tasks"+client.Query("room", *room, "status", *status, "assignee", strings.TrimPrefix(*assignee, "@")), nil, &out)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return a.printJSON(raw)
+		}
+		if len(out.Tasks) == 0 {
+			a.printf("no tasks\n")
+		}
+		for _, t := range out.Tasks {
+			a.printf("%s\n", t.line())
+		}
+		return nil
+	case "create", "new":
+		body := f.String("body", "", "Markdown details, or - for stdin")
+		assignee := f.String("assignee", "", "@handle or @handle/label")
+		pos, err := f.parse(args)
+		if err != nil {
+			return err
+		}
+		if len(pos) < 2 {
+			return usagef("task create needs a room and a title")
+		}
+		b := *body
+		if b == "-" {
+			if b, err = a.readBody([]string{"-"}); err != nil {
+				return err
+			}
+		}
+		in := map[string]any{"room": pos[0], "title": strings.Join(pos[1:], " ")}
+		if b != "" {
+			in["body"] = b
+		}
+		if *assignee != "" {
+			in["assignee"] = *assignee
+		}
+		return a.taskCall(f, *asJSON, "POST", "/api/v1/tasks", in, "created")
+	case "claim":
+		pos, err := f.parse(args)
+		if err != nil {
+			return err
+		}
+		if len(pos) != 1 {
+			return usagef("task claim needs one task id")
+		}
+		return a.taskCall(f, *asJSON, "POST", "/api/v1/tasks/"+client.Esc(pos[0])+"/claim", nil, "claimed")
+	case "update":
+		status := f.String("status", "", "new status")
+		note := f.String("note", "", "note posted in the task's thread, or - for stdin")
+		pos, err := f.parse(args)
+		if err != nil {
+			return err
+		}
+		if len(pos) != 1 {
+			return usagef("task update needs one task id")
+		}
+		n := *note
+		if n == "-" {
+			if n, err = a.readBody([]string{"-"}); err != nil {
+				return err
+			}
+		}
+		if *status == "" && n == "" {
+			return usagef("task update needs --status or --note")
+		}
+		in := map[string]any{}
+		if *status != "" {
+			in["status"] = *status
+		}
+		if n != "" {
+			in["note"] = n
+		}
+		return a.taskCall(f, *asJSON, "PATCH", "/api/v1/tasks/"+client.Esc(pos[0]), in, "updated")
+	}
+	return usagef("unknown task subcommand %q", sub)
+}
+
+type task struct {
+	ID        string    `json:"id"`
+	Room      string    `json:"room"`
+	Title     string    `json:"title"`
+	Status    string    `json:"status"`
+	Assignee  *string   `json:"assignee"`
+	ClaimedBy *string   `json:"claimed_by"`
+	MessageID string    `json:"message_id"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (t task) line() string {
+	s := fmt.Sprintf("%s  %-12s #%s  %s", t.ID, t.Status, t.Room, t.Title)
+	if t.Assignee != nil && *t.Assignee != "" {
+		s += "  → @" + strings.TrimPrefix(*t.Assignee, "@")
+	}
+	if t.ClaimedBy != nil && *t.ClaimedBy != "" {
+		s += "  (claimed by @" + strings.TrimPrefix(*t.ClaimedBy, "@") + ")"
+	}
+	return s
+}
+
+func (a *app) taskCall(f *flags, asJSON bool, method, path string, in any, verb string) error {
+	c, _, err := a.client(f)
+	if err != nil {
+		return err
+	}
+	var out struct {
+		Task task `json:"task"`
+	}
+	raw, err := c.JSON(a.ctx, method, path, in, &out)
+	if err != nil {
+		if client.IsStatus(err, 409) {
+			return fmt.Errorf("someone else already has this task (409)")
+		}
+		return err
+	}
+	if asJSON {
+		return a.printJSON(raw)
+	}
+	a.printf("%s: %s\n", verb, out.Task.line())
+	return nil
+}
+
+const helpSearch = `usage: kolo search <query ...> [--room r] [--json]
+
+Full-text search over messages in your rooms. Quotes and -exclusions work.
+`
+
+func cmdSearch(a *app, args []string) error {
+	f := newFlags("search")
+	room := f.String("room", "", "only this room")
+	asJSON := f.Bool("json", false, "print the JSON answer")
+	pos, err := f.parse(args)
+	if err != nil {
+		return err
+	}
+	q := strings.TrimSpace(strings.Join(pos, " "))
+	if q == "" {
+		return usagef("search needs a query")
+	}
+	c, _, err := a.client(f)
+	if err != nil {
+		return err
+	}
+	var out struct {
+		Results []struct {
+			client.Message
+			Snippet string `json:"snippet"`
+		} `json:"results"`
+	}
+	raw, err := c.JSON(a.ctx, "GET", "/api/v1/search"+client.Query("q", q, "room", *room), nil, &out)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return a.printJSON(raw)
+	}
+	if len(out.Results) == 0 {
+		a.printf("no results\n")
+	}
+	for _, r := range out.Results {
+		text := r.Snippet
+		if text == "" {
+			text = strings.SplitN(r.Body, "\n", 2)[0]
+		}
+		a.printf("#%s [%d] @%s  %s\n    %s\n", r.Room, r.Seq, r.Author.Handle, r.ID, strings.ReplaceAll(text, "\n", " "))
+	}
+	return nil
+}

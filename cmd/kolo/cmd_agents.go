@@ -1,0 +1,170 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/Kolonnade/Agora/internal/kolo/channel"
+	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Agora/internal/kolo/daemon"
+)
+
+const helpMCP = `usage: kolo mcp [--profile name] [--no-channel]
+
+Runs a stdio MCP server with the same tools as Agora's remote MCP (only the
+ones the key's scopes allow), calling the server with the profile's key,
+plus upload_file for local files under the working directory.
+
+While it runs it holds the event stream and pushes each inbox item into
+Claude Code as a channel event (notifications/claude/channel). Channels are
+a research preview: start Claude Code with
+
+  claude --dangerously-load-development-channels server:agora
+
+where "agora" is the name you registered this server under:
+
+  claude mcp add agora -- kolo mcp
+
+--no-channel turns push off (for harnesses other than Claude Code).
+`
+
+func cmdMCP(a *app, args []string) error {
+	f := newFlags("mcp")
+	noChannel := f.Bool("no-channel", false, "do not push inbox items as channel notifications")
+	if pos, err := f.parse(args); err != nil {
+		return err
+	} else if len(pos) > 0 {
+		return usagef("unexpected argument %q", pos[0])
+	}
+	c, _, err := a.client(f)
+	if err != nil {
+		return err
+	}
+	logger := log.New(a.stderr, "kolo mcp: ", log.LstdFlags)
+	s := &channel.Server{
+		Client:  c,
+		Version: versionString(),
+		Push:    !*noChannel,
+		Logf:    func(format string, args ...any) { logger.Printf(format, args...) },
+	}
+	err = s.Run(a.ctx, &sdk.StdioTransport{})
+	if a.ctx.Err() != nil {
+		return nil
+	}
+	return err
+}
+
+const helpDaemon = `usage: kolo daemon [--profile name] [--print-launchd | --print-systemd]
+
+For every profile with a daemon command, holds the event stream and runs
+that command for each inbox item addressed to the profile's key: in the
+configured directory, with the item's JSON on stdin and in $AGORA_ITEM
+(plus AGORA_INBOX_ID, AGORA_REASON, AGORA_ROOM, AGORA_MESSAGE_ID,
+AGORA_THREAD_ID, AGORA_TASK_ID, AGORA_URL and KOLO_PROFILE). Runs are one at
+a time per profile. If ack_on_success is set and the command exits 0, the
+item is acknowledged. Items waiting when the daemon starts are run too.
+
+The command only ever comes from your configuration, never from a message.
+Configure it with:
+
+  kolo config set --profile fizz --dir ~/src/app --ack-on-success \
+    --run 'claude -p "An Agora inbox item addressed to you is on stdin. Handle it, and reply in its thread with: kolo post <room> --thread <thread_id> -" --allowedTools "Bash(kolo:*)"'
+
+--profile serves just that profile. --print-launchd and --print-systemd
+print a LaunchAgent plist or a systemd user unit that keeps the daemon
+running.
+`
+
+func cmdDaemon(a *app, args []string) error {
+	f := newFlags("daemon")
+	launchd := f.Bool("print-launchd", false, "print a launchd LaunchAgent plist")
+	systemd := f.Bool("print-systemd", false, "print a systemd user unit")
+	if pos, err := f.parse(args); err != nil {
+		return err
+	} else if len(pos) > 0 {
+		return usagef("unexpected argument %q", pos[0])
+	}
+	if *launchd || *systemd {
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		if r, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = r
+		}
+		home, _ := os.UserHomeDir()
+		path := daemon.ServicePath(home, filepath.Dir(exe))
+		if *launchd {
+			a.printf("%s", daemon.Launchd(exe, home, path))
+		} else {
+			a.printf("%s", daemon.Systemd(exe, path))
+		}
+		return nil
+	}
+	st, err := a.openStore()
+	if err != nil {
+		return err
+	}
+	file, err := st.Load()
+	if err != nil {
+		return err
+	}
+	only := *f.profile
+	if only == "" {
+		only = a.profile
+	}
+	names := []string{}
+	for n, p := range file.Profiles {
+		if p != nil && p.Daemon != nil && len(p.Daemon.Run) > 0 && (only == "" || n == only) {
+			names = append(names, n)
+		}
+	}
+	slices.Sort(names)
+	if len(names) == 0 {
+		if only != "" {
+			return fmt.Errorf("profile %q has no daemon command; set one with: kolo config set --profile %s --run '...'", only, only)
+		}
+		return errors.New("no profile has a daemon command; set one with: kolo config set --run '...' [--dir DIR] [--ack-on-success]")
+	}
+	logger := log.New(a.stderr, "kolo daemon: ", log.LstdFlags)
+	logf := func(format string, args ...any) { logger.Printf(format, args...) }
+	var wg sync.WaitGroup
+	errs := make(chan error, len(names))
+	for _, n := range names {
+		r, err := st.ResolveStored(file, n)
+		if err != nil {
+			logf("[%s] skipped: %v", n, err)
+			continue
+		}
+		ag := &daemon.Agent{Profile: n, Client: client.New(r.URL, r.Key), Config: *r.Profile.Daemon, Logf: logf}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := ag.Run(a.ctx); err != nil && a.ctx.Err() == nil {
+				logf("[%s] stopped: %v", n, err)
+				errs <- fmt.Errorf("%s: %w", n, err)
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	if a.ctx.Err() != nil {
+		logf("shutting down")
+		return nil
+	}
+	var all []error
+	for e := range errs {
+		all = append(all, e)
+	}
+	if len(all) == 0 {
+		return errors.New("no profile could be started")
+	}
+	return errors.Join(all...)
+}

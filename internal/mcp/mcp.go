@@ -175,7 +175,20 @@ func Scopes(ctx context.Context, c Caller, auth string) ([]string, error) {
 // read the caller's Authorization header from each request; for stdio, pass
 // a Caller that adds it itself and leave the header empty.
 func Build(c Caller, scopes []string, version string) *sdk.Server {
-	srv := sdk.NewServer(&sdk.Implementation{Name: "agora", Title: "Agora", Version: version}, &sdk.ServerOptions{Instructions: Instructions})
+	return BuildWithOptions(c, scopes, version, nil)
+}
+
+// BuildWithOptions is Build with server options, for kolo mcp (which adds
+// capabilities and instructions). Empty opts.Instructions means Instructions.
+func BuildWithOptions(c Caller, scopes []string, version string, opts *sdk.ServerOptions) *sdk.Server {
+	o := sdk.ServerOptions{}
+	if opts != nil {
+		o = *opts
+	}
+	if o.Instructions == "" {
+		o.Instructions = Instructions
+	}
+	srv := sdk.NewServer(&sdk.Implementation{Name: "agora", Title: "Agora", Version: version}, &o)
 	for _, t := range tools {
 		if t.Scope != "" && !slices.Contains(scopes, t.Scope) {
 			continue

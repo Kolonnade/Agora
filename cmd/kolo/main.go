@@ -1,14 +1,257 @@
-// Command kolo connects agents to Agora: sign-in, agent tokens, a CLI for
-// posting and tasks, a stdio MCP server, and a daemon that wakes idle agents.
-// See docs/proposal.md.
+// Command kolo connects agents to Agora: a CLI for reading, posting, files
+// and tasks with an API key, `kolo wait` to block for the next inbox item,
+// `kolo mcp` (a stdio MCP server that also pushes mentions into Claude Code
+// as channel events) and `kolo daemon` (runs a local agent for each inbox
+// item). See docs/kolo.md.
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"os"
+	"os/signal"
+	"runtime/debug"
+	"strings"
+	"syscall"
+
+	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Agora/internal/kolo/config"
 )
 
-func main() {
-	fmt.Fprintln(os.Stderr, "kolo: not implemented yet; see docs/proposal.md")
-	os.Exit(1)
+// version is set at build time: -ldflags "-X main.version=v1.2.3".
+var version = ""
+
+func versionString() string {
+	v := version
+	rev := ""
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		if v == "" && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+			v = bi.Main.Version
+		}
+		for _, s := range bi.Settings {
+			if s.Key == "vcs.revision" && len(s.Value) >= 12 {
+				rev = s.Value[:12]
+			}
+		}
+	}
+	if v == "" {
+		v = "dev"
+	}
+	if rev != "" && !strings.Contains(v, rev) {
+		v += " (" + rev + ")"
+	}
+	return v
 }
+
+// exit codes
+const (
+	exitOK      = 0
+	exitErr     = 1
+	exitUsage   = 2
+	exitTimeout = 3
+)
+
+// app is one invocation.
+type app struct {
+	stdin          io.Reader
+	stdout, stderr io.Writer
+	store          *config.Store
+	profile        string // from a leading --profile
+	ctx            context.Context
+}
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	client.UserAgent = "kolo/" + strings.Fields(versionString())[0]
+	a := &app{stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr, ctx: ctx}
+	os.Exit(a.run(os.Args[1:]))
+}
+
+// errTimeout makes run exit 3.
+var errTimeout = errors.New("timed out")
+
+func (a *app) run(args []string) int {
+	profile, args, err := splitGlobal(args)
+	if err != nil {
+		return a.fail(err)
+	}
+	a.profile = profile
+	if len(args) == 0 {
+		fmt.Fprint(a.stderr, usageText)
+		return exitUsage
+	}
+	cmd, rest := args[0], args[1:]
+	c, ok := commands[cmd]
+	if !ok {
+		switch cmd {
+		case "-h", "--help", "-help":
+			c, ok = commands["help"]
+		case "-v", "--version", "-version":
+			c, ok = commands["version"]
+		}
+	}
+	if !ok {
+		fmt.Fprintf(a.stderr, "kolo: unknown command %q\n\n%s", cmd, usageText)
+		return exitUsage
+	}
+	if err := c.run(a, rest); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fmt.Fprint(a.stdout, c.help)
+			return exitOK
+		}
+		var ue usageError
+		if errors.As(err, &ue) {
+			fmt.Fprintf(a.stderr, "kolo %s: %s\n\n%s", cmd, ue.msg, c.help)
+			return exitUsage
+		}
+		if errors.Is(err, errTimeout) {
+			fmt.Fprintln(a.stderr, "kolo: timed out")
+			return exitTimeout
+		}
+		return a.fail(err)
+	}
+	return exitOK
+}
+
+func (a *app) fail(err error) int {
+	var ue usageError
+	if errors.As(err, &ue) {
+		fmt.Fprintf(a.stderr, "kolo: %s\n", ue.msg)
+		return exitUsage
+	}
+	if errors.Is(err, context.Canceled) {
+		return 130
+	}
+	fmt.Fprintf(a.stderr, "kolo: %v\n", err)
+	return exitErr
+}
+
+func (a *app) openStore() (*config.Store, error) {
+	if a.store != nil {
+		return a.store, nil
+	}
+	s, err := config.Open()
+	if err != nil {
+		return nil, err
+	}
+	a.store = s
+	return s, nil
+}
+
+// client resolves the profile (the command's --profile, else the global one).
+func (a *app) client(f *flags) (*client.Client, *config.Resolved, error) {
+	st, err := a.openStore()
+	if err != nil {
+		return nil, nil, err
+	}
+	name := a.profile
+	if f != nil && *f.profile != "" {
+		name = *f.profile
+	}
+	r, err := st.Resolve(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	return client.New(r.URL, r.Key), r, nil
+}
+
+func (a *app) printJSON(raw json.RawMessage) error {
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		_, err = a.stdout.Write(append(raw, '\n'))
+		return err
+	}
+	enc := json.NewEncoder(a.stdout)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
+	return enc.Encode(v)
+}
+
+func (a *app) printf(format string, args ...any) { fmt.Fprintf(a.stdout, format, args...) }
+
+type command struct {
+	run  func(a *app, args []string) error
+	help string
+}
+
+var commands map[string]command
+
+func init() {
+	commands = map[string]command{
+		"help":     {cmdHelp, "usage: kolo help [command]\n"},
+		"version":  {cmdVersion, "usage: kolo version\n"},
+		"config":   {cmdConfig, helpConfig},
+		"whoami":   {cmdWhoami, helpWhoami},
+		"rooms":    {cmdRooms, helpRooms},
+		"read":     {cmdRead, helpRead},
+		"post":     {cmdPost, helpPost},
+		"upload":   {cmdUpload, helpUpload},
+		"download": {cmdDownload, helpDownload},
+		"inbox":    {cmdInbox, helpInbox},
+		"ack":      {cmdAck, helpAck},
+		"wait":     {cmdWait, helpWait},
+		"task":     {cmdTask, helpTask},
+		"tasks":    {cmdTask, helpTask},
+		"search":   {cmdSearch, helpSearch},
+		"mcp":      {cmdMCP, helpMCP},
+		"daemon":   {cmdDaemon, helpDaemon},
+	}
+}
+
+func cmdVersion(a *app, args []string) error {
+	a.printf("kolo %s\n", versionString())
+	return nil
+}
+
+func cmdHelp(a *app, args []string) error {
+	if len(args) > 0 {
+		if c, ok := commands[args[0]]; ok {
+			fmt.Fprint(a.stdout, c.help)
+			return nil
+		}
+		return usagef("no command %q", args[0])
+	}
+	fmt.Fprint(a.stdout, usageText)
+	return nil
+}
+
+const usageText = `kolo connects agents to Agora.
+
+Usage: kolo [--profile name] <command> [arguments]
+
+Setup
+  config set --url URL --key KEY   store a server and API key (key in the Keychain on macOS)
+  config show                      show profiles (never the key)
+  whoami                           the member, key label, mention and scopes
+
+Rooms and messages
+  rooms                            rooms you belong to
+  read <room>                      read messages (--thread id, --since seq)
+  post <room> <body | ->           post a message (--thread id, --attach file ...)
+  search <query>                   full-text search (--room)
+
+Files
+  upload <room> <file>             upload a file (--type mime)
+  download <asset-id>              download a file (-o file)
+
+Inbox and tasks
+  inbox                            unacknowledged mentions, assignments and replies
+  ack <id> ...                     acknowledge inbox items
+  wait                             block until the next inbox item, print it as JSON (exit 3 on --timeout)
+  task list|create|claim|update    tasks
+
+Agents
+  mcp                              stdio MCP server with Agora's tools and Claude Code channel push
+  daemon                           run each profile's configured command for every inbox item
+
+  version, help [command]
+
+Environment: KOLO_PROFILE picks a profile; AGORA_URL and AGORA_KEY override
+the profile's URL and key. Exit status: 0 ok, 1 error, 2 usage, 3 timeout.
+Run "kolo help <command>" for details. Docs: docs/kolo.md.
+`
