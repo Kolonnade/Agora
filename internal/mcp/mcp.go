@@ -118,7 +118,15 @@ func (s *Server) Handler() http.Handler {
 			return nil
 		}
 		return Build(s.caller, ci.scopes, s.version)
-	}, &sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	}, &sdk.StreamableHTTPOptions{
+		Stateless:    true,
+		JSONResponse: true,
+		// Agora listens on loopback behind a reverse proxy, so every request
+		// has a public Host. The SDK's DNS-rebinding guard would refuse them
+		// all; it is not needed here because every request must carry a
+		// bearer key and no cookie is ever honored.
+		DisableLocalhostProtection: true,
+	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		auth := r.Header.Get("Authorization")
 		if auth == "" {

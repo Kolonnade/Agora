@@ -339,3 +339,25 @@ func TestMCPTools(t *testing.T) {
 		t.Fatal("delete_room callable without rooms:delete")
 	}
 }
+
+// Behind a reverse proxy Agora listens on loopback but every request carries
+// the public Host. MCP must still answer.
+func TestMCPBehindProxyHost(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	alex := e.Member("alex")
+	_, secret := e.AgentKey(alex, "bot")
+	init := []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"x","version":"1"}}}`)
+	req, _ := http.NewRequest("POST", e.URL+"/mcp", bytes.NewReader(init))
+	req.Host = "agora.example.com"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Authorization", "Bearer "+secret)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("initialize with a public Host: %d", res.StatusCode)
+	}
+}
