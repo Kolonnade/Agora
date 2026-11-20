@@ -1,16 +1,33 @@
 #!/usr/bin/env python3
-"""End-to-end test against a running local Portiko (password branch) and Agora.
+"""End-to-end test against a running local Agora and its Portiko (password branch).
 
 Creates a mock account with a password through Portiko, signs in to Agora,
 creates API keys, and exercises rooms, messages, mentions, tasks, files, MCP,
 the stream and room deletion. Standard library only.
 
-  PORTIKO_LOG=/path/to/portiko.log scripts/e2e.py
+Agora with its own provider (PORTIKO_EMBEDDED=1) serves Portiko at AGORA/id
+and logs the sign-in codes itself:
+
+  AGORA=http://localhost:8096 PORTIKO_LOG=/path/to/agora.log scripts/e2e.py
+
+With a separate Portiko, PORTIKO is its issuer (default http://localhost:8081)
+and PORTIKO_LOG is its log. PORTIKO defaults to AGORA/id when Agora serves
+discovery there.
 """
 import base64, http.cookiejar, json, os, re, secrets, sys, time, urllib.error, urllib.parse, urllib.request
 
-AGORA = os.environ.get("AGORA", "http://localhost:8090")
-PORTIKO = os.environ.get("PORTIKO", "http://localhost:8081")
+AGORA = os.environ.get("AGORA", "http://localhost:8090").rstrip("/")
+
+def _embedded():
+    try:
+        with urllib.request.urlopen(AGORA + "/id/.well-known/openid-configuration", timeout=5) as r:
+            return json.loads(r.read()).get("issuer") == AGORA + "/id"
+    except Exception:
+        return False
+
+PORTIKO = (os.environ.get("PORTIKO") or (AGORA + "/id" if _embedded() else "http://localhost:8081")).rstrip("/")
+# Portiko checks the Origin of its API calls: scheme and host, never a path.
+PORTIKO_ORIGIN = "{0.scheme}://{0.netloc}".format(urllib.parse.urlparse(PORTIKO))
 LOG = os.environ["PORTIKO_LOG"]
 failures = 0
 
@@ -70,7 +87,7 @@ def signup(email, password):
     rid = auth_request_id(b)
     with open(LOG) as f:
         n = len(f.read().splitlines())
-    o = {"Origin": PORTIKO}
+    o = {"Origin": PORTIKO_ORIGIN}
     s, _, _ = b.req("POST", f"{PORTIKO}/accounts/v1/register/start?authRequestID={rid}", {"email": email}, o)
     assert s == 202, s
     code = code_for(email, n)
@@ -84,7 +101,7 @@ def signup(email, password):
 def signin(email, password):
     b = Browser()
     rid = auth_request_id(b)
-    s, v, _ = b.req("POST", f"{PORTIKO}/accounts/v1/login/password?authRequestID={rid}", {"email": email, "password": password}, {"Origin": PORTIKO})
+    s, v, _ = b.req("POST", f"{PORTIKO}/accounts/v1/login/password?authRequestID={rid}", {"email": email, "password": password}, {"Origin": PORTIKO_ORIGIN})
     assert s == 200, (s, v)
     b.req("GET", v["redirect"], raw=True)
     return b
