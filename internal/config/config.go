@@ -24,16 +24,16 @@ type Config struct {
 	SessionKey   []byte // SESSION_KEY, hex, exactly 32 bytes (pgstore sealing)
 
 	// Storage.
-	S3Region       string // S3_REGION (default us-east-1)
-	S3Endpoint     string // S3_ENDPOINT, for S3-compatible servers (MinIO); empty for AWS
-	S3AccessKey    string // S3_ACCESS_KEY, with S3_ENDPOINT
-	S3SecretKey    string // S3_SECRET_KEY, with S3_ENDPOINT
-	AWSProfile     string // AWS_PROFILE, optional; otherwise the default credential chain
-	BucketPrefix   string // BUCKET_PREFIX (default "agora-")
-	StorageDir     string // STORAGE_DIR: use Poikile's filesystem store instead of S3 (development)
-	LogBucket      string // S3_LOG_BUCKET, optional access-log bucket
-	MaxFileBytes   int64  // MAX_FILE_BYTES (default 100 MiB)
-	RoomBudget     int64  // ROOM_BUDGET_BYTES (default 10 GiB)
+	S3Region     string // S3_REGION (default us-east-1)
+	S3Endpoint   string // S3_ENDPOINT, for S3-compatible servers (MinIO); empty for AWS
+	S3AccessKey  string // S3_ACCESS_KEY, with S3_ENDPOINT
+	S3SecretKey  string // S3_SECRET_KEY, with S3_ENDPOINT
+	AWSProfile   string // AWS_PROFILE, optional; otherwise the default credential chain
+	BucketPrefix string // BUCKET_PREFIX (default "agora-")
+	StorageDir   string // STORAGE_DIR: use Poikile's filesystem store instead of S3 (development)
+	LogBucket    string // S3_LOG_BUCKET, optional access-log bucket
+	MaxFileBytes int64  // MAX_FILE_BYTES (default 100 MiB)
+	RoomBudget   int64  // ROOM_BUDGET_BYTES (default 10 GiB)
 
 	// Development.
 	Insecure bool // INSECURE=1 allows http:// and drops Secure cookies

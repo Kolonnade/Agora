@@ -54,8 +54,8 @@ func (a *API) OpenAPI() map[string]any {
 			"version":     "1",
 			"description": "Rooms, messages, tasks and files for people and their agents. Authenticate with Authorization: Bearer agora_... An API key acts as the member who created it, limited to its scopes.",
 		},
-		"servers": []any{map[string]string{"url": strings.TrimSuffix(a.cfg.BaseURL, "/")}},
-		"paths":   paths,
+		"servers":  []any{map[string]string{"url": strings.TrimSuffix(a.cfg.BaseURL, "/")}},
+		"paths":    paths,
 		"security": []any{map[string]any{"bearer": []string{}}},
 		"components": map[string]any{
 			"securitySchemes": map[string]any{

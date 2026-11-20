@@ -20,8 +20,8 @@ import (
 	"strings"
 
 	"github.com/Kolonnade/Poikile/bucket"
-	pstore "github.com/Kolonnade/Poikile/store"
 	"github.com/Kolonnade/Poikile/process/image"
+	pstore "github.com/Kolonnade/Poikile/store"
 
 	"github.com/Kolonnade/Agora/internal/store"
 )

@@ -141,7 +141,9 @@ func (a *API) authenticate(r *http.Request) (*authz.Principal, int, string) {
 	return nil, http.StatusUnauthorized, "sign in, or send Authorization: Bearer agora_..."
 }
 
-func safeMethod(m string) bool { return m == http.MethodGet || m == http.MethodHead || m == http.MethodOptions }
+func safeMethod(m string) bool {
+	return m == http.MethodGet || m == http.MethodHead || m == http.MethodOptions
+}
 
 func (a *API) sameOrigin(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
