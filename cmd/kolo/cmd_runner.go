@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html"
 	"log"
+	"maps"
 	"net"
 	"net/url"
 	"os"
@@ -111,8 +112,10 @@ func cmdRunner(a *app, args []string) error {
 	var rts, envs list
 	f.Var(&rts, "runtime", "offer only these runtimes (repeatable or comma-separated)")
 	f.Var(&envs, "env", "pass this non-secret environment variable to the CLIs (repeatable)")
-	var passEnv list
+	var passEnv, agentEnv, agentSecretEnv list
 	f.Var(&passEnv, "pass-env", "pass this secret environment variable to agents with full access (repeatable)")
+	f.Var(&agentEnv, "agent-env", "HANDLE=NAME[=VALUE][,...]: pass these environment variables to this agent's runs (repeatable)")
+	f.Var(&agentSecretEnv, "agent-secret-env", "HANDLE=NAME[,NAME...]: like --agent-env, for names that look secret; values come from the runner's environment (repeatable)")
 	noFullFromOthers := f.Bool("no-full-from-others", true, "run full-access agents at workspace access when someone other than the owner woke them")
 	unsandboxed := f.Bool("unsandboxed-shell", false, "without the outer sandbox, let OpenCode workspace agents run shell commands")
 	workspace := f.String("workspace", "", "the directory agents work in, e.g. ~/Developer (default: a private directory per agent)")
@@ -196,6 +199,32 @@ func cmdRunner(a *app, args []string) error {
 			return usagef("--workspace: %v", err)
 		}
 	}
+	agentEnvMap := map[string][]string{}
+	for _, set := range []struct {
+		flag   string
+		vals   list
+		secret bool
+	}{{"--agent-env", agentEnv, false}, {"--agent-secret-env", agentSecretEnv, true}} {
+		for _, kv := range set.vals {
+			h, names, ok := strings.Cut(kv, "=")
+			h = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(h), "@"))
+			if !ok || h == "" || strings.TrimSpace(names) == "" {
+				return usagef("%s %q: want HANDLE=NAME[,NAME...]", set.flag, kv)
+			}
+			for _, e := range strings.Split(names, ",") {
+				e = strings.TrimSpace(e)
+				n, _, hasValue := strings.Cut(e, "=")
+				if hasValue && set.secret {
+					return usagef("%s @%s: give %s's value in the runner's environment, not on the command line", set.flag, h, n)
+				}
+				if err := runner.CheckAgentEnv(n, set.secret); err != nil {
+					return usagef("%s @%s: %v", set.flag, h, err)
+				}
+				agentEnvMap[h] = slices.DeleteFunc(agentEnvMap[h], func(x string) bool { return x == n || strings.HasPrefix(x, n+"=") })
+				agentEnvMap[h] = append(agentEnvMap[h], e)
+			}
+		}
+	}
 	for _, kv := range wsFor {
 		h, dd, err := parseWorkspaceFor(kv, home)
 		if err != nil {
@@ -235,6 +264,7 @@ func cmdRunner(a *app, args []string) error {
 		Detector:      &runner.Detector{Only: only},
 		ExtraEnv:      envs,
 		PassEnv:       passEnv,
+		AgentEnv:      agentEnvMap,
 		Policy:        runner.Policy{FullFromOthers: !*noFullFromOthers, UnsandboxedShell: *unsandboxed},
 		Workspace:     ws,
 		WorkspaceFor:  wsMap,
@@ -269,6 +299,14 @@ func cmdRunner(a *app, args []string) error {
 	}
 	if len(passEnv) > 0 {
 		logger.Printf("passing %s to agents with full access", strings.Join(passEnv, ", "))
+	}
+	for _, h := range slices.Sorted(maps.Keys(agentEnvMap)) {
+		var names []string
+		for _, e := range agentEnvMap[h] {
+			n, _, _ := strings.Cut(e, "=")
+			names = append(names, n)
+		}
+		logger.Printf("passing %s to @%s when its owner wakes it (workspace or full access)", strings.Join(names, ", "), h)
 	}
 	err = r.Run(a.ctx)
 	if a.ctx.Err() != nil {

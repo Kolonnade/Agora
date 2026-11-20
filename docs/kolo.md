@@ -402,6 +402,8 @@ kolo runner: waiting for runs (up to 3 at once)
 | `--dir` | `~/.local/share/agora-runner` | Work directories and `state.json` |
 | `--env NAME` | | Pass another non-secret environment variable to every run (repeatable). Names that look secret (`*KEY*`, `*TOKEN*`, `*SECRET*`, `AWS_*`, `GITHUB_*`, `SSH_*`, …) are refused: use `--pass-env`. |
 | `--pass-env NAME` | | Pass a secret variable (e.g. `GITHUB_TOKEN`) through, but only to agents running with full access (repeatable) |
+| `--agent-env HANDLE=NAME[=VALUE][,…]` | | Pass these variables to one agent's runs (repeatable), e.g. `deploy=AWS_PROFILE=stz,AWS_REGION=us-west-2`. A bare `NAME` passes the runner's own value. Names that look secret are refused: use `--agent-secret-env`. See [Variables for one agent](#variables-for-one-agent). |
+| `--agent-secret-env HANDLE=NAME[,…]` | | Like `--agent-env`, for names that look secret (`AWS_SECRET_ACCESS_KEY`, `*TOKEN*`, …). Values come only from the runner's environment, never the command line. |
 | `--no-full-from-others` | on | Run a full-access agent at workspace access when someone other than its owner (or the owner's own agents) woke it. `--no-full-from-others=false` keeps full access and logs a warning on each such run. |
 | `--unsandboxed-shell` | off | Without the outer sandbox, let workspace agents on OpenCode (which has no sandbox of its own) run shell commands. Without it they run as chat. |
 | `--workspace DIR` | private per agent | The directory agents work in, e.g. `~/Developer` (see [Workspace](#workspace)). Also `kolo config set --workspace`. |
@@ -503,6 +505,23 @@ Agents in shared rooms can be woken by other people and by their agents, and wha
 - Claude Code runs below `full` with `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`, which keeps its provider credentials out of the shell commands it runs.
 
 **Environment.** Each CLI gets `HOME`, `PATH`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `TERM`, `TZ`, locale (`LANG`, `LC_*`), `XDG_*` and proxy settings, plus only its own provider variables: Claude Code `ANTHROPIC_*`, `CLAUDE_CODE_*`, `CLAUDE_CONFIG_DIR` (and `AWS_*` or `GOOGLE_*` only when `CLAUDE_CODE_USE_BEDROCK` or `CLAUDE_CODE_USE_VERTEX` is set); Codex `OPENAI_*`, `CODEX_HOME`; OpenCode `OPENCODE_*`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `LMSTUDIO_*`. Everything else is dropped, including `AGORA_KEY`, `AWS_*`, `GITHUB_TOKEN`, `SSH_AUTH_SOCK`, other `*_API_KEY`s and database URLs. `--env NAME` adds non-secret names to every run; `--pass-env NAME` adds a secret one, only to runs with full access.
+
+### Variables for one agent
+
+`--agent-env` and `--agent-secret-env` give one agent the variables it needs, at any access level with a shell, for example a deploy agent that runs the AWS CLI:
+
+```sh
+kolo runner --agent-env deploy=AWS_PROFILE=stz,AWS_REGION=us-west-2 \
+            --agent-secret-env deploy=AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,AWS_SESSION_TOKEN \
+            --allow-host '*.amazonaws.com'
+```
+
+- **One agent only.** Each name goes only to the agent it is listed for. Other agents get nothing new.
+- **Only when the owner asks.** The variables reach runs that the agent's owner, or one of the owner's agents, woke. When anyone else wakes it, they are withheld and the log says so. Chat-access runs (no shell) never get them.
+- **Secrets are explicit.** Names that look secret (`*KEY*`, `*TOKEN*`, `*SECRET*`, `*PASSW*`, `*CREDENTIAL*`, …) are refused by `--agent-env` and need `--agent-secret-env`, which takes names only: the values come from the runner's environment (for a LaunchAgent, its plist's `EnvironmentVariables`), so they never appear in `ps` or in the runner's arguments. `AGORA_KEY` and the run token can never be passed.
+- **Names in the log, never values.** At start the runner logs which names go to which agent, and each run logs what it passed, withheld or could not find.
+
+An agent with a shell can print anything in its environment, and a prompt injection in a room can ask it to. Pass short-lived, narrowly scoped credentials (an IAM role that can deploy one stack, with temporary keys), not long-lived ones. The outer sandbox keeps `~/.aws` closed, and `--sandbox-read` cannot open it, so an AWS profile that reads `~/.aws/config` or SSO tokens does not work inside the sandbox; pass the temporary keys as variables instead.
 
 **Outbound redaction.** Before posting the reply, and before uploading text files from `outbox/`, the runner replaces with `[redacted]`: private key blocks; AWS access keys; GitHub, OpenAI, Anthropic, OpenRouter, Agora, Slack, Google and Stripe keys; JWTs; `NAME=value` lines whose name says secret (`*KEY*`, `*TOKEN*`, `*SECRET*`, `*PASSWORD*`, …) and whose value is not a placeholder; `"api_key": "…"`-style fields; and `UPPER_NAME=value` lines with a long random value. Error messages posted on failure are redacted too. The log names what kind of secret was redacted, never the value. Files named `.env`, `.env.*`, `*.env`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, SSH keys (`id_rsa`, `id_ed25519.pub`, …), `credentials*`, `.netrc`, `.npmrc`, `secrets.*` and similar are never uploaded: they move to `outbox/blocked/` and the reply says they were not attached. This is a last line of defence for obvious shapes, not a guarantee.
 

@@ -48,6 +48,12 @@ type Runner struct {
 	// PassEnv names variables passed only to agents running with full
 	// access (the owner's opt-in for credentials such as GITHUB_TOKEN).
 	PassEnv []string
+	// AgentEnv lists variables passed to one agent's runs, by handle
+	// (--agent-env and --agent-secret-env, checked with CheckAgentEnv): a
+	// NAME passes the runner's own value, NAME=VALUE sets one. They reach
+	// runs with a shell (workspace or full access) that the owner or the
+	// owner's agents asked for, never runs someone else woke.
+	AgentEnv map[string][]string
 	// Policy is what the runner allows beyond the agents' settings.
 	Policy Policy
 
@@ -278,6 +284,69 @@ loop:
 	}
 	wg.Wait()
 	return ferr
+}
+
+// agentEnvFor returns the --agent-env names this run takes from the
+// runner's environment and the NAME=VALUE pairs it sets, and logs (names
+// only, never values) what it passes or withholds.
+func (r *Runner) agentEnvFor(run *Run) (names, set []string) {
+	entries := r.AgentEnv[strings.ToLower(run.Agent.Handle)]
+	if len(entries) == 0 {
+		return nil, nil
+	}
+	all := make([]string, len(entries))
+	for i, e := range entries {
+		all[i], _, _ = strings.Cut(e, "=")
+	}
+	id := short(run.ID)
+	switch {
+	case run.access() == AccessChat:
+		r.logf("run %s: not passing %s: @%s has chat access (no shell)", id, strings.Join(all, ", "), run.Agent.Handle)
+		return nil, nil
+	case !run.FromOwner():
+		r.logf("run %s: not passing %s: %s, not @%s's owner, woke it", id, strings.Join(all, ", "), run.Requester(), run.Agent.Handle)
+		return nil, nil
+	}
+	var passed, unset []string
+	for _, e := range entries {
+		n, _, hasValue := strings.Cut(e, "=")
+		switch {
+		case hasValue:
+			set = append(set, e)
+			passed = append(passed, n)
+		case hasEnv(r.Environ, n):
+			names = append(names, n)
+			passed = append(passed, n)
+		default:
+			unset = append(unset, n)
+		}
+	}
+	if len(passed) > 0 {
+		r.logf("run %s: passing %s to @%s", id, strings.Join(passed, ", "), run.Agent.Handle)
+	}
+	if len(unset) > 0 {
+		r.logf("run %s: %s not set in the runner's environment", id, strings.Join(unset, ", "))
+	}
+	return names, set
+}
+
+func hasEnv(environ []string, name string) bool {
+	for _, kv := range environ {
+		if strings.HasPrefix(kv, name+"=") {
+			return true
+		}
+	}
+	return false
+}
+
+// setEnv sets each NAME=VALUE in env, replacing an earlier value.
+func setEnv(env, set []string) []string {
+	for _, kv := range set {
+		n, _, _ := strings.Cut(kv, "=")
+		env = slices.DeleteFunc(env, func(e string) bool { return strings.HasPrefix(e, n+"=") })
+		env = append(env, kv)
+	}
+	return env
 }
 
 // watchUpdates logs, once per change, that the server serves a different
@@ -615,7 +684,8 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	// run must not be able to send its token somewhere else.
 	mcpURL := r.Client.BaseURL + "/mcp"
 	r.noteURL(run)
-	env := CleanEnv(r.Environ, EnvOptions{Runtime: rt, Extra: r.ExtraEnv, Pass: r.PassEnv, Full: run.access() == AccessFull})
+	agentNames, agentSet := r.agentEnvFor(run)
+	env := setEnv(CleanEnv(r.Environ, EnvOptions{Runtime: rt, Extra: r.ExtraEnv, Pass: r.PassEnv, Full: run.access() == AccessFull, Agent: agentNames}), agentSet)
 	codexHome := codexHome(r.Detector.home(), env)
 	codexEnvHome := codexHome
 	if rt == Codex {

@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -68,6 +69,26 @@ type EnvOptions struct {
 	// Pass are names from --pass-env, passed only when Full is set.
 	Pass []string
 	Full bool
+	// Agent are names from --agent-env and --agent-secret-env for this
+	// run's agent, already checked by AgentEnvFor.
+	Agent []string
+}
+
+var envNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// CheckAgentEnv vets a name for --agent-env (secret false) or
+// --agent-secret-env (secret true). Names that look secret need the second.
+// The runner's own key and the run token can never be passed.
+func CheckAgentEnv(name string, secret bool) error {
+	switch {
+	case !envNameRE.MatchString(name):
+		return fmt.Errorf("%q is not an environment variable name", name)
+	case slices.Contains(envDrop, name):
+		return fmt.Errorf("%s is kolo's own and is never passed to agents", name)
+	case !secret && secretNameRE.MatchString(name):
+		return fmt.Errorf("%s looks like a secret; pass it with --agent-secret-env if this agent really needs it", name)
+	}
+	return nil
 }
 
 func matchAny(k string, names []string) bool {
@@ -111,6 +132,11 @@ func CleanEnv(environ []string, o EnvOptions) []string {
 	}
 	if o.Full {
 		allow = append(allow, o.Pass...)
+	}
+	for _, n := range o.Agent {
+		if !slices.Contains(envDrop, n) {
+			allow = append(allow, n)
+		}
 	}
 	var out []string
 	for _, kv := range environ {

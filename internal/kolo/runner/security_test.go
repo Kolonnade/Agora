@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -279,5 +280,84 @@ func TestRunnerFullFromOthersDowngraded(t *testing.T) {
 	}
 	if !strings.Contains(string(env), "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1") {
 		t.Errorf("env:\n%s", env)
+	}
+}
+
+func TestCheckAgentEnv(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		secret bool
+		ok     bool
+	}{
+		{"AWS_PROFILE", false, true},
+		{"AWS_REGION", false, true},
+		{"AWS_SECRET_ACCESS_KEY", false, false},
+		{"AWS_SESSION_TOKEN", false, false},
+		{"GITHUB_TOKEN", false, false},
+		{"AWS_SECRET_ACCESS_KEY", true, true},
+		{"AGORA_KEY", true, false},
+		{TokenEnv, true, false},
+		{"BAD-NAME", false, false},
+		{"", false, false},
+	} {
+		if err := CheckAgentEnv(c.name, c.secret); (err == nil) != c.ok {
+			t.Errorf("CheckAgentEnv(%q, %v) = %v", c.name, c.secret, err)
+		}
+	}
+}
+
+// Agent env reaches only that agent's runs with a shell that its owner (or
+// the owner's agents) asked for, and never kolo's own key.
+func TestAgentEnv(t *testing.T) {
+	var logs []string
+	r := &Runner{
+		Environ:  []string{"AWS_PROFILE=stz", "AWS_SECRET_ACCESS_KEY=s3cret", "AGORA_KEY=agora_x", "HOME=/h"},
+		AgentEnv: map[string][]string{"elliot": {"AWS_PROFILE", "AWS_REGION=us-west-2", "AWS_SECRET_ACCESS_KEY", "MISSING"}},
+		Logf:     func(f string, a ...any) { logs = append(logs, fmt.Sprintf(f, a...)) },
+	}
+	envFor := func(run *Run) []string {
+		names, set := r.agentEnvFor(run)
+		return setEnv(CleanEnv(r.Environ, EnvOptions{Runtime: Claude, Agent: names}), set)
+	}
+	owned := func() *Run {
+		run := sampleRun()
+		run.Agent.Owner = Person{ID: "u-owner", Handle: "brennan"}
+		run.Trigger.Author = client.Author{ID: "u-owner", Handle: "brennan"}
+		return run
+	}
+
+	env := envFor(owned())
+	for _, want := range []string{"AWS_PROFILE=stz", "AWS_REGION=us-west-2", "AWS_SECRET_ACCESS_KEY=s3cret", "HOME=/h"} {
+		if !slices.Contains(env, want) {
+			t.Errorf("owner's run lacks %s: %q", want, env)
+		}
+	}
+	if slices.ContainsFunc(env, func(e string) bool { return strings.HasPrefix(e, "AGORA_KEY=") }) {
+		t.Errorf("AGORA_KEY passed: %q", env)
+	}
+	joined := strings.Join(logs, "\n")
+	if strings.Contains(joined, "s3cret") || strings.Contains(joined, "us-west-2") || !strings.Contains(joined, "MISSING not set") {
+		t.Errorf("logs %q", logs)
+	}
+
+	// Someone else woke it: nothing.
+	run := owned()
+	run.Trigger.Author = client.Author{ID: "u-alex", Handle: "alex"}
+	if env := envFor(run); slices.ContainsFunc(env, func(e string) bool { return strings.HasPrefix(e, "AWS_") }) {
+		t.Errorf("others' run got %q", env)
+	}
+
+	// Chat access has no shell: nothing.
+	run = owned()
+	run.Agent.Access = AccessChat
+	if env := envFor(run); slices.ContainsFunc(env, func(e string) bool { return strings.HasPrefix(e, "AWS_") }) {
+		t.Errorf("chat run got %q", env)
+	}
+
+	// Another agent: nothing.
+	run = owned()
+	run.Agent.Handle = "joey"
+	if env := envFor(run); slices.ContainsFunc(env, func(e string) bool { return strings.HasPrefix(e, "AWS_") }) {
+		t.Errorf("joey got %q", env)
 	}
 }
