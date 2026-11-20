@@ -3,7 +3,8 @@
 #
 # By default Agora runs its own identity provider at BASE_URL/id
 # (PORTIKO_EMBEDDED=1), with passwords allowed, open registration and sign-in
-# codes for *.example.test written to Agora's log. Set PORTIKO_ISSUER to sign in
+# codes for *.example.test written to Agora's log, and SIGNUP=open (set
+# SIGNUP=invite to try invite-only sign-up, docs/invites.md). Set PORTIKO_ISSUER to sign in
 # with a separately running Portiko instead (and PORTIKO_CLIENT_ID /
 # PORTIKO_CLIENT_SECRET for the client registered there).
 #
@@ -43,6 +44,8 @@ ENV
 else
   cat <<ENV
 PORTIKO_EMBEDDED=1
+# open so scripts/e2e.py can sign up its accounts; invite to try invites.
+SIGNUP=${SIGNUP:-open}
 PORTIKO_CRYPTO_KEY=${crypto}
 PORTIKO_REGISTRATION=open
 PORTIKO_PASSWORDS=allow

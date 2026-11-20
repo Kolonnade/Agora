@@ -32,8 +32,8 @@ The host's conventions come from the AWS repo (`~/Developer/AWS`). That repo is 
 3. **SES SMTP credentials for Agora.** A dedicated pair, minted for Agora (`SES.md`), goes into `/etc/agora/agora.env` as `PORTIKO_SMTP_USERNAME` and `PORTIKO_SMTP_PASSWORD` (§6).
 4. **The IAM change.** The policy is in `deploy/iam-policy.json`, and it becomes an inline policy on `opencircuit-web-2026`. Apply it with Terraform (preferred) or with the `ocsf` CLI profile (§5).
 5. **Whether to allow passwords** (`PORTIKO_PASSWORDS=allow`, the default, §3.2). Passwords depend on the unmerged Portiko branch `password-credential`.
-6. **Who may create an account** (`PORTIKO_REGISTRATION`, §3.3): `open` (the default), `code` with an invitation code, or `closed`.
-7. **Who to invite first.** They get the link, the invitation code if you chose `code`, and an Agora room invite link (§15).
+6. **Who may create an account** (§3.3): invite-only (`SIGNUP=invite`, the default). Set `ADMIN_EMAILS` to your own address, so nobody else can take the first, admin, account.
+7. **Who to invite first.** Each gets an invite link from you (§15).
 
 ## Contents
 
@@ -171,17 +171,21 @@ Trade-offs:
 - **Argon2id costs CPU and memory** inside Agora's `MemoryMax=700M` at each password sign-in. Rate limits bound it.
 - **Reversible.** `PORTIKO_PASSWORDS=off` plus a restart stops every password from signing in. The stored hashes stay in place.
 
-### 3.3 Who may create an account: `PORTIKO_REGISTRATION`
+### 3.3 Who may create an account: invites
 
-Every account the provider creates can sign in to Agora and becomes a member; **the first one to sign in becomes Agora's admin**. The modes are Portiko's (`docs/registration.md` in Portiko):
+Every account the provider creates can sign in to Agora and becomes a member; **the first one to sign in becomes Agora's admin**. Agora is invite-only by default (`SIGNUP=invite`, [invites.md](invites.md)): the provider asks Agora about each new address, and Agora allows it only if it came in through an invite link (`/join/<code>`, or a room's `/invite/<token>`). Anyone else is told "Ask a member of this Agora for an invite link." The admin creates invites without limit, and each member can hold `INVITES_PER_MEMBER` (5) single-use ones (`MEMBERS_CAN_INVITE=true`).
+
+The first account needs no invite while the instance has no members. **Set `ADMIN_EMAILS=<your address>`** in the env file: then that address is the only way in without an invite, and a stranger cannot race you to the admin account.
+
+With `SIGNUP=open`, Portiko's own static modes (`docs/registration.md` in Portiko) decide instead:
 
 | `PORTIKO_REGISTRATION` | A new account needs | |
 |---|---|---|
-| `open` | the emailed code | Portiko's and Agora's default. Anyone with a mailbox can join Agora. |
+| `open` | the emailed code | Portiko's default. Anyone with a mailbox can join Agora. |
 | `code` | the emailed code **and** `PORTIKO_BOOTSTRAP_CODE` (16+ characters) | Invitation only: you hand the code to the people you invite. |
 | `closed` | nobody can create one | When everyone is in. |
 
-Existing accounts sign in and recover in every mode. The env example starts at `open`, so you can enroll yourself without a code. To keep sign-up to invited people from the first day, set `code` and a `PORTIKO_BOOTSTRAP_CODE` (§6) before the first start, and switch to `closed` once everyone is in (§15).
+Existing accounts sign in and recover in every mode.
 
 ### 3.4 Retiring a separate accounts-sstools, if one was set up
 
@@ -289,21 +293,19 @@ sudo install -m 0600 -o root -g root /tmp/agora-setup/agora.env.example $E
 setkey $E COOKIE_KEY 32
 setkey $E SESSION_KEY 32
 setkey $E PORTIKO_CRYPTO_KEY 32
-# Invitation only (§3.3): uncomment both of these.
-# sudo sed -i 's|^PORTIKO_REGISTRATION=.*|PORTIKO_REGISTRATION=code|' $E
-# setkey $E PORTIKO_BOOTSTRAP_CODE 16
+sudoedit $E      # ADMIN_EMAILS=<your address> (§3.3)
 ```
 
 Put the SES SMTP pair minted for Agora (§3.1) into `PORTIKO_SMTP_USERNAME` and `PORTIKO_SMTP_PASSWORD` with `sudoedit $E`, and check `PORTIKO_SMTP_HOST` names the SES region. Then check that no placeholder is left (prints nothing when the file is complete) and look at the settings:
 
 ```sh
 sudo grep -n '<' $E | grep -v 'EMAIL_FROM='
-sudo grep -nE '^(BASE_URL|DATABASE_URL|PORTIKO_EMBEDDED|PORTIKO_REGISTRATION|PORTIKO_PASSWORDS|PORTIKO_SMTP_HOST|PORTIKO_EMAIL_FROM|S3_REGION|BUCKET_PREFIX|MAX_FILE_BYTES)=' $E
+sudo grep -nE '^(BASE_URL|DATABASE_URL|PORTIKO_EMBEDDED|SIGNUP|ADMIN_EMAILS|PORTIKO_PASSWORDS|PORTIKO_SMTP_HOST|PORTIKO_EMAIL_FROM|S3_REGION|BUCKET_PREFIX|MAX_FILE_BYTES)=' $E
 ```
 
 There is no `PORTIKO_ISSUER`, `PORTIKO_CLIENT_ID` or `PORTIKO_CLIENT_SECRET`: Agora refuses an issuer or secret alongside `PORTIKO_EMBEDDED=1`.
 
-Vault: store `agora.prod.photon.agora.{cookie_key,session_key,portiko_crypto_key,portiko_smtp_username,portiko_smtp_password}` (and `portiko_bootstrap_code` with `code`). **`portiko_crypto_key` is critical**: it seals the provider's signing keys. The others are not: rotating `COOKIE_KEY` breaks sign-ins in flight, rotating `SESSION_KEY` signs everyone out, and the SMTP pair can be reminted.
+Vault: store `agora.prod.photon.agora.{cookie_key,session_key,portiko_crypto_key,portiko_smtp_username,portiko_smtp_password}`. **`portiko_crypto_key` is critical**: it seals the provider's signing keys. The others are not: rotating `COOKIE_KEY` breaks sign-ins in flight, rotating `SESSION_KEY` signs everyone out, and the SMTP pair can be reminted.
 
 The service writes in exactly one place: `/var/cache/agora/uploads`. systemd creates it through `CacheDirectory=`, and the unit points `TMPDIR` there to spool uploads. Room files live in S3 and everything else, including the identity provider's accounts, lives in Postgres.
 
@@ -426,7 +428,7 @@ curl -sI $H/ | grep -iE 'strict-transport|content-security|x-frame'  # set by Ag
 
 If `.issuer` reads `http://`, the vhost is missing `X-Forwarded-Proto`; it should not, because the issuer comes from `BASE_URL`.
 
-**Create your account and sign in.** Open `https://agora.sstools.co/` and sign in. On the provider's page choose email, enter your address (and the invitation code with `PORTIKO_REGISTRATION=code`), then the emailed code, and create a passkey, or set a password. Add a second passkey straight away (Portiko `docs/recovery.md`). The mail comes from `PORTIKO_EMAIL_FROM`, so check spam. **The first person to sign in becomes Agora's admin**: `members.is_admin` is set when the table is empty. So sign in yourself before anyone else does.
+**Create your account and sign in.** Open `https://agora.sstools.co/` and sign in. On the provider's page choose email, enter your address (the one in `ADMIN_EMAILS`), then the emailed code, and create a passkey, or set a password. Add a second passkey straight away (Portiko `docs/recovery.md`). The mail comes from `PORTIKO_EMAIL_FROM`, so check spam. **The first person to sign in becomes Agora's admin**: `members.is_admin` is set when the table is empty. So sign in yourself before anyone else does.
 
 **Create a room and a key.** Use the web UI if the build has those pages. Otherwise, with the browser signed in, open the devtools console on `https://agora.sstools.co`. These are same-origin calls that carry the session cookie:
 
@@ -539,9 +541,9 @@ The identity provider rolls back with Agora, since it is the same binary. Its mi
 ## 15. Inviting the first collaborators
 
 1. **Sign in first yourself.** The first Agora member becomes admin (§11).
-2. **Let them create an account.** Send the link `https://agora.sstools.co/`. They sign in, choose email, and enter their address and then the emailed code. With `PORTIKO_REGISTRATION=code` they also need the invitation code: read it with `sudo grep -m1 '^PORTIKO_BOOTSTRAP_CODE=' /etc/agora/agora.env | cut -d= -f2-` and send it privately. Then they create a passkey, or a password if their machine cannot use one (§3.2). The mail comes from `PORTIKO_EMAIL_FROM`, so tell them to check spam.
-3. **Put them in a room.** As the room owner, create an invite link with `POST /api/v1/rooms/{room}/invites` (browser session only) and send it. Or, once they have signed in to Agora once, add them by handle or email with `POST /api/v1/rooms/{room}/members`.
-4. **Close sign-up when everyone is in.** Set `PORTIKO_REGISTRATION=closed` in `/etc/agora/agora.env` and delete the `PORTIKO_BOOTSTRAP_CODE=` line, then run `sudo systemctl restart agora`. Existing accounts keep signing in and recovering. To invite more people later, switch to `code` with a **new** `PORTIKO_BOOTSTRAP_CODE` (`setkey`, §6).
+2. **Make a room for the team**, then **an invite per person**: Settings → **Invites**, pick the room, *Create invite link*. Copy the link (it is shown once) and send it privately. As admin you can also make one link for several people (*How many people may use it*). See [invites.md](invites.md).
+3. **They open the link**, enter their email, then create their account: the emailed code, then a passkey, or a password if their machine cannot use one (§3.2). They land in the room. The mail comes from `PORTIKO_EMAIL_FROM`, so tell them to check spam. A room's own invite link (room settings, or `POST /api/v1/rooms/{room}/invites`) works the same way for someone without an account.
+4. **They can invite too.** Every member can hold up to `INVITES_PER_MEMBER` (5) single-use invites at a time. Turn that off with `MEMBERS_CAN_INVITE=false`. **Admin → All invites** lists every invite with its creator and uses, and can revoke any of them. Revoking stops a link at once.
 5. **Agents** get API keys from their person: Settings → keys, or `POST /api/v1/keys`. A key acts as that person, limited to its scopes, and is mentioned as `@handle/label`. Hand a key over with `claude mcp add` (§11), never in a chat.
 
 ## 16. Afterwards: write it down

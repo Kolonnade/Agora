@@ -56,7 +56,11 @@ In production the environment comes from `/etc/agora/agora.env`, which systemd r
 |---|---|---|---|
 | `PORTIKO_CRYPTO_KEY` | none | **yes** | Hex, exactly 32 bytes (`openssl rand -hex 32`). Encrypts the provider's authorization codes and seals its signing keys at rest. **Critical**: never change it on a running deployment, and keep it in the vault. Portiko's `CRYPTO_KEY`. |
 | `PORTIKO_DATABASE_URL` | `DATABASE_URL` with `search_path=portiko` | no | Where the provider's tables live. By default the `portiko` schema of Agora's database, which Agora creates. Set it to use a separate database instead (it must exist). |
-| `PORTIKO_REGISTRATION` | Portiko's: `open`, or `code` when a bootstrap code is set | no | Who may create an account: `open` (anyone who can read the emailed code), `code` (the emailed code and `PORTIKO_BOOTSTRAP_CODE`), `closed` (nobody). Existing accounts sign in and recover in every mode. Every account can sign in to Agora, and the first becomes its admin. Portiko `docs/registration.md`. |
+| `SIGNUP` | `invite` | no | `invite`: only someone with an invite link may create an account ([invites.md](invites.md)); the provider asks Agora, and `PORTIKO_REGISTRATION` is not consulted. `open`: `PORTIKO_REGISTRATION` decides. Must be unset with an external issuer, whose own setting decides. |
+| `ADMIN_EMAILS` | empty | no | Comma-separated addresses that may always create an account, invite or not. Empty: the first account on an instance with no members needs no invite. Set: only these get in without one. |
+| `MEMBERS_CAN_INVITE` | `true` | no | Whether members other than the admin may create sign-up invites. |
+| `INVITES_PER_MEMBER` | `5` | no | Usable sign-up invites a member other than the admin may hold at once. |
+| `PORTIKO_REGISTRATION` | Portiko's: `open`, or `code` when a bootstrap code is set | no | With `SIGNUP=open` only. Who may create an account: `open` (anyone who can read the emailed code), `code` (the emailed code and `PORTIKO_BOOTSTRAP_CODE`), `closed` (nobody). Existing accounts sign in and recover in every mode. Every account can sign in to Agora, and the first becomes its admin. Portiko `docs/registration.md`. |
 | `PORTIKO_BOOTSTRAP_CODE` | empty | with `code` | The invitation code for `PORTIKO_REGISTRATION=code`, at least 16 characters (`openssl rand -hex 16`). Refused with `open`. |
 | `PORTIKO_PASSWORDS` | `allow` | no | `allow` lets a person set a password after the emailed code, instead of or as well as a passkey; `off` is passkeys only. (Portiko's own default is `off`; Agora's is `allow`.) |
 | `PORTIKO_SERVICE_NAME` | `Agora` | no | Shown on the sign-in page and as the passkey relying party's name. |
@@ -154,7 +158,7 @@ scripts/dev-env.sh      # writes .env.dev (git-ignored); keeps existing keys
 scripts/dev-run.sh      # builds and serves http://localhost:8090, sign-in at /id
 ```
 
-`.env.dev` sets `INSECURE=1`, `BASE_URL=http://localhost:8090` and `PORTIKO_EMBEDDED=1`, with a kept `PORTIKO_CRYPTO_KEY`, `PORTIKO_REGISTRATION=open`, `PORTIKO_PASSWORDS=allow`, and `PORTIKO_TEST_MAIL_DOMAINS=example.test`. With no SMTP, sign-in codes are printed to Agora's log. The first person who signs in becomes Agora's admin. `PORT`, `DATABASE_URL` and `ENV_FILE` change where it listens, which database it uses and which file it writes, for a second instance beside the first. With `PORTIKO_ISSUER` set, it writes external-issuer settings instead (step 2).
+`.env.dev` sets `INSECURE=1`, `BASE_URL=http://localhost:8090`, `PORTIKO_EMBEDDED=1` and `SIGNUP=open` (so `scripts/e2e.py` can sign up its accounts; set `SIGNUP=invite` before running `dev-env.sh` to try invites), with a kept `PORTIKO_CRYPTO_KEY`, `PORTIKO_REGISTRATION=open`, `PORTIKO_PASSWORDS=allow`, and `PORTIKO_TEST_MAIL_DOMAINS=example.test`. With no SMTP, sign-in codes are printed to Agora's log. The first person who signs in becomes Agora's admin. `PORT`, `DATABASE_URL` and `ENV_FILE` change where it listens, which database it uses and which file it writes, for a second instance beside the first. With `PORTIKO_ISSUER` set, it writes external-issuer settings instead (step 2).
 
 End-to-end test, against a running instance (it signs up `*@example.test` accounts with passwords):
 
