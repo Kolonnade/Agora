@@ -172,7 +172,7 @@ func seed(t *testing.T, e *env, a *api.API, base string) {
 
 	// Hosted agents: Elliot (Alex's, with an avatar) in the room, and a
 	// shared one of Mina's.
-	post(e.alex, "/agents", url.Values{"name": {"Elliot"}, "handle": {"elliot"}, "runtime": {"claude"}, "model": {"claude-opus-5-5"}, "effort": {"high"},
+	post(e.alex, "/agents", url.Values{"name": {"Elliot"}, "handle": {"elliot"}, "role": {"Top engineer: code, bugs, tests, builds, architecture and security reviews."}, "runtime": {"claude"}, "model": {"claude-opus-5-5"}, "effort": {"high"},
 		"instructions": {"You are Elliot, a careful firmware engineer."}, "access": {"workspace"}, "mention_policy": {"room"},
 		"scopes": {"rooms:read", "messages:write", "tasks:write", "assets:read", "assets:write"}})
 	post(e.mina, "/agents", url.Values{"name": {"Quill"}, "handle": {"quill"}, "runtime": {"codex"}, "shared": {"1"}, "scopes": {"rooms:read", "messages:write"}})

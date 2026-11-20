@@ -61,7 +61,8 @@ func TestAgents(t *testing.T) {
 
 	expect(t, e.get("/agents", e.alex), 200, "You have no agents yet.", `href="/agents/new"`)
 	body := expect(t, e.get("/agents/new", e.alex), 200, "New agent", `name="runtime"`, `<option value="claude"`, `<option value="codex"`,
-		`id="models-claude"`, `<option value="claude-opus-5-5">`, `<option value="xhigh">`, `value="agents:manage"`, "Full access runs every command")
+		`<select class="select select-mono" id="agent-model" name="model"`, `<option value="">Default</option>`, `<option value="claude-opus-5-5">`,
+		`data-models-for="opencode"><optgroup label="lmstudio">`, `name="role"`, "The router uses it to pick who answers", `<option value="xhigh">`, `value="agents:manage"`, "Full access runs every command")
 	if strings.Contains(body, `value="agents:run"`) {
 		t.Error("agents:run offered as an agent scope")
 	}
@@ -70,22 +71,22 @@ func TestAgents(t *testing.T) {
 	expect(t, e.post("/agents", e.alex, url.Values{"name": {""}, "handle": {"x"}}), 422, "Enter a name for the agent.")
 	expect(t, e.post("/agents", e.alex, url.Values{"name": {"Elliot"}, "handle": {"Bad Handle!"}, "runtime": {"claude"}}), 422, `id="agent-handle-error"`, `value="Elliot"`)
 
-	w := e.post("/agents", e.alex, url.Values{"name": {"Elliot"}, "handle": {"elliot"}, "runtime": {"claude"}, "effort": {"high"},
+	w := e.post("/agents", e.alex, url.Values{"name": {"Elliot"}, "handle": {"elliot"}, "role": {"Top engineer: code, bugs and reviews."}, "runtime": {"claude"}, "model": {"opus"}, "effort": {"high"},
 		"instructions": {"Be brief."}, "access": {"workspace"}, "mention_policy": {"room"}, "scopes": {"rooms:read", "messages:write"}})
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/agents/elliot?done=created" {
 		t.Fatalf("create: %d %s %s", w.Code, w.Header().Get("Location"), clip(w.Body.String()))
 	}
-	expect(t, e.get("/agents/elliot?done=created", e.alex), 200, "Agent created.", "@elliot", "runner offline", `value="high" selected`,
+	expect(t, e.get("/agents/elliot?done=created", e.alex), 200, "Agent created.", "@elliot", "runner offline", `value="high" selected`, `<option value="opus" selected>`, `value="Top engineer: code, bugs and reviews."`,
 		"Be brief.", "Not in any rooms yet.", "No runs yet.", "Delete agent", "Disable agent")
-	expect(t, e.get("/agents", e.alex), 200, "Elliot", "model <span class=\"mono\">default</span>", "effort <span class=\"mono\">high</span>", "runner offline")
+	expect(t, e.get("/agents", e.alex), 200, "Elliot", `<div class="agent-role">Top engineer: code, bugs and reviews.</div>`, "model <span class=\"mono\">opus</span>", "effort <span class=\"mono\">high</span>", "runner offline")
 
 	// Edit.
-	w = e.post("/agents/elliot", e.alex, url.Values{"name": {"Elliot Ross"}, "handle": {"elliot"}, "runtime": {"codex"}, "model": {"gpt-5.5"},
+	w = e.post("/agents/elliot", e.alex, url.Values{"name": {"Elliot Ross"}, "handle": {"elliot"}, "role": {"Top engineer: code, bugs and reviews."}, "runtime": {"codex"}, "model": {"gpt-5.5"},
 		"access": {"full"}, "mention_policy": {"owner"}, "shared": {"1"}, "scopes": {"rooms:read"}})
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("update: %d %s", w.Code, clip(w.Body.String()))
 	}
-	body = expect(t, e.get("/agents/elliot", e.alex), 200, "Elliot Ross", `value="gpt-5.5"`, `value="full" data-access checked`, `name="shared" value="1" checked`)
+	body = expect(t, e.get("/agents/elliot", e.alex), 200, "Elliot Ross", `<option value="gpt-5.5" selected data-custom>gpt-5.5 (custom)</option>`, `value="Top engineer: code, bugs and reviews."`, `value="full" data-access checked`, `name="shared" value="1" checked`)
 	if strings.Contains(body, `data-access-warning hidden`) {
 		t.Error("full access warning hidden while full is chosen")
 	}
@@ -216,5 +217,25 @@ func TestDecodeRuntimes(t *testing.T) {
 	}
 	if localAvatar("//evil.example/x") != "" || localAvatar("https://x/y") != "" || localAvatar("/api/v1/members/1/avatar?v=2") == "" {
 		t.Error("localAvatar")
+	}
+}
+
+func TestGroupModels(t *testing.T) {
+	gs := groupModels([]string{"opus", "openrouter/b", "lmstudio/z", "anthropic/x", "lmstudio/a", "sonnet"}, "lmstudio/z")
+	var got []string
+	for _, g := range gs {
+		var ms []string
+		for _, m := range g.Models {
+			v := m.Value
+			if m.Selected {
+				v += "*"
+			}
+			ms = append(ms, v)
+		}
+		got = append(got, g.Label+":"+strings.Join(ms, ","))
+	}
+	want := ":opus,sonnet|lmstudio:lmstudio/a,lmstudio/z*|anthropic:anthropic/x|openrouter:openrouter/b"
+	if strings.Join(got, "|") != want {
+		t.Errorf("got %s", strings.Join(got, "|"))
 	}
 }

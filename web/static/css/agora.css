@@ -847,3 +847,5 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .pick-text { min-width: 0; }
 .pick-name { font-weight: 600; }
 @media (max-width: 800px) { .pick { min-height: 44px; } .pick > input { width: 20px; height: 20px; } }
+.select-mono { font-family: var(--font-mono); }
+.agent-role { margin-top: 2px; color: var(--text); font-size: var(--fs-sm); }

@@ -33,6 +33,7 @@
             {{template "avatar" (av .AvatarURL .Initials true "")}}
             <div class="row-main">
               <div class="row-title"><a href="{{.URL}}">{{.Name}}</a> <span class="mono text-muted text-sm">@{{.Handle}}</span></div>
+              {{if .Role}}<div class="agent-role">{{.Role}}</div>{{end}}
               <div class="row-sub agent-meta"><span class="mono">{{.Runtime}}</span> · model <span class="mono">{{.Model}}</span> · effort <span class="mono">{{.Effort}}</span>{{if not .Mine}} · owned by <span class="mono">@{{.Owner}}</span>{{end}}</div>
               <div class="row-sub">{{if .Rooms}}{{range $i, $r := .Rooms}}{{if $i}}, {{end}}<a class="mono" href="/r/{{pathEscape $r.Slug}}">{{$r.Slug}}</a>{{end}}{{else}}Not in any rooms{{end}}</div>
             </div>

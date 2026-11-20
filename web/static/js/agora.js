@@ -191,8 +191,18 @@
       var opt = runtime.options[runtime.selectedIndex];
       if (!opt) { return; }
       if (model) {
-        model.setAttribute('list', 'models-' + opt.value);
-        model.setAttribute('placeholder', attr(opt, 'data-default-model') || 'default');
+        // Swap in this runtime's models; keep the choice only if it is there.
+        var wantModel = model.value;
+        var defModel = attr(opt, 'data-default-model');
+        var first = model.options[0];
+        while (first && first.nextSibling) { model.removeChild(first.nextSibling); }
+        if (first) { text(first, defModel ? 'Default (' + defModel + ')' : 'Default'); }
+        var src = $('[data-models-for="' + opt.value + '"]', form);
+        if (src) {
+          each(src.children, function (c) { model.appendChild(c.cloneNode(true)); });
+        }
+        model.selectedIndex = 0;
+        each(model.options, function (o, i) { if (o.value === wantModel) { model.selectedIndex = i; } });
       }
       text($('[data-model-hint]', form), attr(opt, 'data-model-hint'));
       if (!effort) { return; }

@@ -35,6 +35,7 @@ type apiAgent struct {
 	Owner         apiRef   `json:"owner"`
 	Runtime       string   `json:"runtime"`
 	Model         string   `json:"model"`
+	Role          string   `json:"role"`
 	Effort        string   `json:"effort"`
 	Instructions  string   `json:"instructions"`
 	Scopes        []string `json:"scopes"`
@@ -187,6 +188,7 @@ func (u *UI) getAgent(r *http.Request, ref string) (apiAgent, apiResult) {
 type agentRow struct {
 	Handle, Name, Initials, AvatarURL string
 	Runtime, Model, Effort            string
+	Role                              string
 	Status                            string
 	Disabled                          bool
 	Online                            bool
@@ -200,7 +202,7 @@ type agentRow struct {
 
 func agentRowOf(a apiAgent, meID string) agentRow {
 	row := agentRow{Handle: a.Handle, Name: a.Name, Initials: initials(a.Name, a.Handle), AvatarURL: localAvatar(a.Avatar),
-		Runtime: a.Runtime, Model: orDefault(a.Model), Effort: orDefault(a.Effort), Status: a.Status, Disabled: a.Status != "" && a.Status != "active",
+		Runtime: a.Runtime, Model: orDefault(a.Model), Effort: orDefault(a.Effort), Role: a.Role, Status: a.Status, Disabled: a.Status != "" && a.Status != "active",
 		Rooms: a.Rooms, Owner: a.Owner.Handle, Mine: a.Owner.ID == meID, Shared: a.Shared, URL: "/agents/" + url.PathEscape(a.Handle)}
 	if row.Name == "" {
 		row.Name = "@" + a.Handle
@@ -292,6 +294,7 @@ type agentForm struct {
 	Handle        string // the agent's current handle, for edit actions
 	Name          string
 	NewHandle     string
+	Role          string
 	Runtime       string
 	Model         string
 	Effort        string
@@ -304,17 +307,76 @@ type agentForm struct {
 	Error string
 	Field string
 
-	Runtimes   []runtimeOption
-	Efforts    []string
-	ScopeList  []scopeOption
-	ModelsList string // id of the datalist for the chosen runtime
-	Current    runtimeOption
+	Runtimes    []runtimeOption
+	Efforts     []string
+	ScopeList   []scopeOption
+	Current     runtimeOption
+	ModelGroups []modelGroup // the chosen runtime's models, with the saved one selected
+	CustomModel string       // a saved model the list does not know
+}
+
+// modelGroup is an <optgroup> of models from one provider, or the ungrouped
+// models when Label is empty.
+type modelGroup struct {
+	Label  string
+	Models []modelOpt
+}
+
+type modelOpt struct {
+	Value    string
+	Selected bool
+}
+
+// groupModels groups models by provider (the part before "/"), with
+// lmstudio first and the rest by name; models with no provider come first,
+// ungrouped, in their given order.
+func groupModels(models []string, selected string) []modelGroup {
+	var plain modelGroup
+	byProvider := map[string]*modelGroup{}
+	var providers []string
+	for _, m := range models {
+		o := modelOpt{Value: m, Selected: m == selected}
+		prov, _, ok := strings.Cut(m, "/")
+		if !ok {
+			plain.Models = append(plain.Models, o)
+			continue
+		}
+		g := byProvider[prov]
+		if g == nil {
+			g = &modelGroup{Label: prov}
+			byProvider[prov] = g
+			providers = append(providers, prov)
+		}
+		g.Models = append(g.Models, o)
+	}
+	slices.SortFunc(providers, func(a, b string) int {
+		switch {
+		case a == b:
+			return 0
+		case a == "lmstudio":
+			return -1
+		case b == "lmstudio":
+			return 1
+		}
+		return strings.Compare(a, b)
+	})
+	var out []modelGroup
+	if len(plain.Models) > 0 {
+		out = append(out, plain)
+	}
+	for _, p := range providers {
+		g := byProvider[p]
+		slices.SortStableFunc(g.Models, func(a, b modelOpt) int { return strings.Compare(a.Value, b.Value) })
+		out = append(out, *g)
+	}
+	return out
 }
 
 type runtimeOption struct {
 	Name, Label   string
 	Models        []string
-	Efforts       string // space separated, for the script
+	Groups        []modelGroup // for the script to copy when the runtime changes
+	Efforts       string       // space separated, for the script
 	ModelHint     string
 	DefaultModel  string
 	DefaultEffort string
@@ -329,10 +391,16 @@ func (f *agentForm) fill(rs []runtimeInfo) {
 	f.Runtimes = nil
 	for _, ri := range rs {
 		o := runtimeOption{Name: ri.Name, Label: ri.Label, Models: ri.Models, Efforts: strings.Join(ri.Efforts, " "), ModelHint: sentence(ri.ModelHint),
-			DefaultModel: ri.DefaultModel, DefaultEffort: ri.DefaultEffort, Online: ri.Online, Selected: ri.Name == f.Runtime}
+			DefaultModel: ri.DefaultModel, DefaultEffort: ri.DefaultEffort, Online: ri.Online, Selected: ri.Name == f.Runtime,
+			Groups: groupModels(ri.Models, "")}
 		if o.Selected {
 			f.Efforts = ri.Efforts
 			f.Current = o
+			f.ModelGroups = groupModels(ri.Models, f.Model)
+			if f.Model != "" && !slices.Contains(ri.Models, f.Model) {
+				// Keep a model the list does not know, so saving does not drop it.
+				f.CustomModel = f.Model
+			}
 		}
 		f.Runtimes = append(f.Runtimes, o)
 	}
@@ -340,7 +408,6 @@ func (f *agentForm) fill(rs []runtimeInfo) {
 		// Keep a value the runtime list does not know, so saving does not drop it.
 		f.Efforts = append(append([]string(nil), f.Efforts...), f.Effort)
 	}
-	f.ModelsList = "models-" + f.Runtime
 	if f.Scopes == nil {
 		f.Scopes = map[string]bool{}
 	}
@@ -355,7 +422,7 @@ func (f *agentForm) fill(rs []runtimeInfo) {
 }
 
 func formOfAgent(a apiAgent) agentForm {
-	f := agentForm{Handle: a.Handle, Name: a.Name, NewHandle: a.Handle, Runtime: a.Runtime, Model: a.Model, Effort: a.Effort,
+	f := agentForm{Handle: a.Handle, Name: a.Name, NewHandle: a.Handle, Role: a.Role, Runtime: a.Runtime, Model: a.Model, Effort: a.Effort,
 		Instructions: a.Instructions, Access: a.Access, MentionPolicy: a.MentionPolicy, Shared: a.Shared, Scopes: map[string]bool{}}
 	for _, s := range a.Scopes {
 		f.Scopes[s] = true
@@ -368,6 +435,7 @@ func readAgentForm(r *http.Request) agentForm {
 	f := agentForm{
 		Name:          strings.TrimSpace(r.PostFormValue("name")),
 		NewHandle:     strings.TrimPrefix(strings.TrimSpace(r.PostFormValue("handle")), "@"),
+		Role:          strings.Join(strings.Fields(r.PostFormValue("role")), " "),
 		Runtime:       r.PostFormValue("runtime"),
 		Model:         strings.TrimSpace(r.PostFormValue("model")),
 		Effort:        r.PostFormValue("effort"),
@@ -391,7 +459,7 @@ func readAgentForm(r *http.Request) agentForm {
 
 func (f agentForm) body() map[string]any {
 	return map[string]any{
-		"name": f.Name, "handle": f.NewHandle, "runtime": f.Runtime, "model": f.Model, "effort": f.Effort,
+		"name": f.Name, "handle": f.NewHandle, "role": f.Role, "runtime": f.Runtime, "model": f.Model, "effort": f.Effort,
 		"instructions": f.Instructions, "access": f.Access, "mention_policy": f.MentionPolicy, "shared": f.Shared,
 		"scopes": sortedKeys(f.Scopes),
 	}
@@ -400,7 +468,7 @@ func (f agentForm) body() map[string]any {
 // fieldOf guesses which field an API error is about.
 func fieldOf(msg string) string {
 	m := strings.ToLower(msg)
-	for _, f := range []string{"handle", "runtime", "model", "effort", "instructions", "access", "scope", "mention", "name"} {
+	for _, f := range []string{"role", "handle", "runtime", "model", "effort", "instructions", "access", "scope", "mention", "name"} {
 		if strings.Contains(m, f) {
 			if f == "scope" {
 				return "scopes"

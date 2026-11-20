@@ -14,6 +14,7 @@
         {{template "avatar" (av .Agent.AvatarURL .Agent.Initials true "lg")}}
         <div class="grow">
           <h2 class="page-title">{{.Agent.Name}}</h2>
+          {{if .Agent.Role}}<p class="agent-role">{{.Agent.Role}}</p>{{end}}
           <p class="agent-head-sub"><span class="mono">@{{.Agent.Handle}}</span> · owned by <span class="mono">@{{.Owner.Handle}}</span></p>
           <p class="agent-head-sub">
             <span class="runner{{if .Agent.Online}} is-online{{end}}"><span class="dot" aria-hidden="true"></span>{{if .Agent.Online}}runner online{{if .Agent.RunnerName}} · <span class="mono">{{.Agent.RunnerName}}</span>{{end}}{{else}}runner offline{{end}}</span>
@@ -42,6 +43,13 @@
             </div>
           </div>
 
+          <div class="field">
+            <label class="label" for="agent-role">Role <span class="optional">(optional)</span></label>
+            <input class="input" id="agent-role" name="role" type="text" value="{{$f.Role}}" maxlength="120" placeholder="Top engineer: code, bugs, tests, builds, architecture and security reviews." autocomplete="off" aria-describedby="agent-role-hint{{if eq $f.Field "role"}} agent-role-error{{end}}"{{if eq $f.Field "role"}} aria-invalid="true"{{end}}>
+            <span class="hint" id="agent-role-hint">One line describing what this agent handles. The router uses it to pick who answers messages that mention nobody.</span>
+            {{if eq $f.Field "role"}}<span class="field-error" id="agent-role-error">{{$f.Error}}</span>{{end}}
+          </div>
+
           <div class="form-grid form-grid-3">
             <div class="field">
               <label class="label" for="agent-runtime">Runtime</label>
@@ -52,10 +60,14 @@
               {{if eq $f.Field "runtime"}}<span class="field-error" id="agent-runtime-error">{{$f.Error}}</span>{{end}}
             </div>
             <div class="field">
-              <label class="label" for="agent-model">Model <span class="optional">(empty for the default)</span></label>
-              <input class="input input-mono" id="agent-model" name="model" type="text" value="{{$f.Model}}" list="{{$f.ModelsList}}" maxlength="120" placeholder="{{if $f.Current.DefaultModel}}{{$f.Current.DefaultModel}}{{else}}default{{end}}" autocomplete="off" autocapitalize="none" spellcheck="false" data-model aria-describedby="agent-model-hint{{if eq $f.Field "model"}} agent-model-error{{end}}"{{if eq $f.Field "model"}} aria-invalid="true"{{end}}>
+              <label class="label" for="agent-model">Model</label>
+              <select class="select select-mono" id="agent-model" name="model" data-model aria-describedby="agent-model-hint{{if eq $f.Field "model"}} agent-model-error{{end}}"{{if eq $f.Field "model"}} aria-invalid="true"{{end}}>
+                <option value="">Default{{with $f.Current.DefaultModel}} ({{.}}){{end}}</option>
+                {{with $f.CustomModel}}<option value="{{.}}" selected data-custom>{{.}} (custom)</option>{{end}}
+                {{template "model-options" $f.ModelGroups}}
+              </select>
               <span class="hint" id="agent-model-hint" data-model-hint>{{$f.Current.ModelHint}}</span>
-              {{range $f.Runtimes}}<datalist id="models-{{.Name}}">{{range .Models}}<option value="{{.}}">{{end}}</datalist>{{end}}
+              {{range $f.Runtimes}}<select hidden disabled aria-hidden="true" tabindex="-1" data-models-for="{{.Name}}">{{template "model-options" .Groups}}</select>{{end}}
               {{if eq $f.Field "model"}}<span class="field-error" id="agent-model-error">{{$f.Error}}</span>{{end}}
             </div>
             <div class="field">
@@ -222,3 +234,6 @@
     </div>
   </div>
 </main>{{end}}
+
+{{/* The model <option>s, grouped by provider. */}}
+{{define "model-options"}}{{range .}}{{if .Label}}<optgroup label="{{.Label}}">{{range .Models}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Value}}</option>{{end}}</optgroup>{{else}}{{range .Models}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Value}}</option>{{end}}{{end}}{{end}}{{end}}
