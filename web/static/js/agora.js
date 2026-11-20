@@ -610,6 +610,55 @@
     return iconCache;
   }
 
+  // ── drafts ─────────────────────────────────────────────────────────────
+  // Unsent text is kept in localStorage per reader, room and thread, so it
+  // survives switching rooms and reloads. A draft is removed when it is sent
+  // or emptied, and drafts untouched for 30 days are dropped.
+  var draftPrefix = 'agora.draft.';
+  var draftMaxAge = 30 * 24 * 3600 * 1000;
+  function store() {
+    try { return window.localStorage || null; } catch (e) { return null; }
+  }
+  function draftKey(roomID, threadID) {
+    return draftPrefix + (meID || me || '') + '.' + roomID + '.' + (threadID || '');
+  }
+  function draftGet(key) {
+    var ls = store();
+    if (!ls) { return ''; }
+    try {
+      var v = JSON.parse(ls.getItem(key) || 'null');
+      return v && typeof v.text === 'string' ? v.text : '';
+    } catch (e) { return ''; }
+  }
+  function draftSet(key, value) {
+    var ls = store();
+    if (!ls) { return; }
+    try {
+      if (value.replace(/\s+/g, '')) {
+        ls.setItem(key, JSON.stringify({ text: value, at: Date.now() }));
+      } else {
+        ls.removeItem(key);
+      }
+    } catch (e) {}
+  }
+  (function pruneDrafts() {
+    var ls = store();
+    if (!ls) { return; }
+    try {
+      var now = Date.now();
+      var old = [];
+      for (var i = 0; i < ls.length; i++) {
+        var k = ls.key(i);
+        if (k && k.indexOf(draftPrefix) === 0) {
+          var v = null;
+          try { v = JSON.parse(ls.getItem(k)); } catch (e) {}
+          if (!v || typeof v.at !== 'number' || now - v.at > draftMaxAge) { old.push(k); }
+        }
+      }
+      each(old, function (k) { ls.removeItem(k); });
+    } catch (e) {}
+  })();
+
   function setupComposer(form) {
     var ta = $('textarea', form);
     var filesBox = $('[data-files]', form);
@@ -621,6 +670,19 @@
     var uploads = [];
     var sending = false;
     var wantSend = false;
+    var draft = formRoom ? draftKey(formRoom, formThread) : '';
+
+    // Restore the unsent text, unless the server sent the form back with
+    // text of its own (a failed plain post).
+    if (draft) {
+      if (ta.value) {
+        draftSet(draft, ta.value);
+      } else {
+        ta.value = draftGet(draft);
+      }
+      on(ta, 'input', function () { draftSet(draft, ta.value); });
+      on(window, 'pagehide', function () { draftSet(draft, ta.value); });
+    }
 
     function showError(msg) {
       if (!errBox) { return; }
@@ -746,7 +808,11 @@
         form.className = form.className.replace(/\s*is-sending/g, '');
         if (err) { showError('The message was not sent. ' + err.message); return; }
         showError('');
-        ta.value = '';
+        // Keep anything typed while the message was on its way.
+        if (ta.value.replace(/\s+$/, '') === body) {
+          ta.value = '';
+        }
+        if (draft) { draftSet(draft, ta.value); }
         grow();
         each(uploads, function (u) { remove(u.el); });
         uploads = [];
