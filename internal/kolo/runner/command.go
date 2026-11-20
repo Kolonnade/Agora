@@ -116,6 +116,11 @@ func buildClaude(bin string, j *Job) (*Invocation, error) {
 	case AccessFull:
 		a = append(a, "--dangerously-skip-permissions")
 	}
+	if j.Run.access() != AccessFull {
+		// Keep Claude Code's own provider credentials out of the shell
+		// commands it runs.
+		inv.Env = append(inv.Env, "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1")
+	}
 	inv.Args = a
 	return inv, nil
 }

@@ -312,3 +312,13 @@ func TestPlainHTTPWarning(t *testing.T) {
 		}
 	}
 }
+
+func TestRunnerRefusesSecretEnv(t *testing.T) {
+	ta := newTestApp(t)
+	if code := ta.do("runner", "--env", "GITHUB_TOKEN"); code != exitUsage || !strings.Contains(ta.errb.String(), "--pass-env GITHUB_TOKEN") {
+		t.Errorf("exit %d: %s", code, ta.errb.String())
+	}
+	if code := ta.do("runner", "--print-systemd", "--pass-env", "GITHUB_TOKEN", "--unsandboxed-shell"); code != exitOK || !strings.Contains(ta.out.String(), "runner --pass-env GITHUB_TOKEN --unsandboxed-shell") {
+		t.Errorf("exit %d: %s %s", code, ta.out.String(), ta.errb.String())
+	}
+}

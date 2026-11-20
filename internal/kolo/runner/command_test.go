@@ -279,12 +279,3 @@ func TestParseOpenCode(t *testing.T) {
 		t.Errorf("%+v", r)
 	}
 }
-
-func TestCleanEnv(t *testing.T) {
-	env := CleanEnv([]string{"HOME=/h", "PATH=/bin", "AGORA_KEY=agora_secret", "AWS_PROFILE=x", "SECRET_THING=1", "LC_ALL=C",
-		"MY_VAR=1", "AGORA_RUN_TOKEN=old", "OPENCODE_CONFIG_CONTENT={}", "BATTY_PANE_ID=p"}, []string{"MY_VAR"})
-	want := []string{"HOME=/h", "PATH=/bin", "AWS_PROFILE=x", "LC_ALL=C", "MY_VAR=1"}
-	if !slices.Equal(env, want) {
-		t.Errorf("got %q want %q", env, want)
-	}
-}

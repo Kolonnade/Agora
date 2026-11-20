@@ -1,45 +1,134 @@
 package runner
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 )
 
-// envKeep are the variables passed through to the CLIs as they are: what a
-// shell, a login (Keychain, OAuth files under $HOME) and the CLIs' own
-// provider settings need. Everything else, including AGORA_KEY and the
-// runner's other secrets, is dropped.
-var envKeep = []string{
+// envBase are passed to every CLI: what a shell and a login (Keychain, OAuth
+// files under $HOME) need, and nothing secret.
+var envBase = []string{
 	"HOME", "USER", "LOGNAME", "SHELL", "PATH", "TMPDIR", "TERM", "TZ", "LANG",
-	"SSH_AUTH_SOCK", "__CF_USER_TEXT_ENCODING",
+	"__CF_USER_TEXT_ENCODING",
 	"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
-	"CODEX_HOME", "CLAUDE_CONFIG_DIR", "OPENROUTER_API_KEY",
 }
 
-// envKeepPrefix are passed through by prefix.
-var envKeepPrefix = []string{"LC_", "XDG_", "ANTHROPIC_", "CLAUDE_CODE_", "OPENAI_", "OPENCODE_", "AWS_", "GOOGLE_", "VERTEX_", "AZURE_"}
+// envBasePrefix are passed to every CLI by prefix.
+var envBasePrefix = []string{"LC_", "XDG_"}
 
-// envDrop are never passed through, even when a prefix matches.
+// envRuntime are what each CLI needs to reach its model provider: its own
+// settings and credentials, and nothing for the other CLIs. Names ending in
+// "_" are prefixes.
+var envRuntime = map[string][]string{
+	Claude:   {"ANTHROPIC_", "CLAUDE_CODE_", "CLAUDE_CONFIG_DIR", "DISABLE_TELEMETRY", "DISABLE_AUTOUPDATER"},
+	Codex:    {"OPENAI_", "CODEX_HOME", "CODEX_SANDBOX_", "AZURE_OPENAI_"},
+	OpenCode: {"OPENCODE_", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "LMSTUDIO_", "LM_STUDIO_", "OLLAMA_HOST"},
+}
+
+// Cloud credentials Claude Code needs only when it is set up to use Bedrock
+// or Vertex (CLAUDE_CODE_USE_BEDROCK / CLAUDE_CODE_USE_VERTEX).
+var (
+	envBedrock = []string{"AWS_"}
+	envVertex  = []string{"GOOGLE_", "GCLOUD_", "CLOUDSDK_", "CLOUD_ML_REGION", "VERTEX_"}
+)
+
+// envDrop are never passed through: the runner's own key and profile, and
+// what the runner sets itself.
 var envDrop = []string{"AGORA_KEY", "AGORA_URL", "KOLO_PROFILE", "OPENCODE_CONFIG_CONTENT", TokenEnv}
 
-// CleanEnv filters environ down to what the CLIs need, plus the names in
-// extra (from --env).
-func CleanEnv(environ, extra []string) []string {
+var secretNameRE = regexp.MustCompile(`(?i)(KEY|TOKEN|SECRET|PASSW|PWD|CREDENTIAL|AUTH|COOKIE|SESSION|PRIVATE|CERT)`)
+
+// secretPrefixes are variables that grant access to other systems even
+// when their names look harmless (AWS_PROFILE, GITHUB_*, SSH_AUTH_SOCK).
+var secretPrefixes = []string{"AWS_", "GITHUB_", "GH_", "GITLAB_", "GOOGLE_", "GCLOUD_", "AZURE_", "SSH_", "GPG_", "NPM_", "DOCKER_", "KUBE", "VAULT_", "DATABASE_", "PG", "MYSQL_", "REDIS_", "STRIPE_", "SLACK_"}
+
+// SecretName reports whether an environment variable's name suggests it
+// grants access to something: such variables pass to a CLI only with
+// --pass-env, and only for agents with full access.
+func SecretName(name string) bool {
+	if secretNameRE.MatchString(name) {
+		return true
+	}
+	for _, p := range secretPrefixes {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// EnvOptions says which variables a CLI gets.
+type EnvOptions struct {
+	// Runtime picks the provider variables; "" means every runtime's (for
+	// detecting the CLIs, which runs no agent).
+	Runtime string
+	// Extra are non-secret names from --env, passed to every run.
+	Extra []string
+	// Pass are names from --pass-env, passed only when Full is set.
+	Pass []string
+	Full bool
+}
+
+func matchAny(k string, names []string) bool {
+	for _, n := range names {
+		if strings.HasSuffix(n, "_") && strings.HasPrefix(k, n) || k == n {
+			return true
+		}
+	}
+	return false
+}
+
+// CleanEnv filters environ down to what a CLI needs. Everything else,
+// including AGORA_KEY, cloud and Git credentials, SSH agents and other
+// tools' API keys, is dropped.
+func CleanEnv(environ []string, o EnvOptions) []string {
+	allow := slices.Clone(envBase)
+	for _, p := range envBasePrefix {
+		allow = append(allow, p)
+	}
+	rts := AllRuntimes
+	if o.Runtime != "" {
+		rts = []string{o.Runtime}
+	}
+	for _, rt := range rts {
+		allow = append(allow, envRuntime[rt]...)
+	}
+	if slices.Contains(rts, Claude) {
+		for _, kv := range environ {
+			if v, ok := strings.CutPrefix(kv, "CLAUDE_CODE_USE_BEDROCK="); ok && truthy(v) {
+				allow = append(allow, envBedrock...)
+			}
+			if v, ok := strings.CutPrefix(kv, "CLAUDE_CODE_USE_VERTEX="); ok && truthy(v) {
+				allow = append(allow, envVertex...)
+			}
+		}
+	}
+	for _, n := range o.Extra {
+		if !SecretName(n) {
+			allow = append(allow, n)
+		}
+	}
+	if o.Full {
+		allow = append(allow, o.Pass...)
+	}
 	var out []string
 	for _, kv := range environ {
 		k, _, ok := strings.Cut(kv, "=")
 		if !ok || slices.Contains(envDrop, k) {
 			continue
 		}
-		keep := slices.Contains(envKeep, k) || slices.Contains(extra, k)
-		for _, p := range envKeepPrefix {
-			if strings.HasPrefix(k, p) {
-				keep = true
-			}
-		}
-		if keep {
+		if matchAny(k, allow) {
 			out = append(out, kv)
 		}
 	}
 	return out
+}
+
+func truthy(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }

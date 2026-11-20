@@ -17,6 +17,7 @@ import (
 
 const helpRunner = `usage: kolo runner [--profile name] [--name NAME] [--concurrency 3] [--timeout 20m]
                    [--runtime claude,codex,opencode] [--dir DIR] [--env NAME ...]
+                   [--pass-env NAME ...] [--no-full-from-others=false] [--unsandboxed-shell]
                    [--print-launchd | --print-systemd]
 
 Runs hosted Agora agents on this machine. The profile's key needs the
@@ -38,10 +39,27 @@ stopped after --timeout, or when it is cancelled in Agora. CLI sessions are
 kept per agent and room (state.json in --dir), so agents remember earlier
 turns.
 
-The CLIs run with a reduced environment (HOME, PATH, locale, proxies and
-provider variables such as ANTHROPIC_*, OPENAI_*, OPENCODE_*, AWS_*); --env
-NAME passes another variable through. Sign in to each CLI first as the user
-that runs kolo runner.
+Safety. Room messages are untrusted input: the prompt tells agents so,
+tells them never to share secrets or files from this machine, and says so
+explicitly when the person who woke the agent is not its owner. Before
+posting, the runner redacts obvious secrets (AWS, GitHub, OpenAI,
+Anthropic and Agora keys, private keys, NAME=secret lines) from the reply
+and from text files in outbox/, and never uploads files named like .env,
+*.pem, *.key, id_rsa or credentials*.
+
+The CLIs run with a reduced environment: HOME, PATH, locale and proxies,
+plus only their own provider variables (claude: ANTHROPIC_*, CLAUDE_CODE_*;
+codex: OPENAI_*; opencode: OPENCODE_*, OPENROUTER_API_KEY). Cloud, Git and
+SSH credentials (AWS_*, GITHUB_TOKEN, SSH_AUTH_SOCK, *_API_KEY, ...) are
+dropped. --env NAME passes another non-secret variable to every run;
+--pass-env NAME passes a secret one, and only to agents with full access.
+Sign in to each CLI first as the user that runs kolo runner.
+
+--no-full-from-others (on by default) runs an agent with full access at
+workspace access when someone other than its owner, or the owner's own
+agents, woke it; --no-full-from-others=false keeps full access and logs a
+warning each such run. OpenCode has no sandbox, so its workspace agents run
+as chat (no shell) unless --unsandboxed-shell is given.
 
 It talks to the profile's URL only (HTTPS, through HTTPS_PROXY if set),
 long-polls for at most 25 s at a time, and when the server is unreachable
@@ -60,7 +78,11 @@ func cmdRunner(a *app, args []string) error {
 	dir := f.String("dir", "", "runner directory (default ~/.local/share/agora-runner)")
 	var rts, envs list
 	f.Var(&rts, "runtime", "offer only these runtimes (repeatable or comma-separated)")
-	f.Var(&envs, "env", "pass this environment variable to the CLIs (repeatable)")
+	f.Var(&envs, "env", "pass this non-secret environment variable to the CLIs (repeatable)")
+	var passEnv list
+	f.Var(&passEnv, "pass-env", "pass this secret environment variable to agents with full access (repeatable)")
+	noFullFromOthers := f.Bool("no-full-from-others", true, "run full-access agents at workspace access when someone other than the owner woke them")
+	unsandboxed := f.Bool("unsandboxed-shell", false, "let workspace agents on runtimes without a sandbox (OpenCode) run shell commands")
 	launchd := f.Bool("print-launchd", false, "print a launchd LaunchAgent plist")
 	systemd := f.Bool("print-systemd", false, "print a systemd user unit")
 	if pos, err := f.parse(args); err != nil {
@@ -70,6 +92,11 @@ func cmdRunner(a *app, args []string) error {
 	}
 	if *concurrency < 1 {
 		return usagef("--concurrency must be at least 1")
+	}
+	for _, n := range envs {
+		if runner.SecretName(n) {
+			return usagef("--env %s looks like a secret; use --pass-env %s, which passes it only to agents with full access", n, n)
+		}
 	}
 	to, err := parseTimeout(*timeout)
 	if err != nil {
@@ -121,6 +148,8 @@ func cmdRunner(a *app, args []string) error {
 		Dir:         d,
 		Detector:    &runner.Detector{Only: only},
 		ExtraEnv:    envs,
+		PassEnv:     passEnv,
+		Policy:      runner.Policy{FullFromOthers: !*noFullFromOthers, UnsandboxedShell: *unsandboxed},
 		Logf:        func(format string, args ...any) { logger.Printf(format, args...) },
 	}
 	if to == 0 {
@@ -129,6 +158,15 @@ func cmdRunner(a *app, args []string) error {
 	logger.Printf("%s as profile %q at %s", n, res.Name, res.URL)
 	if w := plainHTTPWarning(res.URL); w != "" {
 		logger.Printf("%s", w)
+	}
+	if !*noFullFromOthers {
+		logger.Printf("WARNING: --no-full-from-others=false: agents with full access keep it when other people or their agents wake them")
+	}
+	if *unsandboxed {
+		logger.Printf("WARNING: --unsandboxed-shell: OpenCode agents with workspace access can run shell commands without a sandbox")
+	}
+	if len(passEnv) > 0 {
+		logger.Printf("passing %s to agents with full access", strings.Join(passEnv, ", "))
 	}
 	err = r.Run(a.ctx)
 	if a.ctx.Err() != nil {

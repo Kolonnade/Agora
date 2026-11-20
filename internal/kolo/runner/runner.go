@@ -20,6 +20,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 )
@@ -39,9 +40,15 @@ type Runner struct {
 	// Dir is the runner's directory (default ~/.local/share/agora-runner).
 	Dir      string
 	Detector *Detector
-	// ExtraEnv names more environment variables to pass to the CLIs.
+	// ExtraEnv names more environment variables to pass to the CLIs
+	// (non-secret names only; see SecretName).
 	ExtraEnv []string
-	Logf     func(format string, args ...any)
+	// PassEnv names variables passed only to agents running with full
+	// access (the owner's opt-in for credentials such as GITHUB_TOKEN).
+	PassEnv []string
+	// Policy is what the runner allows beyond the agents' settings.
+	Policy Policy
+	Logf   func(format string, args ...any)
 
 	// HeartbeatEvery is how often the runner and each run report in
 	// (default 30s). ClaimWait is the long-poll in seconds (default 25).
@@ -55,6 +62,8 @@ type Runner struct {
 	mu      sync.Mutex
 	agentMu map[string]*sync.Mutex
 	agents  string // last reported served agents, for logging changes
+	// ownAgents are the ids of the agents this runner serves: the owner's.
+	ownAgents map[string]bool
 	// urlNoted is set once the server's own URL was found to differ.
 	urlNoted bool
 }
@@ -112,11 +121,13 @@ func (r *Runner) Run(ctx context.Context) error {
 		r.Environ = os.Environ()
 	}
 	if r.Detector.Env == nil {
-		r.Detector.Env = CleanEnv(r.Environ, r.ExtraEnv)
+		r.Detector.Env = CleanEnv(r.Environ, EnvOptions{Extra: r.ExtraEnv})
 	}
 	if err := os.MkdirAll(r.Dir, 0o700); err != nil {
 		return err
 	}
+	// Work directories hold agents' files and sessions: only this user.
+	_ = os.Chmod(r.Dir, 0o700)
 	st, err := LoadState(filepath.Join(r.Dir, "state.json"))
 	if err != nil {
 		return err
@@ -296,6 +307,7 @@ func (r *Runner) heartbeat(ctx context.Context) error {
 	rts := r.Detector.Get(ctx)
 	var out struct {
 		Agents []struct {
+			ID     string `json:"id"`
 			Handle string `json:"handle"`
 		} `json:"agents"`
 	}
@@ -306,9 +318,16 @@ func (r *Runner) heartbeat(ctx context.Context) error {
 		return err
 	}
 	var hs []string
+	own := map[string]bool{}
 	for _, a := range out.Agents {
 		hs = append(hs, "@"+a.Handle)
+		if a.ID != "" {
+			own[a.ID] = true
+		}
 	}
+	r.mu.Lock()
+	r.ownAgents = own
+	r.mu.Unlock()
 	sort.Strings(hs)
 	s := strings.Join(hs, " ")
 	r.mu.Lock()
@@ -479,10 +498,22 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	if bin == "" {
 		return nil, fmt.Errorf("%s is not installed on runner %s", rt, r.Name)
 	}
+	r.mu.Lock()
+	run.ownAgents = r.ownAgents
+	r.mu.Unlock()
+	for _, n := range r.Policy.Decide(run) {
+		r.logf("run %s: %s", short(run.ID), n)
+	}
+	if !run.FromOwner() {
+		r.logf("run %s: requested by %s, not the owner (access %s)", short(run.ID), run.Requester(), run.access())
+	}
 	work := r.WorkDir(run)
 	outbox := filepath.Join(work, "outbox")
 	if err := os.MkdirAll(outbox, 0o700); err != nil {
 		return nil, err
+	}
+	for _, d := range []string{filepath.Dir(work), work, outbox} {
+		_ = os.Chmod(d, 0o700)
 	}
 	stateDir := filepath.Join(r.Dir, ".runs", safeName(run.ID, "run"))
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
@@ -496,7 +527,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	// run must not be able to send its token somewhere else.
 	mcpURL := r.Client.BaseURL + "/mcp"
 	r.noteURL(run)
-	env := CleanEnv(r.Environ, r.ExtraEnv)
+	env := CleanEnv(r.Environ, EnvOptions{Runtime: rt, Extra: r.ExtraEnv, Pass: r.PassEnv, Full: run.access() == AccessFull})
 	codexHome := codexHome(r.Detector.home(), env)
 	agentKey := orStr(run.Agent.ID, run.Agent.Handle)
 	roomKey := orStr(run.Room.ID, run.Room.Slug)
@@ -754,7 +785,10 @@ func (r *Runner) deliver(ctx context.Context, run *Run, tag string, out *Output,
 		}
 	}
 	fail := func(err error) {
-		msg := err.Error()
+		msg, kinds := Redact(err.Error())
+		if len(kinds) > 0 {
+			r.logf("%s: redacted %s from the error", tag, strings.Join(kinds, ", "))
+		}
 		r.logf("%s: failed: %s", tag, truncate(msg, 500))
 		if _, perr := post("⚠️ run failed: "+truncate(oneLine(msg), 300), nil); perr != nil {
 			r.logf("%s: posting the error: %v", tag, perr)
@@ -765,16 +799,40 @@ func (r *Runner) deliver(ctx context.Context, run *Run, tag string, out *Output,
 		fail(runErr)
 		return
 	}
-	reply := FinalReply(out.Text)
+	reply, kinds := Redact(FinalReply(out.Text))
+	if len(kinds) > 0 {
+		r.logf("%s: redacted %s from the reply", tag, strings.Join(kinds, ", "))
+	}
 	var ids []string
 	var uploaded []string
 	var notes []string
-	for i, f := range out.Files {
-		if i >= maxAttachments {
-			notes = append(notes, fmt.Sprintf("(%d more files not attached)", len(out.Files)-maxAttachments))
+	var blocked []string
+	n := 0
+	for _, f := range out.Files {
+		if BlockedFile(f) {
+			r.logf("%s: not uploading %s: the name looks like a secrets file", tag, filepath.Base(f))
+			notes = append(notes, fmt.Sprintf("(not attached: %s looks like a secrets file)", filepath.Base(f)))
+			blocked = append(blocked, f)
+			continue
+		}
+		if n >= maxAttachments {
+			notes = append(notes, fmt.Sprintf("(%d more files not attached)", len(out.Files)-n))
 			break
 		}
-		as, _, err := rc.Upload(ctx, room, f, "", "")
+		n++
+		src, kinds, err := redactFile(f, r.Dir, run.ID)
+		if err != nil {
+			r.logf("%s: checking %s: %v", tag, filepath.Base(f), err)
+			notes = append(notes, fmt.Sprintf("(could not attach %s)", filepath.Base(f)))
+			continue
+		}
+		if len(kinds) > 0 {
+			r.logf("%s: redacted %s from %s before uploading", tag, strings.Join(kinds, ", "), filepath.Base(f))
+		}
+		as, _, err := rc.Upload(ctx, room, src, filepath.Base(f), "")
+		if src != f {
+			os.RemoveAll(filepath.Dir(src))
+		}
 		if err != nil {
 			r.logf("%s: uploading %s: %v", tag, filepath.Base(f), err)
 			notes = append(notes, fmt.Sprintf("(could not attach %s: %s)", filepath.Base(f), truncate(err.Error(), 200)))
@@ -797,18 +855,22 @@ func (r *Runner) deliver(ctx context.Context, run *Run, tag string, out *Output,
 		return
 	}
 	moveSent(uploaded, out.Outbox)
+	moveAside(blocked, out.Outbox, "blocked")
 	r.logf("%s: replied (%d attachments)", tag, len(ids))
 	finish("done", "", id)
 }
 
 // moveSent moves uploaded outbox files into outbox/sent, so they are not
 // attached again.
-func moveSent(files []string, outbox map[string]bool) {
+func moveSent(files []string, outbox map[string]bool) { moveAside(files, outbox, "sent") }
+
+// moveAside moves outbox files into outbox/<sub>.
+func moveAside(files []string, outbox map[string]bool, sub string) {
 	for _, f := range files {
 		if !outbox[f] {
 			continue
 		}
-		sent := filepath.Join(filepath.Dir(f), "sent")
+		sent := filepath.Join(filepath.Dir(f), sub)
 		if os.MkdirAll(sent, 0o700) != nil {
 			continue
 		}
@@ -819,4 +881,54 @@ func moveSent(files []string, outbox map[string]bool) {
 		}
 		_ = os.Rename(f, dst)
 	}
+}
+
+// maxRedactSize bounds the files scanned for secrets; larger text files are
+// scanned up to this size and refused if a secret shows up.
+const maxRedactSize = 16 << 20
+
+// redactFile scans a text file for secrets. It returns the path to upload:
+// f itself when it is clean or not text, else a redacted copy under the
+// runner's directory (the caller removes it).
+func redactFile(f, dir, runID string) (string, []string, error) {
+	b, err := os.ReadFile(f)
+	if err != nil {
+		return "", nil, err
+	}
+	if len(b) > maxRedactSize || !looksText(b) {
+		return f, nil, nil
+	}
+	clean, kinds := Redact(string(b))
+	if len(kinds) == 0 {
+		return f, nil, nil
+	}
+	tmpDir := filepath.Join(dir, ".runs", safeName(runID, "run")+"-redacted")
+	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
+		return "", nil, err
+	}
+	out := filepath.Join(tmpDir, filepath.Base(f))
+	if err := os.WriteFile(out, []byte(clean), 0o600); err != nil {
+		return "", nil, err
+	}
+	return out, kinds, nil
+}
+
+// looksText reports whether b starts as UTF-8 text without NUL bytes.
+func looksText(b []byte) bool {
+	head := b
+	if len(head) > 8192 {
+		head = head[:8192]
+	}
+	for i := 0; i < len(head); {
+		c, size := utf8.DecodeRune(head[i:])
+		if c == 0 {
+			return false
+		}
+		if c == utf8.RuneError && size == 1 {
+			// A rune cut off by the 8 KiB window is fine.
+			return len(head) < len(b) && len(head)-i < utf8.UTFMax
+		}
+		i += size
+	}
+	return true
 }
