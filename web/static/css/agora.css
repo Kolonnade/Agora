@@ -645,6 +645,7 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .hero-lede { max-width: 54ch; color: var(--text-muted); font-size: var(--fs-md); }
 .hero-actions { margin-top: var(--space-5); }
 .hero-actions .hint { margin-top: var(--space-2); }
+.hero-buttons { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-bottom: var(--space-3); }
 .features { display: grid; grid-template-columns: repeat(3, 1fr); grid-gap: var(--space-4); gap: var(--space-4); margin-top: var(--space-6); }
 .feature h3 { margin: var(--space-1) 0; }
 .feature p { color: var(--text-muted); }
