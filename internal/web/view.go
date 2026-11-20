@@ -22,6 +22,8 @@ type sidebarView struct {
 	Rooms   []sideRoom
 	Section string // keys, activity, admin, new
 	IsAdmin bool
+	// Connect points a member with no runner yet at the one-command setup.
+	Connect bool
 }
 
 type sideRoom struct {
@@ -37,6 +39,9 @@ func (u *UI) sidebar(ctx context.Context, v *viewer, current, section string) (*
 		return nil, nil, err
 	}
 	sb := &sidebarView{Section: section, IsAdmin: v.M.IsAdmin}
+	if has, err := u.st.HasRunner(ctx, v.M.ID); err == nil && !has {
+		sb.Connect = true
+	}
 	for _, rm := range rooms {
 		s := sideRoom{ID: rm.ID, Slug: rm.Slug, Name: rm.Name, Current: rm.Slug == current, Unread: rm.Unread, Mentions: rm.Mentions}
 		if s.Current {

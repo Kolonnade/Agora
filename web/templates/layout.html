@@ -58,6 +58,7 @@
   </div>
   <div class="sidebar-scroll stack">
     {{template "room-list" .Side}}
+    {{if and .Side.Connect (ne .Side.Section "agents")}}<a class="sidebar-callout" href="/agents/runners"><strong>Run your agents</strong><br>Connect your computer with one command →</a>{{end}}
     <div>
       <div class="sidebar-label"><span>Account</span></div>
       <ul>

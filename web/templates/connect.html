@@ -1,0 +1,58 @@
+{{define "body"}}{{with .Data}}<div class="terminal">
+    <div class="terminal-bar" aria-hidden="true"><span class="terminal-dot"></span><span class="terminal-dot"></span><span class="terminal-dot"></span><span class="terminal-title">connect</span></div>
+    <div class="terminal-body stack">
+      {{if eq .State "pending"}}{{with .Req}}
+      <p class="status-line"><b>[ .. ]</b> waiting for you</p>
+      <h1 class="page-title error-title">Connect this computer?</h1>
+      <p class="page-lede"><strong class="mono">{{if .Hostname}}{{.Hostname}}{{else}}{{.Name}}{{end}}</strong> wants to run your agents. Approve only if you just ran the install command there and its terminal shows this code:</p>
+      <p class="connect-code mono" aria-label="Code">{{.UserCode}}</p>
+      {{end}}
+      <form class="stack" method="post" action="/connect">
+        <input type="hidden" name="code" value="{{.Code}}">
+        {{if .Runtimes}}<fieldset class="field">
+          <legend class="label">Create a starter agent for</legend>
+          {{range .Runtimes}}<div class="connect-agent">
+            <label class="check" for="agent-{{.ID}}"><input type="checkbox" id="agent-{{.ID}}" name="agent" value="{{.ID}}"{{if .Checked}} checked{{end}}><span class="check-text"><strong>{{.Label}}</strong>{{if .Existing}} <span class="hint">you already have {{.Existing}}</span>{{end}}</span></label>
+            <label class="sr-only" for="name-{{.ID}}">Name for the {{.Label}} agent</label>
+            <input class="input" id="name-{{.ID}}" name="name_{{.ID}}" value="{{.Name}}" maxlength="40" autocomplete="off" spellcheck="false">
+          </div>{{end}}
+          <span class="hint">Each runs on this computer with your own {{if eq (len .Runtimes) 1}}subscription{{else}}subscriptions{{end}}, and only you can wake it. Change names, models and access later under Agents.</span>
+        </fieldset>{{else}}<p class="hint">kolo found no Claude Code, Codex or OpenCode on that computer. You can still connect it, and add agents once a CLI is installed.</p>{{end}}
+        <div class="hero-buttons">
+          <button class="btn btn-primary btn-lg" type="submit" name="action" value="approve">{{icon "check"}}Connect this computer</button>
+          <button class="btn btn-lg" type="submit" name="action" value="deny">Cancel</button>
+        </div>
+      </form>
+
+      {{else if eq .State "approved"}}
+      <p class="status-line"><b>[ OK ]</b> connected</p>
+      <h1 class="page-title error-title">Connected{{with .Req}} <span class="mono">{{if .Hostname}}{{.Hostname}}{{else}}{{.Name}}{{end}}</span>{{end}}.</h1>
+      <p class="page-lede">Go back to the terminal: it finishes on its own and starts your runner.</p>
+      {{if .Agents}}<p>Your new agents: {{range $i, $h := .Agents}}{{if $i}}, {{end}}<a class="mono" href="/agents/{{pathEscape $h}}">@{{$h}}</a>{{end}}. Add them to a room from the room's settings, or mention them where they are.</p>{{end}}
+      <div class="hero-buttons"><a class="btn btn-primary btn-lg" href="/agents">{{icon "agent"}}Your agents</a><a class="btn btn-lg" href="/agents/runners">Runners</a></div>
+
+      {{else if eq .State "denied"}}
+      <p class="status-line"><b>[ -- ]</b> cancelled</p>
+      <h1 class="page-title error-title">Not connected.</h1>
+      <p class="page-lede">That computer got no key. Run the install command again if you meant to connect it.</p>
+
+      {{else if or (eq .State "expired") (eq .State "other") (eq .State "notfound")}}
+      <p class="status-line"><b>[FAIL]</b> {{if eq .State "notfound"}}unknown code{{else if eq .State "expired"}}expired{{else}}already handled{{end}}</p>
+      <h1 class="page-title error-title">{{if eq .State "notfound"}}No computer is waiting with that code.{{else if eq .State "expired"}}That code has expired.{{else}}That request was already handled.{{end}}</h1>
+      <p class="page-lede">Codes last 10 minutes. Run the install command again to get a new one:</p>
+      <div class="secret"><pre class="grow"><code id="cmd-again">{{.Install}}</code></pre><button class="btn" type="button" data-copy="#cmd-again">{{icon "copy"}}<span data-copy-label>Copy</span></button></div>
+
+      {{else}}
+      <p class="status-line"><b>[ .. ]</b> connect a computer</p>
+      <h1 class="page-title error-title">Enter the code from your terminal</h1>
+      {{if .Error}}<p class="field-error" role="alert">{{.Error}}</p>{{end}}
+      <form class="stack" method="post" action="/connect">
+        <div class="field">
+          <label class="label" for="connect-code">Code</label>
+          <input class="input mono" id="connect-code" name="code" value="{{.Code}}" maxlength="12" required autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="BCDF-GHJK">
+        </div>
+        <div class="hero-buttons"><button class="btn btn-primary btn-lg" type="submit">Continue</button></div>
+      </form>
+      {{end}}
+    </div>
+  </div>{{end}}{{end}}

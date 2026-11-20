@@ -157,6 +157,8 @@ type runnersData struct {
 	Error     string
 	// QueueTTL says how long a mention waits for a runner ("" when forever).
 	QueueTTL string
+	// Install is the one-command setup (connect.go).
+	Install string
 	// Commands for each step, with this server's URL filled in.
 	Mac, Linux, Config, Workspace, Start, Launchd, Systemd string
 }
@@ -215,7 +217,7 @@ func (u *UI) renderRunners(w http.ResponseWriter, r *http.Request, v *viewer, st
 		return
 	}
 	base := u.cfg.BaseURL
-	d := &runnersData{BaseURL: base, Downloads: u.downloads(), Created: created, Error: errMsg}
+	d := &runnersData{BaseURL: base, Downloads: u.downloads(), Created: created, Error: errMsg, Install: u.InstallCommand()}
 	if u.cfg.RunQueueTTL > 0 {
 		d.QueueTTL = duration(u.cfg.RunQueueTTL)
 	}

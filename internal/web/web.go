@@ -77,7 +77,7 @@ type UI struct {
 
 // pageFiles are the templates under web/templates that are full pages. Each
 // is parsed together with layout.html.
-var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agent", "runners", "profile", "join", "invites"}
+var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agent", "runners", "profile", "join", "invites", "connect"}
 
 // New parses the templates and fingerprints the static files.
 func New(cfg Config) (*UI, error) {
@@ -256,6 +256,13 @@ func (u *UI) Register(mux *http.ServeMux) {
 	post("/agents/runners/key", u.createRunnerKey)
 	post("/agents/runners/{id}/revoke", u.revokeRunner)
 	mux.HandleFunc("GET /downloads/{file}", u.serveDownload)
+	// One-command setup: the install script and the connect flow
+	// (connect.go). The two API calls need no key: kolo has none yet.
+	mux.HandleFunc("GET /install", u.serveInstall)
+	mux.HandleFunc("POST /api/v1/connect", u.createConnect)
+	mux.HandleFunc("POST /api/v1/connect/poll", u.pollConnect)
+	get("/connect", u.connectPage)
+	post("/connect", u.decideConnect)
 	post("/agents", u.createAgent)
 	get("/agents/{agent}", u.agentPage)
 	post("/agents/{agent}", u.updateAgent)

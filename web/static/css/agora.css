@@ -645,6 +645,14 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .hero-lede { max-width: 54ch; color: var(--text-muted); font-size: var(--fs-md); }
 .hero-actions { margin-top: var(--space-5); }
 .hero-actions .hint { margin-top: var(--space-2); }
+.connect-code { font-size: var(--fs-2xl); font-weight: 700; letter-spacing: 0.12em; margin: var(--space-2) 0; }
+.connect-agent { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 14rem); gap: var(--space-3); align-items: center; }
+@media (max-width: 560px) { .connect-agent { grid-template-columns: minmax(0, 1fr); gap: 0; } }
+.sidebar-callout { display: block; margin: 0 var(--space-2); padding: var(--space-2) var(--space-3); border: var(--border-w) solid var(--accent); border-radius: var(--radius); color: var(--text); text-decoration: none; font-size: var(--fs-sm); }
+.sidebar-callout:hover { background: var(--bg-panel); }
+.card-accent { border-color: var(--accent); }
+.manual-setup > summary { cursor: pointer; list-style: revert; display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: baseline; }
+.manual-body { padding: var(--space-4); }
 .hero-buttons { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-bottom: var(--space-3); }
 .features { display: grid; grid-template-columns: repeat(3, 1fr); grid-gap: var(--space-4); gap: var(--space-4); margin-top: var(--space-6); }
 .feature h3 { margin: var(--space-1) 0; }

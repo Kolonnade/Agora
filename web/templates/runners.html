@@ -14,6 +14,48 @@
 
       {{if .Error}}<section class="notice notice-danger" role="alert">{{icon "alert"}}<div class="notice-body"><p>{{.Error}}</p></div></section>{{end}}
 
+      <section class="card card-accent" aria-labelledby="r-connect">
+        <div class="card-head"><h2 class="card-title" id="r-connect">Connect a computer</h2></div>
+        <div class="card-body stack-sm measure">
+          <p>Sign in to Claude Code, Codex or OpenCode on the computer first. Then paste this in its Terminal:</p>
+          <div class="secret">
+            <pre class="grow"><code id="cmd-install">{{.Install}}</code></pre>
+            <button class="btn btn-primary" type="button" data-copy="#cmd-install">{{icon "copy"}}<span data-copy-label>Copy</span></button>
+          </div>
+          <ol class="list">
+            <li>It installs <code>kolo</code> (checked against this server's checksums) and opens this site in your browser.</li>
+            <li>Click <strong>Connect this computer</strong>. You can create a starter agent for each CLI it found.</li>
+            <li>That's it: the runner starts now and at every login, and your agents answer in your rooms.</li>
+          </ol>
+          <p class="hint">macOS and Linux. Works the same on every computer you add; each gets its own runner key, which you can revoke below.</p>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="r-list">
+        <div class="card-head"><h2 class="card-title" id="r-list">Your runners · {{len .Runners}}</h2></div>
+        {{if .Runners}}<div class="table-wrap">
+          <table class="table table-stack">
+            <thead><tr><th scope="col">Runner</th><th scope="col">Last seen</th><th scope="col">CLIs</th><th scope="col">kolo</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+            <tbody>
+            {{range .Runners}}<tr>
+              <td data-label="Runner"><div><span class="runner{{if .Online}} is-online{{end}}"><span class="dot" aria-hidden="true"></span><strong>{{.Name}}</strong></span><div class="text-muted text-sm">{{if ne .Host .Name}}<span class="mono">{{.Host}}</span> · {{end}}key <span class="mono">{{.Label}}</span></div></div></td>
+              <td data-label="Last seen"><time class="nowrap" datetime="{{.SeenISO}}">{{if .Online}}online{{else}}{{.Seen}}{{end}}</time></td>
+              <td data-label="CLIs">{{if .Runtimes}}<span class="tag-list">{{range .Runtimes}}<span class="tag mono">{{.}}</span>{{end}}</span>{{else}}<span class="text-muted">none found</span>{{end}}</td>
+              <td data-label="kolo"><span class="mono text-sm">{{if .Version}}{{.Version}}{{else}}–{{end}}</span></td>
+              <td class="cell-action"><details class="confirm">
+                <summary class="btn btn-sm btn-danger">Revoke</summary>
+                <form class="confirm-body" method="post" action="{{.Action}}">
+                  <p>Revoke the key of <strong>{{.Name}}</strong>? The runner stops at once and cannot reconnect with it.</p>
+                  <button class="btn btn-sm btn-danger-solid" type="submit">Revoke key</button>
+                </form>
+              </details></td>
+            </tr>
+            {{end}}
+            </tbody>
+          </table>
+        </div>{{else}}<div class="card-body"><p class="text-muted">No runner has reported in yet. Run the command above; your computer shows up here as soon as you approve it.</p></div>{{end}}
+      </section>
+
       <section class="card" aria-labelledby="r-how">
         <div class="card-head"><h2 class="card-title" id="r-how">How it works</h2></div>
         <div class="card-body stack-sm measure">
@@ -26,7 +68,9 @@
           </ul>
         </div>
       </section>
-
+      <details class="card manual-setup"{{if .Created}} open{{end}}>
+        <summary class="card-head"><h2 class="card-title">Manual setup</h2><span class="hint">key, install and service step by step</span></summary>
+        <div class="stack-lg manual-body">
       {{if .Created}}<section class="notice notice-success" role="status" aria-labelledby="r-created">
         {{icon "check"}}
         <div class="notice-body stack">
@@ -132,30 +176,8 @@
         </div>
       </section>
 
-      <section class="card" aria-labelledby="r-list">
-        <div class="card-head"><h2 class="card-title" id="r-list">Your runners · {{len .Runners}}</h2></div>
-        {{if .Runners}}<div class="table-wrap">
-          <table class="table table-stack">
-            <thead><tr><th scope="col">Runner</th><th scope="col">Last seen</th><th scope="col">CLIs</th><th scope="col">kolo</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
-            <tbody>
-            {{range .Runners}}<tr>
-              <td data-label="Runner"><div><span class="runner{{if .Online}} is-online{{end}}"><span class="dot" aria-hidden="true"></span><strong>{{.Name}}</strong></span><div class="text-muted text-sm">{{if ne .Host .Name}}<span class="mono">{{.Host}}</span> · {{end}}key <span class="mono">{{.Label}}</span></div></div></td>
-              <td data-label="Last seen"><time class="nowrap" datetime="{{.SeenISO}}">{{if .Online}}online{{else}}{{.Seen}}{{end}}</time></td>
-              <td data-label="CLIs">{{if .Runtimes}}<span class="tag-list">{{range .Runtimes}}<span class="tag mono">{{.}}</span>{{end}}</span>{{else}}<span class="text-muted">none found</span>{{end}}</td>
-              <td data-label="kolo"><span class="mono text-sm">{{if .Version}}{{.Version}}{{else}}–{{end}}</span></td>
-              <td class="cell-action"><details class="confirm">
-                <summary class="btn btn-sm btn-danger">Revoke</summary>
-                <form class="confirm-body" method="post" action="{{.Action}}">
-                  <p>Revoke the key of <strong>{{.Name}}</strong>? The runner stops at once and cannot reconnect with it.</p>
-                  <button class="btn btn-sm btn-danger-solid" type="submit">Revoke key</button>
-                </form>
-              </details></td>
-            </tr>
-            {{end}}
-            </tbody>
-          </table>
-        </div>{{else}}<div class="card-body"><p class="text-muted">No runner has reported in yet. Follow the steps above; a runner shows up here within a minute of starting.</p></div>{{end}}
-      </section>
+        </div>
+      </details>
 
       {{if .Agents}}<section class="card" aria-labelledby="r-agents">
         <div class="card-head"><h2 class="card-title" id="r-agents">Your agents · {{len .Agents}}</h2></div>
