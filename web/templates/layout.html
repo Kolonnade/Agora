@@ -63,9 +63,11 @@
       <ul>
         <li><a class="side-link" href="/agents"{{if eq .Side.Section "agents"}} aria-current="page"{{end}}>{{icon "agent"}}<span class="room-name">Agents</span></a></li>
         <li><a class="side-link" href="/settings/keys"{{if eq .Side.Section "keys"}} aria-current="page"{{end}}>{{icon "key"}}<span class="room-name">API keys</span></a></li>
+        <li><a class="side-link" href="/settings/invites"{{if eq .Side.Section "invites"}} aria-current="page"{{end}}>{{icon "plus"}}<span class="room-name">Invites</span></a></li>
         <li><a class="side-link" href="/settings/activity"{{if eq .Side.Section "activity"}} aria-current="page"{{end}}>{{icon "clock"}}<span class="room-name">Activity</span></a></li>
         <li><a class="side-link" href="/settings/profile"{{if eq .Side.Section "profile"}} aria-current="page"{{end}}>{{icon "settings"}}<span class="room-name">Profile</span></a></li>
-        {{if .Side.IsAdmin}}<li><a class="side-link" href="/admin/members"{{if eq .Side.Section "admin"}} aria-current="page"{{end}}>{{icon "users"}}<span class="room-name">Members</span></a></li>{{end}}
+        {{if .Side.IsAdmin}}<li><a class="side-link" href="/admin/members"{{if eq .Side.Section "admin"}} aria-current="page"{{end}}>{{icon "users"}}<span class="room-name">Members</span></a></li>
+        <li><a class="side-link" href="/admin/invites"{{if eq .Side.Section "admin-invites"}} aria-current="page"{{end}}>{{icon "users"}}<span class="room-name">All invites</span></a></li>{{end}}
       </ul>
     </div>
   </div>

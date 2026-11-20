@@ -4,7 +4,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -25,7 +24,6 @@ import (
 	s3store "github.com/Kolonnade/Poikile/store/s3"
 	"github.com/Kolonnade/Portiko/provider"
 	"github.com/Kolonnade/Portiko/rp"
-	"github.com/Kolonnade/Portiko/rp/session"
 	"github.com/Kolonnade/Portiko/rp/session/pgstore"
 
 	"github.com/Kolonnade/Agora/internal/api"
@@ -114,7 +112,7 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 	// without) the public URL routing back to this process.
 	var rpHTTP *http.Client
 	if c.Embedded != nil {
-		if s.IdP, err = idp.Start(ctx, c, pool, log); err != nil {
+		if s.IdP, err = idp.Start(ctx, c, pool, log, s.registrationPolicy()); err != nil {
 			return nil, err
 		}
 		rpHTTP = idp.Loopback(c.Issuer, s.IdP.Handler())
@@ -128,16 +126,9 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 		Scopes:      []string{"profile", "email"},
 		Insecure:    c.Insecure,
 		CookieKey:   c.CookieKey,
-		OnSignIn: func(ctx context.Context, sess *session.Session) error {
-			m, err := st.UpsertMember(ctx, sess.Subject, sess.Email, sess.Name, sess.Avatar)
-			if err != nil {
-				return err
-			}
-			if m.Status != "active" {
-				return errors.New("this account is disabled in Agora")
-			}
-			return nil
-		},
+		// Records the member, admitting a new one only through an invite
+		// when sign-up is invite-only (signup.go).
+		OnSignIn: s.onSignIn,
 	})
 	if err != nil {
 		return nil, err
@@ -181,6 +172,7 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 		Posted:        s.System1.Posted,
 
 		AllowSharedAgents: c.AllowSharedAgents,
+		Invites:           s.inviteSettings(),
 	})
 	s.API.SetStream(hub.Handler())
 
@@ -194,7 +186,8 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 	}
 
 	ui, err := web.New(web.Config{Store: st, API: s.API, RP: rpc, BaseURL: c.BaseURL, Log: log, Version: Version, Insecure: c.Insecure,
-		AllowSharedAgents: c.AllowSharedAgents, DownloadsDir: c.DownloadsDir, RunQueueTTL: c.RunQueueTTL})
+		AllowSharedAgents: c.AllowSharedAgents, DownloadsDir: c.DownloadsDir, RunQueueTTL: c.RunQueueTTL,
+		Invites: s.inviteSettings(), InviteOnly: c.InviteOnly()})
 	if err != nil {
 		return nil, err
 	}

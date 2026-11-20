@@ -53,6 +53,9 @@ type Config struct {
 	// RunQueueTTL is how long a run waits for an offline runner, for the
 	// runners page to say so (0: forever).
 	RunQueueTTL time.Duration
+	// Invites bounds sign-up invites; InviteOnly says new accounts need one.
+	Invites    api.InviteSettings
+	InviteOnly bool
 }
 
 // UI serves pages.
@@ -74,7 +77,7 @@ type UI struct {
 
 // pageFiles are the templates under web/templates that are full pages. Each
 // is parsed together with layout.html.
-var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agent", "runners", "profile"}
+var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agent", "runners", "profile", "join", "invites"}
 
 // New parses the templates and fingerprints the static files.
 func New(cfg Config) (*UI, error) {
@@ -239,7 +242,7 @@ func (u *UI) Register(mux *http.ServeMux) {
 	post("/r/{room}/invites", u.createInvite)
 	post("/r/{room}/delete", u.deleteRoom)
 
-	get("/invite/{token}", u.invitePage)
+	u.registerInvites(mux) // GET /invite/{token}, /join/{code}, invites pages
 	post("/invite/{token}", u.acceptInvite)
 
 	get("/settings/keys", u.keysPage)

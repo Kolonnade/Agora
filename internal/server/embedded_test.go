@@ -29,8 +29,8 @@ type codeLog struct {
 }
 
 func (c *codeLog) Enabled(context.Context, slog.Level) bool { return true }
-func (c *codeLog) WithAttrs([]slog.Attr) slog.Handler      { return c }
-func (c *codeLog) WithGroup(string) slog.Handler           { return c }
+func (c *codeLog) WithAttrs([]slog.Attr) slog.Handler       { return c }
+func (c *codeLog) WithGroup(string) slog.Handler            { return c }
 func (c *codeLog) Handle(_ context.Context, r slog.Record) error {
 	var to, code string
 	r.Attrs(func(a slog.Attr) bool {
@@ -61,6 +61,10 @@ func (c *codeLog) code(t *testing.T, email string) string {
 	})
 	return got
 }
+
+// testCryptoKey is the same for every test in the binary: the provider's
+// schema, and its sealed signing key, outlive one test.
+const testCryptoKey = "6167f2c1d5e0b8a94c3f7e2d1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b"
 
 func hexKey(t *testing.T) string {
 	b := make([]byte, 32)
@@ -97,6 +101,8 @@ func (b *browser) do(method, u string, body any) (*http.Response, []byte) {
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if method != "GET" {
 		req.Header.Set("Origin", b.base)
 	}
 	resp, err := b.c.Do(req)
@@ -161,7 +167,7 @@ func TestEmbeddedProvider(t *testing.T) {
 	for k, v := range map[string]string{
 		"BASE_URL": base, "DATABASE_URL": pool.Config().ConnString(), "INSECURE": "1",
 		"COOKIE_KEY": hexKey(t), "SESSION_KEY": hexKey(t), "STORAGE_DIR": t.TempDir(),
-		"PORTIKO_EMBEDDED": "1", "PORTIKO_CRYPTO_KEY": hexKey(t), "PORTIKO_REGISTRATION": "open",
+		"PORTIKO_EMBEDDED": "1", "PORTIKO_CRYPTO_KEY": testCryptoKey, "PORTIKO_REGISTRATION": "open",
 		"PORTIKO_TEST_MAIL_DOMAINS": "example.test", "PORTIKO_RATE_LIMIT_EXEMPT": "127.0.0.1,::1",
 		"PORTIKO_ISSUER": "", "PORTIKO_CLIENT_ID": "", "PORTIKO_CLIENT_SECRET": "", "SYSTEM1_URL": "",
 	} {

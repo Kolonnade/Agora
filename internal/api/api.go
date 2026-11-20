@@ -55,6 +55,8 @@ type Config struct {
 	// Posted, if set, is told about every message posted through the API
 	// after it is stored (System 1 routing). It must not block.
 	Posted func(store.Message)
+	// Invites bounds who may create sign-up invites.
+	Invites InviteSettings
 }
 
 // API is the REST handler.

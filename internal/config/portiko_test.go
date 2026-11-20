@@ -15,6 +15,7 @@ func baseEnv(t *testing.T, extra map[string]string) {
 		"PORTIKO_CRYPTO_KEY": "", "PORTIKO_DATABASE_URL": "", "PORTIKO_REGISTRATION": "", "PORTIKO_BOOTSTRAP_CODE": "",
 		"PORTIKO_PASSWORDS": "", "PORTIKO_SMTP_HOST": "", "PORTIKO_SMTP_PORT": "", "PORTIKO_EMAIL_FROM": "",
 		"PORTIKO_TEST_MAIL_DOMAINS": "", "PORTIKO_RATE_LIMIT_EXEMPT": "", "PORTIKO_TRUSTED_PROXIES": "",
+		"SIGNUP": "", "ADMIN_EMAILS": "", "MEMBERS_CAN_INVITE": "", "INVITES_PER_MEMBER": "",
 	}
 	for k, v := range extra {
 		env[k] = v
@@ -43,6 +44,9 @@ func TestEmbeddedConfig(t *testing.T) {
 	if !e.OwnSchema || !strings.Contains(e.DatabaseURL, "search_path=portiko") || !strings.Contains(e.DatabaseURL, "host=%2Frun%2Fpostgresql") {
 		t.Fatalf("database %q own %v", e.DatabaseURL, e.OwnSchema)
 	}
+	if !c.InviteOnly() || !c.Invites.MembersCanInvite || c.Invites.PerMember != 5 {
+		t.Fatalf("invites %+v", c.Invites)
+	}
 	if e.Passwords != "allow" || e.SMTPPort != 587 || len(e.TrustedProxies) != 2 {
 		t.Fatalf("passwords %q port %d proxies %v", e.Passwords, e.SMTPPort, e.TrustedProxies)
 	}
@@ -65,6 +69,10 @@ func TestEmbeddedConfigRefusals(t *testing.T) {
 		{map[string]string{"PORTIKO_EMBEDDED": "1", "PORTIKO_REGISTRATION": "invite"}, "must be open, code or closed"},
 		{map[string]string{"PORTIKO_EMBEDDED": "1", "PORTIKO_TEST_MAIL_DOMAINS": "example.test"}, "development (INSECURE=1) only"},
 		{map[string]string{"PORTIKO_EMBEDDED": "1", "PORTIKO_TRUSTED_PROXIES": "nope"}, "not an IP address"},
+		{map[string]string{"PORTIKO_ISSUER": "https://accounts.example.com", "PORTIKO_CLIENT_ID": "agora", "SIGNUP": "invite"}, "SIGNUP applies only with PORTIKO_EMBEDDED=1"},
+		{map[string]string{"PORTIKO_EMBEDDED": "1", "SIGNUP": "maybe"}, "SIGNUP must be invite or open"},
+		{map[string]string{"PORTIKO_EMBEDDED": "1", "ADMIN_EMAILS": "nobody"}, "is not an email address"},
+		{map[string]string{"PORTIKO_EMBEDDED": "1", "INVITES_PER_MEMBER": "-1"}, "INVITES_PER_MEMBER must be"},
 	} {
 		baseEnv(t, tc.env)
 		if _, err := Load(); err == nil || !strings.Contains(err.Error(), tc.want) {

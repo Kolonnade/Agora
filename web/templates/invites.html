@@ -1,0 +1,83 @@
+{{define "main"}}<main class="main" id="main">
+  {{template "plain-head" .}}
+  <div class="page">
+    <div class="page-inner stack-lg">
+      {{template "notice" .Notice}}
+      {{with .Data}}<div class="page-head page-head-flush">
+        <div>
+          <h2 class="page-title">{{if .All}}All invites{{else}}Invites{{end}}</h2>
+          <p class="page-lede">{{if .All}}Every sign-up invite anyone has made on this hub. Revoking one stops it at once, including for people who have opened it but not finished creating their account.{{else}}An invite link lets someone create an account on this Agora{{if not .InviteOnly}} (sign-up is open here, so the link mostly takes them to a room){{end}}. Send it to one person; they enter their email on it, then create a passkey or a password. Attach a room you own and they join it too.{{end}}</p>
+        </div>
+      </div>
+
+      {{with .Created}}<section class="notice notice-success" role="status" aria-labelledby="i-created">
+        {{icon "check"}}
+        <div class="notice-body stack">
+          <h2 class="notice-title" id="i-created">Invite link created. Copy it now.</h2>
+          <p>It is shown once: Agora stores only a hash. Send it privately; anyone with the link can use it.</p>
+          <div class="secret">
+            <code class="secret-value" id="new-invite" tabindex="0" aria-label="Invite link">{{.}}</code>
+            <button class="btn" type="button" data-copy="#new-invite">{{icon "copy"}}<span data-copy-label>Copy link</span></button>
+          </div>
+        </div>
+      </section>{{end}}
+
+      {{if .Error}}<p class="field-error" role="alert">{{.Error}}</p>{{end}}
+
+      <section class="card" aria-labelledby="i-list">
+        <div class="card-head"><h2 class="card-title" id="i-list">{{if .All}}Invites · {{len .Rows}}{{else}}Your invites · {{.Live}} usable{{if not .Unlimited}} of {{.Limit}}{{end}}{{end}}</h2></div>
+        {{if .Rows}}<div class="table-wrap">
+          <table class="table table-stack">
+            <thead><tr>{{if .All}}<th scope="col">By</th>{{end}}<th scope="col">Note</th><th scope="col">Room</th><th scope="col">Used</th><th scope="col">Expires</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+            <tbody>
+            {{range .Rows}}<tr{{if not .Live}} class="is-revoked"{{end}}>
+              {{if $.Data.All}}<td data-label="By"><span class="mono">{{.Creator}}</span></td>{{end}}
+              <td data-label="Note"><span>{{if .Note}}{{.Note}}{{else}}<span class="text-muted">—</span>{{end}}</span></td>
+              <td data-label="Room"><span class="mono">{{if .Room}}{{.Room}}{{else}}<span class="text-muted">none</span>{{end}}</span></td>
+              <td data-label="Used"><span class="nowrap">{{.Uses}}</span></td>
+              <td data-label="Expires"><span class="nowrap">{{.Expires}}</span></td>
+              <td class="cell-action">{{if .State}}<span class="text-muted text-sm">{{.State}}</span>{{else}}<details class="confirm">
+              <summary class="btn btn-sm btn-danger">Revoke</summary>
+              <form class="confirm-body" method="post" action="{{.Action}}">
+                <p>Revoke this invite? The link stops working at once, also for anyone who has opened it but not yet created their account.</p>
+                <button class="btn btn-sm btn-danger-solid" type="submit">Revoke invite</button>
+              </form>
+            </details>{{end}}</td>
+            </tr>
+            {{end}}
+            </tbody>
+          </table>
+        </div>{{else}}<div class="card-body"><p class="text-muted">No invites yet.</p></div>{{end}}
+      </section>
+
+      {{if not .All}}{{if .CanInvite}}<section class="card" aria-labelledby="i-new" id="new">
+        <div class="card-head"><h2 class="card-title" id="i-new">New invite</h2></div>
+        <form class="card-body stack" method="post" action="/settings/invites">
+          <div class="field">
+            <label class="label" for="inv-note">Note <span class="optional">(optional, shown on the invite page)</span></label>
+            <input class="input" id="inv-note" name="note" type="text" maxlength="200" placeholder="For Sam, hackathon team">
+          </div>
+          <div class="field">
+            <label class="label" for="inv-room">Room to join <span class="optional">(optional)</span></label>
+            <select class="select select-narrow" id="inv-room" name="room">
+              <option value="">No room</option>
+              {{range .Rooms}}<option value="{{.ID}}">{{.Slug}}</option>
+              {{end}}
+            </select>
+            <span class="hint">Rooms you own.</span>
+          </div>
+          {{if .Admin}}<div class="field">
+            <label class="label" for="inv-uses">How many people may use it</label>
+            <input class="input input-narrow" id="inv-uses" name="max_uses" type="number" min="1" max="1000" value="1">
+          </div>
+          <div class="field">
+            <label class="label" for="inv-days">Valid for (days)</label>
+            <input class="input input-narrow" id="inv-days" name="days" type="number" min="1" max="365" value="7">
+          </div>{{else}}<p class="hint">The link admits one person and is valid for 7 days.</p>{{end}}
+          <div><button class="btn btn-primary" type="submit">{{icon "plus"}}Create invite link</button></div>
+        </form>
+      </section>{{else}}<p class="text-muted">Only the admin can invite people to this hub.</p>{{end}}{{end}}
+      {{end}}
+    </div>
+  </div>
+</main>{{end}}

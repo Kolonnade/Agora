@@ -26,6 +26,8 @@ type Config struct {
 	// Embedded is the identity provider Agora runs itself (PORTIKO_EMBEDDED=1);
 	// nil when PORTIKO_ISSUER names an external one. See portiko.go.
 	Embedded *Embedded
+	// Invites is who may join (SIGNUP, ADMIN_EMAILS, ...). See invites.go.
+	Invites Invites
 
 	// Storage.
 	S3Region     string // S3_REGION (default us-east-1)
@@ -168,6 +170,7 @@ func Load() (*Config, error) {
 		}
 	}
 	errs = append(errs, loadPortiko(c)...)
+	errs = append(errs, loadInvites(c)...)
 	if len(errs) > 0 {
 		return nil, fmt.Errorf("config:\n  %s", strings.Join(errs, "\n  "))
 	}

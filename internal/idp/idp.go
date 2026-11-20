@@ -25,8 +25,9 @@ import (
 )
 
 // Start migrates the provider's schema, starts the provider and registers
-// Agora as its client. The caller closes it, and runs Sweep.
-func Start(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Logger) (*provider.Provider, error) {
+// Agora as its client. The caller closes it, and runs Sweep. A non-nil policy
+// decides who may create an account, in place of PORTIKO_REGISTRATION.
+func Start(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Logger, policy provider.RegistrationPolicy) (*provider.Provider, error) {
 	e := c.Embedded
 	if e == nil {
 		return nil, fmt.Errorf("idp: PORTIKO_EMBEDDED is not set")
@@ -41,6 +42,7 @@ func Start(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.
 		return nil, err
 	}
 	p, err := provider.New(ctx, ProviderConfig(c), provider.Options{
+		RegistrationPolicy: policy,
 		OnSignInEvent: func(ctx context.Context, ev provider.SignInEvent) {
 			log.Debug("sign-in", "stage", ev.Stage, "outcome", ev.Outcome, "reason", ev.Reason, "flow", ev.FlowID, "source", ev.Source)
 		},
@@ -64,12 +66,14 @@ func Start(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.
 		return nil, err
 	}
 	log.Info("identity provider embedded", "issuer", c.Issuer, "schema_version", v,
-		"registration", registrationMode(e), "passwords", e.Passwords, "smtp", e.SMTPHost != "")
+		"registration", registrationMode(e, policy != nil), "passwords", e.Passwords, "smtp", e.SMTPHost != "")
 	return p, nil
 }
 
-func registrationMode(e *config.Embedded) string {
+func registrationMode(e *config.Embedded, invite bool) string {
 	switch {
+	case invite:
+		return "invite"
 	case e.Registration != "":
 		return e.Registration
 	case e.BootstrapCode != "":

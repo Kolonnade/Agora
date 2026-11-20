@@ -1,0 +1,98 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"slices"
+
+	"github.com/Kolonnade/Portiko/provider"
+	"github.com/Kolonnade/Portiko/rp/session"
+
+	"github.com/Kolonnade/Agora/internal/api"
+	"github.com/Kolonnade/Agora/internal/store"
+)
+
+// NeedInvite is what someone without an invite is told (docs/invites.md).
+const NeedInvite = "Ask a member of this Agora for an invite link."
+
+func (s *Server) inviteSettings() api.InviteSettings {
+	return api.InviteSettings{MembersCanInvite: s.Cfg.Invites.MembersCanInvite, PerMember: s.Cfg.Invites.PerMember}
+}
+
+// registrationPolicy is the embedded provider's RegistrationPolicy when
+// sign-up is invite-only, else nil (PORTIKO_REGISTRATION decides).
+func (s *Server) registrationPolicy() provider.RegistrationPolicy {
+	if !s.Cfg.InviteOnly() {
+		return nil
+	}
+	return func(ctx context.Context, email string) (bool, string, error) {
+		ok, err := s.admitWithoutInvite(ctx, email)
+		if err != nil || ok {
+			return ok, "", err
+		}
+		if ok, err = s.Store.SignupApproved(ctx, email); err != nil || ok {
+			return ok, "", err
+		}
+		s.Log.Info("sign-up refused: no invite")
+		return false, NeedInvite, nil
+	}
+}
+
+// admitWithoutInvite is the way in for the people who run the instance: an
+// address in ADMIN_EMAILS, or, when ADMIN_EMAILS is empty, anyone while the
+// instance has no members yet (so the first account, the admin, can exist).
+func (s *Server) admitWithoutInvite(ctx context.Context, email string) (bool, error) {
+	admins := s.Cfg.Invites.AdminEmails
+	if len(admins) > 0 {
+		return slices.Contains(admins, store.NormalizeEmail(email)), nil
+	}
+	has, err := s.Store.HasMembers(ctx)
+	return !has, err
+}
+
+// onSignIn records the person signing in. A new member uses their newest
+// invite approval, which counts a use of the invite and adds them to its
+// room. When sign-up is invite-only a new member needs one (or the way in
+// admitWithoutInvite allows), even if the provider already holds their
+// account, so an account made while sign-up was open does not get in.
+func (s *Server) onSignIn(ctx context.Context, sess *session.Session) error {
+	_, err := s.Store.MemberBySubject(ctx, sess.Subject)
+	isNew := errors.Is(err, store.ErrNotFound)
+	if err != nil && !isNew {
+		return err
+	}
+	var approval *store.Approval
+	if isNew {
+		a, err := s.Store.ClaimApproval(ctx, sess.Email)
+		switch {
+		case err == nil:
+			approval = &a
+		case !errors.Is(err, store.ErrNotFound):
+			return err
+		case s.Cfg.InviteOnly():
+			ok, err := s.admitWithoutInvite(ctx, sess.Email)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				s.Log.Info("sign-in refused: new member with no invite")
+				return errors.New(NeedInvite)
+			}
+		}
+	}
+	m, err := s.Store.UpsertMember(ctx, sess.Subject, sess.Email, sess.Name, sess.Avatar)
+	if err != nil {
+		return err
+	}
+	if m.Status != "active" {
+		return errors.New("this account is disabled in Agora")
+	}
+	if approval != nil {
+		room, err := s.Store.FinishApproval(ctx, *approval, m.ID)
+		if err != nil {
+			s.Log.Error("joining the invite's room", "member", m.ID, "err", err)
+		}
+		s.Log.Info("member joined by invite", "member", m.ID, "invite", approval.InviteID+approval.RoomInviteID, "room", room)
+	}
+	return nil
+}
