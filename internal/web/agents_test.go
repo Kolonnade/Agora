@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Kolonnade/Agora/internal/store"
 )
@@ -116,7 +117,7 @@ func TestAgents(t *testing.T) {
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("avatar: %d %s", w.Code, clip(w.Body.String()))
 	}
-	body = expect(t, e.get("/agents/elliot?done=avatar", e.alex), 200, "Avatar updated.", "Remove avatar")
+	body = expect(t, e.get("/agents/elliot?done=avatar", e.alex), 200, "Avatar updated.", `form="avatar-remove" data-avatar-remove-btn`, "Change the picture")
 	if !strings.Contains(body, `<img src="/api/v1/members/`) {
 		t.Error("no avatar image")
 	}
@@ -185,7 +186,7 @@ func TestProfileAvatar(t *testing.T) {
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("avatar: %d %s", w.Code, clip(w.Body.String()))
 	}
-	body := expect(t, e.get("/settings/profile?done=avatar", e.alex), 200, "Avatar updated.", "Remove avatar")
+	body := expect(t, e.get("/settings/profile?done=avatar", e.alex), 200, "Avatar updated.", `form="avatar-remove" data-avatar-remove-btn`, "Change the picture")
 	if n := strings.Count(body, `<img src="/api/v1/members/`+e.alex.ID+`/avatar`); n < 2 {
 		t.Errorf("avatar image shown %d times, want the editor and the sidebar", n)
 	}
@@ -197,7 +198,7 @@ func TestProfileAvatar(t *testing.T) {
 		t.Fatalf("remove: %d", w.Code)
 	}
 	body = expect(t, e.get("/settings/profile", e.alex), 200)
-	if strings.Contains(body, "Remove avatar") {
+	if strings.Contains(body, "data-avatar-remove-btn") || !strings.Contains(body, "Add a picture") {
 		t.Error("remove offered with no avatar")
 	}
 }
@@ -254,5 +255,44 @@ func TestSentence(t *testing.T) {
 		if got := sentence(in); got != want {
 			t.Errorf("sentence(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestDuration(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		300 * time.Millisecond: "under a second", 45 * time.Second: "45 seconds", 130 * time.Second: "2 minutes 10 seconds",
+		15 * time.Minute: "15 minutes", 90 * time.Minute: "1 hour 30 minutes", 2 * time.Hour: "2 hours", 72 * time.Hour: "3 days",
+	} {
+		if got := duration(d); got != want {
+			t.Errorf("duration(%v) = %q, want %q", d, got, want)
+		}
+	}
+}
+
+// TestRunViaHidden: a task claimed by an agent with its run token shows the
+// agent badge, never the token's label.
+func TestRunViaHidden(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	slug := e.createRoom(e.alex, "tasks-agent")
+	rm, _ := e.st.RoomFor(ctx, slug, e.alex.ID)
+	w := e.post("/agents", e.alex, url.Values{"name": {"Elliot"}, "handle": {"elliot"}, "runtime": {"claude"}, "scopes": {"rooms:read", "messages:write", "tasks:write"}})
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("create: %d %s", w.Code, clip(w.Body.String()))
+	}
+	e.post("/agents/elliot/rooms", e.alex, url.Values{"room": {rm.ID}})
+	rc, err := e.ui.loadRoom(ctx, &viewer{M: e.alex}, slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	who := rc.who("elliot/run-two8l8ns")
+	if who.Via != "" || !who.Agent || who.Name != "Elliot" {
+		t.Errorf("who = %+v", who)
+	}
+	if w := rc.who("alex/fizz-mini"); w.Via != "fizz-mini" || w.Agent {
+		t.Errorf("key who = %+v", w)
+	}
+	if w := rc.who("gone/run-abc123"); w.Via != "" {
+		t.Errorf("unknown run who = %+v", w)
 	}
 }

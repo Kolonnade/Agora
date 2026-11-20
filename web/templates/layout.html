@@ -132,15 +132,19 @@
 {{/* Avatar upload for a profile or an agent. Works as a plain form post;
      agora.js uploads on choosing a file and previews it. */}}
 {{define "avatar-editor"}}<div class="card-body avatar-editor" data-avatar-editor data-api="{{.API}}">
-          <div class="avatar-editor-preview" data-avatar-preview>{{template "avatar" (av .URL .Initials .Agent "lg")}}</div>
-          <div class="avatar-editor-main stack-sm">
+          <label class="avatar-editor-preview" for="avatar-file" data-avatar-preview title="Choose an image">{{template "avatar" (av .URL .Initials .Agent "xl")}}<span class="avatar-editor-badge" aria-hidden="true">{{icon "image"}}</span></label>
+          <div class="avatar-editor-main">
             <form class="stack-sm" method="post" action="{{.Action}}" enctype="multipart/form-data" data-avatar-form>
-              <label class="label" for="avatar-file">Upload an image</label>
+              <p class="avatar-editor-title">{{if .URL}}Change the picture{{else}}Add a picture{{end}}</p>
               <input class="input-file" id="avatar-file" name="avatar" type="file" accept="image/png,image/jpeg,image/gif,image/webp" aria-describedby="avatar-hint{{if .Error}} avatar-error{{end}}"{{if .Error}} aria-invalid="true"{{end}}>
-              <span class="hint" id="avatar-hint">PNG, JPEG, GIF or WebP, up to 8 MB. It is cropped to a square and resized to 256 × 256.</span>
+              <div class="row avatar-editor-actions">
+                <label class="btn avatar-choose" for="avatar-file">{{icon "image"}}Choose image</label>
+                <button class="btn btn-primary" type="submit" data-avatar-submit>{{icon "image"}}Upload avatar</button>
+                {{if .URL}}<button class="btn btn-ghost btn-danger" type="submit" form="avatar-remove" data-avatar-remove-btn>{{icon "trash"}}Remove</button>{{end}}
+              </div>
+              <span class="hint" id="avatar-hint" data-avatar-status>PNG, JPEG, GIF or WebP, up to 8 MB. It is cropped to a square and resized to 256 × 256.</span>
               <p class="field-error" id="avatar-error" role="alert" data-avatar-error{{if not .Error}} hidden{{end}}>{{.Error}}</p>
-              <div class="row"><button class="btn btn-primary" type="submit" data-avatar-submit>{{icon "image"}}Upload avatar</button></div>
             </form>
-            {{if .URL}}<form method="post" action="{{.RemoveAction}}" data-avatar-remove><button class="btn btn-danger btn-sm" type="submit">{{icon "trash"}}Remove avatar</button></form>{{end}}
+            {{if .URL}}<form id="avatar-remove" method="post" action="{{.RemoveAction}}" data-avatar-remove></form>{{end}}
           </div>
         </div>{{end}}

@@ -76,7 +76,7 @@
           <div class="task-card-title"><a href="{{.URL}}">{{.Title}}</a></div>
         </div>
         <div class="task-meta">
-          {{range .Who}}<span>{{.Prefix}} <strong>{{.Name}}</strong>{{if .Via}} <span class="via">{{icon "agent"}}via {{.Via}}</span>{{end}}</span>{{end}}
+          {{range .Who}}<span>{{.Prefix}} <strong>{{.Name}}</strong>{{if .Agent}} <span class="via">{{icon "agent"}}agent</span>{{else if .Via}} <span class="via">{{icon "agent"}}via {{.Via}}</span>{{end}}</span>{{end}}
           {{if .Due}}<span>{{.Due}}</span>{{end}}
         </div>
         {{if .Claimable}}<form class="task-card-actions" method="post" action="{{.Action}}"><input type="hidden" name="next" value="{{.Next}}"><button class="btn btn-sm" type="submit">Claim</button></form>{{end}}

@@ -382,6 +382,9 @@ func viewerLocation(r *http.Request) *time.Location {
 	return time.UTC
 }
 
+// landingData says whether new accounts need an invite.
+type landingData struct{ InviteOnly bool }
+
 // root is the landing page for visitors and the way into the app for members.
 func (u *UI) root(w http.ResponseWriter, r *http.Request) {
 	signedIn := false
@@ -391,7 +394,7 @@ func (u *UI) root(w http.ResponseWriter, r *http.Request) {
 		signedIn = true
 	}
 	if !signedIn {
-		u.render(w, r, http.StatusOK, "landing", &page{Title: "Agora", Frame: "site"})
+		u.render(w, r, http.StatusOK, "landing", &page{Title: "Agora", Frame: "site", Data: landingData{InviteOnly: u.cfg.InviteOnly}})
 		return
 	}
 	u.signedIn(u.home).ServeHTTP(w, r)

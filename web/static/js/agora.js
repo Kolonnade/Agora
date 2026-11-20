@@ -324,18 +324,27 @@
     each($$('[data-access]', form), function (r) { on(r, 'change', syncAccess); });
   });
 
-  // ── avatar editor: upload on choosing a file, with a preview ───────────
+  // ── avatar editor: upload on choosing or dropping a file ───────────────
   each($$('[data-avatar-editor]'), function (box) {
     var form = $('[data-avatar-form]', box);
     var input = $('input[type="file"]', box);
+    var previewWrap = $('[data-avatar-preview]', box);
     var preview = $('[data-avatar-preview] .avatar', box);
     var errBox = $('[data-avatar-error]', box);
-    var submitBtn = $('[data-avatar-submit]', box);
+    var status = $('[data-avatar-status]', box);
     var apiURL = attr(box, 'data-api');
     if (!form || !input || !preview || !apiURL || typeof window.FileReader !== 'function' || typeof XMLHttpRequest !== 'function') { return; }
-    if (submitBtn) { submitBtn.hidden = true; }
+    // The styled "Choose image" button and the picture stand in for the
+    // native file control, and choosing a file uploads it.
+    box.className += ' is-enhanced';
+    var hint = status ? status.textContent : '';
     var before = preview.innerHTML;
+    function setClass(name, onOff) {
+      var re = new RegExp('\\s*' + name, 'g');
+      box.className = box.className.replace(re, '') + (onOff ? ' ' + name : '');
+    }
     function showError(msg) { text(errBox, msg || ''); if (errBox) { errBox.hidden = !msg; } }
+    function setStatus(msg) { text(status, msg || hint); }
     function setImage(src) {
       var img = d.createElement('img');
       img.alt = '';
@@ -343,46 +352,54 @@
       preview.innerHTML = '';
       preview.appendChild(img);
     }
-    on(input, 'change', function () {
-      var file = input.files && input.files[0];
+    function upload(file) {
       if (!file) { return; }
       showError('');
-      if (file.size > 8 * 1024 * 1024) { showError('The image was not uploaded. It is larger than the 8 MB limit for avatars.'); input.value = ''; return; }
-      if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type || '')) { showError('The image was not uploaded. Use a PNG, JPEG, GIF or WebP file.'); input.value = ''; return; }
+      if (file.size > 8 * 1024 * 1024) { showError('The image was not uploaded. It is larger than the 8 MB limit for avatars.'); return; }
+      if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type || '')) { showError('The image was not uploaded. Use a PNG, JPEG, GIF or WebP file.'); return; }
       var reader = new window.FileReader();
       reader.onload = function () { if (typeof reader.result === 'string') { setImage(reader.result); } };
       reader.readAsDataURL(file);
       var xhr = new XMLHttpRequest();
       xhr.open('PUT', apiURL);
       xhr.setRequestHeader('Content-Type', file.type);
-      box.className += ' is-uploading';
-      xhr.onload = function () {
-        box.className = box.className.replace(/\s*is-uploading/g, '');
+      setClass('is-uploading', true);
+      setStatus('Uploading ' + (file.name || 'the image') + '…');
+      function finished() {
+        setClass('is-uploading', false);
         input.value = '';
+      }
+      xhr.onload = function () {
+        finished();
         if (xhr.status >= 200 && xhr.status < 300) {
-          var url = '';
-          try {
-            var data = JSON.parse(xhr.responseText);
-            var obj = data && (data.agent || data.member || data);
-            url = (obj && obj.avatar) || '';
-          } catch (e) {}
-          if (/^\/[^\/]/.test(url)) { setImage(url); }
-          before = preview.innerHTML;
-          // Without a remove button yet, reload so it appears.
-          if (!$('[data-avatar-remove]', box)) { window.location.reload(); }
+          setStatus('Saved.');
+          // The sidebar, messages and "Remove" pick it up on the next load.
+          window.location.reload();
           return;
         }
         var msg = 'The upload failed (' + xhr.status + ').';
         try { msg = JSON.parse(xhr.responseText).error.message; } catch (e) {}
         preview.innerHTML = before;
+        setStatus('');
         showError('The image was not uploaded. ' + msg.charAt(0).toUpperCase() + msg.slice(1));
       };
       xhr.onerror = function () {
-        box.className = box.className.replace(/\s*is-uploading/g, '');
+        finished();
         preview.innerHTML = before;
+        setStatus('');
         showError('Agora could not be reached. Check the connection and try again.');
       };
       xhr.send(file);
+    }
+    on(input, 'change', function () { upload(input.files && input.files[0]); });
+    // Dropping an image on the picture uploads it too.
+    on(previewWrap, 'dragover', function (e) { e.preventDefault(); setClass('is-dragging', true); });
+    on(previewWrap, 'dragleave', function () { setClass('is-dragging', false); });
+    on(previewWrap, 'drop', function (e) {
+      e.preventDefault();
+      setClass('is-dragging', false);
+      var files = e.dataTransfer && e.dataTransfer.files;
+      upload(files && files[0]);
     });
   });
 
@@ -911,9 +928,12 @@
     renderWork();
   }
 
+  var settledRuns = {};
+
   function agentRun(data) {
     var id = data.run_id;
     if (!id) { return; }
+    if (data.status !== 'queued' && data.status !== 'running') { settledRuns[id] = true; }
     var known = runs[id];
     if (known && known.timer) { window.clearTimeout(known.timer); }
     if (data.status === 'queued' || data.status === 'running' || data.status === 'failed') {
@@ -927,6 +947,34 @@
       return;
     }
     dropRun(id);
+  }
+
+  // loadActiveRuns shows the runs already queued or running when the page
+  // opens, or after a reconnect, then events keep them current.
+  var runsLoading = false;
+  function loadActiveRuns() {
+    if (!roomID || pageKind !== 'chat' || !hasFetch || runsLoading || (!mainWork && !threadWork)) { return; }
+    runsLoading = true;
+    api('GET', '/api/v1/rooms/' + enc(roomID) + '/runs?active=1', null, function (err, data) {
+      runsLoading = false;
+      if (err || !data || !data.runs) { return; }
+      var open = {};
+      var list = data.runs.slice().reverse(); // oldest first
+      each(list, function (r) {
+        if (!r || !r.id || settledRuns[r.id]) { return; }
+        open[r.id] = true;
+        var known = runs[r.id];
+        if (known && known.status === 'running' && r.status === 'queued') { return; } // an event was newer
+        var a = r.agent_member || {};
+        agentRun({ run_id: r.id, status: r.status, thread_id: r.thread_id || null, reason: r.reason, offline: !!r.offline, error: r.error,
+          agent: { id: a.id || r.agent_id, handle: a.handle || r.agent, name: a.name, avatar: a.avatar } });
+      });
+      // Runs that ended while the stream was away.
+      each(runOrder.slice(), function (id) {
+        var run = runs[id];
+        if (run && (run.status === 'queued' || run.status === 'running') && !open[id]) { dropRun(id); }
+      });
+    });
   }
 
   // memberChanged swaps a member's avatar in messages already on the page.
@@ -1062,7 +1110,7 @@
       try { ev = JSON.parse(msg.data); } catch (e) { return; }
       if (!ev) { return; }
       if (typeof ev.cursor === 'number' && ev.cursor > cursor) { cursor = ev.cursor; }
-      if (ev.type === 'hello') { retry = 0; showStatus(false); return; }
+      if (ev.type === 'hello') { retry = 0; showStatus(false); loadActiveRuns(); return; }
       try { handle(ev); } catch (e) {}
     };
     sock.onclose = function () {
@@ -1083,6 +1131,7 @@
   }
 
   if (live) {
+    loadActiveRuns();
     connect();
     on(window, 'online', function () { retry = 0; if (!ws) { connect(); } });
     on(d, 'visibilitychange', function () { if (!d.hidden && !ws) { retry = 0; connect(); } });

@@ -732,14 +732,48 @@ func runRowOf(run apiRun, rooms map[string]apiRef, loc *time.Location, now time.
 	return row
 }
 
+// duration says how long something takes, in words: "45 seconds",
+// "2 minutes 10 seconds", "15 minutes", "1 hour 30 minutes", "2 days".
 func duration(d time.Duration) string {
-	switch {
-	case d < time.Second:
-		return "under 1 s"
-	case d < time.Hour:
-		return d.Round(time.Second).String()
+	if d < time.Second {
+		return "under a second"
 	}
-	return d.Round(time.Minute).String()
+	unit := func(n int64, one, many string) string { return plural(n, one, many) }
+	pair := func(a, b string) string {
+		if b == "" {
+			return a
+		}
+		return a + " " + b
+	}
+	switch {
+	case d < time.Minute:
+		return unit(int64(d.Round(time.Second)/time.Second), "second", "seconds")
+	case d < 10*time.Minute:
+		d = d.Round(time.Second)
+		m, sec := int64(d/time.Minute), int64(d%time.Minute/time.Second)
+		rest := ""
+		if sec > 0 {
+			rest = unit(sec, "second", "seconds")
+		}
+		return pair(unit(m, "minute", "minutes"), rest)
+	case d < time.Hour:
+		return unit(int64(d.Round(time.Minute)/time.Minute), "minute", "minutes")
+	case d < 48*time.Hour:
+		d = d.Round(time.Minute)
+		h, m := int64(d/time.Hour), int64(d%time.Hour/time.Minute)
+		rest := ""
+		if m > 0 {
+			rest = unit(m, "minute", "minutes")
+		}
+		return pair(unit(h, "hour", "hours"), rest)
+	}
+	d = d.Round(time.Hour)
+	days, h := int64(d/(24*time.Hour)), int64(d%(24*time.Hour)/time.Hour)
+	rest := ""
+	if h > 0 {
+		rest = unit(h, "hour", "hours")
+	}
+	return pair(unit(days, "day", "days"), rest)
 }
 
 func (u *UI) updateAgent(w http.ResponseWriter, r *http.Request, v *viewer) {

@@ -106,23 +106,34 @@ func (u *UI) loadRoom(ctx context.Context, v *viewer, ref string) (*roomContext,
 	return rc, nil
 }
 
-// name is how a handle (or handle/label) is shown: the member's name, and the
-// key label separately.
+// who is how a handle (or handle/label) is shown: the member's name, and the
+// key label separately. An agent member acts with short-lived run tokens
+// whose labels mean nothing to people, so it gets the agent badge instead.
 func (rc *roomContext) who(ref string) whoView {
 	h, label, _ := strings.Cut(ref, "/")
 	w := whoView{Name: "@" + h, Via: label}
-	if m, ok := rc.ByHandl[h]; ok && m.Name != "" {
+	m, ok := rc.ByHandl[h]
+	if ok && m.Kind == "agent" {
+		w.Via, w.Agent = "", true
+	} else if !ok && isRunLabel(label) {
+		w.Via = ""
+	}
+	if ok && m.Name != "" {
 		w.Name = m.Name
-		if label != "" {
+		if w.Via != "" {
 			w.Name = firstName(m.Name)
 		}
 	}
 	return w
 }
 
+// isRunLabel reports whether a key label is an agent run token's.
+func isRunLabel(label string) bool { return strings.HasPrefix(label, "run-") }
+
 type whoView struct {
-	Name string
-	Via  string
+	Name  string
+	Via   string
+	Agent bool // an agent member
 }
 
 // --- messages ---

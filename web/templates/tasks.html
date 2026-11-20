@@ -19,7 +19,7 @@
           <div class="task-row-status"><span class="pill pill-{{.Status}}">{{.Status}}</span></div>
           <div class="task-row-main">
             <div class="task-row-title"><a href="{{.URL}}">{{.Title}}</a></div>
-            <div class="task-meta">{{if .Who}}{{range .Who}}<span>{{.Name}}{{if .Via}} <span class="via">{{icon "agent"}}via {{.Via}}</span>{{end}}</span>{{end}}{{else}}<span>Unassigned</span>{{end}}{{if .Due}}<span>{{.Due}}</span>{{end}}<span>{{if eq .Status "open"}}{{.Created}}{{else}}{{.Updated}}{{end}}</span></div>
+            <div class="task-meta">{{if .Who}}{{range .Who}}<span>{{.Name}}{{if .Agent}} <span class="via">{{icon "agent"}}agent</span>{{else if .Via}} <span class="via">{{icon "agent"}}via {{.Via}}</span>{{end}}</span>{{end}}{{else}}<span>Unassigned</span>{{end}}{{if .Due}}<span>{{.Due}}</span>{{end}}<span>{{if eq .Status "open"}}{{.Created}}{{else}}{{.Updated}}{{end}}</span></div>
           </div>
           <div class="task-row-side">
             {{if .Claimable}}<form method="post" action="{{.Action}}"><input type="hidden" name="next" value="{{.Next}}"><button class="btn btn-sm" type="submit">Claim</button></form>

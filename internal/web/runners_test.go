@@ -37,7 +37,7 @@ func TestRunnersPage(t *testing.T) {
 	body := expect(t, e.get("/agents/runners", e.alex), 200, "Run your agents", "Agora never connects to your computer",
 		"Create a runner key", "kolo-darwin-arm64", hexSum, "macOS, Apple silicon",
 		"kolo config set --profile agora --url http://agora.test --key -", "kolo runner --profile agora",
-		"--print-launchd &gt; ~/Library/LaunchAgents/dev.kolonnade.kolo.runner.plist", "--print-systemd", "up to 15m0s",
+		"--print-launchd &gt; ~/Library/LaunchAgents/dev.kolonnade.kolo.runner.plist", "--print-systemd", "up to 15 minutes",
 		"No runner has reported in yet.")
 	if strings.Contains(body, "kolo-linux-amd64") {
 		t.Error("lists a build that is not there")

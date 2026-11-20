@@ -219,7 +219,13 @@ func (e *env) addMember(slug string, owner, m store.Member) {
 
 func TestLandingAndHome(t *testing.T) {
 	e := newEnv(t)
-	body := expect(t, e.get("/", store.Member{}), 200, "Sign in with Portiko", `href="/auth/login"`, "invite-only")
+	body := expect(t, e.get("/", store.Member{}), 200, "Sign in with Portiko", `href="/auth/login"`, "lets you create an account")
+	if strings.Contains(body, "invite-only") {
+		t.Error("landing says invite-only while sign-up is open")
+	}
+	e.ui.cfg.InviteOnly = true
+	expect(t, e.get("/", store.Member{}), 200, "This hub is invite-only.")
+	e.ui.cfg.InviteOnly = false
 	if strings.Contains(body, "style=") {
 		t.Error("landing page has an inline style attribute (blocked by the CSP)")
 	}

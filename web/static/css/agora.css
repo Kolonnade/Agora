@@ -828,9 +828,6 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .run-cancelled { color: var(--text-muted); text-decoration: line-through; }
 .run-error { margin-top: 2px; max-width: 40ch; word-break: break-word; }
 
-.avatar-editor { display: flex; align-items: flex-start; }
-.avatar-editor-preview { flex: none; margin-right: var(--space-4); }
-.avatar-editor-main { flex: 1 1 0; min-width: 0; }
 .input-file { display: block; max-width: 100%; font-size: var(--fs-sm); color: var(--text-muted); }
 
 @media (max-width: 800px) {
@@ -857,3 +854,29 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .model-filter { display: flex; align-items: center; margin-bottom: var(--space-2); }
 .model-filter > .input { flex: 1 1 0; min-width: 0; }
 .model-filter-count { flex: none; margin-left: var(--space-2); color: var(--text-muted); font-family: var(--font-mono); font-size: var(--fs-xs); white-space: nowrap; }
+
+/* Avatar upload: a large picture you can click or drop an image on, and a
+   "Choose image" button. Without script the native file control shows. */
+.avatar-xl { width: 96px; height: 96px; font-size: var(--fs-xl); }
+.avatar-xl .icon { width: 40px; height: 40px; }
+.avatar-editor { display: flex; align-items: center; }
+.avatar-editor-preview { position: relative; flex: none; margin-right: var(--space-5); cursor: pointer; border-radius: var(--radius-lg); }
+.avatar-editor-preview > .avatar { display: flex; border-radius: var(--radius-lg); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.avatar-editor-preview > .avatar > img { border-radius: var(--radius-lg); }
+.avatar-editor-badge { position: absolute; right: -6px; bottom: -6px; display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: var(--border-w) solid var(--border-strong); border-radius: 50%; background: var(--bg-panel); color: var(--text); }
+.avatar-editor-preview:hover .avatar-editor-badge { background: var(--bg-subtle); }
+.avatar-editor-main { flex: 1 1 0; min-width: 0; }
+.avatar-editor-title { font-weight: 700; }
+.avatar-choose { display: none; }
+.avatar-editor.is-enhanced .avatar-choose { display: inline-flex; }
+.avatar-editor.is-enhanced .input-file { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+.avatar-editor.is-enhanced [data-avatar-submit] { display: none; }
+.avatar-editor.is-dragging .avatar-editor-preview > .avatar { box-shadow: inset 0 0 0 2px var(--accent); }
+.avatar-editor.is-uploading .avatar-editor-preview > .avatar { opacity: 0.6; }
+.avatar-editor.is-uploading [data-avatar-status] { color: var(--text); }
+.avatar-editor-preview:focus-within > .avatar { box-shadow: 0 0 0 2px var(--accent); }
+@media (max-width: 800px) {
+  .avatar-editor { align-items: flex-start; }
+  .avatar-editor-preview { margin-right: var(--space-4); }
+  .avatar-xl { width: 80px; height: 80px; }
+}

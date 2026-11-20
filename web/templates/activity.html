@@ -16,7 +16,7 @@
             <tbody>
             {{range .Data}}<tr>
               <td data-label="When"><time class="nowrap" datetime="{{.WhenISO}}">{{.When}}</time></td>
-              <td data-label="Key">{{if .Key}}<span class="via">{{icon "agent"}}{{.Key}}</span>{{else}}<span class="text-muted">you, signed in</span>{{end}}</td>
+              <td data-label="Key">{{if .AgentRun}}<span class="via">{{icon "agent"}}agent run</span>{{else if .Key}}<span class="via">{{icon "agent"}}{{.Key}}</span>{{else}}<span class="text-muted">you, signed in</span>{{end}}</td>
               <td data-label="Action"><code>{{.Action}}</code></td>
               <td data-label="Room">{{if .Room}}<span class="mono">{{.Room}}</span>{{else}}<span class="text-faint">—</span>{{end}}</td>
               <td data-label="Target"><span class="mono text-sm truncate-cell">{{.Target}}</span></td>

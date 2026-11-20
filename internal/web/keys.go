@@ -310,6 +310,7 @@ func (u *UI) revokeKey(w http.ResponseWriter, r *http.Request, v *viewer) {
 
 type activityRow struct {
 	When, WhenISO, Key, Action, Room, Target string
+	AgentRun                                 bool // done with an agent's run token
 }
 
 func (u *UI) activityPage(w http.ResponseWriter, r *http.Request, v *viewer) {
@@ -332,7 +333,7 @@ func (u *UI) activityPage(w http.ResponseWriter, r *http.Request, v *viewer) {
 	var rows []activityRow
 	for _, e := range es {
 		t := e.CreatedAt.In(v.Loc)
-		row := activityRow{When: when(t, now), WhenISO: e.CreatedAt.UTC().Format(time.RFC3339), Key: e.KeyLabel, Action: e.Action, Target: e.Target}
+		row := activityRow{When: when(t, now), WhenISO: e.CreatedAt.UTC().Format(time.RFC3339), Key: e.KeyLabel, AgentRun: isRunLabel(e.KeyLabel), Action: e.Action, Target: e.Target}
 		if dayKey(t) == dayKey(now) {
 			row.When = t.Format("15:04")
 		} else {
