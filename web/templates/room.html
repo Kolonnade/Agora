@@ -89,10 +89,10 @@
       <div class="composer-files" data-files hidden></div>
       <span hidden data-icon-file>{{icon "file"}}</span><span hidden data-icon-x>{{icon "x"}}</span><span hidden data-icon-agent>{{icon "agent"}}</span>
       <label class="sr-only" for="{{.InputID}}">{{if .ThreadID}}Reply{{else}}Message{{end}}</label>
-      <textarea class="composer-input" id="{{.InputID}}" name="body" rows="1" placeholder="{{.Placeholder}}" maxlength="40000">{{.Body}}</textarea>
+      <textarea class="composer-input" id="{{.InputID}}" name="body" rows="1" enterkeyhint="enter" placeholder="{{.Placeholder}}" maxlength="40000">{{.Body}}</textarea>
       <div class="composer-bar">
         <label class="icon-btn" title="Attach files">{{icon "paperclip"}}<span class="sr-only">Attach files</span><input class="sr-only" type="file" name="files" multiple data-file-input></label>
-        <span class="composer-hint hide-phone"><kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line</span>
+        <span class="composer-hint hide-phone"><kbd>⌘</kbd>/<kbd>Ctrl</kbd>+<kbd>Return</kbd> to send</span>
         <button class="btn btn-primary" type="submit" data-send>{{icon "send"}}Send</button>
       </div>
     </div>

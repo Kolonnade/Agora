@@ -515,9 +515,11 @@
     on(ta, 'input', grow);
     if (ta.value) { grow(); }
 
+    // Return adds a line (on phones too); the Send button sends. On a
+    // keyboard, Cmd+Return or Ctrl+Return sends.
     on(ta, 'keydown', function (e) {
       var enter = e.key === 'Enter' || e.keyCode === 13;
-      if (!enter || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || e.keyCode === 229) { return; }
+      if (!enter || !(e.metaKey || e.ctrlKey) || e.isComposing || e.keyCode === 229) { return; }
       e.preventDefault();
       submit();
     });
