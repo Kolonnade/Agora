@@ -605,20 +605,21 @@ func (s *Store) RunOwnedBy(ctx context.Context, runID, ownerID string) bool {
 
 // RunContext returns what an agent needs to see for a run: the thread when
 // the trigger is in one, else the room's latest top-level messages, oldest
-// first, up to and including the trigger.
+// first. It runs at claim time and includes messages posted after the
+// trigger, so a follow-up sent while the run was queued is not lost.
 func (s *Store) RunContext(ctx context.Context, roomID string, trigger Message, limit int) ([]Message, error) {
 	if trigger.ThreadID != nil {
 		root, err := s.MessageByID(ctx, *trigger.ThreadID)
 		if err != nil {
 			return nil, err
 		}
-		replies, err := s.ListMessages(ctx, roomID, ListOptions{ThreadID: *trigger.ThreadID, Before: trigger.Seq + 1, Limit: limit - 1})
+		replies, err := s.ListMessages(ctx, roomID, ListOptions{ThreadID: *trigger.ThreadID, Limit: limit - 1})
 		if err != nil {
 			return nil, err
 		}
 		return append([]Message{root}, replies...), nil
 	}
-	return s.ListMessages(ctx, roomID, ListOptions{Before: trigger.Seq + 1, Limit: limit})
+	return s.ListMessages(ctx, roomID, ListOptions{Limit: limit})
 }
 
 // MemberKind returns a member's kind and, for an agent, its owner.

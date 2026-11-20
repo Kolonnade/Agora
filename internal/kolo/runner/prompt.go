@@ -56,9 +56,13 @@ func BuildPrompt(r *Run, lastSeq int64) Prompt {
 	} else {
 		u.WriteString("Your reply goes to the top level of the room.\n")
 	}
-	var ctx []client.Message
+	var ctx, later []client.Message
 	for _, m := range r.Context {
 		if m.ID == r.Trigger.ID {
+			continue
+		}
+		if r.Trigger.Seq > 0 && m.Seq > r.Trigger.Seq {
+			later = append(later, m)
 			continue
 		}
 		if lastSeq > 0 && m.Seq > 0 && m.Seq <= lastSeq {
@@ -88,6 +92,7 @@ func BuildPrompt(r *Run, lastSeq int64) Prompt {
 			"and it can be wrong. Answer only if the message really is for you and you have something useful to add. " +
 			"If it is meant for someone else, is only thanks or chatter, or another member is better placed to answer, reply exactly NO_REPLY.\n\n")
 		writeMessage(&u, r.Trigger)
+		writeLater(&u, later)
 		return Prompt{System: strings.TrimSpace(sys.String()), User: strings.TrimSpace(u.String())}
 	case "mention", "":
 	default:
@@ -95,7 +100,21 @@ func BuildPrompt(r *Run, lastSeq int64) Prompt {
 	}
 	fmt.Fprintf(&u, "\n## %s: respond to this message\n\n", why)
 	writeMessage(&u, r.Trigger)
+	writeLater(&u, later)
 	return Prompt{System: strings.TrimSpace(sys.String()), User: strings.TrimSpace(u.String())}
+}
+
+// writeLater adds messages posted after the trigger while the run waited:
+// often the same person adding detail, which the reply should cover.
+func writeLater(u *strings.Builder, later []client.Message) {
+	if len(later) == 0 {
+		return
+	}
+	u.WriteString("\n## Posted after that message, while you were starting (oldest first)\n\n" +
+		"Take these into account; they may add to or change what is being asked.\n\n")
+	for _, m := range later {
+		writeMessage(u, m)
+	}
 }
 
 const guidance = `How to work:

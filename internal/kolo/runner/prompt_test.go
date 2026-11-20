@@ -114,3 +114,14 @@ func TestBuildPromptRouted(t *testing.T) {
 		t.Errorf("a routed run was not mentioned:\n%s", p.User)
 	}
 }
+
+func TestBuildPromptIncludesLaterMessages(t *testing.T) {
+	r := sampleRun()
+	later := client.Message{ID: "m-4", Seq: 13, Author: client.Author{Handle: "alex", Name: "Alex"}, Body: "it only fails on arm64", CreatedAt: r.Trigger.CreatedAt.Add(time.Minute)}
+	r.Context = append(r.Context, later)
+	p := BuildPrompt(r, 0)
+	ti, li := strings.Index(p.User, "why did it fail?"), strings.Index(p.User, "it only fails on arm64")
+	if li < 0 || ti < 0 || li < strings.LastIndex(p.User, "why did it fail?") || !strings.Contains(p.User, "Posted after that message") {
+		t.Fatalf("later message missing or before the trigger (trigger %d, later %d):\n%s", ti, li, p.User)
+	}
+}
