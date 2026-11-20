@@ -7,6 +7,8 @@ import (
 	"image/jpeg"
 	"image/png"
 	"testing"
+
+	"github.com/Kolonnade/Poikile/process/image/imagetest"
 )
 
 func TestMakeCropsAndScales(t *testing.T) {
@@ -49,5 +51,30 @@ func TestMakeRefusesNonImages(t *testing.T) {
 		if _, err := Make(b); err == nil {
 			t.Errorf("accepted %q", b)
 		}
+	}
+}
+
+// A phone photo stored sideways with EXIF orientation 6 (rotate 90° clockwise
+// to view) must come out upright.
+func TestMakeAppliesEXIFOrientation(t *testing.T) {
+	red, blue := color.RGBA{220, 0, 0, 255}, color.RGBA{0, 0, 220, 255}
+	// Stored 400×200: left half red, right half blue. Viewed upright it is
+	// 200×400 with red on top.
+	b := imagetest.JPEG(400, 200, func(x, y int) color.Color {
+		if x < 200 {
+			return red
+		}
+		return blue
+	}, &imagetest.EXIF{Orientation: 6})
+	out, err := Make(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, _ := png.Decode(bytes.NewReader(out))
+	isRed := func(c color.Color) bool { r, _, bb, _ := c.RGBA(); return r > 0x9000 && bb < 0x4000 }
+	isBlue := func(c color.Color) bool { r, _, bb, _ := c.RGBA(); return bb > 0x9000 && r < 0x4000 }
+	n := img.Bounds().Dx()
+	if !isRed(img.At(n-10, 10)) || !isBlue(img.At(10, n-10)) {
+		t.Fatalf("not upright: top-right %v, bottom-left %v", img.At(n-10, 10), img.At(10, n-10))
 	}
 }

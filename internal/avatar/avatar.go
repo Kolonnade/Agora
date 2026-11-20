@@ -6,13 +6,12 @@ import (
 	"bytes"
 	"errors"
 	"image"
-	_ "image/gif"  // decoder
-	_ "image/jpeg" // decoder
+	"image/jpeg"
 	"image/png"
 	"net/http"
 
+	pimage "github.com/Kolonnade/Poikile/process/image"
 	"golang.org/x/image/draw"
-	_ "golang.org/x/image/webp" // decoder
 )
 
 // Size is the edge of a stored avatar in pixels.
@@ -38,21 +37,29 @@ func Make(b []byte) ([]byte, error) {
 	default:
 		return nil, ErrNotImage
 	}
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(b))
-	if err != nil {
-		return nil, ErrNotImage
-	}
-	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width*cfg.Height > maxPixels {
+	// Poikile decodes, applies the EXIF orientation (phone photos are often
+	// stored sideways with a rotate tag), and flattens; it re-encodes at a
+	// size comfortably above ours, which we then crop and scale.
+	res, err := pimage.Process(bytes.NewReader(b), pimage.Config{
+		Variants: []pimage.Variant{{Name: "avatar", LongEdge: 4 * Size, Quality: 95, Served: true}},
+		MaxBytes: MaxBytes, MaxPixels: maxPixels,
+	})
+	if errors.Is(err, pimage.ErrTooLarge) || errors.Is(err, pimage.ErrTooManyPixels) {
 		return nil, errors.New("avatar: image is too large")
 	}
-	src, _, err := image.Decode(bytes.NewReader(b))
+	if err != nil || len(res.Variants) == 0 {
+		return nil, ErrNotImage
+	}
+	src, err := jpeg.Decode(bytes.NewReader(res.Variants[0].Data))
 	if err != nil {
 		return nil, ErrNotImage
 	}
 	r := src.Bounds()
 	side := min(r.Dx(), r.Dy())
-	crop := image.Rect(r.Min.X+(r.Dx()-side)/2, r.Min.Y+(r.Dy()-side)/2, 0, 0)
-	crop.Max = crop.Min.Add(image.Pt(side, side))
+	// The center square. (image.Rect would reorder a half-built rectangle,
+	// so build it from its corner.)
+	corner := image.Pt(r.Min.X+(r.Dx()-side)/2, r.Min.Y+(r.Dy()-side)/2)
+	crop := image.Rectangle{Min: corner, Max: corner.Add(image.Pt(side, side))}
 	n := min(Size, side)
 	dst := image.NewNRGBA(image.Rect(0, 0, n, n))
 	draw.CatmullRom.Scale(dst, dst.Bounds(), src, crop, draw.Src, nil)
