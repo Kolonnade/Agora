@@ -4,8 +4,11 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestFailoverUsesTheNextServer(t *testing.T) {
@@ -49,5 +52,28 @@ func TestSplitList(t *testing.T) {
 	got := SplitList(" a, ,b ,")
 	if len(got) != 2 || got[0] != "a" || got[1] != "b" {
 		t.Fatalf("%q", got)
+	}
+}
+
+func TestKeyNotSentInClearToPublicAddress(t *testing.T) {
+	// 192.0.2.1 (TEST-NET-1) is neither tailnet nor private: the dial is
+	// refused before anything, the key included, is sent.
+	c := NewClient("http://192.0.2.1:9/decision", "secret", 1)
+	c.Timeout = time.Second
+	err := c.Health(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "refusing to send the key") {
+		t.Fatalf("err = %v", err)
+	}
+	// Without a key there is nothing to protect.
+	if c := NewClient("http://192.0.2.1:9", "", 1); c.HTTP.Transport.(*http.Transport).Proxy == nil {
+		t.Fatal("keyless client should keep the default transport settings")
+	}
+	for _, a := range []string{"100.127.100.49", "fd7a:115c:a1e0::1", "127.0.0.1", "10.1.2.3"} {
+		if !privateAddr(netip.MustParseAddr(a)) {
+			t.Errorf("%s should be allowed", a)
+		}
+	}
+	if privateAddr(netip.MustParseAddr("208.111.35.209")) {
+		t.Error("public address allowed")
 	}
 }

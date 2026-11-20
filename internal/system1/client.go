@@ -16,10 +16,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -101,9 +105,36 @@ type Client struct {
 // CacheSize bounds the answer cache; it is cleared when full.
 const CacheSize = 20000
 
-// NewClient returns a client allowing inflight requests at once.
-func NewClient(url, key string, inflight int) *Client {
-	return &Client{URL: url, Key: key, gate: make(chan struct{}, max(inflight, 1))}
+// NewClient returns a client allowing inflight requests at once. It never
+// follows redirects. A key sent over plain HTTP is only sent to a tailnet
+// (100.64.0.0/10, fd7a:115c:a1e0::/48), private or loopback address: a
+// tailnet name that falls through to public DNS (the peer is not visible
+// to this host) must not carry the token across the internet in the clear.
+func NewClient(rawURL, key string, inflight int) *Client {
+	c := &Client{URL: rawURL, Key: key, gate: make(chan struct{}, max(inflight, 1))}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	if u, err := url.Parse(rawURL); err == nil && u.Scheme == "http" && key != "" {
+		d := &net.Dialer{Timeout: 5 * time.Second, Control: func(network, address string, _ syscall.RawConn) error {
+			host, _, err := net.SplitHostPort(address)
+			if err != nil {
+				return err
+			}
+			if ip, err := netip.ParseAddr(host); err != nil || !privateAddr(ip.Unmap()) {
+				return fmt.Errorf("system1: refusing to send the key over plain HTTP to %s, which is not a tailnet or private address", host)
+			}
+			return nil
+		}}
+		tr.DialContext = d.DialContext
+		tr.Proxy = nil // a proxy would see the key in the clear
+	}
+	c.HTTP = &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return c
+}
+
+var tailnet4, tailnet6 = netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("fd7a:115c:a1e0::/48")
+
+func privateAddr(ip netip.Addr) bool {
+	return ip.IsLoopback() || ip.IsPrivate() || tailnet4.Contains(ip) || tailnet6.Contains(ip)
 }
 
 func (c *Client) base() string {
