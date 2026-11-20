@@ -28,6 +28,8 @@ type RouteContext struct {
 	// Woke reports that the message already started runs (a mention or a
 	// thread reply), which the router leaves alone.
 	Woke bool
+	// Woken maps each message in Prev to the agents it started runs for.
+	Woken map[string][]string
 }
 
 // RoutingContext loads what the router needs for msg.
@@ -76,17 +78,40 @@ func (s *Store) RoutingContext(ctx context.Context, msg Message) (RouteContext, 
 			return rc, err
 		}
 	}
-	return rc, nil
+	ids := make([]string, len(rc.Prev))
+	for i, m := range rc.Prev {
+		ids[i] = m.ID
+	}
+	rc.Woken = map[string][]string{}
+	rows, err = s.Pool.Query(ctx, `SELECT DISTINCT message_id::text, agent_id::text FROM agent_runs WHERE message_id = ANY($1::uuid[])`, ids)
+	if err != nil {
+		return rc, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var mid, aid string
+		if err := rows.Scan(&mid, &aid); err != nil {
+			return rc, err
+		}
+		rc.Woken[mid] = append(rc.Woken[mid], aid)
+	}
+	return rc, rows.Err()
 }
+
+// RouteBurst is the window for RouteRuns' burst limit.
+const RouteBurst = time.Minute
 
 // RouteRuns starts runs with reason "routed" for the agents the router
 // picked for msg. It applies the same rules as a mention, again, inside one
 // transaction: the agent and its owner are active, the agent is in the room
 // and is not the author, its mention policy lets the author wake it, the hop
 // limit and room budget hold for key-posted messages, and the message has
-// not already woken anyone. An agent routed in the same conversation within
-// cooldown is skipped. It returns the agents that got a run.
-func (s *Store) RouteRuns(ctx context.Context, msg Message, agentIDs []string, lim Limits, cooldown time.Duration) ([]string, error) {
+// not already woken anyone. An agent is skipped when it already has a
+// queued (not yet claimed) run in the same conversation, which will answer
+// soon, or when it already got burst routed runs there in the last minute.
+// A running run does not count: it will not see the new message. It returns
+// the agents that got a run.
+func (s *Store) RouteRuns(ctx context.Context, msg Message, agentIDs []string, lim Limits, burst int) ([]string, error) {
 	var started []string
 	err := s.tx(ctx, func(tx pgx.Tx) error {
 		var (
@@ -123,14 +148,19 @@ func (s *Store) RouteRuns(ctx context.Context, msg Message, agentIDs []string, l
 			if !ok {
 				continue
 			}
-			var recent bool
-			err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_runs WHERE agent_id = $1 AND room_id = $2
-				AND thread_id IS NOT DISTINCT FROM NULLIF($3,'')::uuid AND reason = 'routed'
-				AND created_at > now() - make_interval(secs => $4))`, id, msg.RoomID, thread, cooldown.Seconds()).Scan(&recent)
+			var queued bool
+			var recent int
+			err = tx.QueryRow(ctx, `SELECT
+				EXISTS (SELECT 1 FROM agent_runs WHERE agent_id = $1 AND room_id = $2
+					AND thread_id IS NOT DISTINCT FROM NULLIF($3,'')::uuid AND status = 'queued'),
+				(SELECT count(*) FROM agent_runs WHERE agent_id = $1 AND room_id = $2
+					AND thread_id IS NOT DISTINCT FROM NULLIF($3,'')::uuid AND reason = 'routed'
+					AND created_at > now() - make_interval(secs => $4))`,
+				id, msg.RoomID, thread, RouteBurst.Seconds()).Scan(&queued, &recent)
 			if err != nil {
 				return err
 			}
-			if recent {
+			if queued || (burst > 0 && recent >= burst) {
 				continue
 			}
 			if viaKey {

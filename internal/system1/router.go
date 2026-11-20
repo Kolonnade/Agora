@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -23,13 +24,17 @@ type Line struct {
 	Author   string // display name
 	Agent    bool
 	Body     string
+	At       time.Time
+	To       []string // ids of the agents the message woke (mention, reply or routed)
 }
 
 // Situation is a new message and what the router knows around it.
 type Situation struct {
-	Author string // the writer's display name
-	Body   string
-	Agents []Agent
+	AuthorID string
+	Author   string // the writer's display name
+	Body     string
+	At       time.Time // when it was written
+	Agents   []Agent
 	// People are the display names (and handles) of the people in the room
 	// other than the author, so a message to one of them goes to nobody.
 	People []string
@@ -49,9 +54,20 @@ type Facts struct {
 	Addressed []int  // agents addressed by name (e.g. "Elliot, can you …")
 	Named     []int  // agents named elsewhere (e.g. "what does Elliot think")
 	Last      int    // the agent that spoke last in the conversation, or -1
-	LastAsked bool   // and its message asked a question
+	LastAsked bool   // and its message asked something of the author (a question, "please paste …"), with only the author's messages since
 	Thanks    bool   // starts with thanks
+	// Continues are the agents the author's previous message woke, when that
+	// message is the latest one in the conversation and at most
+	// ContinueWithin old: the author is probably still talking to them.
+	Continues []int
+	// More: the message starts with "and", "also", "plus" … (continues the
+	// author's previous message).
+	More bool
 }
+
+// ContinueWithin is how recent the author's previous message must be for a
+// new one to continue it.
+const ContinueWithin = 2 * time.Minute
 
 // Settings tune Decide. Zero values take the defaults.
 type Settings struct {
@@ -127,11 +143,36 @@ var (
 	codeRE  = regexp.MustCompile("(?s)```.*?```|`[^`]*`")
 	openRE  = regexp.MustCompile(`(?i)\b(anyone|anybody|someone|somebody|who can|who could|who knows)\b`)
 	groupRE = regexp.MustCompile(`(?i)\b(everyone|everybody|you all|y'?all|you guys|you two|you three|both of you|all of you|each of you)\b`)
+	// askRE finds an agent asking the person for something without a
+	// question mark: "Please paste the description", "Let me know …".
+	askRE = regexp.MustCompile(`(?i)\b(please|pls|let me know|tell me|send me|give me|share|paste|upload|attach|confirm|clarify|can you|could you|would you)\b`)
 )
 
-// greetings may come before a name that addresses someone.
+// leadWords start a message that continues a list or changes the topic: a
+// name right after one is what the message is about ("And Joey: …", "For
+// Elliot, …"), not who it is for.
+var leadWords = map[string]bool{"and": true, "also": true, "plus": true, "for": true, "about": true, "re": true,
+	"regarding": true, "as": true, "then": true, "now": true, "next": true, "lastly": true, "finally": true}
+
+// prepositions among leadWords: a name after one is always the topic.
+var prepositions = map[string]bool{"for": true, "about": true, "re": true, "regarding": true, "as": true}
+
+// moreWords start a message that continues the author's previous one.
+var moreWords = map[string]bool{"and": true, "also": true, "plus": true, "then": true, "next": true, "lastly": true, "finally": true}
+
+// addressNext are words that, right after a name at the start, show the
+// name is who the message is for ("Joey can you …", "Tyrell what do you
+// think"), unlike a sentence subject ("Elliot is a male character").
+var addressNext = map[string]bool{"can": true, "could": true, "would": true, "will": true, "please": true, "pls": true,
+	"what": true, "why": true, "how": true, "when": true, "where": true, "who": true, "which": true, "do": true, "did": true,
+	"does": true, "are": true, "have": true, "any": true, "quick": true, "you": true, "i": true, "we": true,
+	"make": true, "fix": true, "check": true, "look": true, "tell": true, "help": true, "write": true, "draw": true,
+	"review": true, "update": true, "add": true, "give": true, "send": true, "show": true, "try": true, "run": true,
+	"find": true, "revise": true, "change": true, "create": true, "generate": true, "design": true, "summarize": true}
+
+// greetings come before a name that addresses someone ("hey Joey").
 var greetings = map[string]bool{"hey": true, "hi": true, "hello": true, "yo": true, "ok": true, "okay": true, "so": true,
-	"oh": true, "and": true, "also": true, "thanks": true, "thank": true, "dear": true, "morning": true, "good": true, "hmm": true}
+	"oh": true, "thanks": true, "thank": true, "dear": true, "morning": true, "good": true, "hmm": true}
 
 // socialWords make up a message that is only thanks, a greeting or a reaction.
 var socialWords = map[string]bool{
@@ -151,7 +192,8 @@ var yesWords = map[string]bool{"yes": true, "yep": true, "yeah": true, "sure": t
 
 type word struct {
 	w     string // lowercased, without trailing punctuation
-	comma bool   // followed by a comma or colon
+	comma bool   // followed by a comma, colon or semicolon
+	colon bool   // followed by a colon
 	poss  bool   // possessive ('s)
 }
 
@@ -159,6 +201,7 @@ func words(s string) []word {
 	var out []word
 	for _, f := range strings.Fields(s) {
 		comma := strings.HasSuffix(f, ",") || strings.HasSuffix(f, ":") || strings.HasSuffix(f, ";")
+		colon := strings.HasSuffix(f, ":")
 		f = strings.ToLower(strings.TrimFunc(f, func(r rune) bool {
 			return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '\'' && r != '_' && r != '-'
 		}))
@@ -166,7 +209,7 @@ func words(s string) []word {
 		if f == "" {
 			continue
 		}
-		w := word{w: f, comma: comma}
+		w := word{w: f, comma: comma, colon: colon}
 		for _, suf := range []string{"'s", "’s"} {
 			if strings.HasSuffix(f, suf) {
 				w.w, w.poss = strings.TrimSuffix(f, suf), true
@@ -216,34 +259,86 @@ func Analyze(s Situation) Facts {
 	}
 	ws := words(text)
 
-	// Addressed: a name first (after greetings), with any names listed
-	// right after it, or a name last after a comma ("lunch at noon, Sam?").
+	// Addressed: a name first, with any names listed right after it, when
+	// it reads as an address: after a greeting ("hey Joey"), followed by a
+	// comma or colon ("Elliot, …", "Elliot: …"), alone, or followed by a
+	// question or request word ("joey can you …"). "Elliot is a male
+	// character" is a sentence about Elliot. After a leading "and", "also",
+	// "for" … a name is the topic ("And Joey: …") unless a comma and a
+	// request word follow ("Also, Elliot, can you …"). Or a name last after
+	// a comma ("lunch at noon, Sam?").
 	addressed := map[int]bool{}
 	i := 0
-	for i < len(ws) && greetings[ws[i].w] {
-		if _, ok := agentOf[ws[i].w]; ok {
+	greeted, lead, prep := false, false, false
+	for i < len(ws) {
+		w := ws[i].w
+		_, isAgent := agentOf[w]
+		_, isPerson := personOf[w]
+		if isAgent || isPerson {
+			break
+		}
+		if greetings[w] {
+			greeted = true
+		} else if leadWords[w] {
+			lead = true
+			prep = prep || prepositions[w]
+		} else {
 			break
 		}
 		i++
 	}
+	var listAgents []int
+	var listPerson string
 	for i < len(ws) && !ws[i].poss {
 		w := ws[i].w
 		if ai, ok := agentOf[w]; ok {
-			addressed[ai] = true
+			listAgents = append(listAgents, ai)
 		} else if p, ok := personOf[w]; ok {
-			if f.Person == "" {
-				f.Person = p
+			if listPerson == "" {
+				listPerson = p
 			}
 		} else {
 			break
 		}
 		i++
-		if i < len(ws) && (ws[i].w == "and" || ws[i].w == "&") {
+		if i < len(ws) && !ws[i-1].comma && (ws[i].w == "and" || ws[i].w == "&") {
 			i++
 			continue
 		}
-		if !ws[i-1].comma {
+		if !ws[i-1].comma || ws[i-1].colon {
 			break
+		}
+		// "Elliot, Tyrell, …": keep reading names after a comma.
+		if i < len(ws) {
+			_, a := agentOf[ws[i].w]
+			_, p := personOf[ws[i].w]
+			if !a && !p {
+				break
+			}
+		}
+	}
+	if len(listAgents) > 0 || listPerson != "" {
+		last := ws[i-1]
+		next := ""
+		if i < len(ws) {
+			next = ws[i].w
+		}
+		var isAddress bool
+		switch {
+		case prep:
+			isAddress = false // "For Joey, make …" is about Joey
+		case lead:
+			isAddress = last.comma && !last.colon && addressNext[next]
+		case greeted, last.comma, next == "":
+			isAddress = true
+		default:
+			isAddress = addressNext[next]
+		}
+		if isAddress {
+			for _, ai := range listAgents {
+				addressed[ai] = true
+			}
+			f.Person = listPerson
 		}
 	}
 	if n := len(ws); n >= 2 && ws[n-2].comma && !ws[n-1].poss {
@@ -272,6 +367,7 @@ func Analyze(s Situation) Facts {
 		case "thanks", "thank", "thx", "ty", "tysm", "cheers":
 			f.Thanks = true
 		}
+		f.More = moreWords[ws[0].w]
 	}
 
 	// Social: every word is thanks, a greeting, a reaction or a name; or
@@ -294,22 +390,76 @@ func Analyze(s Situation) Facts {
 		f.Social = false // attachments only: let the model see nothing, decide nobody
 	}
 
-	// The last agent to speak, if it spoke within the last three messages.
+	// The last agent to speak, if it spoke within the last three messages,
+	// and whether it asked the author for something that the author's
+	// messages since may be answering.
+	byAuthor := func(l Line) bool {
+		if s.AuthorID != "" && l.AuthorID != "" {
+			return l.AuthorID == s.AuthorID
+		}
+		return !l.Agent && strings.EqualFold(l.Author, s.Author)
+	}
+	onlyAuthorSince := true
 	for j := len(s.Prev) - 1; j >= 0 && j >= len(s.Prev)-3; j-- {
 		l := s.Prev[j]
 		if !l.Agent {
+			onlyAuthorSince = onlyAuthorSince && byAuthor(l)
 			continue
 		}
 		for ai, a := range s.Agents {
 			if a.ID == l.AuthorID || (l.AuthorID == "" && strings.EqualFold(a.Handle, l.Author)) {
 				f.Last = ai
-				f.LastAsked = strings.HasSuffix(strings.TrimSpace(codeRE.ReplaceAllString(l.Body, "")), "?")
+				body := strings.TrimSpace(codeRE.ReplaceAllString(l.Body, ""))
+				f.LastAsked = onlyAuthorSince && (strings.HasSuffix(body, "?") || askRE.MatchString(body))
 				break
 			}
 		}
 		break
 	}
+	// The author's previous message, if it is the latest one and recent:
+	// whoever it woke is probably who the author is still talking to.
+	if n := len(s.Prev); n > 0 {
+		l := s.Prev[n-1]
+		if byAuthor(l) && !l.At.IsZero() && !s.At.IsZero() && s.At.Sub(l.At) <= ContinueWithin {
+			for _, id := range l.To {
+				for ai, a := range s.Agents {
+					if a.ID == id && !contains(f.Continues, ai) {
+						f.Continues = append(f.Continues, ai)
+					}
+				}
+			}
+		}
+	}
 	return f
+}
+
+func contains(xs []int, x int) bool {
+	for _, v := range xs {
+		if v == x {
+			return true
+		}
+	}
+	return false
+}
+
+// answersLast: the last agent asked the author for something, and this
+// message (not small talk) is the reply, unless it is for another agent.
+func answersLast(f Facts) bool {
+	if f.Last < 0 || !f.LastAsked || f.Social || f.Person != "" {
+		return false
+	}
+	for _, i := range f.Addressed {
+		if i != f.Last {
+			return false
+		}
+	}
+	return true
+}
+
+// continuesPrev: "And …"/"Also …" right after the author's own message that
+// woke agents, with nobody new addressed.
+func continuesPrev(f Facts) bool {
+	return f.More && len(f.Continues) > 0 && len(f.Addressed) == 0 && !f.Social && f.Person == ""
 }
 
 // isYes reports whether body is a short answer to a question ("yes please",
@@ -319,12 +469,14 @@ func isYes(body string) bool {
 	if len(ws) == 0 || len(ws) > 5 {
 		return false
 	}
+	yes := false
 	for _, w := range ws {
 		if !yesWords[w.w] && !socialWords[w.w] {
 			return false
 		}
+		yes = yes || yesWords[w.w]
 	}
-	return true
+	return yes // "thanks!" alone is not an answer
 }
 
 // --- prompts ---
@@ -465,8 +617,27 @@ func Decide(s Situation, f Facts, ans Answers, set Settings) Decision {
 		d.Why = "addressed to " + f.Person
 		return d
 	}
+	if answersLast(f) {
+		a := s.Agents[f.Last]
+		d.Picks = []Pick{{Agent: a, P: 1, Why: "answers " + a.Name + "'s request"}}
+		d.Why = "answer to the last speaker"
+		return d
+	}
+	if continuesPrev(f) {
+		for _, i := range f.Continues {
+			d.Picks = append(d.Picks, Pick{Agent: s.Agents[i], P: 1, Why: "continues the previous message"})
+		}
+		d.Why = "continues the author's previous message"
+		return d
+	}
+	// The agent the author is talking to: the last to speak, else whoever
+	// the author's previous message woke.
+	follow := f.Last
+	if follow < 0 && len(f.Continues) > 0 {
+		follow = f.Continues[0]
+	}
 	threshold := set.Threshold
-	if f.Last >= 0 && !f.Thanks {
+	if follow >= 0 && !f.Thanks {
 		threshold = min(threshold, set.FollowThreshold)
 	}
 	if d.Request < threshold {
@@ -498,10 +669,10 @@ func Decide(s Situation, f Facts, ans Answers, set Settings) Decision {
 	sort.SliceStable(order, func(x, y int) bool { return fit(order[x]) > fit(order[y]) })
 	best := order[0]
 	why := "best fit"
-	if f.Last >= 0 && f.Last != best && fit(best)-fit(f.Last) < set.FollowMargin {
-		best, why = f.Last, "follows up on "+s.Agents[f.Last].Name
-	} else if f.Last == best {
-		why = "best fit, spoke last"
+	if follow >= 0 && follow != best && fit(best)-fit(follow) < set.FollowMargin {
+		best, why = follow, "follows up with "+s.Agents[follow].Name
+	} else if follow == best {
+		why = "best fit, follows up"
 	}
 	if fit(best) < set.FitMin && why == "best fit" {
 		d.Why = fmt.Sprintf("no agent fits (best %s P=%.2f)", s.Agents[best].Name, fit(best))
@@ -542,7 +713,8 @@ func (r *Router) Route(ctx context.Context, s Situation) (Decision, Facts, error
 	}
 	// Short answers to an agent's question, small talk and messages to a
 	// person need no model.
-	if (f.Last >= 0 && f.LastAsked && isYes(s.Body)) || f.Social || (f.Person != "" && len(f.Addressed) == 0) {
+	if (f.Last >= 0 && f.LastAsked && isYes(s.Body)) || f.Social || (f.Person != "" && len(f.Addressed) == 0) ||
+		answersLast(f) || continuesPrev(f) {
 		return Decide(s, f, Answers{}, r.Settings), f, nil
 	}
 	ans, err := r.Ask.Ask(ctx, Prompts(s, f))

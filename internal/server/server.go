@@ -138,7 +138,7 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 		cl := system1.NewClient(c.System1URL, c.System1Key, c.System1InFlight)
 		cl.Timeout = c.System1Timeout
 		s.System1 = &system1.Service{
-			Store: st, Log: log, Limits: store.DefaultLimits, Cooldown: c.System1Cooldown,
+			Store: st, Log: log, Limits: store.DefaultLimits, Burst: c.System1Burst,
 			Router: &system1.Router{Ask: cl, Settings: system1.Settings{
 				Threshold: c.System1Threshold, FollowThreshold: c.System1FollowThresh, FitMin: c.System1FitMin,
 				Margin: c.System1Margin, MaxResponders: c.System1MaxResponders, FollowMargin: c.System1FollowMargin,

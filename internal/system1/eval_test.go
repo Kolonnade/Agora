@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The eval set: realistic messages in a room with Elliot, Tyrell and Joey,
@@ -31,8 +32,10 @@ type evalCase struct {
 	Author string `json:"author"`
 	Body   string `json:"body"`
 	Prev   []struct {
-		Who  string `json:"who"`
-		Body string `json:"body"`
+		Who  string   `json:"who"`
+		Body string   `json:"body"`
+		Ago  int      `json:"ago"` // seconds before the message; 0 = long ago
+		To   []string `json:"to"`  // handles of the agents it woke
 	} `json:"prev"`
 	Want []string   `json:"want"`
 	Alt  [][]string `json:"alt"`
@@ -60,14 +63,18 @@ func loadEval(t *testing.T) (evalFile, []Situation) {
 		if author == "" {
 			author = "Brennan"
 		}
-		s := Situation{Author: author, Body: c.Body, Agents: agents}
+		now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+		s := Situation{Author: author, Body: c.Body, Agents: agents, At: now}
 		for _, p := range e.People {
 			if p != author {
 				s.People = append(s.People, p)
 			}
 		}
 		for _, p := range c.Prev {
-			l := Line{Author: p.Who, Body: p.Body}
+			l := Line{Author: p.Who, Body: p.Body, To: p.To}
+			if p.Ago > 0 {
+				l.At = now.Add(-time.Duration(p.Ago) * time.Second)
+			}
 			if isAgent[p.Who] {
 				l.Agent, l.AuthorID = true, p.Who
 			}

@@ -14,11 +14,11 @@ import (
 
 // Service routes new room messages to hosted agents in the background.
 type Service struct {
-	Store    *store.Store
-	Router   *Router
-	Limits   store.Limits
-	Cooldown time.Duration // an agent routed in a conversation is not routed there again for this long
-	Log      *slog.Logger
+	Store  *store.Store
+	Router *Router
+	Limits store.Limits
+	Burst  int // most routed runs per agent per conversation per minute (0 = no limit)
+	Log    *slog.Logger
 
 	once sync.Once
 	sem  chan struct{}
@@ -81,7 +81,7 @@ func (s *Service) Route(ctx context.Context, msg store.Message) ([]string, error
 	if rc.Woke || len(rc.Agents) == 0 {
 		return nil, nil
 	}
-	sit := Situation{Author: msg.Author.Name, Body: msg.Body, People: rc.People}
+	sit := Situation{AuthorID: msg.Author.ID, Author: msg.Author.Name, Body: msg.Body, People: rc.People, At: msg.CreatedAt}
 	if sit.Author == "" {
 		sit.Author = msg.Author.Handle
 	}
@@ -89,7 +89,8 @@ func (s *Service) Route(ctx context.Context, msg store.Message) ([]string, error
 		sit.Agents = append(sit.Agents, Agent{ID: a.ID, Handle: a.Handle, Name: a.Name, Role: a.Role})
 	}
 	for _, m := range rc.Prev {
-		sit.Prev = append(sit.Prev, Line{AuthorID: m.Author.ID, Author: m.Author.Name, Agent: m.Author.Kind == "agent", Body: m.Body})
+		sit.Prev = append(sit.Prev, Line{AuthorID: m.Author.ID, Author: m.Author.Name, Agent: m.Author.Kind == "agent", Body: m.Body,
+			At: m.CreatedAt, To: rc.Woken[m.ID]})
 	}
 	d, f, err := s.Router.Route(ctx, sit)
 	if err != nil {
@@ -101,7 +102,7 @@ func (s *Service) Route(ctx context.Context, msg store.Message) ([]string, error
 	}
 	var started []string
 	if len(ids) > 0 {
-		if started, err = s.Store.RouteRuns(ctx, msg, ids, s.Limits, s.Cooldown); err != nil {
+		if started, err = s.Store.RouteRuns(ctx, msg, ids, s.Limits, s.Burst); err != nil {
 			return nil, err
 		}
 	}
@@ -171,9 +172,15 @@ func describeFacts(s Situation, f Facts) string {
 	if f.Last >= 0 {
 		l := "last:" + s.Agents[f.Last].Handle
 		if f.LastAsked {
-			l += "?"
+			l += "(asked)"
 		}
 		b = append(b, l)
+	}
+	if f.More {
+		b = append(b, "more")
+	}
+	for _, i := range f.Continues {
+		b = append(b, "continues:"+s.Agents[i].Handle)
 	}
 	return strings.Join(b, " ")
 }

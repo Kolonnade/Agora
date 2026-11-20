@@ -47,7 +47,7 @@ type Config struct {
 	System1Key           string        // SYSTEM1_KEY, optional bearer token
 	System1Timeout       time.Duration // SYSTEM1_TIMEOUT_MS (default 3000)
 	System1InFlight      int           // SYSTEM1_INFLIGHT, requests at once (default 4)
-	System1Cooldown      time.Duration // SYSTEM1_COOLDOWN_SECONDS (default 60)
+	System1Burst         int           // SYSTEM1_BURST, routed runs per agent per conversation per minute (default 3)
 	System1Threshold     float64       // SYSTEM1_THRESHOLD, least P(request) (0 = tuned default)
 	System1FollowThresh  float64       // SYSTEM1_FOLLOW_THRESHOLD, least P(request) right after an agent spoke
 	System1FitMin        float64       // SYSTEM1_FIT_MIN, least P(fit)
@@ -127,10 +127,10 @@ func Load() (*Config, error) {
 	} else {
 		c.System1InFlight = int(n)
 	}
-	if n, err := envInt("SYSTEM1_COOLDOWN_SECONDS", 60); err != nil {
+	if n, err := envInt("SYSTEM1_BURST", 3); err != nil {
 		errs = append(errs, err.Error())
 	} else {
-		c.System1Cooldown = time.Duration(n) * time.Second
+		c.System1Burst = int(n)
 	}
 	if n, err := envInt("SYSTEM1_MAX_RESPONDERS", 2); err != nil {
 		errs = append(errs, err.Error())

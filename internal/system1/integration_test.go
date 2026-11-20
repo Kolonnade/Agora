@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/Kolonnade/Agora/internal/api"
 	"github.com/Kolonnade/Agora/internal/store"
@@ -84,7 +83,7 @@ func claim(t *testing.T, runner *tu.Client) *claimed {
 
 func setup(t *testing.T, laya string) (*tu.Env, *system1.Service, store.Member, store.Member, store.Room, *tu.Client) {
 	t.Helper()
-	svc := &system1.Service{Limits: store.DefaultLimits, Cooldown: time.Minute,
+	svc := &system1.Service{Limits: store.DefaultLimits, Burst: 3,
 		Router: &system1.Router{Ask: system1.NewClient(laya, "", 4)}}
 	e := tu.NewEnv(t, tu.Options{Posted: func(m store.Message) { svc.Posted(m) }})
 	svc.Store = e.Store
@@ -155,12 +154,28 @@ func TestRoutedRuns(t *testing.T) {
 		t.Fatalf("routed besides the mention: %s %s", c.Run.Agent.Handle, c.Run.Reason)
 	}
 
-	// The same agent is not routed again in the same conversation within
-	// the cooldown.
+	// A follow-up right after Elliot answered is routed to him again.
 	b.Post(rm.Slug, "more code questions: why is the test slow?")
 	svc.Wait()
+	if c := claim(t, runner); c == nil || c.Run.Agent.Handle != "elliot" || c.Run.Reason != "routed" {
+		t.Fatalf("follow-up: %+v", c)
+	}
+	// While Elliot's run is still queued, another message does not queue a
+	// second one.
+	b.Post(rm.Slug, "the code test is still slow")
+	b.Post(rm.Slug, "the code test is really slow")
+	svc.Wait()
+	if c := claim(t, runner); c == nil || c.Run.Agent.Handle != "elliot" {
+		t.Fatalf("queued: %+v", c)
+	}
 	if c := claim(t, runner); c != nil {
-		t.Fatalf("routed within the cooldown: %s", c.Run.Agent.Handle)
+		t.Fatalf("a second queued run for %s", c.Run.Agent.Handle)
+	}
+	// Three routed runs in a minute is the burst limit.
+	b.Post(rm.Slug, "one more code question")
+	svc.Wait()
+	if c := claim(t, runner); c != nil {
+		t.Fatalf("past the burst limit: %s", c.Run.Agent.Handle)
 	}
 
 	// Another agent is free: a design request in a thread goes to Tyrell,
@@ -222,20 +237,20 @@ func TestRouteRunsAppliesLimits(t *testing.T) {
 	// starts nothing even when asked to directly.
 	_, sec := e.Key(brennan, api.KeyRequest{Label: "bot", Preset: "agent"})
 	m := e.Bearer(sec).Post(rm.Slug, "code please")
-	if got, err := e.Store.RouteRuns(ctx, m, []string{elliot.ID}, store.Limits{MaxHops: 0, RoomBudget: 30}, time.Minute); err != nil || len(got) != 0 {
+	if got, err := e.Store.RouteRuns(ctx, m, []string{elliot.ID}, store.Limits{MaxHops: 0, RoomBudget: 30}, 3); err != nil || len(got) != 0 {
 		t.Fatalf("hop limit: %v %v", got, err)
 	}
-	if got, err := e.Store.RouteRuns(ctx, m, []string{elliot.ID}, store.Limits{MaxHops: 3, RoomBudget: 0}, time.Minute); err != nil || len(got) != 0 {
+	if got, err := e.Store.RouteRuns(ctx, m, []string{elliot.ID}, store.Limits{MaxHops: 3, RoomBudget: 0}, 3); err != nil || len(got) != 0 {
 		t.Fatalf("budget: %v %v", got, err)
 	}
 	// A message that already woke someone (a mention) is left alone.
 	mm := e.As(brennan).Post(rm.Slug, "@tyrell hi")
-	if got, err := e.Store.RouteRuns(ctx, mm, []string{elliot.ID}, store.DefaultLimits, time.Minute); err != nil || len(got) != 0 {
+	if got, err := e.Store.RouteRuns(ctx, mm, []string{elliot.ID}, store.DefaultLimits, 3); err != nil || len(got) != 0 {
 		t.Fatalf("mentioned message: %v %v", got, err)
 	}
 	claim(t, runner)
 	// The author is never woken, and an agent outside the room neither.
-	if got, err := e.Store.RouteRuns(ctx, store.Message{ID: m.ID, RoomID: rm.ID, Author: store.Author{ID: elliot.ID}}, []string{elliot.ID}, store.DefaultLimits, time.Minute); err != nil || len(got) != 0 {
+	if got, err := e.Store.RouteRuns(ctx, store.Message{ID: m.ID, RoomID: rm.ID, Author: store.Author{ID: elliot.ID}}, []string{elliot.ID}, store.DefaultLimits, 3); err != nil || len(got) != 0 {
 		t.Fatalf("author: %v %v", got, err)
 	}
 	_ = svc
@@ -255,5 +270,22 @@ func TestRoutingFallsBackWhenLayaIsDown(t *testing.T) {
 	e.As(brennan).Post(rm.Slug, "@elliot the code deadlocks")
 	if c := claim(t, runner); c == nil || c.Run.Reason != "mention" {
 		t.Fatalf("mention with Laya down: %+v", c)
+	}
+}
+
+func TestRoutingContinuesTheAuthorsConversation(t *testing.T) {
+	laya := keywordLaya(t)
+	defer laya.Close()
+	e, svc, brennan, _, rm, runner := setup(t, laya.URL)
+	b := e.As(brennan)
+	b.Post(rm.Slug, "@tyrell draw the crew as foxes, starting with Elliot")
+	if c := claim(t, runner); c == nil || c.Run.Agent.Handle != "tyrell" {
+		t.Fatalf("mention: %+v", c)
+	}
+	// "And Elliot: …" continues the list for Tyrell; Elliot is the topic.
+	b.Post(rm.Slug, "And Elliot: hunched, black hoodie, hood up")
+	svc.Wait()
+	if c := claim(t, runner); c == nil || c.Run.Agent.Handle != "tyrell" || c.Run.Reason != "routed" {
+		t.Fatalf("continuation: %+v", c)
 	}
 }

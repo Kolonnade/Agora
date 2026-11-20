@@ -63,6 +63,13 @@ func TestAnalyze(t *testing.T) {
 		{s: sit("make it darker", agentSaid("tyrell", "Here's the icon.")), last: "tyrell"},
 		{s: sit("yes please", agentSaid("elliot", "Want me to update the docs?")), last: "elliot", lastAsked: true},
 		{s: sit("ok", agentSaid("elliot", "Done."), Line{Author: "Sam"}, Line{Author: "Sam"}, Line{Author: "Sam"}), social: true},
+		{s: sit("Elliot is a male character, revise it"), named: []string{"elliot"}},
+		{s: sit("And Joey: the youngest, around 15"), named: []string{"joey"}},
+		{s: sit("For Joey, make the hoodie green"), named: []string{"joey"}},
+		{s: sit("Also, Joey, can you look it up?"), question: true, addressed: []string{"joey"}},
+		{s: sit("joey: what time is it?"), question: true, addressed: []string{"joey"}},
+		{s: sit("Thin and pale, black hoodie", agentSaid("tyrell", "Please paste the description.")), last: "tyrell", lastAsked: true},
+		{s: sit("Thin and pale", agentSaid("tyrell", "Please paste the description."), Line{Author: "Sam", Body: "hi"}), last: "tyrell"},
 	} {
 		f := Analyze(c.s)
 		// Social is "every word is small talk"; check the ones that say so.
@@ -140,12 +147,34 @@ func TestDecide(t *testing.T) {
 		{"a clearly better fit takes over", sit("now fix the deadlock", tyrellSaid), answers(0.9, 0.9, 0.2, 0.1), Settings{}, []string{"elliot"}},
 		{"yes to the last speaker's question", sit("yes please", Line{AuthorID: "e", Agent: true, Body: "Want docs too?"}), Answers{}, Settings{}, []string{"elliot"}},
 		{"nothing fits", sit("hmm"), answers(0.9, 0.01, 0.01, 0.01), Settings{FitMin: 0.05}, nil},
+		{"answers the agent's request", sit("Thin and pale, black hoodie", Line{AuthorID: "t", Agent: true, Body: "Please paste the description."}), answers(0.1, 0.1, 0.1, 0.1), Settings{}, []string{"tyrell"}},
+		{"thanks is not an answer", sit("thanks!", Line{AuthorID: "t", Agent: true, Body: "Please paste the description."}), Answers{}, Settings{}, nil},
+		{"another agent addressed", sit("Elliot, check the build first", Line{AuthorID: "t", Agent: true, Body: "Please paste the description."}), answers(0.9, 0.1, 0.1, 0.1), Settings{}, []string{"elliot"}},
 	} {
 		f := Analyze(c.s)
 		d := Decide(c.s, f, c.ans, c.set)
 		if got := picks(d); !slices.Equal(got, c.want) {
 			t.Errorf("%s: picks %v (%s), want %v", c.name, got, d.Why, c.want)
 		}
+	}
+}
+
+func TestContinues(t *testing.T) {
+	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	prev := Line{Author: "Brennan", Body: "Use this to update Tyrell.", At: now.Add(-40 * time.Second), To: []string{"t"}}
+	s := sit("And Joey: the youngest, around 15", prev)
+	s.At = now
+	f := Analyze(s)
+	if len(f.Continues) != 1 || f.Continues[0] != 1 || !f.More {
+		t.Fatalf("facts %+v", f)
+	}
+	if got := picks(Decide(s, f, answers(0.9, 0.1, 0.2, 0.6), Settings{})); !slices.Equal(got, []string{"tyrell"}) {
+		t.Fatalf("picks %v", got)
+	}
+	// Too old to continue.
+	s.At = now.Add(5 * time.Minute)
+	if f := Analyze(s); len(f.Continues) != 0 {
+		t.Fatalf("stale continuation %+v", f)
 	}
 }
 

@@ -36,7 +36,7 @@ In production the environment comes from `/etc/agora/agora.env`, which systemd r
 | `SYSTEM1_KEY` | empty | no | Bearer token sent to `SYSTEM1_URL`, for a laya-server behind an authenticating proxy. |
 | `SYSTEM1_TIMEOUT_MS` | `3000` | no | How long to wait for an answer. After a failure or timeout the router stops asking for 30 seconds and messages fall back to mentions only. |
 | `SYSTEM1_INFLIGHT` | `4` | no | Requests to laya-server at once; a message that finds no free slot is not routed. |
-| `SYSTEM1_COOLDOWN_SECONDS` | `60` | no | An agent the router woke in a conversation (the room's top level, or a thread) is not woken there again by the router for this long. |
+| `SYSTEM1_BURST` | `3` | no | Most runs the router starts for one agent in one conversation (the room's top level, or a thread) per minute. Separately, an agent that already has a queued run there is not given another. |
 | `SYSTEM1_THRESHOLD` | `0.5` | no | Least P(request) for a message to go to anyone. |
 | `SYSTEM1_FOLLOW_THRESHOLD` | `0.2` | no | Least P(request) right after an agent spoke, so feedback such as "the font is too thin" reaches it. |
 | `SYSTEM1_FIT_MIN` | `0.02` | no | Least P(fit) for the best agent. Low on purpose: answers are compared, not trusted as absolute probabilities. |

@@ -16,7 +16,7 @@ A message is routed when all of these hold:
 
 Routing runs in the background after the message is stored, so posting never waits for it. If laya-server is down, slow (more than `SYSTEM1_TIMEOUT_MS`) or busy, the message simply is not routed. That is the behaviour from before the router existed, and the client stops asking for 30 seconds after a failure.
 
-A routed run is an ordinary run with reason `routed`. Before inserting it, the store checks the same rules as for a mention, inside one transaction: the agent and its owner are active and the agent is in the room, the agent is not the author, `mention_policy = owner` agents only hear their owner, and the hop limit and room budget hold (they apply only to key-posted messages, which are never routed today). An agent the router woke in a conversation (the room's top level, or one thread) is not woken there again by the router for `SYSTEM1_COOLDOWN_SECONDS` (default 60).
+A routed run is an ordinary run with reason `routed`. Before inserting it, the store checks the same rules as for a mention, inside one transaction: the agent and its owner are active and the agent is in the room, the agent is not the author, `mention_policy = owner` agents only hear their owner, and the hop limit and room budget hold (they apply only to key-posted messages, which are never routed today). Two guards stop stampedes without ignoring follow-ups. An agent that already has a queued (not yet claimed) run in the conversation (the room's top level, or one thread) is not given another. A running run does not count, because it will not see the new message. The router also starts at most `SYSTEM1_BURST` (default 3) runs per agent per conversation per minute.
 
 The runner tells a routed agent that nobody mentioned it and that a classifier guessed the message concerns it. It should answer only when it really has something useful to say, and otherwise answer `NO_REPLY`, which posts nothing. The room shows the run as "Elliot is working (not mentioned, picked by the router)".
 
@@ -45,9 +45,10 @@ An agent with no role is described as "work for <name>", which rarely fits anyth
 - **Question**: the text has a `?` (links and code are ignored).
 - **Social**: every word is thanks, a greeting, a reaction or a name ("thanks!", "lol ok", "👍").
 - **Thanks**: the message starts with thanks.
-- **Addressed**: an agent's or person's name (or handle) comes first, after any greeting, possibly as a list ("elliot and tyrell, …"), or comes last after a comma ("lunch at noon, Sam?"). A possessive ("Elliot's fix") does not address anyone.
+- **Addressed**: an agent's or person's name (or handle) comes first, possibly as a list ("elliot and tyrell, …"), and reads as an address. That means it comes after a greeting ("hey Joey"), is followed by a comma or colon ("Elliot, …", "joey: …"), stands alone, or is followed by a question or request word ("joey can you …", "Tyrell what do you think"). A name used as a sentence subject ("Elliot is a male character …") is not an address. After a leading "and", "also", "plus" … a name is the topic ("And Joey: …") unless a comma and a request word follow ("Also, Joey, can you …"). After "for", "about" … it is always the topic ("For Joey, make the hoodie green"). A name last after a comma also counts ("lunch at noon, Sam?"). A possessive ("Elliot's fix") never addresses anyone.
 - **Named**: an agent's name appears elsewhere ("what does Elliot think …", "draw Joey holding a coffee").
-- **Last speaker**: the agent that wrote one of the conversation's last three messages, most recent first, and whether that message ended in a question.
+- **Last speaker**: the agent that wrote one of the conversation's last three messages, most recent first. Also whether it **asked the author for something**: its message ends in `?` or asks without one ("Please paste the description …", "Let me know …", "Send me …"), and only the author has written since.
+- **Continues**: the author's own previous message is the latest in the conversation, at most 2 minutes old, and woke some agents (mention, reply or routed). **More**: the message starts with "and", "also", "plus", "then" ….
 - **Open / group**: "anyone", "someone" … / "everyone", "you all", "you two" ….
 
 **2. Questions to Laya**, each about one short state, sent as one batch (7 sequences for three agents, about 65 ms on an M4 Pro with the Metal engine, cached after that):
@@ -66,14 +67,16 @@ P(fit) is the mean of the two fit answers.
 1. A short yes-like answer ("yes please", "sure, go ahead") right after an agent asked a question goes to that agent.
 2. Social goes to nobody.
 3. A message addressed to a person and to no agent goes to nobody.
-4. If P(request) is below `SYSTEM1_THRESHOLD` (0.5), nobody. Right after an agent spoke the bar is `SYSTEM1_FOLLOW_THRESHOLD` (0.2), unless the message starts with thanks.
-5. Agents addressed by name get it.
-6. A named agent with P(wants it to answer) ≥ 0.9 gets it.
-7. Otherwise rank the agents by P(fit). The last speaker keeps the conversation unless another agent fits better by more than `SYSTEM1_FOLLOW_MARGIN` (0.2). The best must have P(fit) ≥ `SYSTEM1_FIT_MIN` (0.02). That bar is low on purpose, because Laya's probabilities are only good for ranking. A message to everyone ("you all") adds agents within `SYSTEM1_MARGIN` (0.1) of the best, up to `SYSTEM1_MAX_RESPONDERS` (2).
+4. If the last agent asked the author for something, the author's reply goes to it, with no P(request) bar, unless another agent is addressed. Example: Tyrell says "Please paste the description", and the description is the reply.
+5. "And …" / "Also …" right after the author's own message goes to whoever that message woke, unless someone new is addressed.
+6. If P(request) is below `SYSTEM1_THRESHOLD` (0.5), nobody. Right after an agent spoke (or right after the author's own message woke one) the bar is `SYSTEM1_FOLLOW_THRESHOLD` (0.2), unless the message starts with thanks.
+7. Agents addressed by name get it.
+8. A named agent with P(wants it to answer) ≥ 0.9 gets it.
+9. Otherwise rank the agents by P(fit). The last speaker (or the agent the author's previous message woke) keeps the conversation unless another agent fits better by more than `SYSTEM1_FOLLOW_MARGIN` (0.2). The best must have P(fit) ≥ `SYSTEM1_FIT_MIN` (0.02). That bar is low on purpose, because Laya's probabilities are only good for ranking. A message to everyone ("you all") adds agents within `SYSTEM1_MARGIN` (0.1) of the best, up to `SYSTEM1_MAX_RESPONDERS` (2).
 
 ## Measuring it
 
-`internal/system1/testdata/eval.json` holds 92 realistic messages for a room with Brennan, Sam, Elliot, Tyrell and Joey. Each is labelled with who should respond, and with acceptable alternatives where reasonable people would differ. They cover coding asks, design and image asks, quick questions, thanks and reactions, updates, agents named without the `@`, follow-ups after an agent spoke, answers to an agent's question, questions to "anyone", and messages to other people. `testdata/holdout.json` has 30 more, written after the tuning was finished and never tuned on.
+`internal/system1/testdata/eval.json` holds 92 realistic messages for a room with Brennan, Sam, Elliot, Tyrell and Joey. Each is labelled with who should respond, and with acceptable alternatives where reasonable people would differ. They cover coding asks, design and image asks, quick questions, thanks and reactions, updates, agents named without the `@`, follow-ups after an agent spoke, answers to an agent's question, questions to "anyone", and messages to other people. `testdata/holdout.json` has 30 more, written after the tuning was finished and never tuned on. `testdata/live.json` has 17 cases from live use in #avatar-studio, with their conversation (each earlier message's age and who it woke), plus guard cases around them.
 
 ```sh
 laya-server --engine metal &   # http://127.0.0.1:8000
@@ -136,6 +139,19 @@ Questions about the agent ("for Elliot", "a job for Elliot") did badly. Question
 | | **Held-out set** (30), final settings | **26 (86.7%)** | 26 (86.7%) | 19/23 | 0/7 | 1/23 |
 
 Overall, 110 of 122 messages (90.2%) are exactly right. On the held-out set, Joey's role wordings scored 24–27 of 30, the seed wording 26, so step 6 is within noise there. It is kept because it reads better.
+
+### Live fixes
+
+Live use in #avatar-studio failed three ways. Each became a case in `live.json`. The router before these fixes got 12/17 (70.6%) of that file; after them it gets 17/17. The cooldown failure is in the store, so the eval doesn't see it; an integration test covers it. The pasted-description case scored P(request) 0.17 live, under the 0.2 bar, but 0.2–0.3 in the eval with the author called Brennan. The new rule doesn't depend on that number.
+
+| Message | Was | Now | Fix |
+|---|---|---|---|
+| The pasted description, right after Tyrell said "Please paste the description …" | nobody (P(request) 0.17) | Tyrell | An agent asking without `?` counts as asking, and the author's reply goes to it (rule 4) |
+| "Use this description to update Tyrell. …", 44 s after Tyrell replied | Tyrell, skipped by the 60 s cooldown | Tyrell | The cooldown is replaced: skip only while a run is queued, at most 3 a minute |
+| "And Joey: The youngest of the crew …" | Joey ("addressed by name") | Tyrell | A name after "and"/"also"/"for" … is the topic; "And …" continues the author's previous message (rule 5) |
+| "Elliot is a male character but the avatar appears to be a woman. Revise it." | Elliot ("addressed by name") | Tyrell | A name followed by "is" is a sentence subject, not an address |
+
+The other two sets did not change: 84/92 (91.3%) and 26/30 (86.7%), with the same misses.
 
 ### What still goes wrong
 
