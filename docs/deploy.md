@@ -27,23 +27,24 @@ The host's conventions come from the AWS repo (`~/Developer/AWS`). That repo is 
 
 ## What you decide or provide this morning
 
-1. **The issuer.** The recommendation is a new, stock Portiko at `accounts.sstools.co`, set up in §3. The fallback is `accounts.shouteureka.com`, which gives passkeys only (§3B). The reasons are in §3.
-2. **The ports.** Run `sudo photon-ports next 2`. 8130 and 8131 are free in the mirror. Confirm them on the box.
-3. **SES SMTP credentials for the new Portiko.** Either reuse the pair already in `/etc/shortlinks/config.env`, or mint a dedicated one. §3.3 explains both.
+1. **The issuer is Agora itself.** Agora runs Portiko's identity provider in-process at `https://agora.sstools.co/id` (`PORTIKO_EMBEDDED=1`, §3). There is no `accounts.sstools.co`, no second service and no second port.
+2. **The port.** Run `sudo photon-ports next 1`. 8130 is free in the mirror. Confirm it on the box.
+3. **SES SMTP credentials for Agora.** A dedicated pair, minted for Agora (`SES.md`), goes into `/etc/agora/agora.env` as `PORTIKO_SMTP_USERNAME` and `PORTIKO_SMTP_PASSWORD` (§6).
 4. **The IAM change.** The policy is in `deploy/iam-policy.json`, and it becomes an inline policy on `opencircuit-web-2026`. Apply it with Terraform (preferred) or with the `ocsf` CLI profile (§5).
-5. **Whether to allow passwords** (`PASSWORDS=allow`, §3.4). Passwords depend on the unmerged Portiko branch `password-credential`.
-6. **Who to invite first.** They get the invitation code and an Agora room invite link (§15).
+5. **Whether to allow passwords** (`PORTIKO_PASSWORDS=allow`, the default, §3.2). Passwords depend on the unmerged Portiko branch `password-credential`.
+6. **Who may create an account** (`PORTIKO_REGISTRATION`, §3.3): `open` (the default), `code` with an invitation code, or `closed`.
+7. **Who to invite first.** They get the link, the invitation code if you chose `code`, and an Agora room invite link (§15).
 
 ## Contents
 
 0. [Build the release](#0-build-the-release-mac)
 1. [DNS and certificate](#1-dns-and-certificate)
 2. [Port registry](#2-port-registry)
-3. [The issuer: a stock Portiko at accounts.sstools.co](#3-the-issuer-a-stock-portiko-at-accountssstoolsco)
+3. [The issuer: Agora's own, at agora.sstools.co/id](#3-the-issuer-agoras-own-at-agorasstoolscoid)
 4. [Agora's database](#4-agoras-database)
 5. [IAM: let the instance role manage agora-* buckets](#5-iam-let-the-instance-role-manage-agora--buckets)
 6. [Agora's user, directories and env file](#6-agoras-user-directories-and-env-file)
-7. [Register Agora as an OIDC client](#7-register-agora-as-an-oidc-client)
+7. [The OIDC client registers itself](#7-the-oidc-client-registers-itself)
 8. [Apache vhost](#8-apache-vhost)
 9. [systemd unit](#9-systemd-unit)
 10. [First deploy](#10-first-deploy-mac)
@@ -62,23 +63,20 @@ Commit everything first. `deploy.sh` refuses a build whose `BUILDINFO` records a
 
 ```sh
 cd ~/Developer/Kolonnade/Agora
-deploy/build-release.sh --test      # go test, then agora (linux/arm64), portiko (linux/arm64), kolo ×4
+deploy/build-release.sh --test      # go test, then agora (linux/arm64, with the provider inside), kolo ×4
 R=$(readlink build/releases/latest); echo "$R"
 cat build/releases/$R/BUILDINFO     # Agora, Portiko and Poikile commits and branches
 ```
 
-The build runs in workspace mode (`../go.work`), so it compiles the **checked-out** Portiko and Poikile, not the versions pinned in `go.mod`. `BUILDINFO` records which commits went in. Portiko must be on `password-credential` and Poikile on `files-and-delete-bucket` (or on whatever those branches have since merged into).
+The build runs in workspace mode (`../go.work`), so it compiles the **checked-out** Portiko and Poikile into `agora`, not the versions pinned in `go.mod`. `BUILDINFO` records which commits went in. Portiko must be on `password-credential` and Poikile on `files-and-delete-bucket` (or on whatever those branches have since merged into).
 
 Copy the setup files to photon:
 
 ```sh
 ssh photon 'install -d -m 0700 /tmp/agora-setup'
 scp deploy/agora.service deploy/agora.env.example deploy/httpd-agora.sstools.co.conf \
-    deploy/ports.conf.line deploy/portiko/accounts-sstools.service \
-    deploy/portiko/accounts-sstools.env.example deploy/portiko/httpd-accounts.sstools.co.conf \
-    build/releases/$R/portiko/portiko build/releases/$R/BUILDINFO \
+    deploy/ports.conf.line build/releases/$R/BUILDINFO \
     photon:/tmp/agora-setup/
-echo "release: $R"     # you will need it on photon in §3.5
 ```
 
 ## 1. DNS and certificate
@@ -87,12 +85,12 @@ You need no new DNS record and no new certificate. Check both:
 
 ```sh
 # Mac
-dig +short agora.sstools.co accounts.sstools.co      # both 98.84.75.184, via the *.sstools.co record
+dig +short agora.sstools.co                          # 98.84.75.184, via the *.sstools.co record
 echo | openssl s_client -connect agora.sstools.co:443 -servername agora.sstools.co 2>/dev/null \
   | openssl x509 -noout -subject -ext subjectAltName  # CN = sstools.co, SAN *.sstools.co
 ```
 
-Until §8, both names land on the `sstools.co` catch-all.
+Until §8, the name lands on the `sstools.co` catch-all.
 
 **Never run `certbot --apache -d agora.sstools.co`.** It issues a redundant certificate and rewrites the catch-all vhost (`AddSite.md`, "Why not certbot").
 
@@ -102,204 +100,105 @@ If you would rather pin an explicit record than rely on the wildcard, add `"agor
 
 ```sh
 # photon
-sudo photon-ports next 2
+sudo photon-ports next 1
 ```
 
-If it prints `8130 8131`, use the lines exactly as they are. If it prints anything else, edit the two port numbers and keep the unit names: the Apache variables `PORT_AGORA` and `PORT_ACCOUNTS_SSTOOLS` come from the unit names. If you use the §3B fallback, leave out the `accounts-sstools` line.
+If it prints `8130`, use the line exactly as it is. If it prints anything else, edit the port number and keep the unit name: the Apache variable `PORT_AGORA` comes from the unit name. One port serves Agora and its identity provider.
 
 ```sh
 # photon
 sudo cp -p /etc/photon/ports.conf /etc/photon/ports.conf.bak-$(date -u +%Y%m%dT%H%M%SZ)
-grep -E '^(# 8130|8130 |8131 )' /tmp/agora-setup/ports.conf.line | sudo tee -a /etc/photon/ports.conf
+grep -E '^(# 8130|8130 )' /tmp/agora-setup/ports.conf.line | sudo tee -a /etc/photon/ports.conf
 sudo photon-ports render
-sudo photon-ports list | grep -E 'agora|accounts-sstools'   # both "reserved" until the units exist
+sudo photon-ports list | grep -E 'agora'   # "reserved" until the unit exists
 ```
 
-`render` writes `/etc/photon/ports.d/{agora,accounts-sstools}.env`, the systemd drop-ins `…service.d/50-port.conf`, and `Define PORT_…` lines in `000-ports.conf`. It also runs a configtest, and it restarts nothing.
+`render` writes `/etc/photon/ports.d/agora.env`, the systemd drop-in `agora.service.d/50-port.conf`, and a `Define PORT_AGORA` line in `000-ports.conf`. It also runs a configtest, and it restarts nothing.
 
-## 3. The issuer: a stock Portiko at accounts.sstools.co
+## 3. The issuer: Agora's own, at agora.sstools.co/id
 
-### Why a new provider, and not one that already runs on photon
+Agora is its own identity provider. With `PORTIKO_EMBEDDED=1` the `agora` binary runs Portiko's provider (the `provider` package from the `password-credential` branch) in the same process, and serves it under the issuer's path:
 
-photon runs three Portiko-based providers today. Each one is **AccountsWeb**: Portiko embedded in the CommunityPlatform's own binary, with its own sign-in templates.
+| | |
+|---|---|
+| Issuer | `https://agora.sstools.co/id` (always `BASE_URL` + `/id`) |
+| Discovery | `https://agora.sstools.co/id/.well-known/openid-configuration` |
+| Sign-in page | `https://agora.sstools.co/id/signin` |
+| Account API | `https://agora.sstools.co/id/accounts/v1/…` |
+| Health | `https://agora.sstools.co/id/health` (Agora's own stays `/healthz`) |
+| WebAuthn RP ID / origin | `agora.sstools.co` / `https://agora.sstools.co` |
+| Tables | schema `portiko` in Agora's database (`schema_migrations` there is Portiko's; Agora's own is `agora_migrations` in `public`) |
+| Port, unit, log | Agora's: one port, `agora.service`, `journalctl -u agora` |
 
-| Provider | Role | Fit for Agora |
-|---|---|---|
-| `accountsweb` at accounts.offwhite.net | Standalone cross-domain **prototype**, "used for debugging" (CommunityPlatform `BringingItTogether.md` D-1a) | No. It is a prototype, its decision record says to leave it alone, and it has no password UI. |
-| `accounts-alpha` at accounts.shouteureka.com | Couple Dozen **development / pre-prod** (`Domains.md`) | It works for passkeys. Agora's people would hold accounts in a product's dev identity database, and its uptime would follow that environment's churn. |
-| `accounts-coupledozen` at accounts.coupledozen.com | Couple Dozen **production** | No. That is a product's real users. |
+What happens at every start, before Agora listens:
 
-Agora's password sign-in needs Portiko's `password-credential` branch **and** a sign-in page that offers the password. Stock Portiko's `provider/templates/signin.html` has it. AccountsWeb's `templates/signin.html` does not. Turning passwords on in any of the three would mean an AccountsWeb rebuild, template work, and `PASSWORDS=allow` for every Couple Dozen user of that provider.
+1. `CREATE SCHEMA IF NOT EXISTS portiko` in Agora's database. The `agora` role owns the database, so it may.
+2. Portiko's migrations, under their own advisory lock (`provider.Migrate`). Safe on every start.
+3. The provider starts: it loads or creates its signing key, sealed with `PORTIKO_CRYPTO_KEY`.
+4. Agora registers itself as the provider's first-party client `agora` (§7), replacing any older declaration.
+5. Agora's sign-in client discovers the provider **in-process**, not through Apache, so startup never depends on the public URL looping back.
 
-A dedicated stock `portiko serve` avoids all of that:
+The provider's pages, cookie and checks are Portiko's own. Its browser cookie `accounts_sso` is limited to `Path=/id`, so Agora's pages never receive it. Agora's session cookie stays at `/`. The provider checks the Origin of its own form and API posts. Pages under `/id/` get only the framing part of Agora's Content-Security-Policy (`frame-ancestors 'none'; base-uri 'none'; object-src 'none'`), because Portiko's pages use inline scripts. Agora's own pages keep the full policy, and their `form-action` is now just `'self'`.
 
-- It runs the branch unmodified.
-- `PASSWORDS=allow` affects only sstools.co tools.
-- The CommunityPlatform providers stay untouched.
-- Kolonnade gets to dogfood the `portiko` command itself, which is the point of Agora (`docs/proposal.md` §1).
+**Why embedded.** One service, one port, one database and one backup, and passkeys are bound to `agora.sstools.co`, the site people actually use. None of the Portiko-based providers already on photon (AccountsWeb at accounts.offwhite.net, accounts.shouteureka.com, accounts.coupledozen.com) has password sign-in, and each belongs to another product. The cost is that every Agora restart also restarts sign-in, which takes about a second.
 
-The cost is one more small Go service and database, about 10 MB resident, set up with the same pattern as `accounts-alpha`.
+### 3.1 Secrets: crypto key and SES
 
-**Recommendation:** `accounts.sstools.co`, unit `accounts-sstools`, port 8131. Its WebAuthn RP ID is `accounts.sstools.co`, so passkeys made there are not shared with any other provider.
+`PORTIKO_CRYPTO_KEY` encrypts the provider's authorization codes and seals its signing keys at rest. **It is critical:** store it in the vault, and never change it on a running deployment. §6 generates it.
 
-### 3.1 User and directories
+Sign-in codes and security notices go out through Amazon SES over SMTP, with a credential pair minted for Agora alone (`SES.md`), so rotating it never touches another service:
 
-```sh
-# photon
-sudo useradd --system --no-create-home --shell /sbin/nologin accounts-sstools
-sudo install -d -o root -g root -m 0755 /opt/accounts-sstools /opt/accounts-sstools/releases
-sudo install -d -o root -g root -m 0755 /etc/accounts-sstools
-```
+| Variable | Value |
+|---|---|
+| `PORTIKO_SMTP_HOST` | `email-smtp.<region>.amazonaws.com`, the region of the `sstools.co` SES identity |
+| `PORTIKO_SMTP_PORT` | `587` (STARTTLS) |
+| `PORTIKO_SMTP_USERNAME` | the SES SMTP user name |
+| `PORTIKO_SMTP_PASSWORD` | the SES SMTP password |
+| `PORTIKO_EMAIL_FROM` | `Agora <noreply@sstools.co>` |
 
-### 3.2 Database
+Agora refuses to start in production without `PORTIKO_SMTP_HOST`: without it the provider would print sign-in codes to the journal.
 
-```sh
-# photon
-cd /tmp && sudo -u postgres psql -v ON_ERROR_STOP=1 <<'SQL'
-CREATE ROLE "accounts-sstools" LOGIN;
-CREATE DATABASE accounts_sstools_db OWNER "accounts-sstools";
-REVOKE CONNECT ON DATABASE accounts_sstools_db FROM PUBLIC;
-SQL
-```
+### 3.2 Passwords: `PORTIKO_PASSWORDS=allow`, and what it costs
 
-### 3.3 Env file
-
-The helper below writes a random value into the file **as root**. The value never appears on a command line, in sudo's log, or on screen (`Secrets.md`).
-
-```sh
-# photon: paste once per shell
-setkey() {  # setkey <file> <VAR> <bytes>
-  sudo sh -c 'v=$(openssl rand -hex "$3"); sed -i "s|^$2=.*|$2=$v|" "$1"' _ "$1" "$2" "$3"
-}
-
-E=/etc/accounts-sstools/accounts-sstools.env
-sudo install -m 0600 -o root -g root /tmp/agora-setup/accounts-sstools.env.example $E
-setkey $E CRYPTO_KEY 32
-setkey $E BOOTSTRAP_CODE 16
-```
-
-For the SES SMTP credentials, choose one of these:
-
-- **Reuse** the pair ShortLinks already sends with. `sstools.co` is a verified SES identity, and the From address is `noreply@sstools.co`.
-  ```sh
-  # photon: copies the values without printing them
-  sudo sh -c '
-    u=$(grep -m1 "^SES_SMTP_USERNAME=" /etc/shortlinks/config.env | cut -d= -f2-)
-    p=$(grep -m1 "^SES_SMTP_PASSWORD=" /etc/shortlinks/config.env | cut -d= -f2-)
-    [ -n "$u" ] && [ -n "$p" ] || { echo "not found in /etc/shortlinks/config.env" >&2; exit 1; }
-    sed -i -e "s|^SMTP_USERNAME=.*|SMTP_USERNAME=$u|" -e "s|^SMTP_PASSWORD=.*|SMTP_PASSWORD=$p|" '"$E"
-  sudo grep -m1 '^SES_SMTP_HOST=' /etc/shortlinks/config.env   # if present, SMTP_HOST must match its region
-  ```
-- **Mint a dedicated** SES SMTP user (`SES.md`). Then rotating Agora's mail never touches ShortLinks. Put the values in with `sudoedit $E`.
-
-Check that no placeholder is left (prints nothing when the file is complete):
-
-```sh
-sudo grep -n '<' $E | grep -v '^.*EMAIL_FROM='
-```
-
-Store the new secrets in the Homelab vault as `sstools.prod.photon.accounts_sstools.{crypto_key,bootstrap_code,smtp_username,smtp_password}` (`Secrets.md` explains how to pipe a value without printing it). **`CRYPTO_KEY` is critical:** it seals the signing keys at rest.
-
-### 3.4 Passwords: `PASSWORDS=allow`, and what it costs
-
-The env file sets `PASSWORDS=allow`. A person whose machine cannot use a passkey can then set a password (15 characters or more, checked against common passwords, stored with Argon2id, rate limited with per-account backoff) after the emailed code. Passkeys stay the default, and tokens carry `amr=pwd` when a password was used.
+Agora's default is `PORTIKO_PASSWORDS=allow`. A person whose machine cannot use a passkey can then set a password (15 characters or more, checked against common passwords, stored with Argon2id, rate limited with per-account backoff) after the emailed code. Passkeys stay the default, and tokens carry `amr=pwd` when a password was used.
 
 Trade-offs:
 
 - **Weaker sign-in for those accounts.** A password can be phished and reused; a passkey cannot. Agora does not yet treat `amr=pwd` differently. A later change could, for example, require a passkey for admin actions.
-- **An unmerged branch on a live provider.** The branch adds migration `000012_passwords`. If `main` takes 000012 for something else before the branch merges, this database will hold a schema version `main` does not recognize. Merge the branch, or keep its migration numbering, before you deploy a Portiko built from `main`.
-- **Argon2id costs CPU and memory** on a 2-vCPU, 2 GB box at each password sign-in. Rate limits bound it.
-- **Reversible.** `PASSWORDS=off` (or deleting the line) plus a restart stops every password from signing in. The stored hashes stay in place.
+- **An unmerged branch in the binary.** The branch adds migration `000012_passwords`. If Portiko's `main` takes 000012 for something else before the branch merges, the `portiko` schema will hold a version `main` does not recognize. Merge the branch, or keep its migration numbering, before building Agora against Portiko `main`.
+- **Argon2id costs CPU and memory** inside Agora's `MemoryMax=700M` at each password sign-in. Rate limits bound it.
+- **Reversible.** `PORTIKO_PASSWORDS=off` plus a restart stops every password from signing in. The stored hashes stay in place.
 
-If you decide against passwords, set `PASSWORDS=off`. Everything else stays the same, and Agora works with passkeys only.
+### 3.3 Who may create an account: `PORTIKO_REGISTRATION`
 
-### 3.5 Binary, migrations, unit
+Every account the provider creates can sign in to Agora and becomes a member; **the first one to sign in becomes Agora's admin**. The modes are Portiko's (`docs/registration.md` in Portiko):
 
-```sh
-# photon
-R=<the release name printed in §0>
-sudo install -d -o root -g root -m 0755 /opt/accounts-sstools/releases/$R
-sudo install -m 0755 /tmp/agora-setup/portiko   /opt/accounts-sstools/releases/$R/portiko
-sudo install -m 0644 /tmp/agora-setup/BUILDINFO /opt/accounts-sstools/releases/$R/BUILDINFO
-sudo ln -sfn releases/$R /opt/accounts-sstools/current
+| `PORTIKO_REGISTRATION` | A new account needs | |
+|---|---|---|
+| `open` | the emailed code | Portiko's and Agora's default. Anyone with a mailbox can join Agora. |
+| `code` | the emailed code **and** `PORTIKO_BOOTSTRAP_CODE` (16+ characters) | Invitation only: you hand the code to the people you invite. |
+| `closed` | nobody can create one | When everyone is in. |
 
-# Run a portiko command with the service's environment and user. This is the
-# ShortLinks seed pattern, so the env file is never sourced by a shell.
-asportiko() {
-  sudo systemd-run --quiet --description="portiko $1" \
-    --property=EnvironmentFile=/etc/accounts-sstools/accounts-sstools.env \
-    --property=User=accounts-sstools --property=Group=accounts-sstools \
-    --property=WorkingDirectory=/ --wait --collect --pipe \
-    /opt/accounts-sstools/current/portiko "$@"
-}
-asportiko migrate          # "schema is current" with version 12
+Existing accounts sign in and recover in every mode. The env example starts at `open`, so you can enroll yourself without a code. To keep sign-up to invited people from the first day, set `code` and a `PORTIKO_BOOTSTRAP_CODE` (§6) before the first start, and switch to `closed` once everyone is in (§15).
 
-sudo install -m 0644 /tmp/agora-setup/accounts-sstools.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now accounts-sstools
-systemctl is-active accounts-sstools
-curl -s http://127.0.0.1:$(sudo sed -n 's/^PORT=//p' /etc/photon/ports.d/accounts-sstools.env)/.well-known/openid-configuration | head -c 300; echo
-```
+### 3.4 Retiring a separate accounts-sstools, if one was set up
 
-### 3.6 Vhost
+Earlier versions of this runbook set up a stock Portiko at `accounts.sstools.co` (unit `accounts-sstools`, port 8131). Agora no longer uses it. Accounts there do not carry over: people create their account again at `agora.sstools.co`, and since the subject changes, Agora sees a new member. If it was never deployed, skip this. Otherwise, once Agora runs embedded:
 
 ```sh
 # photon
-cd /tmp/agora-setup
-awk '/^# ---8<--- /{f=$3; next} f{print > f}' httpd-accounts.sstools.co.conf   # writes the two 001- files
-sudo install -d -m 0700 /var/log/httpd/sites/accounts.sstools.co
-sudo restorecon -Rv /var/log/httpd/sites/accounts.sstools.co
-sudo install -m 0644 001-accounts.sstools.co.conf 001-accounts.sstools.co-le-ssl.conf /etc/httpd/conf.d/
-sudo restorecon -v /etc/httpd/conf.d/001-accounts.sstools.co*.conf
-sudo apachectl configtest && sudo systemctl reload httpd
-sudo httpd -S 2>/dev/null | grep -n 'accounts.sstools.co'   # must list above the sstools.co catch-all
+sudo systemctl disable --now accounts-sstools
+sudo rm /etc/httpd/conf.d/001-accounts.sstools.co*.conf && sudo apachectl configtest && sudo systemctl reload httpd
+# remove the 8131 accounts-sstools line from /etc/photon/ports.conf, then:
+sudo photon-ports render
+# keep accounts_sstools_db and /etc/accounts-sstools until a backup has them, then drop them
 ```
 
-**Create the log directory first.** A missing `ErrorLog` directory fails `configtest`, and a failed configtest blocks reloads for every site on the box.
-
-### 3.7 Verify
-
-```sh
-# Mac
-curl -s https://accounts.sstools.co/.well-known/openid-configuration | jq -r .issuer   # https://accounts.sstools.co
-curl -sI http://accounts.sstools.co/ | head -1                                          # 301
-```
-
-If `.issuer` reads `http://`, the vhost is missing `X-Forwarded-Proto`.
-
-### 3.8 Enroll yourself
-
-Open `https://accounts.sstools.co/signin` and choose email. Enter your address and the invitation code, which you can read with `sudo grep -m1 '^BOOTSTRAP_CODE=' /etc/accounts-sstools/accounts-sstools.env | cut -d= -f2-`. Then enter the emailed code and create a passkey. Add a second passkey straight away (Portiko `docs/recovery.md`). The code mail comes from `noreply@sstools.co`, so check spam.
-
-Then `sudo photon-ports check`, which should end with 0 failed.
-
-### 3B. Fallback: accounts.shouteureka.com, passkeys only
-
-If you choose the fallback:
-
-- Skip §3.1 to §3.8 and the `8131` registry line.
-- In `/etc/agora/agora.env`, set `PORTIKO_ISSUER=https://accounts.shouteureka.com`.
-- In §7, run `register-client` with the AccountsWeb binary, as `accounts-alpha`:
-
-  ```sh
-  asportiko() {
-    sudo systemd-run --quiet --description="accountsweb $1" \
-      --property=EnvironmentFile=/etc/accounts-alpha/accounts-alpha.env \
-      --property=User=accounts-alpha --property=Group=accounts-alpha \
-      --property=WorkingDirectory=/ --wait --collect --pipe \
-      /opt/accounts-alpha/current/accountsweb "$@"
-  }
-  ```
-
-  Use `PROVIDER_DB=accounts_alpha_db` in §7's SQL.
-
-Run `asportiko help` first: `accounts-alpha` runs AccountsWeb built against an older pinned Portiko, so check that `register-client -scopes`, `set-logout-uri` and `set-events-uri` exist. Drop `set-events-uri` if it is missing; Agora then simply receives no pushed profile changes.
-
-You get no password sign-in. Who may register follows that provider's own settings. Agora's people get accounts in the Couple Dozen development identity database.
+The files that set it up were removed from `deploy/portiko/`; git history has them.
 
 ## 4. Agora's database
 
-Agora has its own database, separate from Portiko's. The service runs as OS user `agora`, which maps to role `agora` through peer authentication, so there is no password. The migrations need no extensions: search is a generated `tsvector`, and the event stream uses `LISTEN`/`NOTIFY`.
+Agora has its own database, and its identity provider's tables live in it, in the `portiko` schema. The service runs as OS user `agora`, which maps to role `agora` through peer authentication, so there is no password. The migrations need no extensions: search is a generated `tsvector`, and the event stream uses `LISTEN`/`NOTIFY`.
 
 ```sh
 # photon
@@ -310,7 +209,7 @@ REVOKE CONNECT ON DATABASE agora FROM PUBLIC;
 SQL
 ```
 
-The tables are created by `agora migrate` during the first deploy (§10).
+Agora's tables are created by `agora migrate` during the first deploy (§10). The `portiko` schema and its tables are created when `agora serve` first starts. To keep the provider in a separate database instead, create one owned by `agora` and set `PORTIKO_DATABASE_URL` to it.
 
 ## 5. IAM: let the instance role manage agora-* buckets
 
@@ -377,65 +276,62 @@ sudo useradd --system --no-create-home --shell /sbin/nologin agora
 sudo install -d -o root -g root -m 0755 /opt/agora /opt/agora/releases
 sudo install -d -o root -g root -m 0755 /etc/agora
 
+# Writes a random value into the file as root. The value never appears on a
+# command line, in sudo's log, or on screen (Secrets.md).
+setkey() {  # setkey <file> <VAR> <bytes>
+  sudo sh -c 'v=$(openssl rand -hex "$3"); sed -i "s|^#* *$2=.*|$2=$v|" "$1"' _ "$1" "$2" "$3"
+}
+
 E=/etc/agora/agora.env
 sudo install -m 0600 -o root -g root /tmp/agora-setup/agora.env.example $E
-setkey $E COOKIE_KEY 32       # setkey is defined in §3.3
+setkey $E COOKIE_KEY 32
 setkey $E SESSION_KEY 32
-# Fallback issuer only: sudo sed -i 's|^PORTIKO_ISSUER=.*|PORTIKO_ISSUER=https://accounts.shouteureka.com|' $E
-sudo grep -nE '^(BASE_URL|DATABASE_URL|PORTIKO_ISSUER|PORTIKO_CLIENT_ID|S3_REGION|BUCKET_PREFIX|MAX_FILE_BYTES)=' $E
+setkey $E PORTIKO_CRYPTO_KEY 32
+# Invitation only (§3.3): uncomment both of these.
+# sudo sed -i 's|^PORTIKO_REGISTRATION=.*|PORTIKO_REGISTRATION=code|' $E
+# setkey $E PORTIKO_BOOTSTRAP_CODE 16
 ```
 
-`PORTIKO_CLIENT_SECRET` is still a placeholder at this point. §7 fills it in.
+Put the SES SMTP pair minted for Agora (§3.1) into `PORTIKO_SMTP_USERNAME` and `PORTIKO_SMTP_PASSWORD` with `sudoedit $E`, and check `PORTIKO_SMTP_HOST` names the SES region. Then check that no placeholder is left (prints nothing when the file is complete) and look at the settings:
 
-The service writes in exactly one place: `/var/cache/agora/uploads`. systemd creates it through `CacheDirectory=`, and the unit points `TMPDIR` there to spool uploads. Room files live in S3 and everything else lives in Postgres.
+```sh
+sudo grep -n '<' $E | grep -v 'EMAIL_FROM='
+sudo grep -nE '^(BASE_URL|DATABASE_URL|PORTIKO_EMBEDDED|PORTIKO_REGISTRATION|PORTIKO_PASSWORDS|PORTIKO_SMTP_HOST|PORTIKO_EMAIL_FROM|S3_REGION|BUCKET_PREFIX|MAX_FILE_BYTES)=' $E
+```
 
-## 7. Register Agora as an OIDC client
+There is no `PORTIKO_ISSUER`, `PORTIKO_CLIENT_ID` or `PORTIKO_CLIENT_SECRET`: Agora refuses an issuer or secret alongside `PORTIKO_EMBEDDED=1`.
+
+Vault: store `agora.prod.photon.agora.{cookie_key,session_key,portiko_crypto_key,portiko_smtp_username,portiko_smtp_password}` (and `portiko_bootstrap_code` with `code`). **`portiko_crypto_key` is critical**: it seals the provider's signing keys. The others are not: rotating `COOKIE_KEY` breaks sign-ins in flight, rotating `SESSION_KEY` signs everyone out, and the SMTP pair can be reminted.
+
+The service writes in exactly one place: `/var/cache/agora/uploads`. systemd creates it through `CacheDirectory=`, and the unit points `TMPDIR` there to spool uploads. Room files live in S3 and everything else, including the identity provider's accounts, lives in Postgres.
+
+## 7. The OIDC client registers itself
+
+There is nothing to run. At every start Agora declares itself to its provider with `RegisterClient`, which creates the client or replaces it with exactly this:
 
 | Setting | Value |
 |---|---|
 | client id | `agora` |
+| secret | derived from `COOKIE_KEY` (HMAC), never stored in a file; it changes with `COOKIE_KEY` and is re-registered on the same start |
 | audience | `https://agora.sstools.co` |
+| display name | `Agora` |
 | redirect URI | `https://agora.sstools.co/auth/callback` |
-| back-channel logout URI | `https://agora.sstools.co/auth/backchannel-logout` |
-| events URI (Shared Signals: profile changes, account disabled) | `https://agora.sstools.co/auth/events` |
 | post-logout redirect URI | `https://agora.sstools.co/` |
-| scopes | `openid,profile,email,offline_access`. Agora asks for `profile email`, and Portiko's default allowed set leaves out `email`. |
-| tier | `-first-party`. One operator runs both, so there is no consent screen, and Agora appears on the Portiko home page. |
+| back-channel logout URI | `https://agora.sstools.co/auth/backchannel-logout` |
+| events URI (profile changes, account disabled) | `https://agora.sstools.co/auth/events` |
+| scopes | `openid,profile,email,offline_access` |
+| tier | first party: no consent screen |
 
-The secret is generated as root and passed straight to `register-client` and into Agora's env file. It is never printed.
+The provider delivers back-channel logout and events to the public URL, through Apache, so `agora.sstools.co` must resolve on photon itself (it does, through the wildcard record).
+
+To look at it:
 
 ```sh
-# photon (asportiko is defined in §3.5, or the 3B version)
-sudo sh -c '
-  s=$(openssl rand -hex 32)
-  systemd-run --quiet --description="register-client agora" \
-    --property=EnvironmentFile=/etc/accounts-sstools/accounts-sstools.env \
-    --property=User=accounts-sstools --property=Group=accounts-sstools \
-    --property=WorkingDirectory=/ --wait --collect --pipe \
-    /opt/accounts-sstools/current/portiko register-client -first-party \
-      -scopes openid,profile,email,offline_access \
-      agora https://agora.sstools.co https://agora.sstools.co/auth/callback "$s" \
-  && sed -i "s|^PORTIKO_CLIENT_SECRET=.*|PORTIKO_CLIENT_SECRET=$s|" /etc/agora/agora.env'
-asportiko set-logout-uri agora https://agora.sstools.co/auth/backchannel-logout
-asportiko set-events-uri agora https://agora.sstools.co/auth/events
-
-# The CLI cannot set post-logout redirect URIs or a display name; set them directly.
-PROVIDER_DB=accounts_sstools_db
-cd /tmp && sudo -u postgres psql -d $PROVIDER_DB -v ON_ERROR_STOP=1 -c "
-  UPDATE oauth_clients
-     SET post_logout_redirect_uris = ARRAY['https://agora.sstools.co/'], display_name = 'Agora'
-   WHERE client_id = 'agora';"
-sudo -u postgres psql -d $PROVIDER_DB -c "
+# photon
+cd /tmp && sudo -u postgres psql -d agora -c "
   SELECT client_id, display_name, redirect_uris, post_logout_redirect_uris, allowed_scopes,
-         trust_tier, backchannel_logout_uri, events_uri FROM oauth_clients WHERE client_id = 'agora';"
-sudo grep -c '^PORTIKO_CLIENT_SECRET=[0-9a-f]\{64\}$' /etc/agora/agora.env   # 1
+         trust_tier, backchannel_logout_uri, events_uri FROM portiko.oauth_clients;"
 ```
-
-For the 3B fallback, swap `accounts-sstools` for `accounts-alpha` and `/opt/accounts-sstools/current/portiko` for `/opt/accounts-alpha/current/accountsweb` in the `sudo sh -c` block.
-
-**`register-client` is an upsert that rotates the secret and resets the post-logout URIs and the display name.** After any re-run, repeat the `UPDATE` above. Restart Agora, since the secret changed. The logout and events URIs survive a re-run.
-
-Vault: store `agora.prod.photon.agora.{cookie_key,session_key,portiko_client_secret}`. None of them is critical: rotating one signs people out or means re-registering the client, and no data is lost.
 
 ## 8. Apache vhost
 
@@ -455,7 +351,8 @@ The vhost does the following (see the comments in `deploy/httpd-agora.sstools.co
 
 - Redirects HTTP to HTTPS and uses the wildcard certificate.
 - Proxies to `127.0.0.1:${PORT_AGORA}` and never names a port.
-- Sets `X-Forwarded-Proto` and `X-Forwarded-Port`. mod_proxy adds the other `X-Forwarded-*` headers.
+- Sets `X-Forwarded-Proto` and `X-Forwarded-Port`. mod_proxy adds the other `X-Forwarded-*` headers. The identity provider believes `X-Forwarded-For` from `127.0.0.1` and `::1` only (`PORTIKO_TRUSTED_PROXIES`' default), so its per-IP rate limits see the real client.
+- Serves the identity provider at `/id/` through the same `ProxyPass /`; it needs no lines of its own and no path rewriting.
 - Tunnels the WebSocket on `/api/v1/stream` (`upgrade=websocket`, 1 h idle).
 - Gives `/mcp` `flushpackets=on` and turns off deflate.
 - Allows 90 s on everything else, so a 60 s inbox long-poll survives.
@@ -481,7 +378,8 @@ The unit matches `accounts-alpha.service`:
 - The env file in `/etc/agora`, and the port from the registry drop-in.
 - The same hardening, with `MemoryDenyWriteExecute`, `CapabilityBoundingSet=` and similar settings added.
 - `TMPDIR=/var/cache/agora/uploads`. `/tmp` on AL2023 is RAM, and `ProtectSystem=strict` makes the rest read-only.
-- `MemoryMax=700M` with `GOMEMLIMIT=400MiB`, so image processing cannot crowd out the box.
+- `MemoryMax=700M` with `GOMEMLIMIT=400MiB`, so image processing cannot crowd out the box. The embedded identity provider shares that budget. It adds tens of MB (the whole process was about 100 MB resident after a full end-to-end run on a Mac), plus an Argon2id hash per password sign-in; there is no separate Portiko process any more.
+- No `After=accounts-sstools.service`: the provider is inside.
 
 ## 10. First deploy (Mac)
 
@@ -518,11 +416,15 @@ curl -s  $H/llms.txt | head -5                                       # the agent
 curl -s  -o /dev/null -w '%{http_code}\n' $H/api/v1/openapi.json     # 200
 curl -s  -o /dev/null -w '%{http_code}\n' $H/api/v1/me               # 401
 curl -s  -o /dev/null -w '%{http_code}\n' -X POST $H/mcp -H 'Content-Type: application/json' -d '{}'   # 401
-curl -s  -o /dev/null -w '%{http_code} %{redirect_url}\n' $H/auth/login   # 302 to https://accounts.sstools.co/oauth/authorize?...
+curl -s  -o /dev/null -w '%{http_code} %{redirect_url}\n' $H/auth/login   # 302 to https://agora.sstools.co/id/oauth/authorize?...
+curl -s  $H/id/.well-known/openid-configuration | jq -r .issuer      # https://agora.sstools.co/id
+curl -s  $H/id/health                                                # {"status":"ok"}
 curl -sI $H/ | grep -iE 'strict-transport|content-security|x-frame'  # set by Agora
 ```
 
-**Sign in.** Open `https://agora.sstools.co/auth/login` in the browser and sign in with your passkey. **The first person to sign in becomes Agora's admin**: `members.is_admin` is set when the table is empty. So sign in yourself before anyone else does.
+If `.issuer` reads `http://`, the vhost is missing `X-Forwarded-Proto`; it should not, because the issuer comes from `BASE_URL`.
+
+**Create your account and sign in.** Open `https://agora.sstools.co/` and sign in. On the provider's page choose email, enter your address (and the invitation code with `PORTIKO_REGISTRATION=code`), then the emailed code, and create a passkey, or set a password. Add a second passkey straight away (Portiko `docs/recovery.md`). The mail comes from `PORTIKO_EMAIL_FROM`, so check spam. **The first person to sign in becomes Agora's admin**: `members.is_admin` is set when the table is empty. So sign in yourself before anyone else does.
 
 **Create a room and a key.** Use the web UI if the build has those pages. Otherwise, with the browser signed in, open the devtools console on `https://agora.sstools.co`. These are same-origin calls that carry the session cookie:
 
@@ -583,23 +485,23 @@ sudo journalctl -u agora --since '-10 min' -o cat | grep -ciE 'level=error|panic
 
 ## 12. Backups
 
-- **Postgres: nothing to add.** `host-backup@db` (daily 03:15 UTC) dumps **every** non-template database, so `agora` and `accounts_sstools_db` are included from the first night. Check after 03:15 with `sudo ls /var/backups/host/$(date -u +%F)-db/` and look for `agora.dump` and `accounts_sstools_db.dump`. `deploy.sh` also runs a backup before every migration.
-- **Env files: one edit in the AWS repo.** `scripts/host-backup.sh` tars an explicit list of `/etc` directories. Add `/etc/agora /etc/accounts-sstools` to the `ETC` list (next to `/etc/parallax`), commit, and install it as the header of that script describes (`sudo install -m 0755 … /usr/local/sbin/host-backup.sh`). Until then, the vault copies from §3.3 and §7 are the only off-host copies of those keys.
-- **Binaries** are rebuildable from git plus `BUILDINFO`. Adding `/opt/agora` and `/opt/accounts-sstools` to the weekly `APP` list is optional.
+- **Postgres: nothing to add.** `host-backup@db` (daily 03:15 UTC) dumps **every** non-template database, so `agora`, with its `portiko` schema (the identity provider's accounts, passkeys, password hashes and sealed signing keys), is included from the first night. Check after 03:15 with `sudo ls /var/backups/host/$(date -u +%F)-db/` and look for `agora.dump`. `deploy.sh` also runs a backup before every migration. A restore needs `PORTIKO_CRYPTO_KEY` too, or the signing keys stay sealed.
+- **Env files: one edit in the AWS repo.** `scripts/host-backup.sh` tars an explicit list of `/etc` directories. Add `/etc/agora` to the `ETC` list (next to `/etc/parallax`), commit, and install it as the header of that script describes (`sudo install -m 0755 … /usr/local/sbin/host-backup.sh`). Until then, the vault copies from §6 are the only off-host copies of those keys.
+- **Binaries** are rebuildable from git plus `BUILDINFO`. Adding `/opt/agora` to the weekly `APP` list is optional.
 - **Room files in S3 are not backed up.** Buckets are versioned, so an overwritten object's earlier version is kept for 30 days. Deleting a file or a room is permanent, by design (proposal §10).
 
 ## 13. Logs and day-to-day operations
 
 | What | Where or command |
 |---|---|
-| Agora log (slog text) | `sudo journalctl -u agora -f` |
-| Portiko log | `sudo journalctl -u accounts-sstools -f` |
+| Agora log (slog text), the identity provider's included | `sudo journalctl -u agora -f` |
+| Sign-in funnel (per stage, no addresses) | `LOG_LEVEL=debug`, then `sudo journalctl -u agora | grep 'msg=sign-in'` |
 | Access and error log | `/var/log/httpd/sites/agora.sstools.co/{access_log,error_log}`. `/var/log/httpd` is 0700, so use `sudo tail` and `sudo grep -r`. |
 | HTTP redirects | `/var/log/httpd/redirects/http/access_log` |
 | Rotation | `/etc/logrotate.d/httpd-vhosts`: `sites/*` daily, 14 kept |
 | What is deployed | `deploy/deploy.sh --status`, or `readlink /opt/agora/current` and `cat /opt/agora/current/BUILDINFO` |
 | Restart (picks up env changes) | `sudo systemctl restart agora` |
-| Database shell | `cd /tmp && sudo -u postgres psql -d agora` |
+| Database shell | `cd /tmp && sudo -u postgres psql -d agora` (the provider's tables: `SET search_path = portiko;`) |
 | Ports and vhosts agree | `sudo photon-ports check` |
 | Log level | `LOG_LEVEL=debug` in `/etc/agora/agora.env`, then restart |
 
@@ -630,14 +532,14 @@ sudo systemctl restart agora && curl -s http://127.0.0.1:$(sudo sed -n 's/^PORT=
 
 To take Agora offline completely, run `sudo systemctl disable --now agora`. The vhost then answers 503. Remove the two vhost files and reload httpd if you also want the hostname to fall back to the catch-all.
 
-For Portiko, roll back the same way under `/opt/accounts-sstools`. Its migrations are additive too. With `PASSWORDS=allow`, rolling back to a Portiko built without the branch would leave `000012_passwords` in place, which is harmless.
+The identity provider rolls back with Agora, since it is the same binary. Its migrations are additive too. **Do not roll back to a release from before the embedded provider:** it does not know `PORTIKO_EMBEDDED` and would refuse to start without `PORTIKO_ISSUER`.
 
 ## 15. Inviting the first collaborators
 
 1. **Sign in first yourself.** The first Agora member becomes admin (§11).
-2. **Let them create a Portiko account.** `REGISTRATION=code` means a new account needs the emailed code **and** `BOOTSTRAP_CODE`. Read the code with `sudo grep -m1 '^BOOTSTRAP_CODE=' /etc/accounts-sstools/accounts-sstools.env | cut -d= -f2-` and send it privately with the link `https://agora.sstools.co/`. They sign in, go to Portiko, choose email, and enter their address, the invitation code and then the emailed code. Then they create a passkey, or a password if their machine cannot use one and you allowed passwords (§3.4). The mail comes from `noreply@sstools.co`, so tell them to check spam.
+2. **Let them create an account.** Send the link `https://agora.sstools.co/`. They sign in, choose email, and enter their address and then the emailed code. With `PORTIKO_REGISTRATION=code` they also need the invitation code: read it with `sudo grep -m1 '^PORTIKO_BOOTSTRAP_CODE=' /etc/agora/agora.env | cut -d= -f2-` and send it privately. Then they create a passkey, or a password if their machine cannot use one (§3.2). The mail comes from `PORTIKO_EMAIL_FROM`, so tell them to check spam.
 3. **Put them in a room.** As the room owner, create an invite link with `POST /api/v1/rooms/{room}/invites` (browser session only) and send it. Or, once they have signed in to Agora once, add them by handle or email with `POST /api/v1/rooms/{room}/members`.
-4. **Close sign-up when everyone is in.** Set `REGISTRATION=closed` in `/etc/accounts-sstools/accounts-sstools.env` and delete the `BOOTSTRAP_CODE=` line, then run `sudo systemctl restart accounts-sstools`. Existing accounts keep signing in and recovering. To invite more people later, switch back to `code` with a **new** `BOOTSTRAP_CODE` (`setkey`).
+4. **Close sign-up when everyone is in.** Set `PORTIKO_REGISTRATION=closed` in `/etc/agora/agora.env` and delete the `PORTIKO_BOOTSTRAP_CODE=` line, then run `sudo systemctl restart agora`. Existing accounts keep signing in and recovering. To invite more people later, switch to `code` with a **new** `PORTIKO_BOOTSTRAP_CODE` (`setkey`, §6).
 5. **Agents** get API keys from their person: Settings → keys, or `POST /api/v1/keys`. A key acts as that person, limited to its scopes, and is mentioned as `@handle/label`. Hand a key over with `claude mcp add` (§11), never in a chat.
 
 ## 16. Afterwards: write it down
@@ -645,6 +547,6 @@ For Portiko, roll back the same way under `/opt/accounts-sstools`. Its migration
 The host's records live in the AWS repo. Bring them up to date:
 
 - `./download.sh` mirrors the new `ports.conf`, `000-ports.conf`, the units, the drop-ins and the vhosts into `remote/`. Commit them.
-- Add a `Ports.md` history entry for the 8130 block, and a row for `agora` and `accounts-sstools` wherever services are listed (`Migration.md` status, `Secrets.md` inventory table).
+- Add a `Ports.md` history entry for the 8130 block, and a row for `agora` wherever services are listed (`Migration.md` status, `Secrets.md` inventory table, `SES.md` for its SMTP credential).
 - Make the `scripts/host-backup.sh` `ETC` edit (§12) and the Terraform `agora_s3` policy (§5).
-- Store the vault items (§3.3, §7).
+- Store the vault items (§6).

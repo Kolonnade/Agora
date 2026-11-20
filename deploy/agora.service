@@ -1,13 +1,11 @@
 [Unit]
 Description=Agora hub for people and agents (agora.sstools.co)
 Documentation=https://github.com/Kolonnade/Agora/blob/main/docs/deploy.md
-# Postgres holds every row and the sealed browser sessions. At startup the
-# server also fetches the Portiko issuer's discovery document, so when that
-# provider runs on this host (accounts-sstools, docs/deploy.md §3) it should be
-# up first. A Wants= on a unit that is not installed is harmless, and
-# Restart=on-failure covers a boot where the provider is slow.
-After=network-online.target postgresql.service accounts-sstools.service
-Wants=network-online.target postgresql.service accounts-sstools.service
+# Postgres holds every row, the sealed browser sessions and the identity
+# provider's accounts. The provider runs inside Agora (PORTIKO_EMBEDDED=1,
+# docs/deploy.md §3), so there is no other unit to wait for.
+After=network-online.target postgresql.service
+Wants=network-online.target postgresql.service
 
 [Service]
 Type=simple
@@ -41,14 +39,18 @@ Environment=TMPDIR=/var/cache/agora/uploads
 
 # Image processing (thumbnails, re-encoding) is the memory-hungry part. Keep
 # it from crowding out the other services on a t4g.small. GOMEMLIMIT makes the
-# Go GC work harder well before the cgroup limit is reached.
+# Go GC work harder well before the cgroup limit is reached. The embedded
+# identity provider shares these limits: it adds tens of MB at rest (about
+# 100 MB resident for the whole process after an end-to-end run on a Mac),
+# plus an Argon2id hash per password sign-in, bounded by its rate limits.
 Environment=GOMEMLIMIT=400MiB
 MemoryHigh=500M
 MemoryMax=700M
 
 # Hardening, matching accounts-alpha.service, plus the extras bushwhack uses.
 # No IPAddressDeny: Agora calls S3, the EC2 metadata service (instance role
-# credentials) and the Portiko issuer over the network.
+# credentials), SES SMTP for sign-in codes, and its own public URL for the
+# identity provider's back-channel logout.
 UMask=0077
 NoNewPrivileges=true
 ProtectSystem=strict

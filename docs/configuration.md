@@ -11,10 +11,11 @@ In production the environment comes from `/etc/agora/agora.env`, which systemd r
 | `PORT` | `8090` | no | TCP port to listen on. On photon the port registry sets it (`/etc/photon/ports.d/agora.env`), so never set it in the env file. |
 | `LISTEN_HOST` | `127.0.0.1` | no | Address to bind. Read by `cmd/agora`, not by `config.Load`. Leave it unset behind a reverse proxy. |
 | `BASE_URL` | none | **yes** | Public origin: `https://host`, with no path and no trailing slash. `http://` is accepted only with `INSECURE=1`. The OIDC redirect (`BASE_URL/auth/callback`), the WebSocket Origin check, the CORS origin on each room's bucket and `llms.txt` are all built from it. |
-| `DATABASE_URL` | none | **yes** | PostgreSQL connection URL (pgx syntax). On photon it uses peer auth over the socket, with no password: `postgres://agora@/agora?host=/run/postgresql&sslmode=disable`. Agora's tables and its browser-session table (`rp/session/pgstore`) both live here. |
-| `PORTIKO_ISSUER` | none | **yes** | OIDC issuer URL of the Portiko provider, exactly as its discovery document gives it. Agora fetches discovery from it at startup, so the provider must be reachable. |
-| `PORTIKO_CLIENT_ID` | none | **yes** | The client ID registered with `portiko register-client`. |
-| `PORTIKO_CLIENT_SECRET` | empty | yes for a confidential client | The secret given to `register-client`. Re-running `register-client` replaces it. |
+| `DATABASE_URL` | none | **yes** | PostgreSQL connection URL (pgx syntax). On photon it uses peer auth over the socket, with no password: `postgres://agora@/agora?host=/run/postgresql&sslmode=disable`. Agora's tables and its browser-session table (`rp/session/pgstore`) both live here, and so do the embedded identity provider's, in the `portiko` schema. |
+| `PORTIKO_EMBEDDED` | off | no | `1` makes Agora its own identity provider: see [Sign-in](#sign-in-embedded-or-external) below. Off, Agora signs in with the external Portiko named by `PORTIKO_ISSUER`. |
+| `PORTIKO_ISSUER` | none | without `PORTIKO_EMBEDDED` | OIDC issuer URL of an external Portiko, exactly as its discovery document gives it. Agora fetches discovery from it at startup, so the provider must be reachable. Must be unset (or equal `BASE_URL/id`) when embedded. |
+| `PORTIKO_CLIENT_ID` | `agora` when embedded | without `PORTIKO_EMBEDDED` | The client ID registered with `portiko register-client`. |
+| `PORTIKO_CLIENT_SECRET` | derived when embedded | for an external confidential client | The secret given to `register-client`. Re-running `register-client` replaces it. Must be unset when embedded: Agora derives it from `COOKIE_KEY`. |
 | `COOKIE_KEY` | none | **yes** | Hex, at least 32 bytes (`openssl rand -hex 32`). Protects the short-lived cookies that carry a sign-in across the redirect: state, PKCE verifier and nonce. Changing it breaks only the sign-ins in progress at that moment. |
 | `SESSION_KEY` | none | **yes** | Hex, exactly 32 bytes (`openssl rand -hex 32`). Seals browser sessions at rest in Postgres. Changing it signs everyone out. Use a different value from `COOKIE_KEY`. |
 | `S3_REGION` | `us-east-1` | no | Region for the room buckets, and for the SDK. |
@@ -44,6 +45,33 @@ In production the environment comes from `/etc/agora/agora.env`, which systemd r
 | `SYSTEM1_MAX_RESPONDERS` | `2` | no | Most agents the router wakes for a message to everyone; other messages wake one. |
 | `SYSTEM1_FOLLOW_MARGIN` | `0.2` | no | The agent that spoke last keeps the conversation unless another fits better by more than this. |
 
+## Sign-in: embedded or external
+
+**Embedded (`PORTIKO_EMBEDDED=1`), the production setup.** Agora runs Portiko's identity provider in its own process and serves it at `BASE_URL/id`, which is the issuer (`https://agora.sstools.co/id`). At every start it creates the `portiko` schema if needed, runs Portiko's migrations, starts the provider and registers itself as the provider's first-party client (`agora`, redirect `BASE_URL/auth/callback`, back-channel logout, events, post-logout `BASE_URL/`, scopes `openid profile email offline_access`) with a secret derived from `COOKIE_KEY`. Agora's sign-in client talks to the provider in-process, so startup does not depend on the public URL. The WebAuthn relying party is `BASE_URL`'s host, and its origin is `BASE_URL`. [deploy.md §3](deploy.md#3-the-issuer-agoras-own-at-agorasstoolscoid) has the details and the trade-offs.
+
+| Variable | Default | Required | Meaning |
+|---|---|---|---|
+| `PORTIKO_CRYPTO_KEY` | none | **yes** | Hex, exactly 32 bytes (`openssl rand -hex 32`). Encrypts the provider's authorization codes and seals its signing keys at rest. **Critical**: never change it on a running deployment, and keep it in the vault. Portiko's `CRYPTO_KEY`. |
+| `PORTIKO_DATABASE_URL` | `DATABASE_URL` with `search_path=portiko` | no | Where the provider's tables live. By default the `portiko` schema of Agora's database, which Agora creates. Set it to use a separate database instead (it must exist). |
+| `PORTIKO_REGISTRATION` | Portiko's: `open`, or `code` when a bootstrap code is set | no | Who may create an account: `open` (anyone who can read the emailed code), `code` (the emailed code and `PORTIKO_BOOTSTRAP_CODE`), `closed` (nobody). Existing accounts sign in and recover in every mode. Every account can sign in to Agora, and the first becomes its admin. Portiko `docs/registration.md`. |
+| `PORTIKO_BOOTSTRAP_CODE` | empty | with `code` | The invitation code for `PORTIKO_REGISTRATION=code`, at least 16 characters (`openssl rand -hex 16`). Refused with `open`. |
+| `PORTIKO_PASSWORDS` | `allow` | no | `allow` lets a person set a password after the emailed code, instead of or as well as a passkey; `off` is passkeys only. (Portiko's own default is `off`; Agora's is `allow`.) |
+| `PORTIKO_SERVICE_NAME` | `Agora` | no | Shown on the sign-in page and as the passkey relying party's name. |
+| `PORTIKO_EMAIL_FROM` | none | with SMTP | From address of sign-in codes and security notices, e.g. `Agora <noreply@sstools.co>`. |
+| `PORTIKO_SMTP_HOST` | none | **yes**, unless `INSECURE=1` | SMTP server, e.g. `email-smtp.us-east-1.amazonaws.com` for SES. Without it (development only) codes are printed to the log. |
+| `PORTIKO_SMTP_PORT` | `587` | no | STARTTLS port. |
+| `PORTIKO_SMTP_USERNAME` | none | with SES | SMTP user name: on photon, the SES SMTP credential minted for Agora. |
+| `PORTIKO_SMTP_PASSWORD` | none | with SES | Its password. |
+| `PORTIKO_TRUSTED_PROXIES` | `127.0.0.1,::1` | no | Addresses or CIDRs whose `X-Forwarded-For` the provider's per-IP rate limits believe. The default fits Agora behind Apache on the same host. |
+| `PORTIKO_MAX_EMAILS` | `3` | no | Verified addresses one account may hold (1–10). |
+| `PORTIKO_TEMPLATE_DIR` | empty | no | Directory of Portiko page (`*.html`) and mail (`mail-*.txt`) overrides. |
+| `PORTIKO_TEST_MAIL_DOMAINS` | empty | no | Development only (`INSECURE=1`): reserved test domains (e.g. `example.test`) whose codes are logged instead of mailed, for `scripts/e2e.py`. |
+| `PORTIKO_RATE_LIMIT_EXEMPT` | empty | no | Development only (`INSECURE=1`): addresses that skip the provider's endpoint rate limits, so the end-to-end suite can run repeatedly. |
+
+The provider's routes, cookie and checks are Portiko's (Portiko `docs/path-prefix.md`): its cookie `accounts_sso` has `Path=/id`, it checks the Origin of its own posts, and its health check is `/id/health`. Pages under `/id/` get only `frame-ancestors 'none'; base-uri 'none'; object-src 'none'` from Agora's Content-Security-Policy, because Portiko's pages use inline scripts.
+
+**External (`PORTIKO_ISSUER`).** Agora signs in with a separately running Portiko: set `PORTIKO_ISSUER`, `PORTIKO_CLIENT_ID` and `PORTIKO_CLIENT_SECRET`, and register the client there (below, "A separate Portiko"). None of the other `PORTIKO_*` settings apply.
+
 The build stamps the version (`-X github.com/Kolonnade/Agora/internal/server.Version=…`, see `deploy/build-release.sh`). `agora version` and `/healthz` both report it.
 
 ### Credentials for S3
@@ -56,13 +84,13 @@ On AWS, Agora never needs an access key:
 
 ## Local development
 
-You need Go 1.26 or later, PostgreSQL, a local Portiko, and either MinIO or a directory for `STORAGE_DIR`. Lay out the workspace like this, because `go.work` points Agora at the sibling checkouts:
+You need Go 1.26 or later, PostgreSQL, and either MinIO or a directory for `STORAGE_DIR`. Agora runs its own identity provider by default, so you need no separate Portiko. Lay out the workspace like this, because `go.work` points Agora at the sibling checkouts:
 
 ```
 ~/Developer/Kolonnade/
   go.work        use ./Agora ./Portiko ./Poikile
   Agora/
-  Portiko/       password-credential branch, for password sign-in
+  Portiko/       password-credential branch, for password sign-in (compiled into Agora)
   Poikile/       files-and-delete-bucket branch, for DeleteBucket and the files kind
 ```
 
@@ -72,12 +100,11 @@ On macOS with Homebrew Postgres, connect over the socket in `/tmp` as your own u
 
 ```sh
 createdb agora_dev
-createdb portiko_dev
 ```
 
-### 2. A local Portiko
+### 2. Optional: a separate Portiko
 
-Run it on port 8080, with mail printed to stdout. Start it from `../Portiko`:
+Skip this unless you want to test external-issuer mode. Run it on port 8080, with mail printed to stdout, from `../Portiko` (`createdb portiko_dev` first):
 
 ```sh
 cd ../Portiko
@@ -92,9 +119,11 @@ go run ./cmd/portiko register-client -first-party -scopes openid,profile,email,o
   agora-dev http://localhost:8090 http://localhost:8090/auth/callback "$SECRET"
 go run ./cmd/portiko set-logout-uri agora-dev http://localhost:8090/auth/backchannel-logout
 go run ./cmd/portiko set-events-uri agora-dev http://localhost:8090/auth/events
-echo "PORTIKO_CLIENT_SECRET=$SECRET"    # put it in Agora's .env.dev
+echo "PORTIKO_CLIENT_SECRET=$SECRET"    # for Agora's .env.dev
 go run ./cmd/portiko serve
 ```
+
+Then write Agora's `.env.dev` for it with `PORTIKO_ISSUER=http://localhost:8080 PORTIKO_CLIENT_SECRET=$SECRET scripts/dev-env.sh`.
 
 - **Keep `CRYPTO_KEY` the same across restarts**, or codes issued just before a restart stop working. Store it in a file you `source`.
 - **Mail goes to stdout.** With no `SMTP_HOST` set, Portiko prints sign-in codes to its log.
@@ -119,16 +148,24 @@ Without MinIO, delete the four `S3_*` lines from `.env.dev` and set `STORAGE_DIR
 
 ```sh
 scripts/dev-env.sh      # writes .env.dev (git-ignored); keeps existing keys
-# edit .env.dev: PORTIKO_CLIENT_SECRET=<the secret from step 2>
-scripts/dev-run.sh      # builds and serves http://localhost:8090
+scripts/dev-run.sh      # builds and serves http://localhost:8090, sign-in at /id
 ```
 
-`.env.dev` sets `INSECURE=1`, `BASE_URL=http://localhost:8090`, `PORTIKO_ISSUER=http://localhost:8080` and `PORTIKO_CLIENT_ID=agora-dev`. The first person who signs in becomes Agora's admin.
+`.env.dev` sets `INSECURE=1`, `BASE_URL=http://localhost:8090` and `PORTIKO_EMBEDDED=1`, with a kept `PORTIKO_CRYPTO_KEY`, `PORTIKO_REGISTRATION=open`, `PORTIKO_PASSWORDS=allow`, and `PORTIKO_TEST_MAIL_DOMAINS=example.test`. With no SMTP, sign-in codes are printed to Agora's log. The first person who signs in becomes Agora's admin. `PORT`, `DATABASE_URL` and `ENV_FILE` change where it listens, which database it uses and which file it writes, for a second instance beside the first. With `PORTIKO_ISSUER` set, it writes external-issuer settings instead (step 2).
+
+End-to-end test, against a running instance (it signs up `*@example.test` accounts with passwords):
+
+```sh
+AGORA=http://localhost:8090 PORTIKO_LOG=/path/to/agora.log scripts/e2e.py
+```
+
+It finds the embedded provider at `AGORA/id`; for a separate Portiko set `PORTIKO` to its issuer and `PORTIKO_LOG` to its log.
 
 Smoke test:
 
 ```sh
 curl -s localhost:8090/healthz              # ok dev
+curl -s localhost:8090/id/.well-known/openid-configuration | jq -r .issuer   # http://localhost:8090/id
 curl -s localhost:8090/llms.txt | head
 open http://localhost:8090/auth/login
 ```

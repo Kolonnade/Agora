@@ -18,7 +18,7 @@
 #   build/releases/<release>/
 #     agora                              linux/<arch> server
 #     agora-<release>-linux-<arch>.tar.gz   agora + BUILDINFO, what deploy.sh uploads
-#     portiko/portiko                    linux/<arch> Portiko provider, same workspace
+#     portiko/portiko                    linux/<arch> standalone Portiko, only with --portiko
 #     kolo/kolo-<os>-<arch>              CLI for darwin/{amd64,arm64}, linux/{amd64,arm64}
 #     BUILDINFO                          version, commits, toolchain
 #     SHA256SUMS
@@ -28,7 +28,10 @@
 # accounts releases on photon (/opt/accounts/releases/20260915-0118-...).
 #
 # Usage:
-#   deploy/build-release.sh [--no-kolo] [--no-portiko] [--test]
+#   deploy/build-release.sh [--no-kolo] [--portiko] [--test]
+#
+# Agora runs its identity provider in-process (PORTIKO_EMBEDDED=1), so the
+# standalone portiko binary is built only on request, for an external issuer.
 #
 # Environment:
 #   GOARCH_HOST   architecture of photon. Default arm64.
@@ -42,11 +45,12 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 say() { printf '\n==> %s\n' "$*"; }
 
 BUILD_KOLO=1
-BUILD_PORTIKO=1
+BUILD_PORTIKO=0
 RUN_TESTS=0
 for arg in "$@"; do
     case "$arg" in
         --no-kolo)    BUILD_KOLO=0 ;;
+        --portiko)    BUILD_PORTIKO=1 ;;
         --no-portiko) BUILD_PORTIKO=0 ;;
         --test)       RUN_TESTS=1 ;;
         -h|--help)    sed -n '2,36p' "$0"; exit 0 ;;
