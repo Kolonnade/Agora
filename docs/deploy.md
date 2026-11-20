@@ -362,7 +362,7 @@ The vhost does the following (see the comments in `deploy/httpd-agora.sstools.co
 - Allows 90 s on everything else, so a 60 s inbox long-poll survives.
 - Refuses an upload whose declared length exceeds 101 MiB with 413.
 
-All of this was tested against httpd 2.4.67 on the Mac, with a stub backend (WebSocket echo 101, SSE frames arriving one second apart, a 65 s long-poll, 100 MiB accepted, 102 MiB refused). **`LimitRequestBody` alone does not stop a proxied body.** That is why the vhost adds the `RewriteCond`.
+All of this was tested against httpd 2.4.67 on the Mac, with a stub backend (WebSocket echo 101, SSE frames arriving one second apart, a 65 s long-poll, a body at the cap accepted and one past it refused; the cap is now 11 MiB, MAX_FILE_BYTES plus headroom). **`LimitRequestBody` alone does not stop a proxied body.** That is why the vhost adds the `RewriteCond`.
 
 Until §10, `https://agora.sstools.co/` answers 503, because nothing is listening yet.
 

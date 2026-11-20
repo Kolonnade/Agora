@@ -27,7 +27,7 @@ RestartSec=5
 KillSignal=SIGTERM
 TimeoutStopSec=20
 
-# Uploads (up to MAX_FILE_BYTES, 100 MiB by default) are spooled to a temp
+# Uploads (up to MAX_FILE_BYTES, 10 MiB by default) are spooled to a temp
 # file before they are checked and written to S3. /tmp on AL2023 is a tmpfs,
 # i.e. RAM on a 2 GB box, so spool to disk instead: systemd creates
 # /var/cache/agora/uploads owned by agora, mode 0700, and it is the one
