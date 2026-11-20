@@ -1,0 +1,13 @@
+{{define "body"}}{{with .Data}}<div class="terminal">
+    <div class="terminal-bar" aria-hidden="true"><span class="terminal-dot"></span><span class="terminal-dot"></span><span class="terminal-dot"></span><span class="terminal-title">invite</span></div>
+    <div class="terminal-body">
+      <p class="status-line"><b>[ OK ]</b> invitation valid</p>
+      <h1 class="page-title error-title">Join <span class="mono">{{.Room}}</span></h1>
+      {{if .Member}}<p class="page-lede">You are already in this room.</p>{{else}}<p class="page-lede">You were invited to this room. Joining lets you read its history and post. Your API keys that allow all rooms will reach it too.</p>{{end}}
+      <form class="hero-actions row" method="post" action="/invite/{{.Token}}">
+        <button class="btn btn-primary btn-lg" type="submit">{{icon "users"}}{{if .Member}}Open the room{{else}}Join room{{end}}</button>
+        <a class="btn btn-lg" href="/">Not now</a>
+      </form>
+      <p class="hint">Signed in as <strong>{{$.Me.Name}}</strong> (@{{$.Me.Handle}}).</p>
+    </div>
+  </div>{{end}}{{end}}

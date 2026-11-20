@@ -1,0 +1,756 @@
+/* Agora browser script. Everything works without it; this adds live updates,
+ * the upload composer and small conveniences.
+ *
+ * ES5 only, no build step: it must run in Safari 12. No arrow functions, no
+ * let/const, no optional chaining, no template literals. fetch, WebSocket,
+ * Promise and the clipboard are feature-tested before use.
+ */
+(function () {
+  'use strict';
+
+  var d = document;
+  var hasFetch = typeof window.fetch === 'function';
+
+  // ── small helpers ──────────────────────────────────────────────────────
+  function $(sel, root) { return (root || d).querySelector(sel); }
+  function $$(sel, root) { return (root || d).querySelectorAll(sel); }
+  function on(el, ev, fn) { if (el) { el.addEventListener(ev, fn, false); } }
+  function each(list, fn) { for (var i = 0; i < list.length; i++) { fn(list[i], i); } }
+  function matches(el, sel) {
+    var f = el.matches || el.webkitMatchesSelector || el.msMatchesSelector;
+    return f ? f.call(el, sel) : false;
+  }
+  function closest(el, sel) {
+    while (el && el.nodeType === 1) {
+      if (matches(el, sel)) { return el; }
+      el = el.parentNode;
+    }
+    return null;
+  }
+  function enc(s) { return encodeURIComponent(s); }
+  function attr(el, name) { return el ? (el.getAttribute(name) || '') : ''; }
+  function text(el, s) { if (el) { el.textContent = s; } }
+  function remove(el) { if (el && el.parentNode) { el.parentNode.removeChild(el); } }
+  function plural(n, one, many) { return n === 1 ? '1 ' + one : n + ' ' + many; }
+
+  function humanSize(n) {
+    if (n < 1024) { return n + ' B'; }
+    var units = ['KB', 'MB', 'GB', 'TB'];
+    var f = n / 1024;
+    var i = 0;
+    while (f >= 1024 && i < units.length - 1) { f = f / 1024; i++; }
+    return (f < 10 ? f.toFixed(1) : Math.round(f)) + ' ' + units[i];
+  }
+
+  // nodes parses server-rendered list items into element nodes.
+  function nodes(html) {
+    var tmp = d.createElement('ol');
+    tmp.innerHTML = html;
+    var out = [];
+    for (var c = tmp.firstChild; c; c = c.nextSibling) {
+      if (c.nodeType === 1) { out.push(c); }
+    }
+    return out;
+  }
+
+  // api calls the REST API with the session cookie. cb(err, data, status).
+  function api(method, url, body, cb) {
+    if (!hasFetch) { cb(new Error('no fetch')); return; }
+    var opts = { method: method, credentials: 'same-origin', headers: { 'Accept': 'application/json' } };
+    if (body !== undefined && body !== null) {
+      opts.headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(body);
+    }
+    window.fetch(url, opts).then(function (res) {
+      var status = res.status;
+      if (status === 204) { cb(null, null, status); return; }
+      return res.text().then(function (t) {
+        var data = null;
+        try { data = t ? JSON.parse(t) : null; } catch (e) { data = null; }
+        if (status >= 200 && status < 300) { cb(null, data, status); return; }
+        var msg = (data && data.error && data.error.message) || ('The request failed (' + status + ').');
+        if (status === 401) { msg = 'You are signed out. Reload the page to sign in again; your text stays here until you leave.'; }
+        cb(new Error(msg.charAt(0).toUpperCase() + msg.slice(1)), data, status);
+      });
+    })['catch'](function () {
+      cb(new Error('Agora could not be reached. Check the connection and try again.'));
+    });
+  }
+
+  function getHTML(url, cb) {
+    if (!hasFetch) { return; }
+    window.fetch(url, { credentials: 'same-origin' }).then(function (res) {
+      if (!res.ok) { cb(null); return; }
+      return res.text().then(function (t) { cb(t); });
+    })['catch'](function () { cb(null); });
+  }
+
+  // ── time zone ──────────────────────────────────────────────────────────
+  // The server shows times in the zone this cookie names (UTC until set).
+  (function () {
+    var tz = '';
+    try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return; }
+    if (!tz) { return; }
+    var m = /(?:^|;\s*)tz=([^;]*)/.exec(d.cookie);
+    var had = m ? decodeURIComponent(m[1]) : '';
+    if (had === tz) { return; }
+    d.cookie = 'tz=' + enc(tz) + '; path=/; max-age=31536000; samesite=lax';
+    // First visit: reload once so times are right, if the cookie stuck.
+    if (!had && tz !== 'UTC' && ($('#shell') || $('time')) && /(?:^|;\s*)tz=/.test(d.cookie) &&
+        !$('[aria-invalid="true"]') && !$('#new-key') && !$('#invite-link')) {
+      window.location.reload();
+    }
+  })();
+
+  // ── phone sidebar ──────────────────────────────────────────────────────
+  var sidebar = $('#sidebar');
+  each($$('[data-open-sidebar]'), function (a) {
+    on(a, 'click', function (e) {
+      if (!sidebar) { return; }
+      e.preventDefault();
+      sidebar.className += ' is-open';
+    });
+  });
+  function closeSidebar() {
+    if (sidebar) { sidebar.className = sidebar.className.replace(/\s*is-open/g, ''); }
+  }
+  each($$('[data-close-sidebar]'), function (a) {
+    on(a, 'click', function (e) {
+      if (sidebar && /is-open/.test(sidebar.className)) { e.preventDefault(); closeSidebar(); }
+    });
+  });
+  on(d, 'keydown', function (e) {
+    if (e.key === 'Escape' || e.keyCode === 27) { closeSidebar(); }
+  });
+
+  // ── copy buttons ───────────────────────────────────────────────────────
+  each($$('[data-copy]'), function (btn) {
+    on(btn, 'click', function () {
+      var el = $(attr(btn, 'data-copy'));
+      if (!el) { return; }
+      var value = el.textContent;
+      var label = $('[data-copy-label]', btn);
+      var done = function () { text(label, 'Copied'); };
+      var range = d.createRange();
+      range.selectNodeContents(el);
+      var sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(value).then(done, function () {
+          try { if (d.execCommand('copy')) { done(); } } catch (e) {}
+        });
+      } else {
+        try { if (d.execCommand('copy')) { done(); } } catch (e) {}
+      }
+    });
+  });
+
+  // ── key form: presets lock the scope boxes ─────────────────────────────
+  each($$('[data-key-form]'), function (form) {
+    var radios = $$('input[name="preset"]', form);
+    var boxes = $$('input[name="scopes"]', form);
+    function apply() {
+      var checked = $('input[name="preset"]:checked', form);
+      if (!checked) { return; }
+      var preset = checked.value;
+      var scopes = attr(checked, 'data-scopes').split(' ');
+      each(boxes, function (box) {
+        var locked = preset !== 'custom';
+        if (locked) { box.checked = scopes.indexOf(box.value) !== -1; }
+        box.disabled = locked;
+        var label = closest(box, '.check');
+        if (label) { label.className = locked ? 'check is-locked' : 'check'; }
+      });
+    }
+    each(radios, function (r) { on(r, 'change', apply); });
+    // Picking a room means "only these rooms".
+    var list = $('input[name="room_mode"][value="list"]', form);
+    each($$('input[name="rooms"]', form), function (box) {
+      on(box, 'change', function () { if (box.checked && list) { list.checked = true; } });
+    });
+  });
+
+  // ── delete room: the button waits for the typed name ───────────────────
+  each($$('[data-confirm-form]'), function (form) {
+    var input = $('[data-confirm-value]', form);
+    var button = $('[data-confirm-submit]', form);
+    if (!input || !button) { return; }
+    function sync() { button.disabled = input.value.replace(/^\s+|\s+$/g, '') !== attr(input, 'data-confirm-value'); }
+    on(input, 'input', sync);
+    sync();
+  });
+
+  // ── the room ───────────────────────────────────────────────────────────
+  var shell = $('#shell');
+  var live = shell && attr(shell, 'data-live') === '1';
+  var me = attr(shell, 'data-me');
+  var meID = attr(shell, 'data-me-id');
+  var room = attr(shell, 'data-room');
+  var roomID = attr(shell, 'data-room-id');
+  var threadID = attr(shell, 'data-thread');
+  var pageKind = attr(shell, 'data-page');
+  var mainList = $('[data-main-list]');
+  var threadList = $('[data-thread-list]');
+  var jumpRow = $('[data-jump-row]');
+  var baseTitle = d.title;
+  var unseen = 0;
+
+  function atBottom(list) {
+    return !list || list.scrollHeight - list.scrollTop - list.clientHeight < 48;
+  }
+  function toBottom(list) { if (list) { list.scrollTop = list.scrollHeight; } }
+
+  function setTitle() {
+    d.title = (unseen > 0 ? '(' + unseen + ') ' : '') + baseTitle;
+  }
+
+  // Start at the newest message, or at the one the address points to.
+  (function () {
+    var target = window.location.hash && /^#t?m-[0-9a-f-]+$/.test(window.location.hash) ? $(window.location.hash) : null;
+    toBottom(mainList);
+    toBottom(threadList);
+    if (target && target.scrollIntoView) { target.scrollIntoView(false); }
+  })();
+
+  if (mainList) {
+    on(mainList, 'scroll', function () {
+      if (atBottom(mainList)) {
+        if (jumpRow) { jumpRow.hidden = true; }
+        if (!d.hidden) { unseen = 0; setTitle(); }
+      }
+    });
+  }
+  on($('[data-jump]'), 'click', function () {
+    toBottom(mainList);
+    if (jumpRow) { jumpRow.hidden = true; }
+    unseen = 0;
+    setTitle();
+  });
+
+  // Mark the room read as messages arrive, at most once a second, and
+  // only while the reader can see it.
+  var readSeq = parseInt(attr(shell, 'data-last-seq'), 10) || 0;
+  var readSent = readSeq;
+  var readTimer = null;
+  function markRead(seq) {
+    if (seq > readSeq) { readSeq = seq; }
+    if (!roomID || pageKind !== 'chat' || d.hidden || readTimer || readSeq <= readSent) { return; }
+    readTimer = window.setTimeout(function () {
+      readTimer = null;
+      var seqNow = readSeq;
+      api('POST', '/api/v1/rooms/' + enc(roomID) + '/read', { seq: seqNow }, function (err) {
+        if (!err) { readSent = seqNow; }
+      });
+    }, 1000);
+  }
+  on(d, 'visibilitychange', function () {
+    if (!d.hidden) {
+      markRead(readSeq);
+      if (atBottom(mainList)) { unseen = 0; setTitle(); }
+    }
+  });
+
+  // insertBySeq puts message items in seq order, after any "load earlier".
+  function insertBySeq(list, items, seq) {
+    var before = null;
+    var msgs = $$('li.msg[data-seq]', list);
+    for (var i = msgs.length - 1; i >= 0; i--) {
+      if ((parseInt(attr(msgs[i], 'data-seq'), 10) || 0) > seq) { before = msgs[i]; } else { break; }
+    }
+    if (before) {
+      // Keep a day separator directly above "before" with it.
+      var prev = before.previousElementSibling;
+      while (prev && (matches(prev, '.day') || matches(prev, '.new-line'))) { before = prev; prev = prev.previousElementSibling; }
+    }
+    each(items, function (n) { list.insertBefore(n, before); });
+  }
+
+  var inflight = {};
+
+  // appendMessage fetches a new message's HTML and adds it to the right list.
+  function appendMessage(id, seq, inThread) {
+    var list = inThread ? threadList : mainList;
+    if (!list || $((inThread ? '#tm-' : '#m-') + id) || inflight[id + inThread]) { return; }
+    inflight[id + inThread] = true;
+    var url = '/r/' + enc(room) + '/m/' + enc(id);
+    url += inThread ? '?in=thread' : '?after_day=' + enc(attr(list, 'data-last-day'));
+    getHTML(url, function (html) {
+      delete inflight[id + inThread];
+      if (!html || $((inThread ? '#tm-' : '#m-') + id)) { return; }
+      var wasBottom = atBottom(list);
+      remove($('[data-empty]', list));
+      var items = nodes(html);
+      insertBySeq(list, items, seq);
+      each(items, function (n) {
+        if (matches(n, 'li.msg') && attr(n, 'data-day')) { list.setAttribute('data-last-day', attr(n, 'data-day')); }
+      });
+      if (wasBottom) {
+        toBottom(list);
+      } else if (!inThread && jumpRow) {
+        jumpRow.hidden = false;
+      }
+    });
+  }
+
+  // refreshMessage re-renders a message already on the page.
+  function refreshMessage(id) {
+    each([['#m-', false, mainList], ['#tm-', true, threadList]], function (spec) {
+      var el = $(spec[0] + id);
+      if (!el || !spec[2]) { return; }
+      var url = '/r/' + enc(room) + '/m/' + enc(id) + (spec[1] ? '?in=thread' : '?bare=1');
+      if (closest(el, '.thread-root')) { url = '/r/' + enc(room) + '/m/' + enc(id) + '?in=thread'; }
+      getHTML(url, function (html) {
+        var cur = $(spec[0] + id);
+        if (!html || !cur) { return; }
+        var parent = cur.parentNode;
+        var notice = cur.nextElementSibling;
+        if (notice && attr(notice, 'data-for') === id) { remove(notice); }
+        each(nodes(html), function (n) {
+          if (matches(n, '.day')) { return; }
+          parent.insertBefore(n, cur);
+        });
+        remove(cur);
+      });
+    });
+  }
+
+  // ── load earlier messages ──────────────────────────────────────────────
+  if (mainList) {
+    on(mainList, 'click', function (e) {
+      var a = closest(e.target, '[data-earlier] a');
+      if (!a || !hasFetch) { return; }
+      e.preventDefault();
+      var li = closest(a, '[data-earlier]');
+      a.setAttribute('aria-disabled', 'true');
+      text(a, 'Loading…');
+      getHTML('/r/' + enc(room) + '/messages?before=' + enc(attr(a, 'data-before')), function (html) {
+        if (html === null) { text(a, 'Load earlier messages'); a.removeAttribute('aria-disabled'); return; }
+        var oldHeight = mainList.scrollHeight;
+        var oldTop = mainList.scrollTop;
+        var items = nodes(html);
+        var first = li.nextElementSibling;
+        remove(li);
+        var lastDay = '';
+        each(items, function (n) {
+          mainList.insertBefore(n, first);
+          if (matches(n, 'li.msg')) { lastDay = attr(n, 'data-day'); }
+        });
+        // The page we already had may start with the same day's separator.
+        if (first && matches(first, '.day') && attr(first, 'data-day') === lastDay) { remove(first); }
+        mainList.scrollTop = oldTop + (mainList.scrollHeight - oldHeight);
+      });
+    });
+  }
+
+  // ── composer ───────────────────────────────────────────────────────────
+  var extTypes = {
+    md: 'text/markdown', markdown: 'text/markdown', txt: 'text/plain', log: 'text/plain', csv: 'text/csv',
+    diff: 'text/x-diff', patch: 'text/x-diff', json: 'application/json', yaml: 'application/yaml', yml: 'application/yaml',
+    toml: 'application/toml', xml: 'application/xml', html: 'text/html', htm: 'text/html', css: 'text/css',
+    js: 'text/javascript', go: 'text/plain', py: 'text/plain', rs: 'text/plain', c: 'text/plain', h: 'text/plain',
+    swift: 'text/plain', sh: 'text/plain', ts: 'text/plain', pdf: 'application/pdf', zip: 'application/zip',
+    gz: 'application/gzip', tgz: 'application/gzip', tar: 'application/x-tar', png: 'image/png', jpg: 'image/jpeg',
+    jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic', svg: 'image/svg+xml',
+    mp4: 'video/mp4', mov: 'video/quicktime', mp3: 'audio/mpeg', wav: 'audio/wav', bin: 'application/octet-stream'
+  };
+  function typeOf(file) {
+    if (file.type) { return file.type; }
+    var m = /\.([A-Za-z0-9]+)$/.exec(file.name || '');
+    return (m && extTypes[m[1].toLowerCase()]) || 'application/octet-stream';
+  }
+
+  function chip(name, meta) {
+    var el = d.createElement('span');
+    el.className = 'file-chip is-uploading';
+    el.innerHTML = '<span class="file-chip-icon"></span><span class="file-chip-main"><span class="file-chip-name"></span><span class="file-chip-meta"></span></span>' +
+      '<button class="icon-btn icon-btn-sm" type="button"></button>';
+    text($('.file-chip-name', el), name);
+    text($('.file-chip-meta', el), meta);
+    var icons = iconHTML();
+    $('.file-chip-icon', el).innerHTML = icons.file;
+    var btn = $('button', el);
+    btn.innerHTML = icons.x;
+    btn.setAttribute('aria-label', 'Remove ' + name);
+    return el;
+  }
+
+  // iconHTML borrows the inline icons the page already carries.
+  var iconCache = null;
+  function iconHTML() {
+    if (iconCache) { return iconCache; }
+    var x = $('[data-icon-x] svg');
+    var file = $('[data-icon-file] svg');
+    iconCache = {
+      x: x ? x.outerHTML : '×',
+      file: file ? file.outerHTML : ''
+    };
+    return iconCache;
+  }
+
+  function setupComposer(form) {
+    var ta = $('textarea', form);
+    var filesBox = $('[data-files]', form);
+    var fileInput = $('[data-file-input]', form);
+    var sendBtn = $('[data-send]', form);
+    var errBox = $('[data-composer-error]', form);
+    var formRoom = attr(form, 'data-room');
+    var formThread = attr(form, 'data-thread');
+    var uploads = [];
+    var sending = false;
+    var wantSend = false;
+
+    function showError(msg) {
+      if (!errBox) { return; }
+      text(errBox, msg || '');
+      errBox.hidden = !msg;
+    }
+
+    function grow() {
+      ta.style.height = 'auto';
+      ta.style.height = Math.min(ta.scrollHeight + 2, Math.round(window.innerHeight * 0.4)) + 'px';
+    }
+    on(ta, 'input', grow);
+    if (ta.value) { grow(); }
+
+    on(ta, 'keydown', function (e) {
+      var enter = e.key === 'Enter' || e.keyCode === 13;
+      if (!enter || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || e.keyCode === 229) { return; }
+      e.preventDefault();
+      submit();
+    });
+
+    function pending() {
+      for (var i = 0; i < uploads.length; i++) { if (uploads[i].state === 'uploading') { return true; } }
+      return false;
+    }
+
+    function refreshFiles() {
+      filesBox.hidden = uploads.length === 0;
+    }
+
+    function addFile(file) {
+      var type = typeOf(file);
+      var up = { file: file, type: type, state: 'uploading', id: '', el: chip(file.name, type + ' · ' + humanSize(file.size) + ' · uploading') };
+      uploads.push(up);
+      filesBox.appendChild(up.el);
+      refreshFiles();
+      on($('button', up.el), 'click', function () {
+        if (up.xhr) { try { up.xhr.abort(); } catch (e) {} }
+        if (up.id) { api('DELETE', '/api/v1/assets/' + enc(up.id), null, function () {}); }
+        up.state = 'removed';
+        uploads.splice(uploads.indexOf(up), 1);
+        remove(up.el);
+        refreshFiles();
+        if (wantSend && !pending()) { submit(); }
+      });
+      function fail(msg) {
+        up.state = 'failed';
+        up.el.className = 'file-chip is-failed';
+        text($('.file-chip-meta', up.el), msg);
+        wantSend = false;
+        showError('A file was not uploaded: ' + file.name + '. ' + msg + ' Remove it to send without it.');
+      }
+      if (file.size === 0) { fail('The file is empty.'); return; }
+      api('POST', '/api/v1/rooms/' + enc(formRoom) + '/assets', { filename: file.name, content_type: type, size: file.size }, function (err, data) {
+        if (up.state === 'removed') { return; }
+        if (err || !data || !data.asset) { fail(err ? err.message : 'The upload could not start.'); return; }
+        var asset = data.asset;
+        up.id = asset.id;
+        var xhr = new XMLHttpRequest();
+        up.xhr = xhr;
+        xhr.open('PUT', '/api/v1/assets/' + enc(asset.id) + '/content');
+        xhr.setRequestHeader('Content-Type', asset.content_type);
+        if (xhr.upload) {
+          xhr.upload.onprogress = function (ev) {
+            if (ev.lengthComputable) {
+              text($('.file-chip-meta', up.el), asset.content_type + ' · ' + humanSize(file.size) + ' · ' + Math.floor(ev.loaded * 100 / ev.total) + '%');
+            }
+          };
+        }
+        xhr.onload = function () {
+          up.xhr = null;
+          if (up.state === 'removed') { return; }
+          if (xhr.status >= 200 && xhr.status < 300) {
+            up.state = 'ready';
+            up.el.className = 'file-chip';
+            text($('.file-chip-meta', up.el), asset.content_type + ' · ' + humanSize(file.size));
+            if (wantSend && !pending()) { submit(); }
+            return;
+          }
+          var msg = 'The upload failed (' + xhr.status + ').';
+          try { msg = JSON.parse(xhr.responseText).error.message; } catch (e) {}
+          up.id = '';
+          fail(msg.charAt(0).toUpperCase() + msg.slice(1));
+        };
+        xhr.onerror = function () { up.xhr = null; fail('The connection dropped during the upload.'); };
+        xhr.send(file);
+      });
+    }
+
+    on(fileInput, 'change', function () {
+      if (!hasFetch) { return; }
+      each(fileInput.files, addFile);
+      fileInput.value = '';
+      showError('');
+    });
+
+    function submit() {
+      if (sending) { return; }
+      var body = ta.value.replace(/\s+$/, '');
+      var ids = [];
+      for (var i = 0; i < uploads.length; i++) {
+        if (uploads[i].state === 'failed') { showError('Remove the files that did not upload, then send again.'); return; }
+        if (uploads[i].state === 'ready') { ids.push(uploads[i].id); }
+      }
+      if (pending()) {
+        wantSend = true;
+        text(sendBtn.lastChild, 'Uploading…');
+        return;
+      }
+      wantSend = false;
+      text(sendBtn.lastChild, 'Send');
+      if (!body.replace(/^\s+/, '') && ids.length === 0) { return; }
+      sending = true;
+      sendBtn.disabled = true;
+      form.className += ' is-sending';
+      var payload = { body: body, attachments: ids };
+      if (formThread) { payload.thread_id = formThread; }
+      api('POST', '/api/v1/rooms/' + enc(formRoom) + '/messages', payload, function (err, data) {
+        sending = false;
+        sendBtn.disabled = false;
+        form.className = form.className.replace(/\s*is-sending/g, '');
+        if (err) { showError('The message was not sent. ' + err.message); return; }
+        showError('');
+        ta.value = '';
+        grow();
+        each(uploads, function (u) { remove(u.el); });
+        uploads = [];
+        refreshFiles();
+        var msg = data && data.message;
+        if (msg && formRoom === room) {
+          var list = formThread ? threadList : mainList;
+          appendMessage(msg.id, msg.seq, !!formThread);
+          toBottom(list);
+          markRead(msg.seq);
+        }
+      });
+    }
+
+    on(form, 'submit', function (e) {
+      if (!hasFetch) { return; } // a normal form post
+      e.preventDefault();
+      submit();
+    });
+  }
+  each($$('[data-composer]'), setupComposer);
+
+  // ── sidebar counts ─────────────────────────────────────────────────────
+  function roomLink(id) { return $('.room-list a[data-room-id="' + id + '"]'); }
+
+  function renderCount(link) {
+    var unread = parseInt(attr(link, 'data-unread'), 10) || 0;
+    var mentions = parseInt(attr(link, 'data-mentions'), 10) || 0;
+    remove($('.count', link));
+    if (!unread && !mentions) { link.className = link.className.replace(/\s*is-unread/g, ''); return; }
+    if (!/is-unread/.test(link.className)) { link.className += ' is-unread'; }
+    var span = d.createElement('span');
+    var sr = d.createElement('span');
+    sr.className = 'sr-only';
+    if (mentions) {
+      span.className = 'count count-mention';
+      span.appendChild(d.createTextNode('@' + mentions));
+      sr.textContent = ' mentions';
+    } else {
+      span.className = 'count';
+      span.appendChild(d.createTextNode(String(unread)));
+      sr.textContent = ' unread';
+    }
+    span.appendChild(sr);
+    link.appendChild(span);
+  }
+
+  function bump(id, field) {
+    var link = roomLink(id);
+    if (!link) { refreshSidebar(); return; }
+    if (attr(link, 'aria-current') === 'page') { return; }
+    link.setAttribute(field, String((parseInt(attr(link, field), 10) || 0) + 1));
+    renderCount(link);
+  }
+
+  var sidebarTimer = null;
+  function refreshSidebar() {
+    if (sidebarTimer) { return; }
+    sidebarTimer = window.setTimeout(function () {
+      sidebarTimer = null;
+      var wrap = $('#room-list-wrap');
+      if (!wrap) { return; }
+      getHTML('/sidebar?room=' + enc(room), function (html) {
+        if (!html) { return; }
+        var tmp = d.createElement('div');
+        tmp.innerHTML = html;
+        var fresh = $('#room-list-wrap', tmp);
+        var cur = $('#room-list-wrap');
+        if (fresh && cur) { cur.parentNode.replaceChild(fresh, cur); }
+      });
+    }, 300);
+  }
+
+  // ── tasks ──────────────────────────────────────────────────────────────
+  function updateTask(t) {
+    each($$('[data-task-id="' + t.id + '"]'), function (el) {
+      var pill = $('.pill', el);
+      if (pill) { pill.className = 'pill pill-' + t.status; text(pill, t.status); }
+      if (matches(el, '.task-row')) {
+        var closed = t.status === 'done' || t.status === 'cancelled';
+        el.className = 'task-row' + (closed ? ' is-closed' : '');
+        if (t.status !== 'open') {
+          // The claim button no longer applies; the server shows the status
+          // form on the next load.
+          var claim = $('.task-row-side form[action$="/claim"]', el);
+          remove(claim);
+        }
+        var sel = $('select[name="status"]', el);
+        if (sel) { sel.value = t.status; }
+      } else if (t.status !== 'open') {
+        remove($('.task-card-actions', el));
+      }
+    });
+  }
+
+  // ── the live stream ────────────────────────────────────────────────────
+  function handle(ev) {
+    var data = ev.data || {};
+    var here = ev.room && ev.room === roomID;
+    switch (ev.type) {
+      case 'message.created':
+        if (here) {
+          if (!data.thread_id) {
+            if (pageKind === 'chat') { appendMessage(data.id, data.seq, false); }
+          } else if (data.thread_id === threadID) {
+            appendMessage(data.id, data.seq, true);
+          }
+          if (pageKind === 'chat' && data.author && data.author.id !== meID) {
+            if (d.hidden || !atBottom(mainList)) { unseen++; setTitle(); }
+            markRead(data.seq);
+          }
+        } else if (data.author && data.author.id !== meID) {
+          bump(ev.room, 'data-unread');
+        }
+        break;
+      case 'message.updated':
+      case 'message.deleted':
+        if (here) { refreshMessage(data.id); }
+        break;
+      case 'thread.updated':
+        if (here) {
+          refreshMessage(data.thread_id);
+          if (data.thread_id === threadID) { text($('[data-reply-count]'), plural(data.reply_count, 'reply', 'replies')); }
+        }
+        break;
+      case 'task.created':
+      case 'task.updated':
+        if (here) {
+          updateTask(data);
+          if (data.message_id) { refreshMessage(data.message_id); }
+        }
+        break;
+      case 'room.updated':
+        var link = roomLink(ev.room);
+        if (link) { text($('.room-name', link), data.name); }
+        if (here) {
+          text($('[data-room-name]'), data.name);
+          text($('[data-room-topic]'), data.topic || 'No topic yet.');
+        }
+        break;
+      case 'room.deleted':
+        if (here) { window.location.href = '/'; return; }
+        remove(closest(roomLink(ev.room), 'li'));
+        break;
+      case 'member.added':
+        if (data.member && data.member.id === meID) { refreshSidebar(); }
+        break;
+      case 'member.removed':
+        if (data.member_id === meID) {
+          if (here) { window.location.href = '/'; return; }
+          refreshSidebar();
+        }
+        break;
+      case 'room.created':
+        refreshSidebar();
+        break;
+      case 'inbox.item':
+        if (data.key_id) { break; }
+        if (!here || d.hidden || pageKind !== 'chat') {
+          if (!here) { bump(ev.room, 'data-mentions'); }
+          unseen++;
+          setTitle();
+        }
+        break;
+    }
+  }
+
+  var statusEl = $('#live-status');
+  var cursor = parseInt(attr(shell, 'data-cursor'), 10) || 0;
+  var ws = null;
+  var retry = 0;
+  var retryTimer = null;
+  var statusTimer = null;
+
+  function showStatus(show) {
+    if (!statusEl) { return; }
+    if (show) {
+      if (!statusTimer && statusEl.hidden) {
+        // Only for an outage that lasts; a quick reconnect shows nothing.
+        statusTimer = window.setTimeout(function () { statusTimer = null; statusEl.hidden = false; }, 3000);
+      }
+    } else {
+      if (statusTimer) { window.clearTimeout(statusTimer); statusTimer = null; }
+      statusEl.hidden = true;
+    }
+  }
+
+  function connect() {
+    if (!live || typeof window.WebSocket !== 'function' && typeof window.WebSocket !== 'object') { return; }
+    if (ws) { return; }
+    if (retryTimer) { window.clearTimeout(retryTimer); retryTimer = null; }
+    var proto = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
+    var sock;
+    try {
+      sock = new window.WebSocket(proto + window.location.host + '/api/v1/stream?since=' + cursor);
+    } catch (e) {
+      schedule();
+      return;
+    }
+    ws = sock;
+    sock.onmessage = function (msg) {
+      var ev;
+      try { ev = JSON.parse(msg.data); } catch (e) { return; }
+      if (!ev) { return; }
+      if (typeof ev.cursor === 'number' && ev.cursor > cursor) { cursor = ev.cursor; }
+      if (ev.type === 'hello') { retry = 0; showStatus(false); return; }
+      try { handle(ev); } catch (e) {}
+    };
+    sock.onclose = function () {
+      if (ws === sock) { ws = null; }
+      showStatus(true);
+      schedule();
+    };
+    sock.onerror = function () {
+      try { sock.close(); } catch (e) {}
+    };
+  }
+
+  function schedule() {
+    if (retryTimer) { return; }
+    var delay = Math.min(30000, 1000 * Math.pow(2, retry)) + Math.floor(Math.random() * 1000);
+    retry = Math.min(retry + 1, 5);
+    retryTimer = window.setTimeout(function () { retryTimer = null; connect(); }, delay);
+  }
+
+  if (live) {
+    connect();
+    on(window, 'online', function () { retry = 0; if (!ws) { connect(); } });
+    on(d, 'visibilitychange', function () { if (!d.hidden && !ws) { retry = 0; connect(); } });
+  }
+})();

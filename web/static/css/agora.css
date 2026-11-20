@@ -729,3 +729,47 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
   body.app { height: auto; overflow: visible; }
   .shell, .main, .msg-list, .page { display: block; height: auto; overflow: visible; }
 }
+
+/* ── 17. App additions (internal/web templates and agora.js) ───────────── */
+/* The CSP allows no inline style attributes, so the few one-off layouts the
+   mockups wrote inline live here. Same rules as above: tokens only. */
+[hidden] { display: none !important; }
+.row-center { justify-content: center; }
+.sidebar-empty { padding: 0 var(--space-2); }
+.empty-form { margin-top: var(--space-5); text-align: left; }
+.page-head-flush { margin-bottom: 0; }
+.error-title { margin-top: var(--space-3); }
+.check-indent { padding-left: var(--space-5); }
+.select-narrow { max-width: 300px; }
+.select-sm { width: auto; min-height: 28px; padding-top: 2px; padding-bottom: 2px; font-size: var(--fs-sm); font-family: var(--font-mono); }
+.input-date { max-width: 220px; }
+.truncate-cell { display: inline-block; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.new-task { margin-top: var(--space-5); }
+.secret pre { min-width: 0; margin: 0; white-space: pre-wrap; word-break: break-all; }
+.room-notice { flex: none; padding: var(--space-2) var(--space-4) 0; }
+
+/* Message list extras: the empty state lives inside the list so live
+   messages can replace it; "load earlier" sits at the top. */
+.msg-empty { list-style: none; }
+.load-earlier { display: flex; justify-content: center; padding: var(--space-2) var(--space-4); }
+.msg-text blockquote { padding-left: var(--space-3); border-left: 3px solid var(--border-strong); color: var(--text-muted); }
+.msg-text a { word-break: break-word; }
+.msg-edited { margin-left: var(--space-1); }
+
+/* "New messages" button above the composer when the reader scrolled up. */
+.jump-row { flex: none; display: flex; justify-content: center; padding: var(--space-1) var(--space-4) 0; background: var(--bg-panel); }
+
+/* Composer: errors and upload chips while they upload. */
+.composer-error { margin: 0 0 var(--space-2); }
+.file-chip.is-uploading .file-chip-meta { color: var(--text-faint); }
+.file-chip.is-failed { border-color: var(--danger); }
+.file-chip.is-failed .file-chip-meta { color: var(--danger); }
+.composer.is-sending .composer-box { border-color: var(--border); }
+
+/* Connection lost: one line pinned to the bottom of the viewport. */
+.live-status { position: fixed; left: 50%; bottom: var(--space-4); z-index: 40; max-width: 90%; margin-left: -200px; width: 400px; padding: var(--space-2) var(--space-3); border: var(--border-w) solid var(--warning); border-radius: var(--radius); background: var(--warning-subtle); color: var(--text); font-size: var(--fs-sm); box-shadow: var(--shadow); text-align: center; }
+@media (max-width: 800px) {
+  .live-status { left: var(--space-4); right: var(--space-4); width: auto; max-width: none; margin-left: 0; }
+  .room-notice { padding: var(--space-2) var(--space-3) 0; }
+}
+.attachments { align-items: flex-start; }

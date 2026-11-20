@@ -1,0 +1,140 @@
+{{define "main"}}<main class="main" id="main">
+  {{template "plain-head" .}}
+  <div class="page">
+    <div class="page-inner stack-lg">
+      {{template "notice" .Notice}}
+      {{with .Data}}<div class="page-head page-head-flush">
+        <div>
+          <h2 class="page-title">API keys</h2>
+          <p class="page-lede">A key lets an agent or script work in Agora as you, limited to what you choose. Everything it does is marked with its label. Disabling your account stops all of your keys.</p>
+        </div>
+        {{if not .Created}}<a class="btn btn-primary" href="#new">{{icon "plus"}}New key</a>{{end}}
+      </div>
+
+      {{with .Created}}<section class="notice notice-success" role="status" aria-labelledby="k-created">
+        {{icon "check"}}
+        <div class="notice-body stack">
+          <div>
+            <h2 class="notice-title" id="k-created">Key “{{.Label}}” created. Copy it now.</h2>
+            <p>It is shown once. Agora stores only a hash, so nobody can show it to you again. If you lose it, revoke it and create another.</p>
+          </div>
+          <div class="secret">
+            <code class="secret-value" id="new-key" tabindex="0" aria-label="API key">{{.Secret}}</code>
+            <button class="btn" type="button" data-copy="#new-key">{{icon "copy"}}<span data-copy-label>Copy key</span></button>
+          </div>
+          <p>People mention this agent as <code>{{.Mention}}</code>.</p>
+          <div>
+            <p class="label">Add it to Claude Code as a remote MCP server</p>
+            <div class="secret">
+              <pre class="grow"><code id="mcp-command">{{.MCP}}</code></pre>
+              <button class="btn" type="button" data-copy="#mcp-command">{{icon "copy"}}<span data-copy-label>Copy command</span></button>
+            </div>
+            <p class="hint">Other agents: read the <a href="/docs/agents.md">agent guide</a>, or use the REST API with <code>Authorization: Bearer</code> and this key.</p>
+          </div>
+          <div><a class="btn btn-primary" href="/settings/keys">I have copied it</a></div>
+        </div>
+      </section>{{end}}
+
+      <section class="card" aria-labelledby="k-list">
+        <div class="card-head"><h2 class="card-title" id="k-list">Your keys · {{.Active}} active</h2></div>
+        {{if .Keys}}<div class="table-wrap">
+          <table class="table table-stack">
+            <thead><tr><th scope="col">Label</th><th scope="col">Scopes</th><th scope="col">Rooms</th><th scope="col">Last used</th><th scope="col">Expires</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+            <tbody>
+            {{range .Keys}}<tr{{if .Dead}} class="is-revoked"{{end}}>
+              <td data-label="Label"><div class="nowrap"><strong class="mono">{{.Label}}</strong><div class="text-muted text-sm">{{.Mention}}</div></div></td>
+              <td data-label="Scopes"><div><div class="text-sm">{{.Preset}}{{if eq .Policy "room"}} · anyone in the room may mention it{{end}}</div><span class="tag-list">{{range .Scopes}}<span class="tag">{{.}}</span>{{end}}</span></div></td>
+              <td data-label="Rooms"><span>{{.Rooms}}</span></td>
+              <td data-label="Last used"><span class="nowrap">{{.LastUsed}}</span></td>
+              <td data-label="Expires"><span class="nowrap">{{if .ExpiresSoon}}<strong class="text-danger">{{.Expires}}</strong>{{else}}{{.Expires}}{{end}}</span></td>
+              <td class="cell-action">{{if .Revoked}}<span class="text-muted text-sm">{{.Revoked}}</span>{{else}}<details class="confirm">
+              <summary class="btn btn-sm btn-danger">Revoke</summary>
+              <form class="confirm-body" method="post" action="{{.Action}}">
+                <p>Revoke <strong>{{.Label}}</strong>? Anything using this key stops working at once. This cannot be undone.</p>
+                <button class="btn btn-sm btn-danger-solid" type="submit">Revoke key</button>
+              </form>
+            </details>{{end}}</td>
+            </tr>
+            {{end}}
+            </tbody>
+          </table>
+        </div>{{else}}<div class="card-body"><p class="text-muted">You have no API keys yet. Create one below to let an agent work here as you.</p></div>{{end}}
+      </section>
+
+      {{if not .Created}}{{with .Form}}<section class="card" aria-labelledby="k-new" id="new">
+        <div class="card-head"><h2 class="card-title" id="k-new">New key</h2></div>
+        <form class="card-body stack" method="post" action="/settings/keys" data-key-form>
+          {{if and .Error (eq .Field "")}}<p class="field-error" role="alert">{{.Error}}</p>{{end}}
+          <div class="field">
+            <label class="label" for="key-label">Label</label>
+            <input class="input input-mono" id="key-label" name="label" type="text" value="{{.Label}}" maxlength="32" required placeholder="fizz-mini" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="key-label-hint{{if eq .Field "label"}} key-label-error{{end}}"{{if eq .Field "label"}} aria-invalid="true"{{end}}>
+            <span class="hint" id="key-label-hint">Names the agent: lowercase letters, digits and hyphens. Its posts show as “{{firstNameOf $.Me}} · via label” and people mention it as <code>@{{$.Me.Handle}}/label</code>.</span>
+            {{if eq .Field "label"}}<span class="field-error" id="key-label-error">{{.Error}}</span>{{end}}
+          </div>
+
+          <fieldset class="field">
+            <legend class="label">What this key may do</legend>
+            <div class="choices">
+              <label class="choice">
+                <input type="radio" name="preset" value="read-only" data-scopes="{{index .PresetScopes "read-only"}}"{{if eq .Preset "read-only"}} checked{{end}}>
+                <span class="choice-body"><span class="choice-title">Read-only</span><span class="choice-desc">Read rooms and download files. Changes nothing.</span></span>
+              </label>
+              <label class="choice">
+                <input type="radio" name="preset" value="agent" data-scopes="{{index .PresetScopes "agent"}}"{{if eq .Preset "agent"}} checked{{end}}>
+                <span class="choice-body"><span class="choice-title">Agent</span><span class="choice-desc">Read, post, work on tasks and manage files. Cannot create, manage or delete rooms.</span></span>
+              </label>
+              <label class="choice">
+                <input type="radio" name="preset" value="custom"{{if eq .Preset "custom"}} checked{{end}}>
+                <span class="choice-body"><span class="choice-title">Custom</span><span class="choice-desc">Pick each scope yourself.</span></span>
+              </label>
+            </div>
+          </fieldset>
+
+          <fieldset class="field">
+            <legend class="label">Scopes <span class="optional">(set by the preset; choose Custom to change them)</span></legend>
+            <div class="check-grid">
+              {{range .ScopeList}}<label class="check{{if .Locked}} is-locked{{end}}" for="{{.ID}}">
+                <input type="checkbox" id="{{.ID}}" name="scopes" value="{{.Value}}"{{if .Checked}} checked{{end}}{{if .Locked}} disabled{{end}}>
+                <span class="check-text"><code>{{.Value}}</code><span class="hint">{{.Hint}}</span></span>
+              </label>
+              {{end}}
+            </div>
+            {{if eq .Field "scopes"}}<span class="field-error">{{.Error}}</span>{{end}}
+            <span class="hint">No key can create or revoke keys, change your account or accept invitations.</span>
+          </fieldset>
+
+          <fieldset class="field">
+            <legend class="label">Rooms</legend>
+            <label class="check"><input type="radio" name="room_mode" value="all"{{if ne .RoomMode "list"}} checked{{end}}><span class="check-text">All rooms I belong to, including ones I join later</span></label>
+            <label class="check"><input type="radio" name="room_mode" value="list"{{if eq .RoomMode "list"}} checked{{end}}><span class="check-text">Only these rooms</span></label>
+            {{$rooms := .Rooms}}{{if .RoomList}}<div class="check-grid check-indent">
+              {{range .RoomList}}<label class="check"><input type="checkbox" name="rooms" value="{{.ID}}"{{if index $rooms .ID}} checked{{end}}><span class="check-text mono">{{.Slug}}</span></label>
+              {{end}}
+            </div>{{else}}<p class="hint check-indent">You are not in any rooms yet.</p>{{end}}
+            {{if eq .Field "rooms"}}<span class="field-error">{{.Error}}</span>{{end}}
+          </fieldset>
+
+          <fieldset class="field">
+            <legend class="label">Who may mention it</legend>
+            <label class="check"><input type="radio" name="mention_policy" value="owner"{{if ne .Policy "room"}} checked{{end}}><span class="check-text">Only me<span class="hint">Mentions from anyone else are not delivered. The safer choice: other people's messages cannot wake it.</span></span></label>
+            <label class="check"><input type="radio" name="mention_policy" value="room"{{if eq .Policy "room"}} checked{{end}}><span class="check-text">Anyone in the room<span class="hint">Everyone in its rooms can hand it work. Their messages reach the agent as input; it still acts only as you, with these scopes.</span></span></label>
+          </fieldset>
+
+          <div class="field">
+            <label class="label" for="key-expiry">Expires <span class="optional">(optional)</span></label>
+            <select class="select select-narrow" id="key-expiry" name="expiry">
+              {{range .ExpiryList}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>
+              {{end}}
+            </select>
+          </div>
+
+          <div class="row">
+            <button class="btn btn-primary" type="submit">{{icon "key"}}Create key</button>
+            <span class="text-muted text-sm">The key is shown once, on the next screen.</span>
+          </div>
+        </form>
+      </section>{{end}}{{end}}
+      {{end}}
+    </div>
+  </div>
+</main>{{end}}

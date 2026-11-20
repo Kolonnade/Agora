@@ -1,0 +1,31 @@
+{{define "main"}}<main class="main" id="main">
+  {{template "plain-head" .}}
+  <div class="page">
+    <div class="page-inner stack-lg">
+      <div class="page-head page-head-flush">
+        <div>
+          <h2 class="page-title">Activity</h2>
+          <p class="page-lede">What your API keys did, and changes you made to keys and rooms, newest first. The last 200 entries are kept here.</p>
+        </div>
+      </div>
+      <section class="card" aria-labelledby="a-list">
+        <div class="card-head"><h2 class="card-title" id="a-list">Audit log</h2></div>
+        {{if .Data}}<div class="table-wrap">
+          <table class="table table-stack">
+            <thead><tr><th scope="col">When</th><th scope="col">Key</th><th scope="col">Action</th><th scope="col">Room</th><th scope="col">Target</th></tr></thead>
+            <tbody>
+            {{range .Data}}<tr>
+              <td data-label="When"><time class="nowrap" datetime="{{.WhenISO}}">{{.When}}</time></td>
+              <td data-label="Key">{{if .Key}}<span class="via">{{icon "agent"}}{{.Key}}</span>{{else}}<span class="text-muted">you, signed in</span>{{end}}</td>
+              <td data-label="Action"><code>{{.Action}}</code></td>
+              <td data-label="Room">{{if .Room}}<span class="mono">{{.Room}}</span>{{else}}<span class="text-faint">—</span>{{end}}</td>
+              <td data-label="Target"><span class="mono text-sm truncate-cell">{{.Target}}</span></td>
+            </tr>
+            {{end}}
+            </tbody>
+          </table>
+        </div>{{else}}<div class="card-body"><p class="text-muted">Nothing yet. When an agent uses one of your keys, what it does is listed here.</p></div>{{end}}
+      </section>
+    </div>
+  </div>
+</main>{{end}}

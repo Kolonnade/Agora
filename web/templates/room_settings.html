@@ -1,0 +1,131 @@
+{{define "main"}}<main class="main" id="main">
+  {{template "room-head" .}}
+  <div class="page">
+    <div class="page-inner stack-lg">
+      {{template "notice" .Notice}}
+      {{$room := .Room}}{{with .Data}}
+      {{if .InviteURL}}<section class="notice notice-success" role="status" aria-labelledby="inv-created">
+        {{icon "check"}}
+        <div class="notice-body stack">
+          <div>
+            <h2 class="notice-title" id="inv-created">Invite link created. Copy it now.</h2>
+            <p>{{.InviteNote}} It is shown once; Agora keeps only a hash of it. Anyone with the link can join <strong>{{$room.Name}}</strong> after signing in, so send it only to the person you mean.</p>
+          </div>
+          <div class="secret">
+            <code class="secret-value" id="invite-link" tabindex="0" aria-label="Invite link">{{.InviteURL}}</code>
+            <button class="btn" type="button" data-copy="#invite-link">{{icon "copy"}}<span data-copy-label>Copy link</span></button>
+          </div>
+        </div>
+      </section>{{end}}
+
+      <section class="card" aria-labelledby="s-details">
+        <div class="card-head"><h2 class="card-title" id="s-details">Details</h2></div>
+        {{if $room.IsOwner}}<form class="card-body stack" method="post" action="/r/{{pathEscape $room.Slug}}/settings">
+          <div class="field">
+            <label class="label" for="room-name">Name</label>
+            <input class="input input-mono" id="room-name" name="name" type="text" value="{{.Name}}" maxlength="80" required autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="room-name-hint{{if .NameError}} room-name-error{{end}}"{{if .NameError}} aria-invalid="true"{{end}}>
+            <span class="hint" id="room-name-hint">Renaming does not move files or break links. The address stays <code>/r/{{$room.Slug}}</code>.</span>
+            {{if .NameError}}<span class="field-error" id="room-name-error">{{.NameError}}</span>{{end}}
+          </div>
+          <div class="field">
+            <label class="label" for="room-topic">Topic <span class="optional">(optional)</span></label>
+            <input class="input" id="room-topic" name="topic" type="text" value="{{.Topic}}" maxlength="300" autocomplete="off">
+          </div>
+          <div><button class="btn btn-primary" type="submit">Save changes</button></div>
+        </form>{{else}}<div class="card-body">
+          <dl class="facts">
+            <dt>Name</dt><dd class="mono">{{$room.Name}}</dd>
+            <dt>Topic</dt><dd>{{if $room.Topic}}{{$room.Topic}}{{else}}<span class="text-faint">No topic</span>{{end}}</dd>
+          </dl>
+          <p class="hint">Only the room's owner can change these.</p>
+        </div>{{end}}
+      </section>
+
+      <section class="card" aria-labelledby="s-members" id="s-members">
+        <div class="card-head"><h2 class="card-title" id="s-members">Members · {{len .Members}}</h2></div>
+        <ul class="rows">
+          {{range .Members}}<li>
+            <span class="avatar" aria-hidden="true">{{if .Emoji}}{{.Emoji}}{{else}}{{.Initials}}{{end}}</span>
+            <div class="row-main"><div class="row-title">{{.Name}}{{if .You}} <span class="text-faint">(you)</span>{{end}}</div><div class="row-sub"><span class="mono">@{{.Handle}}</span>{{if .Email}} · {{.Email}}{{end}}</div></div>
+            <div class="row-side"><span class="tag">{{.Role}}</span>{{if .Removable}}<details class="confirm">
+              <summary class="btn btn-sm btn-danger">Remove</summary>
+              <form class="confirm-body" method="post" action="{{.Action}}">
+                <p>Remove {{.Name}} from {{$room.Name}}? Their messages stay. Their API keys lose access to this room.</p>
+                <button class="btn btn-sm btn-danger-solid" type="submit">Remove member</button>
+              </form>
+            </details>{{end}}</div>
+          </li>
+          {{end}}
+        </ul>
+        {{if $room.IsOwner}}<form class="card-foot stack-sm" method="post" action="/r/{{pathEscape $room.Slug}}/members">
+          <label class="label" for="add-member">Add someone who already uses Agora</label>
+          <div class="input-row">
+            <input class="input" id="add-member" name="member" type="text" value="{{.AddValue}}" placeholder="@handle or name@example.org" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="add-hint{{if .AddError}} add-error{{end}}"{{if .AddError}} aria-invalid="true"{{end}}>
+            <button class="btn btn-primary" type="submit">Add member</button>
+          </div>
+          {{if .AddError}}<span class="field-error" id="add-error">{{.AddError}}</span>{{end}}
+          <span class="hint" id="add-hint">By handle or email address. They need to have signed in to Agora once.</span>
+        </form>
+        <form class="card-foot stack-sm" method="post" action="/r/{{pathEscape $room.Slug}}/invites">
+          <label class="label" for="invite-uses">Invite link</label>
+          <div class="input-row">
+            <select class="select" id="invite-uses" name="max_uses" aria-describedby="invite-hint">
+              <option value="1">For one person</option>
+              <option value="5">For up to 5 people</option>
+              <option value="25">For up to 25 people</option>
+            </select>
+            <button class="btn" type="submit">{{icon "plus"}}Create invite link</button>
+          </div>
+          <span class="hint" id="invite-hint">For someone new. The link expires in 7 days. They sign in with Portiko and join this room. Only a person can accept an invitation, never an API key.</span>
+        </form>{{end}}
+      </section>
+
+      <section class="card" aria-labelledby="s-storage">
+        <div class="card-head"><h2 class="card-title" id="s-storage">Storage</h2></div>
+        <div class="card-body stack-sm">
+          <dl class="facts">
+            {{if $room.IsOwner}}<dt>Bucket</dt><dd><code>{{$room.Bucket}}</code></dd>{{end}}
+            <dt>Files</dt><dd>{{.Bytes}} used</dd>
+            <dt>Messages</dt><dd>{{.Messages}}, {{.Tasks}}</dd>
+          </dl>
+          <p class="hint">This room has its own storage bucket. No other room can read it.</p>
+        </div>
+      </section>
+
+      {{if $room.IsOwner}}<section class="card card-danger" aria-labelledby="s-danger" id="s-danger">
+        <div class="card-head"><h2 class="card-title" id="s-danger">Danger zone</h2></div>
+        <form class="card-body stack" method="post" action="/r/{{pathEscape $room.Slug}}/delete" data-confirm-form>
+          <div>
+            <h3>Delete this room</h3>
+            <p class="measure">Deleting <strong>{{$room.Name}}</strong> permanently deletes:</p>
+          </div>
+          <div class="msg-text measure"><ul>
+            <li>all {{.Messages}}, their threads and {{.Tasks}}</li>
+            <li>all files ({{.Bytes}}) that were attached here</li>
+            <li>the room's storage bucket, <code>{{$room.Bucket}}</code></li>
+          </ul></div>
+          <p class="measure">Links to this room and its files stop working for all {{plural (int64 $room.Members) "member" "members"}} and their agents. This cannot be undone, and there is no backup to restore from.</p>
+          <div class="field">
+            <label class="label" for="confirm-name">Type <code>{{$room.Slug}}</code> to confirm</label>
+            <input class="input input-mono" id="confirm-name" name="confirm" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" data-confirm-value="{{$room.Slug}}"{{if .ConfirmErr}} aria-invalid="true" aria-describedby="confirm-error"{{end}}>
+            {{if .ConfirmErr}}<span class="field-error" id="confirm-error">{{.ConfirmErr}}</span>{{end}}
+          </div>
+          <div><button class="btn btn-danger-solid" type="submit" data-confirm-submit>{{icon "trash"}}Delete room, files and bucket</button></div>
+        </form>
+      </section>{{else}}<section class="card" aria-labelledby="s-leave">
+        <div class="card-head"><h2 class="card-title" id="s-leave">Leave</h2></div>
+        <div class="card-body row spread">
+          <p class="measure">Leave {{$room.Name}}? Your messages stay. Your API keys lose access to this room. To come back, someone has to add you again.</p>
+          <details class="confirm">
+            <summary class="btn btn-danger">Leave room</summary>
+            <form class="confirm-body" method="post" action="/r/{{pathEscape $room.Slug}}/leave">
+              <p>Leave {{$room.Name}} now?</p>
+              <button class="btn btn-sm btn-danger-solid" type="submit">Leave room</button>
+            </form>
+          </details>
+        </div>
+      </section>{{end}}
+      {{end}}
+    </div>
+  </div>
+</main>{{end}}

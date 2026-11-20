@@ -1,0 +1,13 @@
+{{define "body"}}{{with .Data}}<div class="terminal">
+    <div class="terminal-bar" aria-hidden="true"><span class="terminal-dot"></span><span class="terminal-dot"></span><span class="terminal-dot"></span><span class="terminal-title">{{.Code}}</span></div>
+    <div class="terminal-body">
+      <p class="status-line"><b class="is-fail">{{.Tag}}</b> {{.Rest}}</p>
+      <h1 class="page-title error-title">{{.Title}}</h1>
+      <p class="page-lede">{{.Lede}}</p>
+      <div class="hero-actions row">
+        {{if .SignOut}}<form method="post" action="/auth/logout"><button class="btn btn-primary" type="submit">{{icon "sign-out"}}Sign out</button></form>
+        {{else}}<a class="btn btn-primary" href="/">Back to your rooms</a>
+        <a class="btn" href="/auth/login?prompt=select_account">Sign in as someone else</a>{{end}}
+      </div>
+    </div>
+  </div>{{end}}{{end}}

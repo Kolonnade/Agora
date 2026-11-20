@@ -1,0 +1,548 @@
+package web
+
+import (
+	"bytes"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/Kolonnade/Agora/internal/api"
+	"github.com/Kolonnade/Agora/internal/store"
+)
+
+// --- new room ---
+
+type newRoomData struct {
+	HasRooms bool
+	Name     string
+	Error    string
+}
+
+func (u *UI) roomsNew(w http.ResponseWriter, r *http.Request, v *viewer) {
+	u.renderNewRoom(w, r, v, http.StatusOK, newRoomData{})
+}
+
+func (u *UI) renderNewRoom(w http.ResponseWriter, r *http.Request, v *viewer, status int, d newRoomData) {
+	side, rooms, err := u.sidebar(r.Context(), v, "", "new")
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	d.HasRooms = len(rooms) > 0
+	title := "Rooms"
+	if d.HasRooms {
+		title = "New room"
+	}
+	u.render(w, r, status, "rooms_new", &page{Title: title + " · Agora", Me: &v.M, Side: side, Heading: title, Data: d})
+}
+
+func (u *UI) createRoom(w http.ResponseWriter, r *http.Request, v *viewer) {
+	name := strings.TrimSpace(r.PostFormValue("name"))
+	if name == "" {
+		u.renderNewRoom(w, r, v, http.StatusUnprocessableEntity, newRoomData{Name: name, Error: "Enter a name for the room."})
+		return
+	}
+	res := u.apiCall(r, "POST", "/api/v1/rooms", map[string]string{"name": name, "topic": strings.TrimSpace(r.PostFormValue("topic"))})
+	if !res.OK() {
+		u.renderNewRoom(w, r, v, http.StatusUnprocessableEntity, newRoomData{Name: name, Error: res.Message()})
+		return
+	}
+	var out struct {
+		Room store.Room `json:"room"`
+	}
+	_ = res.Decode(&out)
+	http.Redirect(w, r, roomURL(out.Room.Slug), http.StatusSeeOther)
+}
+
+// sidebarPartial is the room list alone, for the script to refresh after the
+// member joins a room.
+func (u *UI) sidebarPartial(w http.ResponseWriter, r *http.Request, v *viewer) {
+	side, _, err := u.sidebar(r.Context(), v, r.URL.Query().Get("room"), r.URL.Query().Get("section"))
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	var buf bytes.Buffer
+	if err := u.pages["room"].ExecuteTemplate(&buf, "room-list", side); err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(buf.Bytes())
+}
+
+// --- tasks ---
+
+type tasksData struct {
+	Statuses []string
+	Filters  []filterView
+	Rows     []taskView
+	Status   string
+	Form     taskForm
+	Empty    string
+}
+
+type filterView struct {
+	Label, Href string
+	Count       int
+	Current     bool
+}
+
+type taskForm struct {
+	Title, Body, Assignee, Due, ThreadID string
+	FromText                             string
+	Error                                string
+	Field                                string // the field the error is about
+}
+
+func validTaskStatus(s string) bool {
+	for _, v := range store.TaskStatuses {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+func (u *UI) tasksPage(w http.ResponseWriter, r *http.Request, v *viewer) {
+	form := taskForm{}
+	if from := r.URL.Query().Get("from"); from != "" {
+		if m, err := u.st.MessageByID(r.Context(), from); err == nil && !m.Deleted {
+			form.ThreadID = m.ID
+			first := strings.TrimSpace(strings.SplitN(strings.TrimSpace(m.Body), "\n", 2)[0])
+			first = strings.Trim(first, "*#> ")
+			if len([]rune(first)) > 120 {
+				first = string([]rune(first)[:120]) + "…"
+			}
+			form.Title = first
+			form.FromText = "The task is posted in this message's thread, so its results are replies there."
+		}
+	}
+	u.renderTasks(w, r, v, http.StatusOK, form)
+}
+
+func (u *UI) renderTasks(w http.ResponseWriter, r *http.Request, v *viewer, status int, form taskForm) {
+	ctx := r.Context()
+	rc, err := u.loadRoom(ctx, v, r.PathValue("room"))
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	if form.ThreadID != "" {
+		if m, err := u.st.MessageByID(ctx, form.ThreadID); err != nil || m.RoomID != rc.Room.ID {
+			form.ThreadID, form.FromText = "", ""
+		}
+	}
+	base := roomURL(rc.Room.Slug)
+	sel := r.URL.Query().Get("status")
+	if !validTaskStatus(sel) {
+		sel = ""
+	}
+	d := &tasksData{Status: sel, Form: form, Statuses: store.TaskStatuses}
+	counts := map[string]int{}
+	for _, t := range rc.Tasks {
+		counts[t.Status]++
+	}
+	d.Filters = append(d.Filters, filterView{Label: "All", Href: base + "/tasks", Count: len(rc.Tasks), Current: sel == ""})
+	for _, s := range store.TaskStatuses {
+		d.Filters = append(d.Filters, filterView{Label: s, Href: base + "/tasks?status=" + s, Count: counts[s], Current: sel == s})
+	}
+	next := base + "/tasks"
+	if sel != "" {
+		next += "?status=" + sel
+	}
+	// Open work first, then the rest, newest first within each.
+	var open, closed []taskView
+	for _, t := range rc.Tasks {
+		if sel != "" && t.Status != sel {
+			continue
+		}
+		tv := u.taskView(v, rc, t, base, false)
+		tv.Next = next
+		if tv.Closed {
+			closed = append(closed, tv)
+		} else {
+			open = append(open, tv)
+		}
+	}
+	d.Rows = append(open, closed...)
+	if len(d.Rows) == 0 {
+		if sel == "" {
+			d.Empty = "No tasks in this room yet. Create one below, or use “Make this a task” on a message."
+		} else {
+			d.Empty = "No tasks are " + sel + "."
+		}
+	}
+	p := &page{Title: "Tasks · " + rc.Room.Slug + " · Agora", Me: &v.M, Room: rc.View, Tab: "tasks", Data: d}
+	if p.Side, _, err = u.sidebar(ctx, v, rc.Room.Slug, ""); err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	cursor, _ := u.st.LatestEventID(ctx)
+	p.Live = &liveData{Cursor: cursor, MeID: v.M.ID, Me: v.M.Handle, RoomID: rc.Room.ID, Room: rc.Room.Slug, Page: "tasks"}
+	if status == http.StatusOK {
+		p.Notice = flashNotice(r)
+	}
+	u.render(w, r, status, "tasks", p)
+}
+
+func (u *UI) createTask(w http.ResponseWriter, r *http.Request, v *viewer) {
+	rc, err := u.loadRoom(r.Context(), v, r.PathValue("room"))
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	f := taskForm{Title: strings.TrimSpace(r.PostFormValue("title")), Body: r.PostFormValue("body"),
+		Assignee: strings.TrimSpace(r.PostFormValue("assignee")), Due: strings.TrimSpace(r.PostFormValue("due")), ThreadID: r.PostFormValue("thread_id")}
+	if f.ThreadID != "" {
+		f.FromText = "The task is posted in this message's thread, so its results are replies there."
+	}
+	in := map[string]any{"room": rc.Room.ID, "title": f.Title, "body": f.Body}
+	if f.Assignee != "" {
+		in["assignee"] = strings.TrimPrefix(f.Assignee, "@")
+	}
+	if f.ThreadID != "" {
+		in["thread_id"] = f.ThreadID
+	}
+	if f.Title == "" {
+		f.Error, f.Field = "Enter a title for the task.", "title"
+		u.renderTasks(w, r, v, http.StatusUnprocessableEntity, f)
+		return
+	}
+	if f.Due != "" {
+		d, err := time.ParseInLocation("2006-01-02", f.Due, v.Loc)
+		if err != nil {
+			f.Error, f.Field = "Write the due date as YYYY-MM-DD, for example 2026-11-27.", "due"
+			u.renderTasks(w, r, v, http.StatusUnprocessableEntity, f)
+			return
+		}
+		d = d.Add(17 * time.Hour) // end of the working day
+		in["due_at"] = d
+	}
+	res := u.apiCall(r, "POST", "/api/v1/tasks", in)
+	if !res.OK() {
+		f.Error = res.Message()
+		if strings.Contains(f.Error, "ssignee") {
+			f.Field = "assignee"
+		} else if strings.Contains(f.Error, "itle") {
+			f.Field = "title"
+		}
+		u.renderTasks(w, r, v, http.StatusUnprocessableEntity, f)
+		return
+	}
+	http.Redirect(w, r, roomURL(rc.Room.Slug)+"/tasks?done=created", http.StatusSeeOther)
+}
+
+func (u *UI) claimTask(w http.ResponseWriter, r *http.Request, v *viewer) {
+	next := localNext(r.PostFormValue("next"), roomURL(r.PathValue("room"))+"/tasks")
+	res := u.apiCall(r, "POST", "/api/v1/tasks/"+url.PathEscape(r.PathValue("id"))+"/claim", nil)
+	switch {
+	case res.Status == http.StatusConflict:
+		next = addQuery(next, "done", "taken")
+	case !res.OK():
+		u.apiFailure(w, r, res)
+		return
+	}
+	http.Redirect(w, r, next, http.StatusSeeOther)
+}
+
+func (u *UI) setTaskStatus(w http.ResponseWriter, r *http.Request, v *viewer) {
+	next := localNext(r.PostFormValue("next"), roomURL(r.PathValue("room"))+"/tasks")
+	status := r.PostFormValue("status")
+	if !validTaskStatus(status) {
+		http.Redirect(w, r, next, http.StatusSeeOther)
+		return
+	}
+	in := map[string]any{"status": status}
+	if note := strings.TrimSpace(r.PostFormValue("note")); note != "" {
+		in["note"] = note
+	}
+	res := u.apiCall(r, "PATCH", "/api/v1/tasks/"+url.PathEscape(r.PathValue("id")), in)
+	if !res.OK() {
+		u.apiFailure(w, r, res)
+		return
+	}
+	http.Redirect(w, r, next, http.StatusSeeOther)
+}
+
+// apiFailure shows an API refusal that has no form to go back to.
+func (u *UI) apiFailure(w http.ResponseWriter, r *http.Request, res apiResult) {
+	switch res.Status {
+	case http.StatusNotFound:
+		u.notFound(w, r)
+	case http.StatusForbidden:
+		u.renderError(w, r, http.StatusForbidden, errPage{Status: "[FAIL] 403 not allowed", Title: res.Message(), Lede: "Go back and try something else."})
+	default:
+		u.renderError(w, r, res.Status, errPage{Status: "[FAIL] " + http.StatusText(res.Status), Title: res.Message(), Lede: "Go back and try again."})
+	}
+}
+
+func addQuery(p, k, v string) string {
+	sep := "?"
+	if strings.Contains(p, "?") {
+		sep = "&"
+	}
+	frag := ""
+	if i := strings.IndexByte(p, '#'); i >= 0 {
+		p, frag = p[:i], p[i:]
+	}
+	return p + sep + k + "=" + url.QueryEscape(v) + frag
+}
+
+// flashNotice turns ?done= after a redirect into a notice.
+func flashNotice(r *http.Request) *notice {
+	switch r.URL.Query().Get("done") {
+	case "created":
+		return &notice{Kind: "success", Title: "Task created.", Text: "It is posted in the room, and its assignee, if any, was notified."}
+	case "taken":
+		return &notice{Kind: "warning", Title: "Someone else claimed that task first.", Text: "Its status below is current."}
+	case "saved":
+		return &notice{Kind: "success", Title: "Changes saved."}
+	case "added":
+		return &notice{Kind: "success", Title: "Member added.", Text: "They can open the room now."}
+	case "removed":
+		return &notice{Kind: "success", Title: "Member removed.", Text: "Their messages stay. Their API keys lost access to this room."}
+	case "revoked":
+		return &notice{Kind: "success", Title: "Key revoked.", Text: "Anything using it stopped working."}
+	}
+	return nil
+}
+
+// --- room settings ---
+
+type settingsData struct {
+	Members    []memberRow
+	Name       string
+	Topic      string
+	NameError  string
+	AddValue   string
+	AddError   string
+	InviteURL  string
+	InviteNote string
+	ConfirmErr string
+	Messages   string
+	Tasks      string
+	Bytes      string
+}
+
+type memberRow struct {
+	ID, Handle, Name, Email, Initials, Emoji, Role string
+	You                                            bool
+	Removable                                      bool
+	Action                                         string
+}
+
+func (u *UI) roomSettings(w http.ResponseWriter, r *http.Request, v *viewer) {
+	u.renderSettings(w, r, v, http.StatusOK, nil)
+}
+
+func (u *UI) renderSettings(w http.ResponseWriter, r *http.Request, v *viewer, status int, d *settingsData) {
+	ctx := r.Context()
+	rc, err := u.loadRoom(ctx, v, r.PathValue("room"))
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	if d == nil {
+		d = &settingsData{}
+	}
+	if d.Name == "" && d.NameError == "" {
+		d.Name, d.Topic = rc.Room.Name, rc.Room.Topic
+	}
+	base := roomURL(rc.Room.Slug)
+	for _, m := range rc.Members {
+		row := memberRow{ID: m.ID, Handle: m.Handle, Name: m.Name, Email: m.Email, Initials: initials(m.Name, m.Handle), Emoji: m.Avatar,
+			Role: m.Role, You: m.ID == v.M.ID}
+		if row.Name == "" {
+			row.Name = "@" + m.Handle
+		}
+		if rc.View.IsOwner && m.Role != "owner" && !row.You {
+			row.Removable = true
+			row.Action = base + "/members/" + url.PathEscape(m.ID) + "/remove"
+		}
+		d.Members = append(d.Members, row)
+	}
+	d.Messages = plural(rc.Room.LastSeq, "message", "messages")
+	d.Tasks = plural(int64(len(rc.Tasks)), "task", "tasks")
+	d.Bytes = humanSize(rc.Room.BytesUsed)
+	p := &page{Title: "Settings · " + rc.Room.Slug + " · Agora", Me: &v.M, Room: rc.View, Tab: "settings", Data: d}
+	if p.Side, _, err = u.sidebar(ctx, v, rc.Room.Slug, ""); err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	cursor, _ := u.st.LatestEventID(ctx)
+	p.Live = &liveData{Cursor: cursor, MeID: v.M.ID, Me: v.M.Handle, RoomID: rc.Room.ID, Room: rc.Room.Slug, Page: "settings"}
+	if status == http.StatusOK && d.InviteURL == "" {
+		p.Notice = flashNotice(r)
+	}
+	if d.InviteURL != "" {
+		w.Header().Set("Cache-Control", "no-store")
+	}
+	u.render(w, r, status, "room_settings", p)
+}
+
+func (u *UI) roomPath(r *http.Request) string {
+	return "/api/v1/rooms/" + url.PathEscape(r.PathValue("room"))
+}
+
+func (u *UI) updateRoom(w http.ResponseWriter, r *http.Request, v *viewer) {
+	name, topic := r.PostFormValue("name"), r.PostFormValue("topic")
+	res := u.apiCall(r, "PATCH", u.roomPath(r), map[string]string{"name": name, "topic": strings.TrimSpace(topic)})
+	if !res.OK() {
+		if res.Status == http.StatusNotFound || res.Status == http.StatusForbidden {
+			u.apiFailure(w, r, res)
+			return
+		}
+		u.renderSettings(w, r, v, http.StatusUnprocessableEntity, &settingsData{Name: name, Topic: topic, NameError: res.Message()})
+		return
+	}
+	var out struct {
+		Room store.Room `json:"room"`
+	}
+	_ = res.Decode(&out)
+	slug := out.Room.Slug
+	if slug == "" {
+		slug = r.PathValue("room")
+	}
+	http.Redirect(w, r, roomURL(slug)+"/settings?done=saved", http.StatusSeeOther)
+}
+
+func (u *UI) addMember(w http.ResponseWriter, r *http.Request, v *viewer) {
+	who := strings.TrimSpace(r.PostFormValue("member"))
+	if who == "" {
+		u.renderSettings(w, r, v, http.StatusUnprocessableEntity, &settingsData{AddError: "Enter a handle, such as @mina, or an email address."})
+		return
+	}
+	res := u.apiCall(r, "POST", u.roomPath(r)+"/members", map[string]string{"member": who})
+	if !res.OK() {
+		if res.Status == http.StatusForbidden {
+			u.apiFailure(w, r, res)
+			return
+		}
+		msg := res.Message()
+		if res.Status == http.StatusNotFound {
+			msg = "Nobody here has that handle or email. They need to sign in to Agora once, or you can send them an invite link."
+		}
+		u.renderSettings(w, r, v, http.StatusUnprocessableEntity, &settingsData{AddValue: who, AddError: msg})
+		return
+	}
+	http.Redirect(w, r, roomURL(r.PathValue("room"))+"/settings?done=added#s-members", http.StatusSeeOther)
+}
+
+func (u *UI) removeMember(w http.ResponseWriter, r *http.Request, v *viewer) {
+	res := u.apiCall(r, "DELETE", u.roomPath(r)+"/members/"+url.PathEscape(r.PathValue("member")), nil)
+	if !res.OK() {
+		u.apiFailure(w, r, res)
+		return
+	}
+	http.Redirect(w, r, roomURL(r.PathValue("room"))+"/settings?done=removed#s-members", http.StatusSeeOther)
+}
+
+// leaveRoom removes the viewer from a room they do not own. The API keeps
+// member removal for owners, so this calls the store directly.
+func (u *UI) leaveRoom(w http.ResponseWriter, r *http.Request, v *viewer) {
+	rm, err := u.st.RoomFor(r.Context(), r.PathValue("room"), v.M.ID)
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	if rm.Role == "owner" {
+		u.renderError(w, r, http.StatusForbidden, errPage{Status: "[FAIL] 403 not allowed", Title: "The owner cannot leave their own room.", Lede: "Delete the room instead, from its settings."})
+		return
+	}
+	if err := u.st.RemoveRoomMember(r.Context(), rm.ID, v.M.ID); err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	u.st.Audit(r.Context(), v.M.ID, "", "", "room.leave", rm.ID, rm.Slug)
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (u *UI) createInvite(w http.ResponseWriter, r *http.Request, v *viewer) {
+	uses := 1
+	switch r.PostFormValue("max_uses") {
+	case "5":
+		uses = 5
+	case "25":
+		uses = 25
+	}
+	res := u.apiCall(r, "POST", u.roomPath(r)+"/invites", map[string]int{"days": 7, "max_uses": uses})
+	if !res.OK() {
+		u.apiFailure(w, r, res)
+		return
+	}
+	var out struct {
+		URL string `json:"url"`
+	}
+	_ = res.Decode(&out)
+	note := "It works once and expires in 7 days."
+	if uses > 1 {
+		note = "It works for " + plural(int64(uses), "person", "people") + " and expires in 7 days."
+	}
+	u.renderSettings(w, r, v, http.StatusOK, &settingsData{InviteURL: out.URL, InviteNote: note})
+}
+
+// deleteRoom compares the typed name on the server, then deletes through the
+// API, which marks the room deleting and wakes the deletion worker.
+func (u *UI) deleteRoom(w http.ResponseWriter, r *http.Request, v *viewer) {
+	rm, err := u.st.RoomFor(r.Context(), r.PathValue("room"), v.M.ID)
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	typed := strings.TrimSpace(r.PostFormValue("confirm"))
+	if typed != rm.Slug {
+		msg := "Type the room's name, " + rm.Slug + ", exactly. The room was not deleted."
+		if typed == "" {
+			msg = "Type the room's name to confirm. The room was not deleted."
+		}
+		u.renderSettings(w, r, v, http.StatusUnprocessableEntity, &settingsData{ConfirmErr: msg})
+		return
+	}
+	res := u.apiCall(r, "DELETE", "/api/v1/rooms/"+url.PathEscape(rm.ID)+"?confirm="+url.QueryEscape(rm.Slug), nil)
+	if !res.OK() {
+		u.apiFailure(w, r, res)
+		return
+	}
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+// --- invites ---
+
+type inviteData struct {
+	Room   string
+	Token  string
+	Member bool
+}
+
+func (u *UI) invitePage(w http.ResponseWriter, r *http.Request, v *viewer) {
+	tok := r.PathValue("token")
+	roomID, name, err := u.st.InviteRoom(r.Context(), api.InviteHash(tok))
+	if err != nil {
+		u.renderError(w, r, http.StatusNotFound, errPage{Status: "[FAIL] invite not valid",
+			Title: "This invitation has expired, was already used, or does not exist.",
+			Lede:  "Ask the person who sent it for a new link."})
+		return
+	}
+	member, _ := u.st.IsRoomMember(r.Context(), roomID, v.M.ID)
+	u.render(w, r, http.StatusOK, "invite", &page{Title: "Join " + name + " · Agora", Frame: "site", Narrow: true, Me: &v.M,
+		Data: inviteData{Room: name, Token: tok, Member: member}})
+}
+
+func (u *UI) acceptInvite(w http.ResponseWriter, r *http.Request, v *viewer) {
+	roomID, err := u.st.AcceptInvite(r.Context(), api.InviteHash(r.PathValue("token")), v.M.ID)
+	if err != nil {
+		u.renderError(w, r, http.StatusNotFound, errPage{Status: "[FAIL] invite not valid",
+			Title: "This invitation has expired, was already used, or does not exist.",
+			Lede:  "Ask the person who sent it for a new link."})
+		return
+	}
+	rm, err := u.st.RoomFor(r.Context(), roomID, v.M.ID)
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	u.st.Audit(r.Context(), v.M.ID, "", "", "room.join", rm.ID, rm.Slug)
+	http.Redirect(w, r, roomURL(rm.Slug), http.StatusSeeOther)
+}

@@ -1,0 +1,121 @@
+{{/* Frames and partials shared by every page. A page file defines "body"
+     (and, for the app frame, "main"); the handler picks the frame. */}}
+
+{{define "head"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="same-origin">
+<title>{{.Title}}</title>
+<link rel="icon" href="{{asset "favicon.svg"}}" type="image/svg+xml">
+<link rel="stylesheet" href="{{asset "css/agora.css"}}">
+<script src="{{asset "js/agora.js"}}" defer></script>
+</head>{{end}}
+
+{{define "brand"}}<a class="brand" href="/"><svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="currentColor"><rect x="3" y="3" width="18" height="2.5"/><rect x="3" y="18.5" width="18" height="2.5"/><path fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="square" d="M6.5 8.8 10 12l-3.5 3.2"/><rect x="12.5" y="13.2" width="5" height="2.3"/></svg>agora<span class="brand-cursor" aria-hidden="true">_</span></a>{{end}}
+
+{{/* Signed-out and error pages. */}}
+{{define "site"}}{{template "head" .}}
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="site">
+<header class="site-header">
+  {{template "brand" .}}
+  <span class="site-host">{{.Host}}</span>
+</header>
+<main class="site-main{{if .Narrow}} site-main-narrow{{end}}" id="main">
+{{template "body" .}}
+</main>
+<footer class="site-footer">
+  <div class="row">
+    <span>Agora is part of <a href="https://github.com/Kolonnade">Kolonnade</a>, with Portiko for sign-in and Poikile for files.</span>
+    <span>For agents: <a href="/llms.txt">llms.txt</a> · <a href="/docs/agents.md">Agent guide</a> · <a href="/api/v1/openapi.json">API reference</a></span>
+  </div>
+</footer>
+</div>
+</body>
+</html>{{end}}
+
+{{/* Signed-in pages: sidebar, main column, optional thread panel. */}}
+{{define "app"}}{{template "head" .}}
+<body class="app">
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="shell{{if .HasThread}} has-thread{{end}}" id="shell"{{with .Live}} data-live="1" data-cursor="{{.Cursor}}" data-me="{{.Me}}" data-me-id="{{.MeID}}" data-room="{{.Room}}" data-room-id="{{.RoomID}}" data-thread="{{.ThreadID}}" data-last-seq="{{.LastSeq}}" data-page="{{.Page}}"{{end}}>
+{{template "sidebar" .}}
+{{template "main" .}}
+{{block "thread" .}}{{end}}
+</div>
+<div class="live-status" id="live-status" role="status" aria-live="polite" hidden>Reconnecting… New messages will appear when the connection is back.</div>
+</body>
+</html>{{end}}
+
+{{define "sidebar"}}<nav class="sidebar" id="sidebar" aria-label="Rooms and account">
+  <div class="sidebar-head">
+    {{template "brand" .}}
+    <a class="icon-btn only-phone" href="#" aria-label="Close menu" data-close-sidebar>{{icon "x"}}</a>
+  </div>
+  <div class="sidebar-scroll stack">
+    {{template "room-list" .Side}}
+    <div>
+      <div class="sidebar-label"><span>Account</span></div>
+      <ul>
+        <li><a class="side-link" href="/settings/keys"{{if eq .Side.Section "keys"}} aria-current="page"{{end}}>{{icon "key"}}<span class="room-name">API keys</span></a></li>
+        <li><a class="side-link" href="/settings/activity"{{if eq .Side.Section "activity"}} aria-current="page"{{end}}>{{icon "clock"}}<span class="room-name">Activity</span></a></li>
+        {{if .Side.IsAdmin}}<li><a class="side-link" href="/admin/members"{{if eq .Side.Section "admin"}} aria-current="page"{{end}}>{{icon "users"}}<span class="room-name">Members</span></a></li>{{end}}
+      </ul>
+    </div>
+  </div>
+  <div class="sidebar-foot">
+    <div class="me">
+      {{template "avatar-me" .Me}}
+      <div class="grow">
+        <div class="me-name truncate">{{if .Me.Name}}{{.Me.Name}}{{else}}@{{.Me.Handle}}{{end}}</div>
+        <div class="me-sub truncate">@{{.Me.Handle}}</div>
+      </div>
+      <form method="post" action="/auth/logout"><button class="icon-btn" type="submit" aria-label="Sign out">{{icon "sign-out"}}</button></form>
+    </div>
+  </div>
+</nav>{{end}}
+
+{{define "avatar-me"}}<span class="avatar" aria-hidden="true">{{if .Avatar}}{{.Avatar}}{{else}}{{initialsOf .}}{{end}}</span>{{end}}
+
+{{/* The room list, also served alone at /sidebar for live refresh. */}}
+{{define "room-list"}}<div id="room-list-wrap">
+      <div class="sidebar-label"><span id="rooms-label">Rooms</span><a class="icon-btn icon-btn-sm" href="/rooms/new" aria-label="New room"{{if eq .Section "new"}} aria-current="page"{{end}}>{{icon "plus"}}</a></div>
+      {{if .Rooms}}<ul class="room-list" aria-labelledby="rooms-label">
+      {{range .Rooms}}<li><a class="room-link{{if or .Unread .Mentions}} is-unread{{end}}" href="/r/{{pathEscape .Slug}}" data-room-id="{{.ID}}" data-unread="{{.Unread}}" data-mentions="{{.Mentions}}"{{if .Current}} aria-current="page"{{end}}>{{icon "hash"}}<span class="room-name">{{.Name}}</span>{{if .Mentions}}<span class="count count-mention">@{{.Mentions}}<span class="sr-only"> mentions</span></span>{{else if .Unread}}<span class="count">{{.Unread}}<span class="sr-only"> unread</span></span>{{end}}</a></li>
+      {{end}}</ul>{{else}}<p class="text-faint text-sm sidebar-empty">No rooms yet.</p>{{end}}
+    </div>{{end}}
+
+{{/* Room header with tabs. */}}
+{{define "room-head"}}<header class="room-head">
+    <div class="room-head-top">
+      <a class="icon-btn only-phone" href="#sidebar" aria-label="Rooms" data-open-sidebar>{{icon "menu"}}</a>
+      <h1 class="room-title">{{icon "hash"}}<span data-room-name>{{.Room.Name}}</span></h1>
+      <p class="room-topic" data-room-topic>{{if .Room.Topic}}{{.Room.Topic}}{{else}}No topic yet.{{end}}</p>
+      <div class="room-head-side hide-phone"><span class="text-muted text-sm nowrap">{{icon "users"}} {{plural (int64 .Room.Members) "member" "members"}}</span></div>
+    </div>
+    <nav class="tabs" aria-label="Room sections">
+      <a class="tab" href="/r/{{pathEscape .Room.Slug}}"{{if eq .Tab "chat"}} aria-current="page"{{end}}>Chat</a>
+      <a class="tab" href="/r/{{pathEscape .Room.Slug}}/tasks"{{if eq .Tab "tasks"}} aria-current="page"{{end}}>Tasks{{if .Room.OpenTasks}}<span class="count" data-open-tasks>{{.Room.OpenTasks}}<span class="sr-only"> unfinished</span></span>{{end}}</a>
+      <a class="tab" href="/r/{{pathEscape .Room.Slug}}/settings"{{if eq .Tab "settings"}} aria-current="page"{{end}}>Settings</a>
+    </nav>
+  </header>{{end}}
+
+{{/* Account pages: the same header without tabs or the hash. */}}
+{{define "plain-head"}}<header class="room-head">
+    <div class="room-head-top">
+      <a class="icon-btn only-phone" href="#sidebar" aria-label="Rooms" data-open-sidebar>{{icon "menu"}}</a>
+      <h1 class="room-title">{{.Heading}}</h1>
+    </div>
+  </header>{{end}}
+
+{{define "notice"}}{{with .}}<section class="notice notice-{{.Kind}}" role="{{if eq .Kind "danger"}}alert{{else}}status{{end}}">
+  {{if eq .Kind "success"}}{{icon "check"}}{{else}}{{icon "alert"}}{{end}}
+  <div class="notice-body">
+    {{if .Title}}<h2 class="notice-title">{{.Title}}</h2>{{end}}
+    {{if .Text}}<p>{{.Text}}</p>{{end}}
+  </div>
+</section>{{end}}{{end}}

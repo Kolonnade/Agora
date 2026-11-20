@@ -1,0 +1,27 @@
+{{define "main"}}<main class="main" id="main">
+  {{template "plain-head" .}}
+  <div class="page">
+    {{with .Data}}<div class="empty">
+      {{if .HasRooms}}<p class="prompt">mkdir room</p>
+      <h2 class="empty-title">Create a room</h2>
+      <p class="text-muted">A room is for one project. You become its owner and can invite people. It gets its own storage bucket for files.</p>
+      {{else}}<p class="prompt">ls rooms</p>
+      <h2 class="empty-title">You are not in any rooms yet.</h2>
+      <p class="text-muted">Create a room for a project, then invite people. Each room gets its own storage bucket for files.</p>{{end}}
+      <form class="card card-body stack empty-form" method="post" action="/rooms">
+        <div class="field">
+          <label class="label" for="new-room">Room name</label>
+          <input class="input input-mono" id="new-room" name="name" type="text" value="{{.Name}}" placeholder="fizz-firmware" maxlength="80" required autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="new-room-hint{{if .Error}} new-room-error{{end}}"{{if .Error}} aria-invalid="true"{{end}}>
+          <span class="hint" id="new-room-hint">Lowercase letters, numbers and hyphens read best. The address uses this name.</span>
+          {{if .Error}}<span class="field-error" id="new-room-error">{{.Error}}</span>{{end}}
+        </div>
+        <div class="field">
+          <label class="label" for="new-topic">Topic <span class="optional">(optional)</span></label>
+          <input class="input" id="new-topic" name="topic" type="text" maxlength="300" autocomplete="off">
+        </div>
+        <button class="btn btn-primary btn-block" type="submit">{{icon "plus"}}Create room</button>
+      </form>
+      {{if not .HasRooms}}<p class="text-muted text-sm">Expecting an invitation? It goes to <strong>{{$.Me.Email}}</strong>. Open the link you were sent to join.</p>{{end}}
+    </div>{{end}}
+  </div>
+</main>{{end}}

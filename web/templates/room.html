@@ -1,0 +1,96 @@
+{{define "main"}}<main class="main" id="main">
+  {{template "room-head" .}}
+  {{with .Notice}}<div class="room-notice">{{template "notice" .}}</div>{{end}}
+  <ol class="msg-list" aria-label="Messages in {{.Room.Slug}}" aria-live="polite" aria-relevant="additions" data-main-list data-last-day="{{.Data.LastDay}}">
+  {{if .Data.Earlier}}{{template "earlier" .Data}}{{end}}
+  {{if not .Data.Msgs}}<li class="msg-empty" data-empty>
+    <div class="empty">
+      <p class="prompt">tail -f {{.Room.Slug}}</p>
+      <h2 class="empty-title">Nothing here yet.</h2>
+      <p class="text-muted">Write the first message below. To hand work to an agent, mention it, for example <span class="mention mention-agent">@{{.Me.Handle}}/agent</span>.</p>
+      <div class="empty-actions row row-center">
+        <a class="btn" href="/r/{{pathEscape .Room.Slug}}/settings#s-members">{{icon "users"}}Invite people</a>
+        <a class="btn" href="/settings/keys#new">{{icon "key"}}Create an API key</a>
+      </div>
+    </div>
+  </li>{{end}}
+  {{range .Data.Msgs}}{{template "msg" .}}{{end}}
+  </ol>
+  <div class="jump-row" data-jump-row hidden><button class="btn btn-sm" type="button" data-jump>New messages</button></div>
+  {{template "composer" .Data.Composer}}
+</main>{{end}}
+
+{{define "thread"}}{{with .Data.Thread}}<aside class="thread" id="thread" aria-label="Thread" data-thread-panel="{{.Root.ID}}">
+  <header class="panel-head">
+    <a class="icon-btn only-phone" href="{{.RoomURL}}" aria-label="Back to {{.Root.Room}}">{{icon "arrow-left"}}</a>
+    <h2 class="panel-title">Thread</h2>
+    <span class="panel-sub">#{{.Root.Room}}</span>
+    <a class="icon-btn hide-phone" href="{{.RoomURL}}" aria-label="Close thread">{{icon "x"}}</a>
+  </header>
+  <ol class="msg-list" aria-label="Thread messages" aria-live="polite" aria-relevant="additions" data-thread-list>
+    <li class="thread-root"><ol>{{template "msg-li" .Root}}</ol></li>
+    <li class="day" role="separator" data-reply-count>{{.Count}}</li>
+    {{range .Replies}}{{template "msg-item" .}}{{end}}
+  </ol>
+  {{template "composer" .Composer}}
+</aside>{{end}}{{end}}
+
+{{define "msgs"}}{{if .Earlier}}{{template "earlier" .}}{{end}}{{range .Msgs}}{{template "msg" .}}{{end}}{{end}}
+
+{{define "earlier"}}<li class="load-earlier" data-earlier><a class="btn btn-sm" href="{{.Earlier}}" data-before="{{.EarlierBefore}}">Load earlier messages</a></li>{{end}}
+
+{{/* A message with its day separator and "New" line. */}}
+{{define "msg"}}{{if .DaySep}}<li class="day" role="separator" data-day="{{.DayKey}}">{{.DayLabel}}</li>
+{{end}}{{if .NewLine}}<li class="new-line" role="separator">New</li>
+{{end}}{{template "msg-item" .}}{{end}}
+
+{{/* A message and its needs-a-human notice. */}}
+{{define "msg-item"}}{{template "msg-li" .}}{{if .NeedsHuman}}
+<li class="msg-system is-warn" data-for="{{.ID}}">{{.NeedsHuman}}</li>{{end}}
+{{end}}
+
+{{define "msg-li"}}<li class="msg{{if not .InThread}} has-actions{{end}}{{if .Mentioned}} is-mentioned{{end}}" id="{{if .Panel}}tm{{else}}m{{end}}-{{.ID}}" data-id="{{.ID}}" data-seq="{{.Seq}}" data-day="{{.DayKey}}">
+    {{if .Agent}}<span class="avatar avatar-agent" aria-hidden="true">{{icon "agent"}}</span>{{else}}<span class="avatar" aria-hidden="true">{{if .Emoji}}{{.Emoji}}{{else}}{{.Initials}}{{end}}</span>{{end}}
+    <div class="msg-main">
+      <div class="msg-head"><span class="msg-author">{{.AuthorName}}</span>{{if .Agent}}<span class="via">{{icon "agent"}}via {{.Via}}</span>{{end}}<time class="msg-time" datetime="{{.TimeISO}}" title="{{.TimeTitle}}">{{.TimeLabel}}</time></div>
+      {{if .Deleted}}<div class="msg-text text-faint"><p>This message was deleted.</p></div>{{else if .HTML}}<div class="msg-text">{{.HTML}}{{if .Edited}}<span class="msg-edited">(edited)</span>{{end}}</div>{{end}}
+      {{if or .Images .Files}}<div class="attachments">
+        {{range .Images}}<a class="attach-image" href="{{.Href}}" target="_blank" rel="noopener"><img src="{{.Src}}" width="{{.Width}}" height="{{.Height}}" alt="{{.Alt}}" loading="lazy"><span class="attach-image-caption">{{.Caption}}</span></a>
+        {{end}}{{range .Files}}<a class="file-chip" href="{{.Href}}" download><span class="file-chip-icon">{{icon "file"}}</span><span class="file-chip-main"><span class="file-chip-name">{{.Name}}</span><span class="file-chip-meta">{{.Meta}}</span></span></a>
+        {{end}}</div>{{end}}
+      {{with .Task}}{{template "task-card" .}}{{end}}
+      {{if and .Replies (not .Panel)}}<a class="msg-thread" href="{{.ThreadURL}}">{{icon "reply"}}{{.Replies}}<span class="msg-thread-meta">{{.LastReply}}</span></a>{{end}}
+    </div>
+    {{if not .InThread}}<div class="msg-actions">
+      <a class="icon-btn" href="{{.ThreadURL}}" aria-label="Reply in thread">{{icon "reply"}}</a>
+      {{if and .TaskURL (not .Task) (not .Deleted)}}<a class="icon-btn" href="{{.TaskURL}}" aria-label="Make this a task">{{icon "task"}}</a>{{end}}
+    </div>{{end}}
+  </li>{{end}}
+
+{{define "task-card"}}<div class="task-card" data-task-id="{{.ID}}">
+        <div class="task-card-head">
+          <span class="pill pill-{{.Status}}">{{.Status}}</span>
+          <div class="task-card-title"><a href="{{.URL}}">{{.Title}}</a></div>
+        </div>
+        <div class="task-meta">
+          {{range .Who}}<span>{{.Prefix}} <strong>{{.Name}}</strong>{{if .Via}} <span class="via">{{icon "agent"}}via {{.Via}}</span>{{end}}</span>{{end}}
+          {{if .Due}}<span>{{.Due}}</span>{{end}}
+        </div>
+        {{if .Claimable}}<form class="task-card-actions" method="post" action="{{.Action}}"><input type="hidden" name="next" value="{{.Next}}"><button class="btn btn-sm" type="submit">Claim</button></form>{{end}}
+      </div>{{end}}
+
+{{define "composer"}}<form class="composer" method="post" action="{{.Action}}" enctype="multipart/form-data" data-composer data-room="{{.Room}}" data-thread="{{.ThreadID}}">
+    <input type="hidden" name="thread_id" value="{{.ThreadID}}">
+    {{if .Error}}<p class="field-error composer-error" role="alert" data-composer-error>{{.Error}}</p>{{else}}<p class="field-error composer-error" role="alert" data-composer-error hidden></p>{{end}}
+    <div class="composer-box">
+      <div class="composer-files" data-files hidden></div>
+      <span hidden data-icon-file>{{icon "file"}}</span><span hidden data-icon-x>{{icon "x"}}</span>
+      <label class="sr-only" for="{{.InputID}}">{{if .ThreadID}}Reply{{else}}Message{{end}}</label>
+      <textarea class="composer-input" id="{{.InputID}}" name="body" rows="1" placeholder="{{.Placeholder}}" maxlength="40000">{{.Body}}</textarea>
+      <div class="composer-bar">
+        <label class="icon-btn" title="Attach files">{{icon "paperclip"}}<span class="sr-only">Attach files</span><input class="sr-only" type="file" name="files" multiple data-file-input></label>
+        <span class="composer-hint hide-phone"><kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line</span>
+        <button class="btn btn-primary" type="submit" data-send>{{icon "send"}}Send</button>
+      </div>
+    </div>
+  </form>{{end}}

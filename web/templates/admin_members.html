@@ -1,0 +1,34 @@
+{{define "main"}}<main class="main" id="main">
+  {{template "plain-head" .}}
+  <div class="page">
+    <div class="page-inner stack-lg">
+      {{template "notice" .Notice}}
+      <div class="page-head page-head-flush">
+        <div>
+          <h2 class="page-title">Members</h2>
+          <p class="page-lede">Everyone who has signed in to this hub. Disabling a member signs them out of Agora and stops every API key they own; enabling them again revives keys they did not revoke.</p>
+        </div>
+      </div>
+      <section class="card" aria-labelledby="m-list">
+        <div class="card-head"><h2 class="card-title" id="m-list">Members · {{len .Data}}</h2></div>
+        <ul class="rows">
+          {{range .Data}}<li>
+            <span class="avatar" aria-hidden="true">{{if .Emoji}}{{.Emoji}}{{else}}{{.Initials}}{{end}}</span>
+            <div class="row-main"><div class="row-title">{{.Name}}{{if .You}} <span class="text-faint">(you)</span>{{end}}</div><div class="row-sub"><span class="mono">@{{.Handle}}</span>{{if .Email}} · {{.Email}}{{end}} · joined {{.Joined}}</div></div>
+            <div class="row-side">{{if .Admin}}<span class="tag">admin</span>{{end}}<span class="tag">{{.Status}}</span>
+              {{if not .You}}{{if eq .Status "active"}}<details class="confirm">
+                <summary class="btn btn-sm btn-danger">Disable</summary>
+                <form class="confirm-body" method="post" action="{{.Action}}">
+                  <input type="hidden" name="status" value="disabled">
+                  <p>Disable {{.Name}}? They are signed out of Agora at their next request, and every API key they own stops working.</p>
+                  <button class="btn btn-sm btn-danger-solid" type="submit">Disable member</button>
+                </form>
+              </details>{{else}}<form method="post" action="{{.Action}}"><input type="hidden" name="status" value="active"><button class="btn btn-sm" type="submit">Enable</button></form>{{end}}{{end}}
+            </div>
+          </li>
+          {{end}}
+        </ul>
+      </section>
+    </div>
+  </div>
+</main>{{end}}

@@ -1,0 +1,173 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Kolonnade/Agora/internal/api"
+	"github.com/Kolonnade/Agora/internal/authz"
+	"github.com/Kolonnade/Agora/internal/store"
+	"github.com/Kolonnade/Agora/internal/stream"
+)
+
+// TestPreviewServer serves the UI with seeded data for looking at it in a
+// browser, without Portiko. It runs only with WEB_PREVIEW=host:port, and
+// blocks until killed:
+//
+//	WEB_PREVIEW=127.0.0.1:8095 go test ./internal/web -run TestPreviewServer -timeout 0
+//
+// Then open http://127.0.0.1:8095/?as=alex (or mina, jonas). The ?as= choice
+// is remembered in a cookie. It uses the agora_web_test database.
+func TestPreviewServer(t *testing.T) {
+	addr := os.Getenv("WEB_PREVIEW")
+	if addr == "" {
+		t.Skip("set WEB_PREVIEW=host:port to run the preview server")
+	}
+	e := newEnv(t)
+	base := "http://" + addr
+	e.ui.cfg.BaseURL = base
+	e.ui.host = addr
+	ctx := context.Background()
+
+	// Rebuild the API with the preview's origin and the live stream.
+	hub := stream.New(e.st, e.ui.log)
+	hub.Origins = []string{addr}
+	go hub.Run(ctx)
+	a := api.New(api.Config{Store: e.st, Assets: e.ui.cfg.API.Config().Assets, Log: e.ui.log, BaseURL: base,
+		Sessions: e.ui.cfg.API.Config().Sessions, Wait: hub.Wait})
+	a.SetStream(hub.Handler())
+	e.ui.cfg.API = a
+	mux := http.NewServeMux()
+	mux.Handle("/api/v1/", a.Handler())
+	e.ui.Register(mux)
+	members := map[string]store.Member{"alex": e.alex, "mina": e.mina, "jonas": e.jonas}
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		who := r.URL.Query().Get("as")
+		if who != "" {
+			http.SetCookie(w, &http.Cookie{Name: "as", Value: who, Path: "/"})
+		} else if c, err := r.Cookie("as"); err == nil {
+			who = c.Value
+		}
+		if m, ok := members[who]; ok && r.Header.Get("Authorization") == "" {
+			r = r.WithContext(context.WithValue(r.Context(), ctxMember{}, m.ID))
+		}
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		mux.ServeHTTP(w, r)
+	})
+	e.h = h
+	seed(t, e, a, base)
+
+	srv := &http.Server{Addr: addr, Handler: h}
+	t.Logf("preview at %s/?as=alex", base)
+	if err := srv.ListenAndServe(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// seed fills a room with the kinds of messages the mockups show.
+func seed(t *testing.T, e *env, a *api.API, base string) {
+	ctx := context.Background()
+	post := func(m store.Member, path string, form url.Values) string {
+		r := httptest.NewRequest("POST", base+path, strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Origin", base)
+		r = r.WithContext(context.WithValue(r.Context(), ctxMember{}, m.ID))
+		w := httptest.NewRecorder()
+		e.h.ServeHTTP(w, r)
+		if w.Code >= 400 {
+			t.Fatalf("seed %s: %d %s", path, w.Code, clip(w.Body.String()))
+		}
+		loc := w.Header().Get("Location")
+		if i := strings.LastIndex(loc, "m-"); i >= 0 {
+			return loc[i+2:]
+		}
+		return loc
+	}
+	bearer := func(secret, method, path string, ct string, body []byte) []byte {
+		r := httptest.NewRequest(method, base+path, bytes.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+secret)
+		r.Header.Set("Content-Type", ct)
+		w := httptest.NewRecorder()
+		e.h.ServeHTTP(w, r)
+		if w.Code >= 400 {
+			t.Fatalf("seed %s %s: %d %s", method, path, w.Code, w.Body.String())
+		}
+		return w.Body.Bytes()
+	}
+
+	slug := strings.TrimPrefix(post(e.alex, "/rooms", url.Values{"name": {"fizz-firmware"}, "topic": {"ESP32 LED controller. Rev C bring-up and the flicker bug."}}), "/r/")
+	post(e.alex, "/rooms", url.Values{"name": {"website"}})
+	post(e.alex, "/rooms", url.Values{"name": {"workshop-kit"}})
+	for _, m := range []store.Member{e.mina, e.jonas} {
+		post(e.alex, "/r/"+slug+"/members", url.Values{"member": {m.Handle}})
+		post(e.alex, "/r/website/members", url.Values{"member": {m.Handle}})
+		post(e.alex, "/r/workshop-kit/members", url.Values{"member": {m.Handle}})
+	}
+	rm, _ := e.st.RoomFor(ctx, slug, e.alex.ID)
+
+	root := post(e.mina, "/r/"+slug+"/messages", url.Values{"body": {"Strip flickers at brightness below 8 on the rev C boards. Scope capture attached. The data line looks clean, so I suspect the PWM timer."}})
+	post(e.jonas, "/r/"+slug+"/messages", url.Values{"body": {"Which timer resolution? On rev B we ran 13 bit at 5 kHz and never saw this."}, "thread_id": {root}})
+	post(e.mina, "/r/"+slug+"/messages", url.Values{"body": {"10 bit at 2 kHz since the status LED change. I can try 13 bit tomorrow."}, "thread_id": {root}})
+	post(e.jonas, "/r/"+slug+"/messages", url.Values{"body": {"Reproduced on my bench, flashing from the old Intel Mac over USB. It only happens with the **2 kHz** timer."}})
+
+	k, secret, status, msg := a.CreateKey(httptest.NewRequest("POST", base+"/", nil), &authz.Principal{MemberID: e.alex.ID, Handle: e.alex.Handle}, api.KeyRequest{Label: "fizz-mini", Preset: "agent"})
+	if status != 0 {
+		t.Fatal(msg)
+	}
+	_ = k
+	post(e.alex, "/r/"+slug+"/tasks", url.Values{"title": {"Bisect LED flicker below brightness 8"}, "assignee": {"@alex/fizz-mini"}, "due": {time.Now().AddDate(0, 0, 2).Format("2006-01-02")},
+		"body": {"@alex/fizz-mini bisect the flicker between `v0.8.2` and `main`, and attach the diff for the commit that introduced it."}})
+
+	// The agent claims the task and posts results with files.
+	var tasks struct {
+		Tasks []store.Task `json:"tasks"`
+	}
+	_ = json.Unmarshal(bearer(secret, "GET", "/api/v1/tasks?room="+slug, "", nil), &tasks)
+	if len(tasks.Tasks) > 0 {
+		bearer(secret, "POST", "/api/v1/tasks/"+tasks.Tasks[0].ID+"/claim", "application/json", nil)
+	}
+	upload := func(name, ct string, data []byte) string {
+		b, _ := json.Marshal(map[string]any{"filename": name, "content_type": ct, "size": len(data)})
+		var out struct {
+			Asset store.Asset `json:"asset"`
+		}
+		_ = json.Unmarshal(bearer(secret, "POST", "/api/v1/rooms/"+slug+"/assets", "application/json", b), &out)
+		bearer(secret, "PUT", "/api/v1/assets/"+out.Asset.ID+"/content", ct, data)
+		return out.Asset.ID
+	}
+	img := image.NewRGBA(image.Rect(0, 0, 640, 360))
+	for x := 0; x < 640; x++ {
+		for y := 0; y < 360; y++ {
+			c := color.RGBA{18, 23, 18, 255}
+			if (y > 170 && y < 176) || (x%80 < 40 && y > 100 && y < 104) {
+				c = color.RGBA{104, 255, 35, 255}
+			}
+			img.Set(x, y, c)
+		}
+	}
+	var pngBuf bytes.Buffer
+	_ = png.Encode(&pngBuf, img)
+	scope := upload("scope-rev-c-b7.png", "image/png", pngBuf.Bytes())
+	diff := upload("3f9c1ab.diff", "text/x-diff", []byte("--- a/timer.c\n+++ b/timer.c\n@@ -1 +1 @@\n-ledc_channel_t ch = LEDC_CHANNEL_0;\n+ledc_channel_t ch = LEDC_CHANNEL_1;\n"))
+	logf := upload("bisect-run.log", "text/plain", bytes.Repeat([]byte("bisect: good v0.8.2\n"), 2000))
+	body, _ := json.Marshal(map[string]any{"body": "Bisect done. The first bad commit is `3f9c1ab` (“timer: share LEDC channel 0 with the status LED”). Reverting it removes the flicker on rev C at brightness 1 to 7.\n\nThe diff and the run log are attached. @mina can you review before I open the fix?\n\n- reverted on `main`\n- tested at brightness 1, 4 and 7",
+		"attachments": []string{scope, diff, logf}})
+	bearer(secret, "POST", "/api/v1/rooms/"+slug+"/messages", "application/json", body)
+	post(e.mina, "/r/"+slug+"/messages", url.Values{"body": {"@alex that matches the scope. I will review after lunch. See https://example.org/esp32/ledc for the timer docs."}})
+	held := post(e.jonas, "/r/"+slug+"/messages", url.Values{"body": {"For the workshop kit we pin the timer anyway:\n\n```c\nledc_timer_config_t t = { .freq_hz = 5000, .timer_num = LEDC_TIMER_1 };\n```\n\n@alex/fizz-mini can you check rev D too?"}})
+	_, _ = e.st.Pool.Exec(ctx, `UPDATE messages SET needs_human = true, hop = 3 WHERE id = $1`, held)
+	post(e.mina, "/r/website/messages", url.Values{"body": {"New landing copy is up for review."}})
+	post(e.jonas, "/r/workshop-kit/messages", url.Values{"body": {"@alex the kits ship Friday."}})
+	_ = rm
+}

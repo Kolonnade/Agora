@@ -1,0 +1,353 @@
+package web
+
+import (
+	"mime"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"path"
+	"strconv"
+	"strings"
+
+	"github.com/Kolonnade/Agora/internal/assets"
+	"github.com/Kolonnade/Agora/internal/store"
+)
+
+const pageSize = 50
+
+type roomPageData struct {
+	Msgs          []msgView
+	LastDay       string
+	Earlier       string
+	EarlierBefore int64
+	Thread        *threadData
+	Composer      composerData
+}
+
+type threadData struct {
+	Root     msgView
+	Replies  []msgView
+	Count    string
+	RoomURL  string
+	Composer composerData
+}
+
+type composerData struct {
+	Action      string
+	Room        string
+	ThreadID    string
+	InputID     string
+	Placeholder string
+	Body        string
+	Error       string
+}
+
+func roomURL(slug string) string { return "/r/" + url.PathEscape(slug) }
+
+func (u *UI) roomPage(w http.ResponseWriter, r *http.Request, v *viewer) {
+	u.room(w, r, v, "", "")
+}
+
+func (u *UI) threadPage(w http.ResponseWriter, r *http.Request, v *viewer) {
+	u.room(w, r, v, r.PathValue("id"), "")
+}
+
+// room renders the chat view, with the thread panel open when threadID is set.
+func (u *UI) room(w http.ResponseWriter, r *http.Request, v *viewer, threadID, composerErr string) {
+	ctx := r.Context()
+	rc, err := u.loadRoom(ctx, v, r.PathValue("room"))
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	rm := rc.Room
+	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+	msgs, err := u.st.ListMessages(ctx, rm.ID, store.ListOptions{Before: before, Limit: pageSize})
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	base := roomURL(rm.Slug)
+	b := u.newMsgBuilder(v, rc, false)
+	b.next = base
+	if before == 0 {
+		b.lastRead = rm.LastReadSeq
+	}
+	data := &roomPageData{Composer: composerData{Action: base + "/messages", Room: rm.Slug, InputID: "composer-input",
+		Placeholder: "Message #" + rm.Slug}}
+	for _, m := range msgs {
+		data.Msgs = append(data.Msgs, b.build(m))
+	}
+	data.LastDay = b.lastDay
+	if len(msgs) == pageSize && msgs[0].Seq > 1 {
+		data.EarlierBefore = msgs[0].Seq
+		data.Earlier = base + "?before=" + strconv.FormatInt(msgs[0].Seq, 10)
+	}
+	if threadID == "" && composerErr != "" {
+		data.Composer.Error = composerErr
+		data.Composer.Body = r.PostFormValue("body")
+	}
+
+	p := &page{Title: rm.Slug + " · Agora", Me: &v.M, Room: rc.View, Tab: "chat", Data: data}
+	if threadID != "" {
+		td, err := u.thread(r, v, rc, threadID)
+		if err != nil {
+			u.serverError(w, r, err)
+			return
+		}
+		if composerErr != "" {
+			td.Composer.Error = composerErr
+			td.Composer.Body = r.PostFormValue("body")
+		}
+		data.Thread = td
+		p.HasThread = true
+		p.Title = "Thread · " + p.Title
+	}
+	if p.Side, _, err = u.sidebar(ctx, v, rm.Slug, ""); err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	cursor, _ := u.st.LatestEventID(ctx)
+	p.Live = &liveData{Cursor: cursor, MeID: v.M.ID, Me: v.M.Handle, RoomID: rm.ID, Room: rm.Slug, ThreadID: threadID, LastSeq: rm.LastSeq, Page: "chat"}
+
+	// Viewing the latest page reads the room, mentions included.
+	if before == 0 {
+		_ = u.st.MarkRead(ctx, rm.ID, v.M.ID, rm.LastSeq)
+		_ = u.st.AckRoom(ctx, v.M.ID, rm.ID)
+	}
+	u.render(w, r, http.StatusOK, "room", p)
+}
+
+func (u *UI) thread(r *http.Request, v *viewer, rc *roomContext, id string) (*threadData, error) {
+	root, err := u.st.MessageByID(r.Context(), id)
+	if err != nil || root.RoomID != rc.Room.ID {
+		return nil, store.ErrNotFound
+	}
+	if root.ThreadID != nil {
+		// A reply's link opens its thread.
+		if root, err = u.st.MessageByID(r.Context(), *root.ThreadID); err != nil || root.RoomID != rc.Room.ID {
+			return nil, store.ErrNotFound
+		}
+	}
+	replies, err := u.st.ListMessages(r.Context(), rc.Room.ID, store.ListOptions{ThreadID: root.ID, Limit: 200})
+	if err != nil {
+		return nil, err
+	}
+	base := roomURL(rc.Room.Slug)
+	b := u.newMsgBuilder(v, rc, true)
+	b.panel = true
+	b.next = base + "/t/" + root.ID
+	td := &threadData{Root: b.build(root), RoomURL: base, Count: plural(int64(root.ReplyCount), "reply", "replies"),
+		Composer: composerData{Action: base + "/messages", Room: rc.Room.Slug, ThreadID: root.ID, InputID: "thread-input", Placeholder: "Reply in thread"}}
+	if root.ReplyCount == 0 {
+		td.Count = "No replies yet"
+	}
+	for _, m := range replies {
+		td.Replies = append(td.Replies, b.build(m))
+	}
+	return td, nil
+}
+
+// messagePartial renders one message as list items, for the live stream.
+// ?in=thread renders it for the thread panel; ?after_day=YYYY-MM-DD adds a
+// day separator when the message starts a new day; ?bare=1 never adds one.
+func (u *UI) messagePartial(w http.ResponseWriter, r *http.Request, v *viewer) {
+	rc, err := u.loadRoom(r.Context(), v, r.PathValue("room"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	m, err := u.st.MessageByID(r.Context(), r.PathValue("id"))
+	if err != nil || m.RoomID != rc.Room.ID {
+		http.NotFound(w, r)
+		return
+	}
+	q := r.URL.Query()
+	inThread := q.Get("in") == "thread"
+	b := u.newMsgBuilder(v, rc, inThread)
+	b.panel = inThread
+	b.next = localNext(q.Get("next"), roomURL(rc.Room.Slug))
+	b.lastDay = q.Get("after_day")
+	mv := b.build(m)
+	if q.Get("bare") == "1" || inThread {
+		mv.DaySep = false
+	}
+	u.renderPartial(w, "msg", mv)
+}
+
+// messagesPartial renders an earlier page of the room, for "load earlier".
+func (u *UI) messagesPartial(w http.ResponseWriter, r *http.Request, v *viewer) {
+	rc, err := u.loadRoom(r.Context(), v, r.PathValue("room"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+	if before <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	msgs, err := u.st.ListMessages(r.Context(), rc.Room.ID, store.ListOptions{Before: before, Limit: pageSize})
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	base := roomURL(rc.Room.Slug)
+	b := u.newMsgBuilder(v, rc, false)
+	b.next = base
+	data := &roomPageData{}
+	for _, m := range msgs {
+		data.Msgs = append(data.Msgs, b.build(m))
+	}
+	if len(msgs) == pageSize && msgs[0].Seq > 1 {
+		data.EarlierBefore = msgs[0].Seq
+		data.Earlier = base + "?before=" + strconv.FormatInt(msgs[0].Seq, 10)
+	}
+	u.renderPartial(w, "msgs", data)
+}
+
+// maxFormFiles bounds the files one no-script post may carry.
+const maxFormFiles = 10
+
+// postMessage is the composer without script: a normal form post, with any
+// attached files uploaded through the same two API steps the script uses.
+func (u *UI) postMessage(w http.ResponseWriter, r *http.Request, v *viewer) {
+	rc, err := u.loadRoom(r.Context(), v, r.PathValue("room"))
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	slug := rc.Room.Slug
+	maxBytes := u.cfg.API.Config().MaxFileBytes
+	r.Body = http.MaxBytesReader(w, r.Body, maxFormFiles*maxBytes+(1<<20))
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") {
+		err = r.ParseMultipartForm(8 << 20)
+		if r.MultipartForm != nil {
+			defer r.MultipartForm.RemoveAll()
+		}
+	} else {
+		err = r.ParseForm()
+	}
+	threadID := r.PostFormValue("thread_id")
+	fail := func(msg string) {
+		w.Header().Set("Cache-Control", "no-store")
+		u.room(w, r, v, threadID, msg)
+	}
+	if err != nil {
+		fail("The message was not sent. The files are larger than the upload limit. Nothing was sent.")
+		return
+	}
+	var attachments []string
+	if r.MultipartForm != nil {
+		files := r.MultipartForm.File["files"]
+		if len(files) > maxFormFiles {
+			fail("The message was not sent. Attach at most 10 files at a time.")
+			return
+		}
+		for _, fh := range files {
+			if fh.Size == 0 && fh.Filename == "" {
+				continue // the empty file input
+			}
+			id, msg := u.uploadFormFile(r, slug, fh)
+			if msg != "" {
+				fail("The message was not sent. " + fh.Filename + ": " + msg)
+				return
+			}
+			attachments = append(attachments, id)
+		}
+	}
+	body := r.PostFormValue("body")
+	if strings.TrimSpace(body) == "" && len(attachments) == 0 {
+		http.Redirect(w, r, backTo(slug, threadID), http.StatusSeeOther)
+		return
+	}
+	in := map[string]any{"body": body, "attachments": attachments}
+	if threadID != "" {
+		in["thread_id"] = threadID
+	}
+	res := u.apiCall(r, "POST", "/api/v1/rooms/"+url.PathEscape(rc.Room.ID)+"/messages", in)
+	if !res.OK() {
+		fail("The message was not sent. " + res.Message())
+		return
+	}
+	var out struct {
+		Message store.Message `json:"message"`
+	}
+	_ = res.Decode(&out)
+	to := backTo(slug, threadID)
+	if out.Message.ID != "" {
+		if threadID != "" {
+			to += "#tm-" + out.Message.ID
+		} else {
+			to += "#m-" + out.Message.ID
+		}
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
+}
+
+func backTo(slug, threadID string) string {
+	if threadID != "" {
+		return roomURL(slug) + "/t/" + url.PathEscape(threadID)
+	}
+	return roomURL(slug)
+}
+
+// uploadFormFile runs the two-step upload for one form file and returns the
+// asset id, or a message saying why it failed.
+func (u *UI) uploadFormFile(r *http.Request, slug string, fh *multipart.FileHeader) (string, string) {
+	ct := fh.Header.Get("Content-Type")
+	if ct == "" || ct == "application/octet-stream" {
+		ct = guessType(fh.Filename)
+	}
+	if _, err := assets.NormalizeType(ct); err != nil {
+		ct = "application/octet-stream"
+	}
+	res := u.apiCall(r, "POST", "/api/v1/rooms/"+url.PathEscape(slug)+"/assets", map[string]any{
+		"filename": fh.Filename, "content_type": ct, "size": fh.Size})
+	if !res.OK() {
+		return "", res.Message()
+	}
+	var created struct {
+		Asset store.Asset `json:"asset"`
+	}
+	if err := res.Decode(&created); err != nil || created.Asset.ID == "" {
+		return "", "The upload could not start."
+	}
+	f, err := fh.Open()
+	if err != nil {
+		return "", "The file could not be read."
+	}
+	defer f.Close()
+	res = u.apiCallType(r, "PUT", "/api/v1/assets/"+created.Asset.ID+"/content", created.Asset.ContentType, fh.Size, f)
+	if !res.OK() {
+		return "", res.Message()
+	}
+	return created.Asset.ID, ""
+}
+
+// guessType names a file's type from its extension when the browser did not.
+func guessType(name string) string {
+	ext := strings.ToLower(path.Ext(name))
+	switch ext {
+	case ".md", ".markdown":
+		return "text/markdown"
+	case ".diff", ".patch":
+		return "text/x-diff"
+	case ".log", ".txt":
+		return "text/plain"
+	case ".json":
+		return "application/json"
+	case ".yaml", ".yml":
+		return "application/yaml"
+	case ".toml":
+		return "application/toml"
+	case ".csv":
+		return "text/csv"
+	case ".go", ".py", ".rs", ".c", ".h", ".swift", ".sh", ".ts", ".js":
+		return "text/plain"
+	}
+	if t := mime.TypeByExtension(ext); t != "" {
+		return t
+	}
+	return "application/octet-stream"
+}

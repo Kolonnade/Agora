@@ -1,0 +1,441 @@
+package web
+
+import (
+	"context"
+	"fmt"
+	"html/template"
+	"net/url"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/Kolonnade/Agora/internal/api"
+	"github.com/Kolonnade/Agora/internal/assets"
+	"github.com/Kolonnade/Agora/internal/mention"
+	"github.com/Kolonnade/Agora/internal/store"
+)
+
+// --- sidebar ---
+
+type sidebarView struct {
+	Rooms   []sideRoom
+	Section string // keys, activity, admin, new
+	IsAdmin bool
+}
+
+type sideRoom struct {
+	ID, Slug, Name string
+	Current        bool
+	Unread         int64
+	Mentions       int64
+}
+
+func (u *UI) sidebar(ctx context.Context, v *viewer, current, section string) (*sidebarView, []store.Room, error) {
+	rooms, err := u.st.RoomsFor(ctx, v.M.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	sb := &sidebarView{Section: section, IsAdmin: v.M.IsAdmin}
+	for _, rm := range rooms {
+		s := sideRoom{ID: rm.ID, Slug: rm.Slug, Name: rm.Name, Current: rm.Slug == current, Unread: rm.Unread, Mentions: rm.Mentions}
+		if s.Current {
+			s.Unread, s.Mentions = 0, 0
+		}
+		sb.Rooms = append(sb.Rooms, s)
+	}
+	return sb, rooms, nil
+}
+
+// --- room header ---
+
+type roomView struct {
+	ID, Slug, Name, Topic string
+	Members               int
+	OpenTasks             int
+	IsOwner               bool
+	Bucket                string
+	BytesUsed             int64
+	LastSeq               int64
+	TotalTasks            int
+}
+
+// roomContext is what every room page loads: the room, its members and tasks.
+type roomContext struct {
+	Room    store.Room
+	Members []store.RoomMember
+	ByID    map[string]store.RoomMember
+	ByHandl map[string]store.RoomMember
+	Tasks   []store.Task
+	View    *roomView
+}
+
+func (u *UI) loadRoom(ctx context.Context, v *viewer, ref string) (*roomContext, error) {
+	rm, err := u.st.RoomFor(ctx, ref, v.M.ID)
+	if err != nil {
+		return nil, err
+	}
+	ms, err := u.st.RoomMembers(ctx, rm.ID)
+	if err != nil {
+		return nil, err
+	}
+	ts, err := u.st.ListTasks(ctx, store.TaskFilter{RoomIDs: []string{rm.ID}})
+	if err != nil {
+		return nil, err
+	}
+	rc := &roomContext{Room: rm, Members: ms, Tasks: ts, ByID: map[string]store.RoomMember{}, ByHandl: map[string]store.RoomMember{}}
+	for _, m := range ms {
+		rc.ByID[m.ID] = m
+		rc.ByHandl[m.Handle] = m
+	}
+	open := 0
+	for _, t := range ts {
+		if t.Status != "done" && t.Status != "cancelled" {
+			open++
+		}
+	}
+	rc.View = &roomView{ID: rm.ID, Slug: rm.Slug, Name: rm.Name, Topic: rm.Topic, Members: len(ms), OpenTasks: open,
+		IsOwner: rm.Role == "owner", Bucket: rm.Bucket, BytesUsed: rm.BytesUsed, LastSeq: rm.LastSeq, TotalTasks: len(ts)}
+	return rc, nil
+}
+
+// name is how a handle (or handle/label) is shown: the member's name, and the
+// key label separately.
+func (rc *roomContext) who(ref string) whoView {
+	h, label, _ := strings.Cut(ref, "/")
+	w := whoView{Name: "@" + h, Via: label}
+	if m, ok := rc.ByHandl[h]; ok && m.Name != "" {
+		w.Name = m.Name
+		if label != "" {
+			w.Name = firstName(m.Name)
+		}
+	}
+	return w
+}
+
+type whoView struct {
+	Name string
+	Via  string
+}
+
+// --- messages ---
+
+type msgView struct {
+	ID, Room   string
+	Seq        int64
+	AuthorName string
+	Initials   string
+	Emoji      string
+	Agent      bool
+	Via        string
+	TimeISO    string
+	TimeLabel  string
+	TimeTitle  string
+	HTML       template.HTML
+	Edited     bool
+	Deleted    bool
+	Mentioned  bool
+	Images     []imageView
+	Files      []fileView
+	Task       *taskView
+	Replies    string
+	LastReply  string
+	ThreadURL  string
+	TaskURL    string
+	InThread   bool // a reply, or the root shown in the thread panel: no actions
+	Panel      bool // rendered in the thread panel (ids are tm-…)
+	NeedsHuman string
+
+	DayKey   string
+	DayLabel string
+	DaySep   bool // render a day separator before this message
+	NewLine  bool // render the "New" line before this message
+}
+
+type imageView struct {
+	Href, Src     string
+	Width, Height int
+	Alt, Caption  string
+}
+
+type fileView struct {
+	Href, Name, Meta string
+}
+
+type taskView struct {
+	ID, Title, Status string
+	URL               string
+	Who               []whoLine
+	Due               string
+	Claimable         bool
+	Action            string // claim form action
+	StatusAction      string // status form action
+	Next              string
+	Closed            bool
+	Created           string
+	Updated           string
+}
+
+type whoLine struct {
+	Prefix string // "Claimed by", "Assigned to", "" for the task list
+	whoView
+}
+
+func firstName(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexFunc(s, unicode.IsSpace); i > 0 {
+		return s[:i]
+	}
+	return s
+}
+
+func initials(name, handle string) string {
+	var out []rune
+	for _, f := range strings.Fields(name) {
+		r, _ := utf8.DecodeRuneInString(f)
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			out = append(out, unicode.ToUpper(r))
+		}
+		if len(out) == 2 {
+			break
+		}
+	}
+	if len(out) == 0 {
+		for _, r := range handle {
+			out = append(out, unicode.ToUpper(r))
+			if len(out) == 2 {
+				break
+			}
+		}
+	}
+	return string(out)
+}
+
+// --- times ---
+
+func dayKey(t time.Time) string { return t.Format("2006-01-02") }
+
+// dayLabel is "Today", "Yesterday", "Wed 18 Nov", or with the year.
+func dayLabel(t, now time.Time) string {
+	switch {
+	case dayKey(t) == dayKey(now):
+		return "Today"
+	case dayKey(t) == dayKey(now.AddDate(0, 0, -1)):
+		return "Yesterday"
+	case t.Year() == now.Year():
+		return t.Format("Mon 2 Jan")
+	}
+	return t.Format("Mon 2 Jan 2006")
+}
+
+// shortDate is "18 Nov", or "18 Nov 2025" in another year.
+func shortDate(t, now time.Time) string {
+	if t.Year() == now.Year() {
+		return t.Format("2 Jan")
+	}
+	return t.Format("2 Jan 2006")
+}
+
+// when is "09:31" today, otherwise the short date.
+func when(t, now time.Time) string {
+	if dayKey(t) == dayKey(now) {
+		return t.Format("15:04")
+	}
+	return shortDate(t, now)
+}
+
+// ago is relative time, used only for "last used".
+func ago(t, now time.Time) string {
+	d := now.Sub(t)
+	switch {
+	case d < time.Minute:
+		return "Just now"
+	case d < time.Hour:
+		return plural(int64(d/time.Minute), "minute", "minutes") + " ago"
+	case d < 24*time.Hour:
+		return plural(int64(d/time.Hour), "hour", "hours") + " ago"
+	case d < 30*24*time.Hour:
+		return plural(int64(d/(24*time.Hour)), "day", "days") + " ago"
+	}
+	return shortDate(t, now)
+}
+
+// --- building message views ---
+
+type msgBuilder struct {
+	u        *UI
+	v        *viewer
+	rc       *roomContext
+	inThread bool
+	panel    bool
+	next     string // where a task card's claim form returns to
+	lastDay  string // day key of the previous message, for separators
+	lastRead int64  // seq of the last message read; -1 disables the New line
+	newDone  bool
+}
+
+func (u *UI) newMsgBuilder(v *viewer, rc *roomContext, inThread bool) *msgBuilder {
+	return &msgBuilder{u: u, v: v, rc: rc, inThread: inThread, lastRead: -1}
+}
+
+func (b *msgBuilder) build(m store.Message) msgView {
+	v, rc := b.v, b.rc
+	t := m.CreatedAt.In(v.Loc)
+	mv := msgView{
+		ID: m.ID, Room: rc.Room.Slug, Seq: m.Seq,
+		AuthorName: m.Author.Name, Initials: initials(m.Author.Name, m.Author.Handle), Emoji: m.Author.Avatar,
+		TimeISO: m.CreatedAt.UTC().Format(time.RFC3339), TimeLabel: t.Format("15:04"), TimeTitle: t.Format("Mon 2 Jan 2006 15:04 MST"),
+		Edited: m.EditedAt != nil && !m.Deleted, Deleted: m.Deleted, InThread: b.inThread || m.ThreadID != nil, Panel: b.panel,
+		DayKey: dayKey(t), DayLabel: dayLabel(t, v.Now.In(v.Loc)),
+	}
+	if mv.AuthorName == "" {
+		mv.AuthorName = "@" + m.Author.Handle
+	}
+	if m.Via != nil {
+		mv.Agent = true
+		mv.Via = m.Via.Label
+		mv.AuthorName = firstName(mv.AuthorName)
+	}
+	if mv.DayKey != b.lastDay {
+		mv.DaySep = true
+		b.lastDay = mv.DayKey
+	}
+	if b.lastRead >= 0 && !b.newDone && m.Seq > b.lastRead && m.Author.ID != v.M.ID {
+		mv.NewLine = true
+		b.newDone = true
+	}
+	base := "/r/" + url.PathEscape(rc.Room.Slug)
+	mv.ThreadURL = base + "/t/" + m.ID
+	if m.ThreadID == nil {
+		mv.TaskURL = base + "/tasks?from=" + m.ID + "#new"
+	}
+	if !m.Deleted {
+		mv.HTML = Markdown(m.Body, v.M.Handle)
+		for _, h := range m.Mentions {
+			if h == strings.ToLower(v.M.Handle) {
+				mv.Mentioned = true
+			}
+		}
+	}
+	for _, a := range m.Attachments {
+		b.attachment(&mv, a)
+	}
+	if m.Task != nil {
+		tv := b.u.taskView(v, rc, *m.Task, base, mv.InThread)
+		tv.Next = b.next
+		mv.Task = &tv
+	}
+	if m.ReplyCount > 0 && m.ThreadID == nil {
+		mv.Replies = plural(int64(m.ReplyCount), "reply", "replies")
+		if m.LastReplyAt != nil {
+			lr := m.LastReplyAt.In(v.Loc)
+			now := v.Now.In(v.Loc)
+			switch dayLabel(lr, now) {
+			case "Today":
+				mv.LastReply = "last reply today at " + lr.Format("15:04")
+			case "Yesterday":
+				mv.LastReply = "last reply yesterday at " + lr.Format("15:04")
+			default:
+				mv.LastReply = "last reply " + dayLabel(lr, now)
+			}
+		}
+	}
+	if m.NeedsHuman {
+		mv.NeedsHuman = b.needsHuman(m)
+	}
+	return mv
+}
+
+func (b *msgBuilder) needsHuman(m store.Message) string {
+	var targets []string
+	for _, mm := range mention.Parse(m.Body) {
+		if mm.Label != "" {
+			targets = append(targets, "@"+mm.String())
+		}
+	}
+	target := "an agent"
+	if len(targets) > 0 {
+		target = strings.Join(targets, ", ")
+	}
+	maxHops := b.u.cfg.API.Config().Limits.MaxHops
+	if maxHops > 0 && m.Hop >= maxHops {
+		return fmt.Sprintf("Mention of %s was not delivered: %d agent hops reached. Needs a human.", target, m.Hop)
+	}
+	return fmt.Sprintf("Mention of %s was not delivered: this room's budget for agents mentioning agents is used up. Needs a human.", target)
+}
+
+const thumbMax = 320
+
+func (b *msgBuilder) attachment(mv *msgView, a store.Asset) {
+	href := "/api/v1/assets/" + a.ID + "/content"
+	meta := a.ContentType
+	if a.SniffedType != "" && a.SniffedType != "application/octet-stream" && a.SniffedType != assets.BaseType(a.ContentType) &&
+		!strings.HasPrefix(assets.BaseType(a.ContentType), "text/") {
+		meta += " (looks like " + a.SniffedType + ")"
+	}
+	meta += " · " + humanSize(a.Size)
+	if a.Kind == "image" && api.Inline(a, "") {
+		var thumb, display *store.Variant
+		for i := range a.Variants {
+			switch a.Variants[i].Name {
+			case "thumb":
+				thumb = &a.Variants[i]
+			case "display":
+				display = &a.Variants[i]
+			}
+		}
+		if thumb != nil {
+			w, h := thumb.Width, thumb.Height
+			if w > thumbMax {
+				h = h * thumbMax / w
+				w = thumbMax
+			}
+			if h > 240 {
+				w = w * 240 / h
+				h = 240
+			}
+			link := href
+			if display != nil {
+				link = href + "/display"
+			}
+			mv.Images = append(mv.Images, imageView{Href: link, Src: href + "/thumb", Width: w, Height: h,
+				Alt: a.Filename, Caption: a.Filename + " · " + meta})
+			return
+		}
+	}
+	mv.Files = append(mv.Files, fileView{Href: href, Name: a.Filename, Meta: meta})
+}
+
+func (u *UI) taskView(v *viewer, rc *roomContext, t store.Task, base string, compact bool) taskView {
+	now := v.Now.In(v.Loc)
+	tv := taskView{ID: t.ID, Title: t.Title, Status: t.Status, URL: base + "/t/" + t.MessageID, StatusAction: base + "/tasks/" + t.ID + "/status",
+		Closed: t.Status == "done" || t.Status == "cancelled"}
+	switch {
+	case t.ClaimedBy != nil:
+		tv.Who = append(tv.Who, whoLine{Prefix: "Claimed by", whoView: rc.who(*t.ClaimedBy)})
+	case t.Assignee != nil:
+		tv.Who = append(tv.Who, whoLine{Prefix: "Assigned to", whoView: rc.who(*t.Assignee)})
+	}
+	if t.DueAt != nil {
+		tv.Due = "Due " + dayLabel(t.DueAt.In(v.Loc), now)
+		if dayKey(t.DueAt.In(v.Loc)) == dayKey(now) {
+			tv.Due = "Due today"
+		}
+	}
+	if t.Status == "open" {
+		tv.Claimable = true
+		tv.Action = base + "/tasks/" + t.ID + "/claim"
+	}
+	creator := rc.who(t.CreatedBy)
+	tv.Created = "Created by " + firstName(creator.Name) + ", " + shortDate(t.CreatedAt.In(v.Loc), now)
+	switch t.Status {
+	case "done":
+		tv.Updated = "Done " + when(t.UpdatedAt.In(v.Loc), now)
+	case "cancelled":
+		tv.Updated = "Cancelled " + when(t.UpdatedAt.In(v.Loc), now)
+	default:
+		tv.Updated = "Updated " + when(t.UpdatedAt.In(v.Loc), now)
+	}
+	_ = compact
+	return tv
+}

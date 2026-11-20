@@ -240,6 +240,23 @@ def main():
     s, _ = mcp(alex, "agora_" + "x" * 43, "tools/list")
     check(s == 401, "invalid key gets 401 from /mcp")
 
+    print("web UI pages")
+    for path, want in [(f"/r/{room}", b"report attached"), (f"/r/{room}/t/{root}", b"on it"), (f"/r/{room}/tasks", b"Write the summary"),
+                       (f"/r/{room}/settings", b"Danger"), ("/settings/keys", b"fizz"), ("/settings/activity", b""), ("/rooms/new", b"")]:
+        s, html, _ = api(alex, "GET", path, raw=True)
+        check(s == 200 and want in html, f"GET {path} renders")
+    s, html, _ = api(carol, "GET", f"/r/{room}", raw=True)
+    check(s == 404, "a non-member gets 404 for the room page")
+    s, html, _ = alex.req("POST", AGORA + f"/r/{room}/messages", urllib.parse.urlencode({"body": "posted from the no-JS form"}).encode(),
+                          {"Origin": AGORA, "Content-Type": "application/x-www-form-urlencoded"}, raw=True)
+    s, v, _ = api(alex, "GET", f"/api/v1/rooms/{room}/messages")
+    check(any(m["body"] == "posted from the no-JS form" for m in v["messages"]), "the no-JS composer posts")
+    s, html, _ = alex.req("POST", AGORA + f"/r/{room}/messages", urllib.parse.urlencode({"body": "csrf"}).encode(),
+                          {"Origin": "https://evil.example", "Content-Type": "application/x-www-form-urlencoded"}, raw=True)
+    check(s == 403, "a cross-origin form post is refused")
+    s, body, h = api(alex, "GET", "/static/css/agora.css", raw=True)
+    check(s == 200 and "text/css" in h["Content-Type"], "static CSS served")
+
     print("disabling a member kills their keys")
     s, ms, _ = api(alex, "GET", "/api/v1/admin/members")
     if s == 200:

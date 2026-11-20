@@ -61,7 +61,9 @@ type Server struct {
 func Provider(ctx context.Context, c *config.Config) (pstore.Provider, error) {
 	switch {
 	case c.StorageDir != "":
-		return fs.New(c.StorageDir, fs.Options{})
+		// The fs store signs upload URLs, which Agora does not use, but it
+		// requires a secret; derive one from the cookie key.
+		return fs.New(c.StorageDir, fs.Options{Secret: c.CookieKey})
 	case c.S3Endpoint != "":
 		// A local S3-compatible server (MinIO) cannot apply every bucket
 		// baseline step; Poikile skips only those it knows are unsupported.
@@ -181,7 +183,7 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 	disc.Register(mux)
 	ui.Register(mux)
 
-	s.Handler = securityHeaders(c.Insecure, originOf(c.Issuer), mux)
+	s.Handler = securityHeaders(c.Insecure, originOf(c.Issuer), wsOrigin(c.BaseURL), mux)
 	return s, nil
 }
 
@@ -313,10 +315,23 @@ func (s *Server) sweepPending(ctx context.Context) {
 	}
 }
 
+// wsOrigin is the WebSocket origin of the site. Safari before 15.4 does not
+// count ws:/wss: as 'self' in connect-src, so the stream needs it named.
+func wsOrigin(base string) string {
+	o := originOf(base)
+	if strings.HasPrefix(o, "https://") {
+		return "wss://" + strings.TrimPrefix(o, "https://")
+	}
+	if strings.HasPrefix(o, "http://") {
+		return "ws://" + strings.TrimPrefix(o, "http://")
+	}
+	return ""
+}
+
 // securityHeaders sets the headers every response gets.
-func securityHeaders(insecure bool, issuer string, next http.Handler) http.Handler {
+func securityHeaders(insecure bool, issuer, ws string, next http.Handler) http.Handler {
 	// Sign-out may redirect a form post on to the identity provider.
-	csp := "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' " + issuer
+	csp := "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self' " + ws + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self' " + issuer
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")

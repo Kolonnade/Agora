@@ -1,14 +1,40 @@
 // Package web is the browser UI: server-rendered pages plus a little JS.
+//
+// Pages are html/template files from web/templates, rendered on the server so
+// everything works without JavaScript and in Safari 12. web/static/js/agora.js
+// adds live updates, the upload composer and small conveniences on top.
+//
+// Reads come straight from the store. Every change goes through the REST API
+// in-process (see apiCall), so validation, events, mentions and auditing stay
+// in one place: the web UI is just another client of /api/v1.
 package web
 
 import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"html/template"
+	"io/fs"
 	"log/slog"
+	"mime"
 	"net/http"
+	"net/url"
+	"path"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+	_ "time/tzdata" // viewers' time zones, on hosts without zoneinfo
 
 	"github.com/Kolonnade/Portiko/rp"
+	"github.com/Kolonnade/Portiko/rp/session"
 
 	"github.com/Kolonnade/Agora/internal/api"
 	"github.com/Kolonnade/Agora/internal/store"
+	webroot "github.com/Kolonnade/Agora/web"
 )
 
 // Config wires the UI.
@@ -23,14 +49,537 @@ type Config struct {
 }
 
 // UI serves pages.
-type UI struct{ cfg Config }
+type UI struct {
+	cfg     Config
+	st      *store.Store
+	log     *slog.Logger
+	pages   map[string]*template.Template
+	icons   map[string]template.HTML
+	static  fs.FS
+	staticV string // fingerprint of every static file, for cache busting
+	host    string
 
-// New returns the UI.
-func New(cfg Config) (*UI, error) { return &UI{cfg: cfg}, nil }
+	// member overrides the Portiko session lookup; tests set it.
+	member func(r *http.Request) (store.Member, bool)
+}
+
+// pageFiles are the templates under web/templates that are full pages. Each
+// is parsed together with layout.html.
+var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "room_settings", "invite", "keys", "activity", "admin_members"}
+
+// New parses the templates and fingerprints the static files.
+func New(cfg Config) (*UI, error) {
+	if cfg.Log == nil {
+		cfg.Log = slog.Default()
+	}
+	cfg.BaseURL = strings.TrimSuffix(cfg.BaseURL, "/")
+	u := &UI{cfg: cfg, st: cfg.Store, log: cfg.Log, pages: map[string]*template.Template{}, icons: map[string]template.HTML{}}
+	if p, err := url.Parse(cfg.BaseURL); err == nil {
+		u.host = p.Host
+	}
+
+	static, err := fs.Sub(webroot.Files, "static")
+	if err != nil {
+		return nil, err
+	}
+	u.static = static
+	if err := u.loadIcons(); err != nil {
+		return nil, err
+	}
+	if u.staticV, err = fingerprint(static); err != nil {
+		return nil, err
+	}
+
+	funcs := template.FuncMap{
+		"icon":   u.icon,
+		"asset":  func(p string) string { return "/static/" + p + "?v=" + u.staticV },
+		"plural": plural,
+		"size":   humanSize,
+		"join":   strings.Join,
+		"int64":  func(n int) int64 { return int64(n) },
+		"firstNameOf": func(m *store.Member) string {
+			if m == nil || m.Name == "" {
+				return "You"
+			}
+			return firstName(m.Name)
+		},
+		"initialsOf": func(m *store.Member) string {
+			if m == nil {
+				return ""
+			}
+			return initials(m.Name, m.Handle)
+		},
+		"pathEscape": func(s string) string {
+			return url.PathEscape(s)
+		},
+	}
+	layout, err := fs.ReadFile(webroot.Files, "templates/layout.html")
+	if err != nil {
+		return nil, err
+	}
+	base, err := template.New("layout").Funcs(funcs).Parse(string(layout))
+	if err != nil {
+		return nil, fmt.Errorf("web: layout.html: %w", err)
+	}
+	for _, name := range pageFiles {
+		src, err := fs.ReadFile(webroot.Files, "templates/"+name+".html")
+		if err != nil {
+			return nil, err
+		}
+		t, err := template.Must(base.Clone()).Parse(string(src))
+		if err != nil {
+			return nil, fmt.Errorf("web: %s.html: %w", name, err)
+		}
+		u.pages[name] = t
+	}
+	return u, nil
+}
+
+var svgInner = regexp.MustCompile(`(?s)^<svg[^>]*>(.*)</svg>\s*$`)
+
+// loadIcons reads every icon once. Icons are inlined so they take the text
+// color; old Safari handles external sprites poorly.
+func (u *UI) loadIcons() error {
+	entries, err := fs.ReadDir(u.static, "icons")
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".svg") {
+			continue
+		}
+		b, err := fs.ReadFile(u.static, "icons/"+e.Name())
+		if err != nil {
+			return err
+		}
+		m := svgInner.FindSubmatch(bytes.TrimSpace(b))
+		if m == nil {
+			return fmt.Errorf("web: icon %s is not a single <svg>", e.Name())
+		}
+		name := strings.TrimSuffix(e.Name(), ".svg")
+		u.icons[name] = template.HTML(`<svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">` + string(m[1]) + `</svg>`)
+	}
+	return nil
+}
+
+func (u *UI) icon(name string) template.HTML {
+	if s, ok := u.icons[name]; ok {
+		return s
+	}
+	return ""
+}
+
+func fingerprint(fsys fs.FS) (string, error) {
+	h := sha256.New()
+	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := fs.ReadFile(fsys, p)
+		if err != nil {
+			return err
+		}
+		h.Write([]byte(p))
+		h.Write(b)
+		return nil
+	})
+	return hex.EncodeToString(h.Sum(nil))[:12], err
+}
 
 // Register mounts the pages.
 func (u *UI) Register(mux *http.ServeMux) {
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("Agora"))
+	mux.HandleFunc("GET /static/{path...}", u.serveStatic)
+	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/static/favicon.svg?v="+u.staticV, http.StatusMovedPermanently)
 	})
+	mux.HandleFunc("GET /{$}", u.root)
+
+	get := func(pat string, h viewerHandler) { mux.Handle("GET "+pat, u.signedIn(h)) }
+	post := func(pat string, h viewerHandler) { mux.Handle("POST "+pat, u.signedIn(u.sameOriginOnly(h))) }
+
+	get("/rooms/new", u.roomsNew)
+	post("/rooms", u.createRoom)
+	get("/sidebar", u.sidebarPartial)
+
+	get("/r/{room}", u.roomPage)
+	get("/r/{room}/t/{id}", u.threadPage)
+	get("/r/{room}/m/{id}", u.messagePartial)
+	get("/r/{room}/messages", u.messagesPartial)
+	post("/r/{room}/messages", u.postMessage)
+
+	get("/r/{room}/tasks", u.tasksPage)
+	post("/r/{room}/tasks", u.createTask)
+	post("/r/{room}/tasks/{id}/claim", u.claimTask)
+	post("/r/{room}/tasks/{id}/status", u.setTaskStatus)
+
+	get("/r/{room}/settings", u.roomSettings)
+	post("/r/{room}/settings", u.updateRoom)
+	post("/r/{room}/members", u.addMember)
+	post("/r/{room}/members/{member}/remove", u.removeMember)
+	post("/r/{room}/leave", u.leaveRoom)
+	post("/r/{room}/invites", u.createInvite)
+	post("/r/{room}/delete", u.deleteRoom)
+
+	get("/invite/{token}", u.invitePage)
+	post("/invite/{token}", u.acceptInvite)
+
+	get("/settings/keys", u.keysPage)
+	post("/settings/keys", u.createKey)
+	post("/settings/keys/{id}/revoke", u.revokeKey)
+	get("/settings/activity", u.activityPage)
+
+	get("/admin/members", u.adminMembers)
+	post("/admin/members/{id}/status", u.adminSetStatus)
+
+	// Anything else is the same not-found page, signed in or not.
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { u.notFound(w, r) })
+}
+
+// --- static files ---
+
+func (u *UI) serveStatic(w http.ResponseWriter, r *http.Request) {
+	p := r.PathValue("path")
+	if p == "" || strings.HasSuffix(p, "/") || strings.Contains(p, "..") {
+		http.NotFound(w, r)
+		return
+	}
+	b, err := fs.ReadFile(u.static, p)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	ct := mime.TypeByExtension(path.Ext(p))
+	switch path.Ext(p) {
+	case ".woff2":
+		ct = "font/woff2"
+	case ".js":
+		ct = "text/javascript; charset=utf-8"
+	case ".css":
+		ct = "text/css; charset=utf-8"
+	case ".svg":
+		ct = "image/svg+xml"
+	}
+	if ct == "" {
+		ct = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", ct)
+	if r.URL.Query().Get("v") == u.staticV {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		// Fonts are referenced from the CSS without a version.
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+	}
+	w.Header().Set("ETag", `"`+u.staticV+`"`)
+	http.ServeContent(w, r, p, time.Time{}, bytes.NewReader(b))
+}
+
+// --- who is asking ---
+
+// viewer is the signed-in member and their time zone.
+type viewer struct {
+	M   store.Member
+	Loc *time.Location
+	Now time.Time
+}
+
+type viewerHandler func(w http.ResponseWriter, r *http.Request, v *viewer)
+
+// current returns the active member behind the request's session.
+func (u *UI) current(r *http.Request) (store.Member, bool, bool) {
+	if u.member != nil {
+		m, ok := u.member(r)
+		return m, ok, ok && m.Status != "active"
+	}
+	sess, ok := rp.SessionFrom(r.Context())
+	if !ok {
+		return store.Member{}, false, false
+	}
+	m, err := u.st.MemberBySubject(r.Context(), sess.Subject)
+	if err != nil {
+		return store.Member{}, false, false
+	}
+	return m, true, m.Status != "active"
+}
+
+// signedIn runs h for a signed-in, active member. Signed-out visitors are sent
+// to sign in and brought back; disabled members get a page that says so.
+func (u *UI) signedIn(h viewerHandler) http.Handler {
+	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		m, ok, disabled := u.current(r)
+		if !ok {
+			// A session that names no member (the row was removed): sign in again.
+			http.Redirect(w, r, "/auth/login?return_to="+url.QueryEscape(r.URL.RequestURI()), http.StatusFound)
+			return
+		}
+		if disabled {
+			u.renderError(w, r, http.StatusForbidden, errPage{Status: "[FAIL] account disabled", Title: "This account is disabled in Agora.",
+				Lede: "An admin of this hub disabled it, so your API keys stop working too. Ask them to enable it again.", SignOut: true})
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		h(w, r, &viewer{M: m, Loc: viewerLocation(r), Now: time.Now()})
+	})
+	if u.cfg.RP != nil && u.member == nil {
+		return u.cfg.RP.RequireUser(inner)
+	}
+	return inner
+}
+
+var reTZ = regexp.MustCompile(`^[A-Za-z0-9_+\-/]{1,64}$`)
+
+// viewerLocation reads the time zone the script stores in the tz cookie.
+// Until it has run once, times are shown in UTC.
+func viewerLocation(r *http.Request) *time.Location {
+	if c, err := r.Cookie("tz"); err == nil {
+		if v, err := url.QueryUnescape(c.Value); err == nil && reTZ.MatchString(v) {
+			if loc, err := time.LoadLocation(v); err == nil {
+				return loc
+			}
+		}
+	}
+	return time.UTC
+}
+
+// root is the landing page for visitors and the way into the app for members.
+func (u *UI) root(w http.ResponseWriter, r *http.Request) {
+	signedIn := false
+	if u.member != nil {
+		_, signedIn = u.member(r)
+	} else if _, err := r.Cookie(session.CookieName); err == nil && u.cfg.RP != nil {
+		signedIn = true
+	}
+	if !signedIn {
+		u.render(w, r, http.StatusOK, "landing", &page{Title: "Agora", Frame: "site"})
+		return
+	}
+	u.signedIn(u.home).ServeHTTP(w, r)
+}
+
+// home sends a member to their first room, or to the first-room form.
+func (u *UI) home(w http.ResponseWriter, r *http.Request, v *viewer) {
+	rooms, err := u.st.RoomsFor(r.Context(), v.M.ID)
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	if len(rooms) == 0 {
+		http.Redirect(w, r, "/rooms/new", http.StatusFound)
+		return
+	}
+	// Prefer a room with unread mentions, then unread messages.
+	best := rooms[0]
+	for _, rm := range rooms {
+		if rm.Mentions > 0 {
+			best = rm
+			break
+		}
+	}
+	http.Redirect(w, r, "/r/"+url.PathEscape(best.Slug), http.StatusFound)
+}
+
+// --- CSRF ---
+
+// sameOriginOnly refuses a form post that did not come from this site. The
+// session cookie alone proves nothing about intent, so every POST must carry
+// an Origin (or, failing that, a Referer) equal to BASE_URL.
+func (u *UI) sameOriginOnly(h viewerHandler) viewerHandler {
+	return func(w http.ResponseWriter, r *http.Request, v *viewer) {
+		if !u.sameOrigin(r) {
+			u.renderError(w, r, http.StatusForbidden, errPage{Status: "[FAIL] 403 refused", Title: "This form was sent from another site, so Agora did not act on it.",
+				Lede: "Go back to Agora, reload the page and try again."})
+			return
+		}
+		h(w, r, v)
+	}
+}
+
+func (u *UI) sameOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" || origin == "null" {
+		if ref := r.Header.Get("Referer"); ref != "" {
+			if p, err := url.Parse(ref); err == nil {
+				origin = p.Scheme + "://" + p.Host
+			}
+		}
+	}
+	if origin == "" {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSuffix(origin, "/"), u.cfg.BaseURL)
+}
+
+// localNext returns a safe local path from a form's next field, or def.
+func localNext(s, def string) string {
+	if s == "" || !strings.HasPrefix(s, "/") || strings.HasPrefix(s, "//") || strings.ContainsAny(s, "\\\r\n") {
+		return def
+	}
+	return s
+}
+
+// --- rendering ---
+
+// page is what every template receives.
+type page struct {
+	Title  string
+	Frame  string // "app" or "site"
+	Narrow bool   // site frame: the 560px column
+	Host   string
+
+	Me      *store.Member
+	Side    *sidebarView
+	Room    *roomView
+	Tab     string // chat, tasks, settings: the current room tab
+	Heading string // account pages: the room-head title
+
+	HasThread bool
+	Live      *liveData // data attributes for the stream script
+
+	Notice *notice
+	Data   any
+}
+
+// liveData is rendered into data-* attributes on .shell for agora.js.
+type liveData struct {
+	Cursor   int64
+	MeID     string
+	Me       string
+	RoomID   string
+	Room     string
+	ThreadID string
+	LastSeq  int64
+	Page     string
+}
+
+type notice struct {
+	Kind  string // success, warning, danger
+	Title string
+	Text  string
+}
+
+func (u *UI) render(w http.ResponseWriter, r *http.Request, status int, name string, p *page) {
+	t, ok := u.pages[name]
+	if !ok {
+		u.log.Error("web: no such page", "page", name)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	if p.Frame == "" {
+		p.Frame = "app"
+	}
+	p.Host = u.host
+	var buf bytes.Buffer
+	if err := t.ExecuteTemplate(&buf, p.Frame, p); err != nil {
+		u.log.Error("web: render", "page", name, "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write(buf.Bytes())
+}
+
+// renderPartial executes one named template from the room page set (message
+// partials for the live stream and "load earlier").
+func (u *UI) renderPartial(w http.ResponseWriter, name string, data any) {
+	var buf bytes.Buffer
+	if err := u.pages["room"].ExecuteTemplate(&buf, name, data); err != nil {
+		u.log.Error("web: partial", "name", name, "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(buf.Bytes())
+}
+
+type errPage struct {
+	Code    int
+	Status  string // "[FAIL] 404 not found"
+	Tag     string
+	Rest    string
+	Title   string
+	Lede    string
+	SignOut bool
+}
+
+func (u *UI) renderError(w http.ResponseWriter, r *http.Request, status int, e errPage) {
+	e.Code = status
+	e.Tag, e.Rest, _ = strings.Cut(e.Status, "] ")
+	e.Tag += "]"
+	u.render(w, r, status, "error", &page{Title: e.Title + " · Agora", Frame: "site", Narrow: true, Data: e})
+}
+
+// notFound is the one answer for "does not exist" and "not yours".
+func (u *UI) notFound(w http.ResponseWriter, r *http.Request) {
+	u.renderError(w, r, http.StatusNotFound, errPage{Status: "[FAIL] 404 not found",
+		Title: "This page does not exist, or you do not have access to it.",
+		Lede:  "Check the address. If someone sent you this link to a room, ask them to invite you to it."})
+}
+
+func (u *UI) serverError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		u.notFound(w, r)
+		return
+	}
+	u.log.Error("web", "method", r.Method, "path", r.URL.Path, "err", err)
+	u.renderError(w, r, http.StatusInternalServerError, errPage{Status: "[FAIL] 500 internal error",
+		Title: "Agora could not show this page.", Lede: "The error was logged. Reload to try again; if it keeps happening, tell the person who runs this hub."})
+}
+
+// --- small helpers shared by the pages ---
+
+func plural(n int64, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%s %s", groupDigits(n), many)
+}
+
+func groupDigits(n int64) string {
+	s := fmt.Sprint(n)
+	if n < 0 || len(s) <= 3 {
+		return s
+	}
+	var b strings.Builder
+	pre := len(s) % 3
+	if pre > 0 {
+		b.WriteString(s[:pre])
+	}
+	for i := pre; i < len(s); i += 3 {
+		if b.Len() > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(s[i : i+3])
+	}
+	return b.String()
+}
+
+// humanSize prints bytes as the design asks: one decimal under 10.
+func humanSize(n int64) string {
+	if n < 1024 {
+		return fmt.Sprintf("%d B", n)
+	}
+	units := []string{"KB", "MB", "GB", "TB"}
+	f := float64(n) / 1024
+	i := 0
+	for f >= 1024 && i < len(units)-1 {
+		f /= 1024
+		i++
+	}
+	if f < 10 {
+		return fmt.Sprintf("%.1f %s", f, units[i])
+	}
+	return fmt.Sprintf("%.0f %s", f, units[i])
+}
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }

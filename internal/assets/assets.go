@@ -1,8 +1,10 @@
 // Package assets stores room files through Poikile: one bucket per room, any
 // file type, images also re-encoded into display variants.
 //
-// Object keys are the asset's UUID for the uploaded bytes and
-// "<uuid>/<variant>" for image variants. Filenames never reach storage
+// Object keys are "<uuid>/original" for the uploaded bytes and
+// "<uuid>/<variant>" for image variants, so every key of an asset shares one
+// prefix (and a filesystem store never needs a file and a directory with the
+// same name). Filenames never reach storage
 // (Poikile rule 5); they live in Postgres.
 package assets
 
@@ -53,6 +55,9 @@ type Service struct {
 	// (Poikile rule 9).
 	OnDelete func(bucket, key string)
 }
+
+// OriginalKey is the object key of an asset's uploaded bytes.
+func OriginalKey(id string) string { return id + "/original" }
 
 // BucketName names the bucket for a room.
 func (s *Service) BucketName(roomID string) (string, error) {
@@ -131,7 +136,7 @@ func (s *Service) Store(ctx context.Context, bkt string, a store.Asset, body io.
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return store.Ready{}, err
 	}
-	if err := s.Provider.Put(ctx, bkt, a.ID, f, pstore.ObjectInfo{ContentType: a.ContentType, Size: n}); err != nil {
+	if err := s.Provider.Put(ctx, bkt, OriginalKey(a.ID), f, pstore.ObjectInfo{ContentType: a.ContentType, Size: n}); err != nil {
 		return store.Ready{}, fmt.Errorf("assets: put: %w", err)
 	}
 
@@ -175,16 +180,18 @@ func isHEIF(b []byte) bool {
 
 // Open returns the uploaded bytes (variant "") or one variant.
 func (s *Service) Open(ctx context.Context, bkt string, a store.Asset, variant string) (io.ReadCloser, pstore.ObjectInfo, error) {
-	key := a.ID
+	key := OriginalKey(a.ID)
 	if variant != "" {
-		key += "/" + variant
+		key = a.ID + "/" + variant
 	}
 	return s.Provider.Get(ctx, bkt, key)
 }
 
 // Delete removes an asset's objects, evicting each from caches first.
 func (s *Service) Delete(ctx context.Context, bkt string, a store.Asset) error {
-	keys := []string{a.ID}
+	// The bare id is the key layout before "<id>/original"; deleting it too
+	// costs nothing and keeps early development data deletable.
+	keys := []string{OriginalKey(a.ID), a.ID}
 	for _, v := range a.Variants {
 		keys = append(keys, a.ID+"/"+v.Name)
 	}
