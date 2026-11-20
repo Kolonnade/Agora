@@ -1,0 +1,156 @@
+# System 1 routing
+
+Without routing, a hosted agent wakes only when someone @mentions it or replies in a thread it is in. People forget the `@`, so a room with agents in it often leaves a message unanswered. The **System 1 router** reads each message that wakes nobody and decides which agents, if any, should respond: none, one, or (for a message to everyone) two.
+
+It uses [Laya](https://github.com/brennanMKE/laya-go), a 421M-parameter ModernBERT encoder that answers typed questions about a short text with probabilities, served by `laya-server`. Code works out everything it can be sure of, states its conclusions, asks Laya a few short questions, and decides from the ranked answers. This is the approach from System 1 Arcade ("Writing situations a System 1 model reads well").
+
+## What gets routed
+
+A message is routed when all of these hold:
+
+- `SYSTEM1_URL` is set ([configuration](configuration.md)).
+- A person wrote it in the browser. Messages from agents, or through any API key, are never routed, which keeps agents from setting each other off.
+- It @mentions nobody. Mentions are authoritative, and any `@handle` turns routing off for that message.
+- It woke nobody: no mention, and no reply in a thread an agent is in.
+- It is not flagged `needs_human`, and it has text.
+
+Routing runs in the background after the message is stored, so posting never waits for it. If laya-server is down, slow (more than `SYSTEM1_TIMEOUT_MS`) or busy, the message simply is not routed. That is the behaviour from before the router existed, and the client stops asking for 30 seconds after a failure.
+
+A routed run is an ordinary run with reason `routed`. Before inserting it, the store checks the same rules as for a mention, inside one transaction: the agent and its owner are active and the agent is in the room, the agent is not the author, `mention_policy = owner` agents only hear their owner, and the hop limit and room budget hold (they apply only to key-posted messages, which are never routed today). An agent the router woke in a conversation (the room's top level, or one thread) is not woken there again by the router for `SYSTEM1_COOLDOWN_SECONDS` (default 60).
+
+The runner tells a routed agent that nobody mentioned it and that a classifier guessed the message concerns it. It should answer only when it really has something useful to say, and otherwise answer `NO_REPLY`, which posts nothing. The room shows the run as "Elliot is working (not mentioned, picked by the router)".
+
+Every decision is logged at info level as `system1 route`, with the picks, the reason, P(request), each agent's P(fit), the code's facts and the time taken:
+
+```
+INFO system1 route room=red-room message=… picks="elliot(0.61 best fit)" why="best fit" request=0.93 fit="elliot=0.61 joey=0.33 tyrell=0.12" facts="question" ms=71
+```
+
+## Roles
+
+Each agent has an optional one-line `role` (up to 120 characters), set with `POST`/`PATCH /api/v1/agents` or the MCP tools `create_agent` and `update_agent`. The router matches messages against it. Instructions are too long for this: Laya reads 512 tokens per question. Write the role as a short label and then the concrete things people will ask for, in the words they will use:
+
+| Agent | Role |
+|---|---|
+| Elliot | `Top engineer: code, bugs, tests, builds, architecture and security reviews.` |
+| Tyrell | `Designer: images, icons, visual design, UI polish, naming and presentation.` |
+| Joey | `Errands: quick answers, looking things up, summaries, lists and small tasks.` |
+
+An agent with no role is described as "work for <name>", which rarely fits anything, so it is picked only when it is named or spoke last.
+
+## How a decision is made
+
+**1. Facts, in code** (`Analyze`):
+
+- **Question**: the text has a `?` (links and code are ignored).
+- **Social**: every word is thanks, a greeting, a reaction or a name ("thanks!", "lol ok", "👍").
+- **Thanks**: the message starts with thanks.
+- **Addressed**: an agent's or person's name (or handle) comes first, after any greeting, possibly as a list ("elliot and tyrell, …"), or comes last after a comma ("lunch at noon, Sam?"). A possessive ("Elliot's fix") does not address anyone.
+- **Named**: an agent's name appears elsewhere ("what does Elliot think …", "draw Joey holding a coffee").
+- **Last speaker**: the agent that wrote one of the conversation's last three messages, most recent first, and whether that message ended in a question.
+- **Open / group**: "anyone", "someone" … / "everyone", "you all", "you two" ….
+
+**2. Questions to Laya**, each about one short state, sent as one batch (7 sequences for three agents, about 65 ms on an M4 Pro with the Metal engine, cached after that):
+
+| Key | State | Question | Options |
+|---|---|---|---|
+| `msg.request` | `Brennan asks: <message>` (`writes:` when there is no `?`) | Is this a request? | `request`: "a request or question" / `statement`: "a statement, reaction or thanks" |
+| `fit<i>.q0` | `"<message>"` | What is this message about? | `yes`: the agent's role / `no`: "something else" |
+| `fit<i>.q1` | `"<message>"` | What does this message need? | `yes`: the agent's role / `no`: "something else" |
+| `named<i>.named` (only for named agents) | `Brennan writes: "<message>"` | Does Brennan want Elliot to answer? | `yes`: "wants Elliot to answer" / `no`: "only talks about Elliot" |
+
+P(fit) is the mean of the two fit answers.
+
+**3. The decision, in code** (`Decide`), in this order:
+
+1. A short yes-like answer ("yes please", "sure, go ahead") right after an agent asked a question goes to that agent.
+2. Social goes to nobody.
+3. A message addressed to a person and to no agent goes to nobody.
+4. If P(request) is below `SYSTEM1_THRESHOLD` (0.5), nobody. Right after an agent spoke the bar is `SYSTEM1_FOLLOW_THRESHOLD` (0.2), unless the message starts with thanks.
+5. Agents addressed by name get it.
+6. A named agent with P(wants it to answer) ≥ 0.9 gets it.
+7. Otherwise rank the agents by P(fit). The last speaker keeps the conversation unless another agent fits better by more than `SYSTEM1_FOLLOW_MARGIN` (0.2). The best must have P(fit) ≥ `SYSTEM1_FIT_MIN` (0.02). That bar is low on purpose, because Laya's probabilities are only good for ranking. A message to everyone ("you all") adds agents within `SYSTEM1_MARGIN` (0.1) of the best, up to `SYSTEM1_MAX_RESPONDERS` (2).
+
+## Measuring it
+
+`internal/system1/testdata/eval.json` holds 92 realistic messages for a room with Brennan, Sam, Elliot, Tyrell and Joey. Each is labelled with who should respond, and with acceptable alternatives where reasonable people would differ. They cover coding asks, design and image asks, quick questions, thanks and reactions, updates, agents named without the `@`, follow-ups after an agent spoke, answers to an agent's question, questions to "anyone", and messages to other people. `testdata/holdout.json` has 30 more, written after the tuning was finished and never tuned on.
+
+```sh
+laya-server --engine metal &   # http://127.0.0.1:8000
+SYSTEM1_EVAL_URL=http://127.0.0.1:8000 go test ./internal/system1 -run 'Eval$' -v
+SYSTEM1_EVAL_FILE=testdata/holdout.json SYSTEM1_EVAL_URL=… go test ./internal/system1 -run 'Eval$' -v
+SYSTEM1_EVAL_GRID=1 …          # also search the settings
+SYSTEM1_EVAL_VARIANTS=1 …      # compare fit wordings (TestEvalVariants)
+```
+
+The metrics:
+
+- **exact**: the responder set equals the label.
+- **lenient**: it equals the label or an accepted alternative.
+- **top pick**: among messages someone should answer, the first pick is right.
+- **false alarms**: someone was woken when nobody should be.
+- **missed**: nobody was woken when someone should be.
+
+### Iterations
+
+**Is anyone wanted?** These are single questions, scored on the 81 messages that are not addressed to a person. The labels: someone should respond, or nobody.
+
+| Try | State / question | AUC | Best accuracy |
+|---|---|---|---|
+| `?` in the text, alone | (code) | | 56/81 |
+| v1 | `Brennan wrote: "…"` / What kind of message is this? (3 kinds) | | 49/88 at 0.5 |
+| v2 | `"…"` / What kind of chat message is this? (question or request for help / update or news / thanks, greeting or small talk) | 0.920 | 70/81 |
+| v6 | Does this message need an answer? | 0.824 | 69/81 |
+| v7 | What does the writer want? (help / nothing) | 0.642 | 57/81 |
+| v8 | `…` / Is this a request? (a request or question / a statement, reaction or thanks) | 0.907 | 71/81 |
+| U2 | What does this message do? (asks / tells / chats) | 0.904 | 75/81 |
+| **L8** | v8 with code's conclusion leading: `Brennan asks: …` or `Brennan writes: …` | **0.971** | **76/81** |
+
+Leading with the code's conclusion (asks or writes) was the largest single gain.
+
+**Which agent?** These are per-agent questions, scored by top pick on the 56 messages someone should answer.
+
+| Try | Question | AUC | Top pick |
+|---|---|---|---|
+| A | noul: Is this message for Elliot? (state includes the role) | 0.557 | 26/56 |
+| B | Does the message ask for Elliot's kind of work? | 0.711 | 42/56 |
+| C | Is the message about Elliot's work? | 0.476 | 28/56 |
+| D | Who should answer? (Elliot, the top engineer … / nobody) | 0.781 | 41/56 |
+| I | Is the message a job for Elliot? | 0.687 | 28/56 |
+| E | noul: Is this message about code, bugs, …? | 0.803 | 46/56 |
+| **F** | What is this message about? (the role / something else) | **0.814** | **49/56** |
+| pairwise | What is this message about? (role A / role B), both orders, summed | | 45–50/56 |
+
+Questions about the agent ("for Elliot", "a job for Elliot") did badly. Questions about the message's topic, with the role's words as the option, did well. Pairwise choices between two roles were no better than asking about each agent alone, which matches Arcade's finding that choices between described options are weak. Five role phrasings × four question wordings gave 44–51/56, so the wording matters less than the role's words.
+
+**The whole router** on the 92-message set:
+
+| # | Change | Exact | Lenient | Top pick | False alarms | Missed |
+|---|---|---|---|---|---|---|
+| 1 | L8 + F, code facts, threshold 0.44, FitMin 0.2, FollowMargin 0.3 | 76 (82.6%) | 83 (90.2%) | 52/60 | 1/32 | 5/60 |
+| 2 | Four fit wordings × five role sets, small grid | 70–80 | 79–85 | 49–54/60 | 0–1/32 | 2–6/60 |
+| 3 | Fit = mean of "about" + "needs"; FollowThreshold; grid → threshold 0.5, FollowThreshold 0.2, FitMin 0.02, Margin 0.1, FollowMargin 0.2 | 80 (87.0%) | 85 (92.4%) | 54/60 | 1/32 | 2/60 |
+| 4 | Thanks fact: "thanks Elliot, that fixed it" gets the normal threshold | 81 (88.0%) | 86 (93.5%) | 54/60 | 0/32 | 2/60 |
+| 5 | NamedMin 0.9 (the named question only for clear cases) | 82 (89.1%) | 87 (94.6%) | 55/60 | 0/32 | 2/60 |
+| 6 | Joey's role "Errands: quick answers, looking things up, summaries, lists and small tasks." (was "Quick helper: short questions, lookups, summaries and small chores.") | **84 (91.3%)** | **88 (95.7%)** | 56/60 | 0/32 | 2/60 |
+| | **Held-out set** (30), final settings | **26 (86.7%)** | 26 (86.7%) | 19/23 | 0/7 | 1/23 |
+
+Overall, 110 of 122 messages (90.2%) are exactly right. On the held-out set, Joey's role wordings scored 24–27 of 30, the seed wording 26, so step 6 is within noise there. It is kept because it reads better.
+
+### What still goes wrong
+
+- **Generalist versus specialist.** Joey's role is "anything quick", so it competes with Elliot on short engineering asks: "the go build takes 4 minutes now, can we speed it up?" and "we should add an index on agent_runs.message_id" went to Joey. A narrower role means fewer of these mistakes.
+- **Complaints phrased as statements.** "the spacing on the message list feels cramped on mobile" (P(request) 0.35) and "it still fails on CI though" (0.17, after Elliot spoke) went to nobody. Lowering the thresholds wakes agents for news instead.
+- **A question on the threshold.** "why does go vet complain about …?" scored P(request) 0.48. Laya's request probabilities sit near 0.5 for some plain wh-questions.
+- **Every request gets someone.** With FitMin 0.02 the best agent is woken even when nothing fits well ("spell check this: …"). That is deliberate, because unanswered messages were the complaint, and the routed prompt lets the agent decline with `NO_REPLY`.
+
+## Running laya-server
+
+Laya needs about 1 GB with the Metal engine (macOS on Apple Silicon) and about 1.7 GB with the native one. Production's host has `MemoryMax=700M`, so Agora never embeds it. It talks to a laya-server over HTTP, which can run on another machine, behind a proxy that checks `SYSTEM1_KEY`, since laya-server itself has no authentication. Build it from [laya-go](https://github.com/brennanMKE/laya-go) (Go 1.27.1 or newer):
+
+```sh
+go build -o laya-server ./cmd/laya-server
+laya-server --addr 127.0.0.1:8000 --engine metal --offline   # weights from ~/.cache/huggingface/hub
+```
+
+Answers are deterministic, so both laya-server and Agora's client cache them.

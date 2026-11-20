@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Kolonnade/Agora/internal/authz"
 	"github.com/Kolonnade/Agora/internal/avatar"
@@ -71,6 +72,7 @@ type agentInput struct {
 	Runtime       *string   `json:"runtime"`
 	Model         *string   `json:"model"`
 	Effort        *string   `json:"effort"`
+	Role          *string   `json:"role"`
 	Instructions  *string   `json:"instructions"`
 	Scopes        *[]string `json:"scopes"`
 	Access        *string   `json:"access"`
@@ -90,6 +92,7 @@ func (in *agentInput) check(runtime string) string {
 	trim(in.Name)
 	trim(in.Model)
 	trim(in.Effort)
+	trim(in.Role)
 	if in.Handle != nil {
 		*in.Handle = strings.ToLower(strings.TrimPrefix(*in.Handle, "@"))
 		if !validHandle(*in.Handle) {
@@ -111,6 +114,9 @@ func (in *agentInput) check(runtime string) string {
 	}
 	if in.Effort != nil && *in.Effort != "" && !slices.Contains(rt.Efforts, *in.Effort) {
 		return "effort for " + rt.ID + " must be empty (default) or one of " + strings.Join(rt.Efforts, ", ")
+	}
+	if in.Role != nil && (utf8.RuneCountInString(*in.Role) > 120 || strings.ContainsAny(*in.Role, "\r\n")) {
+		return "role is one line, up to 120 characters"
 	}
 	if in.Instructions != nil && len(*in.Instructions) > 20000 {
 		return "instructions are limited to 20000 bytes"
@@ -193,7 +199,7 @@ func (a *API) createAgent(w http.ResponseWriter, r *http.Request) {
 	shared := in.Shared != nil && *in.Shared
 	ag, err := a.st.CreateAgent(r.Context(), store.NewAgent{
 		OwnerID: p.Person(), Handle: *in.Handle, Name: name, Runtime: *in.Runtime,
-		Model: str(in.Model, ""), Effort: str(in.Effort, ""), Instructions: str(in.Instructions, ""),
+		Model: str(in.Model, ""), Effort: str(in.Effort, ""), Role: str(in.Role, ""), Instructions: str(in.Instructions, ""),
 		Scopes: scopes, Access: str(in.Access, "workspace"), MentionPolicy: str(in.MentionPolicy, "room"), Shared: shared,
 	})
 	if errors.Is(err, store.ErrConflict) {
@@ -278,7 +284,7 @@ func (a *API) updateAgent(w http.ResponseWriter, r *http.Request) {
 			in.Effort = &empty
 		}
 	}
-	patch := store.AgentPatch{Name: in.Name, Handle: in.Handle, Runtime: in.Runtime, Model: in.Model, Effort: in.Effort,
+	patch := store.AgentPatch{Name: in.Name, Handle: in.Handle, Runtime: in.Runtime, Model: in.Model, Effort: in.Effort, Role: in.Role,
 		Instructions: in.Instructions, Access: in.Access, MentionPolicy: in.MentionPolicy, Shared: in.Shared, Status: in.Status}
 	if in.Scopes != nil {
 		patch.Scopes = *in.Scopes

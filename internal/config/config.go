@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Config is every setting, documented in docs/configuration.md.
@@ -40,6 +41,19 @@ type Config struct {
 	Insecure bool // INSECURE=1 allows http:// and drops Secure cookies
 
 	LogLevel string // LOG_LEVEL: debug, info, warn, error
+
+	// System 1 routing (docs/system1-routing.md). Off when System1URL is empty.
+	System1URL           string        // SYSTEM1_URL, laya-server base URL, e.g. http://127.0.0.1:8000
+	System1Key           string        // SYSTEM1_KEY, optional bearer token
+	System1Timeout       time.Duration // SYSTEM1_TIMEOUT_MS (default 3000)
+	System1InFlight      int           // SYSTEM1_INFLIGHT, requests at once (default 4)
+	System1Cooldown      time.Duration // SYSTEM1_COOLDOWN_SECONDS (default 60)
+	System1Threshold     float64       // SYSTEM1_THRESHOLD, least P(request) (0 = tuned default)
+	System1FollowThresh  float64       // SYSTEM1_FOLLOW_THRESHOLD, least P(request) right after an agent spoke
+	System1FitMin        float64       // SYSTEM1_FIT_MIN, least P(fit)
+	System1Margin        float64       // SYSTEM1_MARGIN, a second responder's distance from the best fit
+	System1MaxResponders int           // SYSTEM1_MAX_RESPONDERS, cap for messages to everyone (default 2)
+	System1FollowMargin  float64       // SYSTEM1_FOLLOW_MARGIN, how much better another agent must fit to take over from the last speaker
 }
 
 // Load reads and validates the environment.
@@ -95,6 +109,47 @@ func Load() (*Config, error) {
 		c.DailyUpload = 0
 	} else if c.DailyUpload, err = envInt("ROOM_DAILY_UPLOAD_BYTES", 200<<20); err != nil {
 		errs = append(errs, err.Error())
+	}
+	c.System1URL = strings.TrimSpace(os.Getenv("SYSTEM1_URL"))
+	c.System1Key = os.Getenv("SYSTEM1_KEY")
+	if c.System1URL != "" {
+		if u, err := url.Parse(c.System1URL); err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+			errs = append(errs, "SYSTEM1_URL must be http(s)://host[:port]")
+		}
+	}
+	if n, err := envInt("SYSTEM1_TIMEOUT_MS", 3000); err != nil {
+		errs = append(errs, err.Error())
+	} else {
+		c.System1Timeout = time.Duration(n) * time.Millisecond
+	}
+	if n, err := envInt("SYSTEM1_INFLIGHT", 4); err != nil {
+		errs = append(errs, err.Error())
+	} else {
+		c.System1InFlight = int(n)
+	}
+	if n, err := envInt("SYSTEM1_COOLDOWN_SECONDS", 60); err != nil {
+		errs = append(errs, err.Error())
+	} else {
+		c.System1Cooldown = time.Duration(n) * time.Second
+	}
+	if n, err := envInt("SYSTEM1_MAX_RESPONDERS", 2); err != nil {
+		errs = append(errs, err.Error())
+	} else {
+		c.System1MaxResponders = int(n)
+	}
+	for _, f := range []struct {
+		name string
+		dst  *float64
+	}{{"SYSTEM1_THRESHOLD", &c.System1Threshold}, {"SYSTEM1_FOLLOW_THRESHOLD", &c.System1FollowThresh},
+		{"SYSTEM1_FIT_MIN", &c.System1FitMin}, {"SYSTEM1_MARGIN", &c.System1Margin}, {"SYSTEM1_FOLLOW_MARGIN", &c.System1FollowMargin}} {
+		if v := os.Getenv(f.name); v != "" {
+			x, err := strconv.ParseFloat(v, 64)
+			if err != nil || x <= 0 || x > 1 {
+				errs = append(errs, f.name+" must be a number in (0, 1]")
+				continue
+			}
+			*f.dst = x
+		}
 	}
 	if len(errs) > 0 {
 		return nil, fmt.Errorf("config:\n  %s", strings.Join(errs, "\n  "))

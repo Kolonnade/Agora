@@ -35,6 +35,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/mcp"
 	"github.com/Kolonnade/Agora/internal/store"
 	"github.com/Kolonnade/Agora/internal/stream"
+	"github.com/Kolonnade/Agora/internal/system1"
 	"github.com/Kolonnade/Agora/internal/web"
 )
 
@@ -51,6 +52,9 @@ type Server struct {
 	Hub     *stream.Hub
 	RP      *rp.Client
 	Handler http.Handler
+	// System1 routes unmentioned messages to agents; nil when SYSTEM1_URL
+	// is unset.
+	System1 *system1.Service
 
 	wake chan struct{}
 }
@@ -130,12 +134,32 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 	hub.Recheck = s.recheck
 	s.Hub = hub
 
+	if c.System1URL != "" {
+		cl := system1.NewClient(c.System1URL, c.System1Key, c.System1InFlight)
+		cl.Timeout = c.System1Timeout
+		s.System1 = &system1.Service{
+			Store: st, Log: log, Limits: store.DefaultLimits, Cooldown: c.System1Cooldown,
+			Router: &system1.Router{Ask: cl, Settings: system1.Settings{
+				Threshold: c.System1Threshold, FollowThreshold: c.System1FollowThresh, FitMin: c.System1FitMin,
+				Margin: c.System1Margin, MaxResponders: c.System1MaxResponders, FollowMargin: c.System1FollowMargin,
+			}},
+		}
+		hctx, cancel := context.WithTimeout(ctx, c.System1Timeout)
+		if err := cl.Health(hctx); err != nil {
+			log.Warn("system1: laya-server not reachable yet; routing falls back to mentions until it is", "url", c.System1URL, "err", err)
+		} else {
+			log.Info("system1 routing on", "url", c.System1URL)
+		}
+		cancel()
+	}
+
 	s.API = api.New(api.Config{
 		Store: st, Assets: as, Log: log, BaseURL: c.BaseURL,
 		MaxFileBytes: c.MaxFileBytes, RoomBudget: c.RoomBudget, DailyUpload: c.DailyUpload,
 		Sessions:      s.sessionPrincipal,
 		OnRoomDeleted: s.Wake,
 		Wait:          hub.Wait,
+		Posted:        s.System1.Posted,
 	})
 	s.API.SetStream(hub.Handler())
 

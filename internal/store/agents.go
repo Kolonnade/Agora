@@ -21,6 +21,7 @@ type Agent struct {
 	Runtime       string      `json:"runtime"`
 	Model         string      `json:"model"`
 	Effort        string      `json:"effort"`
+	Role          string      `json:"role"`
 	Instructions  string      `json:"instructions"`
 	Scopes        []string    `json:"scopes"`
 	Access        string      `json:"access"`
@@ -57,14 +58,14 @@ type AgentRunner struct {
 const RunnerFresh = 90 * time.Second
 
 var agentCols = `m.id, m.handle, m.name, ` + avatarExpr("m") + `, m.status, m.kind, o.id, o.handle, o.name,
-	g.runtime, g.model, g.effort, g.instructions, g.scopes, g.access, g.mention_policy, g.shared, g.created_at, g.updated_at`
+	g.runtime, g.model, g.effort, g.role, g.instructions, g.scopes, g.access, g.mention_policy, g.shared, g.created_at, g.updated_at`
 
 const agentFrom = ` FROM agents g JOIN members m ON m.id = g.member_id JOIN members o ON o.id = m.owner_id`
 
 func scanAgent(r pgx.Row) (Agent, error) {
 	var a Agent
 	err := r.Scan(&a.ID, &a.Handle, &a.Name, &a.Avatar, &a.Status, &a.Kind, &a.Owner.ID, &a.Owner.Handle, &a.Owner.Name,
-		&a.Runtime, &a.Model, &a.Effort, &a.Instructions, &a.Scopes, &a.Access, &a.MentionPolicy, &a.Shared, &a.CreatedAt, &a.UpdatedAt)
+		&a.Runtime, &a.Model, &a.Effort, &a.Role, &a.Instructions, &a.Scopes, &a.Access, &a.MentionPolicy, &a.Shared, &a.CreatedAt, &a.UpdatedAt)
 	a.Rooms = []AgentRoom{}
 	return a, notFound(err)
 }
@@ -122,6 +123,7 @@ type NewAgent struct {
 	Runtime       string
 	Model         string
 	Effort        string
+	Role          string
 	Instructions  string
 	Scopes        []string
 	Access        string
@@ -142,8 +144,8 @@ func (s *Store) CreateAgent(ctx context.Context, n NewAgent) (Agent, error) {
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO agents (member_id, runtime, model, effort, instructions, scopes, access, mention_policy, shared)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, id, n.Runtime, n.Model, n.Effort, n.Instructions, n.Scopes, n.Access, n.MentionPolicy, n.Shared)
+		_, err = tx.Exec(ctx, `INSERT INTO agents (member_id, runtime, model, effort, instructions, scopes, access, mention_policy, shared, role)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, id, n.Runtime, n.Model, n.Effort, n.Instructions, n.Scopes, n.Access, n.MentionPolicy, n.Shared, n.Role)
 		return err
 	})
 	if err != nil {
@@ -192,6 +194,7 @@ type AgentPatch struct {
 	Runtime       *string
 	Model         *string
 	Effort        *string
+	Role          *string
 	Instructions  *string
 	Scopes        []string
 	Access        *string
@@ -217,8 +220,8 @@ func (s *Store) UpdateAgent(ctx context.Context, id string, p AgentPatch) (Agent
 		}
 		tag, err := tx.Exec(ctx, `UPDATE agents SET runtime = COALESCE($2, runtime), model = COALESCE($3, model), effort = COALESCE($4, effort),
 			instructions = COALESCE($5, instructions), scopes = COALESCE($6::text[], scopes), access = COALESCE($7, access),
-			mention_policy = COALESCE($8, mention_policy), shared = COALESCE($9, shared), updated_at = now() WHERE member_id = $1`,
-			id, p.Runtime, p.Model, p.Effort, p.Instructions, scopes, p.Access, p.MentionPolicy, p.Shared)
+			mention_policy = COALESCE($8, mention_policy), shared = COALESCE($9, shared), role = COALESCE($10, role), updated_at = now() WHERE member_id = $1`,
+			id, p.Runtime, p.Model, p.Effort, p.Instructions, scopes, p.Access, p.MentionPolicy, p.Shared, p.Role)
 		if err != nil {
 			return err
 		}
@@ -430,17 +433,17 @@ func insertRun(ctx context.Context, tx pgx.Tx, agentID, roomID, msgID, threadID,
 // emitRun tells the room about a run's status.
 func emitRun(ctx context.Context, q querier, runID string) error {
 	var (
-		roomID, slug, status, errText, agentID, handle, name, avatar string
-		thread, msg                                                  *string
+		roomID, slug, status, errText, agentID, handle, name, avatar, reason string
+		thread, msg                                                          *string
 	)
-	err := q.QueryRow(ctx, `SELECT x.room_id, r.slug, x.status, x.error, x.thread_id, x.message_id, m.id, m.handle, m.name, `+avatarExpr("m")+`
+	err := q.QueryRow(ctx, `SELECT x.room_id, r.slug, x.status, x.error, x.thread_id, x.message_id, x.reason, m.id, m.handle, m.name, `+avatarExpr("m")+`
 		FROM agent_runs x JOIN rooms r ON r.id = x.room_id JOIN members m ON m.id = x.agent_id WHERE x.id = $1`, runID).
-		Scan(&roomID, &slug, &status, &errText, &thread, &msg, &agentID, &handle, &name, &avatar)
+		Scan(&roomID, &slug, &status, &errText, &thread, &msg, &reason, &agentID, &handle, &name, &avatar)
 	if err != nil {
 		return err
 	}
 	_, err = emit(ctx, q, roomID, "", "agent.run", map[string]any{
-		"run_id": runID, "room": slug, "status": status, "error": errText, "thread_id": thread, "message_id": msg,
+		"run_id": runID, "room": slug, "status": status, "reason": reason, "error": errText, "thread_id": thread, "message_id": msg,
 		"agent": map[string]any{"id": agentID, "handle": handle, "name": name, "avatar": avatar},
 	})
 	return err

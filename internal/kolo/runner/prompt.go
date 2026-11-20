@@ -82,6 +82,13 @@ func BuildPrompt(r *Run, lastSeq int64) Prompt {
 	switch r.Reason {
 	case "reply", "thread_reply", "thread":
 		why = "Someone replied in your thread"
+	case "routed":
+		u.WriteString("\n## Nobody mentioned you: the router thinks this message may be for you\n\n")
+		u.WriteString("This message did not @mention anyone. Agora's router (a fast classifier) guessed from your role and the conversation that it concerns you, " +
+			"and it can be wrong. Answer only if the message really is for you and you have something useful to add. " +
+			"If it is meant for someone else, is only thanks or chatter, or another member is better placed to answer, reply exactly NO_REPLY.\n\n")
+		writeMessage(&u, r.Trigger)
+		return Prompt{System: strings.TrimSpace(sys.String()), User: strings.TrimSpace(u.String())}
 	case "mention", "":
 	default:
 		why = "This message is for you (" + r.Reason + ")"

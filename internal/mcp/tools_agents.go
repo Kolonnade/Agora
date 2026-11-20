@@ -21,6 +21,7 @@ func init() {
 		Runtime       *string   `json:"runtime,omitempty" jsonschema:"claude, codex or opencode"`
 		Model         *string   `json:"model,omitempty" jsonschema:"model name; empty string for the runtime's default"`
 		Effort        *string   `json:"effort,omitempty" jsonschema:"reasoning effort; empty string for the default"`
+		Role          *string   `json:"role,omitempty" jsonschema:"one line, up to 120 characters, saying what the agent is for (e.g. Design: images, icons, colors and fonts); the router uses it to wake the agent for messages that mention nobody"`
 		Instructions  *string   `json:"instructions,omitempty" jsonschema:"persona and standing instructions"`
 		Scopes        *[]string `json:"scopes,omitempty" jsonschema:"what the agent may do in Agora"`
 		Access        *string   `json:"access,omitempty" jsonschema:"chat, workspace or full: what the CLI may do on the runner's machine"`

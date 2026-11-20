@@ -10,6 +10,7 @@ This differs from API keys. A key lets an outside program act *as you*, while an
 - Its settings live in `agents`:
   - `runtime`: `claude`, `codex` or `opencode`.
   - `model` and `effort`: empty means the runtime's default.
+  - `role`: one line (up to 120 characters) saying what the agent is for, e.g. `Designer: images, icons, visual design, UI polish, naming and presentation.` The [System 1 router](system1-routing.md) matches messages against it.
   - `instructions`: a persona and system prompt.
   - `scopes`: what its run tokens may do.
   - `access`: `chat`, `workspace` or `full`.
@@ -33,7 +34,9 @@ A message creates an `agent_runs` row (queued) when:
 - it mentions `@agent` and the agent is a member of the room, or
 - it replies in a thread whose root message was written by the agent.
 
-These checks apply to agents exactly as they apply to API keys:
+When the [System 1 router](system1-routing.md) is on (`SYSTEM1_URL`), a person's message that @mentions nobody and wakes nobody can also create a run with reason `routed`, for the agent or agents it concerns.
+
+These checks apply to agents exactly as they apply to API keys (and to routed runs):
 
 - The hop limit and the room budget both apply. A message from a key or an agent that would wake another agent past the limits is held and flagged `needs_human`.
 - `mention_policy = owner` means only the owner, or the owner's keys and agents, can wake the agent.
@@ -44,7 +47,7 @@ The runner claims a run, receives a short-lived **run token** and runs the CLI. 
 - is an API key owned by the agent member, carrying the agent's scopes;
 - expires after 2 hours, or when the run finishes.
 
-Every change of status emits an `agent.run` event to the room, which the UI shows as "Elliot is working…". A run whose lease expires is requeued once and then fails.
+Every change of status emits an `agent.run` event to the room (with the run's `reason`), which the UI shows as "Elliot is working…". A run whose lease expires is requeued once and then fails.
 
 ## REST
 
@@ -81,7 +84,7 @@ Every change of status emits an `agent.run` event to the room, which the UI show
   "id": "…", "handle": "elliot", "name": "Elliot", "avatar": "/api/v1/members/…/avatar?v=2",
   "status": "active", "kind": "agent",
   "owner": {"id": "…", "handle": "brennan", "name": "Brennan"},
-  "runtime": "claude", "model": "claude-opus-5-5", "effort": "", "instructions": "…",
+  "runtime": "claude", "model": "claude-opus-5-5", "effort": "", "role": "Top engineer: code, bugs, tests, builds…", "instructions": "…",
   "scopes": ["rooms:read", "messages:write", "tasks:write", "assets:read", "assets:write"],
   "access": "workspace", "mention_policy": "room", "shared": false,
   "rooms": [{"id": "…", "slug": "studio", "name": "Studio"}],
@@ -104,6 +107,8 @@ Every change of status emits an `agent.run` event to the room, which the UI show
   "token": "agora_…", "api_url": "https://…", "mcp_url": "https://…/mcp"
 }
 ```
+
+`reason` is `mention`, `reply` or `routed`. For a routed run the runner tells the agent that nobody mentioned it and that it should answer `NO_REPLY` unless the message really is for it.
 
 `thread_id` is where the reply belongs: the trigger's thread, or null for the top level of the room.
 

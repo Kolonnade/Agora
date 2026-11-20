@@ -32,6 +32,17 @@ In production the environment comes from `/etc/agora/agora.env`, which systemd r
 | `LOG_LEVEL` | `info` | no | `debug`, `info`, `warn` or `error`. Logs are text (`log/slog`) on stderr, which systemd sends to the journal. |
 | `TMPDIR` | system default | no | Where uploads are spooled before they go to storage (Go's `os.TempDir`). The systemd unit sets `/var/cache/agora/uploads`, because `/tmp` on AL2023 is a RAM-backed tmpfs and `ProtectSystem=strict` makes nearly everything else read-only. |
 | `GOMEMLIMIT` | none | no | Go runtime soft memory limit. The unit sets `400MiB`, under its `MemoryMax=700M`. |
+| `SYSTEM1_URL` | empty | no | Base URL of a laya-server, e.g. `http://127.0.0.1:8000`. When set, a person's message that @mentions nobody is routed to the hosted agents it concerns (see [System 1 routing](system1-routing.md)). Empty turns routing off: only mentions and thread replies wake agents. |
+| `SYSTEM1_KEY` | empty | no | Bearer token sent to `SYSTEM1_URL`, for a laya-server behind an authenticating proxy. |
+| `SYSTEM1_TIMEOUT_MS` | `3000` | no | How long to wait for an answer. After a failure or timeout the router stops asking for 30 seconds and messages fall back to mentions only. |
+| `SYSTEM1_INFLIGHT` | `4` | no | Requests to laya-server at once; a message that finds no free slot is not routed. |
+| `SYSTEM1_COOLDOWN_SECONDS` | `60` | no | An agent the router woke in a conversation (the room's top level, or a thread) is not woken there again by the router for this long. |
+| `SYSTEM1_THRESHOLD` | `0.5` | no | Least P(request) for a message to go to anyone. |
+| `SYSTEM1_FOLLOW_THRESHOLD` | `0.2` | no | Least P(request) right after an agent spoke, so feedback such as "the font is too thin" reaches it. |
+| `SYSTEM1_FIT_MIN` | `0.02` | no | Least P(fit) for the best agent. Low on purpose: answers are compared, not trusted as absolute probabilities. |
+| `SYSTEM1_MARGIN` | `0.1` | no | A second responder (only for a message to everyone, "you all") must fit within this of the best. |
+| `SYSTEM1_MAX_RESPONDERS` | `2` | no | Most agents the router wakes for a message to everyone; other messages wake one. |
+| `SYSTEM1_FOLLOW_MARGIN` | `0.2` | no | The agent that spoke last keeps the conversation unless another fits better by more than this. |
 
 The build stamps the version (`-X github.com/Kolonnade/Agora/internal/server.Version=…`, see `deploy/build-release.sh`). `agora version` and `/healthz` both report it.
 

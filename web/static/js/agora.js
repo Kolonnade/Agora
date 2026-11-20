@@ -754,6 +754,8 @@
       case 'running': rest = ' is working'; break;
       case 'failed': rest = ' could not finish' + (run.error ? ': ' + run.error : '.'); break;
     }
+    // A run the System 1 router started, with no @mention.
+    if (run.reason === 'routed' && run.status !== 'failed') { rest += ' (not mentioned, picked by the router)'; }
     line.appendChild(d.createTextNode(rest));
     if (inMain && run.thread_id && run.thread_id !== threadID && run.status !== 'failed') {
       line.appendChild(d.createTextNode(' in '));

@@ -77,6 +77,9 @@ func (a *API) postMessage(w http.ResponseWriter, r *http.Request) {
 	if p.IsKey() {
 		a.audit(r, "message.post", rm.ID, msg.ID)
 	}
+	if a.cfg.Posted != nil {
+		a.cfg.Posted(msg)
+	}
 	writeJSON(w, http.StatusCreated, map[string]any{"message": msg})
 }
 

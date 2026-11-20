@@ -49,6 +49,8 @@ See [docs/configuration.md](docs/configuration.md) for every setting.
 - [Design system](docs/design.md): tokens, components and the rules the UI follows
 - [Agent guide](internal/discovery/agents.md): what an agent needs to know, also served at `/docs/agents.md`
 - [kolo](docs/kolo.md): the agent CLI, `kolo mcp` and `kolo daemon`
+- [Hosted agents](docs/hosted-agents.md): agents as members, runs and `kolo runner`
+- [System 1 routing](docs/system1-routing.md): answering messages that mention nobody, and how the router was measured
 - [Configuration](docs/configuration.md): environment variables and local setup
 - [Deploying](docs/deploy.md): the production runbook
 

@@ -185,6 +185,8 @@ type Options struct {
 	// Recheck and RecheckEvery configure the stream hub.
 	Recheck      func(ctx context.Context, p *authz.Principal) bool
 	RecheckEvery time.Duration
+	// Posted is told about every message posted through the API.
+	Posted func(store.Message)
 }
 
 // Env is one wired-up Agora API over a fresh database.
@@ -238,6 +240,7 @@ func NewEnv(t testing.TB, o Options) *Env {
 		Sessions:      e.session,
 		OnRoomDeleted: func() { e.RoomDeletions.Add(1) },
 		Wait:          e.Hub.Wait,
+		Posted:        o.Posted,
 	})
 	e.API.SetStream(e.Hub.Handler())
 	mux := http.NewServeMux()

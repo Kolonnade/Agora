@@ -1,0 +1,263 @@
+{
+ "room": "red-room",
+ "people": [
+  "Brennan",
+  "Sam"
+ ],
+ "agents": [
+  {
+   "handle": "elliot",
+   "name": "Elliot",
+   "role": "Top engineer: code, bugs, tests, builds, architecture and security reviews."
+  },
+  {
+   "handle": "tyrell",
+   "name": "Tyrell",
+   "role": "Designer: images, icons, visual design, UI polish, naming and presentation."
+  },
+  {
+   "handle": "joey",
+   "name": "Joey",
+   "role": "Errands: quick answers, looking things up, summaries, lists and small tasks."
+  }
+ ],
+ "cases": [
+  {
+   "id": "h-01",
+   "body": "the migration fails on a fresh database with duplicate key on members_handle",
+   "want": [
+    "elliot"
+   ]
+  },
+  {
+   "id": "h-02",
+   "body": "can you write a test for the avatar resize code?",
+   "want": [
+    "elliot"
+   ]
+  },
+  {
+   "id": "h-03",
+   "body": "is it safe to store the runner key in the plist?",
+   "want": [
+    "elliot"
+   ]
+  },
+  {
+   "id": "h-04",
+   "body": "the go build takes 4 minutes now, can we speed it up?",
+   "want": [
+    "elliot"
+   ]
+  },
+  {
+   "id": "h-05",
+   "body": "we should add an index on agent_runs.message_id",
+   "want": [
+    "elliot"
+   ],
+   "alt": [
+    []
+   ]
+  },
+  {
+   "id": "h-06",
+   "body": "make a poster for the Friday meetup",
+   "want": [
+    "tyrell"
+   ]
+  },
+  {
+   "id": "h-07",
+   "body": "the empty state on the inbox is ugly, any ideas?",
+   "want": [
+    "tyrell"
+   ]
+  },
+  {
+   "id": "h-08",
+   "body": "can you design a logo for Kolonnade?",
+   "want": [
+    "tyrell"
+   ]
+  },
+  {
+   "id": "h-09",
+   "body": "I need a nicer name for the 'runner' concept",
+   "want": [
+    "tyrell"
+   ],
+   "alt": [
+    [
+     "joey"
+    ]
+   ]
+  },
+  {
+   "id": "h-10",
+   "body": "generate an illustration of a lighthouse at night",
+   "want": [
+    "tyrell"
+   ]
+  },
+  {
+   "id": "h-11",
+   "body": "how many weeks until March 1?",
+   "want": [
+    "joey"
+   ]
+  },
+  {
+   "id": "h-12",
+   "body": "what's 18% tip on $86?",
+   "want": [
+    "joey"
+   ]
+  },
+  {
+   "id": "h-13",
+   "body": "can you list the open tasks in this room?",
+   "want": [
+    "joey"
+   ],
+   "alt": [
+    [
+     "elliot"
+    ]
+   ]
+  },
+  {
+   "id": "h-14",
+   "body": "who won the World Cup in 2022?",
+   "want": [
+    "joey"
+   ]
+  },
+  {
+   "id": "h-15",
+   "body": "translate 'see you tomorrow' into Spanish",
+   "want": [
+    "joey"
+   ]
+  },
+  {
+   "id": "h-16",
+   "body": "thank you both!",
+   "want": [],
+   "prev": [
+    {
+     "who": "elliot",
+     "body": "Merged."
+    },
+    {
+     "who": "tyrell",
+     "body": "Icons are in the outbox."
+    }
+   ]
+  },
+  {
+   "id": "h-17",
+   "body": "haha nice",
+   "want": []
+  },
+  {
+   "id": "h-18",
+   "body": "ok sounds good",
+   "want": []
+  },
+  {
+   "id": "h-19",
+   "body": "back from lunch",
+   "want": []
+  },
+  {
+   "id": "h-20",
+   "body": "shipped the new avatars to prod",
+   "want": []
+  },
+  {
+   "id": "h-21",
+   "body": "Sam, can you send me the slides?",
+   "want": []
+  },
+  {
+   "id": "h-22",
+   "body": "Tyrell, can you make the banner taller?",
+   "want": [
+    "tyrell"
+   ]
+  },
+  {
+   "id": "h-23",
+   "body": "joey what's the weather like in Paris?",
+   "want": [
+    "joey"
+   ]
+  },
+  {
+   "id": "h-24",
+   "body": "elliot, thoughts on using sqlite for tests?",
+   "want": [
+    "elliot"
+   ]
+  },
+  {
+   "id": "h-25",
+   "body": "can you make the text bigger?",
+   "want": [
+    "tyrell"
+   ],
+   "prev": [
+    {
+     "who": "tyrell",
+     "body": "Here's the meetup poster."
+    }
+   ]
+  },
+  {
+   "id": "h-26",
+   "body": "it still fails on CI though",
+   "want": [
+    "elliot"
+   ],
+   "prev": [
+    {
+     "who": "elliot",
+     "body": "Fixed the flaky hub test; passes locally 50/50."
+    }
+   ]
+  },
+  {
+   "id": "h-27",
+   "body": "yes, do both",
+   "want": [
+    "tyrell"
+   ],
+   "prev": [
+    {
+     "who": "tyrell",
+     "body": "Want a light and a dark version?"
+    }
+   ]
+  },
+  {
+   "id": "h-28",
+   "body": "anyone know why the websocket drops every 60 seconds?",
+   "want": [
+    "elliot"
+   ]
+  },
+  {
+   "id": "h-29",
+   "body": "can someone pick a color for the warning banner?",
+   "want": [
+    "tyrell"
+   ]
+  },
+  {
+   "id": "h-30",
+   "body": "Sam did you get my email?",
+   "want": []
+  }
+ ]
+}

@@ -1,0 +1,291 @@
+package system1
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+var crew = []Agent{
+	{ID: "e", Handle: "elliot", Name: "Elliot", Role: "Code and bugs."},
+	{ID: "t", Handle: "tyrell", Name: "Tyrell", Role: "Design and images."},
+	{ID: "j", Handle: "joey", Name: "Joey", Role: "Errands."},
+}
+
+func sit(body string, prev ...Line) Situation {
+	return Situation{Author: "Brennan", Body: body, Agents: crew, People: []string{"Sam Lee"}, Prev: prev}
+}
+
+func names(s Situation, is []int) []string {
+	var out []string
+	for _, i := range is {
+		out = append(out, s.Agents[i].Handle)
+	}
+	return out
+}
+
+func TestAnalyze(t *testing.T) {
+	agentSaid := func(h, body string) Line { return Line{AuthorID: h[:1], Author: h, Agent: true, Body: body} }
+	for _, c := range []struct {
+		s                       Situation
+		question, social, thank bool
+		open, group             bool
+		person                  string
+		addressed, named        []string
+		last                    string
+		lastAsked               bool
+	}{
+		{s: sit("can you fix the deadlock?"), question: true},
+		{s: sit("see https://x.test/a?b=1 for details")},
+		{s: sit("thanks!"), social: true, thank: true},
+		{s: sit("👍")},
+		{s: sit("lol ok")},
+		{s: sit("thanks Elliot, that fixed it"), thank: true, addressed: []string{"elliot"}},
+		{s: sit("Elliot, can you check the runner?"), question: true, addressed: []string{"elliot"}},
+		{s: sit("hey joey what time is it?"), question: true, addressed: []string{"joey"}},
+		{s: sit("elliot and tyrell, look at the upload bug"), addressed: []string{"elliot", "tyrell"}},
+		{s: sit("what does Elliot think about sqlc?"), question: true, named: []string{"elliot"}},
+		{s: sit("Elliot's fix worked"), named: []string{"elliot"}},
+		{s: sit("draw Joey holding a coffee"), named: []string{"joey"}},
+		{s: sit("Sam, are you on the call?"), question: true, person: "Sam Lee"},
+		{s: sit("Hey Sam, did you see the icon Tyrell made?"), question: true, person: "Sam Lee", named: []string{"tyrell"}},
+		{s: sit("lunch at noon, Sam?"), question: true, person: "Sam Lee"},
+		{s: sit("can anyone look at CI?"), question: true, open: true},
+		{s: sit("what do you all think?"), question: true, group: true},
+		{s: sit("make it darker", agentSaid("tyrell", "Here's the icon.")), last: "tyrell"},
+		{s: sit("yes please", agentSaid("elliot", "Want me to update the docs?")), last: "elliot", lastAsked: true},
+		{s: sit("ok", agentSaid("elliot", "Done."), Line{Author: "Sam"}, Line{Author: "Sam"}, Line{Author: "Sam"}), social: true},
+	} {
+		f := Analyze(c.s)
+		// Social is "every word is small talk"; check the ones that say so.
+		if c.social && !f.Social {
+			t.Errorf("%q: not social", c.s.Body)
+		}
+		if c.s.Body == "lol ok" || c.s.Body == "👍" {
+			if !f.Social {
+				t.Errorf("%q: not social", c.s.Body)
+			}
+		} else if !c.social && f.Social {
+			t.Errorf("%q: social", c.s.Body)
+		}
+		if f.Question != c.question || f.Thanks != c.thank || f.Open != c.open || f.Group != c.group || f.Person != c.person {
+			t.Errorf("%q: facts %+v", c.s.Body, f)
+		}
+		if got := names(c.s, f.Addressed); !slices.Equal(got, c.addressed) {
+			t.Errorf("%q: addressed %v, want %v", c.s.Body, got, c.addressed)
+		}
+		if got := names(c.s, f.Named); !slices.Equal(got, c.named) {
+			t.Errorf("%q: named %v, want %v", c.s.Body, got, c.named)
+		}
+		last := ""
+		if f.Last >= 0 {
+			last = c.s.Agents[f.Last].Handle
+		}
+		if last != c.last || f.LastAsked != c.lastAsked {
+			t.Errorf("%q: last %q asked %v", c.s.Body, last, f.LastAsked)
+		}
+	}
+}
+
+// answers builds model answers: P(request) and P(fit) per agent.
+func answers(req float64, fit ...float64) Answers {
+	a := Answers{"msg.request": {Type: "choice", Probabilities: map[string]float64{"request": req, "statement": 1 - req}}}
+	for i, p := range fit {
+		for j := range fitQuestions {
+			a[fmt.Sprintf("fit%d.q%d", i, j)] = Answer{Type: "choice", Probabilities: map[string]float64{"yes": p, "no": 1 - p}}
+		}
+	}
+	return a
+}
+
+func picks(d Decision) []string {
+	var out []string
+	for _, p := range d.Picks {
+		out = append(out, p.Agent.Handle)
+	}
+	return out
+}
+
+func TestDecide(t *testing.T) {
+	tyrellSaid := Line{AuthorID: "t", Author: "Tyrell", Agent: true, Body: "Here's the icon."}
+	for _, c := range []struct {
+		name string
+		s    Situation
+		ans  Answers
+		set  Settings
+		want []string
+	}{
+		{"best fit", sit("fix the deadlock"), answers(0.9, 0.8, 0.2, 0.3), Settings{}, []string{"elliot"}},
+		{"not a request", sit("deployed v1.4"), answers(0.3, 0.8, 0.2, 0.3), Settings{}, nil},
+		{"threshold setting", sit("deployed v1.4"), answers(0.3, 0.8, 0.2, 0.3), Settings{Threshold: 0.25}, []string{"elliot"}},
+		{"small talk needs no model", sit("thanks!"), Answers{}, Settings{}, nil},
+		{"to a person", sit("Sam, can you fix the deadlock?"), answers(0.9, 0.9, 0.1, 0.1), Settings{}, nil},
+		{"addressed beats fit", sit("Tyrell, can you fix the deadlock?"), answers(0.9, 0.9, 0.1, 0.1), Settings{}, []string{"tyrell"}},
+		{"addressed but only thanks", sit("thanks Elliot, that fixed it"), answers(0.3, 0.5, 0.1, 0.1), Settings{}, nil},
+		{"two addressed", sit("elliot and tyrell, look at the upload bug"), answers(0.9, 0.5, 0.5, 0.1), Settings{}, []string{"elliot", "tyrell"}},
+		{"one responder unless everyone is asked", sit("thoughts on emoji reactions?"), answers(0.9, 0.6, 0.65, 0.2), Settings{}, []string{"tyrell"}},
+		{"group gets two close fits", sit("what do you all think of emoji reactions?"), answers(0.9, 0.6, 0.65, 0.2), Settings{}, []string{"tyrell", "elliot"}},
+		{"group, not close", sit("what do you all think of emoji reactions?"), answers(0.9, 0.3, 0.65, 0.2), Settings{}, []string{"tyrell"}},
+		{"cap", sit("what do you all think of emoji reactions?"), answers(0.9, 0.6, 0.65, 0.62), Settings{MaxResponders: 3, Margin: 0.1}, []string{"tyrell", "joey", "elliot"}},
+		{"follow-up stays with the last speaker", sit("make it bigger", tyrellSaid), answers(0.6, 0.5, 0.4, 0.3), Settings{}, []string{"tyrell"}},
+		{"follow-up below the usual threshold", sit("the font is too thin", tyrellSaid), answers(0.3, 0.2, 0.6, 0.3), Settings{}, []string{"tyrell"}},
+		{"a clearly better fit takes over", sit("now fix the deadlock", tyrellSaid), answers(0.9, 0.9, 0.2, 0.1), Settings{}, []string{"elliot"}},
+		{"yes to the last speaker's question", sit("yes please", Line{AuthorID: "e", Agent: true, Body: "Want docs too?"}), Answers{}, Settings{}, []string{"elliot"}},
+		{"nothing fits", sit("hmm"), answers(0.9, 0.01, 0.01, 0.01), Settings{FitMin: 0.05}, nil},
+	} {
+		f := Analyze(c.s)
+		d := Decide(c.s, f, c.ans, c.set)
+		if got := picks(d); !slices.Equal(got, c.want) {
+			t.Errorf("%s: picks %v (%s), want %v", c.name, got, d.Why, c.want)
+		}
+	}
+}
+
+func TestNamedMidSentence(t *testing.T) {
+	s := sit("what does Elliot think about sqlc?")
+	f := Analyze(s)
+	a := answers(0.9, 0.2, 0.3, 0.6)
+	a["named0.named"] = Answer{Type: "choice", Probabilities: map[string]float64{"yes": 0.95, "no": 0.05}}
+	if got := picks(Decide(s, f, a, Settings{})); !slices.Equal(got, []string{"elliot"}) {
+		t.Fatalf("picks %v", got)
+	}
+	a["named0.named"] = Answer{Type: "choice", Probabilities: map[string]float64{"yes": 0.4, "no": 0.6}}
+	if got := picks(Decide(s, f, a, Settings{})); !slices.Equal(got, []string{"joey"}) {
+		t.Fatalf("picks %v", got)
+	}
+	if _, ok := Prompts(s, f)["named0"]; !ok {
+		t.Fatal("no named question asked")
+	}
+}
+
+func TestPromptsLeadWithConclusions(t *testing.T) {
+	s := sit("can you fix it?")
+	p := Prompts(s, Analyze(s))
+	if p["msg"].State != "Brennan asks: can you fix it?" {
+		t.Fatalf("request state %q", p["msg"].State)
+	}
+	if p["fit0"].Questions["q0"].Criteria["yes"] != "Code and bugs" {
+		t.Fatalf("fit option %+v", p["fit0"].Questions["q0"])
+	}
+	long := sit(strings.Repeat("word ", 1000))
+	if st := Prompts(long, Analyze(long))["fit0"].State; len(st) > maxState+10 {
+		t.Fatalf("state not clipped: %d", len(st))
+	}
+}
+
+type failing struct{}
+
+func (failing) Ask(context.Context, map[string]Prompt) (Answers, error) {
+	return nil, errors.New("down")
+}
+
+func TestRouteFallsBack(t *testing.T) {
+	r := &Router{Ask: failing{}}
+	if _, _, err := r.Route(context.Background(), sit("fix the deadlock")); err == nil {
+		t.Fatal("expected an error so the caller keeps mention-only behaviour")
+	}
+	// Small talk never needs the model, so it decides even when it is down.
+	if d, _, err := r.Route(context.Background(), sit("thanks!")); err != nil || len(d.Picks) != 0 {
+		t.Fatalf("thanks: %+v %v", d, err)
+	}
+}
+
+// fakeLaya answers every question with fixed probabilities.
+func fakeLaya(t *testing.T, calls *atomic.Int64, status int) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			w.Write([]byte(`{"ok": true}`))
+			return
+		}
+		calls.Add(1)
+		if r.Header.Get("Authorization") != "Bearer k" {
+			t.Errorf("auth header %q", r.Header.Get("Authorization"))
+		}
+		if status != 200 {
+			w.WriteHeader(status)
+			return
+		}
+		var in struct {
+			Batch map[string]Prompt `json:"batch"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			t.Error(err)
+		}
+		out := map[string]any{}
+		for k, p := range in.Batch {
+			nested := map[string]any{}
+			for q := range p.Questions {
+				nested[q] = map[string]any{"type": "choice", "choice": "yes", "probabilities": map[string]float64{"yes": 0.7, "no": 0.3, "request": 0.9, "statement": 0.1}}
+			}
+			out[k] = nested // nested form; flat is also accepted
+		}
+		json.NewEncoder(w).Encode(map[string]any{"answers": out})
+	}))
+}
+
+func TestClient(t *testing.T) {
+	var calls atomic.Int64
+	srv := fakeLaya(t, &calls, 200)
+	defer srv.Close()
+	c := NewClient(srv.URL+"/predict", "k", 2)
+	if err := c.Health(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s := sit("fix the deadlock")
+	batch := Prompts(s, Analyze(s))
+	a, err := c.Ask(context.Background(), batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a["msg.request"].P("request") != 0.9 || a["fit1.q0"].P("yes") != 0.7 {
+		t.Fatalf("answers %+v", a)
+	}
+	// Deterministic answers come from the cache the second time.
+	if _, err := c.Ask(context.Background(), batch); err != nil || calls.Load() != 1 {
+		t.Fatalf("calls %d err %v", calls.Load(), err)
+	}
+	if st := c.Stats.Snapshot(); st.Asked != 1 || st.Answered != 1 || st.Hits == 0 {
+		t.Fatalf("stats %+v", st)
+	}
+}
+
+func TestClientBacksOffAfterFailure(t *testing.T) {
+	var calls atomic.Int64
+	srv := fakeLaya(t, &calls, 500)
+	defer srv.Close()
+	c := NewClient(srv.URL, "k", 2)
+	c.DownFor = time.Hour
+	s := sit("fix the deadlock")
+	if _, err := c.Ask(context.Background(), Prompts(s, Analyze(s))); err == nil {
+		t.Fatal("expected an error")
+	}
+	s2 := sit("fix the other deadlock")
+	if _, err := c.Ask(context.Background(), Prompts(s2, Analyze(s2))); !errors.Is(err, ErrDown) || calls.Load() != 1 {
+		t.Fatalf("err %v calls %d", err, calls.Load())
+	}
+	if c.Up() {
+		t.Fatal("up after a failure")
+	}
+	if err := c.Health(context.Background()); err != nil || !c.Up() {
+		t.Fatalf("health should bring it back: %v", err)
+	}
+}
+
+func TestClientTimeout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { time.Sleep(300 * time.Millisecond) }))
+	defer srv.Close()
+	c := NewClient(srv.URL, "", 1)
+	c.Timeout = 50 * time.Millisecond
+	s := sit("fix it")
+	if _, err := c.Ask(context.Background(), Prompts(s, Analyze(s))); err == nil || c.Stats.Snapshot().Timeout != 1 {
+		t.Fatalf("err %v stats %+v", err, c.Stats.Snapshot())
+	}
+}

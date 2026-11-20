@@ -48,6 +48,9 @@ type Config struct {
 	OnRoomDeleted func()
 	// Wait blocks until an inbox item for p arrives (long-poll inbox).
 	Wait func(ctx context.Context, p *authz.Principal) bool
+	// Posted, if set, is told about every message posted through the API
+	// after it is stored (System 1 routing). It must not block.
+	Posted func(store.Message)
 }
 
 // API is the REST handler.

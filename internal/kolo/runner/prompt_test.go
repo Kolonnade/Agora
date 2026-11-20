@@ -99,3 +99,18 @@ func TestFinalReply(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildPromptRouted(t *testing.T) {
+	r := sampleRun()
+	r.Reason = "routed"
+	r.Trigger.Body = "why did the build fail?"
+	p := BuildPrompt(r, 0)
+	for _, want := range []string{"Nobody mentioned you", "did not @mention anyone", "reply exactly NO_REPLY", "why did the build fail?"} {
+		if !strings.Contains(p.User, want) {
+			t.Errorf("routed prompt lacks %q:\n%s", want, p.User)
+		}
+	}
+	if strings.Contains(p.User, "You were mentioned") {
+		t.Errorf("a routed run was not mentioned:\n%s", p.User)
+	}
+}
