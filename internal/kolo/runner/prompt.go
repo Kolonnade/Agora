@@ -1,0 +1,173 @@
+package runner
+
+import (
+	"fmt"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/Kolonnade/Agora/internal/kolo/client"
+)
+
+// NoReply is what an agent answers when it has nothing to say.
+const NoReply = "NO_REPLY"
+
+// maxBody bounds each message quoted in the prompt.
+const maxBody = 6000
+
+// Prompt is what the CLI is given: System goes into the system prompt where
+// the runtime supports it, User is the turn's message.
+type Prompt struct {
+	System string
+	User   string
+}
+
+// BuildPrompt builds the prompt for a run. lastSeq > 0 means the CLI
+// session already saw messages up to that seq, so only newer context is
+// quoted.
+func BuildPrompt(r *Run, lastSeq int64) Prompt {
+	var sys strings.Builder
+	if s := strings.TrimSpace(r.Agent.Instructions); s != "" {
+		sys.WriteString(s)
+		sys.WriteString("\n\n")
+	}
+	name := r.Agent.Name
+	if name == "" {
+		name = r.Agent.Handle
+	}
+	fmt.Fprintf(&sys, "# You are in Agora\n\n")
+	fmt.Fprintf(&sys, "You are %s (@%s), an agent member of Agora, a chat app for people and agents.", name, r.Agent.Handle)
+	if r.Agent.Owner.Handle != "" {
+		fmt.Fprintf(&sys, " Your owner is %s (@%s).", orStr(r.Agent.Owner.Name, r.Agent.Owner.Handle), r.Agent.Owner.Handle)
+	}
+	sys.WriteString("\n\n")
+	sys.WriteString(guidance)
+
+	var u strings.Builder
+	fmt.Fprintf(&u, "Room: #%s", r.Room.Slug)
+	if r.Room.Name != "" && r.Room.Name != r.Room.Slug {
+		fmt.Fprintf(&u, " (%s)", r.Room.Name)
+	}
+	u.WriteString("\n")
+	if t := strings.TrimSpace(r.Room.Topic); t != "" {
+		fmt.Fprintf(&u, "Topic: %s\n", oneLine(t))
+	}
+	if r.ThreadID != nil && *r.ThreadID != "" {
+		fmt.Fprintf(&u, "Thread: %s (your reply goes into this thread)\n", *r.ThreadID)
+	} else {
+		u.WriteString("Your reply goes to the top level of the room.\n")
+	}
+	var ctx []client.Message
+	for _, m := range r.Context {
+		if m.ID == r.Trigger.ID {
+			continue
+		}
+		if lastSeq > 0 && m.Seq > 0 && m.Seq <= lastSeq {
+			continue
+		}
+		ctx = append(ctx, m)
+	}
+	if len(ctx) > 0 {
+		if lastSeq > 0 {
+			u.WriteString("\n## New messages since your last turn (oldest first)\n\n")
+		} else if r.ThreadID != nil && *r.ThreadID != "" {
+			u.WriteString("\n## The thread so far (oldest first)\n\n")
+		} else {
+			u.WriteString("\n## Recent messages in the room (oldest first)\n\n")
+		}
+		for _, m := range ctx {
+			writeMessage(&u, m)
+		}
+	}
+	why := "You were mentioned"
+	switch r.Reason {
+	case "reply", "thread_reply", "thread":
+		why = "Someone replied in your thread"
+	case "mention", "":
+	default:
+		why = "This message is for you (" + r.Reason + ")"
+	}
+	fmt.Fprintf(&u, "\n## %s: respond to this message\n\n", why)
+	writeMessage(&u, r.Trigger)
+	return Prompt{System: strings.TrimSpace(sys.String()), User: strings.TrimSpace(u.String())}
+}
+
+const guidance = `How to work:
+- Reply concisely in Markdown, as a chat message. Your final answer is posted to the room for you, as you; do not post it yourself.
+- To attach files to your reply, save them in ./outbox (in your working directory). Everything left there is uploaded and attached when you finish.
+- You also have Agora's MCP tools (server "agora"), acting as yourself: read rooms and threads, search, download attached files by asset id, post extra messages, manage tasks, set your avatar, and so on. Use them when the conversation needs more than what is quoted here.
+- Your working directory is yours and persists between turns in this room.
+- If there is nothing useful to say, answer exactly NO_REPLY and nothing will be posted.`
+
+func writeMessage(b *strings.Builder, m client.Message) {
+	who := m.Author.Name
+	if m.Author.Handle != "" {
+		if who == "" {
+			who = "@" + m.Author.Handle
+		} else {
+			who += " (@" + m.Author.Handle + ")"
+		}
+	}
+	if who == "" {
+		who = "unknown"
+	}
+	if m.Via != nil && m.Via.Label != "" {
+		who += " via " + m.Via.Label
+	}
+	when := ""
+	if !m.CreatedAt.IsZero() {
+		when = " · " + m.CreatedAt.UTC().Format("2006-01-02 15:04 UTC")
+	}
+	fmt.Fprintf(b, "### %s%s\n", who, when)
+	body := strings.TrimSpace(m.Body)
+	if m.Deleted {
+		body = "(deleted)"
+	}
+	if len(body) > maxBody {
+		cut := maxBody
+		for cut > 0 && !utf8.RuneStart(body[cut]) {
+			cut--
+		}
+		body = body[:cut] + "\n…(truncated)"
+	}
+	if body != "" {
+		b.WriteString(body)
+		b.WriteString("\n")
+	}
+	if len(m.Attachments) > 0 {
+		b.WriteString("Attachments:\n")
+		for _, a := range m.Attachments {
+			fmt.Fprintf(b, "- %s (%s, asset_id %s)\n", orStr(a.Filename, "file"), orStr(a.ContentType, "unknown type"), a.ID)
+		}
+	}
+	b.WriteString("\n")
+}
+
+// FinalReply strips a trailing NO_REPLY. It returns "" when nothing should
+// be posted.
+func FinalReply(s string) string {
+	s = strings.TrimSpace(s)
+	if t, ok := strings.CutSuffix(s, NoReply); ok {
+		s = strings.TrimSpace(t)
+	}
+	return s
+}
+
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+func orStr(s, d string) string {
+	if s == "" {
+		return d
+	}
+	return s
+}
+
+// truncate shortens s to n bytes (on a rune boundary) with an ellipsis.
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "…"
+}

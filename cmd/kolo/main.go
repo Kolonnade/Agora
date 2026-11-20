@@ -2,7 +2,7 @@
 // and tasks with an API key, `kolo wait` to block for the next inbox item,
 // `kolo mcp` (a stdio MCP server that also pushes mentions into Claude Code
 // as channel events) and `kolo daemon` (runs a local agent for each inbox
-// item). See docs/kolo.md.
+// item) and `kolo runner` (runs hosted agents). See docs/kolo.md.
 package main
 
 import (
@@ -200,6 +200,7 @@ func init() {
 		"search":   {cmdSearch, helpSearch},
 		"mcp":      {cmdMCP, helpMCP},
 		"daemon":   {cmdDaemon, helpDaemon},
+		"runner":   {cmdRunner, helpRunner},
 	}
 }
 
@@ -248,6 +249,7 @@ Inbox and tasks
 Agents
   mcp                              stdio MCP server with Agora's tools and Claude Code channel push
   daemon                           run each profile's configured command for every inbox item
+  runner                           run hosted agents (Claude Code, Codex, OpenCode) for Agora
 
   version, help [command]
 

@@ -1,0 +1,357 @@
+package runner
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Kolonnade/Agora/internal/kolo/client"
+)
+
+const runnerKey = "agora_RunnerKey0123456789"
+
+// script writes an executable shell script.
+func script(t *testing.T, dir, name, body string) string {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+type req struct {
+	Method, Path, Auth string
+	Body               map[string]any
+}
+
+// fake is just enough of Agora's runner API.
+type fake struct {
+	*httptest.Server
+	mu        sync.Mutex
+	reqs      []req
+	runs      []*Run
+	cancelRun bool // heartbeat answers 409
+	finished  chan map[string]any
+}
+
+func newFake(t *testing.T) *fake {
+	f := &fake{finished: make(chan map[string]any, 10)}
+	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(f.Close)
+	return f
+}
+
+func (f *fake) requests() []req {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]req(nil), f.reqs...)
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
+	b, _ := io.ReadAll(r.Body)
+	var body map[string]any
+	_ = json.Unmarshal(b, &body)
+	f.mu.Lock()
+	f.reqs = append(f.reqs, req{r.Method, r.URL.Path, r.Header.Get("Authorization"), body})
+	f.mu.Unlock()
+	p := r.URL.Path
+	auth := r.Header.Get("Authorization")
+	runnerPath := strings.HasPrefix(p, "/api/v1/runner/")
+	if runnerPath && auth != "Bearer "+runnerKey || !runnerPath && auth != "Bearer agora_RunToken0123456789" {
+		writeJSON(w, 401, map[string]any{"error": map[string]string{"code": "unauthorized", "message": "bad key"}})
+		return
+	}
+	switch {
+	case p == "/api/v1/runner/heartbeat":
+		writeJSON(w, 200, map[string]any{"agents": []any{map[string]any{"handle": "elliot"}}, "lease_seconds": 120})
+	case p == "/api/v1/runner/claim":
+		f.mu.Lock()
+		var run *Run
+		if len(f.runs) > 0 {
+			run, f.runs = f.runs[0], f.runs[1:]
+		}
+		f.mu.Unlock()
+		if run == nil {
+			time.Sleep(20 * time.Millisecond)
+			w.WriteHeader(204)
+			return
+		}
+		writeJSON(w, 200, run)
+	case strings.HasSuffix(p, "/heartbeat"):
+		f.mu.Lock()
+		c := f.cancelRun
+		f.mu.Unlock()
+		if c {
+			writeJSON(w, 409, map[string]any{"error": map[string]string{"code": "conflict", "message": "cancelled"}})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"lease_seconds": 120})
+	case strings.HasSuffix(p, "/finish"):
+		f.finished <- body
+		writeJSON(w, 200, map[string]any{})
+	case r.Method == "POST" && strings.HasSuffix(p, "/assets"):
+		writeJSON(w, 201, map[string]any{"asset": map[string]any{"id": "as-" + fmt.Sprint(body["filename"]), "filename": body["filename"], "content_type": body["content_type"], "size": body["size"]}})
+	case r.Method == "PUT" && strings.HasSuffix(p, "/content"):
+		id := strings.TrimSuffix(strings.TrimPrefix(p, "/api/v1/assets/"), "/content")
+		writeJSON(w, 200, map[string]any{"asset": map[string]any{"id": id, "status": "ready"}})
+	case r.Method == "POST" && strings.HasSuffix(p, "/messages"):
+		writeJSON(w, 201, map[string]any{"message": map[string]any{"id": "m-reply"}})
+	default:
+		writeJSON(w, 404, map[string]any{"error": map[string]string{"code": "not_found", "message": p}})
+	}
+}
+
+func (f *fake) posts() []req {
+	var out []req
+	for _, r := range f.requests() {
+		if strings.HasSuffix(r.Path, "/messages") {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+type setup struct {
+	f     *fake
+	r     *Runner
+	bin   string
+	dir   string
+	home  string
+	argsF string
+}
+
+func newSetup(t *testing.T, runtime, body string) *setup {
+	t.Helper()
+	s := &setup{f: newFake(t), bin: t.TempDir(), dir: t.TempDir(), home: t.TempDir()}
+	s.argsF = filepath.Join(s.bin, "args.txt")
+	exe := script(t, s.bin, runtime, `if [ "$1" = --version ]; then echo 1.0.0; exit 0; fi
+printf '%s\n' "$@" > "`+s.argsF+`"
+env > "`+s.argsF+`.env"
+`+body)
+	s.r = &Runner{
+		Client: client.New(s.f.URL, runnerKey), Name: "test", Hostname: "host", Dir: s.dir,
+		Detector:       &Detector{Bins: map[string]string{runtime: exe}, Only: []string{runtime}, Home: s.home},
+		Environ:        []string{"HOME=" + s.home, "PATH=/usr/bin:/bin", "AGORA_KEY=agora_ShouldNotLeak000", "CODEX_HOME=" + filepath.Join(s.home, ".codex")},
+		Timeout:        10 * time.Second,
+		HeartbeatEvery: 50 * time.Millisecond,
+		ClaimWait:      1,
+		Logf:           t.Logf,
+	}
+	return s
+}
+
+// runOne queues run, serves until it finishes, and returns the finish body.
+func (s *setup) runOne(t *testing.T, run *Run) map[string]any {
+	t.Helper()
+	s.f.mu.Lock()
+	s.f.runs = append(s.f.runs, run)
+	s.f.mu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- s.r.Run(ctx) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("Run: %v", err)
+		}
+	}()
+	select {
+	case fin := <-s.f.finished:
+		return fin
+	case <-time.After(15 * time.Second):
+		t.Fatal("the run never finished")
+	}
+	return nil
+}
+
+func TestRunnerClaude(t *testing.T) {
+	s := newSetup(t, Claude, `mkdir -p outbox && printf 'chart' > outbox/chart.png
+echo '{"type":"result","is_error":false,"result":"Here is the chart.","session_id":"sess-42"}'`)
+	run := sampleRun()
+	fin := s.runOne(t, run)
+	if fin["status"] != "done" || fin["reply_message_id"] != "m-reply" {
+		t.Fatalf("finish %v", fin)
+	}
+	posts := s.f.posts()
+	if len(posts) != 1 {
+		t.Fatalf("posts %v", posts)
+	}
+	p := posts[0]
+	if p.Path != "/api/v1/rooms/studio/messages" || p.Body["body"] != "Here is the chart." || p.Body["thread_id"] != "m-root" {
+		t.Errorf("post %+v", p)
+	}
+	if ids, _ := p.Body["attachments"].([]any); len(ids) != 1 || ids[0] != "as-chart.png" {
+		t.Errorf("attachments %v", p.Body["attachments"])
+	}
+	work := filepath.Join(s.dir, "elliot", "studio")
+	if _, err := os.Stat(filepath.Join(work, "outbox", "sent", "chart.png")); err != nil {
+		t.Errorf("not moved to sent: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(work, "outbox", "chart.png")); err == nil {
+		t.Error("still in the outbox")
+	}
+	args, _ := os.ReadFile(s.argsF)
+	if !strings.Contains(string(args), "--append-system-prompt") || strings.Contains(string(args), run.Token) {
+		t.Errorf("args:\n%s", args)
+	}
+	env, _ := os.ReadFile(s.argsF + ".env")
+	if !strings.Contains(string(env), "AGORA_RUN_TOKEN="+run.Token) || strings.Contains(string(env), "ShouldNotLeak") {
+		t.Errorf("env:\n%s", env)
+	}
+	st, _ := LoadState(filepath.Join(s.dir, "state.json"))
+	if ss, ok := st.Get("ag1", "r1", Claude); !ok || ss.SessionID != "sess-42" || ss.LastSeq != 12 {
+		t.Errorf("state %+v", st.Sessions)
+	}
+	// Heartbeat reported the runtime.
+	var hb map[string]any
+	for _, r := range s.f.requests() {
+		if r.Path == "/api/v1/runner/heartbeat" {
+			hb = r.Body
+		}
+	}
+	if rts, _ := hb["runtimes"].(map[string]any); rts == nil || rts["claude"] == nil || hb["name"] != "test" {
+		t.Errorf("heartbeat %v", hb)
+	}
+
+	// The next run resumes the session.
+	run2 := sampleRun()
+	run2.ID = "run-2"
+	s.runOne(t, run2)
+	args, _ = os.ReadFile(s.argsF)
+	if !strings.Contains(string(args), "--resume\nsess-42\n") {
+		t.Errorf("not resumed:\n%s", args)
+	}
+}
+
+func TestRunnerNoReply(t *testing.T) {
+	s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"NO_REPLY","session_id":"s"}'`)
+	fin := s.runOne(t, sampleRun())
+	if fin["status"] != "done" || fin["reply_message_id"] != nil {
+		t.Errorf("finish %v", fin)
+	}
+	if p := s.f.posts(); len(p) != 0 {
+		t.Errorf("posted %v", p)
+	}
+}
+
+func TestRunnerFailure(t *testing.T) {
+	s := newSetup(t, Claude, `echo "boom: not logged in" >&2; exit 1`)
+	fin := s.runOne(t, sampleRun())
+	if fin["status"] != "failed" || !strings.Contains(fmt.Sprint(fin["error"]), "not logged in") {
+		t.Errorf("finish %v", fin)
+	}
+	p := s.f.posts()
+	if len(p) != 1 || !strings.HasPrefix(fmt.Sprint(p[0].Body["body"]), "⚠️ run failed: claude failed") {
+		t.Errorf("posts %v", p)
+	}
+}
+
+func TestRunnerCancelled(t *testing.T) {
+	s := newSetup(t, Claude, `sleep 30`)
+	s.f.cancelRun = true
+	s.f.mu.Lock()
+	s.f.runs = append(s.f.runs, sampleRun())
+	s.f.mu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	start := time.Now()
+	go func() { done <- s.r.Run(ctx) }()
+	// Wait for the CLI to start and be killed.
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(s.argsF); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	time.Sleep(500 * time.Millisecond)
+	cancel()
+	<-done
+	if time.Since(start) > 8*time.Second {
+		t.Error("the CLI was not killed")
+	}
+	if p := s.f.posts(); len(p) != 0 {
+		t.Errorf("posted %v", p)
+	}
+	select {
+	case fin := <-s.f.finished:
+		t.Errorf("finished a cancelled run: %v", fin)
+	default:
+	}
+}
+
+func TestRunnerTimeout(t *testing.T) {
+	s := newSetup(t, Claude, `sleep 30`)
+	s.r.Timeout = 300 * time.Millisecond
+	fin := s.runOne(t, sampleRun())
+	if fin["status"] != "failed" || !strings.Contains(fmt.Sprint(fin["error"]), "timed out") {
+		t.Errorf("finish %v", fin)
+	}
+}
+
+func TestRunnerCodexImages(t *testing.T) {
+	s := newSetup(t, Codex, `img="$CODEX_HOME/generated_images/th-1"
+mkdir -p "$img" && printf 'PNG' > "$img/cat.png"
+while [ $# -gt 0 ]; do if [ "$1" = -o ]; then printf 'Drew a cat.' > "$2"; fi; shift; done
+echo '{"type":"thread.started","thread_id":"th-1"}'
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"Drew a cat."}}'`)
+	run := sampleRun()
+	run.Agent.Runtime = Codex
+	run.ThreadID = nil
+	fin := s.runOne(t, run)
+	if fin["status"] != "done" {
+		t.Fatalf("finish %v", fin)
+	}
+	p := s.f.posts()
+	if len(p) != 1 || p[0].Body["body"] != "Drew a cat." || p[0].Body["thread_id"] != nil {
+		t.Fatalf("posts %v", p)
+	}
+	if ids, _ := p[0].Body["attachments"].([]any); len(ids) != 1 || ids[0] != "as-cat.png" {
+		t.Errorf("attachments %v", p[0].Body["attachments"])
+	}
+	// Generated images stay where Codex put them.
+	if _, err := os.Stat(filepath.Join(s.home, ".codex", "generated_images", "th-1", "cat.png")); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestRunnerResumeFallback(t *testing.T) {
+	s := newSetup(t, Claude, `case "$*" in *--resume*) echo "No conversation found" >&2; exit 1;; esac
+echo '{"type":"result","is_error":false,"result":"fresh","session_id":"new"}'`)
+	st, _ := LoadState(filepath.Join(s.dir, "state.json"))
+	st.Put("ag1", "r1", Session{Runtime: Claude, SessionID: "gone", LastSeq: 5})
+	fin := s.runOne(t, sampleRun())
+	if fin["status"] != "done" {
+		t.Fatalf("finish %v", fin)
+	}
+	st, _ = LoadState(filepath.Join(s.dir, "state.json"))
+	if ss, _ := st.Get("ag1", "r1", Claude); ss.SessionID != "new" {
+		t.Errorf("state %+v", st.Sessions)
+	}
+}
+
+func TestRunnerUnauthorized(t *testing.T) {
+	s := newSetup(t, Claude, `true`)
+	s.r.Client = client.New(s.f.URL, "agora_WrongKey000000000")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := s.r.Run(ctx); err == nil || !strings.Contains(err.Error(), "agents:run") {
+		t.Errorf("Run: %v", err)
+	}
+}

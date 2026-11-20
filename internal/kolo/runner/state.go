@@ -1,0 +1,105 @@
+package runner
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// Session is the CLI session an agent keeps in one room.
+type Session struct {
+	Runtime   string `json:"runtime"`
+	SessionID string `json:"session_id"`
+	// LastSeq is the newest message seq the session has seen.
+	LastSeq   int64     `json:"last_seq,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// State is the runner's state file: sessions by "agent/room".
+type State struct {
+	Path string
+
+	mu       sync.Mutex
+	Sessions map[string]Session `json:"sessions"`
+}
+
+// LoadState reads the state file (a missing file is empty).
+func LoadState(path string) (*State, error) {
+	s := &State{Path: path, Sessions: map[string]Session{}}
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return s, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(b, s); err != nil {
+		// A corrupt state file only loses session continuity.
+		s.Sessions = map[string]Session{}
+	}
+	if s.Sessions == nil {
+		s.Sessions = map[string]Session{}
+	}
+	return s, nil
+}
+
+func sessionKey(agent, room string) string { return agent + "/" + room }
+
+// Get returns the session for an agent in a room, if it used runtime rt.
+func (s *State) Get(agent, room, rt string) (Session, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ss, ok := s.Sessions[sessionKey(agent, room)]
+	if !ok || ss.Runtime != rt || ss.SessionID == "" {
+		return Session{}, false
+	}
+	return ss, true
+}
+
+// Put records a session and saves the file.
+func (s *State) Put(agent, room string, ss Session) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ss.UpdatedAt = time.Now().UTC()
+	s.Sessions[sessionKey(agent, room)] = ss
+	return s.save()
+}
+
+// Forget drops a session and saves the file.
+func (s *State) Forget(agent, room string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.Sessions, sessionKey(agent, room))
+	return s.save()
+}
+
+func (s *State) save() error {
+	if s.Path == "" {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(s.Path), 0o700); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(struct {
+		Sessions map[string]Session `json:"sessions"`
+	}{s.Sessions}, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(s.Path), ".state-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(append(b, '\n')); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), s.Path)
+}

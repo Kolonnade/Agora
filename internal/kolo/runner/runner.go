@@ -1,0 +1,724 @@
+package runner
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/Kolonnade/Agora/internal/kolo/client"
+)
+
+// Runner claims runs and runs them.
+type Runner struct {
+	// Client uses the runner key (scope agents:run).
+	Client   *client.Client
+	Name     string
+	Hostname string
+	Version  string
+	// Concurrency is the most runs at once (default 3). An agent runs at
+	// most one at a time.
+	Concurrency int
+	// Timeout bounds one CLI run (default 20 minutes).
+	Timeout time.Duration
+	// Dir is the runner's directory (default ~/.local/share/agora-runner).
+	Dir      string
+	Detector *Detector
+	// ExtraEnv names more environment variables to pass to the CLIs.
+	ExtraEnv []string
+	Logf     func(format string, args ...any)
+
+	// HeartbeatEvery is how often the runner and each run report in
+	// (default 30s). ClaimWait is the long-poll in seconds (default 25).
+	HeartbeatEvery time.Duration
+	ClaimWait      int
+	// Environ is the environment the CLI's is filtered from (default
+	// os.Environ()).
+	Environ []string
+
+	state   *State
+	mu      sync.Mutex
+	agentMu map[string]*sync.Mutex
+	agents  string // last reported served agents, for logging changes
+}
+
+// DefaultDir is ~/.local/share/agora-runner.
+func DefaultDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".local", "share", "agora-runner"), nil
+}
+
+func (r *Runner) logf(format string, args ...any) {
+	if r.Logf != nil {
+		r.Logf(format, args...)
+	}
+}
+
+func (r *Runner) every() time.Duration {
+	if r.HeartbeatEvery > 0 {
+		return r.HeartbeatEvery
+	}
+	return 30 * time.Second
+}
+
+// fatal reports whether an API error means the runner cannot work at all.
+func fatal(err error) bool {
+	return client.IsStatus(err, http.StatusUnauthorized) || client.IsStatus(err, http.StatusForbidden)
+}
+
+// Run serves until ctx ends. It returns an error only if the key cannot
+// run agents.
+func (r *Runner) Run(ctx context.Context) error {
+	if r.Concurrency <= 0 {
+		r.Concurrency = 3
+	}
+	if r.Timeout <= 0 {
+		r.Timeout = 20 * time.Minute
+	}
+	if r.ClaimWait <= 0 {
+		r.ClaimWait = 25
+	}
+	if r.Dir == "" {
+		d, err := DefaultDir()
+		if err != nil {
+			return err
+		}
+		r.Dir = d
+	}
+	if r.Detector == nil {
+		r.Detector = &Detector{}
+	}
+	if r.Environ == nil {
+		r.Environ = os.Environ()
+	}
+	if r.Detector.Env == nil {
+		r.Detector.Env = CleanEnv(r.Environ, r.ExtraEnv)
+	}
+	if err := os.MkdirAll(r.Dir, 0o700); err != nil {
+		return err
+	}
+	st, err := LoadState(filepath.Join(r.Dir, "state.json"))
+	if err != nil {
+		return err
+	}
+	r.state = st
+	r.agentMu = map[string]*sync.Mutex{}
+
+	rts := r.Detector.Get(ctx)
+	if len(rts) == 0 {
+		r.logf("no runtime found (claude, codex, opencode); install one and sign in")
+	} else {
+		var parts []string
+		for _, n := range Names(rts) {
+			parts = append(parts, fmt.Sprintf("%s %s (%d models)", n, rts[n].Version, len(rts[n].Models)))
+		}
+		r.logf("runtimes: %s", strings.Join(parts, ", "))
+	}
+	if err := r.heartbeat(ctx); err != nil {
+		if fatal(err) {
+			return fmt.Errorf("heartbeat: %w (the runner key needs the agents:run scope)", err)
+		}
+		r.logf("heartbeat: %v", err)
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		t := time.NewTicker(r.every())
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if err := r.heartbeat(ctx); err != nil && ctx.Err() == nil {
+					r.logf("heartbeat: %v", err)
+				}
+			}
+		}
+	}()
+
+	sem := make(chan struct{}, r.Concurrency)
+	backoff := time.Second
+	var ferr error
+	r.logf("waiting for runs (up to %d at once)", r.Concurrency)
+loop:
+	for {
+		select {
+		case <-ctx.Done():
+			break loop
+		case sem <- struct{}{}:
+		}
+		names := Names(r.Detector.Get(ctx))
+		if len(names) == 0 {
+			<-sem
+			if !sleep(ctx, time.Minute) {
+				break loop
+			}
+			continue
+		}
+		run, err := r.claim(ctx, names)
+		if err != nil {
+			<-sem
+			if ctx.Err() != nil {
+				break loop
+			}
+			if fatal(err) {
+				ferr = fmt.Errorf("claim: %w (the runner key needs the agents:run scope)", err)
+				break loop
+			}
+			r.logf("claim: %v (retrying in %s)", err, backoff)
+			if !sleep(ctx, backoff) {
+				break loop
+			}
+			backoff = min(backoff*2, time.Minute)
+			continue
+		}
+		backoff = time.Second
+		if run == nil {
+			<-sem
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			r.Handle(ctx, run)
+		}()
+	}
+	wg.Wait()
+	return ferr
+}
+
+func sleep(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+func (r *Runner) heartbeat(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	rts := r.Detector.Get(ctx)
+	var out struct {
+		Agents []struct {
+			Handle string `json:"handle"`
+		} `json:"agents"`
+	}
+	_, err := r.Client.JSON(ctx, "POST", "/api/v1/runner/heartbeat", map[string]any{
+		"name": r.Name, "hostname": r.Hostname, "version": r.Version, "runtimes": rts,
+	}, &out)
+	if err != nil {
+		return err
+	}
+	var hs []string
+	for _, a := range out.Agents {
+		hs = append(hs, "@"+a.Handle)
+	}
+	sort.Strings(hs)
+	s := strings.Join(hs, " ")
+	r.mu.Lock()
+	changed := s != r.agents
+	r.agents = s
+	r.mu.Unlock()
+	if changed {
+		if s == "" {
+			r.logf("serving no agents yet (create one in Agora under Settings → Agents)")
+		} else {
+			r.logf("serving %s", s)
+		}
+	}
+	return nil
+}
+
+func (r *Runner) claim(ctx context.Context, runtimes []string) (*Run, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(r.ClaimWait+30)*time.Second)
+	defer cancel()
+	raw, err := r.Client.JSON(ctx, "POST", "/api/v1/runner/claim", map[string]any{"runtimes": runtimes, "wait": r.ClaimWait}, nil)
+	if err != nil {
+		return nil, err
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil, nil
+	}
+	var env struct {
+		Run *Run `json:"run"`
+	}
+	var run Run
+	if json.Unmarshal(raw, &env) == nil && env.Run != nil && env.Run.ID != "" {
+		run = *env.Run
+	} else if err := json.Unmarshal(raw, &run); err != nil {
+		return nil, fmt.Errorf("decoding the claimed run: %w", err)
+	}
+	if run.ID == "" {
+		return nil, nil
+	}
+	return &run, nil
+}
+
+// errCancelled is the cause when Agora cancels a run (409 on heartbeat).
+var errCancelled = errors.New("run cancelled in Agora")
+
+func (r *Runner) agentLock(id string) *sync.Mutex {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	m := r.agentMu[id]
+	if m == nil {
+		m = &sync.Mutex{}
+		r.agentMu[id] = m
+	}
+	return m
+}
+
+// Handle runs one claimed run to the end: wait for the agent's previous run,
+// run the CLI, post the reply and finish.
+func (r *Runner) Handle(ctx context.Context, run *Run) {
+	tag := fmt.Sprintf("run %s (@%s in #%s, %s)", short(run.ID), run.Agent.Handle, run.roomRef(), orStr(run.Agent.Runtime, "?"))
+	r.logf("%s: claimed (attempt %d, %s)", tag, run.Attempt, run.Reason)
+	rctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+
+	// Keep the lease alive from the moment of the claim.
+	hbDone := make(chan struct{})
+	go func() {
+		defer close(hbDone)
+		every := r.every()
+		if run.LeaseSeconds > 0 {
+			every = min(every, time.Duration(run.LeaseSeconds)*time.Second/3)
+		}
+		t := time.NewTicker(every)
+		defer t.Stop()
+		for {
+			select {
+			case <-rctx.Done():
+				return
+			case <-t.C:
+				hctx, hc := context.WithTimeout(rctx, 20*time.Second)
+				_, err := r.Client.JSON(hctx, "POST", "/api/v1/runner/runs/"+client.Esc(run.ID)+"/heartbeat", map[string]any{}, nil)
+				hc()
+				if client.IsStatus(err, http.StatusConflict) || client.IsStatus(err, http.StatusNotFound) {
+					r.logf("%s: cancelled in Agora; stopping", tag)
+					cancel(errCancelled)
+					return
+				}
+				if err != nil && rctx.Err() == nil {
+					r.logf("%s: heartbeat: %v", tag, err)
+				}
+			}
+		}
+	}()
+
+	lock := r.agentLock(orStr(run.Agent.ID, run.Agent.Handle))
+	locked := make(chan struct{})
+	go func() { lock.Lock(); close(locked) }()
+	select {
+	case <-locked:
+	case <-rctx.Done():
+		go func() { <-locked; lock.Unlock() }()
+		cancel(nil)
+		<-hbDone
+		r.finishAbandoned(ctx, run, tag, rctx)
+		return
+	}
+	start := time.Now()
+	out, err := r.Execute(rctx, run)
+	lock.Unlock()
+	cancelledByAgora := errors.Is(context.Cause(rctx), errCancelled)
+	cancel(nil)
+	<-hbDone
+	if cancelledByAgora {
+		r.logf("%s: stopped after %s (cancelled)", tag, time.Since(start).Round(time.Second))
+		return
+	}
+	if err != nil && ctx.Err() != nil {
+		err = errors.New("the runner shut down during the run")
+	}
+	r.deliver(context.WithoutCancel(ctx), run, tag, out, err)
+	r.logf("%s: finished after %s", tag, time.Since(start).Round(time.Second))
+}
+
+func (r *Runner) finishAbandoned(ctx context.Context, run *Run, tag string, rctx context.Context) {
+	if errors.Is(context.Cause(rctx), errCancelled) {
+		return
+	}
+	r.deliver(context.WithoutCancel(ctx), run, tag, nil, errors.New("the runner shut down before the run started"))
+}
+
+func short(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}
+
+// Output is what a run produced.
+type Output struct {
+	Text  string
+	Files []string // files to attach
+	// Outbox files are moved to outbox/sent after upload.
+	Outbox map[string]bool
+}
+
+var unsafeRE = strings.NewReplacer("/", "_", "\\", "_", "..", "_", "\x00", "")
+
+func safeName(s, d string) string {
+	s = strings.TrimSpace(unsafeRE.Replace(s))
+	s = strings.TrimLeft(s, ".")
+	if s == "" {
+		return d
+	}
+	return s
+}
+
+// WorkDir is the agent's directory in a room.
+func (r *Runner) WorkDir(run *Run) string {
+	return filepath.Join(r.Dir, safeName(run.Agent.Handle, "agent"), safeName(run.Room.Slug, safeName(run.Room.ID, "room")))
+}
+
+// Execute runs the CLI for a run and collects its answer and files.
+func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
+	rt := run.Agent.Runtime
+	if !slices.Contains(AllRuntimes, rt) {
+		return nil, fmt.Errorf("unknown runtime %q", rt)
+	}
+	bin := r.Detector.Bin(rt)
+	if bin == "" {
+		return nil, fmt.Errorf("%s is not installed on runner %s", rt, r.Name)
+	}
+	work := r.WorkDir(run)
+	outbox := filepath.Join(work, "outbox")
+	if err := os.MkdirAll(outbox, 0o700); err != nil {
+		return nil, err
+	}
+	stateDir := filepath.Join(r.Dir, ".runs", safeName(run.ID, "run"))
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(stateDir)
+
+	mcpURL := run.MCPURL
+	if mcpURL == "" {
+		mcpURL = r.Client.BaseURL + "/mcp"
+	}
+	env := CleanEnv(r.Environ, r.ExtraEnv)
+	codexHome := codexHome(r.Detector.home(), env)
+	agentKey := orStr(run.Agent.ID, run.Agent.Handle)
+	roomKey := orStr(run.Room.ID, run.Room.Slug)
+	maxSeq := run.Trigger.Seq
+	for _, m := range run.Context {
+		maxSeq = max(maxSeq, m.Seq)
+	}
+
+	start := time.Now()
+	sess, resumed := r.state.Get(agentKey, roomKey, rt)
+	var res Result
+	for attempt := 0; ; attempt++ {
+		last := int64(0)
+		if resumed {
+			last = sess.LastSeq
+		}
+		job := &Job{Run: run, WorkDir: work, StateDir: stateDir, Prompt: BuildPrompt(run, last), MCPURL: mcpURL, CodexHome: codexHome}
+		if resumed {
+			job.SessionID = sess.SessionID
+		}
+		inv, err := Build(rt, bin, job)
+		if err != nil {
+			return nil, err
+		}
+		if inv.LastMessage != "" {
+			os.Remove(inv.LastMessage)
+		}
+		stdout, stderr, runErr := r.runCLI(ctx, inv, env, run)
+		if ctx.Err() != nil {
+			if errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
+				return nil, fmt.Errorf("timed out after %s", r.Timeout)
+			}
+			return nil, context.Cause(ctx)
+		}
+		if errors.Is(runErr, context.DeadlineExceeded) {
+			return nil, fmt.Errorf("%s timed out after %s", rt, r.Timeout)
+		}
+		res, err = Parse(rt, stdout, inv)
+		if err == nil && res.Err == "" && runErr == nil {
+			break
+		}
+		if resumed && attempt == 0 {
+			// The saved session may be gone or broken: start a new one.
+			r.logf("run %s: resuming session failed (%s); starting a new session", short(run.ID), describe(runErr, err, res.Err, stderr))
+			_ = r.state.Forget(agentKey, roomKey)
+			resumed = false
+			continue
+		}
+		return nil, fmt.Errorf("%s failed: %s", rt, describe(runErr, err, res.Err, stderr))
+	}
+	if res.SessionID != "" {
+		if err := r.state.Put(agentKey, roomKey, Session{Runtime: rt, SessionID: res.SessionID, LastSeq: maxSeq}); err != nil {
+			r.logf("run %s: saving session: %v", short(run.ID), err)
+		}
+	}
+	out := &Output{Text: res.Text, Outbox: map[string]bool{}}
+	for _, f := range outboxFiles(outbox) {
+		out.Files = append(out.Files, f)
+		out.Outbox[f] = true
+	}
+	if rt == Codex && res.SessionID != "" {
+		out.Files = append(out.Files, newFiles(filepath.Join(codexHome, "generated_images", safeName(res.SessionID, "x")), start)...)
+	}
+	return out, nil
+}
+
+func describe(runErr, parseErr error, reported, stderr string) string {
+	var parts []string
+	if reported != "" {
+		parts = append(parts, reported)
+	}
+	if runErr != nil {
+		parts = append(parts, runErr.Error())
+	}
+	if parseErr != nil && reported == "" {
+		parts = append(parts, parseErr.Error())
+	}
+	if s := strings.TrimSpace(stderr); s != "" && reported == "" {
+		parts = append(parts, lastLines(s, 3))
+	}
+	if len(parts) == 0 {
+		return "no answer"
+	}
+	return strings.Join(parts, ": ")
+}
+
+func lastLines(s string, n int) string {
+	ls := strings.Split(s, "\n")
+	if len(ls) > n {
+		ls = ls[len(ls)-n:]
+	}
+	return strings.Join(ls, " / ")
+}
+
+const maxAttachments = 20
+
+// outboxFiles lists the regular, non-hidden files at the top of the outbox.
+func outboxFiles(dir string) []string {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), ".") || !e.Type().IsRegular() {
+			continue
+		}
+		if fi, err := e.Info(); err != nil || fi.Size() == 0 {
+			continue
+		}
+		out = append(out, filepath.Join(dir, e.Name()))
+	}
+	return out
+}
+
+// newFiles lists regular files in dir changed since t.
+func newFiles(dir string, since time.Time) []string {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range ents {
+		if !e.Type().IsRegular() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		fi, err := e.Info()
+		if err != nil || fi.Size() == 0 || fi.ModTime().Before(since.Add(-time.Second)) {
+			continue
+		}
+		out = append(out, filepath.Join(dir, e.Name()))
+	}
+	return out
+}
+
+// tail keeps the last n bytes written.
+type tail struct {
+	n int
+	b []byte
+}
+
+func (t *tail) Write(p []byte) (int, error) {
+	t.b = append(t.b, p...)
+	if len(t.b) > t.n {
+		t.b = t.b[len(t.b)-t.n:]
+	}
+	return len(p), nil
+}
+
+func (r *Runner) runCLI(ctx context.Context, inv *Invocation, env []string, run *Run) (stdout []byte, stderr string, err error) {
+	rctx, cancel := context.WithTimeout(ctx, r.Timeout)
+	defer cancel()
+	cmd := exec.CommandContext(rctx, inv.Bin, inv.Args...)
+	cmd.Dir = inv.Dir
+	cmd.Env = append(slices.Clone(env), inv.Env...)
+	cmd.Env = append(cmd.Env,
+		TokenEnv+"="+run.Token,
+		"AGORA_RUN_ID="+run.ID,
+		"AGORA_ROOM="+run.roomRef(),
+		"NO_COLOR=1",
+	)
+	var out bytes.Buffer
+	errTail := &tail{n: 8 << 10}
+	cmd.Stdout = &limitWriter{w: &out, n: 64 << 20}
+	cmd.Stderr = errTail
+	setProcessGroup(cmd)
+	cmd.Cancel = func() error { return killGroup(cmd, syscall.SIGTERM) }
+	cmd.WaitDelay = 10 * time.Second
+	err = cmd.Run()
+	if rctx.Err() != nil && ctx.Err() == nil {
+		err = context.DeadlineExceeded
+	}
+	return out.Bytes(), string(errTail.b), err
+}
+
+type limitWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (l *limitWriter) Write(p []byte) (int, error) {
+	if l.n <= 0 {
+		return len(p), nil
+	}
+	q := p
+	if int64(len(q)) > l.n {
+		q = q[:l.n]
+	}
+	n, err := l.w.Write(q)
+	l.n -= int64(n)
+	if err != nil {
+		return n, err
+	}
+	return len(p), nil
+}
+
+// deliver posts the reply (or an error note) with the run token and
+// finishes the run with the runner key.
+func (r *Runner) deliver(ctx context.Context, run *Run, tag string, out *Output, runErr error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	rc := client.New(r.Client.BaseURL, run.Token)
+	rc.HTTP = r.Client.HTTP
+	room := run.roomRef()
+
+	post := func(body string, ids []string) (string, error) {
+		in := map[string]any{"body": body, "attachments": ids}
+		if run.ThreadID != nil && *run.ThreadID != "" {
+			in["thread_id"] = *run.ThreadID
+		}
+		var resp struct {
+			Message struct {
+				ID string `json:"id"`
+			} `json:"message"`
+			ID string `json:"id"`
+		}
+		if _, err := rc.JSON(ctx, "POST", "/api/v1/rooms/"+client.Esc(room)+"/messages", in, &resp); err != nil {
+			return "", err
+		}
+		return orStr(resp.Message.ID, resp.ID), nil
+	}
+	finish := func(status, errMsg, replyID string) {
+		in := map[string]any{"status": status}
+		if errMsg != "" {
+			in["error"] = truncate(errMsg, 2000)
+		}
+		if replyID != "" {
+			in["reply_message_id"] = replyID
+		}
+		if _, err := r.Client.JSON(ctx, "POST", "/api/v1/runner/runs/"+client.Esc(run.ID)+"/finish", in, nil); err != nil {
+			r.logf("%s: finish: %v", tag, err)
+		}
+	}
+	fail := func(err error) {
+		msg := err.Error()
+		r.logf("%s: failed: %s", tag, truncate(msg, 500))
+		if _, perr := post("⚠️ run failed: "+truncate(oneLine(msg), 300), nil); perr != nil {
+			r.logf("%s: posting the error: %v", tag, perr)
+		}
+		finish("failed", msg, "")
+	}
+	if runErr != nil {
+		fail(runErr)
+		return
+	}
+	reply := FinalReply(out.Text)
+	var ids []string
+	var uploaded []string
+	var notes []string
+	for i, f := range out.Files {
+		if i >= maxAttachments {
+			notes = append(notes, fmt.Sprintf("(%d more files not attached)", len(out.Files)-maxAttachments))
+			break
+		}
+		as, _, err := rc.Upload(ctx, room, f, "", "")
+		if err != nil {
+			r.logf("%s: uploading %s: %v", tag, filepath.Base(f), err)
+			notes = append(notes, fmt.Sprintf("(could not attach %s: %s)", filepath.Base(f), truncate(err.Error(), 200)))
+			continue
+		}
+		ids = append(ids, as.ID)
+		uploaded = append(uploaded, f)
+	}
+	if len(notes) > 0 && (reply != "" || len(ids) > 0) {
+		reply = strings.TrimSpace(reply + "\n\n" + strings.Join(notes, "\n"))
+	}
+	if reply == "" && len(ids) == 0 {
+		r.logf("%s: nothing to post (NO_REPLY)", tag)
+		finish("done", "", "")
+		return
+	}
+	id, err := post(reply, ids)
+	if err != nil {
+		fail(fmt.Errorf("posting the reply: %w", err))
+		return
+	}
+	moveSent(uploaded, out.Outbox)
+	r.logf("%s: replied (%d attachments)", tag, len(ids))
+	finish("done", "", id)
+}
+
+// moveSent moves uploaded outbox files into outbox/sent, so they are not
+// attached again.
+func moveSent(files []string, outbox map[string]bool) {
+	for _, f := range files {
+		if !outbox[f] {
+			continue
+		}
+		sent := filepath.Join(filepath.Dir(f), "sent")
+		if os.MkdirAll(sent, 0o700) != nil {
+			continue
+		}
+		dst := filepath.Join(sent, filepath.Base(f))
+		if _, err := os.Stat(dst); err == nil {
+			ext := filepath.Ext(f)
+			dst = filepath.Join(sent, strings.TrimSuffix(filepath.Base(f), ext)+"-"+time.Now().UTC().Format("20060102-150405")+ext)
+		}
+		_ = os.Rename(f, dst)
+	}
+}
