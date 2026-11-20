@@ -229,7 +229,7 @@ func (a *API) addMember(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) removeMember(w http.ResponseWriter, r *http.Request) {
 	rm, ok := a.room(w, r)
-	if !ok || !ownerOnly(w, rm) {
+	if !ok {
 		return
 	}
 	ref := r.PathValue("member")
@@ -239,6 +239,11 @@ func (a *API) removeMember(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		notFound(w)
+		return
+	}
+	// The room's owner removes anyone; an agent's owner may take their agent
+	// out of any room it is in.
+	if !(m.Kind == "agent" && m.OwnerID == principal(r).Person()) && !ownerOnly(w, rm) {
 		return
 	}
 	if err := a.st.RemoveRoomMember(r.Context(), rm.ID, m.ID); err != nil {

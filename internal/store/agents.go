@@ -623,3 +623,28 @@ func (s *Store) MemberKind(ctx context.Context, id string) (kind, owner string, 
 	err = s.Pool.QueryRow(ctx, `SELECT kind, COALESCE(owner_id::text, '') FROM members WHERE id = $1`, id).Scan(&kind, &owner)
 	return kind, owner, notFound(err)
 }
+
+// RoomRun is a run as a room sees it, with who is running.
+type RoomRun struct {
+	Run
+	Agent Author `json:"agent_member"`
+}
+
+// RunsInRoom lists a room's runs: open ones only when active is set, else the
+// latest, newest first.
+func (s *Store) RunsInRoom(ctx context.Context, roomID string, active bool, limit int) ([]RoomRun, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT `+runCols+`, m.id, m.handle, m.name, `+avatarExpr("m")+`, m.kind`+runFrom+`
+		WHERE x.room_id = $1 AND (NOT $2 OR x.status IN ('queued', 'running')) ORDER BY x.created_at DESC LIMIT $3`, roomID, active, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (RoomRun, error) {
+		var x RoomRun
+		err := r.Scan(&x.ID, &x.AgentID, &x.AgentHandle, &x.RoomID, &x.Room, &x.MessageID, &x.ThreadID, &x.Reason, &x.Status, &x.Attempts,
+			&x.ReplyMessageID, &x.Error, &x.CreatedAt, &x.StartedAt, &x.FinishedAt, &x.Agent.ID, &x.Agent.Handle, &x.Agent.Name, &x.Agent.Avatar, &x.Agent.Kind)
+		return x, err
+	})
+}

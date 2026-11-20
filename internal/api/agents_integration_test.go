@@ -200,7 +200,9 @@ func TestAgentsTalkingToAgentsStopAtTheHopLimit(t *testing.T) {
 	if first == nil || second == nil {
 		t.Fatal("expected two runs")
 	}
-	finish := func(c *claimed) { runner.Do("POST", "/api/v1/runner/runs/"+c.Run.ID+"/finish", map[string]any{"status": "done"}) }
+	finish := func(c *claimed) {
+		runner.Do("POST", "/api/v1/runner/runs/"+c.Run.ID+"/finish", map[string]any{"status": "done"})
+	}
 	finish(second)
 	// Agents now ping-pong at the top level until the hop limit holds it.
 	cur := first
@@ -312,4 +314,25 @@ func TestAvatars(t *testing.T) {
 	}
 	e.As(blake).Do("DELETE", "/api/v1/me/avatar", nil).Expect(t, http.StatusNoContent)
 	e.Anon().Do("GET", strings.Split(mine.Member.Avatar, "?")[0], nil).Expect(t, http.StatusUnauthorized)
+}
+
+func TestRoomRunsAndAgentOwnerRemoval(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	brennan, blake := e.Member("brennan"), e.Member("blake")
+	rm := e.Room(blake, "Blakes", brennan)
+	b := e.As(brennan)
+	createAgent(t, b, map[string]any{"handle": "joey", "runtime": "claude"})
+	b.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": "joey"}).Expect(t, http.StatusOK)
+	e.As(blake).Post(rm.Slug, "@joey hi")
+	var out struct {
+		Runs []store.RoomRun `json:"runs"`
+	}
+	e.As(blake).Do("GET", "/api/v1/rooms/"+rm.Slug+"/runs?active=1", nil).Expect(t, http.StatusOK).JSON(t, &out)
+	if len(out.Runs) != 1 || out.Runs[0].Status != "queued" || out.Runs[0].Agent.Handle != "joey" {
+		t.Fatalf("runs %+v", out.Runs)
+	}
+	// Brennan owns Joey but not the room, and may still take Joey out.
+	b.Do("DELETE", "/api/v1/rooms/"+rm.Slug+"/members/joey", nil).Expect(t, http.StatusNoContent)
+	// But Brennan cannot remove Blake from Blake's room.
+	b.Do("DELETE", "/api/v1/rooms/"+rm.Slug+"/members/blake", nil).Expect(t, http.StatusForbidden)
 }

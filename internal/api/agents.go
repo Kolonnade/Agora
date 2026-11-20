@@ -59,7 +59,9 @@ var handleRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,23}$`)
 // reserved handles would be confusing or collide with routes.
 var reservedHandles = []string{"admin", "agora", "all", "channel", "everyone", "here", "me", "room", "system"}
 
-func validHandle(h string) bool { return handleRE.MatchString(h) && !slices.Contains(reservedHandles, h) }
+func validHandle(h string) bool {
+	return handleRE.MatchString(h) && !slices.Contains(reservedHandles, h)
+}
 
 // agentInput is the body of create and update. Pointers distinguish absent
 // fields from empty ones on update.
@@ -678,4 +680,20 @@ func (a *API) runnerFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"run": run})
+}
+
+func (a *API) roomRuns(w http.ResponseWriter, r *http.Request) {
+	rm, ok := a.room(w, r)
+	if !ok {
+		return
+	}
+	runs, err := a.st.RunsInRoom(r.Context(), rm.ID, r.URL.Query().Get("active") != "", int(qint(r, "limit")))
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	if runs == nil {
+		runs = []store.RoomRun{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"runs": runs})
 }
