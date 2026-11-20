@@ -227,7 +227,7 @@ func (r *Runner) heartbeat(ctx context.Context) error {
 		} `json:"agents"`
 	}
 	_, err := r.Client.JSON(ctx, "POST", "/api/v1/runner/heartbeat", map[string]any{
-		"name": r.Name, "hostname": r.Hostname, "version": r.Version, "runtimes": rts,
+		"name": r.Name, "hostname": r.Hostname, "runtimes": rts,
 	}, &out)
 	if err != nil {
 		return err
