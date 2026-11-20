@@ -128,3 +128,61 @@ func TestSmokeOuterSandbox(t *testing.T) {
 		})
 	}
 }
+
+// TestSmokeMCP checks that real CLIs, under the outer sandbox, can call
+// Agora's MCP tools with the run token. It needs a running Agora and a
+// key: AGORA_RUNNER_SMOKE=1 AGORA_SMOKE_URL=http://localhost:8090
+// AGORA_SMOKE_TOKEN=agora_... (any key; whoami needs no scope).
+func TestSmokeMCP(t *testing.T) {
+	url, token := os.Getenv("AGORA_SMOKE_URL"), os.Getenv("AGORA_SMOKE_TOKEN")
+	if os.Getenv("AGORA_RUNNER_SMOKE") != "1" || url == "" || token == "" {
+		t.Skip("set AGORA_RUNNER_SMOKE=1, AGORA_SMOKE_URL and AGORA_SMOKE_TOKEN")
+	}
+	mech, err := OuterSandbox(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	me, _, err := client.New(url, token).Whoami(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle := me.Member.Handle
+	home, _ := os.UserHomeDir()
+	home, _ = filepath.EvalSymlinks(home)
+	root, _ := os.MkdirTemp(home, ".agora-smoke-")
+	t.Cleanup(func() { os.RemoveAll(root) })
+	rts := []string{Claude, Codex}
+	if v := os.Getenv("AGORA_RUNNER_SMOKE_RUNTIMES"); v != "" {
+		rts = strings.Split(v, ",")
+	}
+	for _, rt := range rts {
+		for _, access := range []string{AccessChat, AccessWorkspace} {
+			t.Run(rt+"-"+access, func(t *testing.T) {
+				r := &Runner{Client: client.New(url, "agora_unused0000000000"), Name: "smoke", Dir: filepath.Join(root, rt+access),
+					Detector: &Detector{}, Timeout: 5 * time.Minute, Logf: t.Logf, Outer: mech, Home: home, Environ: os.Environ()}
+				r.Policy.Outer = true
+				os.MkdirAll(r.Dir, 0o700)
+				r.state, _ = LoadState(filepath.Join(r.Dir, "state.json"))
+				run := sampleRun()
+				run.ID = "mcp-" + rt + access
+				run.Token = token
+				run.Agent.Runtime, run.Agent.Access, run.Agent.Model = rt, access, map[string]string{Claude: "haiku"}[rt]
+				run.Agent.Owner = Person{ID: "u-owner", Handle: "brennan"}
+				run.Context = nil
+				run.Trigger = client.Message{ID: "m-1", Seq: 1, Author: client.Author{ID: "u-owner", Handle: "brennan"},
+					Body: "Call the agora MCP tool whoami and reply with only the member handle it returns."}
+				out, err := r.Execute(context.Background(), run)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Logf("%s answered: %s", rt, out.Text)
+				if !strings.Contains(out.Text, handle) {
+					t.Errorf("%s did not get the handle %q from whoami", rt, handle)
+				}
+				if _, err := os.Stat(filepath.Join(r.Dir, ".runs", run.ID, "mcp.json")); err == nil {
+					t.Error("the MCP config with the token outlived the run")
+				}
+			})
+		}
+	}
+}

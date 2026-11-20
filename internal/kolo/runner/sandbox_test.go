@@ -434,3 +434,61 @@ func TestKeychainFor(t *testing.T) {
 		}
 	}
 }
+
+func TestLinkCodexHome(t *testing.T) {
+	real, dir := t.TempDir(), filepath.Join(t.TempDir(), ".codex-home")
+	for _, f := range []string{"AGENTS.md", "auth.json", "config.toml"} {
+		os.WriteFile(filepath.Join(real, f), []byte(f), 0o600)
+	}
+	os.MkdirAll(filepath.Join(real, "sessions"), 0o700)
+	got, err := linkCodexHome(real, dir)
+	if err != nil || got != dir {
+		t.Fatal(got, err)
+	}
+	for _, f := range []string{"auth.json", "config.toml", "sessions"} {
+		if l, err := os.Readlink(filepath.Join(dir, f)); err != nil || l != filepath.Join(real, f) {
+			t.Errorf("%s: %q %v", f, l, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "AGENTS.md")); err == nil {
+		t.Error("the user's global AGENTS.md is visible")
+	}
+	// Codex rewrote auth.json atomically (replacing the link): copy back.
+	os.Remove(filepath.Join(dir, "auth.json"))
+	os.WriteFile(filepath.Join(dir, "auth.json"), []byte("refreshed"), 0o600)
+	future := time.Now().Add(time.Minute)
+	os.Chtimes(filepath.Join(dir, "auth.json"), future, future)
+	relinkCodexHome(real, dir)
+	if b, _ := os.ReadFile(filepath.Join(real, "auth.json")); string(b) != "refreshed" {
+		t.Errorf("auth.json not copied back: %q", b)
+	}
+	if l, _ := os.Readlink(filepath.Join(dir, "auth.json")); l != filepath.Join(real, "auth.json") {
+		t.Error("auth.json not relinked")
+	}
+	// No CODEX_HOME: use it as is.
+	if got, _ := linkCodexHome(filepath.Join(real, "missing"), dir+"2"); got != filepath.Join(real, "missing") {
+		t.Errorf("missing home: %s", got)
+	}
+}
+
+func TestRunnerCodexHomeMirror(t *testing.T) {
+	s := newSetup(t, Codex, `echo "{\"type\":\"thread.started\",\"thread_id\":\"t\"}"
+echo "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"$CODEX_HOME\"}}"`)
+	real := filepath.Join(s.home, ".codex")
+	os.MkdirAll(real, 0o700)
+	os.WriteFile(filepath.Join(real, "AGENTS.md"), []byte("user rules"), 0o600)
+	os.WriteFile(filepath.Join(real, "auth.json"), []byte("{}"), 0o600)
+	run := sampleRun()
+	run.Agent.Runtime = Codex
+	s.runOne(t, run)
+	home := s.f.posts()[0].Body["body"].(string)
+	if home != filepath.Join(s.dir, ".codex-home") {
+		t.Fatalf("CODEX_HOME %q", home)
+	}
+	if _, err := os.Lstat(filepath.Join(home, "AGENTS.md")); err == nil {
+		t.Error("global AGENTS.md visible")
+	}
+	if _, err := os.Readlink(filepath.Join(home, "auth.json")); err != nil {
+		t.Error("auth.json not linked")
+	}
+}

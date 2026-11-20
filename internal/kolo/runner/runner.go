@@ -576,6 +576,20 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	r.noteURL(run)
 	env := CleanEnv(r.Environ, EnvOptions{Runtime: rt, Extra: r.ExtraEnv, Pass: r.PassEnv, Full: run.access() == AccessFull})
 	codexHome := codexHome(r.Detector.home(), env)
+	codexEnvHome := codexHome
+	if rt == Codex {
+		// Agent runs see the user's Codex login and settings, but not the
+		// user's own global AGENTS.md.
+		r.mu.Lock()
+		h, err := linkCodexHome(codexHome, filepath.Join(r.Dir, ".codex-home"))
+		r.mu.Unlock()
+		if err != nil {
+			return nil, fmt.Errorf("preparing CODEX_HOME: %w", err)
+		}
+		codexEnvHome = h
+		env = append(env, "CODEX_HOME="+h)
+		defer func() { r.mu.Lock(); relinkCodexHome(codexHome, h); r.mu.Unlock() }()
+	}
 	agentKey := orStr(run.Agent.ID, run.Agent.Handle)
 	roomKey := orStr(run.Room.ID, run.Room.Slug)
 	maxSeq := run.Trigger.Seq
@@ -609,7 +623,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		if inv.LastMessage != "" {
 			os.Remove(inv.LastMessage)
 		}
-		inv, cleanup, err := r.confine(run, rt, inv, ws, stateDir, codexHome)
+		inv, cleanup, err := r.confine(run, rt, inv, ws, stateDir, codexHome, codexEnvHome)
 		if err != nil {
 			return nil, fmt.Errorf("outer sandbox: %w", err)
 		}
@@ -1030,11 +1044,14 @@ func (r *Runner) netHosts(run *Run, rt string) []string {
 
 // confine wraps an invocation in the outer sandbox and starts the run's
 // network proxy. cleanup stops the proxy.
-func (r *Runner) confine(run *Run, rt string, inv *Invocation, ws *Workspace, stateDir, codexHome string) (*Invocation, func(), error) {
+func (r *Runner) confine(run *Run, rt string, inv *Invocation, ws *Workspace, stateDir, codexHome, codexEnvHome string) (*Invocation, func(), error) {
 	if r.Outer == "" {
 		return inv, func() {}, nil
 	}
 	j := r.jail(rt, ws, stateDir, codexHome)
+	if codexEnvHome != codexHome {
+		j.RW = append(j.RW, codexEnvHome)
+	}
 	if r.keychainFor(run, rt, r.netHosts(run, rt)) {
 		j.ROFiles = append(j.ROFiles, loginKeychain(r.Home))
 	}

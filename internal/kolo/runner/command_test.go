@@ -67,11 +67,18 @@ func TestBuildClaude(t *testing.T) {
 		} `json:"mcpServers"`
 	}
 	v, _ := flagValue(a, "--mcp-config")
-	if err := json.Unmarshal([]byte(v), &cfg); err != nil {
+	if filepath.Dir(v) != j.StateDir {
+		t.Errorf("--mcp-config %s is not in the run's state directory", v)
+	}
+	if fi, err := os.Stat(v); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("mcp config mode: %v %v", fi, err)
+	}
+	b, _ := os.ReadFile(v)
+	if err := json.Unmarshal(b, &cfg); err != nil {
 		t.Fatal(err)
 	}
 	s := cfg.MCPServers["agora"]
-	if s.Type != "http" || s.URL != j.MCPURL || s.Headers["Authorization"] != "Bearer ${AGORA_RUN_TOKEN}" {
+	if s.Type != "http" || s.URL != j.MCPURL || s.Headers["Authorization"] != "Bearer "+j.Run.Token {
 		t.Errorf("mcp config %+v", s)
 	}
 
@@ -122,6 +129,7 @@ func TestBuildCodex(t *testing.T) {
 		`model_reasoning_effort="high"`,
 		`mcp_servers.agora.url="https://agora.example/mcp"`,
 		`mcp_servers.agora.bearer_token_env_var="AGORA_RUN_TOKEN"`,
+		`mcp_servers.agora.default_tools_approval_mode="approve"`,
 		`mcp_servers.node_repl.enabled=false`,
 		`mcp_servers.computer-use.enabled=false`,
 	} {

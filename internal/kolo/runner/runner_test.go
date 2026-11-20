@@ -396,7 +396,8 @@ func TestRunnerUnauthorized(t *testing.T) {
 }
 
 func TestRunnerUsesItsOwnURLAndRidesOutRestarts(t *testing.T) {
-	s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"Back.","session_id":"s"}'`)
+	s := newSetup(t, Claude, `while [ $# -gt 0 ]; do if [ "$1" = --mcp-config ]; then cp "$2" "$(dirname "$0")/mcp.json"; fi; shift; done
+echo '{"type":"result","is_error":false,"result":"Back.","session_id":"s"}'`)
 	s.r.Version = "kolo test"
 	// The server names itself differently (its BASE_URL); the runner keeps
 	// to the URL it was configured with, for MCP too.
@@ -420,8 +421,12 @@ func TestRunnerUsesItsOwnURLAndRidesOutRestarts(t *testing.T) {
 		t.Fatalf("finishes %d", finishes)
 	}
 	args, _ := os.ReadFile(s.argsF)
-	if strings.Contains(string(args), "agora.example") || !strings.Contains(string(args), s.f.URL+"/mcp") {
-		t.Errorf("MCP URL not the configured one:\n%s", args)
+	mcp, _ := os.ReadFile(filepath.Join(s.bin, "mcp.json"))
+	if strings.Contains(string(args), "agora.example") || strings.Contains(string(mcp), "agora.example") || !strings.Contains(string(mcp), s.f.URL+"/mcp") {
+		t.Errorf("MCP URL not the configured one:\n%s\n%s", args, mcp)
+	}
+	if strings.Contains(string(args), run.Token) {
+		t.Error("the token is on the command line")
 	}
 	var hb map[string]any
 	for _, r := range s.f.requests() {

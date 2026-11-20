@@ -139,12 +139,25 @@ func Build(rt, bin string, j *Job) (*Invocation, error) {
 	return nil, fmt.Errorf("unknown runtime %q", rt)
 }
 
-func mcpJSON(url string) string {
+// claudeMCPConfig writes Claude Code's MCP config to a 0600 file in the
+// run's private state directory (never the workspace, never argv) and
+// returns its path. The token is written literally: with
+// CLAUDE_CODE_SUBPROCESS_ENV_SCRUB set, Claude Code no longer expands
+// ${AGORA_RUN_TOKEN} in MCP headers. The runner deletes the directory when
+// the run ends; the token dies with the run anyway.
+func claudeMCPConfig(j *Job) (string, error) {
 	b, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{"agora": map[string]any{
-		"type": "http", "url": url,
-		"headers": map[string]string{"Authorization": "Bearer ${" + TokenEnv + "}"},
+		"type": "http", "url": j.MCPURL,
+		"headers": map[string]string{"Authorization": "Bearer " + j.Run.Token},
 	}}})
-	return string(b)
+	if err := os.MkdirAll(j.StateDir, 0o700); err != nil {
+		return "", err
+	}
+	p := filepath.Join(j.StateDir, "mcp.json")
+	if err := os.WriteFile(p, b, 0o600); err != nil {
+		return "", err
+	}
+	return p, os.Chmod(p, 0o600)
 }
 
 func buildClaude(bin string, j *Job) (*Invocation, error) {
@@ -163,7 +176,11 @@ func buildClaude(bin string, j *Job) (*Invocation, error) {
 		a = append(a, "--add-dir", j.scratch())
 	}
 	// The MCP config names the token by variable; Claude Code expands it.
-	a = append(a, "--strict-mcp-config", "--mcp-config", mcpJSON(j.MCPURL))
+	mcp, err := claudeMCPConfig(j)
+	if err != nil {
+		return nil, err
+	}
+	a = append(a, "--strict-mcp-config", "--mcp-config", mcp)
 	if j.Prompt.System != "" {
 		a = append(a, "--append-system-prompt", j.Prompt.System)
 	}
@@ -244,7 +261,10 @@ func buildCodex(bin string, j *Job) (*Invocation, error) {
 	}
 	a = append(a,
 		"-c", "mcp_servers.agora.url="+tomlString(j.MCPURL),
-		"-c", "mcp_servers.agora.bearer_token_env_var="+tomlString(TokenEnv))
+		"-c", "mcp_servers.agora.bearer_token_env_var="+tomlString(TokenEnv),
+		// exec mode never asks, so MCP calls that need approval fail;
+		// Agora's own tools are pre-approved (only this server's).
+		"-c", `mcp_servers.agora.default_tools_approval_mode="approve"`)
 	for _, s := range codexUserMCPServers(j.CodexHome) {
 		a = append(a, "-c", "mcp_servers."+s+".enabled=false")
 	}
