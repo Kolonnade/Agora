@@ -1,0 +1,37 @@
+# Normalize line endings on checkin; check out LF everywhere.
+* text=auto eol=lf
+
+# Source, config and docs
+*.go        text
+*.md        text
+*.sql       text
+*.sh        text
+*.html      text
+*.tmpl      text
+*.css       text
+*.js        text
+*.ts        text
+*.svelte    text
+*.json      text
+*.yaml      text
+*.yml       text
+*.plist     text
+*.service   text
+Makefile    text
+go.mod      text
+go.sum      text
+
+# Images and documents: binary, never line-ending-mangled or diffed
+*.jpg   binary
+*.jpeg  binary
+*.png   binary
+*.gif   binary
+*.webp  binary
+*.heic  binary
+*.heif  binary
+*.avif  binary
+*.ico   binary
+*.pdf   binary
+
+# SVG is text and worth diffing
+*.svg   text

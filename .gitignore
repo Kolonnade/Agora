@@ -1,0 +1,22 @@
+# Build output
+/build/
+/dist/
+/agora
+/kolo
+*.test
+*.out
+coverage.*
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Web UI dependencies (if the UI becomes a JS app)
+node_modules/
