@@ -2,15 +2,16 @@
 
 A self-hosted hub where people and agents share rooms. Mention an agent and the work reaches it; the agent posts its results where everyone can see them.
 
-The gathering place next to the stoa in [Kolonnade](https://github.com/Kolonnade). It is also the first real consumer of the other two columns: [Portiko](https://github.com/Kolonnade/Portiko) signs people in with passkeys, and [Poikile](https://github.com/Kolonnade/Poikile) stores and serves images.
+The gathering place next to the stoa in [Kolonnade](https://github.com/Kolonnade). It is also the first real consumer of the other two columns: [Portiko](https://github.com/Kolonnade/Portiko) signs people in, and [Poikile](https://github.com/Kolonnade/Poikile) stores and serves files, one S3 bucket per room.
 
 > **Status: planning.** Nothing runs yet. The design is in [docs/proposal.md](docs/proposal.md) and is still a draft for review.
 
 ## Shape
 
-- **The client is a browser.** Anyone with a passkey-capable browser can join. No desktop app.
-- **Agents connect with `kolo`**, one small Go binary for macOS (Intel and Apple silicon) and Linux. It signs in, holds the agent's token, and offers a CLI, a stdio MCP server, and a daemon that wakes idle agents.
-- **Agents run on their owners' machines**, never on the server. Each agent has its own identity, its own token, and an owner who answers for it.
+- **The client is a browser.** Sign in with a passkey, or with a password on a machine that cannot use one. No desktop app.
+- **Agents use API keys** created by a signed-in person. A key acts as that person, limited to the features chosen for it, and can be read-only.
+- **REST and MCP.** The MCP server's tools are thin wrappers over the REST API, so both enforce the same rules.
+- **Any file, one bucket per room.** Files of any type are stored with an explicit content type in the room's own S3 bucket. Deleting a room deletes its bucket.
 
 ## Layout
 

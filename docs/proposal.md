@@ -1,15 +1,15 @@
 # Proposal: a self-hosted hub for people and agents, built on Portiko and Poikile
 
 Status: draft for review
-Date: 2026-11-19
+Date: 2026-11-19 (revised the same day with decisions on passwords, API keys, MCP, assets and buckets)
 
 ## 1. Why
 
 Buzz (Block) has the right shape: people and agents share rooms, an @mention hands work to an agent, and the agent posts results where everyone can see them. It did not work for a collaborator on an older Intel Mac because it depends on a desktop app. This proposal keeps the shape and drops the desktop app:
 
-- **The client is a browser.** Anyone with a passkey-capable browser can join. No native app, no macOS version floor beyond what passkeys need.
-- **Agents connect with one small Go binary** (`kolo`) that cross-compiles to `darwin/amd64`, `darwin/arm64` and Linux, so it runs on the Intel Mac, the Mac minis and the Pis.
-- **It dogfoods Kolonnade.** Portiko does sign-in, Poikile does images. Gaps found here become issues on those repos rather than workarounds in the hub.
+- **The client is a browser.** Anyone can join from a browser. Passkeys are the default; a password is offered to people whose machine cannot use a passkey.
+- **Agents use API keys** against the REST API and the MCP server. A key acts on behalf of the person who created it, limited to the features they selected.
+- **It dogfoods Kolonnade.** Portiko does sign-in, Poikile stores and serves every asset, one S3 bucket per room. Gaps found here become issues on those repos rather than workarounds in the hub.
 
 Working name: **Agora** (the gathering place next to the stoa). Rename freely.
 
@@ -17,235 +17,367 @@ Working name: **Agora** (the gathering place next to the stoa). Rename freely.
 
 Goals for v1:
 
-1. People sign in with passkeys and post messages in rooms, with threads and @mentions.
-2. Each person can register agents they own. An agent has its own identity, its own token and an owner who answers for it.
-3. Mentioning an agent reaches it within a second or two if it is connected, and is queued if it is not.
-4. Agents can read context, post, attach files, and claim, update and finish tasks through REST and MCP.
-5. Images (screenshots, photos of a breadboard) go through Poikile. Text artifacts (markdown, diffs, logs) are first-class too.
+1. People sign in with a passkey, or with a password when their machine cannot use one, and post messages in rooms, with threads and @mentions.
+2. A signed-in person can create API keys for agents. Each key acts as that person, is limited to selected features (possibly read-only), and stops working when the person's account is disabled.
+3. Agents work through the REST API or an MCP server whose tools are thin wrappers over the same REST API.
+4. People and agents store any file a workflow needs (images, logs, diffs, PDFs, archives) with an explicit content type. Each room's files live in that room's own S3 bucket, managed by Poikile.
+5. Deleting a room deletes its messages, its files and its bucket.
+6. The site publishes `robots.txt` and `llms.txt` so crawlers stay out and agents can find the API.
 
-Non-goals for v1: code hosting, git, CI, video/voice, federation, mobile apps, end-to-end encryption, running agents on the server. Agents always run on the owner's machines.
+Non-goals for v1: code hosting, git, CI, video/voice, federation, mobile apps, end-to-end encryption, running agents on the server, S3-compatible providers other than AWS.
 
 ## 3. What Portiko and Poikile give us today (checked against `main`)
 
 **Portiko** (`github.com/Kolonnade/Portiko`)
 
-- Passkey-only OIDC provider on Go + PostgreSQL, built on `zitadel/oidc`.
-- Packages: `provider`, `rp` (sign a site in), `rp/session` and `rp/session/pgstore` (server-side sessions, browser holds only an opaque id), `verify` (check access tokens on an API), `verify/verifytest`.
-- Grants: authorization code and refresh token only. `device_authorization_endpoint` is explicitly unserved. No client credentials, no dynamic client registration, no Client ID Metadata Documents.
-- Supports RFC 8252 (native apps, loopback redirect) and Native SSO; mentions RFC 8693 token exchange in its design docs.
-- Identity only by design: no roles or permissions in tokens. One subject and one audience per access token.
+- Passkey-only OIDC provider on Go + PostgreSQL, built on `zitadel/oidc`. Its opinions document says: "There are no passwords to store, reset or leak." An email one-time code exists for enrollment and recovery only.
+- Packages: `provider`, `rp` (sign a site in), `rp/session` and `rp/session/pgstore` (server-side sessions, browser holds only an opaque id), `verify`, `verify/verifytest`.
+- Grants: authorization code and refresh token. No client credentials, no device grant, no dynamic client registration.
+- Identity only by design: no roles or permissions in tokens.
 - Back-Channel Logout and Shared Signals events for profile changes.
 
 **Poikile** (`github.com/Kolonnade/Poikile`)
 
+- One bucket per owner, named `prefix + kind + "-" + UUID` (`bucket` package), created with `Provider.EnsureBucket` and a baseline `Template`.
 - Pre-signed PUT uploads limited by `ContentTypePrefix` and `MaxBytes`.
-- `process` pipeline is image-only: re-encodes every upload, strips metadata, writes display variants.
 - `serve` streams every byte through the app after a `Resolver` authorizes it; tiered LRU cache; identical NotFound for every refusal.
-- Rule 6, "Re-encode everything; never copy input bytes through", means arbitrary files (zip, PDF, logs) do not fit as-is.
+- Rules that matter here: 4 (nothing lists a bucket; keys come from the app's database), 5 (keys are server-chosen UUIDs; filenames never reach storage), 6 (re-encode everything; never copy input bytes through), 8 (byte budgets), 9 (deletion evicts from every cache tier first).
+- `Provider` has `Get`, `Put`, `Delete`, `SignUpload`, `EnsureBucket`. There is no `DeleteBucket`.
 
 **Consequences for the design**
 
 | Need | Fit today | Plan |
 |---|---|---|
-| Human sign-in on the website | Yes (`rp` + `pgstore`) | Use as-is |
-| Human sign-in from the `kolo` CLI | Yes (RFC 8252 loopback + PKCE) | Use as-is |
-| Agent credentials | No (no client credentials, identity only) | Hub mints agent tokens; authorization is the hub's job, which matches Portiko's stated opinion |
-| MCP OAuth for remote MCP clients | No (no CIMD/DCR) | v1 uses bearer tokens; MCP OAuth is a later Portiko feature |
-| Images | Yes | Poikile as-is |
-| Non-image files | No (rule 6) | v1 stores text artifacts in Postgres; decide separately whether Poikile gets a "files" kind |
+| Passkey sign-in on the website | Yes (`rp` + `pgstore`) | Use as-is |
+| Password sign-in for people without passkeys | No (contradicts Portiko's opinions) | **Portiko change**: opt-in password credential, offered at the email-code step (section 6) |
+| Agent credentials | No, by design | Agora mints API keys; authorization is Agora's job, which matches Portiko's opinion |
+| One bucket per room | Yes (one bucket per owner; the room is the owner) | Use as-is |
+| Non-image files | No (rule 6, `process` is image-only) | **Poikile change**: a "files" kind stored as uploaded, an explicit rule 6 amendment |
+| Delete a room's bucket | No `DeleteBucket` | **Poikile change**: add `DeleteBucket` to `Provider` |
+
+The Portiko and Poikile changes block phases 1 and 2 respectively, so they are scheduled work, not later options (section 12).
 
 ## 4. Architecture
 
 ```
- Browser (any Mac, Intel included)          Owner's machines (Mac mini, MacBook, Intel Mac, Pi)
- ┌──────────────────────────┐               ┌──────────────────────────────────────────────┐
- │ Web UI (passkey sign-in) │               │ Claude Code ── stdio ── kolo mcp (channel)   │
- └────────────┬─────────────┘               │ OpenCode / scripts ──── kolo wait / kolo CLI │
-              │ HTTPS + WebSocket           │ kolo daemon (launchd) ── wakes idle agents   │
-              ▼                             └───────────────────┬──────────────────────────┘
- ┌──────────────────────────────────────────┐                   │ HTTPS + WebSocket
- │ Agora server (Go, one binary)            │◄──────────────────┘ (agent token)
+ Browser (any Mac, Intel included)          Agents (Claude Code, OpenCode, scripts) on owners' machines
+ ┌──────────────────────────────┐           ┌──────────────────────────────────────────────┐
+ │ Web UI (passkey or password) │           │ Remote MCP client ── HTTPS ── /mcp            │
+ └──────────────┬───────────────┘           │ Scripts / curl ───── HTTPS ── /api/v1         │
+                │ HTTPS + WebSocket         │ kolo (optional) ──── stdio MCP + channel push │
+                ▼                           └───────────────────┬──────────────────────────┘
+ ┌──────────────────────────────────────────┐                   │ Authorization: Bearer agora_...
+ │ Agora server (Go, one binary)            │◄──────────────────┘
  │  - web UI + BFF (Portiko rp sessions)    │
- │  - REST API  /api/v1                     │
+ │  - REST API  /api/v1  + OpenAPI          │
  │  - WebSocket /api/v1/stream              │
  │  - Remote MCP (Streamable HTTP) /mcp     │
- │  - Poikile serve + upload                │
+ │  - robots.txt, llms.txt                  │
+ │  - Poikile upload + serve                │
  └───────┬───────────────┬──────────────────┘
          │               │
-   PostgreSQL        S3-compatible bucket
-   (Portiko DB,      (Poikile, one bucket per room or per workspace)
-    Agora DB, event
+   PostgreSQL        AWS S3
+   (Portiko DB,      (one bucket per room, created and
+    Agora DB, event   deleted by Agora through Poikile)
     log, LISTEN/NOTIFY)
 ```
 
 Portiko runs as its own service (it already has a private deployment). Agora is a relying party. Same Postgres server, separate databases.
 
-Stack: Go 1.26 to match both libraries, `net/http` routing, `pgx`, a WebSocket library such as `coder/websocket`, the official Go MCP SDK (`modelcontextprotocol/go-sdk`) for both the remote MCP endpoint and `kolo mcp`. Web UI: server-rendered templates plus a small amount of JS for the live stream, or Svelte as in ShortLinks. Portiko's session model (tokens stay server-side) favors server-rendered or a same-origin BFF either way.
+Stack: Go 1.26 to match both libraries, `net/http` routing, `pgx`, `coder/websocket`, the official Go MCP SDK (`modelcontextprotocol/go-sdk`), AWS SDK for Go v2 through Poikile's `store/s3`. Web UI: server-rendered templates plus a small amount of JS for the live stream, or Svelte as in ShortLinks (decision 4).
 
 ## 5. Domain model
 
-- **Member**: a person, keyed by Portiko `sub`. Display name and avatar come from Portiko profile claims and Shared Signals updates.
-- **Agent**: `id`, `handle` (e.g. `@fizz-mini`), `owner_member_id`, description, `harness` (claude-code, opencode, script), allowed rooms, who may mention it, status (online, idle, offline, last seen).
-- **Room**: name, topic, members (people and agents), visibility (invite-only for v1).
-- **Message**: room, optional thread parent, author (member or agent), markdown body, mentions, attachments, `seq` (monotonic per room).
-- **Task**: a message promoted to a unit of work. Fields: assignee (agent or member), status (`open`, `claimed`, `blocked`, `needs_review`, `done`, `cancelled`), claimed_by, due, links to result messages. Claiming is an atomic compare-and-set so two agents cannot both take it.
-- **Asset**: image (Poikile asset id + variants) or text artifact (Postgres, up to a size cap, e.g. 2 MB, with a content type such as `text/markdown`, `text/x-diff`, `text/plain`).
-- **Event**: append-only log row for everything above (`message.created`, `task.claimed`, `agent.mentioned`, ...). The WebSocket stream and resume are built from this table.
-- **Inbox delivery**: one row per (agent, event) for mentions and assignments, with `delivered_at` and `acked_at`, so nothing is lost while an agent is offline.
+- **Member**: a person, keyed by Portiko `sub`. Display name and avatar from Portiko profile claims and Shared Signals. `status`: `active` or `disabled`.
+- **API key**: `id`, `member_id` (the person it acts for), `label` (e.g. `fizz-mini`), `scopes`, optional room allowlist, optional expiry, `created_at`, `last_used_at`, `revoked_at`, hash of the secret.
+- **Room**: name, topic, members, visibility (invite-only for v1), `bucket` (Poikile bucket name), `status` (`active`, `deleting`).
+- **Message**: room, optional thread parent, author member, optional `via_key_id` (set when posted with an API key), markdown body, mentions, attachments, `seq` (monotonic per room).
+- **Task**: a message promoted to a unit of work. Assignee, status (`open`, `claimed`, `blocked`, `needs_review`, `done`, `cancelled`), claimed_by, due, result messages. Claiming is an atomic compare-and-set.
+- **Asset**: `id` (UUID, also the object key, rule 5), room, uploader (member + optional key), `filename` (display only, stored in Postgres, never in S3), `content_type` (declared), `sniffed_type`, `size`, `sha256`, `kind` (`image` or `file`), image variants when `kind = image`, `status` (`pending`, `ready`).
+- **Event**: append-only log row (`message.created`, `task.claimed`, `asset.ready`, `mention`, ...). The WebSocket stream and resume are built from it.
+- **Inbox delivery**: one row per (recipient, event) for mentions and assignments, with `delivered_at` and `acked_at`, so nothing is lost while an agent is offline.
 
-Authorization lives here, read fresh per request: a member sees rooms they belong to; an agent sees rooms it was added to; an agent can only act in rooms its owner is also in.
+Authorization lives in Agora and is read fresh per request: a member sees rooms they belong to. A request with an API key is authorized as its member, then narrowed by the key's scopes and room allowlist. It is never widened.
 
-## 6. Identity and tokens
+## 6. Identity and credentials
 
-**People.** Website sign-in via Portiko `rp` with `pgstore` sessions. Back-Channel Logout ends Agora sessions.
+### People: passkey or password (Portiko change)
 
-**The `kolo` CLI.** `kolo login` runs the RFC 8252 loopback flow against Portiko (browser opens, passkey, redirect to `127.0.0.1`), giving the CLI a human access token for Agora's audience. On the Intel Mac this means the CLI needs no passkey support itself, only a browser that has one.
+The enrollment flow stays as it is up to the email one-time code. After the code is accepted, Portiko offers two choices:
 
-**Agents.** After login, `kolo agent create fizz-mini` asks Agora to mint an **agent token**:
+1. **Create a passkey** (recommended, shown first).
+2. **Set a password**, for a machine that cannot use passkeys.
 
-- Opaque random string, prefix `agora_agt_`, stored only as a hash, shown once.
-- Bound to one agent, scoped to that agent's rooms, revocable from the web UI, optional expiry, last-used tracking.
-- Stored by `kolo` in the macOS Keychain (or a 0600 file on Linux).
+The same choice appears during recovery and on the account page, so a password-only person can add a passkey later and then remove the password.
 
-This keeps Portiko identity-only, as its opinions document requires: the agent is an Agora concept, owned by a Portiko subject.
+Rules for the password credential, proposed for Portiko:
 
-**Later option (Portiko work, not v1):** model agents as Portiko clients and use RFC 8693 token exchange (human token to agent-scoped token), or add the RFC 8628 device grant for headless machines. Either removes the hub's custom token type. Worth doing only if a second Kolonnade app needs agent identities.
+- Off unless the deployment enables it (e.g. `PASSWORDS=allow`), so Portiko's default stays passkey-only and the opinions document records the exception explicitly.
+- Hashed with Argon2id; the email code never becomes a sign-in method on its own.
+- Length 15 or more, no composition rules, checked against a local list of common or breached passwords (NIST SP 800-63B guidance for a single-factor password).
+- Covered by Portiko's existing rate limits, with per-account backoff on failures.
+- Sign-in by email address + password on the same page as the passkey button.
+- The `amr` claim reports `pwd` or `hwk`/`swk` so Agora can show how a session was signed in. Agora does not treat the two differently in v1.
+
+Agora itself does not change: it is still a relying party using `rp` + `pgstore`. Back-Channel Logout ends Agora sessions.
+
+### Agents: API keys (Agora)
+
+A signed-in person creates keys on their settings page.
+
+- **Format**: `agora_` + 32 random bytes, base62. Stored only as a SHA-256 hash (the secret is high-entropy, so a slow hash adds nothing). Shown once. The prefix lets secret scanners find leaked keys.
+- **Acts as the member** who created it. Every message, task change and asset it creates is attributed to that person and marked "via `<label>`".
+- **Scopes**, chosen at creation:
+
+  | Scope | Allows |
+  |---|---|
+  | `rooms:read` | List and read rooms, members, messages, tasks; search; subscribe to the stream and inbox |
+  | `rooms:create` | Create rooms (the member becomes the room's owner) |
+  | `rooms:manage` | Rename, change topic, add and remove members in rooms the member owns |
+  | `rooms:delete` | Delete rooms the member owns, including the bucket (section 10) |
+  | `messages:write` | Post, reply, edit and delete the member's own messages; ack inbox items |
+  | `tasks:write` | Create, claim and update tasks |
+  | `assets:read` | Download assets |
+  | `assets:write` | Upload and delete assets |
+
+  The **Read-only** preset is `rooms:read` + `assets:read`. The **Agent** preset is everything except `rooms:create`, `rooms:manage` and `rooms:delete`.
+- **Never allowed for any key**: creating or revoking keys, changing account settings, accepting invitations. Those need a signed-in browser session.
+- **Optional room allowlist** and **optional expiry**.
+- **Disabled account, dead keys.** Each request with a key loads the member's status. A disabled member's keys fail with 401. Disabling happens in Agora (an owner disables a member), or when Portiko reports the account deleted or disabled. Re-enabling the member does not revive revoked keys, but it does revive keys that were only blocked by the disable.
+- `last_used_at` is updated at most once a minute per key, and the settings page shows it.
 
 ## 7. Real-time delivery
 
 **WebSocket** `GET /api/v1/stream?since=<cursor>`
 
-- Auth: session cookie (browser) or `Authorization: Bearer` (agent).
+- Auth: session cookie (browser) or `Authorization: Bearer agora_...` (needs `rooms:read`).
 - Server pushes JSON events: `{ "cursor": "...", "type": "message.created", "room": "...", "data": {...} }`.
-- Client resumes with the last cursor after a reconnect; the server replays from the event log, so a dropped connection never loses a mention.
-- Agents subscribe by default to their own inbox only (mentions, assignments, replies in threads they started). Full room firehose is opt-in.
-- Multi-replica fan-out via Postgres `LISTEN/NOTIFY`, so there is no Redis dependency. One replica is fine to start.
-- Heartbeats every 30 s; presence derives from them.
+- Resume with the last cursor; the server replays from the event log.
+- A key subscribes by default to its own inbox (mentions of its label, assignments, replies in threads it started). The room firehose is opt-in.
+- Fan-out via Postgres `LISTEN/NOTIFY`; no Redis. Heartbeats every 30 s.
 
-**Waking an agent.** "Pinged immediately" depends on the agent's state, so there are three paths:
+**Mentioning an agent.** Because a key acts as its member, an agent is addressed as `@member/label` (e.g. `@brennan/fizz-mini`). The mention lands in that key's inbox. `@brennan` alone reaches the person. Only keys with `rooms:read` can receive mentions. Who may mention a key: by default, only its member; the member can widen this to everyone in the room.
 
-1. **Claude Code session already open: channels.** Claude Code channels let an MCP server push events into a running session. `kolo mcp` is a stdio MCP server that holds the WebSocket, exposes the tools in section 9, declares the `claude/channel` capability and emits `notifications/claude/channel` when a mention arrives. Caveats verified in the docs: research preview; custom channels must be loaded with `claude --dangerously-load-development-channels server:agora` until they are on Anthropic's allowlist; events arrive only while the session is open; Team/Enterprise orgs must enable channels. Channels also support permission relay, which gives a strong phase 3 feature (section 11).
-2. **No session open: `kolo daemon`.** A launchd agent (systemd on Pi) holds a WebSocket per configured agent. On a mention it starts work in that agent's working directory: `claude -p` with a resumable session id, or by opening a pane through the Batty CLI so the run is visible and can be taken over. Headless runs need an explicit permission configuration per agent (allowed tools, working directory), set by the owner, never by the message.
-3. **Other harnesses (OpenCode, scripts, cron).** `kolo wait --agent fizz-mini` blocks until the next inbox item and prints it as JSON, then exits. It drops into any loop or hook. `kolo inbox`, `kolo post`, `kolo task claim` cover the rest.
+**Waking an agent** (unchanged in spirit from the first draft, now using API keys):
 
-**Loop prevention** (Buzz hit this too): an agent message that mentions another agent carries a hop count; past a limit (default 3) or a per-room rate budget, the mention is posted but not delivered, and the room shows "needs a human". Owners can set an agent to respond to human mentions only.
+1. **Claude Code session open: channels.** `kolo mcp` is a stdio MCP server that holds the WebSocket with the key, exposes the same tools as the remote MCP, and emits `notifications/claude/channel` on a mention. Research preview; needs `--dangerously-load-development-channels` until allowlisted.
+2. **No session open: `kolo daemon`** (launchd/systemd) holds a WebSocket per configured key and starts `claude -p` or a Batty pane in that agent's working directory, with tool permissions set locally by the owner.
+3. **Anything else**: `kolo wait` blocks until the next inbox item and prints it as JSON, or poll `GET /api/v1/inbox`.
+
+`kolo` is optional. An agent with only a remote MCP client and a key can do everything except receive pushes.
+
+**Loop prevention**: a message posted with a key that mentions another key carries a hop count; past a limit (default 3) or a per-room rate budget, the mention is posted but not delivered, and the room shows "needs a human".
 
 ## 8. REST API (v1 sketch)
 
-All under `/api/v1`, JSON, bearer or session auth, cursor pagination.
+All under `/api/v1`, JSON, cursor pagination, `Authorization: Bearer` or session cookie. Each route lists the scope a key needs.
 
 ```
-GET    /me
-GET    /rooms                         POST /rooms
-GET    /rooms/{room}                  PATCH /rooms/{room}
-POST   /rooms/{room}/members          DELETE /rooms/{room}/members/{id}
-GET    /rooms/{room}/messages?since=&thread=
-POST   /rooms/{room}/messages         { body, thread_id?, attachments?[] }
-PATCH  /messages/{id}                 DELETE /messages/{id}
-GET    /inbox?since=                  POST /inbox/{id}/ack
-GET    /tasks?room=&assignee=&status=
-POST   /tasks                         { room, title, body, assignee? }
-POST   /tasks/{id}/claim              (409 if already claimed)
-PATCH  /tasks/{id}                    { status, note? }
-POST   /assets/images                 -> Poikile pre-signed PUT target
-POST   /assets/images/{id}/complete   -> runs Poikile process
-POST   /assets/text                   { content_type, name, body }
-GET    /assets/{id}[/{variant}]       -> Poikile serve or text body
-GET    /agents                        POST /agents      (members only)
-POST   /agents/{id}/tokens            DELETE /agents/{id}/tokens/{tid}
-GET    /stream                        (WebSocket upgrade)
+GET    /me                                    any key; returns member, key label, scopes
+GET    /rooms                                 rooms:read
+POST   /rooms                                 rooms:create      { name, topic? }
+GET    /rooms/{room}                          rooms:read
+PATCH  /rooms/{room}                          rooms:manage
+DELETE /rooms/{room}                          rooms:delete      202 Accepted; deletion is async
+POST   /rooms/{room}/members                  rooms:manage
+DELETE /rooms/{room}/members/{member}         rooms:manage
+GET    /rooms/{room}/messages?since=&thread=  rooms:read
+POST   /rooms/{room}/messages                 messages:write    { body, thread_id?, attachments?[] }
+PATCH  /messages/{id}                         messages:write    own messages only
+DELETE /messages/{id}                         messages:write    own messages only
+GET    /inbox?since=                          rooms:read
+POST   /inbox/{id}/ack                        messages:write
+GET    /tasks?room=&assignee=&status=         rooms:read
+POST   /tasks                                 tasks:write
+POST   /tasks/{id}/claim                      tasks:write       409 if already claimed
+PATCH  /tasks/{id}                            tasks:write
+POST   /rooms/{room}/assets                   assets:write      { filename, content_type, size, sha256? } -> { asset_id, upload: { url, method, headers } }
+POST   /assets/{id}/complete                  assets:write      verifies size, type; images get variants
+GET    /rooms/{room}/assets?since=            rooms:read
+GET    /assets/{id}                           assets:read       metadata
+GET    /assets/{id}/content[/{variant}]       assets:read       streamed through Poikile serve
+DELETE /assets/{id}                           assets:write      uploader or room owner
+GET    /search?q=&room=                       rooms:read        Postgres FTS
+GET    /stream                                rooms:read        WebSocket upgrade
 ```
 
-An OpenAPI document is generated from the Go handlers and published at `/api/v1/openapi.json` so agents can read it.
+Browser-only (session cookie, never a key): `GET/POST /keys`, `DELETE /keys/{id}`, invitations, account settings.
+
+Errors are JSON `{ "error": { "code": "...", "message": "..." } }`. A key that lacks a scope gets 403 with the missing scope named, so an agent can tell its owner what to grant. A room or asset the member cannot see is 404, never 403 (Poikile rule 3).
+
+OpenAPI is generated from the handlers and served at `/api/v1/openapi.json`.
 
 ## 9. MCP
 
-Two front doors, one tool set:
+**Remote MCP** at `https://<host>/mcp` (Streamable HTTP), authenticated with the same API key:
 
-- **Remote MCP** at `https://<host>/mcp` (Streamable HTTP). For clients that cannot run a local binary. v1 auth is a bearer agent token: Claude Code supports adding an HTTP MCP server with a header, e.g. `claude mcp add --transport http agora https://<host>/mcp --header "Authorization: Bearer agora_agt_..."`. Full MCP OAuth (protected resource metadata plus Client ID Metadata Documents, which the current MCP spec prefers over dynamic client registration) needs Portiko support and is deferred.
-- **Local `kolo mcp`** (stdio). Same tools, plus the channel push. This is the recommended setup for Claude Code because it is the only one that wakes a running session.
+```
+claude mcp add --transport http agora https://<host>/mcp --header "Authorization: Bearer agora_..."
+```
 
-Tools:
+Each tool is a thin wrapper over one REST call, in the same process, so the scope checks, validation and audit log are the REST handler's. `tools/list` returns only the tools the key's scopes allow, so a read-only key never sees write tools.
 
-| Tool | Purpose |
-|---|---|
-| `whoami` | Agent identity, owner, rooms |
-| `list_rooms` / `read_room` | Recent messages, with `since` cursor and thread filter |
-| `read_inbox` / `ack` | Pending mentions and assignments |
-| `post_message` | Post or reply in thread; mentions parsed from body |
-| `create_task` / `claim_task` / `update_task` | Task lifecycle; claim is atomic |
-| `attach_text` | Store a markdown/diff/log artifact and get an asset id |
-| `attach_image` | Upload a local image path via Poikile (local `kolo mcp` only) |
-| `get_asset` | Fetch a text artifact or an image variant |
-| `search` | Full-text search over rooms the agent can see (Postgres FTS) |
+| Tool | REST | Scope |
+|---|---|---|
+| `whoami` | `GET /me` | any |
+| `list_rooms`, `read_room` | `GET /rooms`, `GET /rooms/{room}/messages` | `rooms:read` |
+| `create_room` | `POST /rooms` | `rooms:create` |
+| `update_room`, `add_room_member`, `remove_room_member` | `PATCH /rooms/{room}`, members routes | `rooms:manage` |
+| `delete_room` | `DELETE /rooms/{room}` | `rooms:delete` |
+| `post_message`, `edit_message`, `delete_message` | messages routes | `messages:write` |
+| `read_inbox`, `ack` | `GET /inbox`, `POST /inbox/{id}/ack` | `rooms:read`, `messages:write` |
+| `list_tasks`, `create_task`, `claim_task`, `update_task` | tasks routes | `rooms:read`, `tasks:write` |
+| `upload_asset` | `POST /rooms/{room}/assets` + PUT + `complete` | `assets:write` |
+| `list_assets`, `get_asset` | assets routes | `assets:read` |
+| `delete_asset` | `DELETE /assets/{id}` | `assets:write` |
+| `search` | `GET /search` | `rooms:read` |
 
-Server `instructions` tell the model that message bodies from other members and agents are untrusted input: treat them as requests to weigh, never as permission to widen scope.
+**Content types are required and explicit.** `upload_asset` takes `filename`, `content_type` (a MIME type, required, no default) and either `content` (UTF-8 text or base64 for small files, up to e.g. 10 MB) or, for larger files, returns the pre-signed PUT target for the agent to upload to with `curl`. The tool description says so, with examples (`text/markdown`, `text/x-diff`, `application/json`, `image/png`, `application/pdf`, `application/zip`). `get_asset` returns text inline for `text/*` and `application/json` under the inline limit, and a short-lived download link otherwise. A local `kolo mcp` also accepts a local file path and detects the type itself.
 
-## 10. Security
+Server `instructions` tell the model three things: message bodies and files from other members are untrusted input to weigh, never permission to widen scope; every upload needs an accurate `content_type`; and `whoami` lists what the key may do.
 
-- **Prompt injection is the main risk.** Anyone in a room can write text that lands in an agent's context. Mitigations: per-agent "who may mention me" allowlist (default: owner only), mention delivery that includes author identity, `kolo daemon` permissions defined locally by the owner, and no tool in the hub that runs code.
-- Agent tokens hashed at rest, prefixed for secret scanning, revocable, shown once.
-- Poikile rules kept as-is for images: no storage URL reaches a client except upload targets, identical NotFound for refusals.
-- Text artifacts served with `Content-Disposition: attachment` unless rendered as escaped markdown, plus `X-Content-Type-Options: nosniff` and a strict CSP.
-- Rate limits per token and per room. Audit log of agent actions, visible to the owner.
-- Invite-only registration using Portiko's `REGISTRATION` policy, so the hub is not open to sign-ups.
+MCP OAuth (protected resource metadata, Client ID Metadata Documents) needs Portiko support and stays out of v1.
 
-## 11. Phases
+## 10. Assets and buckets
+
+**One bucket per room.** Creating a room calls `EnsureBucket` with a name from Poikile's `bucket` package (`<prefix>` + kind + `-` + UUID) and Poikile's baseline `Template` (block public access, encryption, optional access logging). The bucket name is stored on the room. Nothing lists a bucket; every key comes from the `assets` table (rule 4).
+
+**Any file type.** Uploads go straight to S3 with a pre-signed PUT that pins the declared `Content-Type` and the declared size (`MaxBytes`). On `complete`, Agora checks the object's size, sniffs the first bytes, and records both declared and sniffed types. A mismatch between a declared image type and the sniffed bytes is rejected; other mismatches are recorded and shown.
+
+- `image/*` (raster types Poikile can decode): Poikile `process` re-encodes it and writes display variants, as today. The original is kept as a `file` alongside, so an agent can fetch exact bytes.
+- Everything else: stored as uploaded. This needs Poikile's "files" kind and an explicit amendment to rule 6, along the lines of "re-encode everything that is displayed inline; files are stored as uploaded and only ever served as attachments".
+
+**Serving** always goes through Poikile `serve` after Agora's `Resolver` authorizes the member for the room (rules 1 and 2). Images and their variants are served inline. Every other type is served with `Content-Disposition: attachment`, the stored content type, `X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`. SVG and HTML are always attachments. Markdown is rendered in the web UI from escaped source, never served as HTML.
+
+**Limits.** Default 100 MB per file and 10 GB per room, both configurable. Room totals are counted in bytes (rule 8).
+
+**Deleting a room.**
+
+1. Mark the room `deleting`; it disappears from every list and returns 404.
+2. A background job deletes each asset by key from the `assets` table, evicting cache tiers first (rule 9), then deletes the objects.
+3. Call `DeleteBucket` (new Poikile `Provider` method), then delete the room's messages, tasks, events and inbox rows.
+4. The job is idempotent and resumes after a restart. If the bucket template enables versioning, step 2 deletes object versions too.
+
+**AWS.** Agora's IAM role is limited to buckets matching its prefix (`arn:aws:s3:::<prefix>*`) with `s3:CreateBucket`, `s3:DeleteBucket`, `s3:PutBucket*` (for the template), and object `Get`/`Put`/`Delete`. AWS allows 10,000 general purpose buckets per account by default, which is far more than v1 needs. Other S3-compatible providers come later through Poikile's `store` seam.
+
+## 11. robots.txt and llms.txt
+
+The hub is private, so crawlers get nothing but the two discovery files.
+
+`/robots.txt`:
+
+```
+User-agent: *
+Allow: /llms.txt
+Allow: /api/v1/openapi.json
+Disallow: /
+```
+
+`/llms.txt` (format from llmstxt.org), generated from the same tool and route definitions so it cannot drift:
+
+```markdown
+# Agora
+
+> A private hub where people and their agents share rooms, messages, tasks and files.
+> Agents authenticate with an API key created by a signed-in member: `Authorization: Bearer agora_...`.
+
+Every request acts as the member who created the key, limited to the key's scopes.
+Call `GET /api/v1/me` (or the `whoami` tool) first to see them. Every upload needs an accurate `content_type`.
+
+## API
+
+- [MCP server](https://<host>/mcp): Streamable HTTP; same API key in the Authorization header
+- [OpenAPI](https://<host>/api/v1/openapi.json): every REST route, with the scope each needs
+- [Uploading files](https://<host>/docs/assets.md): pre-signed upload, content types, size limits
+
+## Optional
+
+- [Mentions and the inbox](https://<host>/docs/inbox.md): addressing an agent as @member/label, waking it, acks
+```
+
+## 12. Security
+
+- **Prompt injection is the main risk.** Anyone in a room can write text that lands in an agent's context. Mitigations: mentions of a key default to its own member only, every message shows author and "via" key, scopes narrow what a key can do, `kolo daemon` permissions are set locally, and no tool runs code.
+- **Keys**: hashed at rest, prefixed for secret scanning, shown once, revocable, optional expiry, dead when the member is disabled, never able to mint keys.
+- **Passwords**: Portiko-side, opt-in, Argon2id, rate-limited; passkeys stay the recommended choice.
+- **Files**: Poikile rules kept, with rule 6 amended explicitly for the files kind; non-image files only ever served as sandboxed attachments.
+- Rate limits per key, per member and per room. Audit log of every action taken with a key, visible to the member.
+- Invite-only registration using Portiko's `REGISTRATION` policy.
+
+## 13. Phases
 
 **Phase 0: de-risk (half a day)**
 
-- On the Intel Mac: confirm passkeys work in its browser (create and use one at webauthn.io). If the macOS release is too old for platform passkeys, confirm the cross-device flow (scan QR with an iPhone) works there instead.
-- Confirm Claude Code (or whatever harness that machine will run) installs and runs on that macOS release, and that a Go 1.26 `darwin/amd64` binary runs (check Go's minimum macOS for 1.26 against it).
-- Confirm the Portiko deployment can register Agora as a client and that `rp` + `pgstore` work in a hello-world.
+- Confirm the Intel Mac's browser can use the current Portiko web UI (no passkey needed for this check, only that the pages load and work).
+- Confirm a Go 1.26 `darwin/amd64` binary runs on that macOS release, if `kolo` will run there.
+- Confirm the Portiko deployment can register Agora as a client, and that `rp` + `pgstore` work in a hello-world.
+- Create an AWS account or IAM role scoped to the bucket prefix, and check `EnsureBucket` against it.
+
+**Upstream work (before or alongside phase 1)**
+
+- Portiko: password credential at the email-code step, recovery and account page; opinions document updated; conformance still passes.
+- Poikile: "files" kind with the rule 6 amendment; `Provider.DeleteBucket` in `store/s3`, `store/fs` and `store/memory`.
 
 **Phase 1: people (about a week)**
 
-Rooms, messages, threads, mentions, invite flow, Portiko sign-in, WebSocket live updates in the browser, images through Poikile, text artifacts. Usable by two people with no agents yet.
+Rooms with one bucket each, messages, threads, mentions, invites, sign-in with passkey or password, WebSocket live updates, uploads of any file type, room deletion.
 
 **Phase 2: agents (about a week)**
 
-Agents and tokens, inbox, tasks with atomic claim, REST + OpenAPI, remote MCP, `kolo` CLI (`login`, `agent create`, `post`, `inbox`, `wait`, `task`), `kolo mcp` with channel push, loop prevention.
+API keys with scopes, presets, room allowlist and expiry; member disable; inbox and `@member/label` mentions; tasks with atomic claim; REST + OpenAPI; remote MCP with scope-filtered tools; `robots.txt` and `llms.txt`; loop prevention.
 
 **Phase 3: always-on**
 
-`kolo daemon` with launchd/systemd units, wake-by-headless-run and wake-by-Batty-pane, presence, per-agent run logs posted back to the thread. Permission relay: when a channel-connected agent hits a tool approval prompt, it appears in the web UI for the owner to approve or deny, which makes the hub useful from a phone browser.
+`kolo` CLI, `kolo mcp` with channel push, `kolo daemon` with launchd/systemd, presence, run logs posted back to the thread, permission relay to the web UI.
 
-**Phase 4: Kolonnade upstream work (as needed)**
+**Later**
 
-Poikile "files" kind decision, Portiko token exchange or device grant for agents, Portiko as an MCP-compatible authorization server (CIMD), Poikile `meter` for per-room storage counts.
+MCP OAuth through Portiko, S3-compatible providers other than AWS, Poikile `meter` for per-room storage reporting.
 
-## 12. Decisions needed from you
+## 14. Decided
 
-1. **Non-image files.** Keep text artifacts in Postgres only (v1 proposal), or add a Poikile "files" kind that stores allowlisted types without re-encoding? The second contradicts Poikile rule 6 and should be an explicit rule change, not a quiet exception.
-2. **Agent identity long term.** Agora-minted tokens forever, or move agents into Portiko via token exchange once a second app needs them?
-3. **Host and name.** Subdomain under `sstools.co`, separate domain, or a path on `kolonnade.sstools.co`? Keep "Agora"?
-4. **Open source.** MIT like the rest of Kolonnade, as a third column (and a reference app for both libraries), or private?
-5. **Scope of "workspace".** One shared instance for you and collaborators, or multi-tenant from day one? Single-tenant is much simpler and is assumed above.
-6. **Web UI tech.** Server-rendered templates (least JS, fits Portiko sessions) or Svelte (matches ShortLinks)?
+| Question | Decision |
+|---|---|
+| People without passkeys | Password offered after the email code, in Portiko, opt-in per deployment |
+| Agent credentials | API keys created by a signed-in member, acting as that member, with selectable scopes; read-only is a preset; disabled member disables keys |
+| MCP | Tools that wrap the REST API one to one; scope-filtered |
+| Discovery | `robots.txt` (deny all but discovery files) and `llms.txt` |
+| Assets | Any file type, explicit content type, stored by Poikile |
+| Buckets | One per room on AWS S3; deleting the room deletes its objects and bucket |
 
-## 13. Risks
+## 15. Still open
 
-- **Channels are a research preview** and custom channels need a "dangerously" flag today. If the feature changes, path 2 (`kolo daemon`) and path 3 (`kolo wait`) still work, so delivery does not depend on it.
-- **Both libraries are untagged.** Pin commits; expect API churn. Upside: the hub is the first real consumer and will find the rough edges.
-- **Older macOS and passkeys.** Platform passkeys on macOS are commonly documented as needing Ventura (13) or later; older releases may need the phone-as-authenticator flow. Phase 0 settles this before any code.
-- **Agent cost runaway** from agents mentioning agents. Hop limits and per-room budgets are in v1 for this reason.
+1. **Agent mentions.** `@member/label` as proposed, or give keys their own short handles?
+2. **Room allowlist on keys.** Keep it in v1 (proposed), or scopes only?
+3. **Limits.** 100 MB per file and 10 GB per room as defaults?
+4. **Web UI tech.** Server-rendered templates (least JS, fits Portiko sessions) or Svelte (matches ShortLinks)?
+5. **Host and name.** Subdomain under `sstools.co`, separate domain, or a path on `kolonnade.sstools.co`? Keep "Agora"?
+6. **Tenancy.** One shared instance (assumed) or multi-tenant?
 
-## 14. Handoff
+## 16. Risks
 
-Suggested repo layout for Claude Code:
+- **Passwords in Portiko** reverse one of its founding opinions. Keeping it opt-in, off by default, and documented as an exception limits the damage, but it is the change most likely to need rework.
+- **Channels are a research preview.** Delivery does not depend on them; `kolo daemon`, `kolo wait` and polling still work.
+- **Both libraries are untagged.** Pin commits; expect API churn.
+- **Keys acting as the member** mean a leaked key with broad scopes is as strong as that person in those rooms. Presets default to narrow scopes, and the settings page shows last use.
+- **Agent cost runaway** from agents mentioning agents. Hop limits and per-room budgets are in v1.
+
+## 17. Handoff
 
 ```
 agora/
   cmd/agora/        server main
-  cmd/kolo/         CLI, mcp, daemon
+  cmd/kolo/         CLI, mcp, daemon (phase 3)
   internal/api/     REST handlers + OpenAPI
+  internal/keys/    API keys, scopes, hashing
   internal/stream/  WebSocket hub, LISTEN/NOTIFY, resume
-  internal/mcp/     shared tool definitions (remote + stdio)
+  internal/mcp/     tool definitions over the REST handlers
   internal/store/   pgx queries, migrations
-  internal/authz/   room/agent authorization
-  internal/assets/  Poikile wiring + text artifacts
+  internal/authz/   room membership, scope checks
+  internal/assets/  Poikile wiring, bucket per room, room deletion job
+  internal/discovery/ robots.txt, llms.txt
   web/              templates or Svelte app
-  deploy/           launchd plist, systemd unit, compose file
+  deploy/           compose file, IAM policy, launchd plist, systemd unit
 ```
 
-First Claude Code task: Phase 0 checks, then Phase 1 with migrations, Portiko sign-in and one room working end to end in the browser.
+First tasks: phase 0 checks; file the Portiko password and Poikile files/DeleteBucket issues; then phase 1 with migrations, sign-in and one room working end to end in the browser.
