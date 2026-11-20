@@ -98,16 +98,26 @@ var ErrUnknownAssignee = fmt.Errorf("store: assignee is not in this room")
 // CreateTask posts the task's message and creates the task in one transaction.
 func (s *Store) CreateTask(ctx context.Context, n NewTask, lim Limits) (Task, Message, error) {
 	var aMember, aKey string
+	deliver := true
 	if n.Assignee != "" {
 		h, l, _ := strings.Cut(strings.TrimPrefix(n.Assignee, "@"), "/")
 		var err error
+		var policy string
+		var scopes []string
 		if l == "" {
 			err = s.Pool.QueryRow(ctx, `SELECT m.id FROM members m JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $2
 				WHERE m.handle = $1 AND m.status = 'active'`, h, n.RoomID).Scan(&aMember)
 		} else {
-			err = s.Pool.QueryRow(ctx, `SELECT m.id, k.id FROM api_keys k JOIN members m ON m.id = k.member_id
+			err = s.Pool.QueryRow(ctx, `SELECT m.id, k.id, k.mention_policy, k.scopes FROM api_keys k JOIN members m ON m.id = k.member_id
 				JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $3
-				WHERE m.handle = $1 AND k.label = $2 AND k.revoked_at IS NULL AND m.status = 'active'`, h, l, n.RoomID).Scan(&aMember, &aKey)
+				WHERE m.handle = $1 AND k.label = $2 AND k.revoked_at IS NULL AND m.status = 'active'
+				  AND (k.expires_at IS NULL OR k.expires_at > now())`, h, l, n.RoomID).Scan(&aMember, &aKey, &policy, &scopes)
+		}
+		// An assignment wakes a key just as a mention does, so the key's
+		// mention policy decides whether it is delivered; the task is
+		// assigned either way.
+		if aKey != "" && ((policy == "owner" && aMember != n.AuthorID) || !contains(scopes, "rooms:read")) {
+			deliver = false
 		}
 		if err == pgx.ErrNoRows {
 			return Task{}, Message{}, ErrUnknownAssignee
@@ -139,7 +149,7 @@ func (s *Store) CreateTask(ctx context.Context, n NewTask, lim Limits) (Task, Me
 			return err
 		}
 		t = ts[0]
-		if aMember != "" && !(aKey == "" && aMember == n.AuthorID) && !(aKey != "" && aKey == n.KeyID) {
+		if deliver && aMember != "" && !(aKey == "" && aMember == n.AuthorID) && !(aKey != "" && aKey == n.KeyID) {
 			if err := insertInbox(ctx, tx, recipient{memberID: aMember, keyID: aKey, reason: "assignment"}, n.RoomID, msg.ID, id); err != nil {
 				return err
 			}

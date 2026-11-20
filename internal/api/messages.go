@@ -384,7 +384,15 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 		if in.Status != nil {
 			body = "Status → **" + *in.Status + "**\n\n" + note
 		}
-		_, _ = a.st.PostMessage(r.Context(), a.post(p, t.RoomID, postIn{Body: body, ThreadID: t.MessageID}), a.cfg.Limits)
+		// Threads are one level deep: a task announced inside a thread
+		// gets its notes in that thread.
+		thread := t.MessageID
+		if tm, err := a.st.MessageByID(r.Context(), t.MessageID); err == nil && tm.ThreadID != nil {
+			thread = *tm.ThreadID
+		}
+		if _, err := a.st.PostMessage(r.Context(), a.post(p, t.RoomID, postIn{Body: body, ThreadID: thread}), a.cfg.Limits); err != nil {
+			a.log.Warn("task note", "task", t.ID, "err", err)
+		}
 	}
 	a.audit(r, "task.update", t.RoomID, t.ID)
 	writeJSON(w, http.StatusOK, map[string]any{"task": out})

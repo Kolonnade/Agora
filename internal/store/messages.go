@@ -314,7 +314,7 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 		if p.KeyID == "" {
 			return true, nil
 		}
-		if hop >= lim.MaxHops {
+		if hop > lim.MaxHops {
 			return false, nil
 		}
 		var n int
@@ -371,14 +371,21 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 	}
 	if parentAuthor != "" {
 		if parentKey != "" {
-			if ok, err := keyDeliveryAllowed(); err != nil {
-				return false, err
-			} else if ok {
-				// Only if that key is still live.
-				var live bool
-				_ = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM api_keys WHERE id = $1 AND revoked_at IS NULL)`, parentKey).Scan(&live)
-				if live {
+			// Only if that key is still live, may receive notices, and its
+			// mention policy lets this author reach it: a reply wakes an
+			// agent just as a mention does.
+			var reachable bool
+			_ = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM api_keys WHERE id = $1 AND revoked_at IS NULL
+				AND (expires_at IS NULL OR expires_at > now()) AND 'rooms:read' = ANY(scopes)
+				AND (room_ids IS NULL OR $2::uuid = ANY(room_ids))
+				AND (mention_policy = 'room' OR member_id = $3::uuid))`, parentKey, p.RoomID, p.AuthorID).Scan(&reachable)
+			if reachable {
+				if ok, err := keyDeliveryAllowed(); err != nil {
+					return false, err
+				} else if ok {
 					add(recipient{memberID: parentAuthor, keyID: parentKey, reason: "reply"})
+				} else {
+					held = true
 				}
 			}
 		} else {

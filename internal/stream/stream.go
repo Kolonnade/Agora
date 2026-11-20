@@ -29,8 +29,10 @@ type Hub struct {
 	subs map[chan store.Event]struct{}
 
 	// Recheck reports whether a principal is still allowed (key not revoked,
-	// member not disabled). Connections are rechecked every minute.
-	Recheck func(ctx context.Context, p *authz.Principal) bool
+	// member not disabled). Connections are rechecked every RecheckEvery
+	// (default a minute).
+	Recheck      func(ctx context.Context, p *authz.Principal) bool
+	RecheckEvery time.Duration
 	// Origins allowed for browser WebSocket connections.
 	Origins []string
 }
@@ -256,7 +258,11 @@ func (h *Hub) serve(ctx context.Context, c *websocket.Conn, f *filter, since int
 
 	ping := time.NewTicker(30 * time.Second)
 	defer ping.Stop()
-	recheck := time.NewTicker(time.Minute)
+	every := h.RecheckEvery
+	if every <= 0 {
+		every = time.Minute
+	}
+	recheck := time.NewTicker(every)
 	defer recheck.Stop()
 	for {
 		select {
@@ -270,7 +276,10 @@ func (h *Hub) serve(ctx context.Context, c *websocket.Conn, f *filter, since int
 			// Transactions can commit out of id order, so a lower id may
 			// arrive after a higher one: dedupe by id rather than skipping
 			// everything below a high-water mark.
-			if sent[ev.ID] || (since > 0 && ev.ID <= replayedTo && replayed[ev.ID]) {
+			// A client without a cursor starts at the hello cursor: a
+			// notification for an older event that reaches the hub only
+			// after this connection subscribed is not news to it.
+			if sent[ev.ID] || (since > 0 && ev.ID <= replayedTo && replayed[ev.ID]) || (since <= 0 && ev.ID <= head) {
 				continue
 			}
 			sent[ev.ID] = true

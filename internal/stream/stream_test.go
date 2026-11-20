@@ -1,0 +1,282 @@
+package stream_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/Kolonnade/Agora/internal/api"
+	"github.com/Kolonnade/Agora/internal/authz"
+	"github.com/Kolonnade/Agora/internal/store"
+	tu "github.com/Kolonnade/Agora/internal/testutil"
+)
+
+type event struct {
+	Cursor int64           `json:"cursor"`
+	Type   string          `json:"type"`
+	Room   string          `json:"room"`
+	Data   json.RawMessage `json:"data"`
+}
+
+// conn pumps frames into a channel: a websocket Read whose context expires
+// closes the connection, so timeouts are applied to the channel instead.
+type conn struct {
+	t      *testing.T
+	c      *websocket.Conn
+	frames chan []byte
+	err    chan error
+}
+
+func dial(t *testing.T, e *tu.Env, cl *tu.Client, query string) (*conn, event) {
+	t.Helper()
+	c, err := tryDial(e, cl, query)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	cn := &conn{t: t, c: c, frames: make(chan []byte, 1024), err: make(chan error, 1)}
+	t.Cleanup(func() { c.CloseNow() })
+	go func() {
+		for {
+			_, b, err := c.Read(context.Background())
+			if err != nil {
+				cn.err <- err
+				return
+			}
+			cn.frames <- b
+		}
+	}()
+	hello := cn.next()
+	if hello.Type != "hello" {
+		t.Fatalf("first frame %+v", hello)
+	}
+	return cn, hello
+}
+
+func tryDial(e *tu.Env, cl *tu.Client, query string) (*websocket.Conn, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	u := "ws" + strings.TrimPrefix(e.URL, "http") + "/api/v1/stream" + query
+	c, _, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPHeader: cl.Header()})
+	return c, err
+}
+
+var errTimeout = fmt.Errorf("timeout")
+
+func (c *conn) read(timeout time.Duration) (event, error) {
+	deadline := time.After(timeout)
+	for {
+		select {
+		case b := <-c.frames:
+			var ev event
+			if err := json.Unmarshal(b, &ev); err != nil {
+				c.t.Fatalf("bad frame %s", b)
+			}
+			if ev.Type == "ping" {
+				continue
+			}
+			return ev, nil
+		case err := <-c.err:
+			return event{}, err
+		case <-deadline:
+			return event{}, errTimeout
+		}
+	}
+}
+
+func (c *conn) next() event {
+	c.t.Helper()
+	ev, err := c.read(5 * time.Second)
+	if err != nil {
+		c.t.Fatalf("read: %v", err)
+	}
+	return ev
+}
+
+// until reads until an event of type typ, returning everything seen.
+func (c *conn) until(typ string) []event {
+	c.t.Helper()
+	var seen []event
+	for {
+		ev := c.next()
+		seen = append(seen, ev)
+		if ev.Type == typ {
+			return seen
+		}
+	}
+}
+
+// quiet asserts nothing (but pings) arrives for d.
+func (c *conn) quiet(d time.Duration) {
+	c.t.Helper()
+	ev, err := c.read(d)
+	if err != errTimeout {
+		c.t.Fatalf("unexpected event %+v (%v)", ev, err)
+	}
+}
+
+func types(evs []event) []string {
+	var out []string
+	for _, e := range evs {
+		out = append(out, e.Type)
+	}
+	return out
+}
+
+func TestStreamKeyInboxByDefaultAndFirehose(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	alex := e.Member("alex")
+	rm := e.Room(alex, "General")
+	_, secret := e.AgentKey(alex, "fizz")
+	k := e.Bearer(secret)
+
+	inbox, _ := dial(t, e, k, "")
+	fire, _ := dial(t, e, k, "?firehose=1")
+
+	a := e.As(alex)
+	a.Post(rm.Slug, "plain chatter")
+	m := a.Post(rm.Slug, "@alex/fizz look")
+
+	ev := inbox.next()
+	if ev.Type != "inbox.item" || ev.Room != rm.ID {
+		t.Fatalf("key default stream got %+v first (want only its inbox)", ev)
+	}
+	var d struct {
+		KeyID     string `json:"key_id"`
+		Reason    string `json:"reason"`
+		MessageID string `json:"message_id"`
+	}
+	_ = json.Unmarshal(ev.Data, &d)
+	if d.Reason != "mention" || d.MessageID != m.ID {
+		t.Fatalf("inbox event %s", ev.Data)
+	}
+	inbox.quiet(300 * time.Millisecond)
+
+	seen := fire.until("inbox.item")
+	got := strings.Join(types(seen), ",")
+	if !strings.HasPrefix(got, "message.created,message.created") && !strings.HasPrefix(got, "message.created,inbox.item") {
+		t.Fatalf("firehose got %s", got)
+	}
+	var created store.Message
+	_ = json.Unmarshal(seen[0].Data, &created)
+	if created.Body != "plain chatter" {
+		t.Fatalf("first firehose message %s", seen[0].Data)
+	}
+
+	// The member's own inbox items never reach the key's stream.
+	e.Member("blake")
+	e.As(alex).Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": "blake"}).Expect(t, http.StatusOK)
+	e.As(e.Member("blake")).Post(rm.Slug, "@alex hi")
+	inbox.quiet(300 * time.Millisecond)
+
+	// A key without rooms:read cannot subscribe.
+	_, w := e.Key(alex, api.KeyRequest{Label: "writer", Scopes: []string{"messages:write"}})
+	if _, err := tryDial(e, e.Bearer(w), ""); err == nil {
+		t.Fatal("key without rooms:read subscribed")
+	}
+}
+
+func TestStreamSessionResumeAndIsolation(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	alex, eve := e.Member("alex"), e.Member("eve")
+	rm := e.Room(alex, "General")
+	eves := e.Room(eve, "Eves")
+	a := e.As(alex)
+
+	sa, hello := dial(t, e, a, "")
+	se, _ := dial(t, e, e.As(eve), "")
+	if hello.Cursor <= 0 {
+		t.Fatalf("hello cursor %d", hello.Cursor)
+	}
+	m1 := a.Post(rm.Slug, "one")
+	ev := sa.next()
+	if ev.Type != "message.created" || ev.Room != rm.ID {
+		t.Fatalf("session got %+v", ev)
+	}
+	cursor := ev.Cursor
+	// Eve sees nothing of alex's room.
+	se.quiet(300 * time.Millisecond)
+	sa.c.Close(websocket.StatusNormalClosure, "")
+
+	// While disconnected: more messages, and one in eve's room.
+	a.Post(rm.Slug, "two")
+	e.As(eve).Post(eves.Slug, "eve's own")
+	a.Post(rm.Slug, "three", map[string]any{"thread_id": m1.ID})
+
+	// Resume: replays from the cursor, only alex's rooms.
+	sr, _ := dial(t, e, a, fmt.Sprintf("?since=%d", cursor))
+	var bodies []string
+	for len(bodies) < 2 {
+		ev := sr.next()
+		if ev.Room != rm.ID {
+			t.Fatalf("replay leaked event from room %s: %+v", ev.Room, ev)
+		}
+		if ev.Type == "message.created" {
+			var m store.Message
+			_ = json.Unmarshal(ev.Data, &m)
+			bodies = append(bodies, m.Body)
+		}
+		if ev.Cursor <= cursor {
+			t.Fatalf("replayed old cursor %d <= %d", ev.Cursor, cursor)
+		}
+	}
+	if bodies[0] != "two" || bodies[1] != "three" {
+		t.Fatalf("replay bodies %v", bodies)
+	}
+	sr.until("thread.updated")
+
+	// Eve's stream saw her own message.
+	if evs := se.until("message.created"); evs[len(evs)-1].Room != eves.ID {
+		t.Fatalf("eve got %+v", evs)
+	}
+
+	// Added to the room, eve starts seeing it.
+	a.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": "eve"}).Expect(t, http.StatusOK)
+	if evs := se.until("member.added"); evs[len(evs)-1].Room != rm.ID {
+		t.Fatalf("member.added %+v", evs)
+	}
+	a.Post(rm.Slug, "welcome eve")
+	ev = se.next()
+	var m store.Message
+	_ = json.Unmarshal(ev.Data, &m)
+	if ev.Type != "message.created" || m.Body != "welcome eve" {
+		t.Fatalf("after join eve got %+v", ev)
+	}
+	// Removed, she stops seeing it (after the removal event).
+	a.Do("DELETE", "/api/v1/rooms/"+rm.Slug+"/members/eve", nil).Expect(t, http.StatusNoContent)
+	se.until("member.removed")
+	a.Post(rm.Slug, "eve is gone")
+	se.quiet(300 * time.Millisecond)
+
+	// Browser connections must come from the site.
+	bad := e.As(alex)
+	bad.Origin = "https://evil.example"
+	if _, err := tryDial(e, bad, ""); err == nil {
+		t.Fatal("cross-origin browser WebSocket accepted")
+	}
+}
+
+func TestStreamRecheckDisconnects(t *testing.T) {
+	var allowed atomic.Bool
+	allowed.Store(true)
+	e := tu.NewEnv(t, tu.Options{
+		RecheckEvery: 100 * time.Millisecond,
+		Recheck:      func(ctx context.Context, p *authz.Principal) bool { return allowed.Load() },
+	})
+	alex := e.Member("alex")
+	e.Room(alex, "General")
+	_, secret := e.AgentKey(alex, "fizz")
+	c, _ := dial(t, e, e.Bearer(secret), "")
+	c.quiet(300 * time.Millisecond)
+	allowed.Store(false)
+	_, err := c.read(3 * time.Second)
+	if websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+		t.Fatalf("expected policy close, got %v", err)
+	}
+}
