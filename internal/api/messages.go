@@ -1,0 +1,391 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/Kolonnade/Agora/internal/authz"
+	"github.com/Kolonnade/Agora/internal/store"
+)
+
+// MaxBody bounds a message body. Longer text belongs in a file.
+const MaxBody = 40000
+
+func (a *API) listMessages(w http.ResponseWriter, r *http.Request) {
+	rm, ok := a.room(w, r)
+	if !ok {
+		return
+	}
+	o := store.ListOptions{ThreadID: r.URL.Query().Get("thread"), Since: qint(r, "since"), Before: qint(r, "before"), Limit: int(qint(r, "limit"))}
+	msgs, err := a.st.ListMessages(r.Context(), rm.ID, o)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	if msgs == nil {
+		msgs = []store.Message{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"room": rm.Slug, "messages": msgs, "last_seq": rm.LastSeq})
+}
+
+type postIn struct {
+	Body        string   `json:"body"`
+	ThreadID    string   `json:"thread_id"`
+	Attachments []string `json:"attachments"`
+}
+
+func (a *API) post(p *authz.Principal, roomID string, in postIn) store.Post {
+	return store.Post{RoomID: roomID, AuthorID: p.MemberID, KeyID: p.KeyID, KeyLabel: p.KeyLabel,
+		Body: strings.TrimRight(in.Body, " \t\r\n"), ThreadID: in.ThreadID, AssetIDs: in.Attachments}
+}
+
+func (a *API) postMessage(w http.ResponseWriter, r *http.Request) {
+	rm, ok := a.room(w, r)
+	if !ok {
+		return
+	}
+	var in postIn
+	if !decode(w, r, &in) {
+		return
+	}
+	if strings.TrimSpace(in.Body) == "" && len(in.Attachments) == 0 {
+		bad(w, "body or attachments required")
+		return
+	}
+	if utf8.RuneCountInString(in.Body) > MaxBody {
+		bad(w, "body is longer than 40000 characters; attach it as a file instead")
+		return
+	}
+	if len(in.Attachments) > 20 {
+		bad(w, "at most 20 attachments")
+		return
+	}
+	p := principal(r)
+	msg, err := a.st.PostMessage(r.Context(), a.post(p, rm.ID, in), a.cfg.Limits)
+	if err != nil {
+		if err == store.ErrNotFound {
+			bad(w, "thread_id or an attachment is not in this room (attachments must be your own, fully uploaded files)")
+			return
+		}
+		a.fail(w, r, err)
+		return
+	}
+	if p.IsKey() {
+		a.audit(r, "message.post", rm.ID, msg.ID)
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"message": msg})
+}
+
+// message loads a message the caller may see.
+func (a *API) message(w http.ResponseWriter, r *http.Request) (store.Message, bool) {
+	m, err := a.st.MessageByID(r.Context(), r.PathValue("id"))
+	if err != nil {
+		notFound(w)
+		return m, false
+	}
+	if _, ok := a.roomByID(w, r, m.RoomID); !ok {
+		return m, false
+	}
+	return m, true
+}
+
+func (a *API) getMessage(w http.ResponseWriter, r *http.Request) {
+	m, ok := a.message(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"message": m})
+}
+
+func (a *API) getThread(w http.ResponseWriter, r *http.Request) {
+	m, ok := a.message(w, r)
+	if !ok {
+		return
+	}
+	root := m
+	if m.ThreadID != nil {
+		if root, ok = a.messageByID(w, r, *m.ThreadID); !ok {
+			return
+		}
+	}
+	replies, err := a.st.ListMessages(r.Context(), root.RoomID, store.ListOptions{ThreadID: root.ID, Since: qint(r, "since"), Limit: 200})
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	if replies == nil {
+		replies = []store.Message{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"message": root, "replies": replies})
+}
+
+func (a *API) messageByID(w http.ResponseWriter, r *http.Request, id string) (store.Message, bool) {
+	m, err := a.st.MessageByID(r.Context(), id)
+	if err != nil {
+		notFound(w)
+		return m, false
+	}
+	return m, true
+}
+
+func (a *API) editMessage(w http.ResponseWriter, r *http.Request) {
+	m, ok := a.message(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Body string `json:"body"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if strings.TrimSpace(in.Body) == "" || utf8.RuneCountInString(in.Body) > MaxBody {
+		bad(w, "body is required, up to 40000 characters")
+		return
+	}
+	out, err := a.st.EditMessage(r.Context(), m.ID, principal(r).MemberID, strings.TrimRight(in.Body, " \t\r\n"))
+	if err != nil {
+		if err == store.ErrNotFound {
+			writeErr(w, http.StatusForbidden, "forbidden", "you can only edit your own messages")
+			return
+		}
+		a.fail(w, r, err)
+		return
+	}
+	a.audit(r, "message.edit", m.RoomID, m.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"message": out})
+}
+
+func (a *API) deleteMessage(w http.ResponseWriter, r *http.Request) {
+	m, ok := a.message(w, r)
+	if !ok {
+		return
+	}
+	if err := a.st.DeleteMessage(r.Context(), m.ID, principal(r).MemberID); err != nil {
+		if err == store.ErrNotFound {
+			writeErr(w, http.StatusForbidden, "forbidden", "you can only delete your own messages")
+			return
+		}
+		a.fail(w, r, err)
+		return
+	}
+	a.audit(r, "message.delete", m.RoomID, m.ID)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// --- inbox ---
+
+func (a *API) inbox(w http.ResponseWriter, r *http.Request) {
+	p := principal(r)
+	items, err := a.st.Inbox(r.Context(), p.MemberID, p.KeyID, qint(r, "since"), int(qint(r, "limit")))
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	if wait := qint(r, "wait"); len(items) == 0 && wait > 0 && a.cfg.Wait != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), time.Duration(min(wait, 60))*time.Second)
+		got := a.cfg.Wait(ctx, p)
+		cancel()
+		if got {
+			if items, err = a.st.Inbox(r.Context(), p.MemberID, p.KeyID, qint(r, "since"), int(qint(r, "limit"))); err != nil {
+				a.fail(w, r, err)
+				return
+			}
+		}
+	}
+	out := []store.InboxItem{}
+	for _, it := range items {
+		if p.AllowsRoom(it.RoomID) {
+			out = append(out, it)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+}
+
+func (a *API) ack(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		notFound(w)
+		return
+	}
+	p := principal(r)
+	if err := a.st.Ack(r.Context(), p.MemberID, p.KeyID, id); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// --- tasks ---
+
+func validStatus(s string) bool {
+	for _, v := range store.TaskStatuses {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *API) listTasks(w http.ResponseWriter, r *http.Request) {
+	p := principal(r)
+	q := r.URL.Query()
+	var ids []string
+	if ref := q.Get("room"); ref != "" {
+		rm, err := a.st.RoomFor(r.Context(), ref, p.MemberID)
+		if err != nil || !p.AllowsRoom(rm.ID) {
+			notFound(w)
+			return
+		}
+		ids = []string{rm.ID}
+	} else {
+		var err error
+		if ids, err = a.visibleRooms(r.Context(), p); err != nil {
+			a.fail(w, r, err)
+			return
+		}
+	}
+	if s := q.Get("status"); s != "" && !validStatus(s) {
+		bad(w, "status must be one of "+strings.Join(store.TaskStatuses, ", "))
+		return
+	}
+	ts, err := a.st.ListTasks(r.Context(), store.TaskFilter{RoomIDs: ids, Status: q.Get("status"), Assignee: q.Get("assignee")})
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	if ts == nil {
+		ts = []store.Task{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tasks": ts})
+}
+
+func (a *API) createTask(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Room     string     `json:"room"`
+		Title    string     `json:"title"`
+		Body     string     `json:"body"`
+		Assignee string     `json:"assignee"`
+		ThreadID string     `json:"thread_id"`
+		DueAt    *time.Time `json:"due_at"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	p := principal(r)
+	rm, ok := a.roomByID(w, r, in.Room)
+	if !ok {
+		return
+	}
+	if !p.Has(authz.MessagesWrite) {
+		// Creating a task posts a message.
+		writeErr(w, http.StatusForbidden, "missing_scope", "creating a task posts a message, which needs the messages:write scope")
+		return
+	}
+	if !validName(in.Title, 200) {
+		bad(w, "title is required, up to 200 characters, one line")
+		return
+	}
+	if utf8.RuneCountInString(in.Body) > MaxBody {
+		bad(w, "body is longer than 40000 characters")
+		return
+	}
+	t, msg, err := a.st.CreateTask(r.Context(), store.NewTask{
+		Post:  a.post(p, rm.ID, postIn{ThreadID: in.ThreadID}),
+		Title: strings.TrimSpace(in.Title), Body: in.Body, Assignee: in.Assignee, DueAt: in.DueAt,
+	}, a.cfg.Limits)
+	if err == store.ErrUnknownAssignee {
+		bad(w, "assignee must be @handle or @handle/label of someone in this room")
+		return
+	}
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	a.audit(r, "task.create", rm.ID, t.ID)
+	writeJSON(w, http.StatusCreated, map[string]any{"task": t, "message": msg})
+}
+
+func (a *API) task(w http.ResponseWriter, r *http.Request) (store.Task, bool) {
+	t, err := a.st.Task(r.Context(), r.PathValue("id"))
+	if err != nil {
+		notFound(w)
+		return t, false
+	}
+	if _, ok := a.roomByID(w, r, t.RoomID); !ok {
+		return t, false
+	}
+	return t, true
+}
+
+func (a *API) getTask(w http.ResponseWriter, r *http.Request) {
+	t, ok := a.task(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"task": t})
+}
+
+func (a *API) claimTask(w http.ResponseWriter, r *http.Request) {
+	t, ok := a.task(w, r)
+	if !ok {
+		return
+	}
+	p := principal(r)
+	out, err := a.st.ClaimTask(r.Context(), t.ID, p.MemberID, p.KeyID)
+	if err == store.ErrConflict {
+		cur, _ := a.st.Task(r.Context(), t.ID)
+		writeJSON(w, http.StatusConflict, map[string]any{"error": map[string]string{"code": "already_claimed", "message": "this task is not open"}, "task": cur})
+		return
+	}
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	a.audit(r, "task.claim", t.RoomID, t.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"task": out})
+}
+
+func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
+	t, ok := a.task(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Status *string `json:"status"`
+		Title  *string `json:"title"`
+		Body   *string `json:"body"`
+		Note   string  `json:"note"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.Status != nil && !validStatus(*in.Status) {
+		bad(w, "status must be one of "+strings.Join(store.TaskStatuses, ", "))
+		return
+	}
+	if in.Title != nil && !validName(*in.Title, 200) {
+		bad(w, "title is up to 200 characters, one line")
+		return
+	}
+	out, err := a.st.UpdateTask(r.Context(), t.ID, in.Status, in.Title, in.Body)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	p := principal(r)
+	// A note is posted as a reply in the task's thread.
+	if note := strings.TrimSpace(in.Note); note != "" && p.Has(authz.MessagesWrite) {
+		body := note
+		if in.Status != nil {
+			body = "Status → **" + *in.Status + "**\n\n" + note
+		}
+		_, _ = a.st.PostMessage(r.Context(), a.post(p, t.RoomID, postIn{Body: body, ThreadID: t.MessageID}), a.cfg.Limits)
+	}
+	a.audit(r, "task.update", t.RoomID, t.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"task": out})
+}

@@ -1,0 +1,323 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/Kolonnade/Agora/internal/keys"
+	"github.com/Kolonnade/Agora/internal/store"
+)
+
+func (a *API) me(w http.ResponseWriter, r *http.Request) {
+	p := principal(r)
+	m, err := a.st.MemberByID(r.Context(), p.MemberID)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	out := map[string]any{"member": m}
+	if p.IsKey() {
+		sc := make([]string, len(p.Scopes))
+		for i, s := range p.Scopes {
+			sc[i] = string(s)
+		}
+		out["key"] = map[string]any{"id": p.KeyID, "label": p.KeyLabel, "scopes": sc, "room_ids": p.RoomIDs,
+			"mention": "@" + p.Handle + "/" + p.KeyLabel}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (a *API) listRooms(w http.ResponseWriter, r *http.Request) {
+	p := principal(r)
+	rooms, err := a.st.RoomsFor(r.Context(), p.MemberID)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	out := []store.Room{}
+	for _, rm := range rooms {
+		if p.AllowsRoom(rm.ID) {
+			out = append(out, rm)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"rooms": out})
+}
+
+func validName(s string, max int) bool {
+	s = strings.TrimSpace(s)
+	return s != "" && utf8.RuneCountInString(s) <= max && !strings.ContainsAny(s, "\x00\r\n")
+}
+
+func (a *API) createRoom(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Name  string `json:"name"`
+		Topic string `json:"topic"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if !validName(in.Name, 80) {
+		bad(w, "name is required, up to 80 characters, one line")
+		return
+	}
+	if utf8.RuneCountInString(in.Topic) > 300 {
+		bad(w, "topic is at most 300 characters")
+		return
+	}
+	p := principal(r)
+	if p.IsKey() && p.RoomIDs != nil {
+		writeErr(w, http.StatusForbidden, "forbidden", "a key limited to particular rooms cannot create rooms")
+		return
+	}
+	id := store.NewUUID()
+	bkt, err := a.cfg.Assets.BucketName(id)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	// The bucket comes first: a room never exists without its storage.
+	if err := a.cfg.Assets.EnsureBucket(r.Context(), bkt); err != nil {
+		a.log.Error("create bucket", "bucket", bkt, "err", err)
+		writeErr(w, http.StatusBadGateway, "storage_unavailable", "could not create the room's storage; try again")
+		return
+	}
+	rm, err := a.st.CreateRoom(r.Context(), id, p.MemberID, strings.TrimSpace(in.Name), strings.TrimSpace(in.Topic), bkt)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	a.audit(r, "room.create", rm.ID, rm.Slug)
+	writeJSON(w, http.StatusCreated, map[string]any{"room": rm})
+}
+
+func (a *API) getRoom(w http.ResponseWriter, r *http.Request) {
+	rm, ok := a.room(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"room": rm})
+}
+
+func ownerOnly(w http.ResponseWriter, rm store.Room) bool {
+	if rm.Role != "owner" {
+		writeErr(w, http.StatusForbidden, "owner_only", "only the room's owner can do this")
+		return false
+	}
+	return true
+}
+
+func (a *API) updateRoom(w http.ResponseWriter, r *http.Request) {
+	rm, ok := a.room(w, r)
+	if !ok || !ownerOnly(w, rm) {
+		return
+	}
+	var in struct {
+		Name  *string `json:"name"`
+		Topic *string `json:"topic"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.Name != nil {
+		if !validName(*in.Name, 80) {
+			bad(w, "name is required, up to 80 characters, one line")
+			return
+		}
+		t := strings.TrimSpace(*in.Name)
+		in.Name = &t
+	}
+	if in.Topic != nil && utf8.RuneCountInString(*in.Topic) > 300 {
+		bad(w, "topic is at most 300 characters")
+		return
+	}
+	if err := a.st.UpdateRoom(r.Context(), rm.ID, in.Name, in.Topic); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	a.audit(r, "room.update", rm.ID, rm.Slug)
+	rm, _ = a.st.RoomFor(r.Context(), rm.ID, principal(r).MemberID)
+	writeJSON(w, http.StatusOK, map[string]any{"room": rm})
+}
+
+func (a *API) deleteRoom(w http.ResponseWriter, r *http.Request) {
+	rm, ok := a.room(w, r)
+	if !ok || !ownerOnly(w, rm) {
+		return
+	}
+	// The web UI asks for the room's name to be typed; the API takes it as
+	// ?confirm= so a stray DELETE cannot remove a room.
+	if r.URL.Query().Get("confirm") != rm.Slug {
+		bad(w, "add ?confirm=<room slug> to delete this room and every file in it")
+		return
+	}
+	if err := a.st.BeginRoomDeletion(r.Context(), rm.ID); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	a.audit(r, "room.delete", rm.ID, rm.Slug)
+	if a.cfg.OnRoomDeleted != nil {
+		a.cfg.OnRoomDeleted()
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"deleting": rm.Slug})
+}
+
+func (a *API) listMembers(w http.ResponseWriter, r *http.Request) {
+	rm, ok := a.room(w, r)
+	if !ok {
+		return
+	}
+	ms, err := a.st.RoomMembers(r.Context(), rm.ID)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	if principal(r).IsKey() {
+		for i := range ms {
+			ms[i].Email = ""
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"members": ms})
+}
+
+func (a *API) addMember(w http.ResponseWriter, r *http.Request) {
+	rm, ok := a.room(w, r)
+	if !ok || !ownerOnly(w, rm) {
+		return
+	}
+	var in struct {
+		Member string `json:"member"` // handle or email
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	m, err := a.st.MemberByHandleOrEmail(r.Context(), in.Member)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "not_found", "no member with that handle or email; they need to sign in once, or use an invite link")
+		return
+	}
+	if err := a.st.AddRoomMember(r.Context(), rm.ID, m.ID); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	a.audit(r, "room.member.add", rm.ID, m.Handle)
+	writeJSON(w, http.StatusOK, map[string]any{"member": m})
+}
+
+func (a *API) removeMember(w http.ResponseWriter, r *http.Request) {
+	rm, ok := a.room(w, r)
+	if !ok || !ownerOnly(w, rm) {
+		return
+	}
+	ref := r.PathValue("member")
+	m, err := a.st.MemberByHandleOrEmail(r.Context(), ref)
+	if err != nil {
+		m, err = a.st.MemberByID(r.Context(), ref)
+	}
+	if err != nil {
+		notFound(w)
+		return
+	}
+	if err := a.st.RemoveRoomMember(r.Context(), rm.ID, m.ID); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	a.audit(r, "room.member.remove", rm.ID, m.Handle)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) createInvite(w http.ResponseWriter, r *http.Request) {
+	rm, ok := a.room(w, r)
+	if !ok || !ownerOnly(w, rm) {
+		return
+	}
+	var in struct {
+		Days    int `json:"days"`
+		MaxUses int `json:"max_uses"`
+	}
+	if r.ContentLength != 0 && !decode(w, r, &in) {
+		return
+	}
+	if in.Days <= 0 || in.Days > 30 {
+		in.Days = 7
+	}
+	if in.MaxUses <= 0 || in.MaxUses > 100 {
+		in.MaxUses = 1
+	}
+	secret, hash, _, err := keys.New()
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	token := strings.TrimPrefix(secret, keys.Prefix)
+	inv, err := a.st.CreateInvite(r.Context(), rm.ID, principal(r).MemberID, InviteHash(token), time.Duration(in.Days)*24*time.Hour, in.MaxUses)
+	_ = hash
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	a.audit(r, "room.invite", rm.ID, inv.ID)
+	writeJSON(w, http.StatusCreated, map[string]any{"invite": inv, "url": strings.TrimSuffix(a.cfg.BaseURL, "/") + "/invite/" + token})
+}
+
+// InviteHash is the stored form of an invite token.
+func InviteHash(token string) []byte { return keys.Hash("invite:" + token) }
+
+func (a *API) markRead(w http.ResponseWriter, r *http.Request) {
+	rm, ok := a.room(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Seq int64 `json:"seq"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	p := principal(r)
+	if err := a.st.MarkRead(r.Context(), rm.ID, p.MemberID, in.Seq); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	if !p.IsKey() {
+		_ = a.st.AckRoom(r.Context(), p.MemberID, rm.ID)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) search(w http.ResponseWriter, r *http.Request) {
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if q == "" {
+		bad(w, "q is required")
+		return
+	}
+	p := principal(r)
+	var ids []string
+	if ref := r.URL.Query().Get("room"); ref != "" {
+		rm, err := a.st.RoomFor(r.Context(), ref, p.MemberID)
+		if err != nil || !p.AllowsRoom(rm.ID) {
+			notFound(w)
+			return
+		}
+		ids = []string{rm.ID}
+	} else {
+		var err error
+		if ids, err = a.visibleRooms(r.Context(), p); err != nil {
+			a.fail(w, r, err)
+			return
+		}
+	}
+	hits, err := a.st.Search(r.Context(), ids, q, int(qint(r, "limit")))
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	if hits == nil {
+		hits = []store.SearchHit{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": hits})
+}
+
+var errNoBody = errors.New("empty")

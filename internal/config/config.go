@@ -1,0 +1,128 @@
+// Package config reads Agora's settings from the environment.
+package config
+
+import (
+	"encoding/hex"
+	"fmt"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+)
+
+// Config is every setting, documented in docs/configuration.md.
+type Config struct {
+	Port        string // PORT
+	BaseURL     string // BASE_URL, e.g. https://agora.sstools.co
+	DatabaseURL string // DATABASE_URL
+
+	// Portiko sign-in.
+	Issuer       string // PORTIKO_ISSUER
+	ClientID     string // PORTIKO_CLIENT_ID
+	ClientSecret string // PORTIKO_CLIENT_SECRET
+	CookieKey    []byte // COOKIE_KEY, hex, at least 32 bytes
+	SessionKey   []byte // SESSION_KEY, hex, exactly 32 bytes (pgstore sealing)
+
+	// Storage.
+	S3Region       string // S3_REGION (default us-east-1)
+	S3Endpoint     string // S3_ENDPOINT, for S3-compatible servers (MinIO); empty for AWS
+	S3AccessKey    string // S3_ACCESS_KEY, with S3_ENDPOINT
+	S3SecretKey    string // S3_SECRET_KEY, with S3_ENDPOINT
+	AWSProfile     string // AWS_PROFILE, optional; otherwise the default credential chain
+	BucketPrefix   string // BUCKET_PREFIX (default "agora-")
+	StorageDir     string // STORAGE_DIR: use Poikile's filesystem store instead of S3 (development)
+	LogBucket      string // S3_LOG_BUCKET, optional access-log bucket
+	MaxFileBytes   int64  // MAX_FILE_BYTES (default 100 MiB)
+	RoomBudget     int64  // ROOM_BUDGET_BYTES (default 10 GiB)
+
+	// Development.
+	Insecure bool // INSECURE=1 allows http:// and drops Secure cookies
+
+	LogLevel string // LOG_LEVEL: debug, info, warn, error
+}
+
+// Load reads and validates the environment.
+func Load() (*Config, error) {
+	c := &Config{
+		Port:         env("PORT", "8090"),
+		BaseURL:      strings.TrimSuffix(os.Getenv("BASE_URL"), "/"),
+		DatabaseURL:  os.Getenv("DATABASE_URL"),
+		Issuer:       os.Getenv("PORTIKO_ISSUER"),
+		ClientID:     os.Getenv("PORTIKO_CLIENT_ID"),
+		ClientSecret: os.Getenv("PORTIKO_CLIENT_SECRET"),
+		S3Region:     env("S3_REGION", "us-east-1"),
+		S3Endpoint:   os.Getenv("S3_ENDPOINT"),
+		S3AccessKey:  os.Getenv("S3_ACCESS_KEY"),
+		S3SecretKey:  os.Getenv("S3_SECRET_KEY"),
+		AWSProfile:   os.Getenv("AWS_PROFILE"),
+		BucketPrefix: env("BUCKET_PREFIX", "agora-"),
+		StorageDir:   os.Getenv("STORAGE_DIR"),
+		LogBucket:    os.Getenv("S3_LOG_BUCKET"),
+		Insecure:     os.Getenv("INSECURE") == "1",
+		LogLevel:     env("LOG_LEVEL", "info"),
+	}
+	var errs []string
+	need := func(name, v string) {
+		if v == "" {
+			errs = append(errs, name+" is required")
+		}
+	}
+	need("BASE_URL", c.BaseURL)
+	need("DATABASE_URL", c.DatabaseURL)
+	need("PORTIKO_ISSUER", c.Issuer)
+	need("PORTIKO_CLIENT_ID", c.ClientID)
+	if u, err := url.Parse(c.BaseURL); c.BaseURL != "" && (err != nil || u.Host == "" || u.Path != "" || (u.Scheme != "https" && !(c.Insecure && u.Scheme == "http"))) {
+		errs = append(errs, "BASE_URL must be https://host (http only with INSECURE=1), with no path")
+	}
+	var err error
+	if c.CookieKey, err = hexKey("COOKIE_KEY", 32, false); err != nil {
+		errs = append(errs, err.Error())
+	}
+	if c.SessionKey, err = hexKey("SESSION_KEY", 32, true); err != nil {
+		errs = append(errs, err.Error())
+	}
+	if c.S3Endpoint != "" && (c.S3AccessKey == "" || c.S3SecretKey == "") {
+		errs = append(errs, "S3_ENDPOINT needs S3_ACCESS_KEY and S3_SECRET_KEY")
+	}
+	if c.MaxFileBytes, err = envInt("MAX_FILE_BYTES", 100<<20); err != nil {
+		errs = append(errs, err.Error())
+	}
+	if c.RoomBudget, err = envInt("ROOM_BUDGET_BYTES", 10<<30); err != nil {
+		errs = append(errs, err.Error())
+	}
+	if len(errs) > 0 {
+		return nil, fmt.Errorf("config:\n  %s", strings.Join(errs, "\n  "))
+	}
+	return c, nil
+}
+
+func env(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}
+
+func envInt(k string, def int64) (int64, error) {
+	v := os.Getenv(k)
+	if v == "" {
+		return def, nil
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("%s must be a positive integer", k)
+	}
+	return n, nil
+}
+
+func hexKey(name string, n int, exact bool) ([]byte, error) {
+	v := os.Getenv(name)
+	if v == "" {
+		return nil, fmt.Errorf("%s is required (generate with: openssl rand -hex 32)", name)
+	}
+	b, err := hex.DecodeString(v)
+	if err != nil || len(b) < n || (exact && len(b) != n) {
+		return nil, fmt.Errorf("%s must be %d bytes of hex (openssl rand -hex 32)", name, n)
+	}
+	return b, nil
+}

@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Settings · fizz-firmware · Agora</title>
+<link rel="icon" href="../static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../static/css/agora.css">
+</head>
+<body class="app">
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="shell">
+<nav class="sidebar" id="sidebar" aria-label="Rooms and account">
+  <div class="sidebar-head">
+    <a class="brand" href="room.html"><svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="currentColor"><rect x="3" y="3" width="18" height="2.5"/><rect x="3" y="18.5" width="18" height="2.5"/><path fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="square" d="M6.5 8.8 10 12l-3.5 3.2"/><rect x="12.5" y="13.2" width="5" height="2.3"/></svg>agora<span class="brand-cursor" aria-hidden="true">_</span></a>
+    <a class="icon-btn only-phone" href="#" aria-label="Close menu"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m3.5 3.5 9 9M12.5 3.5l-9 9"/></svg></a>
+  </div>
+  <div class="sidebar-scroll stack">
+    <div>
+      <div class="sidebar-label"><span id="rooms-label">Rooms</span><a class="icon-btn icon-btn-sm" href="empty-no-rooms.html" aria-label="New room"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3v10M3 8h10"/></svg></a></div>
+      <ul class="room-list" aria-labelledby="rooms-label">
+      <li><a class="room-link" href="room.html" aria-current="page"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6.2 2 5 14M11 2 9.8 14M2.5 6h11.2M2.3 10h11.2"/></svg><span class="room-name">fizz-firmware</span></a></li>
+      <li><a class="room-link" href="#"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6.2 2 5 14M11 2 9.8 14M2.5 6h11.2M2.3 10h11.2"/></svg><span class="room-name">general</span></a></li>
+      <li><a class="room-link is-unread" href="#"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6.2 2 5 14M11 2 9.8 14M2.5 6h11.2M2.3 10h11.2"/></svg><span class="room-name">website</span><span class="count">12<span class="sr-only"> unread</span></span></a></li>
+      <li><a class="room-link is-unread" href="#"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6.2 2 5 14M11 2 9.8 14M2.5 6h11.2M2.3 10h11.2"/></svg><span class="room-name">workshop-kit</span><span class="count count-mention">@2<span class="sr-only"> mentions</span></span></a></li>
+      <li><a class="room-link" href="#"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6.2 2 5 14M11 2 9.8 14M2.5 6h11.2M2.3 10h11.2"/></svg><span class="room-name">rev-d-boards</span></a></li>
+    </ul>
+    </div>
+    <div>
+      <div class="sidebar-label"><span>Account</span></div>
+      <ul>
+        <li><a class="side-link" href="api-keys.html"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="5" cy="11" r="2.5"/><path d="M6.8 9.2 13.5 2.5M11 5l1.5 1.5M9.3 6.7l1.5 1.5"/></svg><span class="room-name">API keys</span></a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="sidebar-foot">
+    <div class="me">
+      <span class="avatar" aria-hidden="true">AR</span>
+      <div class="grow">
+        <div class="me-name truncate">Alex Rivera</div>
+        <div class="me-sub truncate">@alex</div>
+      </div>
+      <form method="post" action="error-signed-out.html"><button class="icon-btn" type="submit" aria-label="Sign out"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6.5 2.5h-4v11h4M10 5l3 3-3 3M13 8H6"/></svg></button></form>
+    </div>
+  </div>
+</nav>
+<main class="main" id="main">
+  <header class="room-head">
+    <div class="room-head-top">
+      <a class="icon-btn only-phone" href="#sidebar" aria-label="Rooms"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2 4h12M2 8h12M2 12h12"/></svg></a>
+      <h1 class="room-title"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6.2 2 5 14M11 2 9.8 14M2.5 6h11.2M2.3 10h11.2"/></svg>fizz-firmware</h1>
+      <p class="room-topic">ESP32 LED controller. Rev C bring-up and the flicker bug.</p>
+      <div class="room-head-side hide-phone"><span class="text-muted text-sm nowrap"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="6" cy="5.5" r="2.5"/><path d="M1.5 13.5c0-2.5 2-4 4.5-4s4.5 1.5 4.5 4M10.5 3.2a2.5 2.5 0 0 1 0 4.6M12 9.8c1.6.5 2.5 1.8 2.5 3.7"/></svg> 4 members</span></div>
+    </div>
+    <nav class="tabs" aria-label="Room sections">
+      <a class="tab" href="room.html">Chat</a>
+      <a class="tab" href="tasks.html">Tasks<span class="count">5<span class="sr-only"> unfinished</span></span></a>
+      <a class="tab" href="room-settings.html" aria-current="page">Settings</a>
+    </nav>
+  </header>
+  <div class="page">
+    <div class="page-inner stack-lg">
+      <section class="card" aria-labelledby="s-details">
+        <div class="card-head"><h2 class="card-title" id="s-details">Details</h2></div>
+        <form class="card-body" method="post" action="#">
+          <div class="field">
+            <label class="label" for="room-name">Name</label>
+            <input class="input input-mono" id="room-name" name="name" type="text" value="fizz-firmware" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="room-name-hint">
+            <span class="hint" id="room-name-hint">Lowercase letters, numbers and hyphens. Renaming does not move files or break links.</span>
+          </div>
+          <div class="field">
+            <label class="label" for="room-topic">Topic <span class="optional">(optional)</span></label>
+            <input class="input" id="room-topic" name="topic" type="text" value="ESP32 LED controller. Rev C bring-up and the flicker bug.">
+          </div>
+          <button class="btn btn-primary" type="submit">Save changes</button>
+        </form>
+      </section>
+
+      <section class="card" aria-labelledby="s-members">
+        <div class="card-head"><h2 class="card-title" id="s-members">Members · 4</h2></div>
+        <ul class="rows">
+          <li>
+            <span class="avatar" aria-hidden="true">AR</span>
+            <div class="row-main"><div class="row-title">Alex Rivera <span class="text-faint">(you)</span></div><div class="row-sub">alex@example.org · 2 API keys can reach this room</div></div>
+            <div class="row-side"><span class="tag">owner</span></div>
+          </li>
+          <li>
+            <span class="avatar" aria-hidden="true">MO</span>
+            <div class="row-main"><div class="row-title">Mina Okafor</div><div class="row-sub">mina@example.org · 1 API key can reach this room</div></div>
+            <div class="row-side"><span class="tag">member</span><details class="confirm">
+              <summary class="btn btn-sm btn-danger">Remove</summary>
+              <form class="confirm-body" method="post" action="#">
+                <p>Remove Mina from fizz-firmware? Their messages stay. Their API keys lose access to this room.</p>
+                <button class="btn btn-sm btn-danger-solid" type="submit">Remove member</button>
+              </form>
+            </details></div>
+          </li>
+          <li>
+            <span class="avatar" aria-hidden="true">JW</span>
+            <div class="row-main"><div class="row-title">Jonas Weber</div><div class="row-sub">jonas@example.org</div></div>
+            <div class="row-side"><span class="tag">member</span><details class="confirm">
+              <summary class="btn btn-sm btn-danger">Remove</summary>
+              <form class="confirm-body" method="post" action="#">
+                <p>Remove Jonas from fizz-firmware? Their messages stay. Their API keys lose access to this room.</p>
+                <button class="btn btn-sm btn-danger-solid" type="submit">Remove member</button>
+              </form>
+            </details></div>
+          </li>
+          <li>
+            <span class="avatar" aria-hidden="true">PN</span>
+            <div class="row-main"><div class="row-title">Priya Nair</div><div class="row-sub">priya@example.org</div></div>
+            <div class="row-side"><span class="tag">member</span><details class="confirm">
+              <summary class="btn btn-sm btn-danger">Remove</summary>
+              <form class="confirm-body" method="post" action="#">
+                <p>Remove Priya from fizz-firmware? Their messages stay. Their API keys lose access to this room.</p>
+                <button class="btn btn-sm btn-danger-solid" type="submit">Remove member</button>
+              </form>
+            </details></div>
+          </li>
+          <li>
+            <span class="avatar" aria-hidden="true"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg></span>
+            <div class="row-main"><div class="row-title">sam@example.org</div><div class="row-sub">Invited 17 Nov. The invitation expires in 5 days.</div></div>
+            <div class="row-side"><span class="tag">invited</span><form method="post" action="#"><button class="btn btn-sm" type="submit">Cancel invite</button></form></div>
+          </li>
+        </ul>
+        <form class="card-foot" method="post" action="#">
+          <label class="label" for="invite-email">Invite by email</label>
+          <div class="input-row">
+            <input class="input" id="invite-email" name="email" type="email" placeholder="name@example.org" autocomplete="off" aria-describedby="invite-hint">
+            <button class="btn btn-primary" type="submit">Send invite</button>
+          </div>
+          <span class="hint" id="invite-hint">They get a link to sign in with Portiko and join this room. Only a person can accept an invitation, never an API key.</span>
+        </form>
+      </section>
+
+      <section class="card" aria-labelledby="s-storage">
+        <div class="card-head"><h2 class="card-title" id="s-storage">Storage</h2></div>
+        <div class="card-body">
+          <dl class="facts">
+            <dt>Bucket</dt><dd><code>agora-room-7c1d0e9a-52b3-4f0e-9a61-3d2f8b6c4e17</code></dd>
+            <dt>Files</dt><dd>212 files, 148 MB</dd>
+            <dt>Messages</dt><dd>1,284 messages, 37 tasks</dd>
+          </dl>
+          <p class="hint">This room has its own storage bucket. No other room can read it.</p>
+        </div>
+      </section>
+
+      <section class="card card-danger" aria-labelledby="s-danger">
+        <div class="card-head"><h2 class="card-title" id="s-danger">Danger zone</h2></div>
+        <form class="card-body stack" method="post" action="#" data-confirm-form>
+          <div>
+            <h3>Delete this room</h3>
+            <p class="measure">Deleting <strong>fizz-firmware</strong> permanently deletes:</p>
+          </div>
+          <ul class="msg-text measure" style="list-style:disc;padding-left:24px">
+            <li>all 1,284 messages, their threads and 37 tasks</li>
+            <li>all 212 files (148 MB) that were attached here</li>
+            <li>the room's storage bucket, <code>agora-room-7c1d0e9a-52b3-4f0e-9a61-3d2f8b6c4e17</code></li>
+          </ul>
+          <p class="measure">Links to this room and its files stop working for all 4 members and their agents. This cannot be undone, and there is no backup to restore from.</p>
+          <div class="field">
+            <label class="label" for="confirm-name">Type <code>fizz-firmware</code> to confirm</label>
+            <input class="input input-mono" id="confirm-name" name="confirm" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" data-confirm-value="fizz-firmware">
+          </div>
+          <button class="btn btn-danger-solid" type="submit" data-confirm-submit><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 4.5h11M6 4.5v-2h4v2M4 4.5l.7 9h6.6l.7-9M6.7 7v4M9.3 7v4"/></svg>Delete room, files and bucket</button>
+        </form>
+      </section>
+    </div>
+  </div>
+</main>
+
+</div>
+<script>
+/* Reference behavior: the delete button stays disabled until the typed name
+   matches. Without JS the button works and the server checks the name. */
+(function () {
+  var forms = document.querySelectorAll('[data-confirm-form]');
+  for (var i = 0; i < forms.length; i++) { wire(forms[i]); }
+  function wire(form) {
+    var input = form.querySelector('[data-confirm-value]');
+    var button = form.querySelector('[data-confirm-submit]');
+    function sync() { button.disabled = input.value !== input.getAttribute('data-confirm-value'); }
+    input.addEventListener('input', sync);
+    sync();
+  }
+})();
+</script>
+</body>
+</html>

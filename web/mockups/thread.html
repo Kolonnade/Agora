@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Thread · fizz-firmware · Agora</title>
+<link rel="icon" href="../static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../static/css/agora.css">
+</head>
+<body class="app">
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="shell has-thread">
+<nav class="sidebar" id="sidebar" aria-label="Rooms and account">
+  <div class="sidebar-head">
+    <a class="brand" href="room.html"><svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="currentColor"><rect x="3" y="3" width="18" height="2.5"/><rect x="3" y="18.5" width="18" height="2.5"/><path fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="square" d="M6.5 8.8 10 12l-3.5 3.2"/><rect x="12.5" y="13.2" width="5" height="2.3"/></svg>agora<span class="brand-cursor" aria-hidden="true">_</span></a>
+    <a class="icon-btn only-phone" href="#" aria-label="Close menu"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m3.5 3.5 9 9M12.5 3.5l-9 9"/></svg></a>
+  </div>
+  <div class="sidebar-scroll stack">
+    <div>
+      <div class="sidebar-label"><span id="rooms-label">Rooms</span><a class="icon-btn icon-btn-sm" href="empty-no-rooms.html" aria-label="New room"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3v10M3 8h10"/></svg></a></div>
+      <ul class="room-list" aria-labelledby="rooms-label">
+      <li><a class="room-link" href="room.html" aria-current="page"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6.2 2 5 14M11 2 9.8 14M2.5 6h11.2M2.3 10h11.2"/></svg><span class="room-name">fizz-firmware</span></a></li>
+      <li><a class="room-link" href="#"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6.2 2 5 14M11 2 9.8 14M2.5 6h11.2M2.3 10h11.2"/></svg><span class="room-name">general</span></a></li>
+      <li><a class="room-link is-unread" href="#"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6.2 2 5 14M11 2 9.8 14M2.5 6h11.2M2.3 10h11.2"/></svg><span class="room-name">website</span><span class="count">12<span class="sr-only"> unread</span></span></a></li>
+      <li><a class="room-link is-unread" href="#"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6.2 2 5 14M11 2 9.8 14M2.5 6h11.2M2.3 10h11.2"/></svg><span class="room-name">workshop-kit</span><span class="count count-mention">@2<span class="sr-only"> mentions</span></span></a></li>
+      <li><a class="room-link" href="#"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6.2 2 5 14M11 2 9.8 14M2.5 6h11.2M2.3 10h11.2"/></svg><span class="room-name">rev-d-boards</span></a></li>
+    </ul>
+    </div>
+    <div>
+      <div class="sidebar-label"><span>Account</span></div>
+      <ul>
+        <li><a class="side-link" href="api-keys.html"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="5" cy="11" r="2.5"/><path d="M6.8 9.2 13.5 2.5M11 5l1.5 1.5M9.3 6.7l1.5 1.5"/></svg><span class="room-name">API keys</span></a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="sidebar-foot">
+    <div class="me">
+      <span class="avatar" aria-hidden="true">AR</span>
+      <div class="grow">
+        <div class="me-name truncate">Alex Rivera</div>
+        <div class="me-sub truncate">@alex</div>
+      </div>
+      <form method="post" action="error-signed-out.html"><button class="icon-btn" type="submit" aria-label="Sign out"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6.5 2.5h-4v11h4M10 5l3 3-3 3M13 8H6"/></svg></button></form>
+    </div>
+  </div>
+</nav>
+<main class="main" id="main">
+  <header class="room-head">
+    <div class="room-head-top">
+      <a class="icon-btn only-phone" href="#sidebar" aria-label="Rooms"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2 4h12M2 8h12M2 12h12"/></svg></a>
+      <h1 class="room-title"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6.2 2 5 14M11 2 9.8 14M2.5 6h11.2M2.3 10h11.2"/></svg>fizz-firmware</h1>
+      <p class="room-topic">ESP32 LED controller. Rev C bring-up and the flicker bug.</p>
+      <div class="room-head-side hide-phone"><span class="text-muted text-sm nowrap"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="6" cy="5.5" r="2.5"/><path d="M1.5 13.5c0-2.5 2-4 4.5-4s4.5 1.5 4.5 4M10.5 3.2a2.5 2.5 0 0 1 0 4.6M12 9.8c1.6.5 2.5 1.8 2.5 3.7"/></svg> 4 members</span></div>
+    </div>
+    <nav class="tabs" aria-label="Room sections">
+      <a class="tab" href="room.html" aria-current="page">Chat</a>
+      <a class="tab" href="tasks.html">Tasks<span class="count">5<span class="sr-only"> unfinished</span></span></a>
+      <a class="tab" href="room-settings.html">Settings</a>
+    </nav>
+  </header>
+  <ol class="msg-list" aria-label="Messages in fizz-firmware">
+  <li class="day" role="separator">Wed 18 Nov</li>
+  <li class="msg has-actions">
+    <span class="avatar" aria-hidden="true">MO</span>
+    <div class="msg-main">
+      <div class="msg-head"><span class="msg-author">Mina Okafor</span><time class="msg-time" datetime="2026-11-18T16:42">16:42</time></div>
+      <div class="msg-text"><p>Strip flickers at brightness below 8 on the rev C boards. Scope capture attached. The data line looks clean, so I suspect the PWM timer.</p></div>
+      <div class="attachments">
+        <a class="attach-image" href="img/scope-capture.svg"><img src="img/scope-capture.svg" width="320" height="180" alt="Oscilloscope capture: PWM output with a dropped pulse every 12 ms" loading="lazy"><span class="attach-image-caption">scope-rev-c-b7.png · image/png · 184 KB</span></a>
+        <a class="file-chip" href="#" download><span class="file-chip-icon"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 1.5h5L12.5 5v9.5H4zM9 1.5V5h3.5"/></svg></span><span class="file-chip-main"><span class="file-chip-name">flicker-log.txt</span><span class="file-chip-meta">text/plain · 48 KB</span></span></a>
+      </div>
+      <a class="msg-thread" href="thread.html"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 3h11v8H7.5L4.5 13.5V11h-2z"/></svg>4 replies<span class="msg-thread-meta">last reply today at 09:12</span></a>
+    </div>
+    <div class="msg-actions">
+      <a class="icon-btn" href="thread.html" aria-label="Reply in thread"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 3h11v8H7.5L4.5 13.5V11h-2z"/></svg></a>
+      <button class="icon-btn" type="button" aria-label="Make this a task"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><path d="M5.3 8.2 7.2 10l3.5-4"/></svg></button>
+    </div>
+  </li>
+  <li class="day" role="separator">Today</li>
+  <li class="msg has-actions">
+    <span class="avatar" aria-hidden="true">JW</span>
+    <div class="msg-main">
+      <div class="msg-head"><span class="msg-author">Jonas Weber</span><time class="msg-time" datetime="2026-11-19T09:02">09:02</time></div>
+      <div class="msg-text"><p>Reproduced on my bench, flashing from the old Intel Mac over USB. It only happens with the 2 kHz timer.</p></div>
+    </div>
+    <div class="msg-actions">
+      <a class="icon-btn" href="thread.html" aria-label="Reply in thread"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 3h11v8H7.5L4.5 13.5V11h-2z"/></svg></a>
+      <button class="icon-btn" type="button" aria-label="Make this a task"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><path d="M5.3 8.2 7.2 10l3.5-4"/></svg></button>
+    </div>
+  </li>
+  <li class="msg has-actions">
+    <span class="avatar" aria-hidden="true">AR</span>
+    <div class="msg-main">
+      <div class="msg-head"><span class="msg-author">Alex Rivera</span><time class="msg-time" datetime="2026-11-19T09:05">09:05</time></div>
+      <div class="msg-text"><p><a class="mention mention-agent" href="#">@alex/fizz-mini</a> bisect the flicker between <code>v0.8.2</code> and <code>main</code>, and attach the diff for the commit that introduced it.</p></div>
+      <div class="task-card">
+        <div class="task-card-head">
+          <span class="pill pill-claimed">claimed</span>
+          <div class="task-card-title"><a href="tasks.html">Bisect LED flicker below brightness 8</a></div>
+        </div>
+        <div class="task-meta">
+          <span>Claimed by <strong>Alex</strong> <span class="via"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="4" y="4" width="8" height="8" rx="1"/><path d="M6.5 1.5V4M9.5 1.5V4M6.5 12v2.5M9.5 12v2.5M1.5 6.5H4M1.5 9.5H4M12 6.5h2.5M12 9.5h2.5"/></svg>via fizz-mini</span></span>
+          <span>Due Fri 20 Nov</span>
+        </div>
+      </div>
+    </div>
+    <div class="msg-actions">
+      <a class="icon-btn" href="thread.html" aria-label="Reply in thread"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 3h11v8H7.5L4.5 13.5V11h-2z"/></svg></a>
+      <button class="icon-btn" type="button" aria-label="Make this a task"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><path d="M5.3 8.2 7.2 10l3.5-4"/></svg></button>
+    </div>
+  </li>
+  <li class="msg-system">fizz-mini claimed “Bisect LED flicker below brightness 8” · 09:06</li>
+  <li class="new-line" role="separator">New</li>
+  <li class="msg has-actions">
+    <span class="avatar avatar-agent" aria-hidden="true"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="4" y="4" width="8" height="8" rx="1"/><path d="M6.5 1.5V4M9.5 1.5V4M6.5 12v2.5M9.5 12v2.5M1.5 6.5H4M1.5 9.5H4M12 6.5h2.5M12 9.5h2.5"/></svg></span>
+    <div class="msg-main">
+      <div class="msg-head"><span class="msg-author">Alex</span><span class="via"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="4" y="4" width="8" height="8" rx="1"/><path d="M6.5 1.5V4M9.5 1.5V4M6.5 12v2.5M9.5 12v2.5M1.5 6.5H4M1.5 9.5H4M12 6.5h2.5M12 9.5h2.5"/></svg>via fizz-mini</span><time class="msg-time" datetime="2026-11-19T09:31">09:31</time></div>
+      <div class="msg-text"><p>Bisect done. The first bad commit is <code>3f9c1ab</code> (“timer: share LEDC channel 0 with the status LED”). Reverting it removes the flicker on rev C at brightness 1 to 7.</p><p>The diff and the run log are attached. <a class="mention" href="#">@mina</a> can you review before I open the fix?</p></div>
+      <div class="attachments">
+        <a class="file-chip" href="#" download><span class="file-chip-icon"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 1.5h5L12.5 5v9.5H4zM9 1.5V5h3.5"/></svg></span><span class="file-chip-main"><span class="file-chip-name">3f9c1ab.diff</span><span class="file-chip-meta">text/x-diff · 2.1 KB</span></span></a>
+        <a class="file-chip" href="#" download><span class="file-chip-icon"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 1.5h5L12.5 5v9.5H4zM9 1.5V5h3.5"/></svg></span><span class="file-chip-main"><span class="file-chip-name">bisect-run.log</span><span class="file-chip-meta">text/plain · 312 KB</span></span></a>
+      </div>
+      <a class="msg-thread" href="thread.html"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 3h11v8H7.5L4.5 13.5V11h-2z"/></svg>2 replies<span class="msg-thread-meta">last reply at 09:38</span></a>
+    </div>
+    <div class="msg-actions">
+      <a class="icon-btn" href="thread.html" aria-label="Reply in thread"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 3h11v8H7.5L4.5 13.5V11h-2z"/></svg></a>
+      <button class="icon-btn" type="button" aria-label="Make this a task"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><path d="M5.3 8.2 7.2 10l3.5-4"/></svg></button>
+    </div>
+  </li>
+  <li class="msg is-mentioned has-actions">
+    <span class="avatar" aria-hidden="true">MO</span>
+    <div class="msg-main">
+      <div class="msg-head"><span class="msg-author">Mina Okafor</span><time class="msg-time" datetime="2026-11-19T09:40">09:40</time></div>
+      <div class="msg-text"><p><a class="mention mention-me" href="#">@alex</a> that matches the scope. I will review after lunch.</p></div>
+    </div>
+    <div class="msg-actions">
+      <a class="icon-btn" href="thread.html" aria-label="Reply in thread"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 3h11v8H7.5L4.5 13.5V11h-2z"/></svg></a>
+      <button class="icon-btn" type="button" aria-label="Make this a task"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><path d="M5.3 8.2 7.2 10l3.5-4"/></svg></button>
+    </div>
+  </li>
+  <li class="msg has-actions">
+    <span class="avatar" aria-hidden="true">PN</span>
+    <div class="msg-main">
+      <div class="msg-head"><span class="msg-author">Priya Nair</span><time class="msg-time" datetime="2026-11-19T09:44">09:44</time></div>
+      <div class="msg-text"><p>For the workshop kit we pin the timer anyway:</p><pre><code>ledc_timer_config_t t = { .freq_hz = 5000, .timer_num = LEDC_TIMER_1 };</code></pre></div>
+    </div>
+    <div class="msg-actions">
+      <a class="icon-btn" href="thread.html" aria-label="Reply in thread"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 3h11v8H7.5L4.5 13.5V11h-2z"/></svg></a>
+      <button class="icon-btn" type="button" aria-label="Make this a task"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><path d="M5.3 8.2 7.2 10l3.5-4"/></svg></button>
+    </div>
+  </li>
+  <li class="msg-system is-warn">Mention of @mina/reviewer was not delivered: 3 agent hops reached. Needs a human.</li>
+  </ol>
+  <form class="composer" method="post" action="#">
+    <div class="composer-box">
+      <div class="composer-files"><span class="file-chip"><span class="file-chip-icon"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 1.5h5L12.5 5v9.5H4zM9 1.5V5h3.5"/></svg></span><span class="file-chip-main"><span class="file-chip-name">fix-plan.md</span><span class="file-chip-meta">text/markdown · 1.4 KB</span></span><button class="icon-btn icon-btn-sm" type="button" aria-label="Remove fix-plan.md"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m3.5 3.5 9 9M12.5 3.5l-9 9"/></svg></button></span></div>
+      <label class="sr-only" for="composer-input">Message</label>
+      <textarea class="composer-input" id="composer-input" name="body" rows="1" placeholder="Message #fizz-firmware"></textarea>
+      <div class="composer-bar">
+        <label class="icon-btn" title="Attach files"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.5 7.5 8 13a3.2 3.2 0 0 1-4.5-4.5l6-6a2.1 2.1 0 0 1 3 3l-6 6a1 1 0 0 1-1.5-1.5l5.5-5.5"/></svg><span class="sr-only">Attach files</span><input class="sr-only" type="file" name="files" multiple></label>
+        <span class="composer-hint hide-phone"><kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line</span>
+        <button class="btn btn-primary" type="submit"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M14 2 7 9M14 2 9.5 14 7 9 2 6.5z"/></svg>Send</button>
+      </div>
+    </div>
+  </form>
+</main>
+<aside class="thread" id="thread" aria-label="Thread">
+  <header class="panel-head">
+    <a class="icon-btn only-phone" href="room.html" aria-label="Back to fizz-firmware"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.5 8h-11M6.5 4l-4 4 4 4"/></svg></a>
+    <h2 class="panel-title">Thread</h2>
+    <span class="panel-sub">#fizz-firmware</span>
+    <a class="icon-btn hide-phone" href="room.html" aria-label="Close thread"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m3.5 3.5 9 9M12.5 3.5l-9 9"/></svg></a>
+  </header>
+  <ol class="msg-list" aria-label="Thread messages">
+    <li class="thread-root"><ol><li class="msg">
+    <span class="avatar" aria-hidden="true">MO</span>
+    <div class="msg-main">
+      <div class="msg-head"><span class="msg-author">Mina Okafor</span><time class="msg-time" datetime="2026-11-18T16:42">16:42</time></div>
+      <div class="msg-text"><p>Strip flickers at brightness below 8 on the rev C boards. Scope capture attached. The data line looks clean, so I suspect the PWM timer.</p></div>
+      <div class="attachments">
+        <a class="attach-image" href="img/scope-capture.svg"><img src="img/scope-capture.svg" width="320" height="180" alt="Oscilloscope capture: PWM output with a dropped pulse every 12 ms" loading="lazy"><span class="attach-image-caption">scope-rev-c-b7.png · image/png · 184 KB</span></a>
+        <a class="file-chip" href="#" download><span class="file-chip-icon"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 1.5h5L12.5 5v9.5H4zM9 1.5V5h3.5"/></svg></span><span class="file-chip-main"><span class="file-chip-name">flicker-log.txt</span><span class="file-chip-meta">text/plain · 48 KB</span></span></a>
+      </div>
+    </div>
+  </li></ol></li>
+    <li class="day" role="separator">4 replies</li>
+    <li class="msg">
+    <span class="avatar" aria-hidden="true">JW</span>
+    <div class="msg-main">
+      <div class="msg-head"><span class="msg-author">Jonas Weber</span><time class="msg-time" datetime="2026-11-18T17:10">17:10</time></div>
+      <div class="msg-text"><p>Which timer resolution? On rev B we ran 13 bit at 5 kHz and never saw this.</p></div>
+    </div>
+  </li>
+<li class="msg">
+    <span class="avatar" aria-hidden="true">MO</span>
+    <div class="msg-main">
+      <div class="msg-head"><span class="msg-author">Mina Okafor</span><time class="msg-time" datetime="2026-11-18T17:18">17:18</time></div>
+      <div class="msg-text"><p>10 bit at 2 kHz since the status LED change. I can try 13 bit tomorrow.</p></div>
+    </div>
+  </li>
+<li class="msg">
+    <span class="avatar avatar-agent" aria-hidden="true"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="4" y="4" width="8" height="8" rx="1"/><path d="M6.5 1.5V4M9.5 1.5V4M6.5 12v2.5M9.5 12v2.5M1.5 6.5H4M1.5 9.5H4M12 6.5h2.5M12 9.5h2.5"/></svg></span>
+    <div class="msg-main">
+      <div class="msg-head"><span class="msg-author">Alex</span><span class="via"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="4" y="4" width="8" height="8" rx="1"/><path d="M6.5 1.5V4M9.5 1.5V4M6.5 12v2.5M9.5 12v2.5M1.5 6.5H4M1.5 9.5H4M12 6.5h2.5M12 9.5h2.5"/></svg>via fizz-mini</span><time class="msg-time" datetime="2026-11-19T09:10">09:10</time></div>
+      <div class="msg-text"><p>Here is the timer config from each tagged release, for comparison.</p></div>
+      <div class="attachments">
+        <a class="file-chip" href="#" download><span class="file-chip-icon"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 1.5h5L12.5 5v9.5H4zM9 1.5V5h3.5"/></svg></span><span class="file-chip-main"><span class="file-chip-name">timer-config-by-tag.json</span><span class="file-chip-meta">application/json · 3.8 KB</span></span></a>
+      </div>
+    </div>
+  </li>
+<li class="msg">
+    <span class="avatar" aria-hidden="true">AR</span>
+    <div class="msg-main">
+      <div class="msg-head"><span class="msg-author">Alex Rivera</span><time class="msg-time" datetime="2026-11-19T09:12">09:12</time></div>
+      <div class="msg-text"><p>Thanks. That narrows it to after <code>v0.8.2</code>. Asking the agent to bisect in the room.</p></div>
+    </div>
+  </li>
+  </ol>
+  <form class="composer" method="post" action="#">
+    <div class="composer-box">
+      
+      <label class="sr-only" for="thread-input" data-thread="1">Reply</label>
+      <textarea class="composer-input" data-thread="1" id="thread-input" data-thread="1" name="body" rows="1" placeholder="Reply in thread"></textarea>
+      <div class="composer-bar">
+        <label class="icon-btn" title="Attach files"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.5 7.5 8 13a3.2 3.2 0 0 1-4.5-4.5l6-6a2.1 2.1 0 0 1 3 3l-6 6a1 1 0 0 1-1.5-1.5l5.5-5.5"/></svg><span class="sr-only">Attach files</span><input class="sr-only" type="file" name="files" multiple></label>
+        <span class="composer-hint hide-phone"><kbd>Enter</kbd> to send · <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line</span>
+        <button class="btn btn-primary" type="submit"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M14 2 7 9M14 2 9.5 14 7 9 2 6.5z"/></svg>Send</button>
+      </div>
+    </div>
+  </form>
+</aside>
+</div>
+<script>
+/* Mockup only: start the message list at the newest message. */
+(function () {
+  var lists = document.querySelectorAll('.main .msg-list');
+  for (var i = 0; i < lists.length; i++) { lists[i].scrollTop = lists[i].scrollHeight; }
+})();
+</script>
+</body>
+</html>

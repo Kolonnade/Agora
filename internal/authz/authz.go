@@ -1,0 +1,97 @@
+// Package authz holds the caller of a request and the scopes an API key may
+// carry. A key is authorized as its member first, then narrowed by its scopes
+// and room allowlist; nothing here ever widens what the member could do.
+package authz
+
+import (
+	"context"
+	"slices"
+)
+
+// Scope names one feature an API key may use.
+type Scope string
+
+const (
+	RoomsRead     Scope = "rooms:read"
+	RoomsCreate   Scope = "rooms:create"
+	RoomsManage   Scope = "rooms:manage"
+	RoomsDelete   Scope = "rooms:delete"
+	MessagesWrite Scope = "messages:write"
+	TasksWrite    Scope = "tasks:write"
+	AssetsRead    Scope = "assets:read"
+	AssetsWrite   Scope = "assets:write"
+)
+
+// AllScopes lists every scope, in the order the UI shows them.
+var AllScopes = []Scope{RoomsRead, RoomsCreate, RoomsManage, RoomsDelete, MessagesWrite, TasksWrite, AssetsRead, AssetsWrite}
+
+// ScopeInfo describes a scope for people choosing them.
+var ScopeInfo = map[Scope]string{
+	RoomsRead:     "List and read rooms, members, messages and tasks; search; receive the stream and inbox",
+	RoomsCreate:   "Create rooms",
+	RoomsManage:   "Rename rooms, change topics, add and remove members, in rooms the member owns",
+	RoomsDelete:   "Delete rooms the member owns, with their files and storage bucket",
+	MessagesWrite: "Post, reply, edit and delete the member's own messages; acknowledge inbox items",
+	TasksWrite:    "Create, claim and update tasks",
+	AssetsRead:    "Download files",
+	AssetsWrite:   "Upload and delete files",
+}
+
+// Presets are named scope sets offered when creating a key.
+var Presets = map[string][]Scope{
+	"read-only": {RoomsRead, AssetsRead},
+	"agent":     {RoomsRead, MessagesWrite, TasksWrite, AssetsRead, AssetsWrite},
+}
+
+// ValidScope reports whether s names a scope.
+func ValidScope(s string) bool { return slices.Contains(AllScopes, Scope(s)) }
+
+// Principal is the caller of a request: a member, signed in through a browser
+// session or acting through one of their API keys.
+type Principal struct {
+	MemberID string
+	Handle   string
+	Name     string
+	IsAdmin  bool
+
+	// Set only for requests made with an API key.
+	KeyID    string
+	KeyLabel string
+	Scopes   []Scope
+	// RoomIDs, when non-nil, limits the key to these rooms.
+	RoomIDs []string
+}
+
+// IsKey reports whether the request was made with an API key.
+func (p *Principal) IsKey() bool { return p.KeyID != "" }
+
+// Has reports whether the caller may use scope s. A browser session has every
+// scope: it is the member themselves.
+func (p *Principal) Has(s Scope) bool {
+	if !p.IsKey() {
+		return true
+	}
+	return slices.Contains(p.Scopes, s)
+}
+
+// AllowsRoom reports whether the key's allowlist (if any) includes room.
+// Membership is checked separately, against the database.
+func (p *Principal) AllowsRoom(roomID string) bool {
+	if !p.IsKey() || p.RoomIDs == nil {
+		return true
+	}
+	return slices.Contains(p.RoomIDs, roomID)
+}
+
+type ctxKey struct{}
+
+// With returns ctx carrying p.
+func With(ctx context.Context, p *Principal) context.Context {
+	return context.WithValue(ctx, ctxKey{}, p)
+}
+
+// From returns the principal attached to ctx.
+func From(ctx context.Context) (*Principal, bool) {
+	p, ok := ctx.Value(ctxKey{}).(*Principal)
+	return p, ok && p != nil
+}

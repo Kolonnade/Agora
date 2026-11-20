@@ -1,0 +1,318 @@
+// Package stream delivers the event log over WebSocket. One Postgres LISTEN
+// connection per process feeds every subscriber, so replicas need no Redis:
+// each one hears every NOTIFY and filters for its own connections.
+package stream
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/Kolonnade/Agora/internal/authz"
+	"github.com/Kolonnade/Agora/internal/store"
+)
+
+// Hub fans events out to subscribers.
+type Hub struct {
+	st   *store.Store
+	pool *pgxpool.Pool
+	log  *slog.Logger
+
+	mu   sync.Mutex
+	subs map[chan store.Event]struct{}
+
+	// Recheck reports whether a principal is still allowed (key not revoked,
+	// member not disabled). Connections are rechecked every minute.
+	Recheck func(ctx context.Context, p *authz.Principal) bool
+	// Origins allowed for browser WebSocket connections.
+	Origins []string
+}
+
+// New returns a hub. Call Run to start listening.
+func New(st *store.Store, log *slog.Logger) *Hub {
+	return &Hub{st: st, pool: st.Pool, log: log, subs: map[chan store.Event]struct{}{}}
+}
+
+// Run listens for new events until ctx ends, reconnecting on failure.
+func (h *Hub) Run(ctx context.Context) {
+	for ctx.Err() == nil {
+		if err := h.listen(ctx); err != nil && ctx.Err() == nil {
+			h.log.Warn("stream listen", "err", err)
+			select {
+			case <-ctx.Done():
+			case <-time.After(2 * time.Second):
+			}
+		}
+	}
+}
+
+func (h *Hub) listen(ctx context.Context) error {
+	conn, err := h.pool.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(ctx, "LISTEN "+store.Notify); err != nil {
+		return err
+	}
+	// Anything committed while we were not listening is caught by each
+	// subscriber's own replay, so only new ids matter here.
+	for {
+		n, err := conn.Conn().WaitForNotification(ctx)
+		if err != nil {
+			return err
+		}
+		id, err := strconv.ParseInt(n.Payload, 10, 64)
+		if err != nil {
+			continue
+		}
+		ev, err := h.st.EventByID(ctx, id)
+		if err != nil {
+			continue
+		}
+		h.broadcast(ev)
+	}
+}
+
+func (h *Hub) broadcast(ev store.Event) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for ch := range h.subs {
+		select {
+		case ch <- ev:
+		default:
+			// A subscriber this far behind resyncs from the log; close it.
+			delete(h.subs, ch)
+			close(ch)
+		}
+	}
+}
+
+// Subscribe returns a channel of new events; call the returned func to stop.
+func (h *Hub) Subscribe() (<-chan store.Event, func()) {
+	ch := make(chan store.Event, 256)
+	h.mu.Lock()
+	h.subs[ch] = struct{}{}
+	h.mu.Unlock()
+	return ch, func() {
+		h.mu.Lock()
+		if _, ok := h.subs[ch]; ok {
+			delete(h.subs, ch)
+			close(ch)
+		}
+		h.mu.Unlock()
+	}
+}
+
+// filter decides which events one connection sees.
+type filter struct {
+	p        *authz.Principal
+	firehose bool
+	rooms    map[string]bool
+	st       *store.Store
+}
+
+func (f *filter) refresh(ctx context.Context) error {
+	ids, err := f.st.RoomIDsFor(ctx, f.p.MemberID)
+	if err != nil {
+		return err
+	}
+	f.rooms = map[string]bool{}
+	for id := range ids {
+		if f.p.AllowsRoom(id) {
+			f.rooms[id] = true
+		}
+	}
+	return nil
+}
+
+type inboxData struct {
+	KeyID string `json:"key_id"`
+}
+
+type memberData struct {
+	Member struct {
+		ID string `json:"id"`
+	} `json:"member"`
+	MemberID string `json:"member_id"`
+}
+
+// allow reports whether ev goes to this connection, updating the room set
+// for membership changes.
+func (f *filter) allow(ctx context.Context, ev store.Event) bool {
+	if ev.MemberID != "" {
+		if ev.MemberID != f.p.MemberID || !f.p.AllowsRoom(ev.RoomID) {
+			return false
+		}
+		var d inboxData
+		_ = json.Unmarshal(ev.Data, &d)
+		return d.KeyID == f.p.KeyID
+	}
+	switch ev.Type {
+	case "member.added", "room.created":
+		var d memberData
+		_ = json.Unmarshal(ev.Data, &d)
+		if !f.rooms[ev.RoomID] {
+			_ = f.refresh(ctx)
+		}
+	case "room.deleted":
+		ok := f.rooms[ev.RoomID]
+		delete(f.rooms, ev.RoomID)
+		return ok
+	case "member.removed":
+		ok := f.rooms[ev.RoomID]
+		var d memberData
+		_ = json.Unmarshal(ev.Data, &d)
+		if d.MemberID == f.p.MemberID {
+			delete(f.rooms, ev.RoomID)
+		}
+		if !ok || (f.p.IsKey() && !f.firehose && d.MemberID != f.p.MemberID) {
+			return false
+		}
+		return true
+	}
+	if !f.rooms[ev.RoomID] {
+		return false
+	}
+	// Keys get their inbox by default; the room firehose is opt-in.
+	return !f.p.IsKey() || f.firehose
+}
+
+// Handler serves GET /api/v1/stream. The principal is already on the context.
+func (h *Hub) Handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, _ := authz.From(r.Context())
+		opts := &websocket.AcceptOptions{OriginPatterns: h.Origins}
+		if p.IsKey() {
+			// A bearer token is not ambient authority, so any origin may use it.
+			opts.InsecureSkipVerify = true
+		}
+		since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
+		f := &filter{p: p, firehose: r.URL.Query().Get("firehose") == "1", st: h.st}
+		if err := f.refresh(r.Context()); err != nil {
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		c, err := websocket.Accept(w, r, opts)
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		ctx := c.CloseRead(context.WithoutCancel(r.Context()))
+		h.serve(ctx, c, f, since)
+	})
+}
+
+func (h *Hub) serve(ctx context.Context, c *websocket.Conn, f *filter, since int64) {
+	live, stop := h.Subscribe()
+	defer stop()
+
+	send := func(v any) bool {
+		b, _ := json.Marshal(v)
+		wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		return c.Write(wctx, websocket.MessageText, b) == nil
+	}
+
+	head, err := h.st.LatestEventID(ctx)
+	if err != nil {
+		return
+	}
+	last := since
+	if since <= 0 {
+		last = head
+	}
+	if !send(map[string]any{"type": "hello", "cursor": last, "member": f.p.Handle, "key": f.p.KeyLabel}) {
+		return
+	}
+	// Replay anything after the client's cursor. Live events that arrive
+	// meanwhile wait in the subscription buffer and are deduped below.
+	sent := map[int64]bool{}
+	replayed := map[int64]bool{}
+	var replayedTo int64
+	for since > 0 {
+		page, err := h.st.EventsAfter(ctx, last, 500)
+		if err != nil {
+			return
+		}
+		for _, ev := range page {
+			last, replayedTo = ev.ID, ev.ID
+			replayed[ev.ID] = true
+			if f.allow(ctx, ev) && !send(ev) {
+				return
+			}
+		}
+		if len(page) < 500 {
+			break
+		}
+	}
+
+	ping := time.NewTicker(30 * time.Second)
+	defer ping.Stop()
+	recheck := time.NewTicker(time.Minute)
+	defer recheck.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case ev, ok := <-live:
+			if !ok {
+				_ = c.Close(websocket.StatusTryAgainLater, "fell behind; reconnect with ?since=")
+				return
+			}
+			// Transactions can commit out of id order, so a lower id may
+			// arrive after a higher one: dedupe by id rather than skipping
+			// everything below a high-water mark.
+			if sent[ev.ID] || (since > 0 && ev.ID <= replayedTo && replayed[ev.ID]) {
+				continue
+			}
+			sent[ev.ID] = true
+			if len(sent) > 4096 {
+				sent = map[int64]bool{ev.ID: true}
+			}
+			if ev.ID > last {
+				last = ev.ID
+			}
+			if f.allow(ctx, ev) && !send(ev) {
+				return
+			}
+		case <-ping.C:
+			if !send(map[string]any{"type": "ping", "cursor": last}) {
+				return
+			}
+		case <-recheck.C:
+			if h.Recheck != nil && !h.Recheck(ctx, f.p) {
+				_ = c.Close(websocket.StatusPolicyViolation, "credentials no longer valid")
+				return
+			}
+		}
+	}
+}
+
+// Wait blocks until an inbox event for p arrives or ctx ends. It backs the
+// long-poll form of GET /api/v1/inbox?wait=.
+func (h *Hub) Wait(ctx context.Context, p *authz.Principal) bool {
+	live, stop := h.Subscribe()
+	defer stop()
+	f := &filter{p: p, st: h.st, rooms: map[string]bool{}}
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case ev, ok := <-live:
+			if !ok {
+				return false
+			}
+			if ev.MemberID != "" && f.allow(ctx, ev) {
+				return true
+			}
+		}
+	}
+}

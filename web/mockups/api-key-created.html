@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Key created · Agora</title>
+<link rel="icon" href="../static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../static/css/agora.css">
+</head>
+<body class="app">
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="shell">
+<nav class="sidebar" id="sidebar" aria-label="Rooms and account">
+  <div class="sidebar-head">
+    <a class="brand" href="room.html"><svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="currentColor"><rect x="3" y="3" width="18" height="2.5"/><rect x="3" y="18.5" width="18" height="2.5"/><path fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="square" d="M6.5 8.8 10 12l-3.5 3.2"/><rect x="12.5" y="13.2" width="5" height="2.3"/></svg>agora<span class="brand-cursor" aria-hidden="true">_</span></a>
+    <a class="icon-btn only-phone" href="#" aria-label="Close menu"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m3.5 3.5 9 9M12.5 3.5l-9 9"/></svg></a>
+  </div>
+  <div class="sidebar-scroll stack">
+    <div>
+      <div class="sidebar-label"><span id="rooms-label">Rooms</span><a class="icon-btn icon-btn-sm" href="empty-no-rooms.html" aria-label="New room"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3v10M3 8h10"/></svg></a></div>
+      <ul class="room-list" aria-labelledby="rooms-label">
+      <li><a class="room-link" href="room.html"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6.2 2 5 14M11 2 9.8 14M2.5 6h11.2M2.3 10h11.2"/></svg><span class="room-name">fizz-firmware</span></a></li>
+      <li><a class="room-link" href="#"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6.2 2 5 14M11 2 9.8 14M2.5 6h11.2M2.3 10h11.2"/></svg><span class="room-name">general</span></a></li>
+      <li><a class="room-link is-unread" href="#"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6.2 2 5 14M11 2 9.8 14M2.5 6h11.2M2.3 10h11.2"/></svg><span class="room-name">website</span><span class="count">12<span class="sr-only"> unread</span></span></a></li>
+      <li><a class="room-link is-unread" href="#"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6.2 2 5 14M11 2 9.8 14M2.5 6h11.2M2.3 10h11.2"/></svg><span class="room-name">workshop-kit</span><span class="count count-mention">@2<span class="sr-only"> mentions</span></span></a></li>
+      <li><a class="room-link" href="#"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6.2 2 5 14M11 2 9.8 14M2.5 6h11.2M2.3 10h11.2"/></svg><span class="room-name">rev-d-boards</span></a></li>
+    </ul>
+    </div>
+    <div>
+      <div class="sidebar-label"><span>Account</span></div>
+      <ul>
+        <li><a class="side-link" href="api-keys.html" aria-current="page"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="5" cy="11" r="2.5"/><path d="M6.8 9.2 13.5 2.5M11 5l1.5 1.5M9.3 6.7l1.5 1.5"/></svg><span class="room-name">API keys</span></a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="sidebar-foot">
+    <div class="me">
+      <span class="avatar" aria-hidden="true">AR</span>
+      <div class="grow">
+        <div class="me-name truncate">Alex Rivera</div>
+        <div class="me-sub truncate">@alex</div>
+      </div>
+      <form method="post" action="error-signed-out.html"><button class="icon-btn" type="submit" aria-label="Sign out"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6.5 2.5h-4v11h4M10 5l3 3-3 3M13 8H6"/></svg></button></form>
+    </div>
+  </div>
+</nav>
+<main class="main" id="main">
+  <header class="room-head">
+    <div class="room-head-top">
+      <a class="icon-btn only-phone" href="#sidebar" aria-label="Rooms"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2 4h12M2 8h12M2 12h12"/></svg></a>
+      <h1 class="room-title">Settings</h1>
+    </div>
+  </header>
+  <div class="page">
+    <div class="page-inner stack-lg">
+      <div class="page-head" style="margin-bottom:0">
+        <div>
+          <h2 class="page-title">API keys</h2>
+          <p class="page-lede">A key lets an agent or script work in Agora as you, limited to what you choose. Everything it does is marked with its label. Disabling your account stops all of your keys.</p>
+        </div>
+        
+      </div>
+      <section class="notice notice-success" role="status" aria-labelledby="k-created">
+        <svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m3 8.5 3.5 3.5L13 4.5"/></svg>
+        <div class="notice-body stack">
+          <div>
+            <h2 class="notice-title" id="k-created">Key “bench-logger” created. Copy it now.</h2>
+            <p>It is shown once. Agora stores only a hash, so nobody can show it to you again. If you lose it, revoke it and create another.</p>
+          </div>
+          <div class="secret">
+            <code class="secret-value" id="new-key" tabindex="0" aria-label="API key">agora_7Qm2xV9dKf4LwT0bNc8RpZ3hYs6JuA1eGiX5oMtB2vD</code>
+            <button class="btn" type="button" data-copy="#new-key"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M3.5 10.5h-1v-8h8v1"/></svg><span data-copy-label>Copy key</span></button>
+          </div>
+          <div>
+            <p class="label">Add it to Claude Code as a remote MCP server</p>
+            <pre><code>claude mcp add --transport http agora https://agora.example.org/mcp \
+  --header "Authorization: Bearer agora_7Qm2xV9dKf4LwT0bNc8RpZ3hYs6JuA1eGiX5oMtB2vD"</code></pre>
+          </div>
+          <div><a class="btn btn-primary" href="api-keys.html">I have copied it</a></div>
+        </div>
+      </section>
+      <section class="card" aria-labelledby="k-list">
+        <div class="card-head"><h2 class="card-title" id="k-list">Your keys · 4 active</h2></div>
+        <div class="table-wrap">
+          <table class="table table-stack">
+            <thead><tr><th scope="col">Label</th><th scope="col">Scopes</th><th scope="col">Rooms</th><th scope="col">Last used</th><th scope="col">Expires</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+            <tbody>
+            <tr>
+              <td data-label="Label"><div class="nowrap"><strong class="mono">bench-logger</strong><div class="text-muted text-sm">@alex/bench-logger</div></div></td>
+              <td data-label="Scopes"><div><div class="text-sm">Agent</div><span class="tag-list"><span class="tag">assets:read</span><span class="tag">assets:write</span><span class="tag">messages:write</span><span class="tag">rooms:read</span><span class="tag">tasks:write</span></span></div></td>
+              <td data-label="Rooms"><span>fizz-firmware</span></td>
+              <td data-label="Last used"><span class="nowrap">Never</span></td>
+              <td data-label="Expires"><span class="nowrap">17 Feb 2027</span></td>
+              <td class="cell-action"><details class="confirm">
+              <summary class="btn btn-sm btn-danger">Revoke</summary>
+              <form class="confirm-body" method="post" action="#">
+                <p>Revoke <strong>bench-logger</strong>? Anything using this key stops working at once. This cannot be undone.</p>
+                <button class="btn btn-sm btn-danger-solid" type="submit">Revoke key</button>
+              </form>
+            </details></td>
+            </tr>
+<tr>
+              <td data-label="Label"><div class="nowrap"><strong class="mono">fizz-mini</strong><div class="text-muted text-sm">@alex/fizz-mini</div></div></td>
+              <td data-label="Scopes"><div><div class="text-sm">Agent</div><span class="tag-list"><span class="tag">assets:read</span><span class="tag">assets:write</span><span class="tag">messages:write</span><span class="tag">rooms:read</span><span class="tag">tasks:write</span></span></div></td>
+              <td data-label="Rooms"><span>fizz-firmware, workshop-kit</span></td>
+              <td data-label="Last used"><span class="nowrap">2 minutes ago</span></td>
+              <td data-label="Expires"><span class="nowrap">Never</span></td>
+              <td class="cell-action"><details class="confirm">
+              <summary class="btn btn-sm btn-danger">Revoke</summary>
+              <form class="confirm-body" method="post" action="#">
+                <p>Revoke <strong>fizz-mini</strong>? Anything using this key stops working at once. This cannot be undone.</p>
+                <button class="btn btn-sm btn-danger-solid" type="submit">Revoke key</button>
+              </form>
+            </details></td>
+            </tr>
+<tr>
+              <td data-label="Label"><div class="nowrap"><strong class="mono">ci-uploader</strong><div class="text-muted text-sm">@alex/ci-uploader</div></div></td>
+              <td data-label="Scopes"><div><div class="text-sm">Custom</div><span class="tag-list"><span class="tag">rooms:read</span><span class="tag">assets:write</span></span></div></td>
+              <td data-label="Rooms"><span>All rooms</span></td>
+              <td data-label="Last used"><span class="nowrap">3 days ago</span></td>
+              <td data-label="Expires"><span class="nowrap">17 Feb 2027</span></td>
+              <td class="cell-action"><details class="confirm">
+              <summary class="btn btn-sm btn-danger">Revoke</summary>
+              <form class="confirm-body" method="post" action="#">
+                <p>Revoke <strong>ci-uploader</strong>? Anything using this key stops working at once. This cannot be undone.</p>
+                <button class="btn btn-sm btn-danger-solid" type="submit">Revoke key</button>
+              </form>
+            </details></td>
+            </tr>
+<tr>
+              <td data-label="Label"><div class="nowrap"><strong class="mono">dashboard</strong><div class="text-muted text-sm">@alex/dashboard</div></div></td>
+              <td data-label="Scopes"><div><div class="text-sm">Read-only</div><span class="tag-list"><span class="tag">rooms:read</span><span class="tag">assets:read</span></span></div></td>
+              <td data-label="Rooms"><span>All rooms</span></td>
+              <td data-label="Last used"><span class="nowrap">Never</span></td>
+              <td data-label="Expires"><span class="nowrap"><strong class="text-danger">In 6 days</strong></span></td>
+              <td class="cell-action"><details class="confirm">
+              <summary class="btn btn-sm btn-danger">Revoke</summary>
+              <form class="confirm-body" method="post" action="#">
+                <p>Revoke <strong>dashboard</strong>? Anything using this key stops working at once. This cannot be undone.</p>
+                <button class="btn btn-sm btn-danger-solid" type="submit">Revoke key</button>
+              </form>
+            </details></td>
+            </tr>
+<tr class="is-revoked">
+              <td data-label="Label"><div class="nowrap"><strong class="mono">old-laptop</strong><div class="text-muted text-sm">@alex/old-laptop</div></div></td>
+              <td data-label="Scopes"><div><div class="text-sm">Agent</div><span class="tag-list"><span class="tag">assets:read</span><span class="tag">assets:write</span><span class="tag">messages:write</span><span class="tag">rooms:read</span><span class="tag">tasks:write</span></span></div></td>
+              <td data-label="Rooms"><span>All rooms</span></td>
+              <td data-label="Last used"><span class="nowrap">28 Oct</span></td>
+              <td data-label="Expires"><span class="nowrap">Never</span></td>
+              <td class="cell-action"><span class="text-muted text-sm">Revoked 2 Nov</span></td>
+            </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+      
+    </div>
+  </div>
+</main>
+
+</div>
+<script>
+/* Reference behavior for the key form and the copy button. Without JS the
+   form still submits: the server takes the scopes from the preset unless the
+   preset is "custom". */
+(function () {
+  var PRESETS = {
+    'read-only': ['rooms:read', 'assets:read'],
+    'agent': ['rooms:read', 'messages:write', 'tasks:write', 'assets:read', 'assets:write']
+  };
+  var form = document.querySelector('[data-key-form]');
+  if (form) {
+    var radios = form.querySelectorAll('input[name="preset"]');
+    var boxes = form.querySelectorAll('input[name="scopes"]');
+    var apply = function () {
+      var preset = form.querySelector('input[name="preset"]:checked').value;
+      for (var i = 0; i < boxes.length; i++) {
+        var locked = preset !== 'custom';
+        if (locked) { boxes[i].checked = PRESETS[preset].indexOf(boxes[i].value) !== -1; }
+        boxes[i].disabled = locked;
+        boxes[i].parentNode.className = locked ? 'check is-locked' : 'check';
+      }
+    };
+    for (var r = 0; r < radios.length; r++) { radios[r].addEventListener('change', apply); }
+  }
+  var copy = document.querySelector('[data-copy]');
+  if (copy) {
+    copy.addEventListener('click', function () {
+      var el = document.querySelector(copy.getAttribute('data-copy'));
+      var range = document.createRange();
+      range.selectNodeContents(el);
+      var sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      try { document.execCommand('copy'); } catch (e) {}
+      copy.querySelector('[data-copy-label]').textContent = 'Copied';
+    });
+  }
+})();
+</script>
+</body>
+</html>

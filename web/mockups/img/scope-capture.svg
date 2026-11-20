@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="640" height="360">
+<rect width="640" height="360" fill="#0A0D0B"/>
+<g stroke="#243028" stroke-width="1"><path d="M64 0v360"/><path d="M128 0v360"/><path d="M192 0v360"/><path d="M256 0v360"/><path d="M320 0v360"/><path d="M384 0v360"/><path d="M448 0v360"/><path d="M512 0v360"/><path d="M576 0v360"/><path d="M0 45h640"/><path d="M0 90h640"/><path d="M0 135h640"/><path d="M0 180h640"/><path d="M0 225h640"/><path d="M0 270h640"/><path d="M0 315h640"/></g>
+<path d="M0 180h640M320 0v360" stroke="#4E6553" stroke-width="1"/>
+<path d="M0 200 H20 V100 H34 V200 H50 H70 V100 H84 V200 H100 H120 V100 H134 V200 H150 H170 V100 H184 V200 H200 H220 V100 H234 V200 H250 H270 V100 H284 V200 H300 H320 V100 H334 V200 H350 H400 H420 V100 H434 V200 H450 H470 V100 H484 V200 H500 H520 V100 H534 V200 H550 H570 V100 H584 V200 H600 H620 V100 H634 V200 H640" fill="none" stroke="#68FF23" stroke-width="2.5" stroke-linejoin="round"/>
+<path d="M0 290 C80 286 160 292 240 288 S400 291 480 287 640 290 640 290" fill="none" stroke="#E5B22C" stroke-width="2"/>
+<g font-family="Menlo, monospace" font-size="13" fill="#9AA79E"><text x="12" y="22">CH1 1.00V  CH2 500mV  M 2.00ms</text><text x="12" y="346">f = 2.000 kHz   duty 3.1%</text><text x="500" y="22" fill="#FF5F56">T'D  dropout</text></g>
+<rect x="356" y="80" width="56" height="140" fill="none" stroke="#FF5F56" stroke-width="1.5" stroke-dasharray="5 4"/>
+</svg>

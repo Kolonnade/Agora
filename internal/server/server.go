@@ -1,0 +1,323 @@
+// Package server assembles Agora: storage, sign-in, the API, the stream, MCP,
+// the web UI and the background workers.
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/Kolonnade/Poikile/bucket"
+	"github.com/Kolonnade/Poikile/process/image"
+	pstore "github.com/Kolonnade/Poikile/store"
+	"github.com/Kolonnade/Poikile/store/fs"
+	s3store "github.com/Kolonnade/Poikile/store/s3"
+	"github.com/Kolonnade/Portiko/rp"
+	"github.com/Kolonnade/Portiko/rp/session"
+	"github.com/Kolonnade/Portiko/rp/session/pgstore"
+
+	"github.com/Kolonnade/Agora/internal/api"
+	"github.com/Kolonnade/Agora/internal/assets"
+	"github.com/Kolonnade/Agora/internal/authz"
+	"github.com/Kolonnade/Agora/internal/config"
+	"github.com/Kolonnade/Agora/internal/discovery"
+	"github.com/Kolonnade/Agora/internal/mcp"
+	"github.com/Kolonnade/Agora/internal/store"
+	"github.com/Kolonnade/Agora/internal/stream"
+	"github.com/Kolonnade/Agora/internal/web"
+)
+
+// Version is set at build time with -ldflags "-X .../server.Version=...".
+var Version = "dev"
+
+// Server is a running Agora.
+type Server struct {
+	Cfg     *config.Config
+	Log     *slog.Logger
+	Store   *store.Store
+	Assets  *assets.Service
+	API     *api.API
+	Hub     *stream.Hub
+	RP      *rp.Client
+	Handler http.Handler
+
+	wake chan struct{}
+}
+
+// Provider builds the storage provider from config: the filesystem store for
+// development, an S3-compatible endpoint with static keys (MinIO), or AWS
+// with the default credential chain (or AWS_PROFILE).
+func Provider(ctx context.Context, c *config.Config) (pstore.Provider, error) {
+	switch {
+	case c.StorageDir != "":
+		return fs.New(c.StorageDir, fs.Options{})
+	case c.S3Endpoint != "":
+		// A local S3-compatible server (MinIO) cannot apply every bucket
+		// baseline step; Poikile skips only those it knows are unsupported.
+		return s3store.FromStatic(c.S3Endpoint, c.S3AccessKey, c.S3SecretKey, s3store.Options{Region: c.S3Region, AllowUnsupported: true})
+	default:
+		opts := []func(*awsconfig.LoadOptions) error{awsconfig.WithRegion(c.S3Region)}
+		if c.AWSProfile != "" {
+			opts = append(opts, awsconfig.WithSharedConfigProfile(c.AWSProfile))
+		}
+		cfg, err := awsconfig.LoadDefaultConfig(ctx, opts...)
+		if err != nil {
+			return nil, fmt.Errorf("aws config: %w", err)
+		}
+		return s3store.New(awss3.NewFromConfig(cfg), s3store.Options{Region: aws.ToString(&cfg.Region)}), nil
+	}
+}
+
+// New wires everything. pool must already be migrated.
+func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Logger) (*Server, error) {
+	st := store.New(pool)
+	prov, err := Provider(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	tmpl := bucket.Baseline(c.BaseURL)
+	tmpl.LogBucket = c.LogBucket
+	as := &assets.Service{Provider: prov, Template: tmpl, Prefix: c.BucketPrefix, Images: image.DefaultConfig(), TempDir: os.TempDir()}
+
+	sessions, err := pgstore.New(pgstore.Config{Pool: pool, Key: c.SessionKey})
+	if err != nil {
+		return nil, err
+	}
+	if err := sessions.Migrate(ctx); err != nil {
+		return nil, fmt.Errorf("session store: %w", err)
+	}
+
+	s := &Server{Cfg: c, Log: log, Store: st, Assets: as, wake: make(chan struct{}, 1)}
+
+	rpc, err := rp.New(ctx, rp.Config{
+		Issuer: c.Issuer, ClientID: c.ClientID, ClientSecret: c.ClientSecret,
+		RedirectURL: c.BaseURL + "/auth/callback",
+		Sessions:    sessions,
+		Scopes:      []string{"profile", "email"},
+		Insecure:    c.Insecure,
+		CookieKey:   c.CookieKey,
+		OnSignIn: func(ctx context.Context, sess *session.Session) error {
+			m, err := st.UpsertMember(ctx, sess.Subject, sess.Email, sess.Name, sess.Avatar)
+			if err != nil {
+				return err
+			}
+			if m.Status != "active" {
+				return errors.New("this account is disabled in Agora")
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.RP = rpc
+
+	hub := stream.New(st, log)
+	hub.Origins = []string{hostOf(c.BaseURL)}
+	hub.Recheck = s.recheck
+	s.Hub = hub
+
+	s.API = api.New(api.Config{
+		Store: st, Assets: as, Log: log, BaseURL: c.BaseURL,
+		MaxFileBytes: c.MaxFileBytes, RoomBudget: c.RoomBudget,
+		Sessions:      s.sessionPrincipal,
+		OnRoomDeleted: s.Wake,
+		Wait:          hub.Wait,
+	})
+	s.API.SetStream(hub.Handler())
+
+	mcpSrv := mcp.New(s.API, Version)
+	disc := &discovery.Handler{BaseURL: c.BaseURL}
+	for _, r := range api.Routes {
+		disc.Routes = append(disc.Routes, discovery.Route{Method: r.Method, Path: r.Path, Scope: string(r.Scope), Summary: r.Summary, Session: r.Session})
+	}
+	for _, t := range mcp.Tools() {
+		disc.Tools = append(disc.Tools, discovery.Tool{Name: t.Name, Description: t.Summary})
+	}
+
+	ui, err := web.New(web.Config{Store: st, API: s.API, RP: rpc, BaseURL: c.BaseURL, Log: log, Version: Version, Insecure: c.Insecure})
+	if err != nil {
+		return nil, err
+	}
+
+	mux := http.NewServeMux()
+	apiH := s.API.Handler()
+	sessionAPI := rpc.RequireUserAPI(apiH)
+	mux.Handle("/api/v1/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A bearer key, or the public OpenAPI document, skips the session
+		// middleware; everything else needs a signed-in browser.
+		if r.Header.Get("Authorization") != "" || r.URL.Path == "/api/v1/openapi.json" {
+			apiH.ServeHTTP(w, r)
+			return
+		}
+		sessionAPI.ServeHTTP(w, r)
+	}))
+	mux.Handle("/mcp", mcpSrv.Handler())
+	mux.Handle("GET /auth/login", rpc.LoginHandler())
+	mux.Handle("GET /auth/callback", rpc.CallbackHandler())
+	mux.Handle("POST /auth/logout", rpc.EndSessionHandler("/"))
+	mux.Handle("POST /auth/backchannel-logout", rpc.BackchannelLogoutHandler())
+	mux.Handle("POST /auth/events", rpc.EventsHandler())
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := pool.Ping(ctx); err != nil {
+			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte("ok " + Version + "\n"))
+	})
+	disc.Register(mux)
+	ui.Register(mux)
+
+	s.Handler = securityHeaders(c.Insecure, mux)
+	return s, nil
+}
+
+func hostOf(u string) string {
+	u = strings.TrimPrefix(strings.TrimPrefix(u, "https://"), "http://")
+	return u
+}
+
+// sessionPrincipal turns the rp session on the request into a principal.
+// Disabled members are refused here, so disabling someone ends their browser
+// access at the next request as well as their keys'.
+func (s *Server) sessionPrincipal(r *http.Request) *authz.Principal {
+	sess, ok := rp.SessionFrom(r.Context())
+	if !ok {
+		return nil
+	}
+	m, err := s.Store.MemberBySubject(r.Context(), sess.Subject)
+	if err != nil || m.Status != "active" {
+		return nil
+	}
+	return &authz.Principal{MemberID: m.ID, Handle: m.Handle, Name: m.Name, IsAdmin: m.IsAdmin}
+}
+
+func (s *Server) recheck(ctx context.Context, p *authz.Principal) bool {
+	m, err := s.Store.MemberByID(ctx, p.MemberID)
+	if err != nil || m.Status != "active" {
+		return false
+	}
+	if !p.IsKey() {
+		return true
+	}
+	ks, err := s.Store.ListKeys(ctx, p.MemberID)
+	if err != nil {
+		return true // fail open on a transient error; the next check catches it
+	}
+	for _, k := range ks {
+		if k.ID == p.KeyID {
+			return k.RevokedAt == nil && (k.ExpiresAt == nil || k.ExpiresAt.After(time.Now()))
+		}
+	}
+	return false
+}
+
+// Wake nudges the room deletion worker.
+func (s *Server) Wake() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Run starts the stream listener and the workers, until ctx ends.
+func (s *Server) Run(ctx context.Context) {
+	go s.Hub.Run(ctx)
+	go s.deletionWorker(ctx)
+}
+
+// deletionWorker finishes room deletions: every object of every asset (cache
+// evicted first), then the bucket, then the rows. It is idempotent, so a
+// restart resumes where it left off.
+func (s *Server) deletionWorker(ctx context.Context) {
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	for {
+		s.DeleteRooms(ctx)
+		s.sweepPending(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		case <-s.wake:
+		}
+	}
+}
+
+// DeleteRooms runs one pass of room deletion.
+func (s *Server) DeleteRooms(ctx context.Context) {
+	rooms, err := s.Store.RoomsDeleting(ctx)
+	if err != nil {
+		s.Log.Error("rooms deleting", "err", err)
+		return
+	}
+	for _, rm := range rooms {
+		if err := s.deleteRoom(ctx, rm); err != nil {
+			s.Log.Error("delete room", "room", rm.ID, "bucket", rm.Bucket, "err", err)
+			continue
+		}
+		s.Log.Info("room deleted", "room", rm.ID, "bucket", rm.Bucket)
+	}
+}
+
+func (s *Server) deleteRoom(ctx context.Context, rm store.DeletingRoom) error {
+	list, err := s.Store.AllAssets(ctx, rm.ID)
+	if err != nil {
+		return err
+	}
+	for _, a := range list {
+		if err := s.Assets.Delete(ctx, rm.Bucket, a); err != nil {
+			return fmt.Errorf("asset %s: %w", a.ID, err)
+		}
+		if err := s.Store.DropAssetRow(ctx, a.ID); err != nil {
+			return err
+		}
+	}
+	if err := s.Assets.DeleteBucket(ctx, rm.Bucket); err != nil {
+		return fmt.Errorf("bucket: %w", err)
+	}
+	return s.Store.FinishRoomDeletion(ctx, rm.ID)
+}
+
+// sweepPending removes uploads that were started and never finished.
+func (s *Server) sweepPending(ctx context.Context) {
+	list, err := s.Store.StalePending(ctx, 24*time.Hour)
+	if err != nil {
+		return
+	}
+	for _, a := range list {
+		if rm, err := s.Store.RoomFor(ctx, a.RoomID, a.UploaderID); err == nil {
+			_ = s.Assets.Delete(ctx, rm.Bucket, a)
+		}
+		_, _ = s.Store.DeleteAsset(ctx, a.ID)
+	}
+}
+
+// securityHeaders sets the headers every response gets.
+func securityHeaders(insecure bool, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "same-origin")
+		h.Set("X-Frame-Options", "DENY")
+		if !insecure {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		if h.Get("Content-Security-Policy") == "" && !strings.HasPrefix(r.URL.Path, "/api/v1/assets/") {
+			h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' "+"https:")
+		}
+		next.ServeHTTP(w, r)
+	})
+}

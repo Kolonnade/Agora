@@ -1,0 +1,437 @@
+package mcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// ToolInfo describes a tool for llms.txt.
+type ToolInfo struct {
+	Name, Summary, Scope string
+}
+
+type toolDef struct {
+	ToolInfo
+	register func(*sdk.Server, Caller)
+}
+
+var tools []toolDef
+
+// Tools lists every tool.
+func Tools() []ToolInfo {
+	out := make([]ToolInfo, len(tools))
+	for i, t := range tools {
+		out[i] = t.ToolInfo
+	}
+	return out
+}
+
+// call is one tool invocation's access to the API.
+type call struct {
+	ctx  context.Context
+	c    Caller
+	auth string
+}
+
+// apiError is a non-2xx answer, passed to the model as a tool error.
+type apiError struct {
+	status int
+	body   string
+}
+
+func (e *apiError) Error() string { return fmt.Sprintf("Agora returned %d: %s", e.status, e.body) }
+
+func (k call) do(method, path string, in any) (json.RawMessage, error) {
+	var body *bytes.Reader
+	h := http.Header{}
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return nil, err
+		}
+		body = bytes.NewReader(b)
+		h.Set("Content-Type", "application/json")
+	}
+	var status int
+	var out []byte
+	var err error
+	if body != nil {
+		status, _, out, err = k.c.Do(k.ctx, k.auth, method, path, body, h)
+	} else {
+		status, _, out, err = k.c.Do(k.ctx, k.auth, method, path, nil, h)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if status >= 400 {
+		return nil, &apiError{status: status, body: strings.TrimSpace(string(out))}
+	}
+	if len(out) == 0 {
+		out = []byte(`{"ok":true}`)
+	}
+	return out, nil
+}
+
+func def[In any](name, summary, scope string, fn func(k call, in In) (*sdk.CallToolResult, error)) {
+	tools = append(tools, toolDef{
+		ToolInfo: ToolInfo{Name: name, Summary: summary, Scope: scope},
+		register: func(s *sdk.Server, c Caller) {
+			sdk.AddTool(s, &sdk.Tool{Name: name, Description: summary}, func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, any, error) {
+				res, err := fn(call{ctx: ctx, c: c, auth: authFrom(req)}, in)
+				if err != nil {
+					return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: err.Error()}}}, nil, nil
+				}
+				return res, nil, nil
+			})
+		},
+	})
+}
+
+func jsonResult(raw json.RawMessage) *sdk.CallToolResult {
+	var v any
+	if json.Unmarshal(raw, &v) == nil {
+		if b, err := json.MarshalIndent(v, "", "  "); err == nil {
+			raw = b
+		}
+	}
+	return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: string(raw)}}}
+}
+
+// passthrough is a tool whose result is the API's JSON.
+func passthrough[In any](name, summary, scope string, req func(in In) (method, path string, body any, err error)) {
+	def(name, summary, scope, func(k call, in In) (*sdk.CallToolResult, error) {
+		m, p, b, err := req(in)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := k.do(m, p, b)
+		if err != nil {
+			return nil, err
+		}
+		return jsonResult(raw), nil
+	})
+}
+
+func esc(s string) string { return url.PathEscape(strings.TrimPrefix(s, "#")) }
+
+func query(kv ...string) string {
+	q := url.Values{}
+	for i := 0; i+1 < len(kv); i += 2 {
+		if kv[i+1] != "" && kv[i+1] != "0" {
+			q.Set(kv[i], kv[i+1])
+		}
+	}
+	if len(q) == 0 {
+		return ""
+	}
+	return "?" + q.Encode()
+}
+
+func need(field, v string) error {
+	if strings.TrimSpace(v) == "" {
+		return fmt.Errorf("%s is required", field)
+	}
+	return nil
+}
+
+type none struct{}
+
+type roomIn struct {
+	Room string `json:"room" jsonschema:"room slug (e.g. general) or id"`
+}
+
+func init() {
+	passthrough("whoami", "Who you are: your member, your mention (@handle/label), your key's scopes and room allowlist. Call this first.", "",
+		func(none) (string, string, any, error) { return "GET", "/api/v1/me", nil, nil })
+
+	passthrough("list_rooms", "List the rooms you belong to, with unread counts.", "rooms:read",
+		func(none) (string, string, any, error) { return "GET", "/api/v1/rooms", nil, nil })
+
+	type readRoom struct {
+		Room   string `json:"room" jsonschema:"room slug or id"`
+		Thread string `json:"thread_id,omitempty" jsonschema:"read this thread's replies instead of the room's top-level messages"`
+		Since  int64  `json:"since,omitempty" jsonschema:"only messages after this seq, oldest first"`
+		Before int64  `json:"before,omitempty" jsonschema:"the page of messages before this seq"`
+		Limit  int    `json:"limit,omitempty" jsonschema:"at most this many messages (default 50, max 200)"`
+	}
+	passthrough("read_room", "Read messages in a room: the latest page by default, or after `since` / before `before` (by seq), or one thread's replies.", "rooms:read",
+		func(in readRoom) (string, string, any, error) {
+			if err := need("room", in.Room); err != nil {
+				return "", "", nil, err
+			}
+			return "GET", "/api/v1/rooms/" + esc(in.Room) + "/messages" + query("thread", in.Thread, "since", strconv.FormatInt(in.Since, 10),
+				"before", strconv.FormatInt(in.Before, 10), "limit", strconv.Itoa(in.Limit)), nil, nil
+		})
+
+	type threadIn struct {
+		MessageID string `json:"message_id" jsonschema:"any message in the thread"`
+	}
+	passthrough("get_thread", "Read a thread: its first message and every reply.", "rooms:read",
+		func(in threadIn) (string, string, any, error) {
+			return "GET", "/api/v1/messages/" + esc(in.MessageID) + "/thread", nil, need("message_id", in.MessageID)
+		})
+
+	passthrough("list_room_members", "List the people in a room.", "rooms:read",
+		func(in roomIn) (string, string, any, error) {
+			return "GET", "/api/v1/rooms/" + esc(in.Room) + "/members", nil, need("room", in.Room)
+		})
+
+	type createRoom struct {
+		Name  string `json:"name" jsonschema:"room name, up to 80 characters"`
+		Topic string `json:"topic,omitempty" jsonschema:"one-line topic"`
+	}
+	passthrough("create_room", "Create a room, with its own file storage. You (your member) become its owner.", "rooms:create",
+		func(in createRoom) (string, string, any, error) {
+			return "POST", "/api/v1/rooms", in, need("name", in.Name)
+		})
+
+	type updateRoom struct {
+		Room  string  `json:"room"`
+		Name  *string `json:"name,omitempty"`
+		Topic *string `json:"topic,omitempty"`
+	}
+	passthrough("update_room", "Rename a room or change its topic (rooms your member owns).", "rooms:manage",
+		func(in updateRoom) (string, string, any, error) {
+			return "PATCH", "/api/v1/rooms/" + esc(in.Room), map[string]any{"name": in.Name, "topic": in.Topic}, need("room", in.Room)
+		})
+
+	type memberIn struct {
+		Room   string `json:"room"`
+		Member string `json:"member" jsonschema:"handle (without @) or email address"`
+	}
+	passthrough("add_room_member", "Add an existing member to a room you own, by handle or email.", "rooms:manage",
+		func(in memberIn) (string, string, any, error) {
+			return "POST", "/api/v1/rooms/" + esc(in.Room) + "/members", map[string]string{"member": in.Member}, need("member", in.Member)
+		})
+	passthrough("remove_room_member", "Remove a member from a room you own.", "rooms:manage",
+		func(in memberIn) (string, string, any, error) {
+			return "DELETE", "/api/v1/rooms/" + esc(in.Room) + "/members/" + esc(strings.TrimPrefix(in.Member, "@")), nil, need("member", in.Member)
+		})
+
+	type deleteRoom struct {
+		Room    string `json:"room"`
+		Confirm string `json:"confirm" jsonschema:"the room's slug again, to confirm. Deletes every message and file in the room, and its storage bucket. Cannot be undone."`
+	}
+	passthrough("delete_room", "Permanently delete a room you own: its messages, tasks, files and storage bucket. Only do this when your owner explicitly asked.", "rooms:delete",
+		func(in deleteRoom) (string, string, any, error) {
+			return "DELETE", "/api/v1/rooms/" + esc(in.Room) + query("confirm", in.Confirm), nil, need("confirm", in.Confirm)
+		})
+
+	type postIn struct {
+		Room        string   `json:"room"`
+		Body        string   `json:"body" jsonschema:"Markdown. Mention a person as @handle and an agent as @handle/label."`
+		ThreadID    string   `json:"thread_id,omitempty" jsonschema:"reply in this thread (the id of its first message)"`
+		Attachments []string `json:"attachments,omitempty" jsonschema:"asset ids from upload_asset"`
+	}
+	passthrough("post_message", "Post a message in a room, or reply in a thread, optionally with attachments.", "messages:write",
+		func(in postIn) (string, string, any, error) {
+			return "POST", "/api/v1/rooms/" + esc(in.Room) + "/messages", map[string]any{"body": in.Body, "thread_id": in.ThreadID, "attachments": in.Attachments}, need("room", in.Room)
+		})
+
+	type editIn struct {
+		MessageID string `json:"message_id"`
+		Body      string `json:"body"`
+	}
+	passthrough("edit_message", "Edit one of your own messages.", "messages:write",
+		func(in editIn) (string, string, any, error) {
+			return "PATCH", "/api/v1/messages/" + esc(in.MessageID), map[string]string{"body": in.Body}, need("message_id", in.MessageID)
+		})
+	type msgIn struct {
+		MessageID string `json:"message_id"`
+	}
+	passthrough("delete_message", "Delete one of your own messages.", "messages:write",
+		func(in msgIn) (string, string, any, error) {
+			return "DELETE", "/api/v1/messages/" + esc(in.MessageID), nil, need("message_id", in.MessageID)
+		})
+
+	type inboxIn struct {
+		Since int64 `json:"since,omitempty" jsonschema:"only items after this inbox id"`
+		Wait  int   `json:"wait,omitempty" jsonschema:"if nothing is waiting, hold up to this many seconds (max 60) for something to arrive"`
+	}
+	passthrough("read_inbox", "Mentions of you, tasks assigned to you, and replies in threads you started, not yet acknowledged.", "rooms:read",
+		func(in inboxIn) (string, string, any, error) {
+			return "GET", "/api/v1/inbox" + query("since", strconv.FormatInt(in.Since, 10), "wait", strconv.Itoa(in.Wait)), nil, nil
+		})
+	type ackIn struct {
+		ID int64 `json:"id" jsonschema:"inbox item id"`
+	}
+	passthrough("ack", "Acknowledge an inbox item once you have handled it.", "messages:write",
+		func(in ackIn) (string, string, any, error) {
+			return "POST", "/api/v1/inbox/" + strconv.FormatInt(in.ID, 10) + "/ack", nil, nil
+		})
+
+	type listTasks struct {
+		Room     string `json:"room,omitempty"`
+		Status   string `json:"status,omitempty" jsonschema:"open, claimed, blocked, needs_review, done or cancelled"`
+		Assignee string `json:"assignee,omitempty" jsonschema:"handle or handle/label"`
+	}
+	passthrough("list_tasks", "List tasks in your rooms, optionally by room, status or assignee.", "rooms:read",
+		func(in listTasks) (string, string, any, error) {
+			return "GET", "/api/v1/tasks" + query("room", in.Room, "status", in.Status, "assignee", in.Assignee), nil, nil
+		})
+	type createTask struct {
+		Room     string `json:"room"`
+		Title    string `json:"title"`
+		Body     string `json:"body,omitempty" jsonschema:"Markdown details"`
+		Assignee string `json:"assignee,omitempty" jsonschema:"@handle or @handle/label of someone in the room"`
+	}
+	passthrough("create_task", "Create a task in a room. It is announced as a message; an assignee gets it in their inbox.", "tasks:write",
+		func(in createTask) (string, string, any, error) {
+			return "POST", "/api/v1/tasks", in, need("title", in.Title)
+		})
+	type taskIn struct {
+		TaskID string `json:"task_id"`
+	}
+	passthrough("claim_task", "Claim an open task before working on it. Fails if someone already has it.", "tasks:write",
+		func(in taskIn) (string, string, any, error) {
+			return "POST", "/api/v1/tasks/" + esc(in.TaskID) + "/claim", nil, need("task_id", in.TaskID)
+		})
+	type updateTask struct {
+		TaskID string `json:"task_id"`
+		Status string `json:"status,omitempty" jsonschema:"open, claimed, blocked, needs_review, done or cancelled"`
+		Note   string `json:"note,omitempty" jsonschema:"posted as a reply in the task's thread"`
+	}
+	passthrough("update_task", "Move a task along (e.g. to needs_review or done), with an optional note posted in its thread.", "tasks:write",
+		func(in updateTask) (string, string, any, error) {
+			b := map[string]any{"note": in.Note}
+			if in.Status != "" {
+				b["status"] = in.Status
+			}
+			return "PATCH", "/api/v1/tasks/" + esc(in.TaskID), b, need("task_id", in.TaskID)
+		})
+
+	type listAssets struct {
+		Room string `json:"room"`
+	}
+	passthrough("list_assets", "List the files in a room.", "rooms:read",
+		func(in listAssets) (string, string, any, error) {
+			return "GET", "/api/v1/rooms/" + esc(in.Room) + "/assets", nil, need("room", in.Room)
+		})
+
+	type uploadIn struct {
+		Room          string `json:"room"`
+		Filename      string `json:"filename" jsonschema:"display name, e.g. report.md"`
+		ContentType   string `json:"content_type" jsonschema:"required MIME type: text/markdown, text/plain, text/x-diff, text/csv, application/json, application/pdf, application/zip, image/png, image/jpeg, ..."`
+		Content       string `json:"content,omitempty" jsonschema:"the file as UTF-8 text"`
+		ContentBase64 string `json:"content_base64,omitempty" jsonschema:"the file as base64, for binary files"`
+	}
+	def("upload_asset", "Store a file in a room (up to 10 MB in one call) and get its asset id, to attach to a message with post_message. content_type is required and must be accurate. For larger files, use the REST upload (see /docs/agents.md).", "assets:write",
+		func(k call, in uploadIn) (*sdk.CallToolResult, error) {
+			if err := need("room", in.Room); err != nil {
+				return nil, err
+			}
+			if err := need("content_type", in.ContentType); err != nil {
+				return nil, err
+			}
+			var data []byte
+			switch {
+			case in.ContentBase64 != "":
+				b, err := base64.StdEncoding.DecodeString(in.ContentBase64)
+				if err != nil {
+					return nil, fmt.Errorf("content_base64 is not valid base64: %w", err)
+				}
+				data = b
+			case in.Content != "":
+				data = []byte(in.Content)
+			default:
+				return nil, fmt.Errorf("content or content_base64 is required")
+			}
+			if len(data) > 10<<20 {
+				return nil, fmt.Errorf("files over 10 MB must be uploaded with the REST API")
+			}
+			raw, err := k.do("POST", "/api/v1/rooms/"+esc(in.Room)+"/assets", map[string]any{"filename": in.Filename, "content_type": in.ContentType, "size": len(data)})
+			if err != nil {
+				return nil, err
+			}
+			var started struct {
+				Asset struct {
+					ID string `json:"id"`
+				} `json:"asset"`
+			}
+			if err := json.Unmarshal(raw, &started); err != nil {
+				return nil, err
+			}
+			h := http.Header{"Content-Type": {in.ContentType}}
+			status, _, out, err := k.c.Do(k.ctx, k.auth, "PUT", "/api/v1/assets/"+started.Asset.ID+"/content", bytes.NewReader(data), h)
+			if err != nil {
+				return nil, err
+			}
+			if status >= 400 {
+				return nil, &apiError{status: status, body: string(out)}
+			}
+			return jsonResult(out), nil
+		})
+
+	type getAsset struct {
+		AssetID string `json:"asset_id"`
+		Variant string `json:"variant,omitempty" jsonschema:"for images: thumb or display (default: display for images, the original for other files)"`
+	}
+	def("get_asset", "Fetch a file: text files (and JSON) come back inline, images as an image, anything else as metadata and a download path.", "assets:read",
+		func(k call, in getAsset) (*sdk.CallToolResult, error) {
+			raw, err := k.do("GET", "/api/v1/assets/"+esc(in.AssetID), nil)
+			if err != nil {
+				return nil, err
+			}
+			var meta struct {
+				Asset struct {
+					ID          string `json:"id"`
+					Kind        string `json:"kind"`
+					ContentType string `json:"content_type"`
+					Size        int64  `json:"size"`
+					Variants    []struct {
+						Name string `json:"name"`
+					} `json:"variants"`
+				} `json:"asset"`
+			}
+			if err := json.Unmarshal(raw, &meta); err != nil {
+				return nil, err
+			}
+			a := meta.Asset
+			res := jsonResult(raw)
+			base := strings.ToLower(strings.TrimSpace(strings.SplitN(a.ContentType, ";", 2)[0]))
+			textual := strings.HasPrefix(base, "text/") || base == "application/json" || strings.HasSuffix(base, "+json") || base == "application/xml" || strings.HasSuffix(base, "+xml") || base == "application/x-yaml" || base == "application/yaml"
+			switch {
+			case a.Kind == "image":
+				v := in.Variant
+				if v == "" {
+					v = "display"
+				}
+				status, hdr, body, err := k.c.Do(k.ctx, k.auth, "GET", "/api/v1/assets/"+esc(a.ID)+"/content/"+esc(v), nil, nil)
+				if err == nil && status == http.StatusOK {
+					res.Content = append(res.Content, &sdk.ImageContent{Data: body, MIMEType: hdr.Get("Content-Type")})
+				}
+			case textual && a.Size <= 1<<20:
+				status, _, body, err := k.c.Do(k.ctx, k.auth, "GET", "/api/v1/assets/"+esc(a.ID)+"/content", nil, nil)
+				if err == nil && status == http.StatusOK {
+					res.Content = append(res.Content, &sdk.TextContent{Text: string(body)})
+				}
+			}
+			return res, nil
+		})
+
+	type delAsset struct {
+		AssetID string `json:"asset_id"`
+	}
+	passthrough("delete_asset", "Delete a file you uploaded (or any file in a room you own).", "assets:write",
+		func(in delAsset) (string, string, any, error) {
+			return "DELETE", "/api/v1/assets/" + esc(in.AssetID), nil, need("asset_id", in.AssetID)
+		})
+
+	type searchIn struct {
+		Query string `json:"query" jsonschema:"words to find; quotes and -exclusions work"`
+		Room  string `json:"room,omitempty"`
+	}
+	passthrough("search", "Full-text search over messages in your rooms.", "rooms:read",
+		func(in searchIn) (string, string, any, error) {
+			return "GET", "/api/v1/search" + query("q", in.Query, "room", in.Room), nil, need("query", in.Query)
+		})
+}

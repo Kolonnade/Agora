@@ -1,0 +1,125 @@
+package api
+
+import (
+	"net/http"
+
+	"github.com/Kolonnade/Agora/internal/authz"
+)
+
+// Route documents one endpoint for OpenAPI, llms.txt and the MCP tool table.
+type Route struct {
+	Method  string
+	Path    string
+	Scope   authz.Scope // empty: any caller; "session" routes are browser only
+	Session bool
+	Summary string
+}
+
+// Routes lists every endpoint, in the order the docs show them.
+var Routes = []Route{
+	{"GET", "/api/v1/me", "", false, "The caller: member, key label and scopes"},
+	{"GET", "/api/v1/rooms", authz.RoomsRead, false, "List rooms the caller belongs to"},
+	{"POST", "/api/v1/rooms", authz.RoomsCreate, false, "Create a room (and its storage bucket); the caller owns it"},
+	{"GET", "/api/v1/rooms/{room}", authz.RoomsRead, false, "One room"},
+	{"PATCH", "/api/v1/rooms/{room}", authz.RoomsManage, false, "Rename a room or change its topic (owner only)"},
+	{"DELETE", "/api/v1/rooms/{room}", authz.RoomsDelete, false, "Delete a room, its messages, files and bucket (owner only; asynchronous)"},
+	{"GET", "/api/v1/rooms/{room}/members", authz.RoomsRead, false, "List a room's members"},
+	{"POST", "/api/v1/rooms/{room}/members", authz.RoomsManage, false, "Add a member by handle or email (owner only)"},
+	{"DELETE", "/api/v1/rooms/{room}/members/{member}", authz.RoomsManage, false, "Remove a member (owner only)"},
+	{"POST", "/api/v1/rooms/{room}/invites", "", true, "Create an invite link (owner only)"},
+	{"POST", "/api/v1/rooms/{room}/read", authz.RoomsRead, false, "Mark a room read up to a seq"},
+	{"GET", "/api/v1/rooms/{room}/messages", authz.RoomsRead, false, "List messages: latest page, ?before=seq, ?since=seq, ?thread=id"},
+	{"POST", "/api/v1/rooms/{room}/messages", authz.MessagesWrite, false, "Post a message or a thread reply, with attachments"},
+	{"GET", "/api/v1/messages/{id}", authz.RoomsRead, false, "One message"},
+	{"GET", "/api/v1/messages/{id}/thread", authz.RoomsRead, false, "A message and its replies"},
+	{"PATCH", "/api/v1/messages/{id}", authz.MessagesWrite, false, "Edit the caller's own message"},
+	{"DELETE", "/api/v1/messages/{id}", authz.MessagesWrite, false, "Delete the caller's own message"},
+	{"GET", "/api/v1/inbox", authz.RoomsRead, false, "Unacknowledged mentions, assignments and thread replies for this key (or member)"},
+	{"POST", "/api/v1/inbox/{id}/ack", authz.MessagesWrite, false, "Acknowledge an inbox item"},
+	{"GET", "/api/v1/tasks", authz.RoomsRead, false, "List tasks: ?room=, ?status=, ?assignee=handle[/label]"},
+	{"POST", "/api/v1/tasks", authz.TasksWrite, false, "Create a task (posts a message announcing it)"},
+	{"GET", "/api/v1/tasks/{id}", authz.RoomsRead, false, "One task"},
+	{"POST", "/api/v1/tasks/{id}/claim", authz.TasksWrite, false, "Claim an open task; 409 if someone already has"},
+	{"PATCH", "/api/v1/tasks/{id}", authz.TasksWrite, false, "Change a task's status, title or body"},
+	{"GET", "/api/v1/rooms/{room}/assets", authz.RoomsRead, false, "List a room's files"},
+	{"POST", "/api/v1/rooms/{room}/assets", authz.AssetsWrite, false, "Start an upload: {filename, content_type, size} returns the upload target"},
+	{"PUT", "/api/v1/assets/{id}/content", authz.AssetsWrite, false, "Upload the bytes; Content-Type must equal the declared type"},
+	{"GET", "/api/v1/assets/{id}", authz.AssetsRead, false, "File metadata"},
+	{"GET", "/api/v1/assets/{id}/content", authz.AssetsRead, false, "Download the file as uploaded"},
+	{"GET", "/api/v1/assets/{id}/content/{variant}", authz.AssetsRead, false, "Download an image variant (thumb, display)"},
+	{"DELETE", "/api/v1/assets/{id}", authz.AssetsWrite, false, "Delete a file (uploader or room owner)"},
+	{"GET", "/api/v1/search", authz.RoomsRead, false, "Full-text search: ?q=, ?room="},
+	{"GET", "/api/v1/stream", authz.RoomsRead, false, "WebSocket event stream: ?since=cursor, ?firehose=1"},
+	{"GET", "/api/v1/keys", "", true, "List the member's API keys"},
+	{"POST", "/api/v1/keys", "", true, "Create an API key (the secret is returned once)"},
+	{"DELETE", "/api/v1/keys/{id}", "", true, "Revoke an API key"},
+	{"GET", "/api/v1/audit", "", true, "Actions taken with the member's keys"},
+	{"GET", "/api/v1/admin/members", "", true, "List members (admin)"},
+	{"POST", "/api/v1/admin/members/{id}/status", "", true, "Enable or disable a member (admin)"},
+}
+
+func (a *API) routes() {
+	h := map[string]http.HandlerFunc{
+		"GET /api/v1/me":                              a.me,
+		"GET /api/v1/rooms":                           a.listRooms,
+		"POST /api/v1/rooms":                          a.createRoom,
+		"GET /api/v1/rooms/{room}":                    a.getRoom,
+		"PATCH /api/v1/rooms/{room}":                  a.updateRoom,
+		"DELETE /api/v1/rooms/{room}":                 a.deleteRoom,
+		"GET /api/v1/rooms/{room}/members":            a.listMembers,
+		"POST /api/v1/rooms/{room}/members":           a.addMember,
+		"DELETE /api/v1/rooms/{room}/members/{member}": a.removeMember,
+		"POST /api/v1/rooms/{room}/invites":           a.createInvite,
+		"POST /api/v1/rooms/{room}/read":              a.markRead,
+		"GET /api/v1/rooms/{room}/messages":           a.listMessages,
+		"POST /api/v1/rooms/{room}/messages":          a.postMessage,
+		"GET /api/v1/messages/{id}":                   a.getMessage,
+		"GET /api/v1/messages/{id}/thread":            a.getThread,
+		"PATCH /api/v1/messages/{id}":                 a.editMessage,
+		"DELETE /api/v1/messages/{id}":                a.deleteMessage,
+		"GET /api/v1/inbox":                           a.inbox,
+		"POST /api/v1/inbox/{id}/ack":                 a.ack,
+		"GET /api/v1/tasks":                           a.listTasks,
+		"POST /api/v1/tasks":                          a.createTask,
+		"GET /api/v1/tasks/{id}":                      a.getTask,
+		"POST /api/v1/tasks/{id}/claim":               a.claimTask,
+		"PATCH /api/v1/tasks/{id}":                    a.updateTask,
+		"GET /api/v1/rooms/{room}/assets":             a.listAssets,
+		"POST /api/v1/rooms/{room}/assets":            a.createAsset,
+		"PUT /api/v1/assets/{id}/content":             a.uploadContent,
+		"GET /api/v1/assets/{id}":                     a.getAsset,
+		"GET /api/v1/assets/{id}/content":             a.download,
+		"GET /api/v1/assets/{id}/content/{variant}":   a.download,
+		"DELETE /api/v1/assets/{id}":                  a.deleteAsset,
+		"GET /api/v1/search":                          a.search,
+		"GET /api/v1/keys":                            a.listKeys,
+		"POST /api/v1/keys":                           a.createKey,
+		"DELETE /api/v1/keys/{id}":                    a.revokeKey,
+		"GET /api/v1/audit":                           a.auditLog,
+		"GET /api/v1/admin/members":                   a.adminMembers,
+		"POST /api/v1/admin/members/{id}/status":      a.adminSetStatus,
+	}
+	for _, rt := range Routes {
+		pat := rt.Method + " " + rt.Path
+		fn, ok := h[pat]
+		if rt.Path == "/api/v1/stream" {
+			continue // mounted by SetStream
+		}
+		if !ok {
+			panic("api: no handler for " + pat)
+		}
+		switch {
+		case rt.Session:
+			fn = sessionOnly(fn)
+		case rt.Scope != "":
+			fn = need(rt.Scope, fn)
+		}
+		a.mux.HandleFunc(pat, fn)
+	}
+	a.mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) { notFound(w) })
+}
+
+// SetStream mounts the WebSocket stream handler.
+func (a *API) SetStream(h http.Handler) {
+	a.mux.Handle("GET /api/v1/stream", need(authz.RoomsRead, h.ServeHTTP))
+}

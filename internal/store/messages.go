@@ -1,0 +1,509 @@
+package store
+
+import (
+	"context"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/Kolonnade/Agora/internal/mention"
+)
+
+// Author is who wrote something.
+type Author struct {
+	ID     string `json:"id"`
+	Handle string `json:"handle"`
+	Name   string `json:"name"`
+	Avatar string `json:"avatar,omitempty"`
+}
+
+// Via names the API key a message was posted with.
+type Via struct {
+	KeyID string `json:"key_id,omitempty"`
+	Label string `json:"label"`
+}
+
+// Message is a message with everything needed to show it.
+type Message struct {
+	ID          string     `json:"id"`
+	RoomID      string     `json:"room_id"`
+	Room        string     `json:"room"`
+	Seq         int64      `json:"seq"`
+	ThreadID    *string    `json:"thread_id"`
+	Author      Author     `json:"author"`
+	Via         *Via       `json:"via"`
+	Body        string     `json:"body"`
+	Mentions    []string   `json:"mentions"`
+	Attachments []Asset    `json:"attachments"`
+	ReplyCount  int        `json:"reply_count"`
+	LastReplyAt *time.Time `json:"last_reply_at"`
+	Hop         int        `json:"hop"`
+	NeedsHuman  bool       `json:"needs_human"`
+	Task        *Task      `json:"task,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	EditedAt    *time.Time `json:"edited_at"`
+	Deleted     bool       `json:"deleted"`
+}
+
+const msgCols = `m.id, m.room_id, r.slug, m.seq, m.thread_id, a.id, a.handle, a.name, a.avatar, m.via_key_id, m.via_label,
+	m.body, m.reply_count, m.last_reply_at, m.hop, m.needs_human, m.created_at, m.edited_at, m.deleted_at IS NOT NULL`
+
+const msgFrom = ` FROM messages m JOIN rooms r ON r.id = m.room_id JOIN members a ON a.id = m.author_id`
+
+func scanMessage(row pgx.Row) (Message, error) {
+	var (
+		m     Message
+		keyID *string
+		label string
+	)
+	err := row.Scan(&m.ID, &m.RoomID, &m.Room, &m.Seq, &m.ThreadID, &m.Author.ID, &m.Author.Handle, &m.Author.Name, &m.Author.Avatar,
+		&keyID, &label, &m.Body, &m.ReplyCount, &m.LastReplyAt, &m.Hop, &m.NeedsHuman, &m.CreatedAt, &m.EditedAt, &m.Deleted)
+	if err != nil {
+		return m, notFound(err)
+	}
+	if label != "" {
+		m.Via = &Via{Label: label}
+		if keyID != nil {
+			m.Via.KeyID = *keyID
+		}
+	}
+	m.Mentions = []string{}
+	if m.Deleted {
+		m.Body = ""
+	} else {
+		for _, mm := range mention.Parse(m.Body) {
+			m.Mentions = append(m.Mentions, mm.String())
+		}
+	}
+	m.Attachments = []Asset{}
+	return m, nil
+}
+
+// fill loads attachments and tasks for a page of messages.
+func (s *Store) fill(ctx context.Context, q querier, msgs []Message) error {
+	if len(msgs) == 0 {
+		return nil
+	}
+	ids := make([]string, len(msgs))
+	idx := map[string]int{}
+	for i, m := range msgs {
+		ids[i] = m.ID
+		idx[m.ID] = i
+	}
+	rows, err := q.Query(ctx, `SELECT ma.message_id, `+assetCols+` FROM message_assets ma JOIN assets s ON s.id = ma.asset_id
+		WHERE ma.message_id = ANY($1::uuid[]) ORDER BY ma.position`, ids)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var mid string
+		a, err := scanAssetWith(rows, &mid)
+		if err != nil {
+			rows.Close()
+			return err
+		}
+		if !msgs[idx[mid]].Deleted {
+			msgs[idx[mid]].Attachments = append(msgs[idx[mid]].Attachments, a)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	tasks, err := s.tasksWhere(ctx, q, `t.message_id = ANY($1::uuid[])`, ids)
+	if err != nil {
+		return err
+	}
+	for i := range tasks {
+		t := tasks[i]
+		msgs[idx[t.MessageID]].Task = &t
+	}
+	return nil
+}
+
+// MessageByID returns one message.
+func (s *Store) MessageByID(ctx context.Context, id string) (Message, error) {
+	m, err := scanMessage(s.Pool.QueryRow(ctx, `SELECT `+msgCols+msgFrom+` WHERE m.id = $1 AND r.status = 'active'`, id))
+	if err != nil {
+		return m, err
+	}
+	ms := []Message{m}
+	err = s.fill(ctx, s.Pool, ms)
+	return ms[0], err
+}
+
+// ListOptions pages through messages. With Since set, messages after that seq
+// come oldest first; otherwise the latest Limit before Before (or the end).
+type ListOptions struct {
+	ThreadID string
+	Since    int64
+	Before   int64
+	Limit    int
+}
+
+// ListMessages lists top-level messages in a room, or a thread's replies.
+func (s *Store) ListMessages(ctx context.Context, roomID string, o ListOptions) ([]Message, error) {
+	if o.Limit <= 0 || o.Limit > 200 {
+		o.Limit = 50
+	}
+	where := ` WHERE m.room_id = $1 AND m.thread_id IS NULL`
+	args := []any{roomID}
+	if o.ThreadID != "" {
+		where = ` WHERE m.room_id = $1 AND m.thread_id = $2`
+		args = append(args, o.ThreadID)
+	}
+	var sql string
+	if o.Since > 0 {
+		args = append(args, o.Since, o.Limit)
+		sql = `SELECT ` + msgCols + msgFrom + where + ` AND m.seq > $` + itoa(int64(len(args)-1)) + ` ORDER BY m.seq LIMIT $` + itoa(int64(len(args)))
+	} else {
+		before := o.Before
+		if before <= 0 {
+			before = 1 << 62
+		}
+		args = append(args, before, o.Limit)
+		sql = `SELECT * FROM (SELECT ` + msgCols + msgFrom + where + ` AND m.seq < $` + itoa(int64(len(args)-1)) +
+			` ORDER BY m.seq DESC LIMIT $` + itoa(int64(len(args))) + `) page ORDER BY seq`
+	}
+	rows, err := s.Pool.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, err
+	}
+	msgs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Message, error) { return scanMessage(r) })
+	if err != nil {
+		return nil, err
+	}
+	return msgs, s.fill(ctx, s.Pool, msgs)
+}
+
+// Post is a new message.
+type Post struct {
+	RoomID   string
+	AuthorID string
+	KeyID    string
+	KeyLabel string
+	Body     string
+	ThreadID string
+	AssetIDs []string
+}
+
+// Limits on agents waking agents.
+type Limits struct {
+	MaxHops    int // consecutive key-posted messages before key mentions stop being delivered
+	RoomBudget int // key-to-key deliveries per room per 10 minutes
+}
+
+// DefaultLimits are the proposal's defaults.
+var DefaultLimits = Limits{MaxHops: 3, RoomBudget: 30}
+
+// PostMessage stores a message, links its attachments, and delivers its
+// mentions and thread-reply notices, all in one transaction.
+func (s *Store) PostMessage(ctx context.Context, p Post, lim Limits) (Message, error) {
+	var out Message
+	err := s.tx(ctx, func(tx pgx.Tx) error {
+		var seq int64
+		if err := tx.QueryRow(ctx, `UPDATE rooms SET last_seq = last_seq + 1 WHERE id = $1 AND status = 'active' RETURNING last_seq`, p.RoomID).Scan(&seq); err != nil {
+			return notFound(err)
+		}
+		// Thread parent must be a live top-level message in this room.
+		var parentAuthor, parentKey string
+		if p.ThreadID != "" {
+			err := tx.QueryRow(ctx, `UPDATE messages SET reply_count = reply_count + 1, last_reply_at = now()
+				WHERE id = $1 AND room_id = $2 AND thread_id IS NULL AND deleted_at IS NULL
+				RETURNING author_id, COALESCE(via_key_id::text, '')`, p.ThreadID, p.RoomID).Scan(&parentAuthor, &parentKey)
+			if err != nil {
+				return notFound(err)
+			}
+		}
+		hop := 0
+		if p.KeyID != "" {
+			var prevHop int
+			var prevKey bool
+			err := tx.QueryRow(ctx, `SELECT hop, via_key_id IS NOT NULL OR via_label <> '' FROM messages
+				WHERE room_id = $1 AND (CASE WHEN $2 = '' THEN thread_id IS NULL ELSE (thread_id::text = $2 OR id::text = $2) END)
+				ORDER BY seq DESC LIMIT 1`, p.RoomID, p.ThreadID).Scan(&prevHop, &prevKey)
+			if err != nil && err != pgx.ErrNoRows {
+				return err
+			}
+			hop = 1
+			if prevKey {
+				hop = prevHop + 1
+			}
+		}
+		var id string
+		err := tx.QueryRow(ctx, `INSERT INTO messages (room_id, seq, thread_id, author_id, via_key_id, via_label, body, hop)
+			VALUES ($1, $2, NULLIF($3,'')::uuid, $4, NULLIF($5,'')::uuid, $6, $7, $8) RETURNING id`,
+			p.RoomID, seq, p.ThreadID, p.AuthorID, p.KeyID, p.KeyLabel, p.Body, hop).Scan(&id)
+		if err != nil {
+			return err
+		}
+		for i, aid := range p.AssetIDs {
+			tag, err := tx.Exec(ctx, `INSERT INTO message_assets (message_id, asset_id, position)
+				SELECT $1, id, $3 FROM assets WHERE id = $2 AND room_id = $4 AND uploader_id = $5 AND status = 'ready'
+				ON CONFLICT DO NOTHING`, id, aid, i, p.RoomID, p.AuthorID)
+			if err != nil {
+				return notFound(err)
+			}
+			if tag.RowsAffected() == 0 {
+				return ErrNotFound
+			}
+		}
+
+		needsHuman, err := s.deliverMentions(ctx, tx, id, p, hop, lim, parentAuthor, parentKey)
+		if err != nil {
+			return err
+		}
+		if needsHuman {
+			if _, err := tx.Exec(ctx, `UPDATE messages SET needs_human = true WHERE id = $1`, id); err != nil {
+				return err
+			}
+		}
+		out, err = scanMessage(tx.QueryRow(ctx, `SELECT `+msgCols+msgFrom+` WHERE m.id = $1`, id))
+		if err != nil {
+			return err
+		}
+		ms := []Message{out}
+		if err := s.fill(ctx, tx, ms); err != nil {
+			return err
+		}
+		out = ms[0]
+		if _, err := emit(ctx, tx, p.RoomID, "", "message.created", out); err != nil {
+			return err
+		}
+		if p.ThreadID != "" {
+			var rc int
+			_ = tx.QueryRow(ctx, `SELECT reply_count FROM messages WHERE id = $1`, p.ThreadID).Scan(&rc)
+			if _, err := emit(ctx, tx, p.RoomID, "", "thread.updated", map[string]any{"room": out.Room, "thread_id": p.ThreadID, "reply_count": rc}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
+type recipient struct {
+	memberID string
+	keyID    string
+	reason   string
+}
+
+// deliverMentions writes inbox rows for everyone a new message addresses. It
+// reports whether a key mention was held back by the hop limit or the room
+// budget, which flags the message as needing a human.
+func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p Post, hop int, lim Limits, parentAuthor, parentKey string) (bool, error) {
+	var recips []recipient
+	seen := map[string]bool{}
+	add := func(r recipient) {
+		k := r.memberID + "/" + r.keyID
+		if seen[k] {
+			return
+		}
+		// Never notify the sender of their own message.
+		if r.keyID == "" && r.memberID == p.AuthorID && p.KeyID == "" {
+			return
+		}
+		if r.keyID != "" && r.keyID == p.KeyID {
+			return
+		}
+		seen[k] = true
+		recips = append(recips, r)
+	}
+	held := false
+	keyDeliveryAllowed := func() (bool, error) {
+		if p.KeyID == "" {
+			return true, nil
+		}
+		if hop >= lim.MaxHops {
+			return false, nil
+		}
+		var n int
+		err := tx.QueryRow(ctx, `SELECT count(*) FROM inbox i JOIN messages m ON m.id = i.message_id
+			WHERE i.room_id = $1 AND i.key_id IS NOT NULL AND m.via_label <> '' AND i.created_at > now() - interval '10 minutes'`, p.RoomID).Scan(&n)
+		return n < lim.RoomBudget, err
+	}
+
+	for _, mm := range mention.Parse(p.Body) {
+		if mm.Label == "" {
+			var mid string
+			err := tx.QueryRow(ctx, `SELECT m.id FROM members m JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $2
+				WHERE m.handle = $1 AND m.status = 'active'`, mm.Handle, p.RoomID).Scan(&mid)
+			if err == pgx.ErrNoRows {
+				continue
+			}
+			if err != nil {
+				return false, err
+			}
+			add(recipient{memberID: mid, reason: "mention"})
+			continue
+		}
+		var (
+			kid, mid, policy string
+			scopes           []string
+			rooms            []string
+		)
+		err := tx.QueryRow(ctx, `SELECT k.id, k.member_id, k.mention_policy, k.scopes, k.room_ids::text[]
+			FROM api_keys k JOIN members m ON m.id = k.member_id
+			JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $3
+			WHERE m.handle = $1 AND k.label = $2 AND k.revoked_at IS NULL AND m.status = 'active'
+			  AND (k.expires_at IS NULL OR k.expires_at > now())`, mm.Handle, mm.Label, p.RoomID).Scan(&kid, &mid, &policy, &scopes, &rooms)
+		if err == pgx.ErrNoRows {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if !contains(scopes, "rooms:read") || (rooms != nil && !contains(rooms, p.RoomID)) {
+			continue
+		}
+		if policy == "owner" && mid != p.AuthorID {
+			continue
+		}
+		ok, err := keyDeliveryAllowed()
+		if err != nil {
+			return false, err
+		}
+		if !ok {
+			held = true
+			continue
+		}
+		add(recipient{memberID: mid, keyID: kid, reason: "mention"})
+	}
+	if parentAuthor != "" {
+		if parentKey != "" {
+			if ok, err := keyDeliveryAllowed(); err != nil {
+				return false, err
+			} else if ok {
+				// Only if that key is still live.
+				var live bool
+				_ = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM api_keys WHERE id = $1 AND revoked_at IS NULL)`, parentKey).Scan(&live)
+				if live {
+					add(recipient{memberID: parentAuthor, keyID: parentKey, reason: "reply"})
+				}
+			}
+		} else {
+			add(recipient{memberID: parentAuthor, reason: "reply"})
+		}
+	}
+	for _, r := range recips {
+		if err := insertInbox(ctx, tx, r, p.RoomID, msgID, ""); err != nil {
+			return false, err
+		}
+	}
+	return held, nil
+}
+
+func insertInbox(ctx context.Context, tx pgx.Tx, r recipient, roomID, msgID, taskID string) error {
+	var inboxID int64
+	err := tx.QueryRow(ctx, `INSERT INTO inbox (member_id, key_id, room_id, message_id, task_id, reason, event_id)
+		VALUES ($1, NULLIF($2,'')::uuid, $3, NULLIF($4,'')::uuid, NULLIF($5,'')::uuid, $6, 0) RETURNING id`,
+		r.memberID, r.keyID, roomID, msgID, taskID, r.reason).Scan(&inboxID)
+	if err != nil {
+		return err
+	}
+	evID, err := emit(ctx, tx, roomID, r.memberID, "inbox.item", map[string]any{
+		"inbox_id": inboxID, "key_id": r.keyID, "reason": r.reason, "message_id": msgID, "task_id": taskID,
+	})
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE inbox SET event_id = $2 WHERE id = $1`, inboxID, evID)
+	return err
+}
+
+func contains(xs []string, x string) bool {
+	for _, v := range xs {
+		if v == x {
+			return true
+		}
+	}
+	return false
+}
+
+// EditMessage changes the body of a member's own message.
+func (s *Store) EditMessage(ctx context.Context, id, authorID, body string) (Message, error) {
+	var out Message
+	err := s.tx(ctx, func(tx pgx.Tx) error {
+		var roomID string
+		err := tx.QueryRow(ctx, `UPDATE messages m SET body = $3, edited_at = now() FROM rooms r
+			WHERE m.id = $1 AND m.author_id = $2 AND m.deleted_at IS NULL AND r.id = m.room_id AND r.status = 'active'
+			RETURNING m.room_id`, id, authorID, body).Scan(&roomID)
+		if err != nil {
+			return notFound(err)
+		}
+		out, err = scanMessage(tx.QueryRow(ctx, `SELECT `+msgCols+msgFrom+` WHERE m.id = $1`, id))
+		if err != nil {
+			return err
+		}
+		ms := []Message{out}
+		if err := s.fill(ctx, tx, ms); err != nil {
+			return err
+		}
+		out = ms[0]
+		_, err = emit(ctx, tx, roomID, "", "message.updated", out)
+		return err
+	})
+	return out, err
+}
+
+// DeleteMessage removes a member's own message, leaving a tombstone so threads
+// keep their shape.
+func (s *Store) DeleteMessage(ctx context.Context, id, authorID string) error {
+	return s.tx(ctx, func(tx pgx.Tx) error {
+		var roomID, slug string
+		var thread *string
+		err := tx.QueryRow(ctx, `UPDATE messages m SET body = '', deleted_at = now() FROM rooms r
+			WHERE m.id = $1 AND m.author_id = $2 AND m.deleted_at IS NULL AND r.id = m.room_id AND r.status = 'active'
+			RETURNING m.room_id, r.slug, m.thread_id`, id, authorID).Scan(&roomID, &slug, &thread)
+		if err != nil {
+			return notFound(err)
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM message_assets WHERE message_id = $1`, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM inbox WHERE message_id = $1`, id); err != nil {
+			return err
+		}
+		_, err = emit(ctx, tx, roomID, "", "message.deleted", map[string]any{"room": slug, "id": id, "thread_id": thread})
+		return err
+	})
+}
+
+// SearchHit is one search result.
+type SearchHit struct {
+	Message
+	Snippet string `json:"snippet"`
+}
+
+// Search finds messages in the given rooms.
+func (s *Store) Search(ctx context.Context, roomIDs []string, q string, limit int) ([]SearchHit, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 25
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT `+msgCols+`, ts_headline('english', m.body, websearch_to_tsquery('english', $2), 'MaxWords=24, MinWords=8')`+msgFrom+`
+		WHERE m.room_id = ANY($1::uuid[]) AND r.status = 'active' AND m.deleted_at IS NULL AND m.search @@ websearch_to_tsquery('english', $2)
+		ORDER BY ts_rank(m.search, websearch_to_tsquery('english', $2)) DESC, m.created_at DESC LIMIT $3`, roomIDs, q, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SearchHit
+	for rows.Next() {
+		var (
+			h     SearchHit
+			keyID *string
+			label string
+		)
+		if err := rows.Scan(&h.ID, &h.RoomID, &h.Room, &h.Seq, &h.ThreadID, &h.Author.ID, &h.Author.Handle, &h.Author.Name, &h.Author.Avatar,
+			&keyID, &label, &h.Body, &h.ReplyCount, &h.LastReplyAt, &h.Hop, &h.NeedsHuman, &h.CreatedAt, &h.EditedAt, &h.Deleted, &h.Snippet); err != nil {
+			return nil, err
+		}
+		if label != "" {
+			h.Via = &Via{Label: label}
+		}
+		h.Mentions = []string{}
+		h.Attachments = []Asset{}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}

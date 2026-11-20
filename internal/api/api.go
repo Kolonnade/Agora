@@ -1,0 +1,348 @@
+// Package api is Agora's REST API under /api/v1. The MCP server and the web UI
+// both go through it, so scope checks, validation and auditing live here only.
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Kolonnade/Agora/internal/assets"
+	"github.com/Kolonnade/Agora/internal/authz"
+	"github.com/Kolonnade/Agora/internal/keys"
+	"github.com/Kolonnade/Agora/internal/store"
+)
+
+// SessionResolver returns the principal for a browser session, or nil when
+// the request carries no valid session.
+type SessionResolver func(r *http.Request) *authz.Principal
+
+// Config holds the API's limits and wiring.
+type Config struct {
+	Store    *store.Store
+	Assets   *assets.Service
+	Sessions SessionResolver
+	Log      *slog.Logger
+	// BaseURL is the public origin, e.g. https://agora.sstools.co.
+	BaseURL string
+	// MaxFileBytes bounds one upload; RoomBudget bounds a room's total bytes.
+	MaxFileBytes int64
+	RoomBudget   int64
+	// InlineMax bounds text returned inline by the MCP get_asset tool and
+	// accepted inline by upload_asset.
+	InlineMax int64
+	Limits    store.Limits
+	// RatePerMinute bounds requests per API key.
+	RatePerMinute int
+	// OnRoomDeleted wakes the room deletion worker.
+	OnRoomDeleted func()
+	// Wait blocks until an inbox item for p arrives (long-poll inbox).
+	Wait func(ctx context.Context, p *authz.Principal) bool
+}
+
+// API is the REST handler.
+type API struct {
+	cfg  Config
+	st   *store.Store
+	log  *slog.Logger
+	mux  *http.ServeMux
+	rate *limiter
+}
+
+// New returns the API. Mount Handler() at /api/v1/.
+func New(cfg Config) *API {
+	if cfg.Log == nil {
+		cfg.Log = slog.Default()
+	}
+	if cfg.MaxFileBytes == 0 {
+		cfg.MaxFileBytes = 100 << 20
+	}
+	if cfg.RoomBudget == 0 {
+		cfg.RoomBudget = 10 << 30
+	}
+	if cfg.InlineMax == 0 {
+		cfg.InlineMax = 10 << 20
+	}
+	if cfg.Limits == (store.Limits{}) {
+		cfg.Limits = store.DefaultLimits
+	}
+	if cfg.RatePerMinute == 0 {
+		cfg.RatePerMinute = 600
+	}
+	a := &API{cfg: cfg, st: cfg.Store, log: cfg.Log, mux: http.NewServeMux(), rate: newLimiter(cfg.RatePerMinute)}
+	a.routes()
+	return a
+}
+
+// Config returns the API's configuration.
+func (a *API) Config() Config { return a.cfg }
+
+// Handler authenticates every request and routes it.
+func (a *API) Handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if r.URL.Path == "/api/v1/openapi.json" {
+			a.openAPI(w, r)
+			return
+		}
+		p, status, msg := a.authenticate(r)
+		if p == nil {
+			if status == http.StatusUnauthorized {
+				w.Header().Set("WWW-Authenticate", `Bearer realm="agora"`)
+			}
+			writeErr(w, status, codeFor(status), msg)
+			return
+		}
+		if p.IsKey() && !a.rate.allow(p.KeyID) {
+			w.Header().Set("Retry-After", "10")
+			writeErr(w, http.StatusTooManyRequests, "rate_limited", "too many requests for this API key; slow down")
+			return
+		}
+		a.mux.ServeHTTP(w, r.WithContext(authz.With(r.Context(), p)))
+	})
+}
+
+// authenticate resolves the caller: an API key in the Authorization header,
+// or a browser session. A session request that changes something must come
+// from this site (Origin check), since the cookie alone proves nothing about
+// intent.
+func (a *API) authenticate(r *http.Request) (*authz.Principal, int, string) {
+	if h := r.Header.Get("Authorization"); h != "" {
+		scheme, tok, ok := strings.Cut(h, " ")
+		if !ok || !strings.EqualFold(scheme, "Bearer") {
+			return nil, http.StatusUnauthorized, "use Authorization: Bearer agora_..."
+		}
+		hash, err := keys.Check(strings.TrimSpace(tok))
+		if err != nil {
+			return nil, http.StatusUnauthorized, "invalid API key"
+		}
+		p, err := a.st.Authenticate(r.Context(), hash)
+		if err != nil {
+			return nil, http.StatusUnauthorized, "invalid, revoked or expired API key, or its member is disabled"
+		}
+		return p, 0, ""
+	}
+	if a.cfg.Sessions != nil {
+		if p := a.cfg.Sessions(r); p != nil {
+			if !safeMethod(r.Method) && !a.sameOrigin(r) {
+				return nil, http.StatusForbidden, "cross-origin request refused"
+			}
+			return p, 0, ""
+		}
+	}
+	return nil, http.StatusUnauthorized, "sign in, or send Authorization: Bearer agora_..."
+}
+
+func safeMethod(m string) bool { return m == http.MethodGet || m == http.MethodHead || m == http.MethodOptions }
+
+func (a *API) sameOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		if ref := r.Header.Get("Referer"); ref != "" {
+			if u, err := url.Parse(ref); err == nil {
+				origin = u.Scheme + "://" + u.Host
+			}
+		}
+	}
+	if origin == "" {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSuffix(origin, "/"), strings.TrimSuffix(a.cfg.BaseURL, "/"))
+}
+
+// --- responses ---
+
+type errBody struct {
+	Error struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+		Scope   string `json:"scope,omitempty"`
+	} `json:"error"`
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(true)
+	_ = enc.Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, status int, code, msg string) {
+	var b errBody
+	b.Error.Code, b.Error.Message = code, msg
+	writeJSON(w, status, b)
+}
+
+func codeFor(status int) string {
+	switch status {
+	case http.StatusUnauthorized:
+		return "unauthorized"
+	case http.StatusForbidden:
+		return "forbidden"
+	case http.StatusNotFound:
+		return "not_found"
+	case http.StatusConflict:
+		return "conflict"
+	case http.StatusTooManyRequests:
+		return "rate_limited"
+	case http.StatusRequestEntityTooLarge:
+		return "too_large"
+	case http.StatusUnprocessableEntity, http.StatusBadRequest:
+		return "invalid"
+	}
+	return "error"
+}
+
+func notFound(w http.ResponseWriter) { writeErr(w, http.StatusNotFound, "not_found", "not found") }
+
+func bad(w http.ResponseWriter, msg string) { writeErr(w, http.StatusBadRequest, "invalid", msg) }
+
+// fail maps store errors; anything unexpected is logged and hidden.
+func (a *API) fail(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		notFound(w)
+	case errors.Is(err, store.ErrConflict):
+		writeErr(w, http.StatusConflict, "conflict", "conflict")
+	case errors.Is(err, context.Canceled):
+	default:
+		a.log.Error("api", "method", r.Method, "path", r.URL.Path, "err", err)
+		writeErr(w, http.StatusInternalServerError, "error", "internal error")
+	}
+}
+
+// need wraps h so it runs only when the caller holds scope s. The 403 names
+// the missing scope so an agent can tell its owner what to grant.
+func need(s authz.Scope, h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p := principal(r)
+		if !p.Has(s) {
+			var b errBody
+			b.Error.Code = "missing_scope"
+			b.Error.Message = "this API key lacks the " + string(s) + " scope; ask its owner to create a key that includes it"
+			b.Error.Scope = string(s)
+			writeJSON(w, http.StatusForbidden, b)
+			return
+		}
+		h(w, r)
+	}
+}
+
+// sessionOnly wraps h so API keys can never reach it.
+func sessionOnly(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if principal(r).IsKey() {
+			writeErr(w, http.StatusForbidden, "session_required", "API keys cannot do this; sign in with a browser")
+			return
+		}
+		h(w, r)
+	}
+}
+
+func principal(r *http.Request) *authz.Principal {
+	p, _ := authz.From(r.Context())
+	return p
+}
+
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		bad(w, "invalid JSON body: "+err.Error())
+		return false
+	}
+	return true
+}
+
+func qint(r *http.Request, name string) int64 {
+	n, _ := strconv.ParseInt(r.URL.Query().Get(name), 10, 64)
+	return n
+}
+
+// room loads a room the caller may see, honoring the key's allowlist. Every
+// refusal is the same 404.
+func (a *API) room(w http.ResponseWriter, r *http.Request) (store.Room, bool) {
+	p := principal(r)
+	rm, err := a.st.RoomFor(r.Context(), r.PathValue("room"), p.MemberID)
+	if err != nil || !p.AllowsRoom(rm.ID) {
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			a.fail(w, r, err)
+			return rm, false
+		}
+		notFound(w)
+		return rm, false
+	}
+	return rm, true
+}
+
+// roomByID is room for an id that came from another record.
+func (a *API) roomByID(w http.ResponseWriter, r *http.Request, id string) (store.Room, bool) {
+	p := principal(r)
+	rm, err := a.st.RoomFor(r.Context(), id, p.MemberID)
+	if err != nil || !p.AllowsRoom(rm.ID) {
+		notFound(w)
+		return rm, false
+	}
+	return rm, true
+}
+
+// visibleRooms is every room id the caller may see.
+func (a *API) visibleRooms(ctx context.Context, p *authz.Principal) ([]string, error) {
+	ids, err := a.st.RoomIDsFor(ctx, p.MemberID)
+	if err != nil {
+		return nil, err
+	}
+	out := []string{}
+	for id := range ids {
+		if p.AllowsRoom(id) {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
+func (a *API) audit(r *http.Request, action, roomID, target string) {
+	p := principal(r)
+	a.st.Audit(r.Context(), p.MemberID, p.KeyID, p.KeyLabel, action, roomID, target)
+}
+
+// --- rate limiting ---
+
+type limiter struct {
+	mu     sync.Mutex
+	perMin int
+	win    map[string]*window
+}
+
+type window struct {
+	start time.Time
+	n     int
+}
+
+func newLimiter(perMin int) *limiter { return &limiter{perMin: perMin, win: map[string]*window{}} }
+
+func (l *limiter) allow(id string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	w := l.win[id]
+	if w == nil || now.Sub(w.start) >= time.Minute {
+		if len(l.win) > 10000 {
+			l.win = map[string]*window{}
+		}
+		l.win[id] = &window{start: now, n: 1}
+		return true
+	}
+	w.n++
+	return w.n <= l.perMin
+}

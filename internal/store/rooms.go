@@ -1,0 +1,302 @@
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Room is a room as one member sees it.
+type Room struct {
+	ID        string    `json:"id"`
+	Slug      string    `json:"slug"`
+	Name      string    `json:"name"`
+	Topic     string    `json:"topic"`
+	OwnerID   string    `json:"owner_id"`
+	Bucket    string    `json:"-"`
+	Status    string    `json:"-"`
+	LastSeq   int64     `json:"last_seq"`
+	BytesUsed int64     `json:"bytes_used"`
+	CreatedAt time.Time `json:"created_at"`
+	// For the asking member.
+	Role        string `json:"role"`
+	LastReadSeq int64  `json:"last_read_seq"`
+	Unread      int64  `json:"unread"`
+	Mentions    int64  `json:"mentions"`
+}
+
+const roomCols = `r.id, r.slug, r.name, r.topic, r.owner_id, r.bucket, r.status, r.last_seq, r.bytes_used, r.created_at, rm.role, rm.last_read_seq`
+
+func scanRoom(row pgx.Row) (Room, error) {
+	var r Room
+	err := row.Scan(&r.ID, &r.Slug, &r.Name, &r.Topic, &r.OwnerID, &r.Bucket, &r.Status, &r.LastSeq, &r.BytesUsed, &r.CreatedAt, &r.Role, &r.LastReadSeq)
+	if err == nil {
+		r.Unread = max(r.LastSeq-r.LastReadSeq, 0)
+	}
+	return r, notFound(err)
+}
+
+// CreateRoom creates a room owned by memberID. The id is chosen by the caller,
+// because the room's bucket is named from it and created first.
+func (s *Store) CreateRoom(ctx context.Context, roomID, memberID, name, topic, bucket string) (Room, error) {
+	var r Room
+	err := s.tx(ctx, func(tx pgx.Tx) error {
+		base := slugify(name, 40)
+		if base == "" {
+			base = "room"
+		}
+		var id string
+		for i := 0; ; i++ {
+			slug := base
+			if i > 0 {
+				slug = base + "-" + randHex(2)
+			}
+			err := tx.QueryRow(ctx, `INSERT INTO rooms (id, slug, name, topic, owner_id, bucket) VALUES ($6, $1, $2, $3, $4, $5)
+				ON CONFLICT (slug) DO NOTHING RETURNING id`, slug, name, topic, memberID, bucket, roomID).Scan(&id)
+			if err == nil {
+				break
+			}
+			if err != pgx.ErrNoRows || i > 20 {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO room_members (room_id, member_id, role) VALUES ($1, $2, 'owner')`, id, memberID); err != nil {
+			return err
+		}
+		var err error
+		r, err = scanRoom(tx.QueryRow(ctx, `SELECT `+roomCols+` FROM rooms r JOIN room_members rm ON rm.room_id = r.id AND rm.member_id = $2 WHERE r.id = $1`, id, memberID))
+		if err != nil {
+			return err
+		}
+		_, err = emit(ctx, tx, r.ID, "", "room.created", map[string]any{"room": r.Slug, "name": r.Name, "topic": r.Topic})
+		return err
+	})
+	return r, err
+}
+
+// RoomsFor lists the active rooms memberID belongs to, with unread and
+// mention counts.
+func (s *Store) RoomsFor(ctx context.Context, memberID string) ([]Room, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT `+roomCols+`,
+			(SELECT count(*) FROM inbox i WHERE i.room_id = r.id AND i.member_id = $1 AND i.key_id IS NULL AND i.acked_at IS NULL)
+		FROM rooms r JOIN room_members rm ON rm.room_id = r.id AND rm.member_id = $1
+		WHERE r.status = 'active' ORDER BY lower(r.name)`, memberID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Room, error) {
+		var r Room
+		err := row.Scan(&r.ID, &r.Slug, &r.Name, &r.Topic, &r.OwnerID, &r.Bucket, &r.Status, &r.LastSeq, &r.BytesUsed, &r.CreatedAt, &r.Role, &r.LastReadSeq, &r.Mentions)
+		r.Unread = max(r.LastSeq-r.LastReadSeq, 0)
+		return r, err
+	})
+}
+
+// RoomFor returns an active room by slug or id if memberID belongs to it.
+func (s *Store) RoomFor(ctx context.Context, ref, memberID string) (Room, error) {
+	return scanRoom(s.Pool.QueryRow(ctx, `SELECT `+roomCols+` FROM rooms r
+		JOIN room_members rm ON rm.room_id = r.id AND rm.member_id = $2
+		WHERE r.status = 'active' AND (r.slug = $1 OR r.id::text = $1)`, ref, memberID))
+}
+
+// RoomIDsFor returns the ids of every active room memberID belongs to.
+func (s *Store) RoomIDsFor(ctx context.Context, memberID string) (map[string]bool, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT r.id FROM rooms r JOIN room_members rm ON rm.room_id = r.id
+		WHERE rm.member_id = $1 AND r.status = 'active'`, memberID)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, nil
+}
+
+// UpdateRoom changes a room's name and topic.
+func (s *Store) UpdateRoom(ctx context.Context, roomID string, name, topic *string) error {
+	return s.tx(ctx, func(tx pgx.Tx) error {
+		var n, t, slug string
+		err := tx.QueryRow(ctx, `UPDATE rooms SET name = COALESCE($2, name), topic = COALESCE($3, topic), updated_at = now()
+			WHERE id = $1 AND status = 'active' RETURNING name, topic, slug`, roomID, name, topic).Scan(&n, &t, &slug)
+		if err != nil {
+			return notFound(err)
+		}
+		_, err = emit(ctx, tx, roomID, "", "room.updated", map[string]any{"room": slug, "name": n, "topic": t})
+		return err
+	})
+}
+
+// RoomMember is one person in a room.
+type RoomMember struct {
+	Member
+	Role     string    `json:"role"`
+	JoinedAt time.Time `json:"joined_at"`
+}
+
+// RoomMembers lists a room's members.
+func (s *Store) RoomMembers(ctx context.Context, roomID string) ([]RoomMember, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT m.id, m.subject, m.email, m.name, m.avatar, m.handle, m.status, m.is_admin, m.created_at, rm.role, rm.joined_at
+		FROM room_members rm JOIN members m ON m.id = rm.member_id WHERE rm.room_id = $1
+		ORDER BY rm.role DESC, lower(m.name)`, roomID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (RoomMember, error) {
+		var m RoomMember
+		err := r.Scan(&m.ID, &m.Subject, &m.Email, &m.Name, &m.Avatar, &m.Handle, &m.Status, &m.IsAdmin, &m.CreatedAt, &m.Role, &m.JoinedAt)
+		return m, err
+	})
+}
+
+// IsRoomMember reports whether memberID is in roomID.
+func (s *Store) IsRoomMember(ctx context.Context, roomID, memberID string) (bool, error) {
+	var ok bool
+	err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM room_members WHERE room_id = $1 AND member_id = $2)`, roomID, memberID).Scan(&ok)
+	return ok, err
+}
+
+// AddRoomMember adds memberID to a room. Adding someone already there is not an error.
+func (s *Store) AddRoomMember(ctx context.Context, roomID, memberID string) error {
+	return s.tx(ctx, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `INSERT INTO room_members (room_id, member_id, last_read_seq)
+			SELECT $1, $2, last_seq FROM rooms WHERE id = $1 AND status = 'active'
+			ON CONFLICT DO NOTHING`, roomID, memberID)
+		if err != nil {
+			return notFound(err)
+		}
+		if tag.RowsAffected() == 0 {
+			return nil
+		}
+		m, err := scanMember(tx.QueryRow(ctx, `SELECT `+memberCols+` FROM members WHERE id = $1`, memberID))
+		if err != nil {
+			return err
+		}
+		_, err = emit(ctx, tx, roomID, "", "member.added", map[string]any{"member": m})
+		return err
+	})
+}
+
+// RemoveRoomMember removes a member. The owner cannot be removed.
+func (s *Store) RemoveRoomMember(ctx context.Context, roomID, memberID string) error {
+	return s.tx(ctx, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `DELETE FROM room_members WHERE room_id = $1 AND member_id = $2 AND role <> 'owner'`, roomID, memberID)
+		if err != nil {
+			return notFound(err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		_, err = emit(ctx, tx, roomID, "", "member.removed", map[string]any{"member_id": memberID})
+		return err
+	})
+}
+
+// MarkRead records how far memberID has read in a room.
+func (s *Store) MarkRead(ctx context.Context, roomID, memberID string, seq int64) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE room_members SET last_read_seq = GREATEST(last_read_seq, LEAST($3, (SELECT last_seq FROM rooms WHERE id = $1)))
+		WHERE room_id = $1 AND member_id = $2`, roomID, memberID, seq)
+	return err
+}
+
+// Invite is a link that adds whoever opens it to a room.
+type Invite struct {
+	ID        string    `json:"id"`
+	RoomID    string    `json:"room_id"`
+	ExpiresAt time.Time `json:"expires_at"`
+	MaxUses   int       `json:"max_uses"`
+	Uses      int       `json:"uses"`
+}
+
+// CreateInvite stores an invite by the hash of its token.
+func (s *Store) CreateInvite(ctx context.Context, roomID, by string, hash []byte, ttl time.Duration, maxUses int) (Invite, error) {
+	var i Invite
+	err := s.Pool.QueryRow(ctx, `INSERT INTO invites (room_id, token_hash, created_by, expires_at, max_uses)
+		VALUES ($1, $2, $3, now() + $4::interval, $5) RETURNING id, room_id, expires_at, max_uses, uses`,
+		roomID, hash, by, ttl.String(), maxUses).Scan(&i.ID, &i.RoomID, &i.ExpiresAt, &i.MaxUses, &i.Uses)
+	return i, err
+}
+
+// InviteRoom returns the room an unused, unexpired invite leads to.
+func (s *Store) InviteRoom(ctx context.Context, hash []byte) (id, name string, err error) {
+	err = s.Pool.QueryRow(ctx, `SELECT r.id, r.name FROM invites i JOIN rooms r ON r.id = i.room_id
+		WHERE i.token_hash = $1 AND i.revoked_at IS NULL AND i.expires_at > now() AND i.uses < i.max_uses AND r.status = 'active'`, hash).Scan(&id, &name)
+	return id, name, notFound(err)
+}
+
+// AcceptInvite uses an invite and adds memberID to its room.
+func (s *Store) AcceptInvite(ctx context.Context, hash []byte, memberID string) (string, error) {
+	var roomID string
+	err := s.Pool.QueryRow(ctx, `UPDATE invites SET uses = uses + 1
+		WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() AND uses < max_uses
+		  AND NOT EXISTS (SELECT 1 FROM room_members WHERE room_id = invites.room_id AND member_id = $2)
+		RETURNING room_id`, hash, memberID).Scan(&roomID)
+	if err == pgx.ErrNoRows {
+		// Already a member: let them through without using the invite.
+		err2 := s.Pool.QueryRow(ctx, `SELECT i.room_id FROM invites i JOIN room_members rm ON rm.room_id = i.room_id AND rm.member_id = $2
+			WHERE i.token_hash = $1`, hash, memberID).Scan(&roomID)
+		return roomID, notFound(err2)
+	}
+	if err != nil {
+		return "", notFound(err)
+	}
+	return roomID, s.AddRoomMember(ctx, roomID, memberID)
+}
+
+// BeginRoomDeletion marks a room deleting, hiding it everywhere at once.
+func (s *Store) BeginRoomDeletion(ctx context.Context, roomID string) error {
+	return s.tx(ctx, func(tx pgx.Tx) error {
+		var slug string
+		err := tx.QueryRow(ctx, `UPDATE rooms SET status = 'deleting', updated_at = now() WHERE id = $1 AND status = 'active' RETURNING slug`, roomID).Scan(&slug)
+		if err != nil {
+			return notFound(err)
+		}
+		_, err = emit(ctx, tx, roomID, "", "room.deleted", map[string]any{"room": slug})
+		return err
+	})
+}
+
+// DeletingRoom is a room waiting for its storage to be removed.
+type DeletingRoom struct {
+	ID     string
+	Bucket string
+}
+
+// RoomsDeleting lists rooms whose deletion has not finished.
+func (s *Store) RoomsDeleting(ctx context.Context) ([]DeletingRoom, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT id, bucket FROM rooms WHERE status = 'deleting' ORDER BY updated_at`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (DeletingRoom, error) {
+		var d DeletingRoom
+		err := r.Scan(&d.ID, &d.Bucket)
+		return d, err
+	})
+}
+
+// FinishRoomDeletion removes the room row, and everything cascades from it.
+// The room's events go too, except room.deleted itself, so a client resuming
+// from an old cursor still learns the room is gone.
+func (s *Store) FinishRoomDeletion(ctx context.Context, roomID string) error {
+	return s.tx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM events WHERE room_id = $1 AND type <> 'room.deleted'`, roomID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM rooms WHERE id = $1 AND status = 'deleting'`, roomID)
+		return err
+	})
+}
+
+func randHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}

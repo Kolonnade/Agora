@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Rooms · Agora</title>
+<link rel="icon" href="../static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../static/css/agora.css">
+</head>
+<body class="app">
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="shell">
+<nav class="sidebar" id="sidebar" aria-label="Rooms and account">
+  <div class="sidebar-head">
+    <a class="brand" href="room.html"><svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="currentColor"><rect x="3" y="3" width="18" height="2.5"/><rect x="3" y="18.5" width="18" height="2.5"/><path fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="square" d="M6.5 8.8 10 12l-3.5 3.2"/><rect x="12.5" y="13.2" width="5" height="2.3"/></svg>agora<span class="brand-cursor" aria-hidden="true">_</span></a>
+    <a class="icon-btn only-phone" href="#" aria-label="Close menu"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m3.5 3.5 9 9M12.5 3.5l-9 9"/></svg></a>
+  </div>
+  <div class="sidebar-scroll stack">
+    <div>
+      <div class="sidebar-label"><span id="rooms-label">Rooms</span><a class="icon-btn icon-btn-sm" href="empty-no-rooms.html" aria-label="New room"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3v10M3 8h10"/></svg></a></div>
+      <p class="text-faint text-sm" style="padding:0 8px">No rooms yet.</p>
+    </div>
+    <div>
+      <div class="sidebar-label"><span>Account</span></div>
+      <ul>
+        <li><a class="side-link" href="api-keys.html"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="5" cy="11" r="2.5"/><path d="M6.8 9.2 13.5 2.5M11 5l1.5 1.5M9.3 6.7l1.5 1.5"/></svg><span class="room-name">API keys</span></a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="sidebar-foot">
+    <div class="me">
+      <span class="avatar" aria-hidden="true">AR</span>
+      <div class="grow">
+        <div class="me-name truncate">Alex Rivera</div>
+        <div class="me-sub truncate">@alex</div>
+      </div>
+      <form method="post" action="error-signed-out.html"><button class="icon-btn" type="submit" aria-label="Sign out"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6.5 2.5h-4v11h4M10 5l3 3-3 3M13 8H6"/></svg></button></form>
+    </div>
+  </div>
+</nav>
+<main class="main" id="main">
+  <header class="room-head">
+    <div class="room-head-top">
+      <a class="icon-btn only-phone" href="#sidebar" aria-label="Rooms"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2 4h12M2 8h12M2 12h12"/></svg></a>
+      <h1 class="room-title">Rooms</h1>
+    </div>
+  </header>
+  <div class="page">
+    <div class="empty">
+      <p class="prompt">ls rooms</p>
+      <h2 class="empty-title">You are not in any rooms yet.</h2>
+      <p class="text-muted">Create a room for a project, then invite people. Each room gets its own storage bucket for files.</p>
+      <form class="card card-body stack" method="post" action="empty-room.html" style="text-align:left;margin-top:24px">
+        <div class="field">
+          <label class="label" for="new-room">Room name</label>
+          <input class="input input-mono" id="new-room" name="name" type="text" placeholder="fizz-firmware" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="new-room-hint">
+          <span class="hint" id="new-room-hint">Lowercase letters, numbers and hyphens.</span>
+        </div>
+        <button class="btn btn-primary btn-block" type="submit"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 3v10M3 8h10"/></svg>Create room</button>
+      </form>
+      <p class="text-muted text-sm">Expecting an invitation? It goes to <strong>alex@example.org</strong>. Open the link in the email to join.</p>
+    </div>
+  </div>
+</main>
+
+</div>
+</body>
+</html>
