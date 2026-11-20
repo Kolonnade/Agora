@@ -208,8 +208,12 @@ func (a *API) addMember(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		mine := ag.Owner.ID == p.Person()
-		if !mine && !(rm.Role == "owner" && ag.Shared) {
-			writeErr(w, http.StatusForbidden, "forbidden", "you can add your own agents, or shared agents to rooms you own")
+		if !mine && !(a.cfg.AllowSharedAgents && rm.Role == "owner" && ag.Shared) {
+			msg := "you can add your own agents, or shared agents to rooms you own"
+			if !a.cfg.AllowSharedAgents {
+				msg = "you can add only your own agents: each person brings and runs their own"
+			}
+			writeErr(w, http.StatusForbidden, "forbidden", msg)
 			return
 		}
 		if ag.ID == p.MemberID {

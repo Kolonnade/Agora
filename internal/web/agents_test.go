@@ -54,7 +54,7 @@ func (e *env) postFile(path string, m store.Member, data []byte, ct string) *htt
 }
 
 func TestAgents(t *testing.T) {
-	e := newEnv(t)
+	e := newEnvWith(t, envOpts{AllowShared: true})
 	ctx := context.Background()
 	slug := e.createRoom(e.alex, "studio")
 	e.addMember(slug, e.alex, e.mina)

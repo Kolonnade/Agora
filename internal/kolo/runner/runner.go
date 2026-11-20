@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -53,6 +55,8 @@ type Runner struct {
 	mu      sync.Mutex
 	agentMu map[string]*sync.Mutex
 	agents  string // last reported served agents, for logging changes
+	// urlNoted is set once the server's own URL was found to differ.
+	urlNoted bool
 }
 
 // DefaultDir is ~/.local/share/agora-runner.
@@ -157,6 +161,7 @@ func (r *Runner) Run(ctx context.Context) error {
 
 	sem := make(chan struct{}, r.Concurrency)
 	backoff := time.Second
+	down := false // the last claim failed; log when it works again
 	var ferr error
 	r.logf("waiting for runs (up to %d at once)", r.Concurrency)
 loop:
@@ -184,12 +189,23 @@ loop:
 				ferr = fmt.Errorf("claim: %w (the runner key needs the agents:run scope)", err)
 				break loop
 			}
-			r.logf("claim: %v (retrying in %s)", err, backoff)
-			if !sleep(ctx, backoff) {
+			wait := jitter(backoff)
+			r.logf("claim: %v (retrying in %s)", err, wait.Round(100*time.Millisecond))
+			if !sleep(ctx, wait) {
 				break loop
 			}
 			backoff = min(backoff*2, time.Minute)
+			down = true
 			continue
+		}
+		if down {
+			r.logf("reconnected to %s", r.Client.BaseURL)
+			down = false
+			// Report in at once, so the agents show online again without
+			// waiting for the next heartbeat.
+			if err := r.heartbeat(ctx); err != nil && ctx.Err() == nil {
+				r.logf("heartbeat: %v", err)
+			}
 		}
 		backoff = time.Second
 		if run == nil {
@@ -205,6 +221,62 @@ loop:
 	}
 	wg.Wait()
 	return ferr
+}
+
+// jitter spreads d by ±20%, so runners that lost the server together do not
+// all come back in the same second.
+func jitter(d time.Duration) time.Duration {
+	return d + time.Duration((rand.Float64()*0.4-0.2)*float64(d))
+}
+
+// noteURL logs, once, that the server calls itself by another URL than the
+// one this runner uses.
+func (r *Runner) noteURL(run *Run) {
+	api := strings.TrimSuffix(run.APIURL, "/")
+	if api == "" || api == r.Client.BaseURL {
+		return
+	}
+	r.mu.Lock()
+	seen := r.urlNoted
+	r.urlNoted = true
+	r.mu.Unlock()
+	if !seen {
+		r.logf("note: the server calls itself %s; this runner keeps using %s", api, r.Client.BaseURL)
+	}
+}
+
+// transient reports whether err is worth retrying: the server or a proxy in
+// front of it is down or restarting (502, 503, 504), or the connection
+// failed before a request was sent.
+func transient(err error) bool {
+	if err == nil {
+		return false
+	}
+	for _, st := range []int{http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout, http.StatusTooManyRequests} {
+		if client.IsStatus(err, st) {
+			return true
+		}
+	}
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial"
+}
+
+// retry calls fn until it succeeds, fails for good, or about two minutes
+// pass, backing off between tries. A server restart or a proxy hiccup while
+// a run finishes must not lose the answer.
+func retry(ctx context.Context, fn func() error) error {
+	wait := time.Second
+	deadline := time.Now().Add(2 * time.Minute)
+	for {
+		err := fn()
+		if !transient(err) || time.Now().After(deadline) {
+			return err
+		}
+		if !sleep(ctx, jitter(wait)) {
+			return err
+		}
+		wait = min(wait*2, 20*time.Second)
+	}
 }
 
 func sleep(ctx context.Context, d time.Duration) bool {
@@ -228,7 +300,7 @@ func (r *Runner) heartbeat(ctx context.Context) error {
 		} `json:"agents"`
 	}
 	_, err := r.Client.JSON(ctx, "POST", "/api/v1/runner/heartbeat", map[string]any{
-		"name": r.Name, "hostname": r.Hostname, "runtimes": rts,
+		"name": r.Name, "hostname": r.Hostname, "version": r.Version, "runtimes": rts,
 	}, &out)
 	if err != nil {
 		return err
@@ -418,10 +490,12 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	}
 	defer os.RemoveAll(stateDir)
 
-	mcpURL := run.MCPURL
-	if mcpURL == "" {
-		mcpURL = r.Client.BaseURL + "/mcp"
-	}
+	// Everything goes to the URL this runner was configured with, never to
+	// the URLs the run names: the server's BASE_URL may not be reachable
+	// from here (a different name inside a network, a proxy in front), and a
+	// run must not be able to send its token somewhere else.
+	mcpURL := r.Client.BaseURL + "/mcp"
+	r.noteURL(run)
 	env := CleanEnv(r.Environ, r.ExtraEnv)
 	codexHome := codexHome(r.Detector.home(), env)
 	agentKey := orStr(run.Agent.ID, run.Agent.Handle)
@@ -652,7 +726,13 @@ func (r *Runner) deliver(ctx context.Context, run *Run, tag string, out *Output,
 			} `json:"message"`
 			ID string `json:"id"`
 		}
-		if _, err := rc.JSON(ctx, "POST", "/api/v1/rooms/"+client.Esc(room)+"/messages", in, &resp); err != nil {
+		// A 502/503/504 or a refused connection means the post never reached
+		// Agora, so trying again cannot post twice.
+		err := retry(ctx, func() error {
+			_, err := rc.JSON(ctx, "POST", "/api/v1/rooms/"+client.Esc(room)+"/messages", in, &resp)
+			return err
+		})
+		if err != nil {
 			return "", err
 		}
 		return orStr(resp.Message.ID, resp.ID), nil
@@ -665,7 +745,11 @@ func (r *Runner) deliver(ctx context.Context, run *Run, tag string, out *Output,
 		if replyID != "" {
 			in["reply_message_id"] = replyID
 		}
-		if _, err := r.Client.JSON(ctx, "POST", "/api/v1/runner/runs/"+client.Esc(run.ID)+"/finish", in, nil); err != nil {
+		err := retry(ctx, func() error {
+			_, err := r.Client.JSON(ctx, "POST", "/api/v1/runner/runs/"+client.Esc(run.ID)+"/finish", in, nil)
+			return err
+		})
+		if err != nil {
 			r.logf("%s: finish: %v", tag, err)
 		}
 	}

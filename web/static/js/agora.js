@@ -855,7 +855,8 @@
     line.appendChild(who);
     var rest = '';
     switch (run.status) {
-      case 'queued': rest = ' is queued'; break;
+      // A queued run whose owner has no runner online waits for it.
+      case 'queued': rest = run.offline ? ' is offline \u2014 will answer when its runner reconnects' : ' is queued'; break;
       case 'running': rest = ' is working'; break;
       case 'failed': rest = ' could not finish' + (run.error ? ': ' + run.error : '.'); break;
     }
@@ -869,7 +870,7 @@
       link.textContent = 'a thread';
       line.appendChild(link);
     }
-    if (run.status !== 'failed') {
+    if (run.status !== 'failed' && !(run.status === 'queued' && run.offline)) {
       var dots = d.createElement('span');
       dots.className = 'agent-work-dots';
       line.appendChild(dots);

@@ -743,6 +743,10 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .select-narrow { max-width: 300px; }
 .select-sm { width: auto; min-height: 28px; padding-top: 2px; padding-bottom: 2px; font-size: var(--fs-sm); font-family: var(--font-mono); }
 .input-date { max-width: 220px; }
+.input-narrow { max-width: 160px; }
+.list { padding-left: var(--space-4); list-style: disc; }
+.list > li + li { margin-top: var(--space-2); }
+.break-all { word-break: break-all; }
 .truncate-cell { display: inline-block; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .new-task { margin-top: var(--space-5); }
 .secret pre { min-width: 0; margin: 0; white-space: pre-wrap; word-break: break-all; }

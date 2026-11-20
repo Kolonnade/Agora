@@ -179,6 +179,8 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 		OnRoomDeleted: s.Wake,
 		Wait:          hub.Wait,
 		Posted:        s.System1.Posted,
+
+		AllowSharedAgents: c.AllowSharedAgents,
 	})
 	s.API.SetStream(hub.Handler())
 
@@ -191,7 +193,8 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 		disc.Tools = append(disc.Tools, discovery.Tool{Name: t.Name, Description: t.Summary})
 	}
 
-	ui, err := web.New(web.Config{Store: st, API: s.API, RP: rpc, BaseURL: c.BaseURL, Log: log, Version: Version, Insecure: c.Insecure})
+	ui, err := web.New(web.Config{Store: st, API: s.API, RP: rpc, BaseURL: c.BaseURL, Log: log, Version: Version, Insecure: c.Insecure,
+		AllowSharedAgents: c.AllowSharedAgents, DownloadsDir: c.DownloadsDir, RunQueueTTL: c.RunQueueTTL})
 	if err != nil {
 		return nil, err
 	}
@@ -296,6 +299,38 @@ func (s *Server) Run(ctx context.Context) {
 	go s.deletionWorker(ctx)
 	if s.IdP != nil {
 		go s.IdP.Sweep(ctx)
+	}
+	if s.Cfg != nil && s.Cfg.RunQueueTTL > 0 {
+		go s.runExpiryWorker(ctx, s.Cfg.RunQueueTTL)
+	}
+}
+
+// runExpiryWorker fails runs that have waited longer than ttl for a runner
+// that is not online, so a mention of an offline agent does not stay
+// "queued" forever.
+func (s *Server) runExpiryWorker(ctx context.Context, ttl time.Duration) {
+	every := min(time.Minute, max(ttl/4, 5*time.Second))
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		s.ExpireRuns(ctx, ttl)
+	}
+}
+
+// ExpireRuns runs one pass of run expiry.
+func (s *Server) ExpireRuns(ctx context.Context, ttl time.Duration) {
+	n, err := s.Store.ExpireQueuedRuns(ctx, ttl)
+	if err != nil {
+		s.Log.Error("expire queued runs", "err", err)
+		return
+	}
+	if n > 0 {
+		s.Log.Info("expired queued runs with no runner online", "runs", n, "ttl", ttl)
 	}
 }
 

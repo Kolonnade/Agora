@@ -48,6 +48,10 @@ type Config struct {
 	OnRoomDeleted func()
 	// Wait blocks until an inbox item for p arrives (long-poll inbox).
 	Wait func(ctx context.Context, p *authz.Principal) bool
+	// AllowSharedAgents lets owners mark agents shared, so other rooms'
+	// owners can add them (ALLOW_SHARED_AGENTS). When false, shared agents
+	// behave as private ones.
+	AllowSharedAgents bool
 	// Posted, if set, is told about every message posted through the API
 	// after it is stored (System 1 routing). It must not block.
 	Posted func(store.Message)

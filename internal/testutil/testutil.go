@@ -187,6 +187,8 @@ type Options struct {
 	RecheckEvery time.Duration
 	// Posted is told about every message posted through the API.
 	Posted func(store.Message)
+	// AllowSharedAgents turns on ALLOW_SHARED_AGENTS.
+	AllowSharedAgents bool
 }
 
 // Env is one wired-up Agora API over a fresh database.
@@ -241,6 +243,8 @@ func NewEnv(t testing.TB, o Options) *Env {
 		OnRoomDeleted: func() { e.RoomDeletions.Add(1) },
 		Wait:          e.Hub.Wait,
 		Posted:        o.Posted,
+
+		AllowSharedAgents: o.AllowSharedAgents,
 	})
 	e.API.SetStream(e.Hub.Handler())
 	mux := http.NewServeMux()

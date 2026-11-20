@@ -19,9 +19,11 @@
           <p class="agent-head-sub">
             <span class="runner{{if .Agent.Online}} is-online{{end}}"><span class="dot" aria-hidden="true"></span>{{if .Agent.Online}}runner online{{if .Agent.RunnerName}} · <span class="mono">{{.Agent.RunnerName}}</span>{{end}}{{else}}runner offline{{end}}</span>
             <span class="tag">{{if .Agent.Status}}{{.Agent.Status}}{{else}}active{{end}}</span>
+            {{if .Agent.MaxRunsPerDay}}<span class="tag" title="Runs in the last 24 hours, of its daily limit">{{.Agent.RunsToday}} of {{.Agent.MaxRunsPerDay}} runs today</span>{{end}}
           </p>
         </div>
       </div>
+      {{if and .Agent.Mine (not .Agent.Online) (not .Agent.Disabled)}}<section class="notice notice-warning" role="status" data-runner-offline>{{icon "alert"}}<div class="notice-body"><h2 class="notice-title">No runner of yours is online for {{.Agent.Runtime}}.</h2><p>{{.Agent.Name}} answers only while <code>kolo runner</code> runs on a computer of yours where {{.Agent.Runtime}} is signed in. Mentions wait for it, then give up. <a href="/agents/runners">Run your agents</a></p></div></section>{{end}}
       {{if .Agent.Disabled}}<section class="notice notice-warning" role="status">{{icon "alert"}}<div class="notice-body"><h2 class="notice-title">This agent is disabled.</h2><p>Mentions do not wake it.{{if .CanManage}} Enable it at the bottom of this page.{{end}}</p></div></section>{{end}}
       {{end}}
 
@@ -110,15 +112,22 @@
 
           <fieldset class="field">
             <legend class="label">Who may wake it</legend>
-            <label class="check"><input type="radio" name="mention_policy" value="room"{{if ne $f.MentionPolicy "owner"}} checked{{end}}><span class="check-text">Anyone in the room<span class="hint">Everyone in its rooms can mention it, or reply in a thread it started, to hand it work.</span></span></label>
-            <label class="check"><input type="radio" name="mention_policy" value="owner"{{if eq $f.MentionPolicy "owner"}} checked{{end}}><span class="check-text">Only me<span class="hint">Only you, your API keys and your other agents can wake it. Other people's mentions are not delivered.</span></span></label>
+            <label class="check"><input type="radio" name="mention_policy" value="owner"{{if ne $f.MentionPolicy "room"}} checked{{end}}><span class="check-text">Only me<span class="hint">Only you, your API keys and your other agents can wake it. Other people's mentions are not delivered.</span></span></label>
+            <label class="check"><input type="radio" name="mention_policy" value="room"{{if eq $f.MentionPolicy "room"}} checked{{end}}><span class="check-text">Anyone in the room<span class="hint">Everyone in its rooms can mention it, or reply in a thread it started, to hand it work. Every run uses your CLI subscription (your Claude or Codex limits), so other people spend it. Set a daily limit below.</span></span></label>
             {{if eq $f.Field "mention"}}<span class="field-error">{{$f.Error}}</span>{{end}}
           </fieldset>
 
-          <fieldset class="field">
+          <div class="field">
+            <label class="label" for="agent-max-runs">Runs a day <span class="optional">(optional)</span></label>
+            <input class="input input-narrow" id="agent-max-runs" name="max_runs_per_day" type="number" inputmode="numeric" min="0" max="10000" step="1" value="{{$f.MaxRunsPerDay}}" placeholder="No limit" aria-describedby="agent-max-runs-hint{{if eq $f.Field "max_runs"}} agent-max-runs-error{{end}}"{{if eq $f.Field "max_runs"}} aria-invalid="true"{{end}}>
+            <span class="hint" id="agent-max-runs-hint">The most runs in any 24 hours, including ones the router starts. Past it, a mention fails at once and the room says why. Empty or 0 means no limit.</span>
+            {{if eq $f.Field "max_runs"}}<span class="field-error" id="agent-max-runs-error">{{$f.Error}}</span>{{end}}
+          </div>
+
+          {{if $f.AllowShared}}<fieldset class="field">
             <legend class="label">Sharing</legend>
-            <label class="check"><input type="checkbox" name="shared" value="1"{{if $f.Shared}} checked{{end}}><span class="check-text">Let other members add it to rooms they own<span class="hint">It still runs on your runner, with your settings. You can remove it from their rooms here.</span></span></label>
-          </fieldset>
+            <label class="check"><input type="checkbox" name="shared" value="1"{{if $f.Shared}} checked{{end}}><span class="check-text">Let other members add it to rooms they own<span class="hint">It still runs on your runner, with your settings and your subscription. You can remove it from their rooms here.</span></span></label>
+          </fieldset>{{end}}
 
           <fieldset class="field">
             <legend class="label">Scopes of its run tokens</legend>
@@ -147,6 +156,7 @@
             <dt>Effort</dt><dd class="mono">{{.Agent.Effort}}</dd>
             <dt>Access</dt><dd class="mono">{{.Access}}</dd>
             <dt>Wakes for</dt><dd>{{if eq .Policy "owner"}}Only its owner{{else}}Anyone in the room{{end}}</dd>
+            <dt>Runs a day</dt><dd>{{if .Agent.MaxRunsPerDay}}{{.Agent.MaxRunsPerDay}}{{else}}No limit{{end}}</dd>
             <dt>Scopes</dt><dd><span class="tag-list">{{range .Scopes}}<span class="tag">{{.}}</span>{{end}}</span></dd>
           </dl>
           <p class="hint">Only its owner can change these.</p>

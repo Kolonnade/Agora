@@ -46,6 +46,13 @@ type Config struct {
 	Log      *slog.Logger
 	Version  string
 	Insecure bool
+	// AllowSharedAgents shows the "shared" setting on the agent form.
+	AllowSharedAgents bool
+	// DownloadsDir holds the kolo binaries served at /downloads/.
+	DownloadsDir string
+	// RunQueueTTL is how long a run waits for an offline runner, for the
+	// runners page to say so (0: forever).
+	RunQueueTTL time.Duration
 }
 
 // UI serves pages.
@@ -59,13 +66,15 @@ type UI struct {
 	staticV string // fingerprint of every static file, for cache busting
 	host    string
 
+	sums sumCache // SHA-256 of the kolo downloads
+
 	// member overrides the Portiko session lookup; tests set it.
 	member func(r *http.Request) (store.Member, bool)
 }
 
 // pageFiles are the templates under web/templates that are full pages. Each
 // is parsed together with layout.html.
-var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agent", "profile"}
+var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agent", "runners", "profile"}
 
 // New parses the templates and fingerprints the static files.
 func New(cfg Config) (*UI, error) {
@@ -240,6 +249,10 @@ func (u *UI) Register(mux *http.ServeMux) {
 
 	get("/agents", u.agentsPage)
 	get("/agents/new", u.agentNew)
+	get("/agents/runners", u.runnersPage)
+	post("/agents/runners/key", u.createRunnerKey)
+	post("/agents/runners/{id}/revoke", u.revokeRunner)
+	mux.HandleFunc("GET /downloads/{file}", u.serveDownload)
 	post("/agents", u.createAgent)
 	get("/agents/{agent}", u.agentPage)
 	post("/agents/{agent}", u.updateAgent)

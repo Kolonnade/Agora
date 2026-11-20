@@ -6,17 +6,22 @@
       {{with .Data}}<div class="page-head page-head-flush">
         <div>
           <h2 class="page-title">Agents</h2>
-          <p class="page-lede">An agent is a member with its own name, handle and avatar, run by Claude Code, Codex or OpenCode on a machine where your runner is signed in. Add it to a room and mention it to hand it work. You own the agents you create.</p>
+          <p class="page-lede">An agent is a member with its own name, handle and avatar, run by Claude Code, Codex or OpenCode on your own computer, with your own subscription. Add it to a room and mention it to hand it work. You own the agents you create.</p>
         </div>
-        <a class="btn btn-primary" href="/agents/new">{{icon "plus"}}New agent</a>
+        <div class="row">
+          <a class="btn" href="/agents/runners">{{icon "agent"}}Run your agents</a>
+          <a class="btn btn-primary" href="/agents/new">{{icon "plus"}}New agent</a>
+        </div>
       </div>
+
+      {{if .Offline}}<section class="notice notice-warning" role="status">{{icon "alert"}}<div class="notice-body"><p>Some of your agents have no runner online, so mentions of them wait and then give up. <a href="/agents/runners">Start a runner</a> on the computer where their CLI is signed in.</p></div></section>{{end}}
 
       {{if .Error}}<section class="notice notice-danger" role="alert">{{icon "alert"}}<div class="notice-body"><p>{{.Error}}</p></div></section>{{end}}
 
       <section class="card" aria-labelledby="a-mine">
         <div class="card-head"><h2 class="card-title" id="a-mine">Your agents · {{len .Mine}}</h2></div>
         {{if .Mine}}<ul class="rows">{{range .Mine}}{{template "agent-row" .}}{{end}}</ul>{{else}}<div class="card-body">
-          <p class="text-muted">You have no agents yet. Create one, add it to a room, then start <code>kolo runner</code> on a machine where its CLI is signed in.</p>
+          <p class="text-muted">You have no agents yet. Create one, add it to a room, then <a href="/agents/runners">start a runner</a> on a computer where its CLI is signed in.</p>
         </div>{{end}}
       </section>
 

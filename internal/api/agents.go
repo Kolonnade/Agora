@@ -58,7 +58,7 @@ func runtimeByID(id string) (Runtime, bool) {
 var handleRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,23}$`)
 
 // reserved handles would be confusing or collide with routes.
-var reservedHandles = []string{"admin", "agora", "all", "channel", "everyone", "here", "me", "room", "system"}
+var reservedHandles = []string{"admin", "agora", "all", "channel", "everyone", "here", "me", "new", "room", "runners", "system"}
 
 func validHandle(h string) bool {
 	return handleRE.MatchString(h) && !slices.Contains(reservedHandles, h)
@@ -78,8 +78,16 @@ type agentInput struct {
 	Access        *string   `json:"access"`
 	MentionPolicy *string   `json:"mention_policy"`
 	Shared        *bool     `json:"shared"`
+	MaxRunsPerDay *int      `json:"max_runs_per_day"`
 	Status        *string   `json:"status"`
 }
+
+// MaxRunsPerDay is the highest daily run limit an agent may have.
+const MaxRunsPerDay = 10000
+
+// errSharingOff is the answer to shared: true when the instance does not
+// allow shared agents.
+const errSharingOff = "this server does not allow shared agents (ALLOW_SHARED_AGENTS is off): every agent answers only in rooms its owner adds it to"
 
 // check validates and normalises in; it returns a message for the caller.
 func (in *agentInput) check(runtime string) string {
@@ -137,7 +145,10 @@ func (in *agentInput) check(runtime string) string {
 		return "access must be chat, workspace or full"
 	}
 	if in.MentionPolicy != nil && *in.MentionPolicy != "room" && *in.MentionPolicy != "owner" {
-		return "mention_policy must be room or owner"
+		return "mention_policy must be owner (only you, your keys and your agents can wake it) or room (anyone in the room can, and their requests spend your CLI subscription)"
+	}
+	if in.MaxRunsPerDay != nil && (*in.MaxRunsPerDay < 0 || *in.MaxRunsPerDay > MaxRunsPerDay) {
+		return "max_runs_per_day must be 0 (unlimited) to " + strconv.Itoa(MaxRunsPerDay)
 	}
 	if in.Status != nil && *in.Status != "active" && *in.Status != "disabled" {
 		return "status must be active or disabled"
@@ -152,6 +163,14 @@ func str(p *string, def string) string {
 	return *p
 }
 
+// view is an agent as the API shows it: with sharing off, nothing is shared.
+func (a *API) view(ag store.Agent) store.Agent {
+	if !a.cfg.AllowSharedAgents {
+		ag.Shared = false
+	}
+	return ag
+}
+
 func (a *API) listAgents(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
 	all := r.URL.Query().Get("all") != "" && p.IsAdmin && !p.IsKey()
@@ -160,10 +179,14 @@ func (a *API) listAgents(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, err)
 		return
 	}
-	if as == nil {
-		as = []store.Agent{}
+	out := []store.Agent{}
+	for _, ag := range as {
+		if !all && !a.cfg.AllowSharedAgents && ag.Owner.ID != p.Person() {
+			continue // someone else's shared agent, with sharing off
+		}
+		out = append(out, a.view(ag))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"agents": as})
+	writeJSON(w, http.StatusOK, map[string]any{"agents": out})
 }
 
 func (a *API) createAgent(w http.ResponseWriter, r *http.Request) {
@@ -184,6 +207,10 @@ func (a *API) createAgent(w http.ResponseWriter, r *http.Request) {
 		bad(w, "status is set with PATCH")
 		return
 	}
+	if in.Shared != nil && *in.Shared && !a.cfg.AllowSharedAgents {
+		bad(w, errSharingOff)
+		return
+	}
 	name := str(in.Name, "")
 	if name == "" {
 		name = strings.ToUpper((*in.Handle)[:1]) + (*in.Handle)[1:]
@@ -200,7 +227,8 @@ func (a *API) createAgent(w http.ResponseWriter, r *http.Request) {
 	ag, err := a.st.CreateAgent(r.Context(), store.NewAgent{
 		OwnerID: p.Person(), Handle: *in.Handle, Name: name, Runtime: *in.Runtime,
 		Model: str(in.Model, ""), Effort: str(in.Effort, ""), Role: str(in.Role, ""), Instructions: str(in.Instructions, ""),
-		Scopes: scopes, Access: str(in.Access, "workspace"), MentionPolicy: str(in.MentionPolicy, "room"), Shared: shared,
+		Scopes: scopes, Access: str(in.Access, "workspace"), MentionPolicy: str(in.MentionPolicy, "owner"), Shared: shared,
+		MaxRunsPerDay: intOr(in.MaxRunsPerDay, 0),
 	})
 	if errors.Is(err, store.ErrConflict) {
 		writeErr(w, http.StatusConflict, "conflict", "the handle @"+*in.Handle+" is taken")
@@ -211,7 +239,14 @@ func (a *API) createAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.audit(r, "agent.create", "", ag.Handle)
-	writeJSON(w, http.StatusCreated, map[string]any{"agent": ag})
+	writeJSON(w, http.StatusCreated, map[string]any{"agent": a.view(ag)})
+}
+
+func intOr(p *int, def int) int {
+	if p == nil {
+		return def
+	}
+	return *p
 }
 
 // agent loads an agent the caller can see: their own (or their owner's), a
@@ -227,8 +262,8 @@ func (a *API) agent(w http.ResponseWriter, r *http.Request) (store.Agent, bool) 
 		}
 		return ag, false
 	}
-	if ag.Owner.ID == p.Person() || ag.ID == p.MemberID || (ag.Shared && ag.Status == "active") || (p.IsAdmin && !p.IsKey()) {
-		return ag, true
+	if ag.Owner.ID == p.Person() || ag.ID == p.MemberID || (a.cfg.AllowSharedAgents && ag.Shared && ag.Status == "active") || (p.IsAdmin && !p.IsKey()) {
+		return a.view(ag), true
 	}
 	notFound(w)
 	return ag, false
@@ -273,6 +308,10 @@ func (a *API) updateAgent(w http.ResponseWriter, r *http.Request) {
 		bad(w, msg)
 		return
 	}
+	if in.Shared != nil && *in.Shared && !a.cfg.AllowSharedAgents {
+		bad(w, errSharingOff)
+		return
+	}
 	// A runtime change clears settings that belonged to the old runtime,
 	// unless new ones came with it.
 	if in.Runtime != nil && *in.Runtime != ag.Runtime {
@@ -285,7 +324,8 @@ func (a *API) updateAgent(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	patch := store.AgentPatch{Name: in.Name, Handle: in.Handle, Runtime: in.Runtime, Model: in.Model, Effort: in.Effort, Role: in.Role,
-		Instructions: in.Instructions, Access: in.Access, MentionPolicy: in.MentionPolicy, Shared: in.Shared, Status: in.Status}
+		Instructions: in.Instructions, Access: in.Access, MentionPolicy: in.MentionPolicy, Shared: in.Shared, MaxRunsPerDay: in.MaxRunsPerDay,
+		Status: in.Status}
 	if in.Scopes != nil {
 		patch.Scopes = *in.Scopes
 	}
@@ -299,7 +339,7 @@ func (a *API) updateAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.audit(r, "agent.update", "", out.Handle)
-	writeJSON(w, http.StatusOK, map[string]any{"agent": out})
+	writeJSON(w, http.StatusOK, map[string]any{"agent": a.view(out)})
 }
 
 func (a *API) deleteAgent(w http.ResponseWriter, r *http.Request) {
@@ -457,7 +497,7 @@ func (a *API) setAgentAvatar(w http.ResponseWriter, r *http.Request) {
 	}
 	a.audit(r, "agent.avatar", "", ag.Handle)
 	out, _ := a.st.AgentByRef(r.Context(), ag.ID)
-	writeJSON(w, http.StatusOK, map[string]any{"agent": out})
+	writeJSON(w, http.StatusOK, map[string]any{"agent": a.view(out)})
 }
 
 func (a *API) clearAgentAvatar(w http.ResponseWriter, r *http.Request) {
@@ -539,6 +579,7 @@ func (a *API) runnerHeartbeat(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Name     string          `json:"name"`
 		Hostname string          `json:"hostname"`
+		Version  string          `json:"version"`
 		Runtimes json.RawMessage `json:"runtimes"`
 	}
 	if !decode(w, r, &in) {
@@ -553,7 +594,7 @@ func (a *API) runnerHeartbeat(w http.ResponseWriter, r *http.Request) {
 		bad(w, "runtimes must be an object keyed by runtime")
 		return
 	}
-	if err := a.st.RunnerHeartbeat(r.Context(), p.KeyID, p.MemberID, trunc(in.Name, 80), trunc(in.Hostname, 120), in.Runtimes); err != nil {
+	if err := a.st.RunnerHeartbeat(r.Context(), p.KeyID, p.MemberID, trunc(in.Name, 80), trunc(in.Hostname, 120), trunc(in.Version, 80), in.Runtimes); err != nil {
 		a.fail(w, r, err)
 		return
 	}
@@ -565,7 +606,7 @@ func (a *API) runnerHeartbeat(w http.ResponseWriter, r *http.Request) {
 	mine := []store.Agent{}
 	for _, ag := range as {
 		if ag.Owner.ID == p.MemberID && ag.Status == "active" {
-			mine = append(mine, ag)
+			mine = append(mine, a.view(ag))
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"agents": mine, "lease_seconds": int(store.LeaseFor.Seconds())})
@@ -578,6 +619,9 @@ func trunc(s string, n int) string {
 	}
 	return s
 }
+
+// ClaimWait is the longest a claim long-poll waits, in seconds.
+const ClaimWait = 25
 
 func (a *API) runnerClaim(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
@@ -593,7 +637,9 @@ func (a *API) runnerClaim(w http.ResponseWriter, r *http.Request) {
 			in.Runtimes = append(in.Runtimes, rt.ID)
 		}
 	}
-	wait := time.Duration(min(max(in.Wait, 0), 30)) * time.Second
+	// At most ClaimWait: the long poll must end well inside the reverse
+	// proxy's timeout (90 s on photon's vhost) and any proxy in between.
+	wait := time.Duration(min(max(in.Wait, 0), ClaimWait)) * time.Second
 	deadline := time.Now().Add(wait)
 	for {
 		secret, hash, hint, err := keys.New()
@@ -643,7 +689,7 @@ func (a *API) writeClaim(w http.ResponseWriter, r *http.Request, c *store.Claime
 	base := strings.TrimSuffix(a.cfg.BaseURL, "/")
 	writeJSON(w, http.StatusOK, map[string]any{"run": map[string]any{
 		"id": c.Run.ID, "attempt": c.Attempt, "lease_seconds": int(store.LeaseFor.Seconds()),
-		"agent": c.Agent, "room": room, "trigger": trigger, "reason": c.Run.Reason, "thread_id": c.Run.ThreadID,
+		"agent": a.view(c.Agent), "room": room, "trigger": trigger, "reason": c.Run.Reason, "thread_id": c.Run.ThreadID,
 		"context": context, "token": token, "api_url": base, "mcp_url": base + "/mcp",
 	}})
 }

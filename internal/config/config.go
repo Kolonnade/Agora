@@ -45,6 +45,11 @@ type Config struct {
 
 	LogLevel string // LOG_LEVEL: debug, info, warn, error
 
+	// Hosted agents (docs/remote-agents.md).
+	RunQueueTTL       time.Duration // RUN_QUEUE_TTL: fail queued runs no runner could take after this long (default 15m; 0 keeps them)
+	AllowSharedAgents bool          // ALLOW_SHARED_AGENTS: let owners share agents into other people's rooms (default false)
+	DownloadsDir      string        // DOWNLOADS_DIR: where the kolo binaries served at /downloads/ live; empty serves none
+
 	// System 1 routing (docs/system1-routing.md). Off when System1URL is empty.
 	System1URL           string        // SYSTEM1_URL: laya-server base URLs, comma-separated, fastest first; the rest are fallbacks
 	System1Key           string        // SYSTEM1_KEY: bearer tokens, one for all servers or one per URL in the same order
@@ -78,6 +83,7 @@ func Load() (*Config, error) {
 		LogBucket:    os.Getenv("S3_LOG_BUCKET"),
 		Insecure:     os.Getenv("INSECURE") == "1",
 		LogLevel:     env("LOG_LEVEL", "info"),
+		DownloadsDir: strings.TrimSpace(os.Getenv("DOWNLOADS_DIR")),
 	}
 	var errs []string
 	need := func(name, v string) {
@@ -109,6 +115,12 @@ func Load() (*Config, error) {
 	if v := os.Getenv("ROOM_DAILY_UPLOAD_BYTES"); v == "0" {
 		c.DailyUpload = 0
 	} else if c.DailyUpload, err = envInt("ROOM_DAILY_UPLOAD_BYTES", 200<<20); err != nil {
+		errs = append(errs, err.Error())
+	}
+	if c.RunQueueTTL, err = envMinutes("RUN_QUEUE_TTL", 15*time.Minute); err != nil {
+		errs = append(errs, err.Error())
+	}
+	if c.AllowSharedAgents, err = envBool("ALLOW_SHARED_AGENTS"); err != nil {
 		errs = append(errs, err.Error())
 	}
 	c.System1URL = strings.TrimSpace(os.Getenv("SYSTEM1_URL"))
@@ -179,6 +191,33 @@ func envInt(k string, def int64) (int64, error) {
 		return 0, fmt.Errorf("%s must be a positive integer", k)
 	}
 	return n, nil
+}
+
+// envMinutes reads a duration: a Go duration ("15m", "90s") or a whole
+// number of minutes. "0" turns the feature off.
+func envMinutes(k string, def time.Duration) (time.Duration, error) {
+	v := strings.TrimSpace(os.Getenv(k))
+	if v == "" {
+		return def, nil
+	}
+	if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+		return time.Duration(n) * time.Minute, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 0 {
+		return 0, fmt.Errorf("%s must be a duration such as 15m, or a number of minutes", k)
+	}
+	return d, nil
+}
+
+func envBool(k string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(k))) {
+	case "", "0", "false", "no", "off":
+		return false, nil
+	case "1", "true", "yes", "on":
+		return true, nil
+	}
+	return false, fmt.Errorf("%s must be true or false", k)
 }
 
 func hexKey(name string, n int, exact bool) ([]byte, error) {

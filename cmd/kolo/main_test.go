@@ -297,3 +297,18 @@ func TestInboxAndAck(t *testing.T) {
 		t.Errorf("acked %v", got)
 	}
 }
+
+func TestPlainHTTPWarning(t *testing.T) {
+	for raw, warn := range map[string]bool{
+		"https://agora.sstools.co": false,
+		"http://localhost:8090":    false,
+		"http://127.0.0.1:8090":    false,
+		"http://[::1]:8090":        false,
+		"http://agora.sstools.co":  true,
+		"http://192.168.1.5:8090":  true,
+	} {
+		if got := plainHTTPWarning(raw) != ""; got != warn {
+			t.Errorf("%s: warning %v", raw, got)
+		}
+	}
+}

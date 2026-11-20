@@ -91,14 +91,70 @@ func setup(t *testing.T, laya string) (*tu.Env, *system1.Service, store.Member, 
 	rm := e.Room(brennan, "Red Room", blake)
 	b := e.As(brennan)
 	for _, a := range []map[string]any{
-		{"handle": "elliot", "runtime": "claude", "role": "Code, bugs and tests."},
-		{"handle": "tyrell", "runtime": "codex", "role": "Design, images and icons."},
+		{"handle": "elliot", "runtime": "claude", "role": "Code, bugs and tests.", "mention_policy": "room"},
+		{"handle": "tyrell", "runtime": "codex", "role": "Design, images and icons.", "mention_policy": "room"},
 	} {
 		b.Do("POST", "/api/v1/agents", a).Expect(t, http.StatusCreated)
 		b.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": a["handle"].(string)}).Expect(t, http.StatusOK)
 	}
 	_, rs := e.Key(brennan, api.KeyRequest{Label: "mac", Preset: "runner"})
-	return e, svc, brennan, blake, rm, e.Bearer(rs)
+	runner := e.Bearer(rs)
+	// The router only picks agents whose runner is online.
+	heartbeat(t, runner, "claude", "codex")
+	return e, svc, brennan, blake, rm, runner
+}
+
+// heartbeat reports the runner online with these runtimes.
+func heartbeat(t *testing.T, runner *tu.Client, runtimes ...string) {
+	t.Helper()
+	rts := map[string]any{}
+	for _, r := range runtimes {
+		rts[r] = map[string]any{"version": "1"}
+	}
+	runner.Do("POST", "/api/v1/runner/heartbeat", map[string]any{"name": "mac", "runtimes": rts}).Expect(t, http.StatusOK)
+}
+
+func TestRoutingSkipsOfflineAndSpentAgents(t *testing.T) {
+	laya := keywordLaya(t)
+	defer laya.Close()
+	e, svc, brennan, _, rm, runner := setup(t, laya.URL)
+	ctx := context.Background()
+	b := e.As(brennan)
+
+	// The runner now offers only codex: Elliot (claude) is offline, so a
+	// code question is not left waiting for him; the router picks among the
+	// agents that can answer (Tyrell, the only one).
+	heartbeat(t, runner, "codex")
+	msg := b.Post(rm.Slug, "the code deadlocks on startup, can someone look?")
+	svc.Wait()
+	if c := claim(t, runner); c != nil && c.Run.Agent.Handle == "elliot" {
+		t.Fatal("routed to Elliot with his runner offline")
+	}
+	rc, err := e.Store.RoutingContext(ctx, msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rc.Agents) != 1 || rc.Agents[0].Handle != "tyrell" {
+		t.Fatalf("routing context agents %+v", rc.Agents)
+	}
+	elliot, _ := e.Store.AgentByRef(ctx, "elliot")
+	if got, err := e.Store.RouteRuns(ctx, msg, []string{elliot.ID}, store.DefaultLimits, 0); err != nil || len(got) != 0 {
+		t.Fatalf("store routed to an offline agent: %v %v", got, err)
+	}
+	// A mention still queues: the runner may come back.
+	b.Post(rm.Slug, "@elliot are you there?")
+	heartbeat(t, runner, "claude", "codex")
+	if c := claim(t, runner); c == nil || c.Run.Agent.Handle != "elliot" || c.Run.Reason != "mention" {
+		t.Fatalf("mention after reconnect: %+v", c)
+	}
+
+	// An agent that used its daily runs is not routed to either.
+	b.Do("PATCH", "/api/v1/agents/elliot", map[string]any{"max_runs_per_day": 1}).Expect(t, http.StatusOK)
+	b.Post(rm.Slug, "more code: the build is slow, why?")
+	svc.Wait()
+	if c := claim(t, runner); c != nil && c.Run.Agent.Handle == "elliot" {
+		t.Fatalf("routed past the daily limit to Elliot (%s)", c.Run.Reason)
+	}
 }
 
 func TestRoutedRuns(t *testing.T) {

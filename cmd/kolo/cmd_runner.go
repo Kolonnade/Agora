@@ -3,6 +3,8 @@ package main
 import (
 	"html"
 	"log"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -40,6 +42,10 @@ The CLIs run with a reduced environment (HOME, PATH, locale, proxies and
 provider variables such as ANTHROPIC_*, OPENAI_*, OPENCODE_*, AWS_*); --env
 NAME passes another variable through. Sign in to each CLI first as the user
 that runs kolo runner.
+
+It talks to the profile's URL only (HTTPS, through HTTPS_PROXY if set),
+long-polls for at most 25 s at a time, and when the server is unreachable
+it retries with backoff up to a minute apart, so it rides out restarts.
 
 --name defaults to the host name. --runtime limits which CLIs are offered.
 --print-launchd and --print-systemd print a service definition that keeps
@@ -121,6 +127,9 @@ func cmdRunner(a *app, args []string) error {
 		r.Timeout = 24 * time.Hour
 	}
 	logger.Printf("%s as profile %q at %s", n, res.Name, res.URL)
+	if w := plainHTTPWarning(res.URL); w != "" {
+		logger.Printf("%s", w)
+	}
 	err = r.Run(a.ctx)
 	if a.ctx.Err() != nil {
 		logger.Printf("shutting down")
@@ -183,6 +192,23 @@ func printRunnerService(a *app, launchd bool, args []string) error {
 	out = strings.ReplaceAll(out, "-u kolo -f", "-u kolo-runner -f")
 	a.printf("%s", out)
 	return nil
+}
+
+// plainHTTPWarning warns when the runner key would cross a network in
+// clear text: an http:// URL for a host other than this machine.
+func plainHTTPWarning(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" {
+		return ""
+	}
+	h := u.Hostname()
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return ""
+	}
+	if ip := net.ParseIP(h); ip != nil && ip.IsLoopback() {
+		return ""
+	}
+	return "warning: " + raw + " is plain HTTP; the runner key and every run token cross the network unencrypted. Use https://"
 }
 
 func systemdQuote(s string) string {

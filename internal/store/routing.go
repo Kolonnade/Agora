@@ -19,6 +19,8 @@ type RouteAgent struct {
 type RouteContext struct {
 	// Agents are the room's active agents (with active owners) whose
 	// mention policy lets the message's author wake them, except the author.
+	// An agent whose owner has no runner online for its runtime, or that has
+	// used its daily runs, is left out: it could not answer.
 	Agents []RouteAgent
 	// People are the display names of the room's other people.
 	People []string
@@ -43,6 +45,7 @@ func (s *Store) RoutingContext(ctx context.Context, msg Message) (RouteContext, 
 		JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $1
 		WHERE m.status = 'active' AND o.status = 'active' AND m.id <> $2
 		  AND (g.mention_policy = 'room' OR m.owner_id = (SELECT COALESCE(owner_id, id) FROM members WHERE id = $2))
+		  AND `+runnerOnlineSQL("m.owner_id", "g.runtime")+` AND `+underLimitSQL("g")+`
 		ORDER BY lower(m.name)`, msg.RoomID, msg.Author.ID)
 	if err != nil {
 		return rc, err
@@ -110,7 +113,9 @@ const RouteBurst = time.Minute
 // queued (not yet claimed) run in the same conversation, which will answer
 // soon, or when it already got burst routed runs there in the last minute.
 // A running run does not count: it will not see the new message. It returns
-// the agents that got a run.
+// the agents that got a run. An agent whose owner has no runner online, or
+// that has used its daily runs, is skipped too: a routed run is a guess, so
+// it is never left waiting or refused in the room.
 func (s *Store) RouteRuns(ctx context.Context, msg Message, agentIDs []string, lim Limits, burst int) ([]string, error) {
 	var started []string
 	err := s.tx(ctx, func(tx pgx.Tx) error {
@@ -141,7 +146,8 @@ func (s *Store) RouteRuns(ctx context.Context, msg Message, agentIDs []string, l
 				JOIN agents g ON g.member_id = m.id JOIN members o ON o.id = m.owner_id
 				JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $2
 				WHERE m.id = $1 AND m.id <> $3 AND m.status = 'active' AND o.status = 'active'
-				  AND (g.mention_policy = 'room' OR m.owner_id::text = $4))`, id, msg.RoomID, msg.Author.ID, authorOwner).Scan(&ok)
+				  AND (g.mention_policy = 'room' OR m.owner_id::text = $4)
+				  AND `+runnerOnlineSQL("m.owner_id", "g.runtime")+`)`, id, msg.RoomID, msg.Author.ID, authorOwner).Scan(&ok)
 			if err != nil {
 				return err
 			}
@@ -161,6 +167,11 @@ func (s *Store) RouteRuns(ctx context.Context, msg Message, agentIDs []string, l
 				return err
 			}
 			if queued || (burst > 0 && recent >= burst) {
+				continue
+			}
+			if limit, used, err := runBudget(ctx, tx, id); err != nil {
+				return err
+			} else if limit > 0 && used >= limit {
 				continue
 			}
 			if viaKey {

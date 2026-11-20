@@ -25,8 +25,9 @@ func init() {
 		Instructions  *string   `json:"instructions,omitempty" jsonschema:"persona and standing instructions"`
 		Scopes        *[]string `json:"scopes,omitempty" jsonschema:"what the agent may do in Agora"`
 		Access        *string   `json:"access,omitempty" jsonschema:"chat, workspace or full: what the CLI may do on the runner's machine"`
-		MentionPolicy *string   `json:"mention_policy,omitempty" jsonschema:"room (anyone in the room can wake it) or owner"`
-		Shared        *bool     `json:"shared,omitempty" jsonschema:"let other members add it to their rooms"`
+		MentionPolicy *string   `json:"mention_policy,omitempty" jsonschema:"owner (the default: only the owner and the owner's keys and agents can wake it) or room (anyone in the room can, and every run spends the owner's CLI subscription)"`
+		Shared        *bool     `json:"shared,omitempty" jsonschema:"let other members add it to rooms they own; refused unless the server allows shared agents"`
+		MaxRunsPerDay *int      `json:"max_runs_per_day,omitempty" jsonschema:"most runs in any 24 hours, routed runs included; 0 is unlimited. Runs past it fail at once with a note in the room"`
 	}
 	passthrough("create_agent", "Create a hosted agent, owned by you (or your owner). Then add it to rooms with add_room_member.", "agents:manage",
 		func(in agentSettings) (string, string, any, error) {

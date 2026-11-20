@@ -3,8 +3,10 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -42,6 +44,9 @@ type fake struct {
 	runs      []*Run
 	cancelRun bool // heartbeat answers 409
 	finished  chan map[string]any
+	// unavailable is how many "finish" and "post" calls answer 503 first,
+	// as a restarting server behind a proxy does.
+	unavailable map[string]int
 }
 
 func newFake(t *testing.T) *fake {
@@ -76,6 +81,25 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 	if runnerPath && auth != "Bearer "+runnerKey || !runnerPath && auth != "Bearer agora_RunToken0123456789" {
 		writeJSON(w, 401, map[string]any{"error": map[string]string{"code": "unauthorized", "message": "bad key"}})
 		return
+	}
+	kind := ""
+	if strings.HasSuffix(p, "/finish") {
+		kind = "finish"
+	} else if r.Method == "POST" && strings.HasSuffix(p, "/messages") {
+		kind = "post"
+	}
+	if kind != "" {
+		f.mu.Lock()
+		down := f.unavailable[kind] > 0
+		if down {
+			f.unavailable[kind]--
+		}
+		f.mu.Unlock()
+		if down {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, "<html>503 Service Unavailable</html>")
+			return
+		}
 	}
 	switch {
 	case p == "/api/v1/runner/heartbeat":
@@ -353,5 +377,69 @@ func TestRunnerUnauthorized(t *testing.T) {
 	defer cancel()
 	if err := s.r.Run(ctx); err == nil || !strings.Contains(err.Error(), "agents:run") {
 		t.Errorf("Run: %v", err)
+	}
+}
+
+func TestRunnerUsesItsOwnURLAndRidesOutRestarts(t *testing.T) {
+	s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"Back.","session_id":"s"}'`)
+	s.r.Version = "kolo test"
+	// The server names itself differently (its BASE_URL); the runner keeps
+	// to the URL it was configured with, for MCP too.
+	run := sampleRun()
+	run.APIURL = "https://agora.example"
+	s.f.unavailable = map[string]int{"post": 2, "finish": 1}
+	fin := s.runOne(t, run)
+	if fin["status"] != "done" || fin["reply_message_id"] != "m-reply" {
+		t.Fatalf("finish %v", fin)
+	}
+	if p := s.f.posts(); len(p) != 3 { // two 503s, then one success
+		t.Fatalf("posts %d", len(p))
+	}
+	finishes := 0
+	for _, r := range s.f.requests() {
+		if strings.HasSuffix(r.Path, "/finish") {
+			finishes++
+		}
+	}
+	if finishes != 2 { // one 503, then the real one
+		t.Fatalf("finishes %d", finishes)
+	}
+	args, _ := os.ReadFile(s.argsF)
+	if strings.Contains(string(args), "agora.example") || !strings.Contains(string(args), s.f.URL+"/mcp") {
+		t.Errorf("MCP URL not the configured one:\n%s", args)
+	}
+	var hb map[string]any
+	for _, r := range s.f.requests() {
+		if r.Path == "/api/v1/runner/heartbeat" {
+			hb = r.Body
+		}
+	}
+	if hb["version"] != "kolo test" {
+		t.Errorf("heartbeat %v", hb)
+	}
+}
+
+func TestTransient(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want bool
+	}{
+		{&client.Error{Status: 502}, true},
+		{&client.Error{Status: 503}, true},
+		{&client.Error{Status: 504}, true},
+		{&client.Error{Status: 500}, false},
+		{&client.Error{Status: 409}, false},
+		{&net.OpError{Op: "dial", Err: errors.New("connection refused")}, true},
+		{&net.OpError{Op: "read", Err: errors.New("reset")}, false},
+		{nil, false},
+	} {
+		if got := transient(c.err); got != c.want {
+			t.Errorf("transient(%v) = %v", c.err, got)
+		}
+	}
+	for i := 0; i < 100; i++ {
+		if d := jitter(10 * time.Second); d < 8*time.Second || d > 12*time.Second {
+			t.Fatalf("jitter %s", d)
+		}
 	}
 }

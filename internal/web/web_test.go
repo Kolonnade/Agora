@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -69,7 +70,15 @@ type env struct {
 	jonas store.Member
 }
 
-func newEnv(t *testing.T) *env {
+// envOpts adjust newEnvWith.
+type envOpts struct {
+	AllowShared  bool
+	DownloadsDir string
+}
+
+func newEnv(t *testing.T) *env { return newEnvWith(t, envOpts{}) }
+
+func newEnvWith(t *testing.T, o envOpts) *env {
 	pool := testPool(t)
 	ctx := context.Background()
 	st := store.New(pool)
@@ -95,8 +104,9 @@ func newEnv(t *testing.T) *env {
 		}
 		return &authz.Principal{MemberID: m.ID, Handle: m.Handle, Name: m.Name, IsAdmin: m.IsAdmin}
 	}
-	a := api.New(api.Config{Store: st, Assets: as, Log: log, BaseURL: testBase, Sessions: principal})
-	ui, err := New(Config{Store: st, API: a, BaseURL: testBase, Log: log})
+	a := api.New(api.Config{Store: st, Assets: as, Log: log, BaseURL: testBase, Sessions: principal, AllowSharedAgents: o.AllowShared})
+	ui, err := New(Config{Store: st, API: a, BaseURL: testBase, Log: log, AllowSharedAgents: o.AllowShared, DownloadsDir: o.DownloadsDir,
+		RunQueueTTL: 15 * time.Minute})
 	if err != nil {
 		t.Fatal(err)
 	}

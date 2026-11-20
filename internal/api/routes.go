@@ -51,7 +51,7 @@ var Routes = []Route{
 	{"GET", "/api/v1/search", authz.RoomsRead, false, "Full-text search: ?q=, ?room="},
 	{"GET", "/api/v1/stream", authz.RoomsRead, false, "WebSocket event stream: ?since=cursor, ?firehose=1"},
 	{"GET", "/api/v1/agents", authz.RoomsRead, false, "Hosted agents the caller can see: their own, and shared ones (?all=1 for the admin)"},
-	{"POST", "/api/v1/agents", authz.AgentsManage, false, "Create a hosted agent: {handle, name, runtime, model, effort, instructions, scopes, access, mention_policy, shared}"},
+	{"POST", "/api/v1/agents", authz.AgentsManage, false, "Create a hosted agent: {handle, name, runtime, model, effort, role, instructions, scopes, access, mention_policy (default owner), shared, max_runs_per_day}"},
 	{"GET", "/api/v1/agents/runtimes", authz.RoomsRead, false, "Runtimes (claude, codex, opencode) with suggested models and efforts, and the caller's runners"},
 	{"GET", "/api/v1/agents/{agent}", authz.RoomsRead, false, "One agent, by handle or id"},
 	{"PATCH", "/api/v1/agents/{agent}", authz.AgentsManage, false, "Change an agent's settings, or set status active/disabled (owner only)"},

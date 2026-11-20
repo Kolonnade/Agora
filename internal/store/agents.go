@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -11,22 +13,26 @@ import (
 // Agent is a hosted agent: a member backed by a coding-agent CLI that a
 // runner runs on its owner's behalf.
 type Agent struct {
-	ID            string      `json:"id"`
-	Handle        string      `json:"handle"`
-	Name          string      `json:"name"`
-	Avatar        string      `json:"avatar"`
-	Status        string      `json:"status"`
-	Kind          string      `json:"kind"`
-	Owner         AgentOwner  `json:"owner"`
-	Runtime       string      `json:"runtime"`
-	Model         string      `json:"model"`
-	Effort        string      `json:"effort"`
-	Role          string      `json:"role"`
-	Instructions  string      `json:"instructions"`
-	Scopes        []string    `json:"scopes"`
-	Access        string      `json:"access"`
-	MentionPolicy string      `json:"mention_policy"`
-	Shared        bool        `json:"shared"`
+	ID            string     `json:"id"`
+	Handle        string     `json:"handle"`
+	Name          string     `json:"name"`
+	Avatar        string     `json:"avatar"`
+	Status        string     `json:"status"`
+	Kind          string     `json:"kind"`
+	Owner         AgentOwner `json:"owner"`
+	Runtime       string     `json:"runtime"`
+	Model         string     `json:"model"`
+	Effort        string     `json:"effort"`
+	Role          string     `json:"role"`
+	Instructions  string     `json:"instructions"`
+	Scopes        []string   `json:"scopes"`
+	Access        string     `json:"access"`
+	MentionPolicy string     `json:"mention_policy"`
+	Shared        bool       `json:"shared"`
+	// MaxRunsPerDay bounds the runs started in any 24 hours; 0 is
+	// unlimited. RunsToday is how many of them count right now.
+	MaxRunsPerDay int         `json:"max_runs_per_day"`
+	RunsToday     int         `json:"runs_today"`
 	Rooms         []AgentRoom `json:"rooms"`
 	Runner        AgentRunner `json:"runner"`
 	CreatedAt     time.Time   `json:"created_at"`
@@ -57,15 +63,40 @@ type AgentRunner struct {
 // RunnerFresh is how recently a runner must have reported to count as online.
 const RunnerFresh = 90 * time.Second
 
+// runnerOnlineSQL is an SQL condition: the member owner has a runner whose key
+// is live and which reported the runtime within RunnerFresh. Both arguments
+// are SQL expressions.
+func runnerOnlineSQL(owner, runtime string) string {
+	return `EXISTS (SELECT 1 FROM runners u JOIN api_keys k ON k.id = u.key_id AND k.revoked_at IS NULL
+		AND (k.expires_at IS NULL OR k.expires_at > now())
+		WHERE u.member_id = ` + owner + ` AND u.runtimes ? ` + runtime + `
+		  AND u.seen_at > now() - interval '` + strconv.Itoa(int(RunnerFresh.Seconds())) + ` seconds')`
+}
+
+// countedRunSQL selects the runs of agent that count against its daily
+// limit: those created in the last 24 hours that were claimed or still may
+// be. Runs refused for the limit, or failed for want of a runner, never ran
+// and do not count.
+func countedRunSQL(agent string) string {
+	return `SELECT count(*) FROM agent_runs c WHERE c.agent_id = ` + agent + ` AND c.created_at > now() - interval '24 hours'
+		AND (c.started_at IS NOT NULL OR c.status IN ('queued', 'running'))`
+}
+
+// underLimitSQL is an SQL condition: the agent (alias g of agents) has not
+// reached its daily run limit.
+func underLimitSQL(g string) string {
+	return `(` + g + `.max_runs_per_day = 0 OR (` + countedRunSQL(g+".member_id") + `) < ` + g + `.max_runs_per_day)`
+}
+
 var agentCols = `m.id, m.handle, m.name, ` + avatarExpr("m") + `, m.status, m.kind, o.id, o.handle, o.name,
-	g.runtime, g.model, g.effort, g.role, g.instructions, g.scopes, g.access, g.mention_policy, g.shared, g.created_at, g.updated_at`
+	g.runtime, g.model, g.effort, g.role, g.instructions, g.scopes, g.access, g.mention_policy, g.shared, g.max_runs_per_day, g.created_at, g.updated_at`
 
 const agentFrom = ` FROM agents g JOIN members m ON m.id = g.member_id JOIN members o ON o.id = m.owner_id`
 
 func scanAgent(r pgx.Row) (Agent, error) {
 	var a Agent
 	err := r.Scan(&a.ID, &a.Handle, &a.Name, &a.Avatar, &a.Status, &a.Kind, &a.Owner.ID, &a.Owner.Handle, &a.Owner.Name,
-		&a.Runtime, &a.Model, &a.Effort, &a.Role, &a.Instructions, &a.Scopes, &a.Access, &a.MentionPolicy, &a.Shared, &a.CreatedAt, &a.UpdatedAt)
+		&a.Runtime, &a.Model, &a.Effort, &a.Role, &a.Instructions, &a.Scopes, &a.Access, &a.MentionPolicy, &a.Shared, &a.MaxRunsPerDay, &a.CreatedAt, &a.UpdatedAt)
 	a.Rooms = []AgentRoom{}
 	return a, notFound(err)
 }
@@ -99,11 +130,31 @@ func (s *Store) fillAgents(ctx context.Context, as []Agent) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	rows, err = s.Pool.Query(ctx, `SELECT c.agent_id::text, count(*) FROM agent_runs c WHERE c.agent_id = ANY($1::uuid[])
+		AND c.created_at > now() - interval '24 hours' AND (c.started_at IS NOT NULL OR c.status IN ('queued', 'running'))
+		GROUP BY c.agent_id`, ids)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var mid string
+		var n int
+		if err := rows.Scan(&mid, &n); err != nil {
+			rows.Close()
+			return err
+		}
+		as[idx[mid]].RunsToday = n
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
 	for i := range as {
 		var name string
 		var seen time.Time
-		err := s.Pool.QueryRow(ctx, `SELECT CASE WHEN name <> '' THEN name ELSE hostname END, seen_at FROM runners
-			WHERE member_id = $1 AND runtimes ? $2 ORDER BY seen_at DESC LIMIT 1`, as[i].Owner.ID, as[i].Runtime).Scan(&name, &seen)
+		err := s.Pool.QueryRow(ctx, `SELECT CASE WHEN u.name <> '' THEN u.name ELSE u.hostname END, u.seen_at FROM runners u
+			JOIN api_keys k ON k.id = u.key_id AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())
+			WHERE u.member_id = $1 AND u.runtimes ? $2 ORDER BY u.seen_at DESC LIMIT 1`, as[i].Owner.ID, as[i].Runtime).Scan(&name, &seen)
 		if err == pgx.ErrNoRows {
 			continue
 		}
@@ -129,6 +180,7 @@ type NewAgent struct {
 	Access        string
 	MentionPolicy string
 	Shared        bool
+	MaxRunsPerDay int
 }
 
 // CreateAgent creates an agent member and its settings. A taken handle is
@@ -144,8 +196,11 @@ func (s *Store) CreateAgent(ctx context.Context, n NewAgent) (Agent, error) {
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO agents (member_id, runtime, model, effort, instructions, scopes, access, mention_policy, shared, role)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, id, n.Runtime, n.Model, n.Effort, n.Instructions, n.Scopes, n.Access, n.MentionPolicy, n.Shared, n.Role)
+		if n.MentionPolicy == "" {
+			n.MentionPolicy = "owner"
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO agents (member_id, runtime, model, effort, instructions, scopes, access, mention_policy, shared, role, max_runs_per_day)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`, id, n.Runtime, n.Model, n.Effort, n.Instructions, n.Scopes, n.Access, n.MentionPolicy, n.Shared, n.Role, n.MaxRunsPerDay)
 		return err
 	})
 	if err != nil {
@@ -200,6 +255,7 @@ type AgentPatch struct {
 	Access        *string
 	MentionPolicy *string
 	Shared        *bool
+	MaxRunsPerDay *int
 	Status        *string
 }
 
@@ -220,8 +276,9 @@ func (s *Store) UpdateAgent(ctx context.Context, id string, p AgentPatch) (Agent
 		}
 		tag, err := tx.Exec(ctx, `UPDATE agents SET runtime = COALESCE($2, runtime), model = COALESCE($3, model), effort = COALESCE($4, effort),
 			instructions = COALESCE($5, instructions), scopes = COALESCE($6::text[], scopes), access = COALESCE($7, access),
-			mention_policy = COALESCE($8, mention_policy), shared = COALESCE($9, shared), role = COALESCE($10, role), updated_at = now() WHERE member_id = $1`,
-			id, p.Runtime, p.Model, p.Effort, p.Instructions, scopes, p.Access, p.MentionPolicy, p.Shared, p.Role)
+			mention_policy = COALESCE($8, mention_policy), shared = COALESCE($9, shared), role = COALESCE($10, role),
+			max_runs_per_day = COALESCE($11, max_runs_per_day), updated_at = now() WHERE member_id = $1`,
+			id, p.Runtime, p.Model, p.Effort, p.Instructions, scopes, p.Access, p.MentionPolicy, p.Shared, p.Role, p.MaxRunsPerDay)
 		if err != nil {
 			return err
 		}
@@ -341,32 +398,37 @@ type Runner struct {
 	Name     string          `json:"name"`
 	Hostname string          `json:"hostname"`
 	Runtimes json.RawMessage `json:"runtimes"`
-	SeenAt   time.Time       `json:"seen_at"`
-	Online   bool            `json:"online"`
+	// Version is the kolo version the runner reported; KeyLabel names its key.
+	Version  string    `json:"version"`
+	KeyLabel string    `json:"key_label"`
+	SeenAt   time.Time `json:"seen_at"`
+	Online   bool      `json:"online"`
 }
 
 // RunnerHeartbeat records that a runner is alive and what it can run.
-func (s *Store) RunnerHeartbeat(ctx context.Context, keyID, memberID, name, hostname string, runtimes json.RawMessage) error {
+func (s *Store) RunnerHeartbeat(ctx context.Context, keyID, memberID, name, hostname, version string, runtimes json.RawMessage) error {
 	if len(runtimes) == 0 {
 		runtimes = json.RawMessage(`{}`)
 	}
-	_, err := s.Pool.Exec(ctx, `INSERT INTO runners (key_id, member_id, name, hostname, runtimes, seen_at) VALUES ($1, $2, $3, $4, $5, now())
-		ON CONFLICT (key_id) DO UPDATE SET name = EXCLUDED.name, hostname = EXCLUDED.hostname, runtimes = EXCLUDED.runtimes, seen_at = now()`,
-		keyID, memberID, name, hostname, runtimes)
+	_, err := s.Pool.Exec(ctx, `INSERT INTO runners (key_id, member_id, name, hostname, runtimes, version, seen_at) VALUES ($1, $2, $3, $4, $5, $6, now())
+		ON CONFLICT (key_id) DO UPDATE SET name = EXCLUDED.name, hostname = EXCLUDED.hostname, runtimes = EXCLUDED.runtimes,
+			version = EXCLUDED.version, seen_at = now()`,
+		keyID, memberID, name, hostname, runtimes, version)
 	return err
 }
 
-// Runners lists a person's runners, most recently seen first.
+// Runners lists a person's runners whose keys are live, most recently seen
+// first.
 func (s *Store) Runners(ctx context.Context, memberID string) ([]Runner, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT u.key_id, u.member_id, u.name, u.hostname, u.runtimes, u.seen_at FROM runners u
-		JOIN api_keys k ON k.id = u.key_id AND k.revoked_at IS NULL
+	rows, err := s.Pool.Query(ctx, `SELECT u.key_id, u.member_id, u.name, u.hostname, u.runtimes, u.version, k.label, u.seen_at FROM runners u
+		JOIN api_keys k ON k.id = u.key_id AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())
 		WHERE u.member_id = $1 ORDER BY u.seen_at DESC`, memberID)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Runner, error) {
 		var u Runner
-		err := r.Scan(&u.KeyID, &u.MemberID, &u.Name, &u.Hostname, &u.Runtimes, &u.SeenAt)
+		err := r.Scan(&u.KeyID, &u.MemberID, &u.Name, &u.Hostname, &u.Runtimes, &u.Version, &u.KeyLabel, &u.SeenAt)
 		u.Online = time.Since(u.SeenAt) < RunnerFresh
 		return u, err
 	})
@@ -420,33 +482,116 @@ func (s *Store) RunByID(ctx context.Context, id string) (Run, error) {
 	return scanRun(s.Pool.QueryRow(ctx, `SELECT `+runCols+runFrom+` WHERE x.id = $1`, id))
 }
 
+// runBudget locks the agent's settings row and reports its daily run limit
+// and how many runs count against it now (0, 0 when there is no limit).
+func runBudget(ctx context.Context, q querier, agentID string) (limit, used int, err error) {
+	if err = q.QueryRow(ctx, `SELECT max_runs_per_day FROM agents WHERE member_id = $1 FOR UPDATE`, agentID).Scan(&limit); err != nil {
+		return 0, 0, err
+	}
+	if limit == 0 {
+		return 0, 0, nil
+	}
+	err = q.QueryRow(ctx, countedRunSQL("$1"), agentID).Scan(&used)
+	return limit, used, err
+}
+
+// LimitError is the error a run gets when its agent has used its daily runs.
+func LimitError(handle string, limit int) string {
+	return fmt.Sprintf("@%s reached its limit of %d runs a day; its owner can raise max_runs_per_day, or it runs again once older runs are 24 hours old", handle, limit)
+}
+
+// insertRun queues a run, or, when the agent has used its daily runs,
+// records it as failed at once so the room and the runs list say why.
 func insertRun(ctx context.Context, tx pgx.Tx, agentID, roomID, msgID, threadID, reason string) error {
+	limit, used, err := runBudget(ctx, tx, agentID)
+	if err != nil {
+		return err
+	}
+	status, errText := "queued", ""
+	if limit > 0 && used >= limit {
+		var handle string
+		if err := tx.QueryRow(ctx, `SELECT handle FROM members WHERE id = $1`, agentID).Scan(&handle); err != nil {
+			return err
+		}
+		status, errText = "failed", LimitError(handle, limit)
+	}
 	var id string
-	err := tx.QueryRow(ctx, `INSERT INTO agent_runs (agent_id, room_id, message_id, thread_id, reason)
-		VALUES ($1, $2, $3, NULLIF($4,'')::uuid, $5) RETURNING id`, agentID, roomID, msgID, threadID, reason).Scan(&id)
+	err = tx.QueryRow(ctx, `INSERT INTO agent_runs (agent_id, room_id, message_id, thread_id, reason, status, error, finished_at)
+		VALUES ($1, $2, $3, NULLIF($4,'')::uuid, $5, $6, $7, CASE WHEN $6 = 'failed' THEN now() END) RETURNING id`,
+		agentID, roomID, msgID, threadID, reason, status, errText).Scan(&id)
 	if err != nil {
 		return err
 	}
 	return emitRun(ctx, tx, id)
 }
 
-// emitRun tells the room about a run's status.
+// emitRun tells the room about a run's status. A queued run whose owner has
+// no runner online for its runtime carries "offline": true, so the room can
+// say it will answer when the runner reconnects.
 func emitRun(ctx context.Context, q querier, runID string) error {
 	var (
 		roomID, slug, status, errText, agentID, handle, name, avatar, reason string
 		thread, msg                                                          *string
+		online                                                               bool
 	)
-	err := q.QueryRow(ctx, `SELECT x.room_id, r.slug, x.status, x.error, x.thread_id, x.message_id, x.reason, m.id, m.handle, m.name, `+avatarExpr("m")+`
-		FROM agent_runs x JOIN rooms r ON r.id = x.room_id JOIN members m ON m.id = x.agent_id WHERE x.id = $1`, runID).
-		Scan(&roomID, &slug, &status, &errText, &thread, &msg, &reason, &agentID, &handle, &name, &avatar)
+	err := q.QueryRow(ctx, `SELECT x.room_id, r.slug, x.status, x.error, x.thread_id, x.message_id, x.reason, m.id, m.handle, m.name, `+avatarExpr("m")+`,
+		`+runnerOnlineSQL("m.owner_id", "g.runtime")+`
+		FROM agent_runs x JOIN rooms r ON r.id = x.room_id JOIN members m ON m.id = x.agent_id JOIN agents g ON g.member_id = m.id
+		WHERE x.id = $1`, runID).
+		Scan(&roomID, &slug, &status, &errText, &thread, &msg, &reason, &agentID, &handle, &name, &avatar, &online)
 	if err != nil {
 		return err
 	}
 	_, err = emit(ctx, q, roomID, "", "agent.run", map[string]any{
 		"run_id": runID, "room": slug, "status": status, "reason": reason, "error": errText, "thread_id": thread, "message_id": msg,
-		"agent": map[string]any{"id": agentID, "handle": handle, "name": name, "avatar": avatar},
+		"offline": status == "queued" && !online,
+		"agent":   map[string]any{"id": agentID, "handle": handle, "name": name, "avatar": avatar},
 	})
 	return err
+}
+
+// ExpireQueuedRuns fails runs that have been queued longer than ttl and
+// cannot start: their owner has no runner online for the agent's runtime,
+// or the agent can no longer run there (it left the room, or it or the room
+// is no longer active). A run waiting behind its agent's previous run, with
+// a runner online, keeps waiting. It returns how many runs it failed.
+func (s *Store) ExpireQueuedRuns(ctx context.Context, ttl time.Duration) (int, error) {
+	var n int
+	err := s.tx(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `WITH stale AS (
+			SELECT x.id, m.handle, `+runnerOnlineSQL("m.owner_id", "g.runtime")+` AS online,
+				(m.status = 'active' AND r.status = 'active' AND EXISTS (SELECT 1 FROM room_members rm WHERE rm.room_id = x.room_id AND rm.member_id = x.agent_id)) AS can_run
+			FROM agent_runs x JOIN members m ON m.id = x.agent_id JOIN agents g ON g.member_id = m.id JOIN rooms r ON r.id = x.room_id
+			WHERE x.status = 'queued' AND x.created_at < now() - make_interval(secs => $1)
+			FOR UPDATE OF x SKIP LOCKED)
+			UPDATE agent_runs x SET status = 'failed', finished_at = now(), lease_until = NULL,
+				error = CASE WHEN NOT stale.can_run THEN '@' || stale.handle || ' can no longer run in this room'
+					ELSE 'no runner was online for @' || stale.handle END
+			FROM stale WHERE x.id = stale.id AND (NOT stale.online OR NOT stale.can_run)
+			RETURNING x.id`, ttl.Seconds())
+		if err != nil {
+			return err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if err := emitRun(ctx, tx, id); err != nil {
+				return err
+			}
+		}
+		n = len(ids)
+		return nil
+	})
+	return n, err
+}
+
+// RunnerOnline reports whether ownerID has a runner online for runtime.
+func (s *Store) RunnerOnline(ctx context.Context, ownerID, runtime string) (bool, error) {
+	var ok bool
+	err := s.Pool.QueryRow(ctx, `SELECT `+runnerOnlineSQL("$1::uuid", "$2::text"), ownerID, runtime).Scan(&ok)
+	return ok, err
 }
 
 // RunToken is the key minted for one run.

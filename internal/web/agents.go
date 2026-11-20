@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -42,6 +43,8 @@ type apiAgent struct {
 	Access        string   `json:"access"`
 	MentionPolicy string   `json:"mention_policy"`
 	Shared        bool     `json:"shared"`
+	MaxRunsPerDay int      `json:"max_runs_per_day"`
+	RunsToday     int      `json:"runs_today"`
 	Rooms         []apiRef `json:"rooms"`
 	Runner        *struct {
 		Online bool       `json:"online"`
@@ -198,12 +201,14 @@ type agentRow struct {
 	Mine                              bool
 	Shared                            bool
 	URL                               string
+	MaxRunsPerDay, RunsToday          int
 }
 
 func agentRowOf(a apiAgent, meID string) agentRow {
 	row := agentRow{Handle: a.Handle, Name: a.Name, Initials: initials(a.Name, a.Handle), AvatarURL: localAvatar(a.Avatar),
 		Runtime: a.Runtime, Model: orDefault(a.Model), Effort: orDefault(a.Effort), Role: a.Role, Status: a.Status, Disabled: a.Status != "" && a.Status != "active",
-		Rooms: a.Rooms, Owner: a.Owner.Handle, Mine: a.Owner.ID == meID, Shared: a.Shared, URL: "/agents/" + url.PathEscape(a.Handle)}
+		Rooms: a.Rooms, Owner: a.Owner.Handle, Mine: a.Owner.ID == meID, Shared: a.Shared, URL: "/agents/" + url.PathEscape(a.Handle),
+		MaxRunsPerDay: a.MaxRunsPerDay, RunsToday: a.RunsToday}
 	if row.Name == "" {
 		row.Name = "@" + a.Handle
 	}
@@ -240,6 +245,9 @@ func orDefault(s string) string {
 type agentsData struct {
 	Mine, Shared []agentRow
 	Error        string
+	// Offline is set when one of the viewer's active agents has no runner
+	// online, to point at the runners page.
+	Offline bool
 }
 
 func (u *UI) agentsPage(w http.ResponseWriter, r *http.Request, v *viewer) {
@@ -256,6 +264,9 @@ func (u *UI) agentsPage(w http.ResponseWriter, r *http.Request, v *viewer) {
 	for _, a := range agents {
 		row := agentRowOf(a, v.M.ID)
 		if row.Mine {
+			if !row.Online && !row.Disabled {
+				d.Offline = true
+			}
 			d.Mine = append(d.Mine, row)
 		} else {
 			d.Shared = append(d.Shared, row)
@@ -305,7 +316,10 @@ type agentForm struct {
 	Access        string
 	MentionPolicy string
 	Shared        bool
+	MaxRunsPerDay string // as typed; empty or 0 is unlimited
 	Scopes        map[string]bool
+	// AllowShared shows the sharing setting (ALLOW_SHARED_AGENTS).
+	AllowShared bool
 
 	Error string
 	Field string
@@ -427,6 +441,9 @@ func (f *agentForm) fill(rs []runtimeInfo) {
 func formOfAgent(a apiAgent) agentForm {
 	f := agentForm{Handle: a.Handle, Name: a.Name, NewHandle: a.Handle, Role: a.Role, Runtime: a.Runtime, Model: a.Model, Effort: a.Effort,
 		Instructions: a.Instructions, Access: a.Access, MentionPolicy: a.MentionPolicy, Shared: a.Shared, Scopes: map[string]bool{}}
+	if a.MaxRunsPerDay > 0 {
+		f.MaxRunsPerDay = strconv.Itoa(a.MaxRunsPerDay)
+	}
 	for _, s := range a.Scopes {
 		f.Scopes[s] = true
 	}
@@ -446,6 +463,7 @@ func readAgentForm(r *http.Request) agentForm {
 		Access:        r.PostFormValue("access"),
 		MentionPolicy: r.PostFormValue("mention_policy"),
 		Shared:        r.PostFormValue("shared") != "",
+		MaxRunsPerDay: strings.TrimSpace(r.PostFormValue("max_runs_per_day")),
 		Scopes:        map[string]bool{},
 	}
 	for _, s := range r.PostForm["scopes"] {
@@ -454,23 +472,56 @@ func readAgentForm(r *http.Request) agentForm {
 	if f.Access != "chat" && f.Access != "full" {
 		f.Access = "workspace"
 	}
-	if f.MentionPolicy != "owner" {
-		f.MentionPolicy = "room"
+	if f.MentionPolicy != "room" {
+		f.MentionPolicy = "owner"
 	}
 	return f
 }
 
+// maxRuns parses the daily run limit; ok is false when it is not a whole
+// number from 0 to api.MaxRunsPerDay.
+func (f agentForm) maxRuns() (int, bool) {
+	if f.MaxRunsPerDay == "" {
+		return 0, true
+	}
+	n, err := strconv.Atoi(f.MaxRunsPerDay)
+	return n, err == nil && n >= 0 && n <= api.MaxRunsPerDay
+}
+
 func (f agentForm) body() map[string]any {
-	return map[string]any{
+	n, _ := f.maxRuns()
+	b := map[string]any{
 		"name": f.Name, "handle": f.NewHandle, "role": f.Role, "runtime": f.Runtime, "model": f.Model, "effort": f.Effort,
-		"instructions": f.Instructions, "access": f.Access, "mention_policy": f.MentionPolicy, "shared": f.Shared,
+		"instructions": f.Instructions, "access": f.Access, "mention_policy": f.MentionPolicy, "max_runs_per_day": n,
 		"scopes": sortedKeys(f.Scopes),
 	}
+	// Sharing is only sent when the server offers it, so saving the form
+	// never trips over a setting the page did not show.
+	if f.AllowShared {
+		b["shared"] = f.Shared
+	}
+	return b
+}
+
+// checkForm catches what the page can say better than the API.
+func (f *agentForm) checkForm() bool {
+	if f.Name == "" {
+		f.Error, f.Field = "Enter a name for the agent.", "name"
+		return false
+	}
+	if _, ok := f.maxRuns(); !ok {
+		f.Error, f.Field = "Enter a whole number of runs a day, from 0 (no limit) to "+strconv.Itoa(api.MaxRunsPerDay)+".", "max_runs"
+		return false
+	}
+	return true
 }
 
 // fieldOf guesses which field an API error is about.
 func fieldOf(msg string) string {
 	m := strings.ToLower(msg)
+	if strings.Contains(m, "max_runs_per_day") {
+		return "max_runs"
+	}
 	for _, f := range []string{"role", "handle", "runtime", "model", "effort", "instructions", "access", "scope", "mention", "name"} {
 		if strings.Contains(m, f) {
 			if f == "scope" {
@@ -522,7 +573,7 @@ type avatarEditor struct {
 }
 
 func (u *UI) agentNew(w http.ResponseWriter, r *http.Request, v *viewer) {
-	f := agentForm{New: true, Runtime: "claude", Access: "workspace", MentionPolicy: "room", Scopes: map[string]bool{}}
+	f := agentForm{New: true, Runtime: "claude", Access: "workspace", MentionPolicy: "owner", Scopes: map[string]bool{}}
 	for _, s := range authz.Presets["agent"] {
 		f.Scopes[string(s)] = true
 	}
@@ -536,6 +587,7 @@ func (u *UI) renderAgentNew(w http.ResponseWriter, r *http.Request, v *viewer, s
 		return
 	}
 	f.New = true
+	f.AllowShared = u.cfg.AllowSharedAgents
 	f.fill(u.runtimes(r))
 	d := &agentPageData{CanManage: true, Form: f}
 	u.render(w, r, status, "agent", &page{Title: "New agent · Agora", Me: &v.M, Side: side, Heading: "Settings", Data: d})
@@ -543,8 +595,8 @@ func (u *UI) renderAgentNew(w http.ResponseWriter, r *http.Request, v *viewer, s
 
 func (u *UI) createAgent(w http.ResponseWriter, r *http.Request, v *viewer) {
 	f := readAgentForm(r)
-	if f.Name == "" {
-		f.Error, f.Field = "Enter a name for the agent.", "name"
+	f.AllowShared = u.cfg.AllowSharedAgents
+	if !f.checkForm() {
 		u.renderAgentNew(w, r, v, http.StatusUnprocessableEntity, f)
 		return
 	}
@@ -595,6 +647,7 @@ func (u *UI) renderAgent(w http.ResponseWriter, r *http.Request, v *viewer, stat
 		d.Form = formOfAgent(a)
 	}
 	d.Form.Handle = a.Handle
+	d.Form.AllowShared = u.cfg.AllowSharedAgents
 	d.Form.fill(u.runtimes(r))
 	d.Avatar = avatarEditor{URL: localAvatar(a.Avatar), Initials: initials(a.Name, a.Handle), Agent: true,
 		Action: base + "/avatar", RemoveAction: base + "/avatar/remove", API: "/api/v1/agents/" + url.PathEscape(a.ID) + "/avatar", Error: avatarErr}
@@ -691,9 +744,9 @@ func duration(d time.Duration) string {
 
 func (u *UI) updateAgent(w http.ResponseWriter, r *http.Request, v *viewer) {
 	f := readAgentForm(r)
+	f.AllowShared = u.cfg.AllowSharedAgents
 	ref := r.PathValue("agent")
-	if f.Name == "" {
-		f.Error, f.Field = "Enter a name for the agent.", "name"
+	if !f.checkForm() {
 		u.renderAgent(w, r, v, http.StatusUnprocessableEntity, &f, "", "")
 		return
 	}

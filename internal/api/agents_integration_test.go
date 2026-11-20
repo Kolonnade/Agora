@@ -56,9 +56,13 @@ func TestAgentsLifecycle(t *testing.T) {
 
 	elliot := createAgent(t, b, map[string]any{"handle": "elliot", "name": "Elliot", "runtime": "claude", "model": "claude-opus-5-5",
 		"instructions": "You are Elliot."})
-	if elliot.Kind != "agent" || elliot.Owner.ID != brennan.ID || elliot.Access != "workspace" || elliot.MentionPolicy != "room" || len(elliot.Scopes) != 5 {
+	// New agents answer only their owner, with no run limit.
+	if elliot.Kind != "agent" || elliot.Owner.ID != brennan.ID || elliot.Access != "workspace" || elliot.MentionPolicy != "owner" ||
+		elliot.MaxRunsPerDay != 0 || len(elliot.Scopes) != 5 {
 		t.Fatalf("elliot %+v", elliot)
 	}
+	// This test has Blake wake Elliot, so Brennan opens him to the room.
+	b.Do("PATCH", "/api/v1/agents/elliot", map[string]any{"mention_policy": "room"}).Expect(t, http.StatusOK)
 	// Handles are one namespace with people; bad settings are refused.
 	b.Do("POST", "/api/v1/agents", map[string]any{"handle": "blake", "runtime": "claude"}).Expect(t, http.StatusConflict)
 	b.Do("POST", "/api/v1/agents", map[string]any{"handle": "x", "runtime": "gpt"}).Expect(t, http.StatusBadRequest)
@@ -188,7 +192,7 @@ func TestAgentsTalkingToAgentsStopAtTheHopLimit(t *testing.T) {
 	rm := e.Room(brennan, "Lab")
 	b := e.As(brennan)
 	for _, h := range []string{"elliot", "tyrell"} {
-		createAgent(t, b, map[string]any{"handle": h, "runtime": "claude"})
+		createAgent(t, b, map[string]any{"handle": h, "runtime": "claude", "mention_policy": "room"})
 		b.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": h}).Expect(t, http.StatusOK)
 	}
 	_, rs := e.Key(brennan, api.KeyRequest{Label: "mac", Preset: "runner"})
@@ -271,7 +275,7 @@ func TestAvatars(t *testing.T) {
 	brennan, blake := e.Member("brennan"), e.Member("blake")
 	rm := e.Room(brennan, "Pics", blake)
 	b := e.As(brennan)
-	createAgent(t, b, map[string]any{"handle": "tyrell", "runtime": "codex"})
+	createAgent(t, b, map[string]any{"handle": "tyrell", "runtime": "codex", "mention_policy": "room"})
 
 	// Raw bytes.
 	h := http.Header{"Content-Type": {"image/jpeg"}}
@@ -331,7 +335,7 @@ func TestRoomRunsAndAgentOwnerRemoval(t *testing.T) {
 	brennan, blake := e.Member("brennan"), e.Member("blake")
 	rm := e.Room(blake, "Blakes", brennan)
 	b := e.As(brennan)
-	createAgent(t, b, map[string]any{"handle": "joey", "runtime": "claude"})
+	createAgent(t, b, map[string]any{"handle": "joey", "runtime": "claude", "mention_policy": "room"})
 	b.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": "joey"}).Expect(t, http.StatusOK)
 	e.As(blake).Post(rm.Slug, "@joey hi")
 	var out struct {
