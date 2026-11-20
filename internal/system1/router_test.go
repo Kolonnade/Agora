@@ -289,3 +289,27 @@ func TestClientTimeout(t *testing.T) {
 		t.Fatalf("err %v stats %+v", err, c.Stats.Snapshot())
 	}
 }
+
+func TestClientUnauthorizedIsDown(t *testing.T) {
+	var calls atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.Path != "/decision/predict" {
+			t.Errorf("path %s", r.URL.Path)
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL+"/decision", "wrong", 1)
+	s := sit("fix it")
+	if _, err := c.Ask(context.Background(), Prompts(s, Analyze(s))); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("err %v", err)
+	}
+	if c.Up() {
+		t.Fatal("a refused key should count as down")
+	}
+	s2 := sit("fix the other thing")
+	if _, err := c.Ask(context.Background(), Prompts(s2, Analyze(s2))); !errors.Is(err, ErrDown) || calls.Load() != 1 {
+		t.Fatalf("err %v calls %d", err, calls.Load())
+	}
+}

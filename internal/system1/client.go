@@ -74,6 +74,9 @@ type Asker interface {
 var (
 	ErrDown = errors.New("system1: model is down")
 	ErrBusy = errors.New("system1: too many requests in flight")
+	// ErrUnauthorized is a 401 or 403: SYSTEM1_KEY is missing or wrong. It
+	// counts as the model being down.
+	ErrUnauthorized = errors.New("system1: laya-server refused the key (check SYSTEM1_KEY)")
 )
 
 // Client talks to laya-server over HTTP: POST {url}/predict with
@@ -81,7 +84,7 @@ var (
 // (the model is deterministic), caps requests in flight, and after a failure
 // stops asking for DownFor so a dead server costs nothing per message.
 type Client struct {
-	URL     string // base URL, e.g. http://127.0.0.1:8000 (a trailing /predict is accepted)
+	URL     string // base URL, e.g. http://127.0.0.1:8000 or https://proxy/decision (a trailing /predict is accepted)
 	Key     string // optional bearer token
 	HTTP    *http.Client
 	Timeout time.Duration // per request; default 3s
@@ -263,6 +266,9 @@ func (c *Client) post(ctx context.Context, batch map[string]Prompt) (Answers, er
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return nil, err
+	}
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return nil, fmt.Errorf("%w: %s", ErrUnauthorized, resp.Status)
 	}
 	if resp.StatusCode/100 != 2 {
 		return nil, fmt.Errorf("system1: %s: %.200s", resp.Status, strings.TrimSpace(string(data)))

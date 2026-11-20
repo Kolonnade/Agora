@@ -154,3 +154,5 @@ laya-server --addr 127.0.0.1:8000 --engine metal --offline   # weights from ~/.c
 ```
 
 Answers are deterministic, so both laya-server and Agora's client cache them.
+
+`SYSTEM1_URL` may include a path prefix when laya-server sits behind a proxy, e.g. `http://gpu-box/decision`: Agora calls `<url>/predict` and `<url>/health`. `SYSTEM1_KEY` is sent as `Authorization: Bearer …`. A 401 or 403 counts as the model being down (logged as "laya-server refused the key"), so messages fall back to mentions only until the key is fixed. Any server that speaks the same contract works: the Swift Laya server gave the same answers and the same eval numbers (91.3% / 86.7%) as laya-go's.
