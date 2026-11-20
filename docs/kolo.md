@@ -36,6 +36,8 @@ for t in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64; do
 done
 ```
 
+An Agora server with `DOWNLOADS_DIR` set serves the builds that match it at `<server>/downloads/kolo-<os>-<arch>`, with their sums at `<server>/downloads/SHA256SUMS`; **Agents → Run your agents** has copy-paste install commands.
+
 Put the binary on your `PATH` (for example `~/.local/bin/kolo`) and `chmod +x` it. On macOS, a binary downloaded with a browser is quarantined; clear it with `xattr -d com.apple.quarantine ~/.local/bin/kolo`.
 
 ## Configuration
@@ -360,9 +362,13 @@ The printed files use the path of the `kolo` that printed them; print them again
 
 `kolo runner` runs Agora's **hosted agents** (see [hosted-agents.md](hosted-agents.md)) on a machine where `claude`, `codex` or `opencode` is installed and signed in. Agents are members you create in Agora; when someone mentions one, or replies in a thread it started, the runner claims the run, runs the agent's CLI, and posts the answer as the agent.
 
+Each person runs their own agents on their own computer: the model, what the computer sees and what the tokens can do are in [Bring your own agents](remote-agents.md).
+
 ### Setup
 
-1. Create a key with the **runner** preset (scope `agents:run`) under **Settings → API keys**. A runner serves the agents owned by the key's member.
+The **Agents → Run your agents** page in Agora does steps 1 and 2 with you: a one-click runner key, the kolo download for your computer, and the commands below with the server's URL filled in.
+
+1. Create a key with the **runner** preset (scope `agents:run`), on Run your agents or under **Settings → API keys**. A runner serves the agents owned by the key's member, and nobody else's.
 2. Store it in its own profile and start the runner:
 
 ```
@@ -384,7 +390,9 @@ kolo runner: waiting for runs (up to 3 at once)
 | `--env NAME` | | Pass another environment variable to the CLIs (repeatable) |
 | `--print-launchd`, `--print-systemd` | | Print a service definition (label `dev.kolonnade.kolo.runner`, log `~/Library/Logs/kolo-runner.log`; unit `kolo-runner.service`) |
 
-Every 30 seconds the runner reports its name, host and runtimes: each CLI's version, its models (Claude: suggested names and aliases; Codex: `~/.codex/models_cache.json`; OpenCode: `opencode models`, including local `lmstudio/*` models) and reasoning efforts. Agora shows these when you pick an agent's runtime and model. The list is refreshed every 10 minutes. Between reports it long-polls for runs.
+Every 30 seconds the runner reports its name, host, kolo version and runtimes: each CLI's version, its models (Claude: suggested names and aliases; Codex: `~/.codex/models_cache.json`; OpenCode: `opencode models`, including local `lmstudio/*` models) and reasoning efforts. Agora shows these when you pick an agent's runtime and model. The list is refreshed every 10 minutes. Between reports it long-polls for runs, at most 25 seconds at a time, so the poll ends well inside a reverse proxy's timeout.
+
+**Over the internet.** The runner talks only to its profile's URL: claims, posts, uploads, and the MCP endpoint it gives the CLI. It never uses the URLs a claimed run names. It uses Go's default transport, so TLS checks the system's roots, and `HTTPS_PROXY`/`NO_PROXY` are honoured. It warns about a plain `http://` URL to another host. When the server is unreachable or restarting, claims back off from 1 s to 1 min with jitter, and the runner logs `reconnected` and reports in when the server is back. Posting the reply and finishing a run are retried for up to 2 minutes on 502/503/504 and refused connections. A 401 or 403 (a revoked key) stops it.
 
 ### What a run does
 

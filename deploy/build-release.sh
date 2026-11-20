@@ -17,9 +17,16 @@
 #
 #   build/releases/<release>/
 #     agora                              linux/<arch> server
-#     agora-<release>-linux-<arch>.tar.gz   agora + BUILDINFO, what deploy.sh uploads
+#     agora-<release>-linux-<arch>.tar.gz   agora + BUILDINFO + kolo/, what deploy.sh uploads
 #     portiko/portiko                    linux/<arch> standalone Portiko, only with --portiko
 #     kolo/kolo-<os>-<arch>              CLI for darwin/{amd64,arm64}, linux/{amd64,arm64}
+#     kolo/SHA256SUMS                    their sums
+#
+# The kolo builds ride in the tarball, so on photon they land in
+# /opt/agora/releases/<release>/kolo/ and /opt/agora/current/kolo/ always
+# matches the running server. DOWNLOADS_DIR=/opt/agora/current/kolo serves them
+# at https://agora.sstools.co/downloads/kolo-<os>-<arch> for people setting up
+# a runner ("Run your agents" in Agora, docs/remote-agents.md).
 #     BUILDINFO                          version, commits, toolchain
 #     SHA256SUMS
 #   build/releases/latest -> <release>
@@ -135,6 +142,7 @@ if (( BUILD_KOLO )); then
         GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "$LDFLAGS" \
             -o "$OUT/kolo/kolo-${os}-${arch}" ./cmd/kolo
     done
+    (cd "$OUT/kolo" && shasum -a 256 kolo-* > SHA256SUMS)
 fi
 
 # What went into this build. deploy.sh copies it next to the binary on photon.
@@ -152,7 +160,9 @@ fi
     awk '/github.com\/Kolonnade\/(Portiko|Poikile) /{print "  " $1 " " $2}' go.mod
 } > "$OUT/BUILDINFO"
 
-tar -C "$OUT" -czf "$OUT/agora-${RELEASE}-linux-${GOARCH_HOST}.tar.gz" agora BUILDINFO
+TAR_FILES=(agora BUILDINFO)
+(( BUILD_KOLO )) && TAR_FILES+=(kolo)
+tar -C "$OUT" -czf "$OUT/agora-${RELEASE}-linux-${GOARCH_HOST}.tar.gz" "${TAR_FILES[@]}"
 
 (
     cd "$OUT"

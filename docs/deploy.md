@@ -68,6 +68,8 @@ R=$(readlink build/releases/latest); echo "$R"
 cat build/releases/$R/BUILDINFO     # Agora, Portiko and Poikile commits and branches
 ```
 
+The four kolo builds (`kolo-darwin-arm64`, `kolo-darwin-amd64`, `kolo-linux-arm64`, `kolo-linux-amd64`, plus `SHA256SUMS`) go into `build/releases/$R/kolo/` **and into the release tarball**, so on photon they land in `/opt/agora/releases/<release>/kolo/`. With `DOWNLOADS_DIR=/opt/agora/current/kolo` in the env file, Agora serves them at `https://agora.sstools.co/downloads/kolo-<os>-<arch>` for people setting up their own runner ([Bring your own agents](remote-agents.md)), and they always match the running server. `--no-kolo` leaves them out, and `/downloads/` then answers 404.
+
 The build runs in workspace mode (`../go.work`), so it compiles the **checked-out** Portiko and Poikile into `agora`, not the versions pinned in `go.mod`. `BUILDINFO` records which commits went in. Portiko must be on `password-credential` and Poikile on `files-and-delete-bucket` (or on whatever those branches have since merged into).
 
 Copy the setup files to photon:
@@ -395,11 +397,11 @@ deploy/deploy.sh                       # asks once, then: upload, unpack, back u
 1. Checks `SHA256SUMS` and `BUILDINFO`.
 2. Refuses to go on if photon is missing the port, user, env file or unit.
 3. Copies the tarball over and checks its sha256 on the box.
-4. Unpacks it into `/opt/agora/releases/<release>` (root-owned) and checks that `agora version` matches.
+4. Unpacks it into `/opt/agora/releases/<release>` (root-owned, kolo builds in `kolo/`, mode 0644) and checks that `agora version` matches.
 5. Runs `host-backup@db`.
 6. Runs `agora migrate` from the **new** release as user `agora` through `systemd-run`, so a failing migration stops the deploy while the old release keeps serving.
 7. Flips `current` atomically, keeps the old target as `previous`, and restarts.
-8. Checks `/healthz` on loopback and over HTTPS for `ok <version>`, then `/robots.txt`, `/llms.txt` and a 401 from `/api/v1/me`.
+8. Checks `/healthz` on loopback and over HTTPS for `ok <version>`, then `/robots.txt`, `/llms.txt` and a 401 from `/api/v1/me`. It also prints the status of `/downloads/SHA256SUMS` (200 when `DOWNLOADS_DIR` is set), without failing on it.
 9. If a check fails, offers to roll back.
 
 Later deploys are the same: `deploy/build-release.sh && deploy/deploy.sh`.

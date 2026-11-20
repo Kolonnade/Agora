@@ -151,6 +151,9 @@ curl -fsS -m 5 "http://127.0.0.1:$port/healthz"' 2>/dev/null) && [[ "$out" == "o
         note "${path}  ${code}"
         [[ "$code" == 200 ]] || return 1
     done
+    # Not fatal: the downloads are only there when DOWNLOADS_DIR is set.
+    code=$(curl -s -o /dev/null -w '%{http_code}' -m 10 "${SITE_URL}/downloads/SHA256SUMS")
+    note "/downloads/SHA256SUMS  ${code} (200 when DOWNLOADS_DIR is set)"
     code=$(curl -s -o /dev/null -w '%{http_code}' -m 10 "${SITE_URL}/api/v1/me")
     note "/api/v1/me without credentials  ${code} (want 401)"
     [[ "$code" == 401 ]] || return 1
@@ -275,6 +278,13 @@ sudo -n tar -xzf "$tmp" -C "$dest" --no-same-owner
 sudo -n chown -R root:root "$dest"
 sudo -n chmod 0755 "$dest/agora"
 sudo -n chmod 0644 "$dest/BUILDINFO"
+# kolo builds for /downloads/ (DOWNLOADS_DIR=/opt/agora/current/kolo): readable
+# by agora, never executed on the box.
+if [ -d "$dest/kolo" ]; then
+  sudo -n chmod 0755 "$dest/kolo"
+  sudo -n find "$dest/kolo" -type f -exec chmod 0644 {} +
+  echo "kolo downloads: $(ls "$dest/kolo" | tr "\n" " ")"
+fi
 rm -f "$tmp"
 got=$("$dest/agora" version)
 echo "$got"

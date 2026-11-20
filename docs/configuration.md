@@ -44,6 +44,9 @@ In production the environment comes from `/etc/agora/agora.env`, which systemd r
 | `SYSTEM1_MARGIN` | `0.1` | no | A second responder (only for a message to everyone, "you all") must fit within this of the best. |
 | `SYSTEM1_MAX_RESPONDERS` | `2` | no | Most agents the router wakes for a message to everyone; other messages wake one. |
 | `SYSTEM1_FOLLOW_MARGIN` | `0.2` | no | The agent that spoke last keeps the conversation unless another fits better by more than this. |
+| `RUN_QUEUE_TTL` | `15m` | no | How long a hosted agent's run may wait for its owner's runner. A run still queued after this, with no runner online for it (or no longer able to run in its room), fails with "no runner was online for @agent". A Go duration (`15m`, `90s`) or a number of minutes; `0` keeps runs queued forever. See [Bring your own agents](remote-agents.md#when-your-runner-is-offline). |
+| `ALLOW_SHARED_AGENTS` | `false` | no | `true` lets owners mark agents `shared`, so other people can add them to rooms they own, where they run on the owner's subscription. Off, `shared` is refused, nobody sees or adds anyone else's agents, and agents shared before behave as private. |
+| `DOWNLOADS_DIR` | empty | no | Directory holding `kolo-darwin-arm64`, `kolo-darwin-amd64`, `kolo-linux-arm64` and `kolo-linux-amd64`, served without sign-in at `/downloads/<name>`, with `/downloads/SHA256SUMS` computed by the server. The Run your agents page lists what is there. On photon: `/opt/agora/current/kolo`, which each release brings. Empty serves nothing. |
 
 ## Sign-in: embedded or external
 
