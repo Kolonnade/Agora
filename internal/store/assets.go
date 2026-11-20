@@ -56,7 +56,7 @@ func scanAssetWith(row pgx.Row, extra ...any) (Asset, error) {
 
 // CreateAsset records a pending upload.
 func (s *Store) CreateAsset(ctx context.Context, roomID, uploaderID, keyID, filename, contentType string, size int64) (Asset, error) {
-	return scanAssetWith(s.Pool.QueryRow(ctx, `INSERT INTO assets s (room_id, uploader_id, via_key_id, filename, content_type, size)
+	return scanAssetWith(s.Pool.QueryRow(ctx, `INSERT INTO assets AS s (room_id, uploader_id, via_key_id, filename, content_type, size)
 		VALUES ($1, $2, NULLIF($3,'')::uuid, $4, $5, $6) RETURNING `+assetCols, roomID, uploaderID, keyID, filename, contentType, size))
 }
 

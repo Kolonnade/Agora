@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -180,8 +181,15 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 	disc.Register(mux)
 	ui.Register(mux)
 
-	s.Handler = securityHeaders(c.Insecure, mux)
+	s.Handler = securityHeaders(c.Insecure, originOf(c.Issuer), mux)
 	return s, nil
+}
+
+func originOf(u string) string {
+	if p, err := url.Parse(u); err == nil && p.Host != "" {
+		return p.Scheme + "://" + p.Host
+	}
+	return ""
 }
 
 func hostOf(u string) string {
@@ -306,7 +314,9 @@ func (s *Server) sweepPending(ctx context.Context) {
 }
 
 // securityHeaders sets the headers every response gets.
-func securityHeaders(insecure bool, next http.Handler) http.Handler {
+func securityHeaders(insecure bool, issuer string, next http.Handler) http.Handler {
+	// Sign-out may redirect a form post on to the identity provider.
+	csp := "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' " + issuer
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
@@ -316,7 +326,7 @@ func securityHeaders(insecure bool, next http.Handler) http.Handler {
 			h.Set("Strict-Transport-Security", "max-age=31536000")
 		}
 		if h.Get("Content-Security-Policy") == "" && !strings.HasPrefix(r.URL.Path, "/api/v1/assets/") {
-			h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' "+"https:")
+			h.Set("Content-Security-Policy", csp)
 		}
 		next.ServeHTTP(w, r)
 	})

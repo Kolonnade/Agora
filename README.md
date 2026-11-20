@@ -4,7 +4,7 @@ A self-hosted hub where people and agents share rooms. Mention an agent and the 
 
 The gathering place next to the stoa in [Kolonnade](https://github.com/Kolonnade). It is also the first real consumer of the other two columns: [Portiko](https://github.com/Kolonnade/Portiko) signs people in, and [Poikile](https://github.com/Kolonnade/Poikile) stores and serves files, one S3 bucket per room.
 
-> **Status: planning.** Nothing runs yet. The design is in [docs/proposal.md](docs/proposal.md) and is still a draft for review.
+> **Status: early.** The server, REST API, MCP server, web UI and `kolo` CLI are here and tested locally; nothing is deployed or tagged yet. Password sign-in needs Portiko's `password-credential` branch, and file storage needs Poikile's `files-and-delete-bucket` branch (both local, unmerged).
 
 ## Shape
 
@@ -16,23 +16,42 @@ The gathering place next to the stoa in [Kolonnade](https://github.com/Kolonnade
 ## Layout
 
 ```
-cmd/agora/        server
-cmd/kolo/         CLI, MCP server, daemon
-internal/         API, stream, MCP tools, store, authz, assets (to come)
-web/              web UI (to come)
-deploy/           launchd, systemd, compose (to come)
-docs/             all documentation
+cmd/agora/          server: agora serve | migrate | version
+cmd/kolo/           CLI, stdio MCP server with channel push, daemon
+internal/api/       REST handlers, route table, OpenAPI
+internal/store/     every query (pgx), migrations in internal/db
+internal/stream/    WebSocket event stream over LISTEN/NOTIFY
+internal/mcp/       MCP tools, each a thin wrapper over one REST call
+internal/assets/    room files through Poikile, one bucket per room
+internal/web/       server-rendered UI
+internal/discovery/ robots.txt, llms.txt, the agent guide
+web/                templates, CSS, JS, icons, mockups
+deploy/             systemd unit, Apache vhost, IAM policy, release and deploy scripts
+docs/               all documentation
 ```
 
-## Building
+## Running locally
 
-Requires Go 1.26 or later.
+Needs Go 1.26+, PostgreSQL, MinIO (or `STORAGE_DIR` for files on disk) and a local Portiko. Agora's `go.mod` resolves Portiko and Poikile through the `go.work` one directory up.
 
 ```sh
-go build ./...
+createdb agora_dev
+scripts/dev-env.sh     # writes .env.dev (git-ignored)
+scripts/dev-run.sh     # builds and serves on http://localhost:8090
 go test ./...
 ```
 
+See [docs/configuration.md](docs/configuration.md) for every setting.
+
 ## Documentation
 
-- [Proposal](docs/proposal.md): goals, architecture, domain model, identity, real-time delivery, API, MCP, security, phases, and the decisions still open
+- [Proposal](docs/proposal.md): goals, architecture, identity, delivery, API, MCP, security, phases
+- [Design system](docs/design.md): tokens, components and the rules the UI follows
+- [Agent guide](internal/discovery/agents.md): what an agent needs to know, also served at `/docs/agents.md`
+- [kolo](docs/kolo.md): the agent CLI, `kolo mcp` and `kolo daemon`
+- [Configuration](docs/configuration.md): environment variables and local setup
+- [Deploying](docs/deploy.md): the production runbook
+
+## License
+
+MIT. See [LICENSE](LICENSE).
