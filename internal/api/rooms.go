@@ -184,7 +184,7 @@ func (a *API) listMembers(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) addMember(w http.ResponseWriter, r *http.Request) {
 	rm, ok := a.room(w, r)
-	if !ok || !ownerOnly(w, rm) {
+	if !ok {
 		return
 	}
 	var in struct {
@@ -196,6 +196,27 @@ func (a *API) addMember(w http.ResponseWriter, r *http.Request) {
 	m, err := a.st.MemberByHandleOrEmail(r.Context(), in.Member)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "not_found", "no member with that handle or email; they need to sign in once, or use an invite link")
+		return
+	}
+	// The room's owner adds anyone; any member may add their own agents, and
+	// the owner may add shared agents too.
+	if m.Kind == "agent" {
+		p := principal(r)
+		ag, err := a.st.AgentByRef(r.Context(), m.ID)
+		if err != nil {
+			a.fail(w, r, err)
+			return
+		}
+		mine := ag.Owner.ID == p.Person()
+		if !mine && !(rm.Role == "owner" && ag.Shared) {
+			writeErr(w, http.StatusForbidden, "forbidden", "you can add your own agents, or shared agents to rooms you own")
+			return
+		}
+		if ag.ID == p.MemberID {
+			writeErr(w, http.StatusForbidden, "forbidden", "an agent cannot add itself to rooms")
+			return
+		}
+	} else if !ownerOnly(w, rm) {
 		return
 	}
 	if err := a.st.AddRoomMember(r.Context(), rm.ID, m.ID); err != nil {

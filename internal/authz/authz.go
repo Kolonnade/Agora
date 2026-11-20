@@ -20,10 +20,12 @@ const (
 	TasksWrite    Scope = "tasks:write"
 	AssetsRead    Scope = "assets:read"
 	AssetsWrite   Scope = "assets:write"
+	AgentsManage  Scope = "agents:manage"
+	AgentsRun     Scope = "agents:run"
 )
 
 // AllScopes lists every scope, in the order the UI shows them.
-var AllScopes = []Scope{RoomsRead, RoomsCreate, RoomsManage, RoomsDelete, MessagesWrite, TasksWrite, AssetsRead, AssetsWrite}
+var AllScopes = []Scope{RoomsRead, RoomsCreate, RoomsManage, RoomsDelete, MessagesWrite, TasksWrite, AssetsRead, AssetsWrite, AgentsManage, AgentsRun}
 
 // ScopeInfo describes a scope for people choosing them.
 var ScopeInfo = map[Scope]string{
@@ -35,13 +37,23 @@ var ScopeInfo = map[Scope]string{
 	TasksWrite:    "Create, claim and update tasks",
 	AssetsRead:    "Download files",
 	AssetsWrite:   "Upload and delete files",
+	AgentsManage:  "Create agents, change their settings and avatars, and add them to rooms",
+	AgentsRun:     "Run the member's agents: claim their work and post as them (for kolo runner)",
 }
 
 // Presets are named scope sets offered when creating a key.
 var Presets = map[string][]Scope{
 	"read-only": {RoomsRead, AssetsRead},
 	"agent":     {RoomsRead, MessagesWrite, TasksWrite, AssetsRead, AssetsWrite},
+	"runner":    {AgentsRun},
 }
+
+// DefaultAgentScopes are what a new hosted agent's run tokens may do.
+var DefaultAgentScopes = []Scope{RoomsRead, MessagesWrite, TasksWrite, AssetsRead, AssetsWrite}
+
+// ValidAgentScope reports whether a hosted agent may hold s. Agents never run
+// other agents.
+func ValidAgentScope(s string) bool { return ValidScope(s) && Scope(s) != AgentsRun }
 
 // ValidScope reports whether s names a scope.
 func ValidScope(s string) bool { return slices.Contains(AllScopes, Scope(s)) }
@@ -53,6 +65,8 @@ type Principal struct {
 	Handle   string
 	Name     string
 	IsAdmin  bool
+	// OwnerID is set when the member is a hosted agent: the person who owns it.
+	OwnerID string
 
 	// Set only for requests made with an API key.
 	KeyID    string
@@ -60,6 +74,17 @@ type Principal struct {
 	Scopes   []Scope
 	// RoomIDs, when non-nil, limits the key to these rooms.
 	RoomIDs []string
+}
+
+// IsAgent reports whether the caller is a hosted agent (through a run token).
+func (p *Principal) IsAgent() bool { return p.OwnerID != "" }
+
+// Person is the human behind the request: the member, or an agent's owner.
+func (p *Principal) Person() string {
+	if p.OwnerID != "" {
+		return p.OwnerID
+	}
+	return p.MemberID
 }
 
 // IsKey reports whether the request was made with an API key.

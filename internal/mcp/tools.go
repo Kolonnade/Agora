@@ -208,7 +208,7 @@ func init() {
 		Room   string `json:"room"`
 		Member string `json:"member" jsonschema:"handle (without @) or email address"`
 	}
-	passthrough("add_room_member", "Add an existing member to a room you own, by handle or email.", "rooms:manage",
+	passthrough("add_room_member", "Add a person to a room you own (by handle or email), or one of your hosted agents to any room you are in (by handle).", "rooms:manage",
 		func(in memberIn) (string, string, any, error) {
 			return "POST", "/api/v1/rooms/" + esc(in.Room) + "/members", map[string]string{"member": in.Member}, need("member", in.Member)
 		})

@@ -1,0 +1,681 @@
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Kolonnade/Agora/internal/authz"
+	"github.com/Kolonnade/Agora/internal/avatar"
+	"github.com/Kolonnade/Agora/internal/keys"
+	"github.com/Kolonnade/Agora/internal/store"
+)
+
+// Runtime describes one coding-agent CLI an agent can run on.
+type Runtime struct {
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	Models        []string `json:"models"`
+	Efforts       []string `json:"efforts"`
+	ModelHint     string   `json:"model_hint"`
+	DefaultModel  string   `json:"default_model"`
+	DefaultEffort string   `json:"default_effort"`
+}
+
+// Runtimes are the CLIs a runner can drive. Models listed here are
+// suggestions; runners add what their machine really has.
+var Runtimes = []Runtime{
+	{ID: "claude", Name: "Claude Code",
+		Models:    []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", "opus", "sonnet", "haiku"},
+		Efforts:   []string{"low", "medium", "high", "xhigh", "max"},
+		ModelHint: "a model id or alias; empty uses Claude Code's default"},
+	{ID: "codex", Name: "Codex",
+		Efforts:   []string{"minimal", "low", "medium", "high", "xhigh"},
+		ModelHint: "a model slug; empty uses Codex's default"},
+	{ID: "opencode", Name: "OpenCode",
+		Models:    []string{"lmstudio/qwen/qwen3.6-27b", "lmstudio/openai/gpt-oss-20b", "openrouter/~anthropic/claude-haiku-latest"},
+		Efforts:   []string{"minimal", "low", "medium", "high", "max"},
+		ModelHint: "provider/model, e.g. lmstudio/… for a local model or openrouter/…"},
+}
+
+func runtimeByID(id string) (Runtime, bool) {
+	for _, r := range Runtimes {
+		if r.ID == id {
+			return r, true
+		}
+	}
+	return Runtime{}, false
+}
+
+var handleRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,23}$`)
+
+// reserved handles would be confusing or collide with routes.
+var reservedHandles = []string{"admin", "agora", "all", "channel", "everyone", "here", "me", "room", "system"}
+
+func validHandle(h string) bool { return handleRE.MatchString(h) && !slices.Contains(reservedHandles, h) }
+
+// agentInput is the body of create and update. Pointers distinguish absent
+// fields from empty ones on update.
+type agentInput struct {
+	Handle        *string   `json:"handle"`
+	Name          *string   `json:"name"`
+	Runtime       *string   `json:"runtime"`
+	Model         *string   `json:"model"`
+	Effort        *string   `json:"effort"`
+	Instructions  *string   `json:"instructions"`
+	Scopes        *[]string `json:"scopes"`
+	Access        *string   `json:"access"`
+	MentionPolicy *string   `json:"mention_policy"`
+	Shared        *bool     `json:"shared"`
+	Status        *string   `json:"status"`
+}
+
+// check validates and normalises in; it returns a message for the caller.
+func (in *agentInput) check(runtime string) string {
+	trim := func(p *string) {
+		if p != nil {
+			*p = strings.TrimSpace(*p)
+		}
+	}
+	trim(in.Handle)
+	trim(in.Name)
+	trim(in.Model)
+	trim(in.Effort)
+	if in.Handle != nil {
+		*in.Handle = strings.ToLower(strings.TrimPrefix(*in.Handle, "@"))
+		if !validHandle(*in.Handle) {
+			return "handle must be 1–24 lowercase letters, digits, - or _, starting with a letter or digit"
+		}
+	}
+	if in.Name != nil && !validName(*in.Name, 60) {
+		return "name must be 1–60 characters"
+	}
+	if in.Runtime != nil {
+		runtime = *in.Runtime
+	}
+	rt, ok := runtimeByID(runtime)
+	if !ok {
+		return "runtime must be claude, codex or opencode"
+	}
+	if in.Model != nil && (len(*in.Model) > 120 || strings.ContainsAny(*in.Model, " \t\r\n\"'`$;|&<>")) {
+		return "model must be a plain model name, up to 120 characters"
+	}
+	if in.Effort != nil && *in.Effort != "" && !slices.Contains(rt.Efforts, *in.Effort) {
+		return "effort for " + rt.ID + " must be empty (default) or one of " + strings.Join(rt.Efforts, ", ")
+	}
+	if in.Instructions != nil && len(*in.Instructions) > 20000 {
+		return "instructions are limited to 20000 bytes"
+	}
+	if in.Scopes != nil {
+		seen := []string{}
+		for _, s := range *in.Scopes {
+			if !authz.ValidAgentScope(s) {
+				return "unknown or unsupported scope " + s
+			}
+			if !slices.Contains(seen, s) {
+				seen = append(seen, s)
+			}
+		}
+		*in.Scopes = seen
+	}
+	if in.Access != nil && !slices.Contains([]string{"chat", "workspace", "full"}, *in.Access) {
+		return "access must be chat, workspace or full"
+	}
+	if in.MentionPolicy != nil && *in.MentionPolicy != "room" && *in.MentionPolicy != "owner" {
+		return "mention_policy must be room or owner"
+	}
+	if in.Status != nil && *in.Status != "active" && *in.Status != "disabled" {
+		return "status must be active or disabled"
+	}
+	return ""
+}
+
+func str(p *string, def string) string {
+	if p == nil {
+		return def
+	}
+	return *p
+}
+
+func (a *API) listAgents(w http.ResponseWriter, r *http.Request) {
+	p := principal(r)
+	all := r.URL.Query().Get("all") != "" && p.IsAdmin && !p.IsKey()
+	as, err := a.st.ListAgents(r.Context(), p.Person(), all)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	if as == nil {
+		as = []store.Agent{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"agents": as})
+}
+
+func (a *API) createAgent(w http.ResponseWriter, r *http.Request) {
+	p := principal(r)
+	var in agentInput
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.Handle == nil || in.Runtime == nil {
+		bad(w, "handle and runtime are required")
+		return
+	}
+	if msg := in.check(*in.Runtime); msg != "" {
+		bad(w, msg)
+		return
+	}
+	if in.Status != nil {
+		bad(w, "status is set with PATCH")
+		return
+	}
+	name := str(in.Name, "")
+	if name == "" {
+		name = strings.ToUpper((*in.Handle)[:1]) + (*in.Handle)[1:]
+	}
+	scopes := []string{}
+	if in.Scopes != nil {
+		scopes = *in.Scopes
+	} else {
+		for _, s := range authz.DefaultAgentScopes {
+			scopes = append(scopes, string(s))
+		}
+	}
+	shared := in.Shared != nil && *in.Shared
+	ag, err := a.st.CreateAgent(r.Context(), store.NewAgent{
+		OwnerID: p.Person(), Handle: *in.Handle, Name: name, Runtime: *in.Runtime,
+		Model: str(in.Model, ""), Effort: str(in.Effort, ""), Instructions: str(in.Instructions, ""),
+		Scopes: scopes, Access: str(in.Access, "workspace"), MentionPolicy: str(in.MentionPolicy, "room"), Shared: shared,
+	})
+	if errors.Is(err, store.ErrConflict) {
+		writeErr(w, http.StatusConflict, "conflict", "the handle @"+*in.Handle+" is taken")
+		return
+	}
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	a.audit(r, "agent.create", "", ag.Handle)
+	writeJSON(w, http.StatusCreated, map[string]any{"agent": ag})
+}
+
+// agent loads an agent the caller can see: their own (or their owner's), a
+// shared one, or any for the admin.
+func (a *API) agent(w http.ResponseWriter, r *http.Request) (store.Agent, bool) {
+	p := principal(r)
+	ag, err := a.st.AgentByRef(r.Context(), r.PathValue("agent"))
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			a.fail(w, r, err)
+		} else {
+			notFound(w)
+		}
+		return ag, false
+	}
+	if ag.Owner.ID == p.Person() || ag.ID == p.MemberID || (ag.Shared && ag.Status == "active") || (p.IsAdmin && !p.IsKey()) {
+		return ag, true
+	}
+	notFound(w)
+	return ag, false
+}
+
+// canManage reports whether the caller may change ag: its owner, another of
+// the owner's agents, or the admin in a browser.
+func canManage(p *authz.Principal, ag store.Agent) bool {
+	return ag.Owner.ID == p.Person() || (p.IsAdmin && !p.IsKey())
+}
+
+func (a *API) managedAgent(w http.ResponseWriter, r *http.Request) (store.Agent, bool) {
+	ag, ok := a.agent(w, r)
+	if !ok {
+		return ag, false
+	}
+	if !canManage(principal(r), ag) {
+		writeErr(w, http.StatusForbidden, "forbidden", "only the agent's owner can change it")
+		return ag, false
+	}
+	return ag, true
+}
+
+func (a *API) getAgent(w http.ResponseWriter, r *http.Request) {
+	ag, ok := a.agent(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"agent": ag})
+}
+
+func (a *API) updateAgent(w http.ResponseWriter, r *http.Request) {
+	ag, ok := a.managedAgent(w, r)
+	if !ok {
+		return
+	}
+	var in agentInput
+	if !decode(w, r, &in) {
+		return
+	}
+	if msg := in.check(ag.Runtime); msg != "" {
+		bad(w, msg)
+		return
+	}
+	// A runtime change clears settings that belonged to the old runtime,
+	// unless new ones came with it.
+	if in.Runtime != nil && *in.Runtime != ag.Runtime {
+		empty := ""
+		if in.Model == nil {
+			in.Model = &empty
+		}
+		if in.Effort == nil {
+			in.Effort = &empty
+		}
+	}
+	patch := store.AgentPatch{Name: in.Name, Handle: in.Handle, Runtime: in.Runtime, Model: in.Model, Effort: in.Effort,
+		Instructions: in.Instructions, Access: in.Access, MentionPolicy: in.MentionPolicy, Shared: in.Shared, Status: in.Status}
+	if in.Scopes != nil {
+		patch.Scopes = *in.Scopes
+	}
+	out, err := a.st.UpdateAgent(r.Context(), ag.ID, patch)
+	if errors.Is(err, store.ErrConflict) {
+		writeErr(w, http.StatusConflict, "conflict", "that handle is taken")
+		return
+	}
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	a.audit(r, "agent.update", "", out.Handle)
+	writeJSON(w, http.StatusOK, map[string]any{"agent": out})
+}
+
+func (a *API) deleteAgent(w http.ResponseWriter, r *http.Request) {
+	ag, ok := a.managedAgent(w, r)
+	if !ok {
+		return
+	}
+	if ag.ID == principal(r).MemberID {
+		writeErr(w, http.StatusForbidden, "forbidden", "an agent cannot retire itself")
+		return
+	}
+	if err := a.st.RetireAgent(r.Context(), ag.ID); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	a.audit(r, "agent.retire", "", ag.Handle)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) agentRuns(w http.ResponseWriter, r *http.Request) {
+	ag, ok := a.agent(w, r)
+	if !ok {
+		return
+	}
+	if !canManage(principal(r), ag) && ag.ID != principal(r).MemberID {
+		writeJSON(w, http.StatusOK, map[string]any{"runs": []store.Run{}})
+		return
+	}
+	runs, err := a.st.RunsForAgent(r.Context(), ag.ID, int(qint(r, "limit")))
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	if runs == nil {
+		runs = []store.Run{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"runs": runs})
+}
+
+func (a *API) agentRuntimes(w http.ResponseWriter, r *http.Request) {
+	p := principal(r)
+	runners, err := a.st.Runners(r.Context(), p.Person())
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	if runners == nil {
+		runners = []store.Runner{}
+	}
+	// Merge what online runners report into the suggestions.
+	out := make([]Runtime, len(Runtimes))
+	for i, rt := range Runtimes {
+		rt.Models = slices.Clone(rt.Models)
+		rt.Efforts = slices.Clone(rt.Efforts)
+		for _, u := range runners {
+			if !u.Online {
+				continue
+			}
+			var rep map[string]struct {
+				Models  []string `json:"models"`
+				Efforts []string `json:"efforts"`
+			}
+			if json.Unmarshal(u.Runtimes, &rep) != nil {
+				continue
+			}
+			for _, m := range rep[rt.ID].Models {
+				if !slices.Contains(rt.Models, m) && len(rt.Models) < 300 {
+					rt.Models = append(rt.Models, m)
+				}
+			}
+		}
+		if rt.Models == nil {
+			rt.Models = []string{}
+		}
+		out[i] = rt
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"runtimes": out, "runners": runners})
+}
+
+// --- avatars ---
+
+// readAvatar reads an avatar upload: image bytes, or JSON {"asset_id"}
+// naming a room file the caller can read.
+func (a *API) readAvatar(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	var raw []byte
+	if ct == "application/json" {
+		var in struct {
+			AssetID string `json:"asset_id"`
+		}
+		if !decode(w, r, &in) {
+			return nil, false
+		}
+		p := principal(r)
+		if !p.Has(authz.AssetsRead) {
+			writeErr(w, http.StatusForbidden, "missing_scope", "setting an avatar from a file needs the assets:read scope")
+			return nil, false
+		}
+		as, err := a.st.Asset(r.Context(), in.AssetID)
+		if err != nil || as.Status != "ready" {
+			notFound(w)
+			return nil, false
+		}
+		rm, ok := a.roomByID(w, r, as.RoomID)
+		if !ok {
+			return nil, false
+		}
+		if as.Size > avatar.MaxBytes {
+			writeErr(w, http.StatusRequestEntityTooLarge, "too_large", "avatars are limited to 8 MB")
+			return nil, false
+		}
+		body, _, err := a.cfg.Assets.Open(r.Context(), rm.Bucket, as, "")
+		if err != nil {
+			notFound(w)
+			return nil, false
+		}
+		defer body.Close()
+		raw, err = io.ReadAll(io.LimitReader(body, avatar.MaxBytes+1))
+		if err != nil {
+			a.fail(w, r, err)
+			return nil, false
+		}
+	} else {
+		if !slices.Contains(avatar.Types, ct) {
+			writeErr(w, http.StatusUnsupportedMediaType, "invalid", "send image/png, image/jpeg, image/gif or image/webp, or JSON {\"asset_id\"}")
+			return nil, false
+		}
+		var err error
+		raw, err = io.ReadAll(http.MaxBytesReader(w, r.Body, avatar.MaxBytes))
+		if err != nil {
+			writeErr(w, http.StatusRequestEntityTooLarge, "too_large", "avatars are limited to 8 MB")
+			return nil, false
+		}
+	}
+	png, err := avatar.Make(raw)
+	if err != nil {
+		writeErr(w, http.StatusUnprocessableEntity, "invalid", strings.TrimPrefix(err.Error(), "avatar: "))
+		return nil, false
+	}
+	return png, true
+}
+
+func (a *API) setAgentAvatar(w http.ResponseWriter, r *http.Request) {
+	ag, ok := a.managedAgent(w, r)
+	if !ok {
+		return
+	}
+	img, ok := a.readAvatar(w, r)
+	if !ok {
+		return
+	}
+	if err := a.st.SetAvatar(r.Context(), ag.ID, img); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	a.audit(r, "agent.avatar", "", ag.Handle)
+	out, _ := a.st.AgentByRef(r.Context(), ag.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"agent": out})
+}
+
+func (a *API) clearAgentAvatar(w http.ResponseWriter, r *http.Request) {
+	ag, ok := a.managedAgent(w, r)
+	if !ok {
+		return
+	}
+	if err := a.st.ClearAvatar(r.Context(), ag.ID); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) setMyAvatar(w http.ResponseWriter, r *http.Request) {
+	img, ok := a.readAvatar(w, r)
+	if !ok {
+		return
+	}
+	p := principal(r)
+	if err := a.st.SetAvatar(r.Context(), p.MemberID, img); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	m, err := a.st.MemberByID(r.Context(), p.MemberID)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"member": m})
+}
+
+func (a *API) clearMyAvatar(w http.ResponseWriter, r *http.Request) {
+	if err := a.st.ClearAvatar(r.Context(), principal(r).MemberID); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) memberAvatar(w http.ResponseWriter, r *http.Request) {
+	img, v, err := a.st.Avatar(r.Context(), r.PathValue("id"))
+	if err != nil {
+		notFound(w)
+		return
+	}
+	etag := `"av` + strconv.Itoa(v) + `"`
+	h := w.Header()
+	h.Set("Content-Type", "image/png")
+	h.Set("Cache-Control", "private, max-age=86400")
+	h.Set("ETag", etag)
+	h.Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	h.Set("Content-Length", strconv.Itoa(len(img)))
+	_, _ = w.Write(img)
+}
+
+// --- runner ---
+
+// runnerOnly refuses everything but a key holding agents:run that belongs to
+// a person (agents cannot run agents).
+func runnerOnly(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p := principal(r)
+		if !p.IsKey() || p.IsAgent() {
+			writeErr(w, http.StatusForbidden, "forbidden", "runner endpoints need an API key with the agents:run scope")
+			return
+		}
+		h(w, r)
+	}
+}
+
+func (a *API) runnerHeartbeat(w http.ResponseWriter, r *http.Request) {
+	p := principal(r)
+	var in struct {
+		Name     string          `json:"name"`
+		Hostname string          `json:"hostname"`
+		Runtimes json.RawMessage `json:"runtimes"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if len(in.Runtimes) > 256<<10 {
+		bad(w, "runtimes report is too large")
+		return
+	}
+	var rep map[string]json.RawMessage
+	if len(in.Runtimes) > 0 && json.Unmarshal(in.Runtimes, &rep) != nil {
+		bad(w, "runtimes must be an object keyed by runtime")
+		return
+	}
+	if err := a.st.RunnerHeartbeat(r.Context(), p.KeyID, p.MemberID, trunc(in.Name, 80), trunc(in.Hostname, 120), in.Runtimes); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	as, err := a.st.ListAgents(r.Context(), p.MemberID, false)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	mine := []store.Agent{}
+	for _, ag := range as {
+		if ag.Owner.ID == p.MemberID && ag.Status == "active" {
+			mine = append(mine, ag)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"agents": mine, "lease_seconds": int(store.LeaseFor.Seconds())})
+}
+
+func trunc(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}
+
+func (a *API) runnerClaim(w http.ResponseWriter, r *http.Request) {
+	p := principal(r)
+	var in struct {
+		Runtimes []string `json:"runtimes"`
+		Wait     int      `json:"wait"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if len(in.Runtimes) == 0 {
+		for _, rt := range Runtimes {
+			in.Runtimes = append(in.Runtimes, rt.ID)
+		}
+	}
+	wait := time.Duration(min(max(in.Wait, 0), 30)) * time.Second
+	deadline := time.Now().Add(wait)
+	for {
+		secret, hash, hint, err := keys.New()
+		if err != nil {
+			a.fail(w, r, err)
+			return
+		}
+		label := "run-" + strings.ToLower(hint[len(hint)-6:]) + strconv.FormatInt(time.Now().UnixNano()%1e6, 36)
+		c, err := a.st.ClaimRun(r.Context(), p.KeyID, p.MemberID, in.Runtimes, store.RunToken{Label: label, Hash: hash, Hint: hint})
+		if err != nil {
+			a.fail(w, r, err)
+			return
+		}
+		if c != nil {
+			a.writeClaim(w, r, c, secret)
+			return
+		}
+		if time.Now().After(deadline) {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+func (a *API) writeClaim(w http.ResponseWriter, r *http.Request, c *store.ClaimedRun, token string) {
+	ctx := r.Context()
+	room := map[string]any{"id": c.Run.RoomID, "slug": c.Run.Room}
+	var trigger *store.Message
+	var context []store.Message
+	if rm, err := a.st.RoomFor(ctx, c.Run.RoomID, c.Agent.ID); err == nil {
+		room["name"], room["topic"] = rm.Name, rm.Topic
+	}
+	if c.Run.MessageID != nil {
+		if m, err := a.st.MessageByID(ctx, *c.Run.MessageID); err == nil {
+			trigger = &m
+			context, _ = a.st.RunContext(ctx, c.Run.RoomID, m, 40)
+		}
+	}
+	if context == nil {
+		context = []store.Message{}
+	}
+	base := strings.TrimSuffix(a.cfg.BaseURL, "/")
+	writeJSON(w, http.StatusOK, map[string]any{"run": map[string]any{
+		"id": c.Run.ID, "attempt": c.Attempt, "lease_seconds": int(store.LeaseFor.Seconds()),
+		"agent": c.Agent, "room": room, "trigger": trigger, "reason": c.Run.Reason, "thread_id": c.Run.ThreadID,
+		"context": context, "token": token, "api_url": base, "mcp_url": base + "/mcp",
+	}})
+}
+
+func (a *API) runnerRunHeartbeat(w http.ResponseWriter, r *http.Request) {
+	p := principal(r)
+	err := a.st.HeartbeatRun(r.Context(), r.PathValue("id"), p.KeyID)
+	if errors.Is(err, store.ErrConflict) {
+		writeErr(w, http.StatusConflict, "conflict", "this run is no longer running here; stop it")
+		return
+	}
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (a *API) runnerFinish(w http.ResponseWriter, r *http.Request) {
+	p := principal(r)
+	var in struct {
+		Status         string `json:"status"`
+		Error          string `json:"error"`
+		ReplyMessageID string `json:"reply_message_id"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.Status != "done" && in.Status != "failed" {
+		bad(w, "status must be done or failed")
+		return
+	}
+	run, err := a.st.FinishRun(r.Context(), r.PathValue("id"), p.KeyID, in.Status, trunc(in.Error, 2000), in.ReplyMessageID)
+	if errors.Is(err, store.ErrConflict) {
+		writeErr(w, http.StatusConflict, "conflict", "this run is no longer running here")
+		return
+	}
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"run": run})
+}

@@ -20,13 +20,34 @@ type Member struct {
 	Status    string    `json:"status"`
 	IsAdmin   bool      `json:"is_admin,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
+	Kind      string    `json:"kind"`               // person or agent
+	OwnerID   string    `json:"owner_id,omitempty"` // set for agents
 }
 
-const memberCols = `id, subject, email, name, avatar, handle, status, is_admin, created_at`
+// avatarExpr is a member's avatar URL: an uploaded image wins over the
+// profile picture Portiko reports.
+func avatarExpr(alias string) string {
+	a := ""
+	if alias != "" {
+		a = alias + "."
+	}
+	return `CASE WHEN ` + a + `avatar_version > 0 THEN '/api/v1/members/' || ` + a + `id || '/avatar?v=' || ` + a + `avatar_version ELSE ` + a + `avatar END`
+}
+
+func memberColsFor(alias string) string {
+	a := ""
+	if alias != "" {
+		a = alias + "."
+	}
+	return a + `id, COALESCE(` + a + `subject, ''), ` + a + `email, ` + a + `name, ` + avatarExpr(alias) + `, ` + a + `handle, ` + a + `status, ` +
+		a + `is_admin, ` + a + `created_at, ` + a + `kind, COALESCE(` + a + `owner_id::text, '')`
+}
+
+var memberCols = memberColsFor("")
 
 func scanMember(r pgx.Row) (Member, error) {
 	var m Member
-	err := r.Scan(&m.ID, &m.Subject, &m.Email, &m.Name, &m.Avatar, &m.Handle, &m.Status, &m.IsAdmin, &m.CreatedAt)
+	err := r.Scan(&m.ID, &m.Subject, &m.Email, &m.Name, &m.Avatar, &m.Handle, &m.Status, &m.IsAdmin, &m.CreatedAt, &m.Kind, &m.OwnerID)
 	return m, notFound(err)
 }
 

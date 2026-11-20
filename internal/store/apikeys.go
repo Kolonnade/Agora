@@ -107,11 +107,13 @@ func (s *Store) Authenticate(ctx context.Context, hash []byte) (*authz.Principal
 		last   *time.Time
 	)
 	err := s.Pool.QueryRow(ctx, `SELECT k.id, k.label, k.scopes, k.room_ids::text[], k.last_used_at,
-			m.id, m.handle, m.name, m.is_admin
+			m.id, m.handle, m.name, m.is_admin, COALESCE(m.owner_id::text, '')
 		FROM api_keys k JOIN members m ON m.id = k.member_id
+		LEFT JOIN members o ON o.id = m.owner_id
 		WHERE k.secret_hash = $1 AND k.revoked_at IS NULL AND m.status = 'active'
+		  AND (m.owner_id IS NULL OR o.status = 'active')
 		  AND (k.expires_at IS NULL OR k.expires_at > now())`, hash).
-		Scan(&p.KeyID, &p.KeyLabel, &scopes, &rooms, &last, &p.MemberID, &p.Handle, &p.Name, &p.IsAdmin)
+		Scan(&p.KeyID, &p.KeyLabel, &scopes, &rooms, &last, &p.MemberID, &p.Handle, &p.Name, &p.IsAdmin, &p.OwnerID)
 	if err != nil {
 		return nil, notFound(err)
 	}

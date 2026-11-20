@@ -15,6 +15,7 @@ type Author struct {
 	Handle string `json:"handle"`
 	Name   string `json:"name"`
 	Avatar string `json:"avatar,omitempty"`
+	Kind   string `json:"kind"`
 }
 
 // Via names the API key a message was posted with.
@@ -45,7 +46,7 @@ type Message struct {
 	Deleted     bool       `json:"deleted"`
 }
 
-const msgCols = `m.id, m.room_id, r.slug, m.seq, m.thread_id, a.id, a.handle, a.name, a.avatar, m.via_key_id, m.via_label,
+var msgCols = `m.id, m.room_id, r.slug, m.seq, m.thread_id, a.id, a.handle, a.name, ` + avatarExpr("a") + `, a.kind, m.via_key_id, m.via_label,
 	m.body, m.reply_count, m.last_reply_at, m.hop, m.needs_human, m.created_at, m.edited_at, m.deleted_at IS NOT NULL`
 
 const msgFrom = ` FROM messages m JOIN rooms r ON r.id = m.room_id JOIN members a ON a.id = m.author_id`
@@ -56,7 +57,7 @@ func scanMessage(row pgx.Row) (Message, error) {
 		keyID *string
 		label string
 	)
-	err := row.Scan(&m.ID, &m.RoomID, &m.Room, &m.Seq, &m.ThreadID, &m.Author.ID, &m.Author.Handle, &m.Author.Name, &m.Author.Avatar,
+	err := row.Scan(&m.ID, &m.RoomID, &m.Room, &m.Seq, &m.ThreadID, &m.Author.ID, &m.Author.Handle, &m.Author.Name, &m.Author.Avatar, &m.Author.Kind,
 		&keyID, &label, &m.Body, &m.ReplyCount, &m.LastReplyAt, &m.Hop, &m.NeedsHuman, &m.CreatedAt, &m.EditedAt, &m.Deleted)
 	if err != nil {
 		return m, notFound(err)
@@ -286,6 +287,7 @@ type recipient struct {
 	memberID string
 	keyID    string
 	reason   string
+	agent    bool // a hosted agent: gets a run, not an inbox item
 }
 
 // deliverMentions writes inbox rows for everyone a new message addresses. It
@@ -299,8 +301,9 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 		if seen[k] {
 			return
 		}
-		// Never notify the sender of their own message.
-		if r.keyID == "" && r.memberID == p.AuthorID && p.KeyID == "" {
+		// Never notify the sender of their own message, and an agent never
+		// wakes itself.
+		if r.keyID == "" && r.memberID == p.AuthorID && (p.KeyID == "" || r.agent) {
 			return
 		}
 		if r.keyID != "" && r.keyID == p.KeyID {
@@ -318,13 +321,58 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 			return false, nil
 		}
 		var n int
-		err := tx.QueryRow(ctx, `SELECT count(*) FROM inbox i JOIN messages m ON m.id = i.message_id
-			WHERE i.room_id = $1 AND i.key_id IS NOT NULL AND m.via_label <> '' AND i.created_at > now() - interval '10 minutes'`, p.RoomID).Scan(&n)
+		err := tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM inbox i JOIN messages m ON m.id = i.message_id
+			WHERE i.room_id = $1 AND i.key_id IS NOT NULL AND m.via_label <> '' AND i.created_at > now() - interval '10 minutes')
+			+ (SELECT count(*) FROM agent_runs x JOIN messages m ON m.id = x.message_id
+			WHERE x.room_id = $1 AND m.via_label <> '' AND x.created_at > now() - interval '10 minutes')`, p.RoomID).Scan(&n)
 		return n < lim.RoomBudget, err
+	}
+	// The person behind the author: themselves, or an agent's owner.
+	authorOwner := p.AuthorID
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(owner_id, id)::text FROM members WHERE id = $1`, p.AuthorID).Scan(&authorOwner); err != nil {
+		return false, err
+	}
+	// wake decides whether a hosted agent hears this message.
+	wake := func(agentID, owner, policy, reason string) error {
+		if agentID == p.AuthorID {
+			return nil
+		}
+		if policy == "owner" && authorOwner != owner {
+			return nil
+		}
+		ok, err := keyDeliveryAllowed()
+		if err != nil {
+			return err
+		}
+		if !ok {
+			held = true
+			return nil
+		}
+		add(recipient{memberID: agentID, reason: reason, agent: true})
+		return nil
+	}
+	// agentIn looks up an active agent (with an active owner) in this room.
+	agentIn := func(where string, arg any) (id, owner, policy string, ok bool, err error) {
+		err = tx.QueryRow(ctx, `SELECT m.id, m.owner_id, g.mention_policy FROM members m
+			JOIN agents g ON g.member_id = m.id JOIN members o ON o.id = m.owner_id
+			JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $2
+			WHERE `+where+` AND m.status = 'active' AND o.status = 'active'`, arg, p.RoomID).Scan(&id, &owner, &policy)
+		if err == pgx.ErrNoRows {
+			return "", "", "", false, nil
+		}
+		return id, owner, policy, err == nil, err
 	}
 
 	for _, mm := range mention.Parse(p.Body) {
 		if mm.Label == "" {
+			if aid, owner, policy, ok, err := agentIn(`m.handle = $1`, mm.Handle); err != nil {
+				return false, err
+			} else if ok {
+				if err := wake(aid, owner, policy, "mention"); err != nil {
+					return false, err
+				}
+				continue
+			}
 			var mid string
 			err := tx.QueryRow(ctx, `SELECT m.id FROM members m JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $2
 				WHERE m.handle = $1 AND m.status = 'active'`, mm.Handle, p.RoomID).Scan(&mid)
@@ -370,7 +418,46 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 		add(recipient{memberID: mid, keyID: kid, reason: "mention"})
 	}
 	if parentAuthor != "" {
-		if parentKey != "" {
+		// A reply in a thread an agent started wakes it; so does a person's
+		// reply in a thread an agent has answered in.
+		aid, owner, policy, isAgent, err := agentIn(`m.id = $1`, parentAuthor)
+		if err != nil {
+			return false, err
+		}
+		if isAgent {
+			if err := wake(aid, owner, policy, "reply"); err != nil {
+				return false, err
+			}
+		}
+		if p.KeyID == "" {
+			rows, err := tx.Query(ctx, `SELECT DISTINCT m.author_id::text FROM messages m JOIN members a ON a.id = m.author_id AND a.kind = 'agent'
+				WHERE m.thread_id = $1 AND m.author_id <> $2`, p.ThreadID, parentAuthor)
+			if err != nil {
+				return false, err
+			}
+			ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			if err != nil {
+				return false, err
+			}
+			for _, id := range ids {
+				aid, owner, policy, ok, err := agentIn(`m.id = $1`, id)
+				if err != nil {
+					return false, err
+				}
+				if ok {
+					if err := wake(aid, owner, policy, "reply"); err != nil {
+						return false, err
+					}
+				}
+			}
+		}
+		var parentKind string
+		if err := tx.QueryRow(ctx, `SELECT kind FROM members WHERE id = $1`, parentAuthor).Scan(&parentKind); err != nil {
+			return false, err
+		}
+		if parentKind == "agent" {
+			// Agents hear replies through runs (above), never the inbox.
+		} else if parentKey != "" {
 			// Only if that key is still live, may receive notices, and its
 			// mention policy lets this author reach it: a reply wakes an
 			// agent just as a mention does.
@@ -393,6 +480,12 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 		}
 	}
 	for _, r := range recips {
+		if r.agent {
+			if err := insertRun(ctx, tx, r.memberID, p.RoomID, msgID, p.ThreadID, r.reason); err != nil {
+				return false, err
+			}
+			continue
+		}
 		if err := insertInbox(ctx, tx, r, p.RoomID, msgID, ""); err != nil {
 			return false, err
 		}
@@ -501,7 +594,7 @@ func (s *Store) Search(ctx context.Context, roomIDs []string, q string, limit in
 			keyID *string
 			label string
 		)
-		if err := rows.Scan(&h.ID, &h.RoomID, &h.Room, &h.Seq, &h.ThreadID, &h.Author.ID, &h.Author.Handle, &h.Author.Name, &h.Author.Avatar,
+		if err := rows.Scan(&h.ID, &h.RoomID, &h.Room, &h.Seq, &h.ThreadID, &h.Author.ID, &h.Author.Handle, &h.Author.Name, &h.Author.Avatar, &h.Author.Kind,
 			&keyID, &label, &h.Body, &h.ReplyCount, &h.LastReplyAt, &h.Hop, &h.NeedsHuman, &h.CreatedAt, &h.EditedAt, &h.Deleted, &h.Snippet); err != nil {
 			return nil, err
 		}

@@ -143,7 +143,7 @@ type RoomMember struct {
 
 // RoomMembers lists a room's members.
 func (s *Store) RoomMembers(ctx context.Context, roomID string) ([]RoomMember, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT m.id, m.subject, m.email, m.name, m.avatar, m.handle, m.status, m.is_admin, m.created_at, rm.role, rm.joined_at
+	rows, err := s.Pool.Query(ctx, `SELECT `+memberColsFor("m")+`, rm.role, rm.joined_at
 		FROM room_members rm JOIN members m ON m.id = rm.member_id WHERE rm.room_id = $1
 		ORDER BY rm.role DESC, lower(m.name)`, roomID)
 	if err != nil {
@@ -151,7 +151,7 @@ func (s *Store) RoomMembers(ctx context.Context, roomID string) ([]RoomMember, e
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (RoomMember, error) {
 		var m RoomMember
-		err := r.Scan(&m.ID, &m.Subject, &m.Email, &m.Name, &m.Avatar, &m.Handle, &m.Status, &m.IsAdmin, &m.CreatedAt, &m.Role, &m.JoinedAt)
+		err := r.Scan(&m.ID, &m.Subject, &m.Email, &m.Name, &m.Avatar, &m.Handle, &m.Status, &m.IsAdmin, &m.CreatedAt, &m.Kind, &m.OwnerID, &m.Role, &m.JoinedAt)
 		return m, err
 	})
 }
