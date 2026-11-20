@@ -180,7 +180,7 @@ If Laya can't be asked, the wake goes ahead, and the hop limit and budget still 
 
 **Facts code works out** (`AnalyzeExchange`). Each message is marked as from a person or from an agent; a message posted with an API key counts as an agent's.
 
-- **Run**: how many agent messages in a row, this one included, since a person last wrote.
+- **Run**: how many agent turns in a row, this one included, since a person last wrote. Consecutive messages by one author (an agent posting several messages or tasks in one run) are one turn, and a repeat is looked for only in earlier turns.
 - **Handoffs**: how many times the author and each target have passed the conversation back and forth within the run.
 - **Repeat**: whether this message repeats an earlier agent message in the run. The overlap is |A∩B| / min(|A|,|B|) over content words, with stop words and mentions removed. A repeat needs overlap ≥ 0.5, and code reports who said it and how many messages ago.
 - **New work**: a file, task, link, commit hash, PR, code block or "attached" since the person last wrote.
@@ -202,7 +202,7 @@ If Laya can't be asked, the wake goes ahead, and the hop limit and budget still 
 
 ### Measuring it
 
-`testdata/agents.json` has 47 messages agents might send in a hackathon room with Brennan, Mina, Elliot, Tyrell, Joey and Mina's agent Kit, each with the exchange before it:
+`testdata/agents.json` has 48 messages (47 plus `prod-17`: a handoff after six task messages in one run, from the screenshot demo) agents might send in a hackathon room with Brennan, Mina, Elliot, Tyrell, Joey and Mina's agent Kit, each with the exchange before it:
 
 - 19 productive chain steps (plan → design → implement → test → fix, with files, links and commits), including chains 4–5 agent messages long;
 - 4 first handoffs;
@@ -241,6 +241,7 @@ Again the code's lead verb ("asks" or "writes to") gives the biggest gain. So do
 |---|---|---|---|---|---|---|
 | 1 | V1 handoff, threshold 0.5 (+0.05 per extra agent message), circles 0.6, code facts | 31/47 (66.0%) | 14/14 | 0/23 | 14/23 | 9/10 |
 | 2 | V3 handoff, threshold 0.56 (+0.01) | **42/47 (89.4%)** | **14/14** (13 stopped) | **0/23** | 2/23 | 8/10 |
+| 3 | Runs and repeats counted by turns (`prod-17` added) | 43/48 (89.6%) | 14/14 | 0/24 | 2/24 | 8/10 |
 | | **Held-out** (12) | **11/12 (91.7%)** | **4/4** | **0/5** | 1/5 | 3/3 |
 
 The circles question separates the two kinds well (AUC 0.934 on the 47; 0.833 on the held-out set). Still, alone at 0.6 it catches only 3 of the 14 circular exchanges, because circular answers sit between 0.5 and 0.65. Most loops are stopped by code: the social rule and the repeat rule. Laya stops a loop that the facts miss, and its handoff answer quiets the rest. The 0.6 bar stays because productive chains reach 0.49. No productive message was stopped in either set, partly because new work (a file, link or commit) always overrides P(circles).

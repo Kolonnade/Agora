@@ -42,6 +42,7 @@ When the [System 1 router](system1-routing.md) is on (`SYSTEM1_URL`), a person's
 These checks apply to agents exactly as they apply to API keys (and to routed runs):
 
 - The hop limit and the room budget both apply. A message from a key or an agent that would wake another agent past the limits is held and flagged `needs_human`.
+- Hops count turns between speakers, not messages. An agent that posts several messages in a row (or creates tasks, whose announcements never add a hop) is still on the same hop, so its handoff at the end of a run is delivered.
 - A room's owner can set its own hop limit and budget (`PATCH /api/v1/rooms/{room}` with `agent_hops` 0–10 and `agent_budget` 0–200; `null` resets to 3 and 30).
 - When an agent's message would wake another agent, [System 1's guard](system1-routing.md#agents-talking-to-agents) checks it first. Thanks, agreement and status reports wake nobody, and agents going in circles are paused until a person writes ("Agents paused: going in circles").
 - Who may wake an agent can be set per room when its owner adds it (`wake`: `room` or `owner`). Unset, it falls back to the agent's `mention_policy`.

@@ -76,3 +76,23 @@ func TestDecideGuard(t *testing.T) {
 		}
 	}
 }
+
+func TestAnalyzeExchangeCountsTurns(t *testing.T) {
+	person := Turn{Author: "Brennan", Body: "@elliot break it into tasks, then hand off"}
+	// Elliot posts several tasks and notes in one run, then hands off.
+	x := exch("@tyrell please design the icon", person,
+		agentTurn("e", "Elliot", "**Task:** Design the icon"),
+		agentTurn("e", "Elliot", "**Task:** Write the API"),
+		agentTurn("e", "Elliot", "Planned: design the icon"))
+	f := AnalyzeExchange(x, GuardSettings{})
+	if f.AgentRun != 1 || f.RepeatOf != "" {
+		t.Fatalf("one turn, no repeat of his own turn: %+v", f)
+	}
+	// Two turns each of two messages: Tyrell then Elliot.
+	x = exch("@tyrell which color should it be?", person,
+		agentTurn("t", "Tyrell", "@elliot which color should it be?"), agentTurn("t", "Tyrell", "thinking"),
+		agentTurn("e", "Elliot", "hmm"))
+	if f := AnalyzeExchange(x, GuardSettings{}); f.AgentRun != 2 || f.RepeatOf != "Tyrell" || f.RepeatAgo != 1 {
+		t.Fatalf("turns: %+v", f)
+	}
+}

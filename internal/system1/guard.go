@@ -43,16 +43,17 @@ type Exchange struct {
 
 // ExchangeFacts are what code works out about an exchange.
 type ExchangeFacts struct {
-	// AgentRun is how many agent messages in a row end with this one since
-	// a person last wrote (this one included).
+	// AgentRun is how many agent turns in a row end with this one since a
+	// person last wrote (this one included). Consecutive messages by one
+	// author are one turn.
 	AgentRun int
 	// Person is the last person who wrote, if any.
 	Person string
 	// Handoffs[i] is how many times the author and target i have passed
 	// the conversation back and forth in the run (this message included).
 	Handoffs []int
-	// Repeat says this message repeats an earlier agent message in the run:
-	// whose, and how many messages ago. RepeatSim is the overlap (0–1).
+	// Repeat says this message repeats an earlier agent turn in the run:
+	// whose, and how many turns ago. RepeatSim is the overlap (0–1).
 	RepeatOf  string
 	RepeatAgo int
 	RepeatSim float64
@@ -175,8 +176,22 @@ func AnalyzeExchange(x Exchange, set GuardSettings) ExchangeFacts {
 		}
 	}
 	run := x.Prev[start:]
+	// Count turns, not messages: consecutive messages by one author (an
+	// agent posting several messages, or tasks, in one run) are one turn.
+	turnOf := make([]int, len(run))
+	turn := 0
+	for i, t := range run {
+		if i == 0 || !same(t, run[i-1].AuthorID, run[i-1].Author) {
+			turn++
+		}
+		turnOf[i] = turn
+	}
+	cur := turn
+	if len(run) == 0 || !same(run[len(run)-1], x.AuthorID, x.Author) {
+		cur++
+	}
 	if x.Agent {
-		f.AgentRun += len(run)
+		f.AgentRun = cur
 	} else {
 		f.AgentRun = 0
 	}
@@ -206,14 +221,15 @@ func AnalyzeExchange(x Exchange, set GuardSettings) ExchangeFacts {
 		}
 		f.Handoffs = append(f.Handoffs, n)
 	}
-	// Repeats: this message against the earlier agent messages in the run.
+	// Repeats: this message against the agent messages of earlier turns in
+	// the run (not the author's own messages in this same turn).
 	cw := contentWords(x.Body)
 	for i := len(run) - 1; i >= 0; i-- {
-		if !run[i].Agent {
+		if !run[i].Agent || turnOf[i] == cur {
 			continue
 		}
 		if o := overlap(cw, contentWords(run[i].Body)); o >= set.Repeat && o > f.RepeatSim {
-			f.RepeatSim, f.RepeatOf, f.RepeatAgo = o, run[i].Author, len(run)-i
+			f.RepeatSim, f.RepeatOf, f.RepeatAgo = o, run[i].Author, cur-turnOf[i]
 		}
 	}
 	// Social: only thanks, agreement or reactions (and names).

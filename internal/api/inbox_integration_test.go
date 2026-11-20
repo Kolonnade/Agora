@@ -237,9 +237,10 @@ func TestLoopPreventionHops(t *testing.T) {
 		t.Errorf("ping inbox %d items, want 1", len(got))
 	}
 	// Past the limit, mentions of people are still delivered (and a
-	// message holding back no key mention is not flagged).
+	// message holding back no key mention is not flagged). Hops count
+	// turns: ping wrote the previous message too, so this is still hop 5.
 	m := pa.Post(rm.Slug, "@blake a human should look")
-	if m.NeedsHuman || m.Hop != 6 {
+	if m.NeedsHuman || m.Hop != 5 {
 		t.Errorf("6th key message: hop %d needs_human %v", m.Hop, m.NeedsHuman)
 	}
 	if got := e.As(blake).Inbox(); len(got) != 1 {

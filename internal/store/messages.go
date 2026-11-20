@@ -195,6 +195,9 @@ type Post struct {
 	// wake is just dropped (a wrap-up, thanks or status report).
 	Hold       map[string]bool
 	HoldReason string
+	// NoHop: this message does not add an agent hop (a task's
+	// announcement).
+	NoHop bool
 }
 
 // Limits on agents waking agents.
@@ -239,19 +242,31 @@ func (s *Store) PostMessage(ctx context.Context, p Post, lim Limits) (Message, e
 				return notFound(err)
 			}
 		}
+		// Hops count turns between speakers, not messages: a key-posted
+		// message continues the chain one hop past the previous key-posted
+		// message, unless the same author wrote that one too (an agent
+		// posting several messages in one run is one turn), or this is a
+		// task's announcement (NoHop), which never adds a hop.
 		hop := 0
 		if p.KeyID != "" {
 			var prevHop int
 			var prevKey bool
-			err := tx.QueryRow(ctx, `SELECT hop, via_key_id IS NOT NULL OR via_label <> '' FROM messages
+			var prevAuthor string
+			err := tx.QueryRow(ctx, `SELECT hop, via_key_id IS NOT NULL OR via_label <> '', author_id::text FROM messages
 				WHERE room_id = $1 AND (CASE WHEN $2 = '' THEN thread_id IS NULL ELSE (thread_id::text = $2 OR id::text = $2) END)
-				ORDER BY seq DESC LIMIT 1`, p.RoomID, p.ThreadID).Scan(&prevHop, &prevKey)
+				ORDER BY seq DESC LIMIT 1`, p.RoomID, p.ThreadID).Scan(&prevHop, &prevKey, &prevAuthor)
 			if err != nil && err != pgx.ErrNoRows {
 				return err
 			}
-			hop = 1
-			if prevKey {
+			switch {
+			case prevKey && (prevAuthor == p.AuthorID || p.NoHop):
+				hop = max(prevHop, 1)
+			case prevKey:
 				hop = prevHop + 1
+			case p.NoHop:
+				hop = 0
+			default:
+				hop = 1
 			}
 		}
 		var id string

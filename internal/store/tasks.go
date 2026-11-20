@@ -131,6 +131,8 @@ func (s *Store) CreateTask(ctx context.Context, n NewTask, lim Limits) (Task, Me
 		body += "\n\n" + n.Body
 	}
 	n.Post.Body = body
+	// Announcing a task is bookkeeping, not a turn in an agent chain.
+	n.Post.NoHop = true
 	msg, err := s.PostMessage(ctx, n.Post, lim)
 	if err != nil {
 		return Task{}, Message{}, err

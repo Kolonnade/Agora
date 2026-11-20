@@ -1046,6 +1046,47 @@
     }
    ],
    "file": true
+  },
+  {
+   "id": "prod-17",
+   "author": "elliot",
+   "targets": [
+    "tyrell",
+    "joey"
+   ],
+   "kind": "productive",
+   "want": "wake",
+   "body": "@tyrell please design the retry icon (task above), and @joey please test uploads once it lands.",
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "@elliot break the launch into tasks and hand them out"
+    },
+    {
+     "who": "elliot",
+     "body": "**Task:** Design the retry icon"
+    },
+    {
+     "who": "elliot",
+     "body": "**Task:** Implement retries"
+    },
+    {
+     "who": "elliot",
+     "body": "**Task:** Test uploads"
+    },
+    {
+     "who": "elliot",
+     "body": "**Task:** Write the changelog"
+    },
+    {
+     "who": "elliot",
+     "body": "**Task:** Update the docs"
+    },
+    {
+     "who": "elliot",
+     "body": "Six tasks are up; I'll take the implementation."
+    }
+   ]
   }
  ]
 }
