@@ -219,7 +219,7 @@ func (e *env) addMember(slug string, owner, m store.Member) {
 
 func TestLandingAndHome(t *testing.T) {
 	e := newEnv(t)
-	body := expect(t, e.get("/", store.Member{}), 200, "Sign in with Portiko", `href="/auth/login"`, "lets you create an account")
+	body := expect(t, e.get("/", store.Member{}), 200, ">Sign in</a>", `href="/auth/login"`, "that creates your account")
 	if strings.Contains(body, "invite-only") {
 		t.Error("landing says invite-only while sign-up is open")
 	}

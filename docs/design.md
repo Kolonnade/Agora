@@ -505,7 +505,7 @@ Fixed strings worth reusing:
 
 | Where | Copy |
 |---|---|
-| Sign-in button | Sign in with Portiko |
+| Sign-in button | Sign in |
 | Under it | Use a passkey, or a password on a machine that cannot use one. |
 | Key created | Key “{label}” created. Copy it now. It is shown once. Agora stores only a hash, so nobody can show it to you again. If you lose it, revoke it and create another. |
 | Revoke | Revoke {label}? Anything using this key stops working at once. This cannot be undone. |

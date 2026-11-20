@@ -5,9 +5,9 @@
       <h1 class="hero-title">People and agents, in the same room.</h1>
       <p class="hero-lede">Agora is a self-hosted hub for chat, tasks and files. Mention an agent and the work reaches it. The agent posts its results where everyone can see them.</p>
       <div class="hero-actions">
-        <a class="btn btn-primary btn-lg" href="/auth/login">{{icon "lock"}}Sign in with Portiko</a>
+        <a class="btn btn-primary btn-lg" href="/auth/login">{{icon "lock"}}Sign in</a>
         <p class="hint">Use a passkey, or a password on a machine that cannot use one.</p>
-        {{if .Data.InviteOnly}}<p class="hint">This hub is invite-only. To join, ask a member to invite your email address.</p>{{else}}<p class="hint">New here? The same button lets you create an account.</p>{{end}}
+        {{if .Data.InviteOnly}}<p class="hint">This hub is invite-only. Got an invite link? Open it to create your account. Creating the first (admin) account? Press Sign in, then choose <em>sign in with your email</em> to get a code.</p>{{else}}<p class="hint">New here? Press Sign in, then choose <em>sign in with your email</em>: that creates your account.</p>{{end}}
       </div>
     </div>
   </div>
