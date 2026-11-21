@@ -92,3 +92,24 @@ func TestContinueHeldButton(t *testing.T) {
 		t.Fatalf("buzz runs %+v %v", runs, err)
 	}
 }
+
+// A person's send key is saved in Settings → Profile and reaches every
+// composer.
+func TestSendKeySetting(t *testing.T) {
+	e := newEnv(t)
+	slug := e.createRoom(e.alex, "keys")
+	expect(t, e.get("/r/"+slug, e.alex), 200, `data-send-key="mod" data-send-key-touch="button"`)
+	expect(t, e.get("/settings/profile", e.alex), 200, "Sending messages", `name="send_key" value="mod" checked`)
+	if w := e.post("/settings/profile/prefs", e.alex, url.Values{"send_key": {"enter"}, "send_key_touch": {"enter"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("save: %d %s", w.Code, clip(w.Body.String()))
+	}
+	expect(t, e.get("/settings/profile?done=prefs", e.alex), 200, "Saved.", `name="send_key" value="enter" checked`, `name="send_key_touch" value="enter" checked`)
+	expect(t, e.get("/r/"+slug, e.alex), 200, `data-send-key="enter" data-send-key-touch="enter"`)
+	// Someone else keeps the default.
+	e.addMember(slug, e.alex, e.mina)
+	expect(t, e.get("/r/"+slug, e.mina), 200, `data-send-key="mod"`)
+	// Nonsense is refused.
+	if w := e.post("/settings/profile/prefs", e.alex, url.Values{"send_key": {"space"}, "send_key_touch": {"enter"}}); w.Code < 400 {
+		t.Fatalf("bad key saved: %d", w.Code)
+	}
+}

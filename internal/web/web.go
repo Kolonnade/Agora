@@ -276,6 +276,7 @@ func (u *UI) Register(mux *http.ServeMux) {
 
 	get("/settings/profile", u.profilePage)
 	post("/settings/profile/avatar", u.profileAvatar)
+	post("/settings/profile/prefs", u.profilePrefs)
 	post("/settings/profile/avatar/remove", u.profileAvatarRemove)
 
 	get("/admin/members", u.adminMembers)

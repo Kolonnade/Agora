@@ -25,6 +25,35 @@
           </dl>
         </div>
       </section>
+
+      <section class="card" aria-labelledby="p-sending" id="p-sending">
+        <div class="card-head"><h2 class="card-title" id="p-sending">Sending messages</h2></div>
+        <form class="card-body stack" method="post" action="/settings/profile/prefs">
+          <fieldset class="field">
+            <legend class="label">On a keyboard</legend>
+            <div class="choices">
+              <label class="choice"><input type="radio" name="send_key" value="mod"{{if eq .Prefs.SendKey "mod"}} checked{{end}}>
+                <span class="choice-body"><span class="choice-title"><kbd>⌘</kbd>/<kbd>Ctrl</kbd> <kbd>Return</kbd> sends</span><span class="choice-desc">Return adds a new line.</span></span></label>
+              <label class="choice"><input type="radio" name="send_key" value="enter"{{if eq .Prefs.SendKey "enter"}} checked{{end}}>
+                <span class="choice-body"><span class="choice-title"><kbd>Return</kbd> sends</span><span class="choice-desc">Shift Return adds a new line.</span></span></label>
+              <label class="choice"><input type="radio" name="send_key" value="shift"{{if eq .Prefs.SendKey "shift"}} checked{{end}}>
+                <span class="choice-body"><span class="choice-title"><kbd>Shift</kbd> <kbd>Return</kbd> sends</span><span class="choice-desc">Return adds a new line.</span></span></label>
+              <label class="choice"><input type="radio" name="send_key" value="alt"{{if eq .Prefs.SendKey "alt"}} checked{{end}}>
+                <span class="choice-body"><span class="choice-title"><kbd>⌥</kbd>/<kbd>Alt</kbd> <kbd>Return</kbd> sends</span><span class="choice-desc">Return adds a new line.</span></span></label>
+            </div>
+          </fieldset>
+          <fieldset class="field">
+            <legend class="label">On a phone or tablet</legend>
+            <div class="choices">
+              <label class="choice"><input type="radio" name="send_key_touch" value="button"{{if eq .Prefs.SendKeyTouch "button"}} checked{{end}}>
+                <span class="choice-body"><span class="choice-title">The Send button sends</span><span class="choice-desc">Return adds a new line.</span></span></label>
+              <label class="choice"><input type="radio" name="send_key_touch" value="enter"{{if eq .Prefs.SendKeyTouch "enter"}} checked{{end}}>
+                <span class="choice-body"><span class="choice-title">Return sends</span><span class="choice-desc">Use the Send button too; there's no way to add a new line.</span></span></label>
+            </div>
+          </fieldset>
+          <div><button class="btn btn-primary" type="submit">Save</button></div>
+        </form>
+      </section>
       {{end}}
     </div>
   </div>

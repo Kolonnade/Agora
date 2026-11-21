@@ -880,14 +880,42 @@
     on(ta, 'input', grow);
     if (ta.value) { grow(); }
 
-    // Return adds a line (on phones too); the Send button sends. On a
-    // keyboard, Cmd+Return sends.
-    on(ta, 'keydown', function (e) {
+    // The send key is the person's setting (Settings → Profile): on a
+    // keyboard "mod" (Cmd or Ctrl+Return, the default), "enter" (Return;
+    // Shift+Return adds a line), "shift" or "alt"; on a touch screen
+    // "button" (Return adds a line, the Send button sends) or "enter".
+    var mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || '');
+    var touch = !!(window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches);
+    var sendKey = touch ? (attr(form, 'data-send-key-touch') || 'button') : (attr(form, 'data-send-key') || 'mod');
+    function sends(e) {
       var enter = e.key === 'Enter' || e.keyCode === 13;
-      if (!enter || !e.metaKey || e.ctrlKey || e.isComposing || e.keyCode === 229) { return; }
+      if (!enter || e.isComposing || e.keyCode === 229) { return false; }
+      var mod = e.metaKey || e.ctrlKey;
+      switch (sendKey) {
+        case 'enter': return !mod && !e.shiftKey && !e.altKey;
+        case 'shift': return e.shiftKey && !mod && !e.altKey;
+        case 'alt': return e.altKey && !mod && !e.shiftKey;
+        case 'mod': return mod && !e.shiftKey && !e.altKey;
+      }
+      return false; // "button": Return adds a line
+    }
+    on(ta, 'keydown', function (e) {
+      if (!sends(e)) { return; }
       e.preventDefault();
       submit();
     });
+    (function () {
+      var h = $('.composer-hint', form);
+      if (!h) { return; }
+      var k = function (t) { return '<kbd>' + t + '</kbd>'; };
+      var html = {
+        mod: k(mac ? '\u2318' : 'Ctrl') + k('Return') + ' to send',
+        enter: k('Return') + ' to send \u00b7 ' + k('Shift') + k('Return') + ' for a new line',
+        shift: k('Shift') + k('Return') + ' to send',
+        alt: k(mac ? '\u2325' : 'Alt') + k('Return') + ' to send'
+      }[sendKey];
+      if (html) { h.innerHTML = html; }
+    })();
 
     // Esc clears the text (attachments stay). Esc again on the empty box,
     // or Cmd+Z, brings it back. The @ list, when open, takes Esc first.

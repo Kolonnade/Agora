@@ -13,6 +13,7 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/api"
 	"github.com/Kolonnade/Agora/internal/authz"
+	"github.com/Kolonnade/Agora/internal/store"
 )
 
 // Hosted agents: members backed by a coding-agent CLI. Every read and change
@@ -291,6 +292,8 @@ func agentNotice(r *http.Request) *notice {
 		return &notice{Kind: "success", Title: "Agent deleted.", Text: "It was disabled and removed from every room. Its messages stay."}
 	case "avatar":
 		return &notice{Kind: "success", Title: "Avatar updated."}
+	case "prefs":
+		return &notice{Kind: "success", Title: "Saved.", Text: "Message boxes use your send key once their page reloads."}
 	case "avatar-removed":
 		return &notice{Kind: "success", Title: "Avatar removed.", Text: "Initials show in its place."}
 	case "room-added":
@@ -935,6 +938,7 @@ type profileData struct {
 	Name   string
 	Handle string
 	Email  string
+	Prefs  store.Prefs
 }
 
 func (u *UI) profilePage(w http.ResponseWriter, r *http.Request, v *viewer) {
@@ -947,7 +951,12 @@ func (u *UI) renderProfile(w http.ResponseWriter, r *http.Request, v *viewer, st
 		u.serverError(w, r, err)
 		return
 	}
-	d := &profileData{Name: v.M.Name, Handle: v.M.Handle, Email: v.M.Email,
+	prefs, err := u.st.Prefs(r.Context(), v.M.ID)
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	d := &profileData{Name: v.M.Name, Handle: v.M.Handle, Email: v.M.Email, Prefs: prefs,
 		Avatar: avatarEditor{URL: localAvatar(v.M.Avatar), Initials: initials(v.M.Name, v.M.Handle), Action: "/settings/profile/avatar",
 			RemoveAction: "/settings/profile/avatar/remove", API: "/api/v1/me/avatar", Error: avatarErr}}
 	p := &page{Title: "Profile · Agora", Me: &v.M, Side: side, Heading: "Settings", Data: d}
@@ -955,6 +964,17 @@ func (u *UI) renderProfile(w http.ResponseWriter, r *http.Request, v *viewer, st
 		p.Notice = agentNotice(r)
 	}
 	u.render(w, r, status, "profile", p)
+}
+
+// profilePrefs saves how messages are sent.
+func (u *UI) profilePrefs(w http.ResponseWriter, r *http.Request, v *viewer) {
+	res := u.apiCall(r, "PATCH", "/api/v1/me/prefs", map[string]string{
+		"send_key": r.PostFormValue("send_key"), "send_key_touch": r.PostFormValue("send_key_touch")})
+	if !res.OK() {
+		u.apiFailure(w, r, res)
+		return
+	}
+	http.Redirect(w, r, "/settings/profile?done=prefs#p-sending", http.StatusSeeOther)
 }
 
 func (u *UI) profileAvatar(w http.ResponseWriter, r *http.Request, v *viewer) {

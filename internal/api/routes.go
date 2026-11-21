@@ -18,6 +18,8 @@ type Route struct {
 // Routes lists every endpoint, in the order the docs show them.
 var Routes = []Route{
 	{"GET", "/api/v1/me", "", false, "The caller: member, key label and scopes"},
+	{"GET", "/api/v1/me/prefs", "", false, "The caller's preferences: send_key, send_key_touch"},
+	{"PATCH", "/api/v1/me/prefs", "", false, "Change the caller's preferences (people only): send_key mod|enter|shift|alt, send_key_touch button|enter"},
 	{"GET", "/api/v1/rooms", authz.RoomsRead, false, "List rooms the caller belongs to"},
 	{"POST", "/api/v1/rooms", authz.RoomsCreate, false, "Create a room (and its storage bucket); the caller owns it"},
 	{"GET", "/api/v1/rooms/{room}", authz.RoomsRead, false, "One room"},
@@ -82,6 +84,8 @@ var Routes = []Route{
 func (a *API) routes() {
 	h := map[string]http.HandlerFunc{
 		"GET /api/v1/me":                               a.me,
+		"GET /api/v1/me/prefs":                         a.getPrefs,
+		"PATCH /api/v1/me/prefs":                       a.setPrefs,
 		"GET /api/v1/rooms":                            a.listRooms,
 		"POST /api/v1/rooms":                           a.createRoom,
 		"GET /api/v1/rooms/{room}":                     a.getRoom,

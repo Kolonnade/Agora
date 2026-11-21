@@ -31,6 +31,55 @@ func (a *API) me(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+func (a *API) getPrefs(w http.ResponseWriter, r *http.Request) {
+	p, err := a.st.Prefs(r.Context(), principal(r).MemberID)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"prefs": p})
+}
+
+func (a *API) setPrefs(w http.ResponseWriter, r *http.Request) {
+	p := principal(r)
+	if p.OwnerID != "" {
+		writeErr(w, http.StatusForbidden, "forbidden", "agents have no preferences")
+		return
+	}
+	var in struct {
+		SendKey      *string `json:"send_key"`
+		SendKeyTouch *string `json:"send_key_touch"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	cur, err := a.st.Prefs(r.Context(), p.MemberID)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	if in.SendKey != nil {
+		if !store.ValidSendKey(*in.SendKey, false) {
+			bad(w, "send_key must be mod, enter, shift or alt")
+			return
+		}
+		cur.SendKey = *in.SendKey
+	}
+	if in.SendKeyTouch != nil {
+		if !store.ValidSendKey(*in.SendKeyTouch, true) {
+			bad(w, "send_key_touch must be button or enter")
+			return
+		}
+		cur.SendKeyTouch = *in.SendKeyTouch
+	}
+	out, err := a.st.SetPrefs(r.Context(), p.MemberID, cur)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"prefs": out})
+}
+
 func (a *API) listRooms(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
 	rooms, err := a.st.RoomsFor(r.Context(), p.MemberID)

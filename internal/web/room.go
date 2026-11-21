@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -41,6 +42,9 @@ type composerData struct {
 	Placeholder string
 	Body        string
 	Error       string
+	// SendKey and SendKeyTouch are the viewer's send keys (store.Prefs).
+	SendKey      string
+	SendKeyTouch string
 }
 
 func roomURL(slug string) string { return "/r/" + url.PathEscape(slug) }
@@ -76,6 +80,7 @@ func (u *UI) room(w http.ResponseWriter, r *http.Request, v *viewer, threadID, c
 	}
 	data := &roomPageData{Composer: composerData{Action: base + "/messages", Room: rm.Slug, InputID: "composer-input",
 		Placeholder: "Message #" + rm.Slug}}
+	data.Composer.SendKey, data.Composer.SendKeyTouch = u.sendKeys(ctx, v)
 	for _, m := range msgs {
 		data.Msgs = append(data.Msgs, b.build(m))
 	}
@@ -146,6 +151,7 @@ func (u *UI) thread(r *http.Request, v *viewer, rc *roomContext, id string) (*th
 	b.next = base + "/t/" + root.ID
 	td := &threadData{Root: b.build(root), RoomURL: base, Count: plural(int64(root.ReplyCount), "reply", "replies"),
 		Composer: composerData{Action: base + "/messages", Room: rc.Room.Slug, ThreadID: root.ID, InputID: "thread-input", Placeholder: "Reply in thread"}}
+	td.Composer.SendKey, td.Composer.SendKeyTouch = u.sendKeys(r.Context(), v)
 	if root.ReplyCount == 0 {
 		td.Count = "No replies yet"
 	}
@@ -357,4 +363,13 @@ func guessType(name string) string {
 		return t
 	}
 	return "application/octet-stream"
+}
+
+// sendKeys are the viewer's send keys, or the defaults.
+func (u *UI) sendKeys(ctx context.Context, v *viewer) (string, string) {
+	p, err := u.st.Prefs(ctx, v.M.ID)
+	if err != nil {
+		p = store.DefaultPrefs
+	}
+	return p.SendKey, p.SendKeyTouch
 }
