@@ -659,6 +659,166 @@
     } catch (e) {}
   })();
 
+  // ── @ completion ───────────────────────────────────────────────────────
+  // Typing @ in a composer lists the room's members (people and agents);
+  // Up/Down choose, Return or Tab inserts "@handle ", Esc closes. The list
+  // is fetched once per room, on the first @.
+  var memberCache = {};
+  var mentionSeq = 0;
+  // The @word being typed before the caret: same left boundary as
+  // internal/mention (not after a letter, digit, _, ., @ or /).
+  var mentionAtRE = /(^|[^A-Za-z0-9_.@\/])@([A-Za-z0-9_-]*)$/;
+
+  function roomMembers(slug, cb) {
+    var c = memberCache[slug];
+    if (c && c.list) { cb(c.list); return; }
+    if (c) { c.waiting.push(cb); return; }
+    c = memberCache[slug] = { list: null, waiting: [cb] };
+    api('GET', '/api/v1/rooms/' + enc(slug) + '/members', null, function (err, data) {
+      var list = [];
+      if (!err && data && data.members) {
+        each(data.members, function (m) {
+          if (m.status && m.status !== 'active') { return; }
+          if (!m.handle || m.handle === me) { return; }
+          list.push({ handle: m.handle, name: m.name || m.handle, agent: m.kind === 'agent' });
+        });
+      } else {
+        delete memberCache[slug]; // try again on the next @
+      }
+      if (memberCache[slug]) { memberCache[slug].list = list; }
+      each(c.waiting, function (f) { f(list); });
+    });
+  }
+
+  function matchMembers(list, q) {
+    q = q.toLowerCase();
+    var first = [], second = [];
+    each(list, function (m) {
+      var h = m.handle.toLowerCase(), n = m.name.toLowerCase();
+      if (!q || h.indexOf(q) === 0) { first.push(m); return; }
+      var words = n.split(/\s+/);
+      for (var i = 0; i < words.length; i++) {
+        if (words[i].indexOf(q) === 0) { second.push(m); return; }
+      }
+      if (h.indexOf(q) > 0) { second.push(m); }
+    });
+    return first.concat(second).slice(0, 8);
+  }
+
+  function setupMentions(form, ta, slug, changed) {
+    if (!slug || !hasFetch) { return; }
+    var listId = 'mention-list-' + (++mentionSeq);
+    var box = d.createElement('ul');
+    box.className = 'mention-list';
+    box.id = listId;
+    box.setAttribute('role', 'listbox');
+    box.setAttribute('aria-label', 'Members to mention');
+    box.hidden = true;
+    var anchor = $('.composer-box', form) || form;
+    anchor.insertBefore(box, anchor.firstChild);
+    ta.setAttribute('aria-autocomplete', 'list');
+    ta.setAttribute('aria-controls', listId);
+    ta.setAttribute('aria-expanded', 'false');
+    var items = [], active = 0, start = -1;
+
+    function close() {
+      box.hidden = true;
+      items = [];
+      start = -1;
+      ta.setAttribute('aria-expanded', 'false');
+      ta.removeAttribute('aria-activedescendant');
+    }
+    function highlight(i) {
+      active = i;
+      each(box.children, function (li, j) {
+        li.className = 'mention-item' + (j === i ? ' is-active' : '');
+        li.setAttribute('aria-selected', j === i ? 'true' : 'false');
+      });
+      if (box.children[i]) { ta.setAttribute('aria-activedescendant', box.children[i].id); }
+    }
+    function pick(i) {
+      var m = items[i];
+      if (!m || start < 0) { return; }
+      var pos = ta.selectionStart;
+      var insert = '@' + m.handle + ' ';
+      ta.value = ta.value.slice(0, start) + insert + ta.value.slice(pos);
+      var caret = start + insert.length;
+      ta.setSelectionRange(caret, caret);
+      close();
+      changed();
+    }
+    function render(found) {
+      items = found;
+      box.innerHTML = '';
+      if (!found.length) { close(); return; }
+      each(found, function (m, i) {
+        var li = d.createElement('li');
+        li.id = listId + '-' + i;
+        li.setAttribute('role', 'option');
+        var name = d.createElement('span');
+        name.className = 'mention-item-name';
+        text(name, m.name);
+        var handle = d.createElement('span');
+        handle.className = 'mention-item-handle';
+        text(handle, '@' + m.handle);
+        li.appendChild(name);
+        li.appendChild(handle);
+        if (m.agent) {
+          var tag = d.createElement('span');
+          tag.className = 'via';
+          text(tag, 'agent');
+          li.appendChild(tag);
+        }
+        // mousedown, so the textarea keeps focus.
+        on(li, 'mousedown', function (e) { e.preventDefault(); pick(i); });
+        box.appendChild(li);
+      });
+      box.hidden = false;
+      ta.setAttribute('aria-expanded', 'true');
+      highlight(0);
+    }
+    function update() {
+      var pos = ta.selectionStart;
+      if (pos !== ta.selectionEnd) { close(); return; }
+      var m = mentionAtRE.exec(ta.value.slice(0, pos));
+      if (!m) { close(); return; }
+      var at = pos - m[2].length - 1;
+      roomMembers(slug, function (list) {
+        // The text may have changed while the list loaded.
+        var now = mentionAtRE.exec(ta.value.slice(0, ta.selectionStart));
+        if (!now || ta.selectionStart - now[2].length - 1 !== at) { return; }
+        start = at;
+        render(matchMembers(list, now[2]));
+      });
+    }
+
+    on(ta, 'input', update);
+    on(ta, 'click', update);
+    on(ta, 'keyup', function (e) {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') { update(); }
+    });
+    on(ta, 'blur', function () { window.setTimeout(close, 100); });
+    on(ta, 'keydown', function (e) {
+      if (box.hidden || !items.length || e.isComposing || e.keyCode === 229) { return; }
+      var k = e.key;
+      if (k === 'ArrowDown' || k === 'Down') {
+        e.preventDefault();
+        highlight((active + 1) % items.length);
+      } else if (k === 'ArrowUp' || k === 'Up') {
+        e.preventDefault();
+        highlight((active - 1 + items.length) % items.length);
+      } else if ((k === 'Enter' && !e.metaKey && !e.ctrlKey && !e.shiftKey) || (k === 'Tab' && !e.shiftKey)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        pick(active);
+      } else if (k === 'Escape' || k === 'Esc') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        close();
+      }
+    });
+  }
+
   function setupComposer(form) {
     var ta = $('textarea', form);
     var filesBox = $('[data-files]', form);
@@ -683,6 +843,10 @@
       on(ta, 'input', function () { draftSet(draft, ta.value); });
       on(window, 'pagehide', function () { draftSet(draft, ta.value); });
     }
+    setupMentions(form, ta, formRoom, function () {
+      grow();
+      if (draft) { draftSet(draft, ta.value); }
+    });
 
     function showError(msg) {
       if (!errBox) { return; }

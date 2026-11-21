@@ -596,6 +596,14 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .composer { flex: none; padding: var(--space-2) var(--space-4) var(--space-4); background: var(--bg-panel); }
 .composer-box { border: var(--border-w) solid var(--border-strong); border-radius: var(--radius-lg); background: var(--bg-panel); }
 .composer-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-subtle); }
+/* @ completion: a list of members above the message box. */
+.composer-box { position: relative; }
+.mention-list { position: absolute; left: 0; right: 0; bottom: 100%; z-index: 20; max-width: 420px; max-height: 280px; margin: 0 0 var(--space-1); padding: var(--space-1) 0; overflow-y: auto; list-style: none; border: var(--border-w) solid var(--border-strong); border-radius: var(--radius-lg); background: var(--bg-panel); box-shadow: var(--shadow); }
+.mention-item { display: flex; align-items: baseline; padding: 6px var(--space-3); cursor: pointer; }
+.mention-item > * + * { margin-left: var(--space-2); }
+.mention-item.is-active { background: var(--accent-subtle); }
+.mention-item-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.mention-item-handle { color: var(--text-muted); font-family: var(--font-mono); font-size: var(--fs-sm); white-space: nowrap; }
 .composer-files { display: flex; flex-wrap: wrap; padding: var(--space-2) var(--space-2) 0; }
 .composer-files > * { margin: 0 var(--space-2) var(--space-2) 0; }
 .composer-input { display: block; width: 100%; min-height: 40px; max-height: 40vh; padding: 10px var(--space-3) var(--space-1); border: 0; border-radius: var(--radius-lg); background: transparent; color: var(--text); font-family: var(--font); font-size: var(--fs-base); line-height: var(--lh); resize: none; -webkit-appearance: none; appearance: none; }
