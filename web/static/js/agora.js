@@ -870,6 +870,53 @@
       submit();
     });
 
+    // Esc clears the text (attachments stay). Esc again on the empty box,
+    // or Cmd+Z, brings it back. The @ list, when open, takes Esc first.
+    var hint = $('.composer-hint', form);
+    var hintHTML = hint ? hint.innerHTML : '';
+    var cleared = '';
+    var hintTimer = null;
+    function showHint(msg) {
+      if (!hint) { return; }
+      if (hintTimer) { window.clearTimeout(hintTimer); hintTimer = null; }
+      if (!msg) { hint.innerHTML = hintHTML; return; }
+      text(hint, msg);
+      hintTimer = window.setTimeout(function () { hintTimer = null; hint.innerHTML = hintHTML; }, 4000);
+    }
+    function replaceText(value) {
+      // Through the editing commands where they work, so Cmd+Z can undo.
+      ta.focus();
+      ta.select();
+      var ok = false;
+      try {
+        ok = value ? d.execCommand('insertText', false, value) : d.execCommand('delete');
+      } catch (e) { ok = false; }
+      if (!ok || ta.value !== value) {
+        ta.value = value;
+        var ev;
+        try { ev = new Event('input', { bubbles: true }); } catch (e2) { ev = d.createEvent('Event'); ev.initEvent('input', true, false); }
+        ta.dispatchEvent(ev);
+      }
+      grow();
+    }
+    on(ta, 'keydown', function (e) {
+      if (!(e.key === 'Escape' || e.key === 'Esc' || e.keyCode === 27) || e.isComposing || e.keyCode === 229) { return; }
+      if (ta.value) {
+        e.stopPropagation();
+        cleared = ta.value;
+        replaceText('');
+        showHint('Cleared. Press Esc again to restore.');
+      } else if (cleared) {
+        e.stopPropagation();
+        replaceText(cleared);
+        cleared = '';
+        showHint('');
+      }
+    });
+    on(ta, 'input', function () {
+      if (ta.value && cleared) { cleared = ''; showHint(''); }
+    });
+
     function pending() {
       for (var i = 0; i < uploads.length; i++) { if (uploads[i].state === 'uploading') { return true; } }
       return false;
