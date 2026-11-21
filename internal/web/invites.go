@@ -148,7 +148,7 @@ func (u *UI) joinSignedIn(w http.ResponseWriter, r *http.Request, v *viewer) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	if err := u.st.AddRoomMember(r.Context(), inv.RoomID, v.M.ID); err != nil && err != store.ErrNotFound {
+	if err := u.st.AddRoomMember(r.Context(), inv.RoomID, v.M.ID); err != nil && err != store.ErrNotFound && err != store.ErrRetired {
 		u.serverError(w, r, err)
 		return
 	}

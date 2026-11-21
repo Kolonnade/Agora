@@ -263,6 +263,8 @@ func (u *UI) Register(mux *http.ServeMux) {
 	post("/r/{room}/leave", u.leaveRoom)
 	post("/r/{room}/invites", u.createInvite)
 	post("/r/{room}/delete", u.deleteRoom)
+	post("/r/{room}/retire", u.retireRoom)
+	post("/r/{room}/unretire", u.unretireRoom)
 
 	u.registerInvites(mux) // GET /invite/{token}, /join/{code}, invites pages
 	post("/invite/{token}", u.acceptInvite)

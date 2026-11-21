@@ -46,7 +46,7 @@ func (a *API) post(p *authz.Principal, roomID string, in postIn) store.Post {
 }
 
 func (a *API) postMessage(w http.ResponseWriter, r *http.Request) {
-	rm, ok := a.room(w, r)
+	rm, ok := a.writableRoom(w, r)
 	if !ok {
 		return
 	}
@@ -116,21 +116,38 @@ func heldNotice(m store.Message) string {
 
 // message loads a message the caller may see.
 func (a *API) message(w http.ResponseWriter, r *http.Request) (store.Message, bool) {
+	m, _, ok := a.messageIn(w, r)
+	return m, ok
+}
+
+// messageIn loads a message the caller may see, and its room.
+func (a *API) messageIn(w http.ResponseWriter, r *http.Request) (store.Message, store.Room, bool) {
 	m, err := a.st.MessageByID(r.Context(), r.PathValue("id"))
 	if err != nil {
 		notFound(w)
+		return m, store.Room{}, false
+	}
+	rm, ok := a.roomByID(w, r, m.RoomID)
+	if !ok {
+		return m, rm, false
+	}
+	return m, rm, true
+}
+
+// writableMessage loads a message the caller may see in a room that is not
+// retired.
+func (a *API) writableMessage(w http.ResponseWriter, r *http.Request) (store.Message, bool) {
+	m, rm, ok := a.messageIn(w, r)
+	if ok && refuseRetired(w, rm) {
 		return m, false
 	}
-	if _, ok := a.roomByID(w, r, m.RoomID); !ok {
-		return m, false
-	}
-	return m, true
+	return m, ok
 }
 
 // continueHeld lets the agents a message held go on. Only a person may:
 // an agent (or its run token) can't lift a limit set on agents.
 func (a *API) continueHeld(w http.ResponseWriter, r *http.Request) {
-	m, ok := a.message(w, r)
+	m, ok := a.writableMessage(w, r)
 	if !ok {
 		return
 	}
@@ -195,7 +212,7 @@ func (a *API) messageByID(w http.ResponseWriter, r *http.Request, id string) (st
 }
 
 func (a *API) editMessage(w http.ResponseWriter, r *http.Request) {
-	m, ok := a.message(w, r)
+	m, ok := a.writableMessage(w, r)
 	if !ok {
 		return
 	}
@@ -223,7 +240,7 @@ func (a *API) editMessage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) deleteMessage(w http.ResponseWriter, r *http.Request) {
-	m, ok := a.message(w, r)
+	m, ok := a.writableMessage(w, r)
 	if !ok {
 		return
 	}
@@ -394,7 +411,7 @@ func (a *API) createTask(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, tr := range tm.Rooms {
-			if x, err := a.st.RoomFor(r.Context(), tr.ID, p.MemberID); err == nil && p.AllowsRoom(x.ID) {
+			if x, err := a.st.RoomFor(r.Context(), tr.ID, p.MemberID); err == nil && p.AllowsRoom(x.ID) && !x.Retired() {
 				rm = x
 				break
 			}
@@ -405,6 +422,9 @@ func (a *API) createTask(w http.ResponseWriter, r *http.Request) {
 		}
 	default:
 		bad(w, "team or room is required")
+		return
+	}
+	if refuseRetired(w, rm) {
 		return
 	}
 	if !p.Has(authz.MessagesWrite) {
@@ -437,6 +457,24 @@ func (a *API) createTask(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"task": t, "message": msg})
 }
 
+// taskRoomRetired refuses (409 room_retired) work on a task announced in a
+// retired room: its thread, where the work is discussed, is read-only.
+// Moving it to another room of its team (PATCH {room}) lets it go on.
+// what is what was refused ("claimed", "given a note").
+func (a *API) taskRoomRetired(w http.ResponseWriter, r *http.Request, t store.Task, what string) bool {
+	err := a.st.RoomWritable(r.Context(), t.RoomID)
+	if err == nil {
+		return false
+	}
+	if !errors.Is(err, store.ErrRetired) {
+		a.fail(w, r, err)
+		return true
+	}
+	writeErr(w, http.StatusConflict, "room_retired", "task "+t.ID+" is announced in #"+t.Room+", which is retired and read-only, so it can't be "+what+
+		" there; move it to another room of team "+t.Team+" first (PATCH /api/v1/tasks/"+t.ID+" with {\"room\": ...})")
+	return true
+}
+
 // task loads a task the caller may see: one of their teams'.
 func (a *API) task(w http.ResponseWriter, r *http.Request) (store.Task, bool) {
 	t, err := a.st.Task(r.Context(), r.PathValue("id"))
@@ -466,7 +504,7 @@ func (a *API) getTask(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) claimTask(w http.ResponseWriter, r *http.Request) {
 	t, ok := a.task(w, r)
-	if !ok {
+	if !ok || a.taskRoomRetired(w, r, t, "claimed") {
 		return
 	}
 	p := principal(r)
@@ -527,6 +565,17 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := t
+	// A task whose room is retired can change status (done, cancelled…)
+	// from anywhere, but can't be claimed or noted in its read-only thread
+	// unless this request moves it out first.
+	if in.Team == nil && in.Room == "" {
+		if in.Status != nil && *in.Status == "claimed" && t.Status != "claimed" && a.taskRoomRetired(w, r, t, "claimed") {
+			return
+		}
+		if strings.TrimSpace(in.Note) != "" && a.taskRoomRetired(w, r, t, "given a note") {
+			return
+		}
+	}
 	switch {
 	case in.Team != nil:
 		var ok bool
@@ -558,7 +607,7 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 	// status note with no note is recorded there too, as a notice that
 	// wakes nobody.
 	inRoom := false
-	if p.AllowsRoom(t.RoomID) {
+	if p.AllowsRoom(t.RoomID) && a.st.RoomWritable(r.Context(), t.RoomID) == nil {
 		inRoom, _ = a.st.IsRoomMember(r.Context(), t.RoomID, p.MemberID)
 	}
 	note := strings.TrimSpace(in.Note)

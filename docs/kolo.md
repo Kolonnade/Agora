@@ -127,7 +127,16 @@ The member the key acts as, the key's label, its mention, scopes and room allowl
 kolo rooms [--json]
 ```
 
-The rooms you belong to, with unread and mention counts.
+The rooms you belong to, with unread and mention counts. A retired room is marked `(retired)`.
+
+### room
+
+```
+kolo room retire <room> [--json]
+kolo room unretire <room> [--json]
+```
+
+`retire` archives a room: it becomes read-only (no new messages, replies, edits, uploads, pins, tasks, claims or invites, and no agent runs) and is kept, still readable and searchable. Nothing is deleted. The room's owner can retire it, and so can a team's PM for a work room it opened. `unretire` opens it again (owner only). See [teams](teams.md#retiring-rooms).
 
 ### read
 

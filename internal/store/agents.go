@@ -560,7 +560,7 @@ func (s *Store) ExpireQueuedRuns(ctx context.Context, ttl time.Duration) (int, e
 	err := s.tx(ctx, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `WITH stale AS (
 			SELECT x.id, m.handle, `+runnerOnlineSQL("m.owner_id", "g.runtime")+` AS online,
-				(m.status = 'active' AND r.status = 'active' AND EXISTS (SELECT 1 FROM room_members rm WHERE rm.room_id = x.room_id AND rm.member_id = x.agent_id)) AS can_run
+				(m.status = 'active' AND r.status = 'active' AND r.retired_at IS NULL AND EXISTS (SELECT 1 FROM room_members rm WHERE rm.room_id = x.room_id AND rm.member_id = x.agent_id)) AS can_run
 			FROM agent_runs x JOIN members m ON m.id = x.agent_id JOIN agents g ON g.member_id = m.id JOIN rooms r ON r.id = x.room_id
 			WHERE x.status = 'queued' AND x.created_at < now() - make_interval(secs => $1)
 			FOR UPDATE OF x SKIP LOCKED)
@@ -653,7 +653,7 @@ func (s *Store) ClaimRun(ctx context.Context, runnerKeyID, ownerID string, runti
 		err = tx.QueryRow(ctx, `SELECT x.id, x.agent_id, x.attempts FROM agent_runs x
 			JOIN members m ON m.id = x.agent_id AND m.status = 'active'
 			JOIN agents g ON g.member_id = x.agent_id
-			JOIN rooms r ON r.id = x.room_id AND r.status = 'active'
+			JOIN rooms r ON r.id = x.room_id AND r.status = 'active' AND r.retired_at IS NULL
 			JOIN room_members rm ON rm.room_id = x.room_id AND rm.member_id = x.agent_id
 			WHERE x.status = 'queued' AND m.owner_id = $1 AND g.runtime = ANY($2)
 			  AND NOT EXISTS (SELECT 1 FROM agent_runs y WHERE y.agent_id = x.agent_id AND y.status = 'running')

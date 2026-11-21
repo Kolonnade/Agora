@@ -178,7 +178,18 @@
         </div>
       </section>
 
-      {{if $room.IsOwner}}<section class="card card-danger" aria-labelledby="s-danger" id="s-danger">
+      {{if $room.IsOwner}}<section class="card" aria-labelledby="s-retire" id="s-retire">
+        <div class="card-head"><h2 class="card-title" id="s-retire">Retire</h2></div>
+        {{if $room.Retired}}<div class="card-body row spread">
+          <p class="measure">This room is retired: archived and read-only since <time datetime="{{$room.RetiredISO}}">{{$room.RetiredOn}}</time>. Un-retire it to post in it again.</p>
+          <form method="post" action="/r/{{pathEscape $room.Slug}}/unretire"><button class="btn" type="submit">Un-retire</button></form>
+        </div>{{else}}<form class="card-body row spread" method="post" action="/r/{{pathEscape $room.Slug}}/retire">
+          <p class="measure">Retiring archives <strong>{{$room.Name}}</strong>: it becomes read-only (no new messages, replies, files, pins, tasks or invites, and no agent runs) and moves to the Retired list. Nothing is deleted: everyone can still read, search and download from it, and you can un-retire it at any time.</p>
+          <button class="btn" type="submit">{{icon "clock"}}Retire room</button>
+        </form>{{end}}
+      </section>
+
+      <section class="card card-danger" aria-labelledby="s-danger" id="s-danger">
         <div class="card-head"><h2 class="card-title" id="s-danger">Danger zone</h2></div>
         <form class="card-body stack" method="post" action="/r/{{pathEscape $room.Slug}}/delete" data-confirm-form>
           <div>

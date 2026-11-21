@@ -35,7 +35,7 @@
       <section class="card" aria-labelledby="s-team-rooms">
         <div class="card-head"><h2 class="card-title" id="s-team-rooms">Rooms · {{len .Rooms}}</h2></div>
         <div class="card-body stack-sm">
-          {{if .Rooms}}<p>{{range $i, $r := .Rooms}}{{if $i}}, {{end}}<a class="mono" href="/r/{{pathEscape $r.Slug}}">#{{$r.Slug}}</a>{{if $r.OpenedBy}} <span class="text-muted">(work room, opened by @{{$r.OpenedBy}})</span>{{end}}{{end}}</p>{{else}}<p class="text-muted">No rooms are linked to this team.</p>{{end}}
+          {{if .Rooms}}<p>{{range $i, $r := .Rooms}}{{if $i}}, {{end}}<a class="mono" href="/r/{{pathEscape $r.Slug}}">#{{$r.Slug}}</a>{{if $r.OpenedBy}} <span class="text-muted">(work room, opened by @{{$r.OpenedBy}})</span>{{end}}{{if $r.RetiredAt}} <span class="text-muted">(retired)</span>{{end}}{{end}}</p>{{else}}<p class="text-muted">No rooms are linked to this team.</p>{{end}}
           <p class="hint">A room's owner links it to a team in the room's settings. A linked room's Tasks tab shows this team's tasks.</p>
         </div>
       </section>
@@ -87,6 +87,11 @@
               <label class="label" for="team-idle">Idle minutes before an idle check</label>
               <input class="input" id="team-idle" name="idle_minutes" type="number" min="0" max="1440" value="{{.Idle}}" aria-describedby="team-idle-hint">
               <span class="hint" id="team-idle-hint">When the agent working a claimed task has had no run, status note or message in the task's thread for this long, the PM is woken to check on it. 0 turns idle checks off.</span>
+            </div>
+            <div class="field">
+              <label class="label" for="team-retire">Quiet days before a finished work room is retired</label>
+              <input class="input" id="team-retire" name="retire_after_days" type="number" min="0" max="365" value="{{.Retire}}" aria-describedby="team-retire-hint">
+              <span class="hint" id="team-retire-hint">A work room the PM opened is retired (archived, read-only and kept) once every task it was opened for is done or cancelled and nothing has happened in it for this many days. 0 (the default) turns this off.</span>
             </div>
             <div><button class="btn btn-primary" type="submit">Save PM</button></div>
           </form>{{end}}

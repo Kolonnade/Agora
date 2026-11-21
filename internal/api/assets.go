@@ -56,7 +56,7 @@ func cleanFilename(s string) string {
 }
 
 func (a *API) createAsset(w http.ResponseWriter, r *http.Request) {
-	rm, ok := a.room(w, r)
+	rm, ok := a.writableRoom(w, r)
 	if !ok {
 		return
 	}
@@ -127,7 +127,7 @@ func (a *API) uploadContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rm, ok := a.roomByID(w, r, as.RoomID)
-	if !ok {
+	if !ok || refuseRetired(w, rm) {
 		return
 	}
 	if as.Status != "pending" {
@@ -271,7 +271,7 @@ func (a *API) download(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) deleteAsset(w http.ResponseWriter, r *http.Request) {
 	as, rm, ok := a.asset(w, r)
-	if !ok {
+	if !ok || refuseRetired(w, rm) {
 		return
 	}
 	if as.UploaderID != principal(r).MemberID && rm.Role != "owner" {

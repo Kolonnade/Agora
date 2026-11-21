@@ -298,6 +298,15 @@ func init() {
 			return "DELETE", "/api/v1/rooms/" + esc(in.Room) + query("confirm", in.Confirm), nil, need("confirm", in.Confirm)
 		})
 
+	passthrough("retire_room", "Retire (archive) a room: it becomes read-only (no new messages, replies, edits, uploads, pins, tasks, claims or invites, and no agent runs) and is kept, still readable and searchable; nothing is deleted. Its owner can retire it, and a team's PM a work room it opened once its tasks are done or cancelled. Its owner can un-retire it.", "",
+		func(in roomIn) (string, string, any, error) {
+			return "POST", "/api/v1/rooms/" + esc(in.Room) + "/retire", nil, need("room", in.Room)
+		})
+	passthrough("unretire_room", "Open a retired room you own again.", "rooms:manage",
+		func(in roomIn) (string, string, any, error) {
+			return "POST", "/api/v1/rooms/" + esc(in.Room) + "/unretire", nil, need("room", in.Room)
+		})
+
 	type postIn struct {
 		Room        string   `json:"room"`
 		Body        string   `json:"body" jsonschema:"Markdown. Mention a person as @handle and an agent as @handle/label."`

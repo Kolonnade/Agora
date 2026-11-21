@@ -91,6 +91,7 @@ type teamData struct {
 	PMChoices []roomChoice
 	Lull      int
 	Idle      int
+	Retire    int // quiet days before a finished work room is retired (0024)
 	PMError   string
 	// Moving every task (or those with a status) to another team.
 	MoveError string
@@ -123,7 +124,7 @@ func (u *UI) renderTeam(w http.ResponseWriter, r *http.Request, v *viewer, statu
 	}
 	d.TaskCount = plural(int64(len(tasks)), "task", "tasks")
 	// Task cards name people as the room pages do, from the team's members.
-	rc := &roomContext{ByID: map[string]store.RoomMember{}, ByHandl: map[string]store.RoomMember{}, MyTeams: map[string]bool{t.ID: true}}
+	rc := &roomContext{ByID: map[string]store.RoomMember{}, ByHandl: map[string]store.RoomMember{}, MyTeams: map[string]bool{t.ID: true}, Team: &t}
 	for _, m := range ms {
 		rm := store.RoomMember{Member: m.Member, Role: m.Role}
 		rc.ByID[m.ID], rc.ByHandl[m.Handle] = rm, rm
@@ -163,10 +164,16 @@ func (u *UI) renderTeam(w http.ResponseWriter, r *http.Request, v *viewer, statu
 	if d.Idle == 0 && d.PMError == "" {
 		d.Idle = t.IdleMinutes
 	}
+	if d.Retire == 0 && d.PMError == "" {
+		d.Retire = t.RetireAfterDays
+	}
 	board := u.taskBoard(r, v, rc, t.ID, tasks, d.URL, form)
 	// A task is announced in one of the team's rooms; offer those the
 	// viewer is in.
 	for _, tr := range t.Rooms {
+		if tr.RetiredAt != nil {
+			continue // read-only: no new tasks there
+		}
 		if in, _ := u.st.IsRoomMember(ctx, tr.ID, v.M.ID); in {
 			board.Rooms = append(board.Rooms, roomChoice{Slug: tr.Slug, Name: tr.Name, Selected: tr.Slug == form.Room})
 		}
@@ -231,13 +238,21 @@ func (u *UI) updateTeamPM(w http.ResponseWriter, r *http.Request, v *viewer) {
 		}
 		body["idle_minutes"] = idle
 	}
+	retire := 0
+	if raw := strings.TrimSpace(r.PostFormValue("retire_after_days")); raw != "" {
+		if retire, err = strconv.Atoi(raw); err != nil {
+			u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{PMError: "Enter the quiet days before a finished work room is retired, 0 to 365.", Lull: minutes, Idle: idle}, taskForm{})
+			return
+		}
+		body["retire_after_days"] = retire
+	}
 	res := u.apiCall(r, "PATCH", u.teamPath(r), body)
 	if !res.OK() {
 		if res.Status == http.StatusForbidden && !strings.Contains(res.Message(), "answers only") || res.Status == http.StatusNotFound && !strings.Contains(res.Message(), "handle") {
 			u.apiFailure(w, r, res)
 			return
 		}
-		u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{PMError: res.Message(), Lull: minutes, Idle: idle}, taskForm{})
+		u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{PMError: res.Message(), Lull: minutes, Idle: idle, Retire: retire}, taskForm{})
 		return
 	}
 	http.Redirect(w, r, teamURL(r.PathValue("team"))+"?done=saved#s-team-pm", http.StatusSeeOther)

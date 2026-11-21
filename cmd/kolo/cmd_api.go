@@ -60,7 +60,8 @@ func cmdWhoami(a *app, args []string) error {
 
 const helpRooms = `usage: kolo rooms [--json]
 
-Lists the rooms you belong to with unread counts.
+Lists the rooms you belong to with unread counts. A retired room (archived,
+read-only) is marked.
 `
 
 func cmdRooms(a *app, args []string) error {
@@ -81,6 +82,8 @@ func cmdRooms(a *app, args []string) error {
 			Unread   int64  `json:"unread"`
 			Mentions int64  `json:"mentions"`
 			Role     string `json:"role"`
+			// A retired room: archived and read-only.
+			RetiredAt *time.Time `json:"retired_at"`
 		} `json:"rooms"`
 	}
 	raw, err := c.JSON(a.ctx, "GET", "/api/v1/rooms", nil, &out)
@@ -104,6 +107,9 @@ func cmdRooms(a *app, args []string) error {
 		topic := ""
 		if r.Topic != "" {
 			topic = "  — " + r.Topic
+		}
+		if r.RetiredAt != nil {
+			extra += "  (retired)"
 		}
 		a.printf("#%-20s %s%s%s\n", r.Slug, r.Name, topic, extra)
 	}

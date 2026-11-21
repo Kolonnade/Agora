@@ -97,6 +97,10 @@
       {{if .Rooms}}<ul class="room-list" aria-labelledby="rooms-label">
       {{range .Rooms}}<li><a class="room-link{{if or .Unread .Mentions}} is-unread{{end}}" href="/r/{{pathEscape .Slug}}" data-room-id="{{.ID}}" data-unread="{{.Unread}}" data-mentions="{{.Mentions}}"{{if .Current}} aria-current="page"{{end}}>{{icon "hash"}}<span class="room-name">{{.Name}}</span>{{if .Mentions}}<span class="count count-mention">@{{.Mentions}}<span class="sr-only"> mentions</span></span>{{else if .Unread}}<span class="count">{{.Unread}}<span class="sr-only"> unread</span></span>{{end}}</a></li>
       {{end}}</ul>{{else}}<p class="text-faint text-sm sidebar-empty">No rooms yet.</p>{{end}}
+      {{if .Retired}}<div class="sidebar-label"><span id="retired-label">Retired</span></div>
+      <ul class="room-list room-list-retired" aria-labelledby="retired-label">
+      {{range .Retired}}<li><a class="room-link is-retired" href="/r/{{pathEscape .Slug}}" data-room-id="{{.ID}}" data-unread="0" data-mentions="0"{{if .Current}} aria-current="page"{{end}} title="Retired: archived and read-only">{{icon "hash"}}<span class="room-name">{{.Name}}</span></a></li>
+      {{end}}</ul>{{end}}
     </div>{{end}}
 
 {{/* Room header with tabs. */}}
@@ -105,9 +109,13 @@
       <a class="icon-btn only-phone" href="#sidebar" aria-label="Rooms" title="Rooms" data-open-sidebar>{{icon "menu"}}</a>
       <h1 class="room-title">{{icon "hash"}}<span data-room-name>{{.Room.Name}}</span></h1>
       <p class="room-topic" data-room-topic>{{if .Room.Topic}}{{.Room.Topic}}{{else}}No topic yet.{{end}}</p>
-      <div class="room-head-side hide-phone"><a class="side-count" href="/r/{{pathEscape .Room.Slug}}/settings#s-members">{{icon "users"}}{{plural (int64 .Room.Members) "member" "members"}}</a><a class="btn btn-sm" href="/r/{{pathEscape .Room.Slug}}/settings#s-agents">{{icon "agent"}}Add agent</a></div>
+      <div class="room-head-side hide-phone"><a class="side-count" href="/r/{{pathEscape .Room.Slug}}/settings#s-members">{{icon "users"}}{{plural (int64 .Room.Members) "member" "members"}}</a>{{if not .Room.Retired}}<a class="btn btn-sm" href="/r/{{pathEscape .Room.Slug}}/settings#s-agents">{{icon "agent"}}Add agent</a>{{end}}</div>
       <a class="icon-btn only-phone room-head-members" href="/r/{{pathEscape .Room.Slug}}/settings#s-members" aria-label="Members and agents" title="Members and agents">{{icon "users"}}</a>
     </div>
+    {{if .Room.Retired}}<div class="room-retired" role="status">
+      <p>{{icon "clock"}}<strong>Retired{{with .Room.RetiredBy}} by @{{.}}{{end}} on <time datetime="{{.Room.RetiredISO}}">{{.Room.RetiredOn}}</time>.</strong> This room is archived and read-only: you can read, search and download, but nothing new can be posted. To keep working on one of its tasks, move it to another room of its team.</p>
+      {{if .Room.IsOwner}}<form method="post" action="/r/{{pathEscape .Room.Slug}}/unretire"><button class="btn btn-sm" type="submit">Un-retire</button></form>{{end}}
+    </div>{{end}}
     <nav class="tabs" aria-label="Room sections">
       <a class="tab" href="/r/{{pathEscape .Room.Slug}}"{{if eq .Tab "chat"}} aria-current="page"{{end}}>Chat</a>
       {{if .Room.HasTasks}}<a class="tab" href="/r/{{pathEscape .Room.Slug}}/tasks"{{if eq .Tab "tasks"}} aria-current="page"{{end}}>Tasks{{if .Room.OpenTasks}}<span class="count" data-open-tasks>{{.Room.OpenTasks}}<span class="sr-only"> unfinished</span></span>{{end}}</a>{{end}}

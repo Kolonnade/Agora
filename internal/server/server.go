@@ -359,11 +359,13 @@ func (s *Server) ExpireRuns(ctx context.Context, ttl time.Duration) {
 
 // deletionWorker finishes room deletions: every object of every asset (cache
 // evicted first), then the bucket, then the rows. It is idempotent, so a
-// restart resumes where it left off.
+// restart resumes where it left off. Each pass also retires finished work
+// rooms (RetireRooms).
 func (s *Server) deletionWorker(ctx context.Context) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
 	for {
+		s.RetireRooms(ctx, time.Now())
 		s.DeleteRooms(ctx)
 		s.sweepPending(ctx)
 		select {

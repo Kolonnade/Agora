@@ -122,7 +122,7 @@ func (a *API) createTeam(w http.ResponseWriter, r *http.Request) {
 	roomID := ""
 	if in.Room != "" {
 		rm, ok := a.roomByID(w, r, in.Room)
-		if !ok || !ownerOnly(w, rm) {
+		if !ok || !ownerOnly(w, rm) || refuseRetired(w, rm) {
 			return
 		}
 		if rm.Team != nil {
@@ -175,6 +175,9 @@ func (a *API) updateTeam(w http.ResponseWriter, r *http.Request) {
 		PM          *string `json:"pm"` // an agent's handle; "" clears it
 		LullMinutes *int    `json:"lull_minutes"`
 		IdleMinutes *int    `json:"idle_minutes"`
+		// RetireAfterDays: retire a work room once its tasks are all done
+		// or cancelled and it has been quiet this many days (0 is off).
+		RetireAfterDays *int `json:"retire_after_days"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -185,6 +188,10 @@ func (a *API) updateTeam(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.IdleMinutes != nil && (*in.IdleMinutes < 0 || *in.IdleMinutes > 1440) {
 		bad(w, "idle_minutes must be 0 (off) to 1440")
+		return
+	}
+	if in.RetireAfterDays != nil && (*in.RetireAfterDays < 0 || *in.RetireAfterDays > 365) {
+		bad(w, "retire_after_days must be 0 (off) to 365")
 		return
 	}
 	pmID := ""
@@ -218,6 +225,12 @@ func (a *API) updateTeam(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.IdleMinutes != nil {
 		if err := a.st.SetTeamIdle(r.Context(), t.ID, *in.IdleMinutes); err != nil {
+			a.fail(w, r, err)
+			return
+		}
+	}
+	if in.RetireAfterDays != nil {
+		if err := a.st.SetTeamRetire(r.Context(), t.ID, *in.RetireAfterDays); err != nil {
 			a.fail(w, r, err)
 			return
 		}

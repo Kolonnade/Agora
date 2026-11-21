@@ -19,7 +19,9 @@ import (
 // --- sidebar ---
 
 type sidebarView struct {
-	Rooms   []sideRoom
+	Rooms []sideRoom
+	// Retired are the viewer's retired rooms (0024), listed apart.
+	Retired []sideRoom
 	Section string // keys, activity, admin, new
 	IsAdmin bool
 	// Connect points a member with no runner yet at the one-command setup.
@@ -47,6 +49,10 @@ func (u *UI) sidebar(ctx context.Context, v *viewer, current, section string) (*
 		if s.Current {
 			s.Unread, s.Mentions = 0, 0
 		}
+		if rm.Retired() {
+			sb.Retired = append(sb.Retired, s)
+			continue
+		}
 		sb.Rooms = append(sb.Rooms, s)
 	}
 	return sb, rooms, nil
@@ -69,6 +75,10 @@ type roomView struct {
 	HasTasks       bool
 	// Pins is how many pinned notes the room has.
 	Pins int
+	// A retired room (0024) is archived and read-only: retired by
+	// RetiredBy on RetiredOn.
+	Retired                          bool
+	RetiredBy, RetiredOn, RetiredISO string
 }
 
 // roomContext is what every room page loads: the room, its members and tasks.
@@ -89,6 +99,22 @@ type roomContext struct {
 	Pins   []store.Pin
 	Pinned map[string]string
 	View   *roomView
+}
+
+// roomRetired reports whether roomID (a task's room) is retired (0024):
+// read-only, so its tasks can't be claimed there.
+func (rc *roomContext) roomRetired(roomID string) bool {
+	if rc.Room.ID == roomID {
+		return rc.Room.Retired()
+	}
+	if rc.Team != nil {
+		for _, tr := range rc.Team.Rooms {
+			if tr.ID == roomID {
+				return tr.RetiredAt != nil
+			}
+		}
+	}
+	return false
 }
 
 func (u *UI) loadRoom(ctx context.Context, v *viewer, ref string) (*roomContext, error) {
@@ -149,6 +175,14 @@ func (u *UI) loadRoom(ctx context.Context, v *viewer, ref string) (*roomContext,
 		IsOwner: rm.Role == "owner", Bucket: rm.Bucket, BytesUsed: rm.BytesUsed, LastSeq: rm.LastSeq, TotalTasks: len(ts), HasTasks: rc.Team != nil, Pins: len(rc.Pins)}
 	if rm.Team != nil {
 		rc.View.Team = *rm.Team
+	}
+	if rm.Retired() {
+		rc.View.Retired = true
+		if rm.RetiredBy != nil {
+			rc.View.RetiredBy = *rm.RetiredBy
+		}
+		rc.View.RetiredOn = rm.RetiredAt.In(v.Loc).Format("Mon 2 Jan 2006")
+		rc.View.RetiredISO = rm.RetiredAt.UTC().Format(time.RFC3339)
 	}
 	if rc.Team != nil {
 		rc.View.TeamName = rc.Team.Name
@@ -397,11 +431,11 @@ func (b *msgBuilder) build(m store.Message) msgView {
 	}
 	base := "/r/" + url.PathEscape(rc.Room.Slug)
 	mv.ThreadURL = base + "/t/" + m.ID
-	if m.ThreadID == nil && rc.Team != nil {
+	if m.ThreadID == nil && rc.Team != nil && !rc.Room.Retired() {
 		mv.TaskURL = base + "/tasks?from=" + m.ID + "#new"
 	}
 	mv.Next = b.next
-	if !m.Deleted {
+	if !m.Deleted && !rc.Room.Retired() {
 		if id, ok := rc.Pinned[m.ID]; ok {
 			mv.Pinned, mv.UnpinURL = true, base+"/pins/"+url.PathEscape(id)+"/remove"
 		} else {
@@ -441,7 +475,7 @@ func (b *msgBuilder) build(m store.Message) msgView {
 	}
 	if m.NeedsHuman {
 		mv.NeedsHuman = b.needsHuman(m)
-		if b.mayContinue(m) {
+		if b.mayContinue(m) && !rc.Room.Retired() {
 			mv.ContinueURL = roomURL(rc.Room.Slug) + "/m/" + url.PathEscape(m.ID) + "/continue"
 		}
 	}
@@ -576,7 +610,7 @@ func (u *UI) taskView(v *viewer, rc *roomContext, t store.Task, _ bool) taskView
 			tv.NoteMeta = when(t.StatusNoteAt.In(v.Loc), now)
 		}
 	}
-	if t.Status == "open" && tv.Editable {
+	if t.Status == "open" && tv.Editable && !rc.roomRetired(t.RoomID) {
 		tv.Claimable = true
 		tv.Action = "/tasks/" + t.ID + "/claim"
 	}

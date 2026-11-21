@@ -58,7 +58,7 @@ func (a *API) pinFail(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 func (a *API) createPin(w http.ResponseWriter, r *http.Request) {
-	rm, ok := a.room(w, r)
+	rm, ok := a.writableRoom(w, r)
 	if !ok {
 		return
 	}
@@ -97,14 +97,15 @@ func (a *API) createPin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"pin": pin})
 }
 
-// pin loads a pin in a room the caller may see.
+// pin loads a pin in a room the caller may see and change (not retired).
 func (a *API) pin(w http.ResponseWriter, r *http.Request) (store.Pin, bool) {
 	pin, err := a.st.PinByID(r.Context(), r.PathValue("id"))
 	if err != nil {
 		notFound(w)
 		return pin, false
 	}
-	if _, ok := a.roomByID(w, r, pin.RoomID); !ok {
+	rm, ok := a.roomByID(w, r, pin.RoomID)
+	if !ok || refuseRetired(w, rm) {
 		return pin, false
 	}
 	return pin, true

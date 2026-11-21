@@ -190,6 +190,7 @@ func init() {
 		"connect":  {cmdConnect, helpConnect},
 		"whoami":   {cmdWhoami, helpWhoami},
 		"rooms":    {cmdRooms, helpRooms},
+		"room":     {cmdRoom, helpRoom},
 		"read":     {cmdRead, helpRead},
 		"post":     {cmdPost, helpPost},
 		"upload":   {cmdUpload, helpUpload},
@@ -240,6 +241,7 @@ Setup
 
 Rooms and messages
   rooms                            rooms you belong to
+  room retire|unretire <room>      archive a room (read-only, kept), or open it again
   read <room>                      read messages (--thread id, --since seq)
   post <room> <body | ->           post a message (--thread id, --attach file ...)
   search <query>                   full-text search (--room)

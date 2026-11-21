@@ -239,6 +239,8 @@ func (a *API) fail(w http.ResponseWriter, r *http.Request, err error) {
 		notFound(w)
 	case errors.Is(err, store.ErrConflict):
 		writeErr(w, http.StatusConflict, "conflict", "conflict")
+	case errors.Is(err, store.ErrRetired):
+		writeErr(w, http.StatusConflict, "room_retired", "this room is retired: archived and read-only; its owner can un-retire it")
 	case errors.Is(err, context.Canceled):
 	default:
 		a.log.Error("api", "method", r.Method, "path", r.URL.Path, "err", err)
@@ -314,6 +316,29 @@ func (a *API) room(w http.ResponseWriter, r *http.Request) (store.Room, bool) {
 		return rm, false
 	}
 	return rm, true
+}
+
+// writableRoom loads a room as room does and refuses a retired one: it is
+// read-only (409 room_retired).
+func (a *API) writableRoom(w http.ResponseWriter, r *http.Request) (store.Room, bool) {
+	rm, ok := a.room(w, r)
+	if ok && refuseRetired(w, rm) {
+		return rm, false
+	}
+	return rm, ok
+}
+
+// refuseRetired answers 409 room_retired when rm is retired.
+func refuseRetired(w http.ResponseWriter, rm store.Room) bool {
+	if rm.RetiredAt == nil {
+		return false
+	}
+	writeErr(w, http.StatusConflict, "room_retired", retiredMessage(rm))
+	return true
+}
+
+func retiredMessage(rm store.Room) string {
+	return "room #" + rm.Slug + " is retired: archived and read-only. Its owner can un-retire it (POST /api/v1/rooms/" + rm.Slug + "/unretire)"
 }
 
 // roomByID is room for an id that came from another record.

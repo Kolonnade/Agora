@@ -379,6 +379,21 @@ func TestMCPTools(t *testing.T) {
 	if err == nil && !res2.IsError {
 		t.Fatal("delete_room callable without rooms:delete")
 	}
+	// Retiring a room (0024): the room's owner needs rooms:manage.
+	if res := call(t, cs, "retire_room", map[string]any{"room": "ops-batch"}); !res.IsError || !strings.Contains(res.Content[0].(*sdk.TextContent).Text, "rooms:manage") {
+		t.Fatalf("retire_room without rooms:manage: %+v", res)
+	}
+	_, osec := e.Key(alex, api.KeyRequest{Label: "owner", Scopes: []string{"rooms:read", "rooms:manage"}})
+	ocs := connect(t, e, osec)
+	if s := ok(t, call(t, ocs, "retire_room", map[string]any{"room": "ops-batch"})); !strings.Contains(s, `"retired_at"`) || !strings.Contains(s, `"retired_by": "alex"`) {
+		t.Fatalf("retire_room %s", s)
+	}
+	if res := call(t, cs, "post_message", map[string]any{"room": "ops-batch", "body": "hi"}); !res.IsError || !strings.Contains(res.Content[0].(*sdk.TextContent).Text, "room_retired") {
+		t.Fatal("posted in a retired room")
+	}
+	if s := ok(t, call(t, ocs, "unretire_room", map[string]any{"room": "ops-batch"})); strings.Contains(s, `"retired_at"`) {
+		t.Fatalf("unretire_room %s", s)
+	}
 }
 
 // Behind a reverse proxy Agora listens on loopback but every request carries

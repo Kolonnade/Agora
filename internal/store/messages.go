@@ -215,6 +215,9 @@ type Post struct {
 	// removed). It wakes nobody, delivers no mentions or thread notices,
 	// and never adds an agent hop.
 	Notice bool
+	// System: the server's own notice about the room's retirement (0024),
+	// the one kind of message a retired room still takes. Use with Notice.
+	System bool
 }
 
 // Limits on agents waking agents.
@@ -282,6 +285,11 @@ func (s *Store) PostMessage(ctx context.Context, p Post, lim Limits) (Message, e
 	err := s.tx(ctx, func(tx pgx.Tx) error {
 		var seq int64
 		var hops, budget *int
+		if !p.System {
+			if err := writable(ctx, tx, p.RoomID); err != nil {
+				return err
+			}
+		}
 		if err := tx.QueryRow(ctx, `UPDATE rooms SET last_seq = last_seq + 1 WHERE id = $1 AND status = 'active' RETURNING last_seq, agent_hops, agent_budget`,
 			p.RoomID).Scan(&seq, &hops, &budget); err != nil {
 			return notFound(err)
@@ -678,7 +686,7 @@ func (s *Store) EditMessage(ctx context.Context, id, authorID, body string) (Mes
 	err := s.tx(ctx, func(tx pgx.Tx) error {
 		var roomID string
 		err := tx.QueryRow(ctx, `UPDATE messages m SET body = $3, edited_at = now() FROM rooms r
-			WHERE m.id = $1 AND m.author_id = $2 AND m.deleted_at IS NULL AND r.id = m.room_id AND r.status = 'active'
+			WHERE m.id = $1 AND m.author_id = $2 AND m.deleted_at IS NULL AND r.id = m.room_id AND r.status = 'active' AND r.retired_at IS NULL
 			RETURNING m.room_id`, id, authorID, body).Scan(&roomID)
 		if err != nil {
 			return notFound(err)
@@ -705,7 +713,7 @@ func (s *Store) DeleteMessage(ctx context.Context, id, authorID string) error {
 		var roomID, slug string
 		var thread *string
 		err := tx.QueryRow(ctx, `UPDATE messages m SET body = '', deleted_at = now() FROM rooms r
-			WHERE m.id = $1 AND m.author_id = $2 AND m.deleted_at IS NULL AND r.id = m.room_id AND r.status = 'active'
+			WHERE m.id = $1 AND m.author_id = $2 AND m.deleted_at IS NULL AND r.id = m.room_id AND r.status = 'active' AND r.retired_at IS NULL
 			RETURNING m.room_id, r.slug, m.thread_id`, id, authorID).Scan(&roomID, &slug, &thread)
 		if err != nil {
 			return notFound(err)
@@ -778,6 +786,9 @@ func (s *Store) ContinueHeld(ctx context.Context, msgID, callerID string) (Messa
 		if err := tx.QueryRow(ctx, `SELECT room_id, COALESCE(thread_id::text, ''), COALESCE(held_agents::text[], '{}') FROM messages
 			WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, msgID).Scan(&roomID, &threadID, &held); err != nil {
 			return notFound(err)
+		}
+		if err := writable(ctx, tx, roomID); err != nil {
+			return err
 		}
 		var kind, role string
 		if err := tx.QueryRow(ctx, `SELECT m.kind, COALESCE(rm.role, '') FROM members m

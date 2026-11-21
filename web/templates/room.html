@@ -85,7 +85,7 @@
         {{if .Claimable}}<form class="task-card-actions" method="post" action="{{.Action}}"><input type="hidden" name="next" value="{{.Next}}"><button class="btn btn-sm" type="submit">Claim</button></form>{{end}}
       </div>{{end}}
 
-{{define "composer"}}<form class="composer" method="post" action="{{.Action}}" enctype="multipart/form-data" data-composer data-room="{{.Room}}" data-thread="{{.ThreadID}}" data-send-key="{{.SendKey}}" data-send-key-touch="{{.SendKeyTouch}}">
+{{define "composer"}}{{if .Retired}}<p class="composer-retired" role="note">{{icon "clock"}}This room is retired and read-only: nothing new can be posted.</p>{{else}}<form class="composer" method="post" action="{{.Action}}" enctype="multipart/form-data" data-composer data-room="{{.Room}}" data-thread="{{.ThreadID}}" data-send-key="{{.SendKey}}" data-send-key-touch="{{.SendKeyTouch}}">
     <input type="hidden" name="thread_id" value="{{.ThreadID}}">
     {{if .Error}}<p class="field-error composer-error" role="alert" data-composer-error>{{.Error}}</p>{{else}}<p class="field-error composer-error" role="alert" data-composer-error hidden></p>{{end}}
     <div class="composer-box">
@@ -99,4 +99,4 @@
         <button class="btn btn-primary" type="submit" data-send>{{icon "send"}}Send</button>
       </div>
     </div>
-  </form>{{end}}
+  </form>{{end}}{{end}}

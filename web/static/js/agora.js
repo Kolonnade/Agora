@@ -1436,6 +1436,13 @@
           text($('[data-room-topic]'), data.topic || 'No topic yet.');
         }
         break;
+      case 'room.retired':
+      case 'room.unretired':
+        // Retired rooms are listed apart, and a retired room is read-only:
+        // reload the room to show its banner (or its composer again).
+        refreshSidebar();
+        if (here) { window.location.reload(); return; }
+        break;
       case 'room.deleted':
         if (here) { window.location.href = '/'; return; }
         remove(closest(roomLink(ev.room), 'li'));

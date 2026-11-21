@@ -259,7 +259,7 @@ func ownerOnly(w http.ResponseWriter, rm store.Room) bool {
 }
 
 func (a *API) updateRoom(w http.ResponseWriter, r *http.Request) {
-	rm, ok := a.room(w, r)
+	rm, ok := a.writableRoom(w, r)
 	if !ok || !ownerOnly(w, rm) {
 		return
 	}
@@ -370,7 +370,7 @@ func (a *API) listMembers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) addMember(w http.ResponseWriter, r *http.Request) {
-	rm, ok := a.room(w, r)
+	rm, ok := a.writableRoom(w, r)
 	if !ok {
 		return
 	}
@@ -476,7 +476,7 @@ func (a *API) removeMember(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) createInvite(w http.ResponseWriter, r *http.Request) {
-	rm, ok := a.room(w, r)
+	rm, ok := a.writableRoom(w, r)
 	if !ok || !ownerOnly(w, rm) {
 		return
 	}

@@ -189,9 +189,9 @@ func (s *Store) FinishApproval(ctx context.Context, a Approval, memberID string)
 	var roomID, slug string
 	var err error
 	if a.InviteID != "" {
-		err = s.Pool.QueryRow(ctx, `SELECT r.id, r.slug FROM signup_invites i JOIN rooms r ON r.id = i.room_id AND r.status = 'active' WHERE i.id = $1`, a.InviteID).Scan(&roomID, &slug)
+		err = s.Pool.QueryRow(ctx, `SELECT r.id, r.slug FROM signup_invites i JOIN rooms r ON r.id = i.room_id AND r.status = 'active' AND r.retired_at IS NULL WHERE i.id = $1`, a.InviteID).Scan(&roomID, &slug)
 	} else {
-		err = s.Pool.QueryRow(ctx, `SELECT r.id, r.slug FROM invites i JOIN rooms r ON r.id = i.room_id AND r.status = 'active' WHERE i.id = $1`, a.RoomInviteID).Scan(&roomID, &slug)
+		err = s.Pool.QueryRow(ctx, `SELECT r.id, r.slug FROM invites i JOIN rooms r ON r.id = i.room_id AND r.status = 'active' AND r.retired_at IS NULL WHERE i.id = $1`, a.RoomInviteID).Scan(&roomID, &slug)
 	}
 	if err == pgx.ErrNoRows {
 		return "", nil

@@ -55,11 +55,11 @@ func (s *Store) LullTeams(ctx context.Context, now time.Time) ([]LullTeam, error
 		JOIN agents g ON g.member_id = p.id
 		JOIN team_members tm ON tm.team_id = t.id AND tm.member_id = p.id
 		CROSS JOIN LATERAL (SELECT max(m.created_at) AS last_at FROM messages m JOIN rooms r ON r.id = m.room_id
-			WHERE r.team_id = t.id AND r.status = 'active') q
+			WHERE r.team_id = t.id AND r.status = 'active' AND r.retired_at IS NULL) q
 		WHERE t.lull_minutes > 0 AND q.last_at IS NOT NULL
 		  AND q.last_at <= $1::timestamptz - make_interval(mins => t.lull_minutes)
 		  AND (t.lull_checked_at IS NULL OR t.lull_checked_at <= $1::timestamptz - make_interval(mins => t.lull_minutes))
-		  AND EXISTS (SELECT 1 FROM tasks k JOIN rooms r ON r.id = k.room_id AND r.status = 'active'
+		  AND EXISTS (SELECT 1 FROM tasks k JOIN rooms r ON r.id = k.room_id AND r.status = 'active' AND r.retired_at IS NULL
 			WHERE k.team_id = t.id AND k.status = ANY($2))
 		ORDER BY q.last_at`, now, WaitingStatuses)
 	if err != nil {
@@ -110,7 +110,7 @@ func (s *Store) LullContext(ctx context.Context, t LullTeam, recent int) (LullCo
 	if lc.Rooms, err = s.checkRooms(ctx, t.ID, t.PM.ID, t.OwnerID, WaitingStatuses); err != nil {
 		return lc, err
 	}
-	ts, err := s.tasksWhere(ctx, s.Pool, `t.team_id = $1 AND t.status = ANY($2) AND r.status = 'active'`, t.ID, WaitingStatuses)
+	ts, err := s.tasksWhere(ctx, s.Pool, `t.team_id = $1 AND t.status = ANY($2) AND r.status = 'active' AND r.retired_at IS NULL`, t.ID, WaitingStatuses)
 	if err != nil {
 		return lc, err
 	}
@@ -118,7 +118,7 @@ func (s *Store) LullContext(ctx context.Context, t LullTeam, recent int) (LullCo
 		lc.Waiting = append(lc.Waiting, ts[i])
 	}
 	rows, err := s.Pool.Query(ctx, `SELECT * FROM (SELECT `+msgCols+msgFrom+`
-		WHERE r.team_id = $1 AND r.status = 'active' AND m.deleted_at IS NULL ORDER BY m.created_at DESC LIMIT $2) x
+		WHERE r.team_id = $1 AND r.status = 'active' AND r.retired_at IS NULL AND m.deleted_at IS NULL ORDER BY m.created_at DESC LIMIT $2) x
 		ORDER BY created_at`, t.ID, recent)
 	if err != nil {
 		return lc, err
@@ -133,7 +133,7 @@ func (s *Store) LullContext(ctx context.Context, t LullTeam, recent int) (LullCo
 	err = s.Pool.QueryRow(ctx, `SELECT
 		(SELECT count(*) FROM agent_runs x JOIN rooms r ON r.id = x.room_id WHERE r.team_id = $1 AND x.status IN ('queued', 'running')),
 		COALESCE((SELECT m.id::text FROM messages m JOIN rooms r ON r.id = m.room_id
-			WHERE r.team_id = $1 AND r.status = 'active' AND m.author_id <> $2
+			WHERE r.team_id = $1 AND r.status = 'active' AND r.retired_at IS NULL AND m.author_id <> $2
 			  AND NOT (m.via_key_id IS NULL AND m.via_label = ANY($3))
 			ORDER BY m.created_at DESC LIMIT 1), '')`, t.ID, t.PM.ID, CheckLabels).
 		Scan(&lc.Working, &latest)
@@ -163,7 +163,7 @@ func (s *Store) checkRooms(ctx context.Context, teamID, pmID, ownerID string, st
 		JOIN room_members rp ON rp.room_id = r.id AND rp.member_id = $2
 		JOIN room_members ro ON ro.room_id = r.id AND ro.member_id = $3
 		JOIN members p ON p.id = $2 JOIN agents g ON g.member_id = p.id
-		WHERE r.team_id = $1 AND r.status = 'active'
+		WHERE r.team_id = $1 AND r.status = 'active' AND r.retired_at IS NULL
 		  AND (COALESCE(rp.wake_policy, g.mention_policy) = 'room' OR p.owner_id = $3)
 		ORDER BY 4 DESC, lower(r.name)`, teamID, pmID, ownerID, statuses)
 	if err != nil {

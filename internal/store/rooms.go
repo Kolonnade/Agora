@@ -37,16 +37,25 @@ type Room struct {
 	// OpenedBy is set on a work room (0023): the handle of the member (the
 	// team's PM, or its owner) who opened it for a batch of the team's tasks.
 	OpenedBy *string `json:"opened_by,omitempty"`
+	// A retired room (0024) is archived: read-only, kept and readable.
+	// RetiredBy is who retired it (nil when it was retired automatically).
+	RetiredAt *time.Time `json:"retired_at,omitempty"`
+	RetiredBy *string    `json:"retired_by,omitempty"`
 }
+
+// Retired reports whether the room is retired (read-only).
+func (r Room) Retired() bool { return r.RetiredAt != nil }
 
 const roomCols = `r.id, r.slug, r.name, r.topic, r.owner_id, r.bucket, r.status, r.last_seq, r.bytes_used, r.created_at, rm.role, rm.last_read_seq,
 	r.agent_hops, r.agent_budget, r.route_agent_messages, r.team_id, (SELECT slug FROM teams WHERE id = r.team_id),
-	(SELECT handle FROM members WHERE id = r.opened_by)`
+	(SELECT handle FROM members WHERE id = r.opened_by),
+	r.retired_at, (SELECT handle FROM members WHERE id = r.retired_by)`
 
 func scanRoom(row pgx.Row) (Room, error) {
 	var r Room
 	err := row.Scan(&r.ID, &r.Slug, &r.Name, &r.Topic, &r.OwnerID, &r.Bucket, &r.Status, &r.LastSeq, &r.BytesUsed, &r.CreatedAt, &r.Role, &r.LastReadSeq,
-		&r.AgentHops, &r.AgentBudget, &r.RouteAgentMessages, &r.TeamID, &r.Team, &r.OpenedBy)
+		&r.AgentHops, &r.AgentBudget, &r.RouteAgentMessages, &r.TeamID, &r.Team, &r.OpenedBy,
+		&r.RetiredAt, &r.RetiredBy)
 	if err == nil {
 		r.Unread = max(r.LastSeq-r.LastReadSeq, 0)
 	}
@@ -104,14 +113,15 @@ func (s *Store) RoomsFor(ctx context.Context, memberID string) ([]Room, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT `+roomCols+`,
 			(SELECT count(*) FROM inbox i WHERE i.room_id = r.id AND i.member_id = $1 AND i.key_id IS NULL AND i.acked_at IS NULL)
 		FROM rooms r JOIN room_members rm ON rm.room_id = r.id AND rm.member_id = $1
-		WHERE r.status = 'active' ORDER BY lower(r.name)`, memberID)
+		WHERE r.status = 'active' ORDER BY r.retired_at IS NOT NULL, lower(r.name)`, memberID)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Room, error) {
 		var r Room
 		err := row.Scan(&r.ID, &r.Slug, &r.Name, &r.Topic, &r.OwnerID, &r.Bucket, &r.Status, &r.LastSeq, &r.BytesUsed, &r.CreatedAt, &r.Role, &r.LastReadSeq,
-			&r.AgentHops, &r.AgentBudget, &r.RouteAgentMessages, &r.TeamID, &r.Team, &r.OpenedBy, &r.Mentions)
+			&r.AgentHops, &r.AgentBudget, &r.RouteAgentMessages, &r.TeamID, &r.Team, &r.OpenedBy,
+			&r.RetiredAt, &r.RetiredBy, &r.Mentions)
 		r.Unread = max(r.LastSeq-r.LastReadSeq, 0)
 		return r, err
 	})
@@ -253,6 +263,9 @@ func (s *Store) AddRoomMember(ctx context.Context, roomID, memberID string) erro
 // agent already in the room, a non-empty wake changes its policy.
 func (s *Store) AddRoomMemberWake(ctx context.Context, roomID, memberID, wake string) error {
 	return s.tx(ctx, func(tx pgx.Tx) error {
+		if err := writable(ctx, tx, roomID); err != nil {
+			return err
+		}
 		tag, err := tx.Exec(ctx, `INSERT INTO room_members (room_id, member_id, last_read_seq, wake_policy)
 			SELECT $1, $2, last_seq, NULLIF($3, '') FROM rooms WHERE id = $1 AND status = 'active'
 			ON CONFLICT DO NOTHING`, roomID, memberID, wake)
@@ -317,7 +330,7 @@ func (s *Store) CreateInvite(ctx context.Context, roomID, by string, hash []byte
 // InviteRoom returns the room an unused, unexpired invite leads to.
 func (s *Store) InviteRoom(ctx context.Context, hash []byte) (id, name string, err error) {
 	err = s.Pool.QueryRow(ctx, `SELECT r.id, r.name FROM invites i JOIN rooms r ON r.id = i.room_id
-		WHERE i.token_hash = $1 AND i.revoked_at IS NULL AND i.expires_at > now() AND i.uses < i.max_uses AND r.status = 'active'`, hash).Scan(&id, &name)
+		WHERE i.token_hash = $1 AND i.revoked_at IS NULL AND i.expires_at > now() AND i.uses < i.max_uses AND r.status = 'active' AND r.retired_at IS NULL`, hash).Scan(&id, &name)
 	return id, name, notFound(err)
 }
 
@@ -326,6 +339,7 @@ func (s *Store) AcceptInvite(ctx context.Context, hash []byte, memberID string) 
 	var roomID string
 	err := s.Pool.QueryRow(ctx, `UPDATE invites SET uses = uses + 1
 		WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > now() AND uses < max_uses
+		  AND EXISTS (SELECT 1 FROM rooms WHERE id = invites.room_id AND retired_at IS NULL)
 		  AND NOT EXISTS (SELECT 1 FROM room_members WHERE room_id = invites.room_id AND member_id = $2)
 		RETURNING room_id`, hash, memberID).Scan(&roomID)
 	if err == pgx.ErrNoRows {

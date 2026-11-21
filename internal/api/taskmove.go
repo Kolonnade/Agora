@@ -52,10 +52,13 @@ func (a *API) moveDestination(w http.ResponseWriter, r *http.Request, teamRef, r
 			bad(w, "room "+d.room.Slug+" is not linked to team "+d.team.Slug)
 			return d, false
 		}
+		if refuseRetired(w, d.room) {
+			return d, false
+		}
 		return d, true
 	}
 	for _, tr := range d.team.Rooms {
-		if x, err := a.st.RoomFor(r.Context(), tr.ID, p.MemberID); err == nil && p.AllowsRoom(x.ID) {
+		if x, err := a.st.RoomFor(r.Context(), tr.ID, p.MemberID); err == nil && p.AllowsRoom(x.ID) && !x.Retired() {
 			d.room = x
 			break
 		}
@@ -137,6 +140,9 @@ func (a *API) moveNotices(r *http.Request, mv store.TaskMoved) {
 	if len(cleared) > 0 {
 		body += "\n\n" + strings.Join(cleared, " ")
 	}
+	if a.st.RoomWritable(r.Context(), mv.From.RoomID) != nil {
+		return // the old room is retired (read-only) or gone
+	}
 	post := store.Post{RoomID: mv.From.RoomID, AuthorID: p.MemberID, KeyID: p.KeyID, KeyLabel: p.KeyLabel,
 		Body: body, ThreadID: a.st.TaskThreadRoot(r.Context(), mv.From.MessageID), Notice: true}
 	if _, err := a.st.PostMessage(r.Context(), post, a.cfg.Limits); err != nil {
@@ -163,6 +169,9 @@ func (a *API) moveInTeam(r *http.Request, t store.Task, rm store.Room) (store.Ta
 		return t, &refusal{http.StatusBadRequest, "bad_request", "room " + rm.Slug + " is not linked to team " + t.Team}
 	}
 	if rm.ID != t.RoomID {
+		if rm.Retired() {
+			return t, &refusal{http.StatusConflict, "room_retired", retiredMessage(rm)}
+		}
 		if !p.Has(authz.MessagesWrite) {
 			return t, &refusal{http.StatusForbidden, "missing_scope", "moving this task announces it again in #" + rm.Slug + ", which needs the messages:write scope"}
 		}

@@ -218,7 +218,9 @@ func (u *UI) renderTasks(w http.ResponseWriter, r *http.Request, v *viewer, stat
 	switch {
 	case rc.Team != nil:
 		d = u.taskBoard(r, v, rc, rc.Team.ID, rc.Tasks, base+"/tasks", form)
-		d.Action = base + "/tasks"
+		if !rc.Room.Retired() {
+			d.Action = base + "/tasks" // a retired room takes no new tasks
+		}
 		if len(d.Rows) == 0 && d.Empty == "" {
 			d.Empty = "Team " + rc.Team.Name + " has no tasks yet. Create one below, or use “Make this a task” on a message."
 		}
