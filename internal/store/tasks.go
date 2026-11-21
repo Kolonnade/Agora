@@ -31,15 +31,28 @@ type Task struct {
 	DueAt     *time.Time `json:"due_at"`
 	CreatedAt time.Time  `json:"created_at"`
 	UpdatedAt time.Time  `json:"updated_at"`
+	// ClaimedAt is when the task was claimed (nil unless claimed or later).
+	ClaimedAt *time.Time `json:"claimed_at"`
+	// WorkingSince: the task is claimed by a hosted agent that has a run
+	// queued or running now, since then. Nil when nobody is working it now.
+	WorkingSince *time.Time `json:"working_since"`
+	// StatusNote is the latest short note from whoever works the task
+	// (done, next, blocked on what), with who wrote it and when.
+	StatusNote   string     `json:"status_note"`
+	StatusNoteAt *time.Time `json:"status_note_at"`
+	StatusNoteBy *string    `json:"status_note_by"`
 }
 
 const taskSelect = `SELECT t.id, t.team_id, tm.slug, t.room_id, r.slug, t.message_id, t.title, t.body, t.status,
 	CASE WHEN ak.id IS NOT NULL THEN am.handle || '/' || ak.label WHEN am.id IS NOT NULL THEN am.handle END,
 	CASE WHEN ck.id IS NOT NULL THEN cm.handle || '/' || ck.label WHEN cm.id IS NOT NULL THEN cm.handle END,
-	cb.handle, t.due_at, t.created_at, t.updated_at
+	cb.handle, t.due_at, t.created_at, t.updated_at, t.claimed_at, wr.since, t.status_note, t.status_note_at, nb.handle
 	FROM tasks t JOIN teams tm ON tm.id = t.team_id JOIN rooms r ON r.id = t.room_id JOIN members cb ON cb.id = t.created_by
 	LEFT JOIN members am ON am.id = t.assignee_member_id LEFT JOIN api_keys ak ON ak.id = t.assignee_key_id
-	LEFT JOIN members cm ON cm.id = t.claimed_member_id LEFT JOIN api_keys ck ON ck.id = t.claimed_key_id`
+	LEFT JOIN members cm ON cm.id = t.claimed_member_id LEFT JOIN api_keys ck ON ck.id = t.claimed_key_id
+	LEFT JOIN members nb ON nb.id = t.status_note_by
+	LEFT JOIN LATERAL (SELECT min(COALESCE(x.started_at, x.created_at)) AS since FROM agent_runs x
+		WHERE t.status = 'claimed' AND x.agent_id = t.claimed_member_id AND x.status IN ('queued', 'running')) wr ON true`
 
 func (s *Store) tasksWhere(ctx context.Context, q querier, where string, args ...any) ([]Task, error) {
 	rows, err := q.Query(ctx, taskSelect+` WHERE `+where+` ORDER BY t.created_at DESC`, args...)
@@ -48,7 +61,8 @@ func (s *Store) tasksWhere(ctx context.Context, q querier, where string, args ..
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Task, error) {
 		var t Task
-		err := r.Scan(&t.ID, &t.TeamID, &t.Team, &t.RoomID, &t.Room, &t.MessageID, &t.Title, &t.Body, &t.Status, &t.Assignee, &t.ClaimedBy, &t.CreatedBy, &t.DueAt, &t.CreatedAt, &t.UpdatedAt)
+		err := r.Scan(&t.ID, &t.TeamID, &t.Team, &t.RoomID, &t.Room, &t.MessageID, &t.Title, &t.Body, &t.Status, &t.Assignee, &t.ClaimedBy, &t.CreatedBy, &t.DueAt, &t.CreatedAt, &t.UpdatedAt,
+			&t.ClaimedAt, &t.WorkingSince, &t.StatusNote, &t.StatusNoteAt, &t.StatusNoteBy)
 		return t, err
 	})
 }
@@ -177,7 +191,7 @@ func (s *Store) ClaimTask(ctx context.Context, id, memberID, keyID string) (Task
 	var t Task
 	err := s.tx(ctx, func(tx pgx.Tx) error {
 		var roomID string
-		err := tx.QueryRow(ctx, `UPDATE tasks SET status = 'claimed', claimed_member_id = $2, claimed_key_id = NULLIF($3,'')::uuid, updated_at = now()
+		err := tx.QueryRow(ctx, `UPDATE tasks SET status = 'claimed', claimed_member_id = $2, claimed_key_id = NULLIF($3,'')::uuid, claimed_at = now(), updated_at = now()
 			WHERE id = $1 AND status = 'open' RETURNING room_id`, id, memberID, keyID).Scan(&roomID)
 		if err == pgx.ErrNoRows {
 			var exists bool
@@ -201,9 +215,21 @@ func (s *Store) ClaimTask(ctx context.Context, id, memberID, keyID string) (Task
 	return t, err
 }
 
-// UpdateTask changes a task's status (and optionally title or body). Moving a
+// TaskUpdate is a change to a task: nil fields are kept.
+type TaskUpdate struct {
+	Status, Title, Body *string
+	// StatusNote replaces the task's status note ("" clears it), written
+	// by NoteBy.
+	StatusNote *string
+	NoteBy     string
+}
+
+// MaxStatusNote is the longest status note, in characters.
+const MaxStatusNote = 500
+
+// UpdateTask changes a task's status, title, body or status note. Moving a
 // task back to open clears its claim.
-func (s *Store) UpdateTask(ctx context.Context, id string, status, title, body *string) (Task, error) {
+func (s *Store) UpdateTask(ctx context.Context, id string, u TaskUpdate) (Task, error) {
 	var t Task
 	err := s.tx(ctx, func(tx pgx.Tx) error {
 		var roomID string
@@ -213,8 +239,12 @@ func (s *Store) UpdateTask(ctx context.Context, id string, status, title, body *
 				review_rounds = review_rounds + CASE WHEN $2 = 'open' AND status = 'needs_review' THEN 1 ELSE 0 END,
 				claimed_member_id = CASE WHEN $2 = 'open' THEN NULL ELSE claimed_member_id END,
 				claimed_key_id = CASE WHEN $2 = 'open' THEN NULL ELSE claimed_key_id END,
+				claimed_at = CASE WHEN $2 = 'open' THEN NULL WHEN $2 = 'claimed' THEN COALESCE(claimed_at, now()) ELSE claimed_at END,
+				status_note = COALESCE($5, status_note),
+				status_note_at = CASE WHEN $5::text IS NULL THEN status_note_at WHEN $5 = '' THEN NULL ELSE now() END,
+				status_note_by = CASE WHEN $5::text IS NULL THEN status_note_by WHEN $5 = '' THEN NULL ELSE NULLIF($6, '')::uuid END,
 				updated_at = now()
-			WHERE id = $1 RETURNING room_id`, id, status, title, body).Scan(&roomID)
+			WHERE id = $1 RETURNING room_id`, id, u.Status, u.Title, u.Body, u.StatusNote, u.NoteBy).Scan(&roomID)
 		if err != nil {
 			return notFound(err)
 		}
@@ -313,7 +343,12 @@ func (s *Store) MoveTask(ctx context.Context, m TaskMove, lim Limits) (TaskMoved
 		if out.From.Body != "" {
 			body += "\n\n" + out.From.Body
 		}
-		body += "\n\n_Moved here from team **" + m.FromTeam + "**; its earlier discussion is in [#" + out.From.Room + "](/r/" + out.From.Room + "/t/" + thread + ")._"
+		if m.ToTeamID == out.From.TeamID {
+			// Moved between the team's own rooms (a work room, 0023).
+			body += "\n\n_Moved here from #" + out.From.Room + "; its earlier discussion is in [#" + out.From.Room + "](/r/" + out.From.Room + "/t/" + thread + ")._"
+		} else {
+			body += "\n\n_Moved here from team **" + m.FromTeam + "**; its earlier discussion is in [#" + out.From.Room + "](/r/" + out.From.Room + "/t/" + thread + ")._"
+		}
 		p := m.Announce
 		p.RoomID, p.Body, p.ThreadID, p.AssetIDs, p.NoHop = m.RoomID, body, "", nil, true
 		msg, err := s.PostMessage(ctx, p, lim)
@@ -342,6 +377,7 @@ func (s *Store) MoveTask(ctx context.Context, m TaskMove, lim Limits) (TaskMoved
 				assignee_key_id = CASE WHEN $5 THEN assignee_key_id END,
 				claimed_member_id = CASE WHEN $6 THEN claimed_member_id END,
 				claimed_key_id = CASE WHEN $6 THEN claimed_key_id END,
+				claimed_at = CASE WHEN $6 THEN claimed_at END,
 				status = CASE WHEN NOT $6 AND status = 'claimed' THEN 'open' ELSE status END,
 				updated_at = now()
 			WHERE id = $1`, out.From.ID, m.ToTeamID, m.RoomID, msgID, keepAssignee, keepClaim); err != nil {

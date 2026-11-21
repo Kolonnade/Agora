@@ -43,6 +43,19 @@ func TestRenderAndParse(t *testing.T) {
 		f.Fields["status"] != "claimed" || f.Fields["claimed by"] != "@alex/fizz" || f.Body != "Steps:\n\n1. sign in" {
 		t.Fatalf("parsed %+v", f)
 	}
+	// A claim time and a status note (0023) are rows when set.
+	at := tk.UpdatedAt.Add(time.Minute)
+	tk.ClaimedAt, tk.StatusNote, tk.StatusNoteAt, tk.StatusNoteBy = &tk.UpdatedAt, "Done: retry.\nNext: tests | docs.", &at, sp("fizz")
+	b = string(Render(tk))
+	for _, want := range []string{"| **Claimed** | 2026-11-20 15:03 UTC |", `| **Status note** | Done: retry. Next: tests \| docs. (@fizz, 2026-11-20 15:04 UTC) |`} {
+		if !strings.Contains(b, want) {
+			t.Errorf("missing %q in\n%s", want, b)
+		}
+	}
+	if f, _ = Parse([]byte(b)); !strings.HasPrefix(f.Fields["status note"], "Done: retry. Next: tests") {
+		t.Fatalf("status note read back %q", f.Fields["status note"])
+	}
+	tk.ClaimedAt, tk.StatusNote, tk.StatusNoteAt, tk.StatusNoteBy = nil, "", nil, nil
 	// Empty fields read back as "", and the placeholder body as "".
 	tk.Assignee, tk.ClaimedBy, tk.DueAt, tk.Body = nil, nil, nil, ""
 	f, _ = Parse(Render(tk))

@@ -35,7 +35,7 @@
       <section class="card" aria-labelledby="s-team-rooms">
         <div class="card-head"><h2 class="card-title" id="s-team-rooms">Rooms · {{len .Rooms}}</h2></div>
         <div class="card-body stack-sm">
-          {{if .Rooms}}<p>{{range $i, $r := .Rooms}}{{if $i}}, {{end}}<a class="mono" href="/r/{{pathEscape $r.Slug}}">#{{$r.Slug}}</a>{{end}}</p>{{else}}<p class="text-muted">No rooms are linked to this team.</p>{{end}}
+          {{if .Rooms}}<p>{{range $i, $r := .Rooms}}{{if $i}}, {{end}}<a class="mono" href="/r/{{pathEscape $r.Slug}}">#{{$r.Slug}}</a>{{if $r.OpenedBy}} <span class="text-muted">(work room, opened by @{{$r.OpenedBy}})</span>{{end}}{{end}}</p>{{else}}<p class="text-muted">No rooms are linked to this team.</p>{{end}}
           <p class="hint">A room's owner links it to a team in the room's settings. A linked room's Tasks tab shows this team's tasks.</p>
         </div>
       </section>
@@ -70,7 +70,7 @@
       <section class="card" aria-labelledby="s-team-pm-title" id="s-team-pm">
         <div class="card-head"><h2 class="card-title" id="s-team-pm-title">Project manager</h2></div>
         <div class="card-body stack">
-          <p class="measure">{{if .PM}}<a href="{{.PM.AgentURL}}">{{.PM.Name}}</a> (<span class="mono">@{{.PM.Handle}}</span>) is this team's PM. {{if .Team.LullMinutes}}When the team's rooms have been quiet for {{.Team.LullMinutes}} minutes and tasks are waiting, Agora may wake it to hand them out; the message that wakes it is posted in the room.{{else}}Lull checks are off.{{end}}{{else}}This team has no PM. A PM is an agent that hands out the team's tasks; Agora wakes it when the team's rooms go quiet with tasks waiting.{{end}}</p>
+          <p class="measure">{{if .PM}}<a href="{{.PM.AgentURL}}">{{.PM.Name}}</a> (<span class="mono">@{{.PM.Handle}}</span>) is this team's PM. {{if .Team.LullMinutes}}When the team's rooms have been quiet for {{.Team.LullMinutes}} minutes and tasks are waiting, Agora may wake it to hand them out; the message that wakes it is posted in the room.{{else}}Lull checks are off.{{end}} {{if .Team.IdleMinutes}}When an agent working a claimed task has been idle for {{.Team.IdleMinutes}} minutes, Agora wakes it to check on the task.{{else}}Idle checks are off.{{end}}{{else}}This team has no PM. A PM is an agent that hands out the team's tasks; Agora wakes it when the team's rooms go quiet with tasks waiting.{{end}}</p>
           {{if .IsOwner}}<form class="stack" method="post" action="{{.URL}}/pm">
             <div class="field">
               <label class="label" for="team-pm">PM agent</label>
@@ -82,6 +82,11 @@
               <input class="input" id="team-lull" name="lull_minutes" type="number" min="0" max="1440" value="{{.Lull}}"{{if .PMError}} aria-invalid="true" aria-describedby="team-pm-error"{{end}}>
               {{if .PMError}}<span class="field-error" id="team-pm-error">{{.PMError}}</span>{{end}}
               <span class="hint">0 turns lull checks off.</span>
+            </div>
+            <div class="field">
+              <label class="label" for="team-idle">Idle minutes before an idle check</label>
+              <input class="input" id="team-idle" name="idle_minutes" type="number" min="0" max="1440" value="{{.Idle}}" aria-describedby="team-idle-hint">
+              <span class="hint" id="team-idle-hint">When the agent working a claimed task has had no run, status note or message in the task's thread for this long, the PM is woken to check on it. 0 turns idle checks off.</span>
             </div>
             <div><button class="btn btn-primary" type="submit">Save PM</button></div>
           </form>{{end}}

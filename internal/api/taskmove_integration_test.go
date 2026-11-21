@@ -65,7 +65,10 @@ func TestMoveTask(t *testing.T) {
 		t.Fatalf("non-owner non-creator: %s", r.Body)
 	}
 	b.Do("PATCH", "/api/v1/tasks/"+t1.ID, map[string]any{"team": ""}).Expect(t, http.StatusBadRequest)
-	b.Do("PATCH", "/api/v1/tasks/"+t1.ID, map[string]any{"room": beta.Slug}).Expect(t, http.StatusBadRequest)
+	// room alone moves a task within its team (0023): not for blake, and
+	// never to another team's room.
+	b.Do("PATCH", "/api/v1/tasks/"+t1.ID, map[string]any{"room": beta.Slug}).Expect(t, http.StatusForbidden)
+	a.Do("PATCH", "/api/v1/tasks/"+t1.ID, map[string]any{"room": beta.Slug}).Expect(t, http.StatusBadRequest)
 	// Nothing changed.
 	if got := listTasks(t, a, "?team="+*beta.Team); len(got) != 0 {
 		t.Fatalf("beta tasks after refusals %+v", got)

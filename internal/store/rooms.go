@@ -34,15 +34,19 @@ type Room struct {
 	// team's tasks. TeamID and Team (the slug) are nil when unlinked.
 	TeamID *string `json:"team_id"`
 	Team   *string `json:"team"`
+	// OpenedBy is set on a work room (0023): the handle of the member (the
+	// team's PM, or its owner) who opened it for a batch of the team's tasks.
+	OpenedBy *string `json:"opened_by,omitempty"`
 }
 
 const roomCols = `r.id, r.slug, r.name, r.topic, r.owner_id, r.bucket, r.status, r.last_seq, r.bytes_used, r.created_at, rm.role, rm.last_read_seq,
-	r.agent_hops, r.agent_budget, r.route_agent_messages, r.team_id, (SELECT slug FROM teams WHERE id = r.team_id)`
+	r.agent_hops, r.agent_budget, r.route_agent_messages, r.team_id, (SELECT slug FROM teams WHERE id = r.team_id),
+	(SELECT handle FROM members WHERE id = r.opened_by)`
 
 func scanRoom(row pgx.Row) (Room, error) {
 	var r Room
 	err := row.Scan(&r.ID, &r.Slug, &r.Name, &r.Topic, &r.OwnerID, &r.Bucket, &r.Status, &r.LastSeq, &r.BytesUsed, &r.CreatedAt, &r.Role, &r.LastReadSeq,
-		&r.AgentHops, &r.AgentBudget, &r.RouteAgentMessages, &r.TeamID, &r.Team)
+		&r.AgentHops, &r.AgentBudget, &r.RouteAgentMessages, &r.TeamID, &r.Team, &r.OpenedBy)
 	if err == nil {
 		r.Unread = max(r.LastSeq-r.LastReadSeq, 0)
 	}
@@ -54,29 +58,10 @@ func scanRoom(row pgx.Row) (Room, error) {
 func (s *Store) CreateRoom(ctx context.Context, roomID, memberID, name, topic, bucket string) (Room, error) {
 	var r Room
 	err := s.tx(ctx, func(tx pgx.Tx) error {
-		base := slugify(name, 40)
-		if base == "" {
-			base = "room"
-		}
-		var id string
-		for i := 0; ; i++ {
-			slug := base
-			if i > 0 {
-				slug = base + "-" + randHex(2)
-			}
-			err := tx.QueryRow(ctx, `INSERT INTO rooms (id, slug, name, topic, owner_id, bucket) VALUES ($6, $1, $2, $3, $4, $5)
-				ON CONFLICT (slug) DO NOTHING RETURNING id`, slug, name, topic, memberID, bucket, roomID).Scan(&id)
-			if err == nil {
-				break
-			}
-			if err != pgx.ErrNoRows || i > 20 {
-				return err
-			}
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO room_members (room_id, member_id, role) VALUES ($1, $2, 'owner')`, id, memberID); err != nil {
+		id, err := insertRoom(ctx, tx, roomID, memberID, name, topic, bucket)
+		if err != nil {
 			return err
 		}
-		var err error
 		r, err = scanRoom(tx.QueryRow(ctx, `SELECT `+roomCols+` FROM rooms r JOIN room_members rm ON rm.room_id = r.id AND rm.member_id = $2 WHERE r.id = $1`, id, memberID))
 		if err != nil {
 			return err
@@ -85,6 +70,32 @@ func (s *Store) CreateRoom(ctx context.Context, roomID, memberID, name, topic, b
 		return err
 	})
 	return r, err
+}
+
+// insertRoom inserts a room with a free slug made from its name, and its
+// owner as a member.
+func insertRoom(ctx context.Context, tx pgx.Tx, roomID, ownerID, name, topic, bucket string) (string, error) {
+	base := slugify(name, 40)
+	if base == "" {
+		base = "room"
+	}
+	var id string
+	for i := 0; ; i++ {
+		slug := base
+		if i > 0 {
+			slug = base + "-" + randHex(2)
+		}
+		err := tx.QueryRow(ctx, `INSERT INTO rooms (id, slug, name, topic, owner_id, bucket) VALUES ($6, $1, $2, $3, $4, $5)
+			ON CONFLICT (slug) DO NOTHING RETURNING id`, slug, name, topic, ownerID, bucket, roomID).Scan(&id)
+		if err == nil {
+			break
+		}
+		if err != pgx.ErrNoRows || i > 20 {
+			return "", err
+		}
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO room_members (room_id, member_id, role) VALUES ($1, $2, 'owner')`, id, ownerID)
+	return id, err
 }
 
 // RoomsFor lists the active rooms memberID belongs to, with unread and
@@ -100,7 +111,7 @@ func (s *Store) RoomsFor(ctx context.Context, memberID string) ([]Room, error) {
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Room, error) {
 		var r Room
 		err := row.Scan(&r.ID, &r.Slug, &r.Name, &r.Topic, &r.OwnerID, &r.Bucket, &r.Status, &r.LastSeq, &r.BytesUsed, &r.CreatedAt, &r.Role, &r.LastReadSeq,
-			&r.AgentHops, &r.AgentBudget, &r.RouteAgentMessages, &r.TeamID, &r.Team, &r.Mentions)
+			&r.AgentHops, &r.AgentBudget, &r.RouteAgentMessages, &r.TeamID, &r.Team, &r.OpenedBy, &r.Mentions)
 		r.Unread = max(r.LastSeq-r.LastReadSeq, 0)
 		return r, err
 	})

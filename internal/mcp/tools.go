@@ -377,33 +377,55 @@ func init() {
 			return "POST", "/api/v1/tasks/" + esc(in.TaskID) + "/claim", nil, need("task_id", in.TaskID)
 		})
 	type updateTask struct {
-		TaskID string `json:"task_id"`
-		Status string `json:"status,omitempty" jsonschema:"open, claimed, blocked, needs_review, done or cancelled"`
-		Note   string `json:"note,omitempty" jsonschema:"posted as a reply in the task's thread"`
+		TaskID     string  `json:"task_id"`
+		Status     string  `json:"status,omitempty" jsonschema:"open, claimed, blocked, needs_review, done or cancelled"`
+		Note       string  `json:"note,omitempty" jsonschema:"posted as a reply in the task's thread"`
+		StatusNote *string `json:"status_note,omitempty" jsonschema:"one short line on where the work stands (done, next, blocked on what), up to 500 characters; shown on the task in every room of its team and in task files; empty clears it"`
 	}
-	passthrough("update_task", "Move a task along (e.g. to needs_review or done), with an optional note posted in its thread.", "tasks:write",
+	passthrough("update_task", "Move a task along (e.g. to needs_review or done), with an optional note posted in its thread, or set its status note: one short line on where the work stands, shown on the task everywhere. While you work a claimed task, set a status note when you stop, when you are blocked and at milestones.", "tasks:write",
 		func(in updateTask) (string, string, any, error) {
 			b := map[string]any{"note": in.Note}
 			if in.Status != "" {
 				b["status"] = in.Status
 			}
+			if in.StatusNote != nil {
+				b["status_note"] = *in.StatusNote
+			}
 			return "PATCH", "/api/v1/tasks/" + esc(in.TaskID), b, need("task_id", in.TaskID)
 		})
 	type moveTask struct {
 		TaskID string `json:"task_id"`
-		Team   string `json:"team" jsonschema:"the team to move it to (slug or id)"`
-		Room   string `json:"room,omitempty" jsonschema:"a room of that team to announce it in again, when its room is not linked to the team; default: the first of the team's rooms you are in"`
+		Team   string `json:"team,omitempty" jsonschema:"the team to move it to (slug or id); leave out to move it to another room of its own team"`
+		Room   string `json:"room,omitempty" jsonschema:"with team: a room of that team to announce it in again, when its room is not linked to the team (default: the first of the team's rooms you are in); without team: the room of its own team (a work room) to announce it in again"`
 	}
-	passthrough("move_task", "Move a task to another team. You must be on both teams and be the task's creator or the owner of its team. If its room is not linked to the new team it is announced again in one of that team's rooms; an assignee or claim by someone not on the new team is cleared.", "tasks:write",
+	passthrough("move_task", "Move a task to another team (you must be on both, and be the task's creator or the owner of its team; if its room is not linked to the new team it is announced again in one of that team's rooms; an assignee or claim by someone not on the new team is cleared), or with room alone to another room of its own team, such as a work room (the team's owner or PM, or the task's creator; its claim is kept).", "tasks:write",
 		func(in moveTask) (string, string, any, error) {
-			b := map[string]any{"team": in.Team}
+			b := map[string]any{}
+			if in.Team != "" {
+				b["team"] = in.Team
+			}
 			if in.Room != "" {
 				b["room"] = in.Room
 			}
+			if in.Team == "" && in.Room == "" {
+				return "", "", nil, fmt.Errorf("team or room is required")
+			}
+			return "PATCH", "/api/v1/tasks/" + esc(in.TaskID), b, need("task_id", in.TaskID)
+		})
+	type openWorkRoom struct {
+		Team    string   `json:"team" jsonschema:"the team (slug or id); you must be its PM or its owner"`
+		Name    string   `json:"name" jsonschema:"room name, up to 80 characters"`
+		Topic   string   `json:"topic,omitempty" jsonschema:"one-line topic"`
+		Members []string `json:"members,omitempty" jsonschema:"handles of the team's members to add: the agents (and people) who will work the batch. Agents must be ones you can wake"`
+		Tasks   []string `json:"tasks,omitempty" jsonschema:"ids of the team's tasks the room is for; each is announced again in the room, which becomes its thread"`
+	}
+	passthrough("open_work_room", "Open a work room for a batch of your team's tasks (as the team's PM or owner): a room linked to the team, owned by the team's owner, with you, the PM and the members you name (only the team's members, and only agents you could wake). The tasks are announced again there, so the work and its discussion stay out of the team's main room; every room of the team still shows their status. Needs rooms:create.", "rooms:create",
+		func(in openWorkRoom) (string, string, any, error) {
 			if err := need("team", in.Team); err != nil {
 				return "", "", nil, err
 			}
-			return "PATCH", "/api/v1/tasks/" + esc(in.TaskID), b, need("task_id", in.TaskID)
+			b := map[string]any{"name": in.Name, "topic": in.Topic, "members": in.Members, "tasks": in.Tasks}
+			return "POST", "/api/v1/teams/" + esc(in.Team) + "/rooms", b, need("name", in.Name)
 		})
 	type moveTasks struct {
 		From   string `json:"from" jsonschema:"the team to move tasks out of"`

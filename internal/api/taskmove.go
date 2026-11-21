@@ -127,7 +127,10 @@ func (a *API) moveNotices(r *http.Request, mv store.TaskMoved) {
 		cleared = append(cleared, "Its assignee @"+*mv.ClearedAssignee+" was cleared (not on team "+mv.Task.Team+" and in #"+mv.Task.Room+").")
 	}
 	body := "**Moved from team " + mv.From.Team + " to team " + mv.Task.Team + ".**"
-	if mv.Reannounced {
+	switch {
+	case mv.Reannounced && mv.From.TeamID == mv.Task.TeamID:
+		body = "**Moved to #" + mv.Task.Room + ".** [Continue there](/r/" + mv.Task.Room + "/t/" + mv.Task.MessageID + "). This thread stays as its history."
+	case mv.Reannounced:
 		body = "**Moved to team " + mv.Task.Team + ".** It is now announced in #" + mv.Task.Room +
 			": [continue there](/r/" + mv.Task.Room + "/t/" + mv.Task.MessageID + "). This thread stays as its history."
 	}
@@ -139,6 +142,72 @@ func (a *API) moveNotices(r *http.Request, mv store.TaskMoved) {
 	if _, err := a.st.PostMessage(r.Context(), post, a.cfg.Limits); err != nil {
 		a.log.Warn("task move notice", "task", mv.Task.ID, "err", err)
 	}
+}
+
+// mayMoveInTeam reports whether the caller may move t to another of its
+// team's rooms: the team's owner, its PM (who opens work rooms, 0023), or
+// the task's creator.
+func mayMoveInTeam(p *authz.Principal, t store.Task, team store.Team) *refusal {
+	if team.Role == "owner" || (team.PMID != nil && *team.PMID == p.MemberID) || t.CreatedBy == p.Handle {
+		return nil
+	}
+	return &refusal{http.StatusForbidden, "not_allowed", "only the task's creator, the owner of team " + t.Team + " or its PM can move it to another of the team's rooms"}
+}
+
+// moveInTeam announces t again in rm, another room of its own team, and
+// records it on rm when rm is a work room. Its claim, assignee (when in
+// rm), status and review rounds are kept.
+func (a *API) moveInTeam(r *http.Request, t store.Task, rm store.Room) (store.Task, *refusal) {
+	p := principal(r)
+	if rm.TeamID == nil || *rm.TeamID != t.TeamID {
+		return t, &refusal{http.StatusBadRequest, "bad_request", "room " + rm.Slug + " is not linked to team " + t.Team}
+	}
+	if rm.ID != t.RoomID {
+		if !p.Has(authz.MessagesWrite) {
+			return t, &refusal{http.StatusForbidden, "missing_scope", "moving this task announces it again in #" + rm.Slug + ", which needs the messages:write scope"}
+		}
+		mv, err := a.st.MoveTask(r.Context(), store.TaskMove{TaskID: t.ID, ToTeamID: t.TeamID, RoomID: rm.ID, FromTeam: t.Team,
+			Announce: a.post(p, rm.ID, postIn{})}, a.cfg.Limits)
+		if errors.Is(err, store.ErrMovedMeanwhile) {
+			return t, &refusal{http.StatusConflict, "conflict", "task " + t.ID + " was moved by someone else meanwhile; look again"}
+		}
+		if err != nil {
+			a.log.Error("move task", "task", t.ID, "err", err)
+			return t, &refusal{http.StatusInternalServerError, "internal", "moving the task failed"}
+		}
+		a.moveNotices(r, mv)
+		a.audit(r, "task.move", rm.ID, t.ID+" #"+mv.From.Room+" → #"+rm.Slug)
+		t = mv.Task
+	}
+	if err := a.st.AddWorkRoomTask(r.Context(), rm.ID, t.ID); err != nil {
+		a.log.Warn("work room task", "room", rm.Slug, "task", t.ID, "err", err)
+	}
+	return t, nil
+}
+
+// moveToRoom moves one task to another room of its team: PATCH
+// /api/v1/tasks/{id} with {room} and no team.
+func (a *API) moveToRoom(w http.ResponseWriter, r *http.Request, t store.Task, roomRef string) (store.Task, bool) {
+	p := principal(r)
+	team, err := a.st.TeamFor(r.Context(), t.TeamID, p.MemberID)
+	if err != nil {
+		a.fail(w, r, err)
+		return t, false
+	}
+	if f := mayMoveInTeam(p, t, team); f != nil {
+		f.write(w)
+		return t, false
+	}
+	rm, ok := a.roomByID(w, r, roomRef)
+	if !ok {
+		return t, false
+	}
+	out, f := a.moveInTeam(r, t, rm)
+	if f != nil {
+		f.write(w)
+		return t, false
+	}
+	return out, true
 }
 
 // moveTask moves one task: PATCH /api/v1/tasks/{id} with {team, room}.

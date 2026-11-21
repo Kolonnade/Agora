@@ -235,7 +235,19 @@ func (a *API) getRoom(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"room": rm})
+	out := map[string]any{"room": rm}
+	if rm.OpenedBy != nil {
+		ids, err := a.st.WorkRoomTasks(r.Context(), rm.ID)
+		if err != nil {
+			a.fail(w, r, err)
+			return
+		}
+		if ids == nil {
+			ids = []string{}
+		}
+		out["work_tasks"] = ids
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func ownerOnly(w http.ResponseWriter, rm store.Room) bool {

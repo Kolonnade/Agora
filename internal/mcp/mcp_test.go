@@ -348,10 +348,27 @@ func TestMCPTools(t *testing.T) {
 		t.Fatalf("move_task %s", s)
 	}
 	if res := call(t, cs, "move_task", map[string]any{"task_id": task.Task.ID}); !res.IsError {
-		t.Fatal("move_task without team accepted")
+		t.Fatal("move_task without team or room accepted")
 	}
 	if s := ok(t, call(t, cs, "move_tasks", map[string]any{"from": *rm.Team, "team": *ops.Team, "status": "open"})); !strings.Contains(s, "By team") || !strings.Contains(s, `"skipped": []`) {
 		t.Fatalf("move_tasks %s", s)
+	}
+	// Work rooms and status notes (0023): open one for the task (a key
+	// with rooms:create), note where it stands, move it back by room.
+	_, wsec := e.Key(alex, api.KeyRequest{Label: "pm", Scopes: []string{"rooms:read", "rooms:create", "messages:write", "tasks:write"}})
+	wcs := connect(t, e, wsec)
+	if s := ok(t, call(t, wcs, "open_work_room", map[string]any{"team": *ops.Team, "name": "Ops batch", "tasks": []string{task.Task.ID}})); !strings.Contains(s, `"opened_by": "alex"`) ||
+		!strings.Contains(s, `"room": "ops-batch"`) {
+		t.Fatalf("open_work_room %s", s)
+	}
+	if res := call(t, wcs, "open_work_room", map[string]any{"team": *ops.Team}); !res.IsError {
+		t.Fatal("open_work_room without a name accepted")
+	}
+	if s := ok(t, call(t, cs, "update_task", map[string]any{"task_id": task.Task.ID, "status_note": "Half done; tests next."})); !strings.Contains(s, `"status_note": "Half done; tests next."`) {
+		t.Fatalf("update_task status_note %s", s)
+	}
+	if s := ok(t, call(t, wcs, "move_task", map[string]any{"task_id": task.Task.ID, "room": ops.Slug})); !strings.Contains(s, `"room": "`+ops.Slug+`"`) {
+		t.Fatalf("move_task by room %s", s)
 	}
 	// Edit, delete.
 	ok(t, call(t, cs, "edit_message", map[string]any{"message_id": posted.Message.ID, "body": "edited"}))

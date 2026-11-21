@@ -174,12 +174,17 @@ func (a *API) updateTeam(w http.ResponseWriter, r *http.Request) {
 		Name        *string `json:"name"`
 		PM          *string `json:"pm"` // an agent's handle; "" clears it
 		LullMinutes *int    `json:"lull_minutes"`
+		IdleMinutes *int    `json:"idle_minutes"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
 	if in.LullMinutes != nil && (*in.LullMinutes < 0 || *in.LullMinutes > 1440) {
 		bad(w, "lull_minutes must be 0 (off) to 1440")
+		return
+	}
+	if in.IdleMinutes != nil && (*in.IdleMinutes < 0 || *in.IdleMinutes > 1440) {
+		bad(w, "idle_minutes must be 0 (off) to 1440")
 		return
 	}
 	pmID := ""
@@ -207,6 +212,12 @@ func (a *API) updateTeam(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.LullMinutes != nil {
 		if err := a.st.SetTeamLull(r.Context(), t.ID, *in.LullMinutes); err != nil {
+			a.fail(w, r, err)
+			return
+		}
+	}
+	if in.IdleMinutes != nil {
+		if err := a.st.SetTeamIdle(r.Context(), t.ID, *in.IdleMinutes); err != nil {
 			a.fail(w, r, err)
 			return
 		}

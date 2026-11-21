@@ -254,6 +254,12 @@ type taskView struct {
 	Room              string // the room it was announced in
 	Editable          bool   // the viewer is on its team
 	MoveAction        string // the "Move to team" form, when the viewer may move it
+	// Working says whether the agent that claimed it is working now
+	// ("Working now", "Claimed 10:02, idle"); StatusNote and NoteMeta are
+	// its latest status note and who wrote it when.
+	Working            string
+	StatusNote, NoteBy string
+	NoteMeta           string
 }
 
 type whoLine struct {
@@ -537,7 +543,7 @@ func (b *msgBuilder) attachment(mv *msgView, a store.Asset) {
 
 // taskView shows a task. Its link opens its thread in the room it was
 // announced in; only members of its team may claim it or change its status.
-func (u *UI) taskView(v *viewer, rc *roomContext, t store.Task, compact bool) taskView {
+func (u *UI) taskView(v *viewer, rc *roomContext, t store.Task, _ bool) taskView {
 	now := v.Now.In(v.Loc)
 	tv := taskView{ID: t.ID, Title: t.Title, Status: t.Status, URL: roomURL(t.Room) + "/t/" + t.MessageID, StatusAction: "/tasks/" + t.ID + "/status",
 		Closed: t.Status == "done" || t.Status == "cancelled", Room: t.Room, Editable: rc.MyTeams[t.TeamID]}
@@ -551,6 +557,23 @@ func (u *UI) taskView(v *viewer, rc *roomContext, t store.Task, compact bool) ta
 		tv.Due = "Due " + dayLabel(t.DueAt.In(v.Loc), now)
 		if dayKey(t.DueAt.In(v.Loc)) == dayKey(now) {
 			tv.Due = "Due today"
+		}
+	}
+	if t.Status == "claimed" {
+		switch {
+		case t.WorkingSince != nil:
+			tv.Working = "Working since " + when(t.WorkingSince.In(v.Loc), now)
+		case t.ClaimedAt != nil:
+			tv.Working = "Claimed " + when(t.ClaimedAt.In(v.Loc), now) + ", not working now"
+		}
+	}
+	if note := strings.TrimSpace(t.StatusNote); note != "" {
+		tv.StatusNote = note
+		if t.StatusNoteBy != nil {
+			tv.NoteBy = firstName(rc.who(*t.StatusNoteBy).Name)
+		}
+		if t.StatusNoteAt != nil {
+			tv.NoteMeta = when(t.StatusNoteAt.In(v.Loc), now)
 		}
 	}
 	if t.Status == "open" && tv.Editable {
@@ -567,6 +590,5 @@ func (u *UI) taskView(v *viewer, rc *roomContext, t store.Task, compact bool) ta
 	default:
 		tv.Updated = "Updated " + when(t.UpdatedAt.In(v.Loc), now)
 	}
-	_ = compact
 	return tv
 }

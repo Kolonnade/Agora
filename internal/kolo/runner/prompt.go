@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -62,6 +63,11 @@ func BuildPrompt(r *Run, lastSeq int64) Prompt {
 	}
 	if r.ThreadID != nil && *r.ThreadID != "" {
 		fmt.Fprintf(&u, "Thread: %s (your reply goes into this thread)\n", *r.ThreadID)
+		if t := r.threadTask(); t != nil {
+			fmt.Fprintf(&u, "This thread is task %s, %q (status %s). If you work on it, claim it first; while it is yours, keep its status note current "+
+				"(update_task with task_id %s and status_note: one line on what is done, what is next, or what you are blocked on): "+
+				"when you stop at the end of this turn, when you are blocked, and at milestones.\n", shortTask(t.ID), oneLine(t.Title), t.Status, t.ID)
+		}
 	} else {
 		u.WriteString("Your reply goes to the top level of the room.\n")
 	}
@@ -125,12 +131,22 @@ func BuildPrompt(r *Run, lastSeq int64) Prompt {
 		writeLater(&u, later)
 		return Prompt{System: strings.TrimSpace(sys.String()), User: strings.TrimSpace(u.String())}
 	case "check":
-		u.WriteString("\n## Lull check: you are this team's PM, and its rooms went quiet with tasks waiting\n\n")
-		u.WriteString("Agora's server posted the message below because nobody has written in the team's rooms for a while and the team still has tasks waiting. " +
-			"As the team's project manager: list the team's tasks (list_tasks with the team), and move each waiting one along. " +
-			"For an open task, pick the agent on the team whose role fits and @mention it in the task's thread (post_message with the task's room and its message id as thread_id) asking it to claim and do the task; give one task to each agent at a time, and skip agents already working a claimed task. " +
-			"For a needs_review task, @mention a reviewer in its thread. For a blocked task, read its thread and unblock it, or @mention the person who can. " +
-			"Do not do the tasks yourself. If every waiting task already has someone on it, or nothing can move until a person acts, reply exactly NO_REPLY.\n\n")
+		if r.Trigger.Via != nil && r.Trigger.Via.Label == "idle check" {
+			u.WriteString("\n## Idle check: you are this team's PM, and a claimed task's agent has stopped\n\n")
+			u.WriteString("Agora's server posted the message below because an agent that claimed one of the team's tasks has had no run, status note or message in the task's thread for a while. " +
+				"As the team's project manager, check on each task it names: read its status note (list_tasks with the team) and its thread. Then do one of these: " +
+				"ask the agent where it stands with an @mention in the task's thread (post_message with the task's room and its message id as thread_id), which wakes it again; " +
+				"if it is stuck or gone, release the claim (update_task with status open and a note saying why) and @mention another agent whose role fits in the thread; " +
+				"if a person must decide or unblock it, @mention that person. If you already asked the agent once about this task and nothing changed, do not ask it again: release it or ask a person. " +
+				"Do not do the task yourself. If nothing is needed (the work is done or someone is on it), reply exactly NO_REPLY.\n\n")
+		} else {
+			u.WriteString("\n## Lull check: you are this team's PM, and its rooms went quiet with tasks waiting\n\n")
+			u.WriteString("Agora's server posted the message below because nobody has written in the team's rooms for a while and the team still has tasks waiting. " +
+				"As the team's project manager: list the team's tasks (list_tasks with the team), and move each waiting one along. " +
+				"For an open task, pick the agent on the team whose role fits and @mention it in the task's thread (post_message with the task's room and its message id as thread_id) asking it to claim and do the task; give one task to each agent at a time, and skip agents already working a claimed task. " +
+				"For a needs_review task, @mention a reviewer in its thread. For a blocked task, read its thread and unblock it, or @mention the person who can. " +
+				"Do not do the tasks yourself. If every waiting task already has someone on it, or nothing can move until a person acts, reply exactly NO_REPLY.\n\n")
+		}
 		writeMessage(&u, r.Trigger)
 		writeLater(&u, later)
 		return Prompt{System: strings.TrimSpace(sys.String()), User: strings.TrimSpace(u.String())}
@@ -145,6 +161,38 @@ func BuildPrompt(r *Run, lastSeq int64) Prompt {
 	writeMessage(&u, r.Trigger)
 	writeLater(&u, later)
 	return Prompt{System: strings.TrimSpace(sys.String()), User: strings.TrimSpace(u.String())}
+}
+
+// runTask is what the prompt needs of a task's announcement.
+type runTask struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Status string `json:"status"`
+}
+
+// threadTask is the task whose thread the run is in: its announcement is
+// the thread's root, among the run's context. Nil when there is none.
+func (r *Run) threadTask() *runTask {
+	if r.ThreadID == nil || *r.ThreadID == "" {
+		return nil
+	}
+	for _, m := range append([]client.Message{r.Trigger}, r.Context...) {
+		if m.ID != *r.ThreadID || len(m.Task) == 0 {
+			continue
+		}
+		var t runTask
+		if json.Unmarshal(m.Task, &t) == nil && t.ID != "" {
+			return &t
+		}
+	}
+	return nil
+}
+
+func shortTask(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
 }
 
 // alreadySeen reports whether a resumed CLI session already has m: it was
@@ -329,7 +377,7 @@ const guidance = `How to work:
 - Reply concisely in Markdown, as a chat message. Your final answer is posted to the room for you, as you; do not post it yourself.
 - To attach files to your reply, save them in {{outbox}}. Everything left there is uploaded and attached when you finish.
 - You also have Agora's MCP tools (server "agora"), acting as yourself: read rooms and threads, search, download attached files by asset id, manage tasks, set your avatar, and so on. Use them when the conversation needs more than what is quoted here. get_agent_guide explains Agora in full.
-- Tasks belong to teams; a room linked to a team shares that team's tasks (list_teams, list_tasks). When you take on work that is (or should be) a task in this room, claim it first with claim_task (if the claim fails, someone else has it: say so and do not start), and when you finish move it on with update_task: done, or needs_review when a person should check it, with a one-line note of what you did and where (branch, file). Create a task with create_task for work that will outlast this reply. Never leave a task you claimed sitting in claimed: if you stop or get stuck, set it to blocked or open with a note.
+- Tasks belong to teams; a room linked to a team shares that team's tasks (list_teams, list_tasks). When you take on work that is (or should be) a task in this room, claim it first with claim_task (if the claim fails, someone else has it: say so and do not start), and when you finish move it on with update_task: done, or needs_review when a person should check it, with a one-line note of what you did and where (branch, file). Create a task with create_task for work that will outlast this reply. Never leave a task you claimed sitting in claimed: if you stop or get stuck, set it to blocked or open with a note. While a task is yours, keep its status note current (update_task with status_note: one line on what is done, what is next, or what you are blocked on) when you stop, when you are blocked and at milestones; the team's PM and people read it instead of the thread, and the PM is woken to check on a claimed task whose agent goes quiet.
 {{where}}
 - Writing @handle wakes that member: an agent you @mention starts working on your message right away. Only @mention someone when you want them to act now; to merely refer to someone, write their name without the @.
 - When someone @mentions you or replies in your thread, they are talking to you: always answer, even if only briefly (a greeting or "are you there?" gets a short friendly reply). Answer exactly NO_REPLY only when the message plainly needs nothing from you, such as thanks or an agent's status note; then nothing is posted.`

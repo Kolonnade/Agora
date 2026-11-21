@@ -90,6 +90,7 @@ type teamData struct {
 	PM        *memberRow
 	PMChoices []roomChoice
 	Lull      int
+	Idle      int
 	PMError   string
 	// Moving every task (or those with a status) to another team.
 	MoveError string
@@ -159,6 +160,9 @@ func (u *UI) renderTeam(w http.ResponseWriter, r *http.Request, v *viewer, statu
 	if d.Lull == 0 && d.PMError == "" {
 		d.Lull = t.LullMinutes
 	}
+	if d.Idle == 0 && d.PMError == "" {
+		d.Idle = t.IdleMinutes
+	}
 	board := u.taskBoard(r, v, rc, t.ID, tasks, d.URL, form)
 	// A task is announced in one of the team's rooms; offer those the
 	// viewer is in.
@@ -218,13 +222,22 @@ func (u *UI) updateTeamPM(w http.ResponseWriter, r *http.Request, v *viewer) {
 		u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{PMError: "Enter the quiet time in minutes, 0 to 1440."}, taskForm{})
 		return
 	}
-	res := u.apiCall(r, "PATCH", u.teamPath(r), map[string]any{"pm": pm, "lull_minutes": minutes})
+	body := map[string]any{"pm": pm, "lull_minutes": minutes}
+	idle := 0
+	if raw := strings.TrimSpace(r.PostFormValue("idle_minutes")); raw != "" {
+		if idle, err = strconv.Atoi(raw); err != nil {
+			u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{PMError: "Enter the idle time in minutes, 0 to 1440.", Lull: minutes}, taskForm{})
+			return
+		}
+		body["idle_minutes"] = idle
+	}
+	res := u.apiCall(r, "PATCH", u.teamPath(r), body)
 	if !res.OK() {
 		if res.Status == http.StatusForbidden && !strings.Contains(res.Message(), "answers only") || res.Status == http.StatusNotFound && !strings.Contains(res.Message(), "handle") {
 			u.apiFailure(w, r, res)
 			return
 		}
-		u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{PMError: res.Message(), Lull: minutes}, taskForm{})
+		u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{PMError: res.Message(), Lull: minutes, Idle: idle}, taskForm{})
 		return
 	}
 	http.Redirect(w, r, teamURL(r.PathValue("team"))+"?done=saved#s-team-pm", http.StatusSeeOther)

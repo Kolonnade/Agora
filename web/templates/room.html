@@ -79,7 +79,9 @@
         <div class="task-meta">
           {{range .Who}}<span>{{.Prefix}} <strong>{{.Name}}</strong>{{if .Agent}} <span class="via">{{icon "agent"}}agent</span>{{else if .Via}} <span class="via">{{icon "agent"}}via {{.Via}}</span>{{end}}</span>{{end}}
           {{if .Due}}<span>{{.Due}}</span>{{end}}
+          {{if .Working}}<span>{{.Working}}</span>{{end}}
         </div>
+        {{if .StatusNote}}<p class="task-note"><span class="task-note-label">Status:</span> {{.StatusNote}}{{if .NoteMeta}} <span class="text-muted">· {{if .NoteBy}}{{.NoteBy}}, {{end}}{{.NoteMeta}}</span>{{end}}</p>{{end}}
         {{if .Claimable}}<form class="task-card-actions" method="post" action="{{.Action}}"><input type="hidden" name="next" value="{{.Next}}"><button class="btn btn-sm" type="submit">Claim</button></form>{{end}}
       </div>{{end}}
 

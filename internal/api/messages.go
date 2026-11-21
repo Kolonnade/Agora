@@ -494,8 +494,12 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 		Title  *string `json:"title"`
 		Body   *string `json:"body"`
 		Note   string  `json:"note"`
+		// StatusNote replaces the task's status note: a short line on
+		// where the work stands, shown on the task everywhere ("" clears).
+		StatusNote *string `json:"status_note"`
 		// Team moves the task to another team (0021); Room is where it is
-		// announced again if its room is not linked to that team.
+		// announced again if its room is not linked to that team. Room
+		// alone moves it to another room of its own team (a work room).
 		Team *string `json:"team"`
 		Room string  `json:"room"`
 	}
@@ -510,51 +514,76 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 		bad(w, "title is up to 200 characters, one line")
 		return
 	}
+	if in.StatusNote != nil {
+		n := strings.Join(strings.Fields(*in.StatusNote), " ")
+		if utf8.RuneCountInString(n) > store.MaxStatusNote {
+			bad(w, "status_note is at most 500 characters")
+			return
+		}
+		in.StatusNote = &n
+	}
 	if in.Team != nil && *in.Team == "" {
 		bad(w, "team must name the team to move the task to")
 		return
 	}
-	if in.Room != "" && in.Team == nil {
-		bad(w, "room is only used with team, when moving a task")
-		return
-	}
 	out := t
-	if in.Team != nil {
+	switch {
+	case in.Team != nil:
 		var ok bool
 		if out, ok = a.moveTask(w, r, t, *in.Team, in.Room); !ok {
 			return
 		}
 		t = out
+	case in.Room != "":
+		var ok bool
+		if out, ok = a.moveToRoom(w, r, t, in.Room); !ok {
+			return
+		}
+		t = out
 	}
-	if in.Status != nil || in.Title != nil || in.Body != nil {
+	p := principal(r)
+	if in.Status != nil || in.Title != nil || in.Body != nil || in.StatusNote != nil {
 		var err error
-		if out, err = a.st.UpdateTask(r.Context(), t.ID, in.Status, in.Title, in.Body); err != nil {
+		if out, err = a.st.UpdateTask(r.Context(), t.ID, store.TaskUpdate{Status: in.Status, Title: in.Title, Body: in.Body,
+			StatusNote: in.StatusNote, NoteBy: p.MemberID}); err != nil {
 			a.fail(w, r, err)
 			return
 		}
-	} else if in.Team != nil {
+	} else if in.Team != nil || in.Room != "" {
 		writeJSON(w, http.StatusOK, map[string]any{"task": out})
 		return
 	}
-	p := principal(r)
 	// A note is posted as a reply in the task's thread, by a caller who
-	// may post in the task's room (a team member need not be in it).
+	// may post in the task's room (a team member need not be in it). A
+	// status note with no note is recorded there too, as a notice that
+	// wakes nobody.
 	inRoom := false
 	if p.AllowsRoom(t.RoomID) {
 		inRoom, _ = a.st.IsRoomMember(r.Context(), t.RoomID, p.MemberID)
 	}
-	if note := strings.TrimSpace(in.Note); note != "" && p.Has(authz.MessagesWrite) && inRoom {
-		body := note
-		if in.Status != nil {
-			body = "Status → **" + *in.Status + "**\n\n" + note
-		}
+	note := strings.TrimSpace(in.Note)
+	if note != "" && in.StatusNote != nil && *in.StatusNote != "" {
+		note += "\n\n**Status note:** " + *in.StatusNote
+	}
+	if p.Has(authz.MessagesWrite) && inRoom && (note != "" || in.StatusNote != nil && *in.StatusNote != "") {
 		// Threads are one level deep: a task announced inside a thread
 		// gets its notes in that thread.
-		thread := t.MessageID
-		if tm, err := a.st.MessageByID(r.Context(), t.MessageID); err == nil && tm.ThreadID != nil {
-			thread = *tm.ThreadID
+		thread := a.st.TaskThreadRoot(r.Context(), t.MessageID)
+		post := a.post(p, t.RoomID, postIn{ThreadID: thread})
+		switch {
+		case note != "":
+			post.Body = note
+			if in.Status != nil {
+				post.Body = "Status → **" + *in.Status + "**\n\n" + note
+			}
+		default:
+			post.Body = "**Status note:** " + *in.StatusNote
+			if in.Status != nil {
+				post.Body = "Status → **" + *in.Status + "**\n\n" + post.Body
+			}
+			post.Notice = true
 		}
-		if _, err := a.st.PostMessage(r.Context(), a.post(p, t.RoomID, postIn{Body: body, ThreadID: thread}), a.cfg.Limits); err != nil {
+		if _, err := a.st.PostMessage(r.Context(), post, a.cfg.Limits); err != nil {
 			a.log.Warn("task note", "task", t.ID, "err", err)
 		}
 	}

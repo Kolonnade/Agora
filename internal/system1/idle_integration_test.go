@@ -1,0 +1,185 @@
+package system1_test
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Kolonnade/Agora/internal/store"
+	"github.com/Kolonnade/Agora/internal/system1"
+)
+
+// Idle checks against Postgres (0023): a claimed task whose agent has
+// stopped wakes the PM once, naming the task.
+func TestIdleWakesPM(t *testing.T) {
+	laya := guardLaya(t)
+	defer laya.Close()
+	e, svc, brennan, rm, runner := lullSetup(t, laya.URL)
+	b := e.As(brennan)
+	ctx := context.Background()
+	b.Do("POST", "/api/v1/agents", map[string]any{"handle": "paige", "runtime": "claude", "role": "Project manager: hands out tasks."}).Expect(t, http.StatusCreated)
+	b.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": "paige"}).Expect(t, http.StatusOK)
+	team := e.Team(brennan, rm)
+	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"pm": "paige", "lull_minutes": 0, "idle_minutes": 30}).Expect(t, http.StatusOK)
+	var out struct {
+		Task store.Task `json:"task"`
+	}
+	b.Do("POST", "/api/v1/tasks", map[string]any{"room": rm.Slug, "title": "Fix the upload retry"}).Expect(t, http.StatusCreated).JSON(t, &out)
+	task := out.Task
+	b.Do("POST", "/api/v1/tasks", map[string]any{"room": rm.Slug, "title": "Mine, by hand"}).Expect(t, http.StatusCreated).JSON(t, &out)
+	mine := out.Task
+
+	lulls := &system1.Lulls{Store: e.Store, Guard: svc.GuardPost}
+	// pass moves everything that marks activity back by d, as if d had
+	// passed with nobody doing anything.
+	pass := func(d time.Duration) {
+		t.Helper()
+		for _, q := range []string{
+			`UPDATE messages SET created_at = created_at - make_interval(secs => $1)`,
+			`UPDATE agent_runs SET created_at = created_at - make_interval(secs => $1), started_at = started_at - make_interval(secs => $1),
+				finished_at = finished_at - make_interval(secs => $1)`,
+			`UPDATE tasks SET claimed_at = claimed_at - make_interval(secs => $1), status_note_at = status_note_at - make_interval(secs => $1)`,
+		} {
+			if _, err := e.Pool.Exec(ctx, q, d.Seconds()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	tick := func() []system1.IdleResult {
+		t.Helper()
+		rs, err := lulls.IdleTick(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rs
+	}
+
+	// Elliot is woken in the task's thread and claims it with his run's
+	// token; a person claims the other task.
+	b.Post(rm.Slug, "@elliot please claim and do this", map[string]any{"thread_id": task.MessageID})
+	c := openClaim(t, runner)
+	if c == nil || c.Run.Agent.Handle != "elliot" {
+		t.Fatalf("elliot: %+v", c)
+	}
+	el := e.Bearer(c.Run.Token)
+	el.Do("POST", "/api/v1/tasks/"+task.ID+"/claim", nil).Expect(t, http.StatusOK)
+	b.Do("POST", "/api/v1/tasks/"+mine.ID+"/claim", nil).Expect(t, http.StatusOK)
+
+	// Claimed with a running run: not idle, however long it runs.
+	pass(45 * time.Minute)
+	if rs := tick(); len(rs) != 0 {
+		t.Fatalf("idle while running: %+v", rs)
+	}
+	var got struct {
+		Task store.Task `json:"task"`
+	}
+	b.Do("GET", "/api/v1/tasks/"+task.ID, nil).Expect(t, http.StatusOK).JSON(t, &got)
+	if got.Task.WorkingSince == nil || got.Task.ClaimedAt == nil {
+		t.Fatalf("working task %+v", got.Task)
+	}
+	// A recent status note: not idle, even with the run finished.
+	el.Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"status_note": "Retry loop done; tests next."}).Expect(t, http.StatusOK)
+	finish(runner, c)
+	b.Do("GET", "/api/v1/tasks/"+task.ID, nil).Expect(t, http.StatusOK).JSON(t, &got)
+	if got.Task.WorkingSince != nil {
+		t.Fatalf("still working after the run %+v", got.Task)
+	}
+	pass(10 * time.Minute)
+	if rs := tick(); len(rs) != 0 {
+		t.Fatalf("idle after a recent note: %+v", rs)
+	}
+	// A recent message in its thread (a person's): not idle either. It
+	// wakes elliot, who is in the thread; he answers at once (claim
+	// finishes the run).
+	pass(25 * time.Minute)
+	b.Post(rm.Slug, "How is it going?", map[string]any{"thread_id": task.MessageID})
+	if c := claim(t, runner); c == nil || c.Run.Agent.Handle != "elliot" || c.Run.Reason != "reply" {
+		t.Fatalf("thread reply: %+v", c)
+	}
+	pass(10 * time.Minute)
+	if rs := tick(); len(rs) != 0 {
+		t.Fatalf("idle after a thread message: %+v", rs)
+	}
+
+	// Claimed, no run, nothing for 30 minutes: the PM is woken once, by a
+	// message in the room naming the task, its agent and its note. The
+	// task a person claimed is never checked.
+	pass(25 * time.Minute)
+	rs := tick()
+	if len(rs) != 1 || rs[0].Message == nil || len(rs[0].Runs) != 1 || len(rs[0].Tasks) != 1 || rs[0].Tasks[0].ID != task.ID {
+		t.Fatalf("idle: %+v", rs)
+	}
+	m := rs[0].Message
+	if m.Author.ID != brennan.ID || m.Via == nil || m.Via.Label != store.IdleLabel || !strings.HasPrefix(m.Body, "@paige ") ||
+		!strings.Contains(m.Body, "Fix the upload retry") || !strings.Contains(m.Body, task.ID[:8]) || !strings.Contains(m.Body, "claimed by elliot") || strings.Contains(m.Body, "@elliot") ||
+		!strings.Contains(m.Body, "Retry loop done") || strings.Contains(m.Body, "Mine, by hand") || m.NeedsHuman {
+		t.Fatalf("check message %+v", m)
+	}
+	if r := rs[0].Runs[0]; r.AgentHandle != "paige" || r.Reason != "check" {
+		t.Fatalf("run %+v", r)
+	}
+	pc := openClaim(t, runner)
+	if pc == nil || pc.Run.Agent.Handle != "paige" || pc.Run.Reason != "check" || pc.Run.Trigger == nil || pc.Run.Trigger.ID != m.ID {
+		t.Fatalf("claimed %+v", pc)
+	}
+	// While the PM's check runs, and after: no second wake while nothing
+	// changes. The PM's own message in the task's thread is not a change.
+	pm := e.Bearer(pc.Run.Token)
+	pm.Post(rm.Slug, "Noted; looking into it.", map[string]any{"thread_id": task.MessageID})
+	finish(runner, pc)
+	for i := 0; i < 3; i++ {
+		pass(45 * time.Minute)
+		if rs := tick(); len(rs) != 0 {
+			t.Fatalf("woken again with nothing changed (%d): %+v", i, rs)
+		}
+	}
+
+	// Something changes (a new status note); once that goes idle too, the
+	// PM is woken again.
+	b.Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"status_note": "Blocked on the S3 credentials."}).Expect(t, http.StatusOK)
+	if rs := tick(); len(rs) != 0 {
+		t.Fatalf("idle right after a note: %+v", rs)
+	}
+	pass(45 * time.Minute)
+	rs = tick()
+	if len(rs) != 1 || rs[0].Message == nil || !strings.Contains(rs[0].Message.Body, "Blocked on the S3 credentials") {
+		t.Fatalf("after a change: %+v", rs)
+	}
+	finish(runner, openClaim(t, runner))
+
+	// Same limits as any agent wake: the PM out of runs today → not woken,
+	// and tried again later (not marked).
+	b.Do("PATCH", "/api/v1/agents/paige", map[string]any{"max_runs_per_day": 1}).Expect(t, http.StatusOK)
+	b.Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"status_note": "Still blocked."}).Expect(t, http.StatusOK)
+	pass(45 * time.Minute)
+	rs = tick()
+	if len(rs) != 1 || rs[0].Message != nil || !strings.Contains(rs[0].Why, "used its runs") {
+		t.Fatalf("spent: %+v", rs)
+	}
+	b.Do("PATCH", "/api/v1/agents/paige", map[string]any{"max_runs_per_day": 0}).Expect(t, http.StatusOK)
+	// The room's budget for agents waking agents is used up: the check is
+	// posted but held for a person.
+	b.Do("PATCH", "/api/v1/rooms/"+rm.Slug, map[string]any{"agent_budget": 0}).Expect(t, http.StatusOK)
+	rs = tick()
+	if len(rs) != 1 || rs[0].Message == nil || !rs[0].Message.NeedsHuman || len(rs[0].Runs) != 0 {
+		t.Fatalf("held: %+v", rs)
+	}
+	b.Do("PATCH", "/api/v1/rooms/"+rm.Slug, map[string]any{"agent_budget": nil}).Expect(t, http.StatusOK)
+
+	// Idle checks off; a released task is not claimed, so not checked.
+	b.Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"status_note": "Gave up for today."}).Expect(t, http.StatusOK)
+	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"idle_minutes": 0}).Expect(t, http.StatusOK)
+	pass(45 * time.Minute)
+	if rs := tick(); len(rs) != 0 {
+		t.Fatalf("idle checks off: %+v", rs)
+	}
+	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"idle_minutes": 30}).Expect(t, http.StatusOK)
+	b.Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"status": "open"}).Expect(t, http.StatusOK)
+	pass(45 * time.Minute)
+	if rs := tick(); len(rs) != 0 {
+		t.Fatalf("open task checked: %+v", rs)
+	}
+	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"idle_minutes": 2000}).Expect(t, http.StatusBadRequest)
+}

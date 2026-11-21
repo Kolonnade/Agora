@@ -10,7 +10,8 @@ import (
 	"github.com/Kolonnade/Agora/internal/store"
 )
 
-// Lulls runs lull checks (lull.go) for every team due one.
+// Lulls runs lull checks (lull.go) for every team due one, and idle checks
+// (idle.go) for claimed tasks whose agent has stopped.
 type Lulls struct {
 	Store *store.Store
 	// Ask is the model; nil when System 1 is off, and then code's rules
@@ -54,7 +55,8 @@ func (s *Lulls) log() *slog.Logger {
 	return slog.Default()
 }
 
-// Run checks every interval until ctx ends.
+// Run runs lull checks and idle checks (idle.go) every interval until ctx
+// ends.
 func (s *Lulls) Run(ctx context.Context, every time.Duration) {
 	tick := time.NewTicker(every)
 	defer tick.Stop()
@@ -66,6 +68,9 @@ func (s *Lulls) Run(ctx context.Context, every time.Duration) {
 		}
 		if _, err := s.Tick(ctx); err != nil {
 			s.log().Error("lull checks", "err", err)
+		}
+		if _, err := s.IdleTick(ctx); err != nil {
+			s.log().Error("idle checks", "err", err)
 		}
 	}
 }

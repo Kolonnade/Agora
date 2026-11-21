@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -129,6 +130,48 @@ func TestBuildPromptLullCheck(t *testing.T) {
 	}
 	if strings.Contains(p.User, "You were mentioned") || strings.Contains(p.User, "Do not answer NO_REPLY") {
 		t.Errorf("a check run read as a mention:\n%s", p.User)
+	}
+}
+
+func TestBuildPromptIdleCheck(t *testing.T) {
+	r := sampleRun()
+	r.Reason = "check"
+	r.Trigger.Body = "@fizz a claimed task has gone idle in team core: ..."
+	r.Trigger.Via = &client.Via{Label: "idle check"}
+	p := BuildPrompt(r, 0)
+	for _, want := range []string{"Idle check: you are this team's PM", "status note", "release the claim", "@mention that person",
+		"do not ask it again", "reply exactly NO_REPLY", "gone idle in team core"} {
+		if !strings.Contains(p.User, want) {
+			t.Errorf("idle check prompt lacks %q:\n%s", want, p.User)
+		}
+	}
+	if strings.Contains(p.User, "Lull check") {
+		t.Errorf("an idle check read as a lull check:\n%s", p.User)
+	}
+}
+
+// A run in a task's thread names the task and asks for status notes
+// (0023); every run's guidance mentions them.
+func TestBuildPromptTaskThread(t *testing.T) {
+	r := sampleRun()
+	root := "m-root"
+	r.ThreadID = &root
+	r.Context = append([]client.Message{{ID: root, Seq: 2, Author: client.Author{Handle: "alex", Name: "Alex"}, Body: "**Task:** Fix the upload retry",
+		Task: json.RawMessage(`{"id":"5e218f5b-c7d8-4bf9-af1f-4b4f4fd54291","title":"Fix the upload retry","status":"claimed"}`)}}, r.Context...)
+	p := BuildPrompt(r, 0)
+	for _, want := range []string{`This thread is task 5e218f5b, "Fix the upload retry" (status claimed)`,
+		"task_id 5e218f5b-c7d8-4bf9-af1f-4b4f4fd54291 and status_note", "when you stop at the end of this turn, when you are blocked, and at milestones"} {
+		if !strings.Contains(p.User, want) {
+			t.Errorf("task thread prompt lacks %q:\n%s", want, p.User)
+		}
+	}
+	if !strings.Contains(p.System, "keep its status note current") {
+		t.Errorf("guidance lacks status notes:\n%s", p.System)
+	}
+	// Not in a task's thread: no task line.
+	r = sampleRun()
+	if p := BuildPrompt(r, 0); strings.Contains(p.User, "This thread is task") {
+		t.Errorf("task line without a task:\n%s", p.User)
 	}
 }
 

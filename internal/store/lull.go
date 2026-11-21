@@ -18,6 +18,14 @@ import (
 // posts on the team owner's behalf.
 const LullLabel = "lull check"
 
+// IdleLabel is the via label of an idle check's message (idle.go), also
+// posted on the team owner's behalf.
+const IdleLabel = "idle check"
+
+// CheckLabels are the via labels of the server's checks. Their messages,
+// like the PM's own, are not news: they never count as a change.
+var CheckLabels = []string{LullLabel, IdleLabel}
+
 // WaitingStatuses are the task statuses that wait for someone to pick
 // them up: open (nobody has it), blocked (someone must unblock it) and
 // needs_review (a reviewer must look at it).
@@ -98,23 +106,8 @@ type LullContext struct {
 // LullContext loads what a lull decision needs for team t.
 func (s *Store) LullContext(ctx context.Context, t LullTeam, recent int) (LullContext, error) {
 	var lc LullContext
-	rows, err := s.Pool.Query(ctx, `SELECT r.id, r.slug, r.name,
-		(SELECT count(*) FROM tasks k WHERE k.room_id = r.id AND k.team_id = r.team_id AND k.status = ANY($4))
-		FROM rooms r
-		JOIN room_members rp ON rp.room_id = r.id AND rp.member_id = $2
-		JOIN room_members ro ON ro.room_id = r.id AND ro.member_id = $3
-		JOIN members p ON p.id = $2 JOIN agents g ON g.member_id = p.id
-		WHERE r.team_id = $1 AND r.status = 'active'
-		  AND (COALESCE(rp.wake_policy, g.mention_policy) = 'room' OR p.owner_id = $3)
-		ORDER BY 4 DESC, lower(r.name)`, t.ID, t.PM.ID, t.OwnerID, WaitingStatuses)
-	if err != nil {
-		return lc, err
-	}
-	if lc.Rooms, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (LullRoom, error) {
-		var x LullRoom
-		err := r.Scan(&x.ID, &x.Slug, &x.Name, &x.Waiting)
-		return x, err
-	}); err != nil {
+	var err error
+	if lc.Rooms, err = s.checkRooms(ctx, t.ID, t.PM.ID, t.OwnerID, WaitingStatuses); err != nil {
 		return lc, err
 	}
 	ts, err := s.tasksWhere(ctx, s.Pool, `t.team_id = $1 AND t.status = ANY($2) AND r.status = 'active'`, t.ID, WaitingStatuses)
@@ -124,7 +117,7 @@ func (s *Store) LullContext(ctx context.Context, t LullTeam, recent int) (LullCo
 	for i := len(ts) - 1; i >= 0; i-- { // tasksWhere is newest first
 		lc.Waiting = append(lc.Waiting, ts[i])
 	}
-	rows, err = s.Pool.Query(ctx, `SELECT * FROM (SELECT `+msgCols+msgFrom+`
+	rows, err := s.Pool.Query(ctx, `SELECT * FROM (SELECT `+msgCols+msgFrom+`
 		WHERE r.team_id = $1 AND r.status = 'active' AND m.deleted_at IS NULL ORDER BY m.created_at DESC LIMIT $2) x
 		ORDER BY created_at`, t.ID, recent)
 	if err != nil {
@@ -139,15 +132,16 @@ func (s *Store) LullContext(ctx context.Context, t LullTeam, recent int) (LullCo
 	var latest string
 	err = s.Pool.QueryRow(ctx, `SELECT
 		(SELECT count(*) FROM agent_runs x JOIN rooms r ON r.id = x.room_id WHERE r.team_id = $1 AND x.status IN ('queued', 'running')),
-		`+runnerOnlineSQL("p.owner_id", "g.runtime")+`, `+underLimitSQL("g")+`,
 		COALESCE((SELECT m.id::text FROM messages m JOIN rooms r ON r.id = m.room_id
 			WHERE r.team_id = $1 AND r.status = 'active' AND m.author_id <> $2
-			  AND NOT (m.via_key_id IS NULL AND m.via_label = $3)
-			ORDER BY m.created_at DESC LIMIT 1), '')
-		FROM members p JOIN agents g ON g.member_id = p.id WHERE p.id = $2`, t.ID, t.PM.ID, LullLabel).
-		Scan(&lc.Working, &lc.RunnerOnline, &lc.RunsLeft, &latest)
+			  AND NOT (m.via_key_id IS NULL AND m.via_label = ANY($3))
+			ORDER BY m.created_at DESC LIMIT 1), '')`, t.ID, t.PM.ID, CheckLabels).
+		Scan(&lc.Working, &latest)
 	if err != nil {
 		return lc, notFound(err)
+	}
+	if lc.RunnerOnline, lc.RunsLeft, err = s.pmReady(ctx, t.PM.ID); err != nil {
+		return lc, err
 	}
 	h := sha256.New()
 	for _, k := range lc.Waiting {
@@ -156,6 +150,38 @@ func (s *Store) LullContext(ctx context.Context, t LullTeam, recent int) (LullCo
 	h.Write([]byte("latest " + latest))
 	lc.State = hex.EncodeToString(h.Sum(nil))[:24]
 	return lc, nil
+}
+
+// checkRooms lists the team's linked rooms a check can be posted in: the
+// team owner (who checks are posted for) and the PM are both members, and
+// the PM's wake policy there lets the owner wake it. Rooms with the most
+// tasks in one of statuses first.
+func (s *Store) checkRooms(ctx context.Context, teamID, pmID, ownerID string, statuses []string) ([]LullRoom, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT r.id, r.slug, r.name,
+		(SELECT count(*) FROM tasks k WHERE k.room_id = r.id AND k.team_id = r.team_id AND k.status = ANY($4))
+		FROM rooms r
+		JOIN room_members rp ON rp.room_id = r.id AND rp.member_id = $2
+		JOIN room_members ro ON ro.room_id = r.id AND ro.member_id = $3
+		JOIN members p ON p.id = $2 JOIN agents g ON g.member_id = p.id
+		WHERE r.team_id = $1 AND r.status = 'active'
+		  AND (COALESCE(rp.wake_policy, g.mention_policy) = 'room' OR p.owner_id = $3)
+		ORDER BY 4 DESC, lower(r.name)`, teamID, pmID, ownerID, statuses)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (LullRoom, error) {
+		var x LullRoom
+		err := r.Scan(&x.ID, &x.Slug, &x.Name, &x.Waiting)
+		return x, err
+	})
+}
+
+// pmReady reports whether the PM's owner has a runner online for its
+// runtime, and whether it has runs left today.
+func (s *Store) pmReady(ctx context.Context, pmID string) (online, runsLeft bool, err error) {
+	err = s.Pool.QueryRow(ctx, `SELECT `+runnerOnlineSQL("p.owner_id", "g.runtime")+`, `+underLimitSQL("g")+`
+		FROM members p JOIN agents g ON g.member_id = p.id WHERE p.id = $1`, pmID).Scan(&online, &runsLeft)
+	return online, runsLeft, notFound(err)
 }
 
 // ClaimLullCheck records that a lull check is being decided for the team at

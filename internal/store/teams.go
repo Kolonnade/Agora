@@ -29,6 +29,10 @@ type Team struct {
 	PM          *string    `json:"pm"`
 	LullMinutes int        `json:"lull_minutes"`
 	LullWokeAt  *time.Time `json:"lull_woke_at"`
+	// IdleMinutes: when the agent working a claimed task has had no run,
+	// and nobody has noted or written in the task's thread, for this long,
+	// the PM is woken to check on it (0 turns that off).
+	IdleMinutes int `json:"idle_minutes"`
 }
 
 // TeamRoom is a room linked to a team.
@@ -36,6 +40,8 @@ type TeamRoom struct {
 	ID   string `json:"id"`
 	Slug string `json:"slug"`
 	Name string `json:"name"`
+	// OpenedBy: a work room's opener (0023), by handle.
+	OpenedBy *string `json:"opened_by,omitempty"`
 }
 
 // TeamMember is one member of a team.
@@ -48,7 +54,7 @@ type TeamMember struct {
 const teamSelect = `SELECT t.id, t.slug, t.name, t.owner_id, t.created_at, tm.role,
 	(SELECT count(*) FROM team_members x WHERE x.team_id = t.id),
 	(SELECT count(*) FROM tasks k WHERE k.team_id = t.id AND k.status NOT IN ('done', 'cancelled')),
-	t.pm_id, pm.handle, t.lull_minutes, t.lull_woke_at
+	t.pm_id, pm.handle, t.lull_minutes, t.lull_woke_at, t.idle_minutes
 	FROM teams t JOIN team_members tm ON tm.team_id = t.id AND tm.member_id = $1
 	LEFT JOIN members pm ON pm.id = t.pm_id`
 
@@ -60,7 +66,7 @@ func (s *Store) teamsWhere(ctx context.Context, q querier, where string, args ..
 	teams, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Team, error) {
 		var t Team
 		err := r.Scan(&t.ID, &t.Slug, &t.Name, &t.OwnerID, &t.CreatedAt, &t.Role, &t.MemberCount, &t.OpenTasks,
-			&t.PMID, &t.PM, &t.LullMinutes, &t.LullWokeAt)
+			&t.PMID, &t.PM, &t.LullMinutes, &t.LullWokeAt, &t.IdleMinutes)
 		t.Rooms = []TeamRoom{}
 		return t, err
 	})
@@ -73,7 +79,8 @@ func (s *Store) teamsWhere(ctx context.Context, q querier, where string, args ..
 		idx[t.ID] = i
 		ids[i] = t.ID
 	}
-	rows, err = q.Query(ctx, `SELECT team_id, id, slug, name FROM rooms WHERE team_id = ANY($1::uuid[]) AND status = 'active' ORDER BY lower(name)`, ids)
+	rows, err = q.Query(ctx, `SELECT r.team_id, r.id, r.slug, r.name, o.handle FROM rooms r LEFT JOIN members o ON o.id = r.opened_by
+		WHERE r.team_id = ANY($1::uuid[]) AND r.status = 'active' ORDER BY lower(r.name)`, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +88,7 @@ func (s *Store) teamsWhere(ctx context.Context, q querier, where string, args ..
 	for rows.Next() {
 		var teamID string
 		var r TeamRoom
-		if err := rows.Scan(&teamID, &r.ID, &r.Slug, &r.Name); err != nil {
+		if err := rows.Scan(&teamID, &r.ID, &r.Slug, &r.Name, &r.OpenedBy); err != nil {
 			return nil, err
 		}
 		t := &teams[idx[teamID]]
@@ -213,6 +220,19 @@ func (s *Store) UpdateTeam(ctx context.Context, teamID, name string) error {
 func (s *Store) SetTeamPM(ctx context.Context, teamID, pmID string) error {
 	tag, err := s.Pool.Exec(ctx, `UPDATE teams SET pm_id = NULLIF($2, '')::uuid, lull_state = '', lull_woke_at = NULL,
 		lull_checked_at = NULL, updated_at = now() WHERE id = $1`, teamID, pmID)
+	if err != nil {
+		return notFound(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetTeamIdle sets how many idle minutes on a claimed task wake the PM (0:
+// never).
+func (s *Store) SetTeamIdle(ctx context.Context, teamID string, minutes int) error {
+	tag, err := s.Pool.Exec(ctx, `UPDATE teams SET idle_minutes = $2, updated_at = now() WHERE id = $1`, teamID, minutes)
 	if err != nil {
 		return notFound(err)
 	}

@@ -590,6 +590,8 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .task-card-title a:hover { text-decoration: underline; }
 .task-meta { display: flex; flex-wrap: wrap; margin-top: var(--space-1); color: var(--text-muted); font-size: var(--fs-sm); }
 .task-meta > * { margin-right: var(--space-3); white-space: nowrap; }
+.task-note { margin-top: var(--space-1); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.task-note-label { font-weight: 600; }
 .task-card-actions { margin-top: var(--space-3); }
 .task-card-actions > * { margin-right: var(--space-2); }
 

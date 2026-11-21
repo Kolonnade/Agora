@@ -1,0 +1,153 @@
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Idle checks (0023): a task claimed by a hosted agent whose agent has
+// stopped. When the agent has had no run queued or running, and nobody has
+// set a status note or written in the task's thread (the PM and the
+// server's checks aside), for the team's idle_minutes, the server wakes the
+// team's PM with a check naming the task (internal/system1/idle.go). Each
+// task records what it looked like when the PM was last woken about it
+// (idle_state), so the PM is not woken again until something changes.
+
+// IdleTask is a claimed task whose agent has gone idle.
+type IdleTask struct {
+	Task
+	// AgentID and Agent (handle) are the agent that claimed it.
+	AgentID, Agent string
+	// Since is the task's last activity: its claim, its status note, the
+	// agent's last run, or the latest message in its thread.
+	Since time.Time
+	// State sums up the task and that activity; the PM is woken once per
+	// state.
+	State string
+}
+
+// IdleTeam is a team with idle tasks the PM has not been woken about.
+type IdleTeam struct {
+	ID, Slug, Name, OwnerID string
+	PM                      RouteAgent
+	Minutes                 int
+	Tasks                   []IdleTask
+	// Rooms the check can be posted in (checkRooms), most claimed tasks
+	// first; RunnerOnline and RunsLeft are the PM's.
+	Rooms                  []LullRoom
+	RunnerOnline, RunsLeft bool
+}
+
+// IdleTeams lists the teams with claimed tasks that have gone idle at now
+// and whose state changed since the PM was last woken about them: a PM on
+// the team, idle checks on, a task claimed by a hosted agent with no run
+// queued or running, and no claim, status note, run or thread message
+// (other than the PM's or a check's) for idle_minutes.
+func (s *Store) IdleTeams(ctx context.Context, now time.Time) ([]IdleTeam, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT t.id, t.slug, t.name, t.owner_id, p.id, p.handle, p.name, g.role, t.idle_minutes,
+		k.id, a.id, a.handle, GREATEST(k.claimed_at, k.status_note_at, lr.at, lm.at),
+		COALESCE(lr.id, ''), COALESCE(lm.id, ''), k.idle_state
+		FROM teams t
+		JOIN members p ON p.id = t.pm_id AND p.status = 'active'
+		JOIN agents g ON g.member_id = p.id
+		JOIN team_members tp ON tp.team_id = t.id AND tp.member_id = p.id
+		JOIN tasks k ON k.team_id = t.id AND k.status = 'claimed'
+		JOIN rooms r ON r.id = k.room_id AND r.status = 'active'
+		JOIN members a ON a.id = k.claimed_member_id
+		JOIN agents ag ON ag.member_id = a.id
+		JOIN messages ann ON ann.id = k.message_id
+		LEFT JOIN LATERAL (SELECT x.id::text AS id, COALESCE(x.finished_at, x.started_at, x.created_at) AS at
+			FROM agent_runs x WHERE x.agent_id = a.id ORDER BY x.created_at DESC LIMIT 1) lr ON true
+		LEFT JOIN LATERAL (SELECT m.id::text AS id, m.created_at AS at FROM messages m
+			WHERE m.room_id = k.room_id AND (m.id = COALESCE(ann.thread_id, ann.id) OR m.thread_id = COALESCE(ann.thread_id, ann.id))
+			  AND m.deleted_at IS NULL AND m.author_id <> p.id AND NOT (m.via_key_id IS NULL AND m.via_label = ANY($2))
+			ORDER BY m.created_at DESC LIMIT 1) lm ON true
+		WHERE t.idle_minutes > 0
+		  AND NOT EXISTS (SELECT 1 FROM agent_runs x WHERE x.agent_id = a.id AND x.status IN ('queued', 'running'))
+		  AND GREATEST(k.claimed_at, k.status_note_at, lr.at, lm.at) <= $1::timestamptz - make_interval(mins => t.idle_minutes)
+		ORDER BY t.id, k.claimed_at`, now, CheckLabels)
+	if err != nil {
+		return nil, err
+	}
+	type row struct {
+		team             IdleTeam
+		taskID, agentID  string
+		agent            string
+		since            time.Time
+		run, msg, before string
+	}
+	rs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (row, error) {
+		var x row
+		err := r.Scan(&x.team.ID, &x.team.Slug, &x.team.Name, &x.team.OwnerID, &x.team.PM.ID, &x.team.PM.Handle, &x.team.PM.Name,
+			&x.team.PM.Role, &x.team.Minutes, &x.taskID, &x.agentID, &x.agent, &x.since, &x.run, &x.msg, &x.before)
+		return x, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out []IdleTeam
+	for _, x := range rs {
+		ts, err := s.tasksWhere(ctx, s.Pool, `t.id = $1`, x.taskID)
+		if err != nil {
+			return nil, err
+		}
+		if len(ts) == 0 {
+			continue
+		}
+		k := IdleTask{Task: ts[0], AgentID: x.agentID, Agent: x.agent, Since: x.since}
+		k.State = idleState(k.Task, x.agentID, x.run, x.msg)
+		if k.State == x.before {
+			continue // the PM was woken about it, and nothing changed
+		}
+		if n := len(out); n == 0 || out[n-1].ID != x.team.ID {
+			out = append(out, x.team)
+		}
+		out[len(out)-1].Tasks = append(out[len(out)-1].Tasks, k)
+	}
+	for i := range out {
+		t := &out[i]
+		if t.Rooms, err = s.checkRooms(ctx, t.ID, t.PM.ID, t.OwnerID, []string{"claimed"}); err != nil {
+			return nil, err
+		}
+		if t.RunnerOnline, t.RunsLeft, err = s.pmReady(ctx, t.PM.ID); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// idleState sums up a claimed task for the no-repeat rule: who claimed it
+// (an agent claims with its run's token, so a new claim differs), its
+// status note, the agent's latest run and the latest message in its thread
+// that is neither the PM's nor a check. Ids and values, not times, so the
+// same state always sums up the same.
+func idleState(t Task, agentID, run, msg string) string {
+	h := sha256.New()
+	claimed, by := "", ""
+	if t.ClaimedBy != nil {
+		claimed = *t.ClaimedBy
+	}
+	if t.StatusNoteBy != nil {
+		by = *t.StatusNoteBy
+	}
+	for _, s := range []string{t.ID, t.Status, agentID, claimed, t.StatusNote, by, run, msg} {
+		h.Write([]byte(s))
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))[:24]
+}
+
+// MarkIdleWoke records that the PM was woken (or a wake was tried) about
+// these tasks, as they were then.
+func (s *Store) MarkIdleWoke(ctx context.Context, tasks []IdleTask, now time.Time) error {
+	for _, k := range tasks {
+		if _, err := s.Pool.Exec(ctx, `UPDATE tasks SET idle_state = $2, idle_woke_at = $3 WHERE id = $1`, k.ID, k.State, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}

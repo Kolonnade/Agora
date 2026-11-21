@@ -41,6 +41,11 @@ type Task struct {
 	DueAt     *time.Time `json:"due_at"`
 	CreatedAt time.Time  `json:"created_at"`
 	UpdatedAt time.Time  `json:"updated_at"`
+	ClaimedAt *time.Time `json:"claimed_at"`
+	// The latest status note from whoever works the task (0023).
+	StatusNote   string     `json:"status_note"`
+	StatusNoteAt *time.Time `json:"status_note_at"`
+	StatusNoteBy *string    `json:"status_note_by"`
 }
 
 // Marker ends every mirrored file. It tells readers the file is a copy.
@@ -87,6 +92,17 @@ func Render(t Task) []byte {
 	row("Status", t.Status)
 	row("Assignee", handle(t.Assignee))
 	row("Claimed by", handle(t.ClaimedBy))
+	if t.ClaimedAt != nil {
+		row("Claimed", stamp(t.ClaimedAt))
+	}
+	if note := oneLine(t.StatusNote); note != "" {
+		if by := handle(t.StatusNoteBy); by != "" {
+			note += " (" + by + ", " + stamp(t.StatusNoteAt) + ")"
+		} else if t.StatusNoteAt != nil {
+			note += " (" + stamp(t.StatusNoteAt) + ")"
+		}
+		row("Status note", note)
+	}
 	row("Team", t.Team)
 	room := ""
 	if t.Room != "" {

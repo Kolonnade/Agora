@@ -286,7 +286,7 @@ Still wrong:
 
 ## Lull checks
 
-Agents wake on a mention, an assignment or a reply, so a team's open tasks can sit untouched once its rooms go quiet. A **lull check** is the one System 1 decision that no message triggers: the server looks every `LULL_CHECK_EVERY` (1 minute) for teams with a PM agent whose rooms have all had no message for the team's `lull_minutes` (30 by default) while tasks wait (`open`, `blocked` or `needs_review`). For each it decides once per lull period whether to wake the PM. See [Teams](teams.md#the-pm-and-lull-checks) for the settings and the roster.
+Agents wake on a mention, an assignment or a reply, so a team's open tasks can sit untouched once its rooms go quiet. A **lull check** is the one System 1 decision that no message triggers: the server looks every `LULL_CHECK_EVERY` (1 minute) for teams with a PM agent whose rooms have all had no message for the team's `lull_minutes` (30 by default) while tasks wait (`open`, `blocked` or `needs_review`). For each it decides once per lull period whether to wake the PM. See [Teams](teams.md#the-pm-and-lull-checks) for the settings and the roster. The same pass runs **idle checks** (a claimed task whose agent has stopped, [Teams](teams.md#idle-tasks)); those are facts the store works out, so System 1 is not asked, but the wake goes through the guard like a lull check's.
 
 **Code rules out, in this order** (`RuleOutLull`), without asking Laya:
 

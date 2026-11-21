@@ -1171,6 +1171,19 @@
         }
         var sel = $('select[name="status"]', el);
         if (sel) { sel.value = t.status; }
+        // The status note of whoever works it (0023).
+        var note = $('[data-task-note]', el);
+        if (note && typeof t.status_note === 'string') {
+          note.textContent = '';
+          if (t.status_note) {
+            var label = d.createElement('span');
+            label.className = 'task-note-label';
+            label.textContent = 'Status:';
+            note.appendChild(label);
+            note.appendChild(d.createTextNode(' ' + t.status_note));
+          }
+          note.hidden = !t.status_note;
+        }
       } else if (t.status !== 'open') {
         remove($('.task-card-actions', el));
       }
@@ -1236,8 +1249,8 @@
     }
     // A run the System 1 router started, with no @mention.
     if (run.reason === 'routed' && run.status !== 'failed') { rest += ' (not mentioned, picked by the router)'; }
-    // A team's PM, woken by a lull check.
-    if (run.reason === 'check' && run.status !== 'failed') { rest += ' (lull check: handing out waiting tasks)'; }
+    // A team's PM, woken by a lull check or an idle check.
+    if (run.reason === 'check' && run.status !== 'failed') { rest += ' (checking on the team\u2019s tasks)'; }
     line.appendChild(d.createTextNode(rest));
     if (inMain && run.thread_id && run.thread_id !== threadID && run.status !== 'failed') {
       line.appendChild(d.createTextNode(' in '));

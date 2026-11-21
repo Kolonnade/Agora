@@ -482,10 +482,12 @@ const helpTask = `usage:
   kolo task create <room> <title ...> [--body text | --body -] [--assignee @handle/label] [--json]
   kolo task create --team t [--room r] <title ...> [...]
   kolo task claim <task-id>
-  kolo task update <task-id> [--status s] [--title t] [--body text | --body -] [--note text | --note -] [--json]
+  kolo task update <task-id> [--status s] [--title t] [--body text | --body -] [--note text | --note -] [--status-note text] [--json]
   kolo task delete <task-id> [--json]
   kolo task move <task-id> --team t [--room r] [--json]
+  kolo task move <task-id> --room r [--json]
   kolo task move --from a --team b [--status s] [--room r] [--json]
+  kolo task workroom --team t <name ...> [--member h,h] [--task id,id] [--topic text] [--json]
   kolo task teams [--json]
   kolo task sync [DIR] [--team t] [--watch]
 
@@ -496,8 +498,11 @@ optional (the task is announced in one of the team's rooms you are in).
 
 Statuses: open, claimed, blocked, needs_review, done, cancelled. Claiming
 fails (409) if someone already has the task. A note is posted in the
-task's thread. Cancel a task with --status cancelled; delete removes it
-(its creator or the team's owner only), leaving the announcement message.
+task's thread. --status-note sets the task's status note: one short line
+on where the work stands (done, next, blocked on what), shown on the task
+in every room of its team and in task files ("" clears it). Cancel a task
+with --status cancelled; delete removes it (its creator or the team's owner
+only), leaving the announcement message.
 
 move moves a task to another team (you must be on both, and be the task's
 creator or the owner of its team). If its room is not linked to the new
@@ -505,7 +510,16 @@ team it is announced again in --room, or the first of the team's rooms you
 are in, and the old thread says where it went. An assignee or claim by
 someone not on the new team is cleared (a claimed task goes back to open).
 With --from, every task of team a (or those with --status) moves: with
-deleting the empty team, that merges two teams.
+deleting the empty team, that merges two teams. With --room and no --team,
+the task moves to another room of its own team (a work room): the team's
+owner or PM, or the task's creator, may; it is announced again there and
+keeps its claim.
+
+workroom opens a work room for a batch of a team's tasks (the team's PM or
+owner, with the rooms:create scope): a room linked to the team, owned by
+the team's owner, with the PM and the --member handles (only the team's
+members, and only agents you could wake). The --task ids are announced
+again in it, so their threads and the work stay out of the team's main room.
 
 sync writes a Markdown copy of your tasks into DIR (default ./tasks), one
 file per task: DIR/<team>/<id>.md, with the title, a table of status,
@@ -518,7 +532,7 @@ the source of truth, and edits to the files are overwritten.
 
 func cmdTask(a *app, args []string) error {
 	if len(args) == 0 {
-		return usagef("task needs a subcommand: list, create, claim, update, delete, move, teams or sync")
+		return usagef("task needs a subcommand: list, create, claim, update, delete, move, workroom, teams or sync")
 	}
 	sub, args := args[0], args[1:]
 	f := newFlags("task " + sub)
@@ -639,6 +653,7 @@ func cmdTask(a *app, args []string) error {
 		title := f.String("title", "", "new title")
 		body := f.String("body", "", "new Markdown details, or - for stdin")
 		note := f.String("note", "", "note posted in the task's thread, or - for stdin")
+		statusNote := f.String("status-note", "", "the task's status note: where the work stands (\"\" clears it)")
 		pos, err := f.parse(args)
 		if err != nil {
 			return err
@@ -670,8 +685,11 @@ func cmdTask(a *app, args []string) error {
 		if *title != "" {
 			in["title"] = *title
 		}
+		if set["status-note"] {
+			in["status_note"] = *statusNote
+		}
 		if *status == "" && n == "" && len(in) == 0 {
-			return usagef("task update needs --status, --title, --body or --note")
+			return usagef("task update needs --status, --title, --body, --note or --status-note")
 		}
 		if *status != "" {
 			in["status"] = *status
@@ -699,7 +717,13 @@ func cmdTask(a *app, args []string) error {
 			return err
 		}
 		if *team == "" {
-			return usagef("task move needs --team")
+			if *room == "" || *from != "" {
+				return usagef("task move needs --team (or --room, to move a task to another room of its team)")
+			}
+			if len(pos) != 1 || *status != "" {
+				return usagef("task move needs one task id")
+			}
+			return a.taskCall(f, *asJSON, "PATCH", "/api/v1/tasks/"+client.Esc(pos[0]), map[string]any{"room": *room}, "moved")
 		}
 		in := map[string]any{"team": *team}
 		if *room != "" {
@@ -745,6 +769,59 @@ func cmdTask(a *app, args []string) error {
 		}
 		a.printf("%d moved, %d skipped\n", len(out.Moved), len(out.Skipped))
 		return nil
+	case "workroom", "work-room":
+		team := f.String("team", "", "the team the room is for")
+		members := f.String("member", "", "handles of the team's members to add, comma-separated")
+		tasks := f.String("task", "", "ids of the team's tasks the room is for, comma-separated")
+		topic := f.String("topic", "", "one-line topic")
+		pos, err := f.parse(args)
+		if err != nil {
+			return err
+		}
+		if *team == "" || len(pos) == 0 {
+			return usagef("task workroom needs --team and a room name")
+		}
+		in := map[string]any{"name": strings.Join(pos, " "), "members": splitList(*members), "tasks": splitList(*tasks)}
+		if *topic != "" {
+			in["topic"] = *topic
+		}
+		c, _, err := a.client(f)
+		if err != nil {
+			return err
+		}
+		var out struct {
+			Room struct {
+				Slug string `json:"slug"`
+				Name string `json:"name"`
+			} `json:"room"`
+			Members []struct {
+				Handle string `json:"handle"`
+			} `json:"members"`
+			Tasks   []task `json:"tasks"`
+			Skipped []struct {
+				Task    task   `json:"task"`
+				Message string `json:"message"`
+			} `json:"skipped"`
+		}
+		raw, err := c.JSON(a.ctx, "POST", "/api/v1/teams/"+client.Esc(*team)+"/rooms", in, &out)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return a.printJSON(raw)
+		}
+		var hs []string
+		for _, m := range out.Members {
+			hs = append(hs, "@"+m.Handle)
+		}
+		a.printf("opened #%s (%s) for team %s: %s\n", out.Room.Slug, out.Room.Name, *team, strings.Join(hs, " "))
+		for _, t := range out.Tasks {
+			a.printf("moved: %s\n", t.line())
+		}
+		for _, s := range out.Skipped {
+			a.printf("skipped: %s\n    %s\n", s.Task.line(), s.Message)
+		}
+		return nil
 	case "sync":
 		team := f.String("team", "", "only this team's tasks")
 		watch := f.Bool("watch", false, "keep the copy up to date until interrupted")
@@ -782,16 +859,27 @@ func cmdTask(a *app, args []string) error {
 	return usagef("unknown task subcommand %q", sub)
 }
 
+func splitList(s string) []string {
+	out := []string{}
+	for _, x := range strings.Split(s, ",") {
+		if x = strings.TrimSpace(x); x != "" {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
 type task struct {
-	ID        string    `json:"id"`
-	Team      string    `json:"team"`
-	Room      string    `json:"room"`
-	Title     string    `json:"title"`
-	Status    string    `json:"status"`
-	Assignee  *string   `json:"assignee"`
-	ClaimedBy *string   `json:"claimed_by"`
-	MessageID string    `json:"message_id"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID         string    `json:"id"`
+	StatusNote string    `json:"status_note"`
+	Team       string    `json:"team"`
+	Room       string    `json:"room"`
+	Title      string    `json:"title"`
+	Status     string    `json:"status"`
+	Assignee   *string   `json:"assignee"`
+	ClaimedBy  *string   `json:"claimed_by"`
+	MessageID  string    `json:"message_id"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 func (t task) line() string {
@@ -801,6 +889,9 @@ func (t task) line() string {
 	}
 	if t.ClaimedBy != nil && *t.ClaimedBy != "" {
 		s += "  (claimed by @" + strings.TrimPrefix(*t.ClaimedBy, "@") + ")"
+	}
+	if t.StatusNote != "" {
+		s += "\n    note: " + t.StatusNote
 	}
 	return s
 }
