@@ -146,7 +146,7 @@ The tools `list_agents`, `get_agent`, `create_agent`, `update_agent`, `set_agent
 
 A person can ask one of their agents to change their Agora preferences ("make Return send messages") instead of opening Settings → Profile. The agent needs the `prefs:write` scope, which no agent has by default: the owner ticks it on the agent's page (or `PATCH /api/v1/agents/{agent}` with `scopes`). An agent cannot grant `prefs:write` to itself or another agent, even with `agents:manage`.
 
-With it, the run token's `GET /api/v1/me/prefs` and `PATCH /api/v1/me/prefs` (MCP `get_prefs` and `set_prefs`, `kolo prefs`) read and change the **owner's** preferences. The owner is the only possible target: the request has no member field. The server allows a change only when:
+With it, the run token's `GET /api/v1/me/prefs` and `PATCH /api/v1/me/prefs` (MCP `get_prefs` and `set_prefs`, `kolo prefs`) read and change the **owner's** preferences. The settings it can change are exactly the ones `GET /api/v1/me/prefs` lists under `settings` (`store.PrefSettings`): today `send_key`, `send_key_touch`, `theme` (`phosphor|amber|cobalt|orchid|graphite`) and `appearance` (`system|light|dark`). The owner is the only possible target: the request has no member field. The server allows a change only when:
 
 - the token belongs to a run that is still running, and
 - that run's trigger is a message the owner wrote themselves: not a lull check (reason `check`), not posted through an API key (the owner's scripts and agents relay other people's words), and not deleted.

@@ -18,10 +18,16 @@ type Prefs struct {
 	// SendKeyTouch is the same on a touch screen: "button" (Return adds a
 	// line and the Send button sends, the default) or "enter".
 	SendKeyTouch string `json:"send_key_touch"`
+	// Theme is the color palette of Agora's pages: "phosphor" (the
+	// default), "amber", "cobalt", "orchid" or "graphite".
+	Theme string `json:"theme"`
+	// Appearance picks the theme's light or dark version: "system" (follow
+	// the device, the default), "light" or "dark".
+	Appearance string `json:"appearance"`
 }
 
 // DefaultPrefs apply until a person changes them.
-var DefaultPrefs = Prefs{SendKey: "mod", SendKeyTouch: "button"}
+var DefaultPrefs = Prefs{SendKey: "mod", SendKeyTouch: "button", Theme: "phosphor", Appearance: "system"}
 
 // PrefValue is one value a setting may take.
 type PrefValue struct {
@@ -61,6 +67,26 @@ var PrefSettings = []PrefSetting{
 			{"enter", "Return sends"},
 		},
 		field: func(p *Prefs) *string { return &p.SendKeyTouch },
+	},
+	{
+		Key: "theme", Description: "The color theme of Agora's pages", Default: DefaultPrefs.Theme,
+		Values: []PrefValue{
+			{"phosphor", "Phosphor: green CRT phosphor, Agora's own"},
+			{"amber", "Amber: an amber monochrome terminal"},
+			{"cobalt", "Cobalt: cool blue"},
+			{"orchid", "Orchid: violet"},
+			{"graphite", "Graphite: neutral grey with a red-orange accent"},
+		},
+		field: func(p *Prefs) *string { return &p.Theme },
+	},
+	{
+		Key: "appearance", Description: "Whether the theme is light or dark", Default: DefaultPrefs.Appearance,
+		Values: []PrefValue{
+			{"system", "Follow the device's light or dark setting"},
+			{"light", "Always light"},
+			{"dark", "Always dark"},
+		},
+		field: func(p *Prefs) *string { return &p.Appearance },
 	},
 }
 
@@ -144,7 +170,8 @@ func ValidSendKey(k string, touch bool) bool {
 // Prefs returns a member's preferences, or the defaults.
 func (s *Store) Prefs(ctx context.Context, memberID string) (Prefs, error) {
 	p := DefaultPrefs
-	err := s.Pool.QueryRow(ctx, `SELECT send_key, send_key_touch FROM member_prefs WHERE member_id = $1`, memberID).Scan(&p.SendKey, &p.SendKeyTouch)
+	err := s.Pool.QueryRow(ctx, `SELECT send_key, send_key_touch, theme, appearance FROM member_prefs WHERE member_id = $1`, memberID).
+		Scan(&p.SendKey, &p.SendKeyTouch, &p.Theme, &p.Appearance)
 	if err == pgx.ErrNoRows {
 		return DefaultPrefs, nil
 	}
@@ -152,12 +179,13 @@ func (s *Store) Prefs(ctx context.Context, memberID string) (Prefs, error) {
 }
 
 // SetPrefs stores a member's preferences and tells their open pages, which
-// update their composers without a reload.
+// update their composers and colors without a reload.
 func (s *Store) SetPrefs(ctx context.Context, memberID string, p Prefs) (Prefs, error) {
 	err := s.tx(ctx, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `INSERT INTO member_prefs (member_id, send_key, send_key_touch) VALUES ($1, $2, $3)
-			ON CONFLICT (member_id) DO UPDATE SET send_key = EXCLUDED.send_key, send_key_touch = EXCLUDED.send_key_touch, updated_at = now()`,
-			memberID, p.SendKey, p.SendKeyTouch)
+		_, err := tx.Exec(ctx, `INSERT INTO member_prefs (member_id, send_key, send_key_touch, theme, appearance) VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (member_id) DO UPDATE SET send_key = EXCLUDED.send_key, send_key_touch = EXCLUDED.send_key_touch,
+				theme = EXCLUDED.theme, appearance = EXCLUDED.appearance, updated_at = now()`,
+			memberID, p.SendKey, p.SendKeyTouch, p.Theme, p.Appearance)
 		if err != nil {
 			return err
 		}

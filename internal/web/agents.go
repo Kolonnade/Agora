@@ -294,6 +294,8 @@ func agentNotice(r *http.Request) *notice {
 		return &notice{Kind: "success", Title: "Avatar updated."}
 	case "prefs":
 		return &notice{Kind: "success", Title: "Saved.", Text: "Message boxes use your send key once their page reloads."}
+	case "theme":
+		return &notice{Kind: "success", Title: "Theme saved.", Text: "Your other open pages switch to it too."}
 	case "avatar-removed":
 		return &notice{Kind: "success", Title: "Avatar removed.", Text: "Initials show in its place."}
 	case "room-added":
@@ -939,6 +941,28 @@ type profileData struct {
 	Handle string
 	Email  string
 	Prefs  store.Prefs
+	Themes []themeChoice
+}
+
+// themeChoice is one theme on the profile page, with its light and dark
+// swatches.
+type themeChoice struct {
+	Key, Name, Desc string
+}
+
+// themeChoices lists the themes from store.PrefSettings, whose descriptions
+// read "Name: what it looks like".
+func themeChoices() []themeChoice {
+	s, _ := store.PrefSettingByKey("theme")
+	out := make([]themeChoice, len(s.Values))
+	for i, v := range s.Values {
+		name, desc, _ := strings.Cut(v.Description, ": ")
+		if desc != "" {
+			desc = strings.ToUpper(desc[:1]) + desc[1:] + "."
+		}
+		out[i] = themeChoice{Key: v.Value, Name: name, Desc: desc}
+	}
+	return out
 }
 
 func (u *UI) profilePage(w http.ResponseWriter, r *http.Request, v *viewer) {
@@ -956,7 +980,7 @@ func (u *UI) renderProfile(w http.ResponseWriter, r *http.Request, v *viewer, st
 		u.serverError(w, r, err)
 		return
 	}
-	d := &profileData{Name: v.M.Name, Handle: v.M.Handle, Email: v.M.Email, Prefs: prefs,
+	d := &profileData{Name: v.M.Name, Handle: v.M.Handle, Email: v.M.Email, Prefs: prefs, Themes: themeChoices(),
 		Avatar: avatarEditor{URL: localAvatar(v.M.Avatar), Initials: initials(v.M.Name, v.M.Handle), Action: "/settings/profile/avatar",
 			RemoveAction: "/settings/profile/avatar/remove", API: "/api/v1/me/avatar", Error: avatarErr}}
 	p := &page{Title: "Profile · Agora", Me: &v.M, Side: side, Heading: "Settings", Data: d}
@@ -966,12 +990,23 @@ func (u *UI) renderProfile(w http.ResponseWriter, r *http.Request, v *viewer, st
 	u.render(w, r, status, "profile", p)
 }
 
-// profilePrefs saves how messages are sent.
+// profilePrefs saves the settings a profile form sends: how messages are
+// sent, or the color theme. Each form posts only its own settings.
 func (u *UI) profilePrefs(w http.ResponseWriter, r *http.Request, v *viewer) {
-	res := u.apiCall(r, "PATCH", "/api/v1/me/prefs", map[string]string{
-		"send_key": r.PostFormValue("send_key"), "send_key_touch": r.PostFormValue("send_key_touch")})
+	_ = r.ParseForm()
+	in := map[string]string{}
+	for _, s := range store.PrefSettings {
+		if _, ok := r.PostForm[s.Key]; ok {
+			in[s.Key] = r.PostFormValue(s.Key)
+		}
+	}
+	res := u.apiCall(r, "PATCH", "/api/v1/me/prefs", in)
 	if !res.OK() {
 		u.apiFailure(w, r, res)
+		return
+	}
+	if _, ok := in["theme"]; ok {
+		http.Redirect(w, r, "/settings/profile?done=theme#p-theme", http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, "/settings/profile?done=prefs#p-sending", http.StatusSeeOther)

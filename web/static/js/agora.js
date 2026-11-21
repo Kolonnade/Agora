@@ -33,6 +33,19 @@
   function remove(el) { if (el && el.parentNode) { el.parentNode.removeChild(el); } }
   function plural(n, one, many) { return n === 1 ? '1 ' + one : n + ' ' + many; }
 
+  // applyTheme switches the page's colors when the theme changes elsewhere
+  // (another tab, or an agent the person asked). The server renders the
+  // same attributes on <html> for the first paint.
+  function applyTheme(theme, appearance) {
+    var root = d.documentElement;
+    if (/^[a-z]+$/.test(theme || '')) { root.setAttribute('data-theme', theme); }
+    if (/^(system|light|dark)$/.test(appearance || '')) {
+      root.setAttribute('data-appearance', appearance);
+      var meta = $('meta[name="color-scheme"]');
+      if (meta) { meta.setAttribute('content', appearance === 'system' ? 'light dark' : appearance); }
+    }
+  }
+
   function humanSize(n) {
     if (n < 1024) { return n + ' B'; }
     var units = ['KB', 'MB', 'GB', 'TB'];
@@ -1473,6 +1486,7 @@
             if (data.prefs.send_key_touch) { f.setAttribute('data-send-key-touch', data.prefs.send_key_touch); }
           });
           each(sendKeyWatchers, function (fn) { fn(); });
+          applyTheme(data.prefs.theme, data.prefs.appearance);
         }
         break;
       case 'inbox.item':

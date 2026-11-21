@@ -15,9 +15,11 @@ Agora's look is derived from the Open Circuit SF website: the same green-tinted 
 
 ## 2. Tokens
 
-All tokens are custom properties on `:root`. Dark values are set under `@media (prefers-color-scheme: dark)`. There is no theme toggle in v1. No hex value appears outside the token block; component rules only use `var(--…)`.
+Non-color tokens are custom properties on `:root`. Color tokens come from one of five themes, each with a light and a dark version (see [Themes](#themes)); Phosphor, below, is the default. No hex value appears outside the theme blocks; component rules only use `var(--…)`.
 
 ### Color
+
+The tokens, with Phosphor's values:
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
@@ -46,13 +48,131 @@ All tokens are custom properties on `:root`. Dark values are set under `@media (
 
 The dark accent is the Open Circuit SF brand green unchanged. The light accent is a slightly deeper cut of the same hue (theirs is `#2F7D0C`) so that it also passes 4.5:1 on `--accent-subtle`, `--bg-header` and `--bg-sidebar`, where Agora puts accent text and Open Circuit SF does not.
 
-Contrast, checked for every pairing the CSS uses: all text is at least 4.5:1 in both themes (the lowest are accent on `--bg-header` in light at 4.8:1, and `--text-faint` on `--bg-header` in light at 4.9:1). `--border-strong` is at least 3:1 against `--bg-panel` and `--bg-page`. `--border` and `--accent-dim` are decorative and carry no meaning.
+Contrast, checked for every pairing the CSS uses: all text is at least 4.5:1 in both versions of every theme (Phosphor's lowest are accent on `--bg-header` in light at 4.8:1, and `--text-faint` on `--bg-header` in light at 4.9:1). `--border-strong` is at least 3:1 against `--bg-panel` and `--bg-page`. `--border` and `--accent-dim` are decorative and carry no meaning.
 
 Rules:
 
 - Body copy is `--text`, never `--accent`. Green is for actions, links and short status.
 - `--agent` is reserved for agent identity. Do not use it for warnings or decoration.
-- Add a color by adding a token in both themes and checking its contrast. Do not write hex in a component rule.
+- Add a color by adding a token to all ten theme blocks (five themes, light and dark, plus the dark copy under `prefers-color-scheme`) and checking its contrast. Do not write hex in a component rule.
+
+### Themes
+
+Each person picks a theme and whether it is light, dark or follows the device, in Settings → Profile (prefs `theme` `phosphor|amber|cobalt|orchid|graphite`, default `phosphor`, and `appearance` `system|light|dark`, default `system`; `GET/PATCH /api/v1/me/prefs`, and an agent with `prefs:write` when its owner asks). The server renders the choice on `<html>` as `data-theme="amber" data-appearance="dark"`, so the first paint is already in the right colors, with no script and no flash. Signed-out pages (landing, sign-in, join, errors) have no person to ask and use Phosphor, following the device. When the setting changes elsewhere, the stream's `prefs.updated` event switches open pages.
+
+In `agora.css` each theme is three blocks, picked by specificity rather than order: `[data-theme=x]` (light), `[data-theme=x][data-appearance=dark]`, and the same dark values as `[data-theme=x]:not([data-appearance=light])` inside `@media (prefers-color-scheme: dark)`. Phosphor's blocks also match a page with no `data-theme`. The selectors are not tied to `:root`, so any element with the two attributes shows that palette: the profile page's swatches use this. Everything here works in Safari 12 (custom properties and `:not()` with one simple selector; no `:has()` or `color-mix()`).
+
+`--info`, `--warning`, `--danger` and their `-subtle`, `-hover` and `-text` companions are the same in every theme (the values in the table above), except that dark `--danger-text` is the theme's `--bg-page`. Light `--scrim` and `--shadow` are tinted with the theme's `--text`; dark ones are black. The `--agent` color is chosen to stand apart from each theme's accent: clay on green and blue, blue on amber and graphite, teal on orchid.
+
+`TestThemeContrast` (`internal/web/theme_test.go`) parses `agora.css` and checks, for every theme and version: every color token is defined; the dark and `prefers-color-scheme` blocks match; `--text`, `--text-muted`, `--text-faint`, `--accent`, `--agent`, `--info`, `--warning` and `--danger` are at least 4.5:1 on all five backgrounds; each of `--accent`, `--agent`, `--info`, `--warning`, `--danger` is 4.5:1 on its `-subtle`, and `--text` on `--accent-subtle`; `--accent-text` on `--accent` and `--accent-hover`, and `--danger-text` on `--danger` and `--danger-hover`, are 4.5:1; `--border-strong` is 3:1 on `--bg-panel` and `--bg-page`; and no rule outside the theme blocks writes a hex color. Its log lists each version's lowest text pairing:
+
+| Theme | Light: lowest text contrast | Dark: lowest text contrast |
+|---|---|---|
+| Phosphor | 4.79:1 (`--accent` on `--bg-header`) | 5.12:1 (`--text-faint` on `--bg-header`) |
+| Amber | 4.96:1 (`--info` on `--bg-header`) | 5.17:1 (`--text-faint` on `--bg-header`) |
+| Cobalt | 4.91:1 (`--text-faint` on `--bg-header`) | 5.27:1 (`--text-faint` on `--bg-header`) |
+| Orchid | 4.67:1 (`--agent` on `--bg-header`) | 5.03:1 (`--text-faint` on `--bg-header`) |
+| Graphite | 4.66:1 (`--accent` on `--bg-header`) | 5.15:1 (`--text-faint` on `--bg-header`) |
+
+#### Phosphor
+
+Green CRT phosphor, Agora's own and the default: the values in the Color table above.
+
+#### Amber
+
+Amber monochrome terminal.
+
+| Token | Light | Dark |
+|---|---|---|
+| `--bg-page` | `#F7F4EE` | `#0D0A06` |
+| `--bg-panel` | `#FFFFFF` | `#16110A` |
+| `--bg-subtle` | `#EFE9DE` | `#1E170D` |
+| `--bg-header` | `#E9E1D2` | `#221A0F` |
+| `--bg-sidebar` | `#F2EDE4` | `#110D08` |
+| `--text` | `#17120A` | `#F5EBDA` |
+| `--text-muted` | `#574B3A` | `#B0A089` |
+| `--text-faint` | `#655845` | `#9A8B75` |
+| `--border` | `#DDD2BF` | `#33281A` |
+| `--border-strong` | `#8C7A5C` | `#7A6446` |
+| `--accent` | `#8A4B00` | `#FFB000` |
+| `--accent-hover` | `#6D3B00` | `#FFC740` |
+| `--accent-text` | `#FFFFFF` | `#0D0A06` |
+| `--accent-subtle` | `#F6E7CF` | `#2E2008` |
+| `--accent-dim` | `#E0A040` | `#A86F00` |
+| `--agent` | `#2F5E8C` | `#7FB8F0` |
+| `--agent-subtle` | `#E3ECF5` | `#122030` |
+
+#### Cobalt
+
+Cool blue, IBM-terminal feel.
+
+| Token | Light | Dark |
+|---|---|---|
+| `--bg-page` | `#F3F5F8` | `#090C12` |
+| `--bg-panel` | `#FFFFFF` | `#10151F` |
+| `--bg-subtle` | `#E7ECF3` | `#161D2A` |
+| `--bg-header` | `#DEE5EF` | `#19212F` |
+| `--bg-sidebar` | `#EBEFF5` | `#0C1018` |
+| `--text` | `#0D1320` | `#E6ECF5` |
+| `--text-muted` | `#475369` | `#9CA8BC` |
+| `--text-faint` | `#556179` | `#8794AA` |
+| `--border` | `#CDD6E3` | `#232D3E` |
+| `--border-strong` | `#71809A` | `#56688A` |
+| `--accent` | `#1F55C2` | `#5CB8FF` |
+| `--accent-hover` | `#17429A` | `#85CAFF` |
+| `--accent-text` | `#FFFFFF` | `#090C12` |
+| `--accent-subtle` | `#E0E9FA` | `#0F2236` |
+| `--accent-dim` | `#7FA6EE` | `#2E78B8` |
+| `--agent` | `#9C4222` | `#F0906A` |
+| `--agent-subtle` | `#F8E8DF` | `#2E1A12` |
+
+#### Orchid
+
+Violet synthwave.
+
+| Token | Light | Dark |
+|---|---|---|
+| `--bg-page` | `#F6F3F8` | `#0D0911` |
+| `--bg-panel` | `#FFFFFF` | `#15101B` |
+| `--bg-subtle` | `#EEE8F2` | `#1D1624` |
+| `--bg-header` | `#E7DFEE` | `#21192A` |
+| `--bg-sidebar` | `#F1ECF5` | `#110D16` |
+| `--text` | `#160F1C` | `#F0E8F5` |
+| `--text-muted` | `#54485F` | `#AA9DB6` |
+| `--text-faint` | `#62556E` | `#9586A3` |
+| `--border` | `#DCD1E4` | `#2F2539` |
+| `--border-strong` | `#86759A` | `#6F5A86` |
+| `--accent` | `#7A2FB0` | `#D68CFF` |
+| `--accent-hover` | `#5F2489` | `#E3ADFF` |
+| `--accent-text` | `#FFFFFF` | `#0D0911` |
+| `--accent-subtle` | `#F0E3F8` | `#2A1638` |
+| `--accent-dim` | `#C48AE8` | `#8C4BB8` |
+| `--agent` | `#1F6E62` | `#5FD6C0` |
+| `--agent-subtle` | `#DDF1EC` | `#0F2622` |
+
+#### Graphite
+
+Neutral grey with a red-orange signal.
+
+| Token | Light | Dark |
+|---|---|---|
+| `--bg-page` | `#F5F5F4` | `#0B0B0B` |
+| `--bg-panel` | `#FFFFFF` | `#141414` |
+| `--bg-subtle` | `#EBEBE9` | `#1B1B1B` |
+| `--bg-header` | `#E3E3E0` | `#202020` |
+| `--bg-sidebar` | `#EFEFED` | `#0F0F0F` |
+| `--text` | `#121212` | `#EDEDEA` |
+| `--text-muted` | `#4E4E4B` | `#A5A5A0` |
+| `--text-faint` | `#5C5C58` | `#91918C` |
+| `--border` | `#D4D4D0` | `#2A2A2A` |
+| `--border-strong` | `#80807A` | `#666662` |
+| `--accent` | `#B23A12` | `#FF7A45` |
+| `--accent-hover` | `#8E2E0E` | `#FF9A70` |
+| `--accent-text` | `#FFFFFF` | `#0B0B0B` |
+| `--accent-subtle` | `#F8E6DE` | `#2E1609` |
+| `--accent-dim` | `#E88A60` | `#B04E22` |
+| `--agent` | `#1F5FA8` | `#7DB7F5` |
+| `--agent-subtle` | `#E1ECF8` | `#10202F` |
 
 ### Type
 
@@ -516,7 +636,7 @@ Fixed strings worth reusing:
 
 ## 7. Accessibility
 
-- **Contrast**: WCAG AA in both themes, checked per pairing (section 2). Recheck when a token changes.
+- **Contrast**: WCAG AA in both versions of all five themes, checked per pairing by `TestThemeContrast` (section 2). Recheck when a token changes.
 - **Focus is always visible.** Buttons and form controls get a 2px `--accent` ring (inputs: accent border plus halo). Text links get a 2px underline. Block links (`.room-link`, `.tab`, `.filter`, `.side-link`, `.msg-thread`, `.icon-btn`) get a ring in `--text`. No link is ever put in a green box, the same rule as Open Circuit SF. Browsers without `:focus-visible` show the ring on mouse focus too; that is the intended fallback.
 - **Landmarks**: one `<main id="main">`, a `.skip-link` as the first element, `<nav>` with an `aria-label` for the sidebar, tabs and filters, `<aside aria-label="Thread">`.
 - **Headings**: one `h1` per page (the room name or page name). Card titles are `h2`.
@@ -556,6 +676,7 @@ The mockups carry three small inline scripts as reference behavior. Everything w
 | Delete room | The button is enabled; the server compares the typed name | `[data-confirm-form]`: disable `[data-confirm-submit]` until the input equals `data-confirm-value` |
 | Revoke, remove member | `<details class="confirm">` | None needed |
 | Live stream | Reload to see new messages | Append `li.msg`, update `.count` badges and pills in place |
+| Theme | The server renders `data-theme` and `data-appearance` on `<html>` | `prefs.updated` sets both attributes and the `color-scheme` meta, so other open pages switch too |
 
 Other notes for the template builder:
 
@@ -563,6 +684,6 @@ Other notes for the template builder:
 - The new key is rendered once, in the response to the create request, and never stored in a session or a URL. Send `Cache-Control: no-store` on that response.
 - Render the `.count` only when it is above zero. Use `.count-mention` in place of the plain count when there are mentions.
 - Put the room name in `<title>` first: `fizz-firmware · Agora`. Prefix an unread count when the stream is live: `(3) fizz-firmware · Agora`.
-- Every page needs `<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">` and `<meta name="color-scheme" content="light dark">`.
+- Every page needs `<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">` and `<meta name="color-scheme" content="light dark">` (just `light` or `dark` when the person chose one), and `<html data-theme="…" data-appearance="…">`.
 - `agora.css` refers to fonts as `../fonts/…`, so serve `web/static/` with `css/`, `fonts/` and `icons/` as siblings.
 - The mockups were produced by a throwaway script and are static files now. Edit them by hand, or treat this document as the source and the mockups as illustrations.

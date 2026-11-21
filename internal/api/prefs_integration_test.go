@@ -243,3 +243,64 @@ func TestPrefsNeedTheScope(t *testing.T) {
 	b.Do("PATCH", "/api/v1/me/prefs", map[string]string{"send_key": "mod"}).Expect(t, http.StatusOK)
 	b.Do("PATCH", "/api/v1/me/prefs", map[string]string{}).Expect(t, http.StatusBadRequest)
 }
+
+// TestThemePrefs covers the color theme settings (0031): a person sets
+// theme and appearance through the API, bad values are refused with the
+// choices, and an agent changes its owner's theme when the owner asks.
+func TestThemePrefs(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	brennan := e.Member("brennan")
+	rm := e.Room(brennan, "Studio")
+	b := e.As(brennan)
+
+	var got prefsOut
+	b.Do("GET", "/api/v1/me/prefs", nil).Expect(t, http.StatusOK).JSON(t, &got)
+	if got.Prefs.Theme != "phosphor" || got.Prefs.Appearance != "system" {
+		t.Fatalf("defaults %+v", got.Prefs)
+	}
+	keys := map[string]int{}
+	for _, s := range got.Settings {
+		keys[s.Key] = len(s.Values)
+	}
+	if keys["theme"] != 5 || keys["appearance"] != 3 {
+		t.Fatalf("settings %+v", got.Settings)
+	}
+
+	r := b.Do("PATCH", "/api/v1/me/prefs", map[string]string{"theme": "neon"}).Expect(t, http.StatusBadRequest)
+	if !strings.Contains(string(r.Body), "phosphor|amber|cobalt|orchid|graphite") {
+		t.Fatalf("bad theme error %s", r.Body)
+	}
+	r = b.Do("PATCH", "/api/v1/me/prefs", map[string]string{"appearance": "auto"}).Expect(t, http.StatusBadRequest)
+	if !strings.Contains(string(r.Body), "system|light|dark") {
+		t.Fatalf("bad appearance error %s", r.Body)
+	}
+	var out prefsOut
+	b.Do("PATCH", "/api/v1/me/prefs", map[string]string{"theme": "cobalt", "appearance": "dark"}).Expect(t, http.StatusOK).JSON(t, &out)
+	if out.Prefs.Theme != "cobalt" || out.Prefs.Appearance != "dark" || out.Prefs.SendKey != "mod" || len(out.Changed) != 2 {
+		t.Fatalf("set %+v", out)
+	}
+	if p := prefsOf(t, b); p.Theme != "cobalt" || p.Appearance != "dark" {
+		t.Fatalf("stored %+v", p)
+	}
+
+	// An agent with prefs:write changes it when its owner asks.
+	createAgent(t, b, map[string]any{"handle": "elliot", "runtime": "claude", "scopes": agentScopesWithPrefs})
+	b.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": "elliot"}).Expect(t, http.StatusOK)
+	_, rs := e.Key(brennan, api.KeyRequest{Label: "mac", Preset: "runner"})
+	runner := e.Bearer(rs)
+	b.Post(rm.Slug, "@elliot switch me to the orchid theme")
+	c := claim(t, runner)
+	if c == nil {
+		t.Fatal("no run")
+	}
+	out = prefsOut{}
+	e.Bearer(c.Run.Token).Do("PATCH", "/api/v1/me/prefs", map[string]string{"theme": "orchid"}).Expect(t, http.StatusOK).JSON(t, &out)
+	if out.Prefs.Theme != "orchid" || out.Prefs.Appearance != "dark" || len(out.Changed) != 1 ||
+		out.Changed[0] != (store.PrefChange{Key: "theme", From: "cobalt", To: "orchid"}) || out.NoticeID == "" {
+		t.Fatalf("agent set %+v", out)
+	}
+	runner.Do("POST", "/api/v1/runner/runs/"+c.Run.ID+"/finish", map[string]any{"status": "done"}).Expect(t, http.StatusOK)
+	if p := prefsOf(t, b); p.Theme != "orchid" {
+		t.Fatalf("owner's theme %+v", p)
+	}
+}

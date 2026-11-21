@@ -502,6 +502,12 @@ type page struct {
 	Narrow bool   // site frame: the 560px column
 	Host   string
 
+	// Theme and Appearance are the viewer's color prefs, rendered on <html>
+	// so the first paint is in their colors. Signed-out pages use the
+	// defaults (Phosphor, following the device).
+	Theme      string
+	Appearance string
+
 	Me      *store.Member
 	Side    *sidebarView
 	Room    *roomView
@@ -553,6 +559,12 @@ func (u *UI) render(w http.ResponseWriter, r *http.Request, status int, name str
 		p.Frame = "app"
 	}
 	p.Host = u.host
+	p.Theme, p.Appearance = store.DefaultPrefs.Theme, store.DefaultPrefs.Appearance
+	if p.Me != nil {
+		if prefs, err := u.st.Prefs(r.Context(), p.Me.ID); err == nil {
+			p.Theme, p.Appearance = prefs.Theme, prefs.Appearance
+		}
+	}
 	var buf bytes.Buffer
 	if err := t.ExecuteTemplate(&buf, p.Frame, p); err != nil {
 		u.log.Error("web: render", "page", name, "err", err)
