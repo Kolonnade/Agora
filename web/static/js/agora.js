@@ -1522,8 +1522,10 @@
         if (data.key_id) { break; }
         if (!here || d.hidden || pageKind !== 'chat') {
           if (!here) { bump(ev.room, 'data-mentions'); }
-          // A hidden tab already counted the message itself above.
-          if (here || !d.hidden) { unseen++; setTitle(); }
+          // A hidden tab already counted the message itself above (in
+          // another room, or in this room's chat).
+          var counted = d.hidden && (!here || pageKind === 'chat');
+          if (!counted) { unseen++; setTitle(); }
         }
         break;
       case 'notifications.cleared':

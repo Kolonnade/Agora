@@ -316,3 +316,28 @@ func TestNotificationsClearIsSessionOnly(t *testing.T) {
 		t.Fatalf("the page's clear left %d items", n)
 	}
 }
+
+// Retiring and un-retiring a room (0024) posts a system notice, which is
+// never notifiable, even for someone at level "all"; a person can still
+// mute a retired room (a setting of theirs, not of the room).
+func TestNotificationsRetiredRoom(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	withClock(e)
+	alex, blake := e.Member("alex"), e.Member("blake")
+	rm := e.Room(alex, "Studio", blake)
+	setLevel(t, e, blake, "all")
+	a := e.As(alex)
+	a.Post(rm.Slug, "before retiring")
+	if n := len(pendingFor(t, e, blake)); n != 1 {
+		t.Fatalf("plain message at level all: %d items, want 1", n)
+	}
+	a.Do("POST", "/api/v1/rooms/"+rm.Slug+"/retire", nil).Expect(t, http.StatusOK)
+	if n := len(pendingFor(t, e, blake)); n != 1 {
+		t.Fatalf("the retirement notice notified: %d items, want still 1", n)
+	}
+	e.As(blake).Do("PUT", "/api/v1/rooms/"+rm.Slug+"/mute", map[string]bool{"muted": true}).Expect(t, http.StatusOK)
+	a.Do("POST", "/api/v1/rooms/"+rm.Slug+"/unretire", nil).Expect(t, http.StatusOK)
+	if n := len(pendingFor(t, e, blake)); n != 1 {
+		t.Fatalf("the un-retirement notice notified: %d items, want still 1", n)
+	}
+}
