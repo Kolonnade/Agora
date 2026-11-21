@@ -2,12 +2,10 @@ package db
 
 import (
 	"context"
-	"net/url"
-	"os"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/Kolonnade/Agora/internal/testdb"
 )
 
 // TestTeamsMigration applies the migrations before 0011_teams, fills in
@@ -17,29 +15,12 @@ import (
 func TestTeamsMigration(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	admin := os.Getenv("AGORA_TEST_DATABASE_URL")
-	if admin == "" {
-		admin = "postgres:///agora_test?host=/tmp"
-	}
-	conn, err := pgx.Connect(ctx, admin)
+	d, err := testdb.Create(ctx, "db_migrate")
 	if err != nil {
-		t.Skipf("Postgres unavailable at %s (%v); set AGORA_TEST_DATABASE_URL", admin, err)
+		t.Skipf("Postgres unavailable at %s (%v); set AGORA_TEST_DATABASE_URL", testdb.AdminURL(), err)
 	}
-	defer conn.Close(context.Background())
-	const name = "agora_test_db_migrate"
-	if _, err := conn.Exec(ctx, `DROP DATABASE IF EXISTS `+name+` WITH (FORCE)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := conn.Exec(ctx, `CREATE DATABASE `+name); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _, _ = conn.Exec(context.Background(), `DROP DATABASE IF EXISTS `+name+` WITH (FORCE)`) })
-	u, err := url.Parse(admin)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u.Path = "/" + name
-	pool, err := Open(ctx, u.String())
+	t.Cleanup(func() { _ = d.Drop(context.Background()) })
+	pool, err := Open(ctx, d.URL)
 	if err != nil {
 		t.Fatal(err)
 	}

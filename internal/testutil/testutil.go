@@ -4,11 +4,12 @@
 // resolver driven by a test header, and small HTTP helpers.
 //
 // Postgres defaults to postgres:///agora_test?host=/tmp; override with
-// AGORA_TEST_DATABASE_URL (URL form). Each test binary gets its own database,
-// agora_test_<binary>, dropped and recreated at the start of the run, so
-// packages can run in parallel. Tests within a binary share it and each
-// NewEnv truncates every table, so tests in one package must not use
-// t.Parallel with separate Envs.
+// AGORA_TEST_DATABASE_URL (URL form). Each test binary run gets its own
+// database, agora_test_<binary>_<pid>_<unix>_<random> (see package testdb),
+// so packages and overlapping runs can go in parallel. A package that uses
+// it must have a TestMain that calls Main, which drops the database when the
+// run ends. Tests within a binary share it and each NewEnv truncates every
+// table, so tests in one package must not use t.Parallel with separate Envs.
 package testutil
 
 import (
@@ -20,17 +21,14 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Kolonnade/Poikile/bucket"
@@ -46,6 +44,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/mcp"
 	"github.com/Kolonnade/Agora/internal/store"
 	"github.com/Kolonnade/Agora/internal/stream"
+	"github.com/Kolonnade/Agora/internal/testdb"
 )
 
 // SessionHeader carries a member id, standing in for a signed-in browser.
@@ -56,59 +55,39 @@ const BucketPrefix = "agora-test-"
 
 var (
 	dbOnce sync.Once
-	dbURL  string
+	testDB *testdb.DB
 	dbErr  error
+	inMain bool
 )
 
-func adminURL() string {
-	if u := os.Getenv("AGORA_TEST_DATABASE_URL"); u != "" {
-		return u
+// Main runs a package's tests and drops its test database afterwards. Call
+// it from the package's TestMain:
+//
+//	func TestMain(m *testing.M) { testutil.Main(m) }
+func Main(m *testing.M) {
+	inMain = true
+	code := m.Run()
+	if testDB != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		if err := testDB.Drop(ctx); err != nil {
+			fmt.Fprintf(os.Stderr, "testutil: dropping %s: %v\n", testDB.Name, err)
+		}
+		cancel()
 	}
-	return "postgres:///agora_test?host=/tmp"
+	os.Exit(code)
 }
-
-var nonIdent = regexp.MustCompile(`[^a-z0-9_]+`)
 
 func setupDB() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	admin := adminURL()
-	cctx, ccancel := context.WithTimeout(ctx, 3*time.Second)
-	conn, err := pgx.Connect(cctx, admin)
-	ccancel()
-	if err != nil {
-		dbErr = err
-		return
-	}
-	defer conn.Close(context.Background())
-
 	bin := strings.TrimSuffix(filepath.Base(os.Args[0]), ".test")
-	name := "agora_test_" + strings.Trim(nonIdent.ReplaceAllString(strings.ToLower(bin), "_"), "_")
-	if len(name) > 60 {
-		name = name[:60]
-	}
-	// Serialize database creation across parallel test binaries.
-	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(7461727)`); err != nil {
-		dbErr = err
-		return
-	}
-	defer conn.Exec(context.Background(), `SELECT pg_advisory_unlock(7461727)`)
-	if _, err := conn.Exec(ctx, `DROP DATABASE IF EXISTS `+name+` WITH (FORCE)`); err != nil {
-		dbErr = err
-		return
-	}
-	if _, err := conn.Exec(ctx, `CREATE DATABASE `+name); err != nil {
-		dbErr = err
-		return
-	}
-	u, err := url.Parse(admin)
+	d, err := testdb.Create(ctx, bin)
 	if err != nil {
-		dbErr = fmt.Errorf("AGORA_TEST_DATABASE_URL must be a URL: %w", err)
+		dbErr = err
 		return
 	}
-	u.Path = "/" + name
-	dbURL = u.String()
-	pool, err := db.Open(ctx, dbURL)
+	testDB = d
+	pool, err := db.Open(ctx, d.URL)
 	if err != nil {
 		dbErr = err
 		return
@@ -121,12 +100,15 @@ func setupDB() {
 // It skips the test if Postgres is unreachable.
 func Pool(t testing.TB) *pgxpool.Pool {
 	t.Helper()
+	if !inMain {
+		t.Fatal("testutil: this package needs func TestMain(m *testing.M) { testutil.Main(m) } so its test database is dropped")
+	}
 	dbOnce.Do(setupDB)
 	if dbErr != nil {
-		t.Skipf("Postgres unavailable at %s (%v); set AGORA_TEST_DATABASE_URL", adminURL(), dbErr)
+		t.Skipf("Postgres unavailable at %s (%v); set AGORA_TEST_DATABASE_URL", testdb.AdminURL(), dbErr)
 	}
 	ctx := context.Background()
-	cfg, err := pgxpool.ParseConfig(dbURL)
+	cfg, err := pgxpool.ParseConfig(testDB.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
