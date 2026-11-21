@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -348,8 +349,49 @@ func TestLoadEarlier(t *testing.T) {
 	if strings.Contains(body, "Load earlier") {
 		t.Error("earlier page offers more when there are none")
 	}
+	// The last page marks the start of the room (0025).
+	if !strings.Contains(body, `data-start role="note">Start of the room`) {
+		t.Errorf("no start marker on the last page:\n%s", clip(body))
+	}
 	// The same page without script.
-	expect(t, e.get("/r/"+slug+"?before="+m[1], e.alex), 200, `class="msg`)
+	expect(t, e.get("/r/"+slug+"?before="+m[1], e.alex), 200, `class="msg`, "Start of the room")
+	// A short room shows the start at once; an empty one does not.
+	short := e.createRoom(e.alex, "short")
+	expect(t, e.get("/r/"+short, e.alex), 200)
+	if strings.Contains(e.get("/r/"+short, e.alex).Body.String(), "Start of the room") {
+		t.Error("empty room shows the start marker")
+	}
+	e.post("/r/"+short+"/messages", e.alex, url.Values{"body": {"hello"}})
+	expect(t, e.get("/r/"+short, e.alex), 200, "Start of the room")
+
+	// A long thread shows its latest replies, with older ones a page at a
+	// time, with script (?thread=) and without (?before= on the thread).
+	root := regexp.MustCompile(`id="m-([0-9a-f-]{36})"`).FindStringSubmatch(e.get("/r/"+short, e.alex).Body.String())
+	if root == nil {
+		t.Fatal("no root message")
+	}
+	for i := 0; i < pageSize+3; i++ {
+		if w := e.post("/r/"+short+"/messages", e.alex, url.Values{"body": {fmt.Sprintf("reply %d", i)}, "thread_id": {root[1]}}); w.Code != http.StatusSeeOther {
+			t.Fatalf("reply %d: %d", i, w.Code)
+		}
+	}
+	body = expect(t, e.get("/r/"+short+"/t/"+root[1], e.alex), 200, "reply 52", "Load earlier messages", "/t/"+root[1]+"?before=")
+	if strings.Contains(body, ">reply 2<") || strings.Count(body, `id="tm-`) > pageSize+1 {
+		t.Errorf("thread shows more than its latest page")
+	}
+	tb := regexp.MustCompile(`data-thread-list>[\s\S]*?data-before="(\d+)"`).FindStringSubmatch(body)
+	if tb == nil {
+		t.Fatalf("no data-before in the thread:\n%s", clip(body))
+	}
+	page := expect(t, e.get("/r/"+short+"/messages?before="+tb[1]+"&thread="+root[1], e.alex), 200, "reply 0", "reply 2")
+	if n := strings.Count(page, `id="tm-`); n != 3 || strings.Contains(page, "Load earlier") || strings.Contains(page, "hello") {
+		t.Errorf("older replies: %d items\n%s", n, clip(page))
+	}
+	expect(t, e.get("/r/"+short+"/t/"+root[1]+"?before="+tb[1], e.alex), 200, "reply 0")
+	// A thread of another room, or a reply as the root, is not found.
+	if w := e.get("/r/"+slug+"/messages?before="+tb[1]+"&thread="+root[1], e.alex); w.Code != http.StatusNotFound {
+		t.Errorf("other room's thread: %d", w.Code)
+	}
 }
 
 func TestUploadWithoutScript(t *testing.T) {

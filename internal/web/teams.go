@@ -92,7 +92,9 @@ type teamData struct {
 	Lull      int
 	Idle      int
 	Retire    int // quiet days before a finished work room is retired (0024)
-	PMError   string
+	// The team's context limits as typed ("" for the server's default).
+	CtxDays, CtxMsgs string
+	PMError          string
 	// Moving every task (or those with a status) to another team.
 	MoveError string
 }
@@ -167,6 +169,14 @@ func (u *UI) renderTeam(w http.ResponseWriter, r *http.Request, v *viewer, statu
 	if d.Retire == 0 && d.PMError == "" {
 		d.Retire = t.RetireAfterDays
 	}
+	if d.PMError == "" {
+		if t.ContextDays != nil {
+			d.CtxDays = strconv.Itoa(*t.ContextDays)
+		}
+		if t.ContextMessages != nil {
+			d.CtxMsgs = strconv.Itoa(*t.ContextMessages)
+		}
+	}
 	board := u.taskBoard(r, v, rc, t.ID, tasks, d.URL, form)
 	// A task is announced in one of the team's rooms; offer those the
 	// viewer is in.
@@ -239,12 +249,39 @@ func (u *UI) updateTeamPM(w http.ResponseWriter, r *http.Request, v *viewer) {
 		body["idle_minutes"] = idle
 	}
 	retire := 0
+	// Agent context limits (0025): blank is the server's default.
+	cDays, cMsgs := strings.TrimSpace(r.PostFormValue("context_days")), strings.TrimSpace(r.PostFormValue("context_messages"))
+	failed := func(msg string) {
+		u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{PMError: msg, Lull: minutes, Idle: idle, Retire: retire, CtxDays: cDays, CtxMsgs: cMsgs}, taskForm{})
+	}
 	if raw := strings.TrimSpace(r.PostFormValue("retire_after_days")); raw != "" {
 		if retire, err = strconv.Atoi(raw); err != nil {
-			u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{PMError: "Enter the quiet days before a finished work room is retired, 0 to 365.", Lull: minutes, Idle: idle}, taskForm{})
+			failed("Enter the quiet days before a finished work room is retired, 0 to 365.")
 			return
 		}
 		body["retire_after_days"] = retire
+	}
+	if r.Form.Has("context_days") {
+		body["context_days"] = nil
+		if cDays != "" {
+			n, err := strconv.Atoi(cDays)
+			if err != nil || n < 0 || n > 365 {
+				failed("Enter the days of history as a whole number, 0 to 365, or leave it blank.")
+				return
+			}
+			body["context_days"] = n
+		}
+	}
+	if r.Form.Has("context_messages") {
+		body["context_messages"] = nil
+		if cMsgs != "" {
+			n, err := strconv.Atoi(cMsgs)
+			if err != nil || n < 1 || n > 200 {
+				failed("Enter the number of messages as a whole number, 1 to 200, or leave it blank.")
+				return
+			}
+			body["context_messages"] = n
+		}
 	}
 	res := u.apiCall(r, "PATCH", u.teamPath(r), body)
 	if !res.OK() {
@@ -252,7 +289,7 @@ func (u *UI) updateTeamPM(w http.ResponseWriter, r *http.Request, v *viewer) {
 			u.apiFailure(w, r, res)
 			return
 		}
-		u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{PMError: res.Message(), Lull: minutes, Idle: idle, Retire: retire}, taskForm{})
+		failed(res.Message())
 		return
 	}
 	http.Redirect(w, r, teamURL(r.PathValue("team"))+"?done=saved#s-team-pm", http.StatusSeeOther)

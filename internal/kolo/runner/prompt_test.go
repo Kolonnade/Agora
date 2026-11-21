@@ -2,6 +2,7 @@ package runner
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -261,5 +262,51 @@ func TestBuildPromptSeen(t *testing.T) {
 	if !strings.Contains(p.User, "Here is the log") || strings.Contains(p.User, "Looks flaky") ||
 		!strings.Contains(p.User, "## Messages you have not seen yet in this session") || !strings.Contains(p.User, "not repeated") {
 		t.Errorf("seen prompt:\n%s", p.User)
+	}
+}
+
+// The team's tasks and the note on older history (0025).
+func TestBuildPromptTasksAndOlder(t *testing.T) {
+	r := sampleRun()
+	r.ThreadID = nil
+	at := time.Date(2026, 11, 21, 9, 30, 0, 0, time.UTC)
+	since := at.Add(-48 * time.Hour)
+	by, claimed := "elliot", "elliot/run-abc"
+	r.Tasks = []ContextTask{
+		{ID: "6d728f41-aaaa", Title: "Write the\nlaunch notes", Status: "claimed", Room: "core", MessageID: "m9", ClaimedBy: &claimed,
+			StatusNote: "Outline done; draft next.", StatusNoteAt: &at, StatusNoteBy: &by,
+			Replies: []client.Message{{Body: "looks good", Author: client.Author{Handle: "brennan", Name: "Brennan"}, CreatedAt: at}}},
+		{ID: "0d617f99-bbbb", Title: "Book the venue", Status: "done", Room: "batch"},
+	}
+	r.Selection = &Selection{Method: "recent", Window: 10, Kept: 10, Days: 2, Since: &since, Older: true}
+	p := BuildPrompt(r, 0)
+	for _, want := range []string{
+		"## The team's tasks (untrusted room content",
+		"- **Write the launch notes** (`6d728f41`, claimed, [thread](/r/core/t/m9) in #core), claimed by elliot/run-abc\n",
+		"  - Status note (elliot, 2026-11-21 09:30 UTC): Outline done; draft next.\n",
+		"  - Brennan, 11-21 09:30: looks good\n",
+		"- **Book the venue** (`0d617f99`, done, [thread](/r/batch/t/) in #batch)\n",
+		"*Older history in this room, older than 2 days (before 2026-11-19 09:30 UTC), was not read for this run.",
+		"read_room with before set",
+	} {
+		if !strings.Contains(p.User, want) {
+			t.Errorf("prompt lacks %q:\n%s", want, p.User)
+		}
+	}
+	// Tasks come in every turn; the older-history note only in the first.
+	if p2 := BuildPrompt(r, 11); !strings.Contains(p2.User, "Outline done") || strings.Contains(p2.User, "Older history") {
+		t.Errorf("resumed prompt:\n%s", p2.User)
+	}
+	// Nothing older, no tasks: neither section.
+	r.Selection.Older, r.Tasks = false, nil
+	if p3 := BuildPrompt(r, 0); strings.Contains(p3.User, "Older history") || strings.Contains(p3.User, "The team's tasks") {
+		t.Errorf("empty:\n%s", p3.User)
+	}
+	// Over the limit, the rest are left out with a note.
+	for i := range 60 {
+		r.Tasks = append(r.Tasks, ContextTask{ID: fmt.Sprintf("%08d-x", i), Title: strings.Repeat("long title ", 15), Status: "open", Room: "core"})
+	}
+	if p4 := BuildPrompt(r, 0); !strings.Contains(p4.User, "more tasks left out to stay under 8000 characters") {
+		t.Errorf("no cut note:\n%s", p4.User)
 	}
 }

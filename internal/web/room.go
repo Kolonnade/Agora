@@ -21,17 +21,25 @@ type roomPageData struct {
 	LastDay       string
 	Earlier       string
 	EarlierBefore int64
-	Thread        *threadData
-	Composer      composerData
-	RoomAgent     string // an agent in the room, for the empty state's example
+	// Start: nothing is older than Msgs (the start of the room, or of
+	// the thread's replies).
+	Start     bool
+	InThread  bool // a page of a thread's replies (messagesPartial)
+	Thread    *threadData
+	Composer  composerData
+	RoomAgent string // an agent in the room, for the empty state's example
 }
 
 type threadData struct {
-	Root     msgView
-	Replies  []msgView
-	Count    string
-	RoomURL  string
-	Composer composerData
+	Root    msgView
+	Replies []msgView
+	// Earlier and EarlierBefore load older replies (a long thread shows
+	// its latest page first).
+	Earlier       string
+	EarlierBefore int64
+	Count         string
+	RoomURL       string
+	Composer      composerData
 }
 
 type composerData struct {
@@ -96,6 +104,8 @@ func (u *UI) room(w http.ResponseWriter, r *http.Request, v *viewer, threadID, c
 	if len(msgs) == pageSize && msgs[0].Seq > 1 {
 		data.EarlierBefore = msgs[0].Seq
 		data.Earlier = base + "?before=" + strconv.FormatInt(msgs[0].Seq, 10)
+	} else if len(msgs) > 0 {
+		data.Start = true
 	}
 	if threadID == "" && composerErr != "" {
 		data.Composer.Error = composerErr
@@ -143,7 +153,10 @@ func (u *UI) thread(r *http.Request, v *viewer, rc *roomContext, id string) (*th
 			return nil, store.ErrNotFound
 		}
 	}
-	replies, err := u.st.ListMessages(r.Context(), rc.Room.ID, store.ListOptions{ThreadID: root.ID, Limit: 200})
+	// ?before=: an earlier page of replies (the "Load earlier replies"
+	// link without script).
+	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+	replies, err := u.st.ListMessages(r.Context(), rc.Room.ID, store.ListOptions{ThreadID: root.ID, Before: before, Limit: pageSize})
 	if err != nil {
 		return nil, err
 	}
@@ -159,6 +172,10 @@ func (u *UI) thread(r *http.Request, v *viewer, rc *roomContext, id string) (*th
 	}
 	for _, m := range replies {
 		td.Replies = append(td.Replies, b.build(m))
+	}
+	if len(replies) == pageSize {
+		td.EarlierBefore = replies[0].Seq
+		td.Earlier = base + "/t/" + root.ID + "?before=" + strconv.FormatInt(replies[0].Seq, 10)
 	}
 	return td, nil
 }
@@ -202,21 +219,41 @@ func (u *UI) messagesPartial(w http.ResponseWriter, r *http.Request, v *viewer) 
 		http.NotFound(w, r)
 		return
 	}
-	msgs, err := u.st.ListMessages(r.Context(), rc.Room.ID, store.ListOptions{Before: before, Limit: pageSize})
+	// ?thread=<root id>: an earlier page of that thread's replies.
+	threadID := r.URL.Query().Get("thread")
+	base := roomURL(rc.Room.Slug)
+	var b *msgBuilder
+	if threadID != "" {
+		root, err := u.st.MessageByID(r.Context(), threadID)
+		if err != nil || root.RoomID != rc.Room.ID || root.ThreadID != nil {
+			http.NotFound(w, r)
+			return
+		}
+		b = u.newMsgBuilder(v, rc, true)
+		b.panel = true
+		b.next = base + "/t/" + root.ID
+	} else {
+		b = u.newMsgBuilder(v, rc, false)
+		b.next = base
+	}
+	msgs, err := u.st.ListMessages(r.Context(), rc.Room.ID, store.ListOptions{ThreadID: threadID, Before: before, Limit: pageSize})
 	if err != nil {
 		u.serverError(w, r, err)
 		return
 	}
-	base := roomURL(rc.Room.Slug)
-	b := u.newMsgBuilder(v, rc, false)
-	b.next = base
-	data := &roomPageData{}
+	data := &roomPageData{InThread: threadID != ""}
 	for _, m := range msgs {
 		data.Msgs = append(data.Msgs, b.build(m))
 	}
-	if len(msgs) == pageSize && msgs[0].Seq > 1 {
+	switch {
+	case len(msgs) == pageSize && threadID != "":
+		data.EarlierBefore = msgs[0].Seq
+		data.Earlier = b.next + "?before=" + strconv.FormatInt(msgs[0].Seq, 10)
+	case len(msgs) == pageSize && msgs[0].Seq > 1:
 		data.EarlierBefore = msgs[0].Seq
 		data.Earlier = base + "?before=" + strconv.FormatInt(msgs[0].Seq, 10)
+	case threadID == "":
+		data.Start = true
 	}
 	u.renderPartial(w, "msgs", data)
 }

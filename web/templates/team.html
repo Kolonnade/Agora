@@ -93,7 +93,16 @@
               <input class="input" id="team-retire" name="retire_after_days" type="number" min="0" max="365" value="{{.Retire}}" aria-describedby="team-retire-hint">
               <span class="hint" id="team-retire-hint">A work room the PM opened is retired (archived, read-only and kept) once every task it was opened for is done or cancelled and nothing has happened in it for this many days. 0 (the default) turns this off.</span>
             </div>
-            <div><button class="btn btn-primary" type="submit">Save PM</button></div>
+            <div class="field">
+              <label class="label" for="team-ctx-days">Days of history in an agent's context</label>
+              <input class="input" id="team-ctx-days" name="context_days" type="number" min="0" max="365" value="{{.CtxDays}}" placeholder="Server default" aria-describedby="team-ctx-hint">
+            </div>
+            <div class="field">
+              <label class="label" for="team-ctx-msgs">Most messages in an agent's context</label>
+              <input class="input" id="team-ctx-msgs" name="context_messages" type="number" min="1" max="200" value="{{.CtxMsgs}}" placeholder="Server default" aria-describedby="team-ctx-hint">
+              <span class="hint" id="team-ctx-hint">An agent working in the team's rooms reads only messages this recent, and at most this many, plus the team's active tasks; older history stays in the room. Leave blank for the server's default; 0 days means no age limit.</span>
+            </div>
+            <div><button class="btn btn-primary" type="submit">Save</button></div>
           </form>{{end}}
         </div>
       </section>

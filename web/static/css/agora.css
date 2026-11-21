@@ -1299,6 +1299,7 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
    messages can replace it; "load earlier" sits at the top. */
 .msg-empty { list-style: none; }
 .load-earlier { display: flex; justify-content: center; padding: var(--space-2) var(--space-4); }
+.room-start { display: flex; justify-content: center; padding: var(--space-2) var(--space-4); color: var(--text-muted); font-size: var(--fs-sm); }
 .msg-text blockquote { padding-left: var(--space-3); border-left: 3px solid var(--border-strong); color: var(--text-muted); }
 .msg-text a { word-break: break-word; }
 .msg-edited { margin-left: var(--space-1); }

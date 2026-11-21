@@ -2,7 +2,7 @@
   {{template "room-head" .}}
   {{with .Notice}}<div class="room-notice">{{template "notice" .}}</div>{{end}}
   <ol class="msg-list" aria-label="Messages in {{.Room.Slug}}" aria-live="polite" aria-relevant="additions" data-main-list data-last-day="{{.Data.LastDay}}">
-  {{if .Data.Earlier}}{{template "earlier" .Data}}{{end}}
+  {{if .Data.Earlier}}{{template "earlier" .Data}}{{else if .Data.Start}}{{template "start" .Data}}{{end}}
   {{if not .Data.Msgs}}<li class="msg-empty" data-empty>
     <div class="empty">
       <p class="prompt">tail -f {{.Room.Slug}}</p>
@@ -32,15 +32,21 @@
   <ol class="msg-list" aria-label="Thread messages" aria-live="polite" aria-relevant="additions" data-thread-list>
     <li class="thread-root"><ol>{{template "msg-li" .Root}}</ol></li>
     <li class="day" role="separator" data-reply-count>{{.Count}}</li>
+    {{if .Earlier}}{{template "earlier" .}}{{end}}
     {{range .Replies}}{{template "msg-item" .}}{{end}}
   </ol>
   <div class="agent-work" data-agent-work-thread aria-live="polite" hidden></div>
   {{template "composer" .Composer}}
 </aside>{{end}}{{end}}
 
-{{define "msgs"}}{{if .Earlier}}{{template "earlier" .}}{{end}}{{range .Msgs}}{{template "msg" .}}{{end}}{{end}}
+{{define "msgs"}}{{if .Earlier}}{{template "earlier" .}}{{else if .Start}}{{template "start" .}}{{end}}{{if .InThread}}{{range .Msgs}}{{template "msg-item" .}}{{end}}{{else}}{{range .Msgs}}{{template "msg" .}}{{end}}{{end}}{{end}}
 
+{{/* Older messages load on their own as this comes near the top of the list
+     (agora.js); the link is the fallback without script, and for keyboard
+     and screen-reader users. */}}
 {{define "earlier"}}<li class="load-earlier" data-earlier><a class="btn btn-sm" href="{{.Earlier}}" data-before="{{.EarlierBefore}}">Load earlier messages</a></li>{{end}}
+
+{{define "start"}}<li class="room-start" data-start role="note">Start of the room</li>{{end}}
 
 {{/* A message with its day separator and "New" line. */}}
 {{define "msg"}}{{if .DaySep}}<li class="day" role="separator" data-day="{{.DayKey}}">{{.DayLabel}}</li>

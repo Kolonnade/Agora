@@ -597,30 +597,83 @@
   }
 
   // ── load earlier messages ──────────────────────────────────────────────
-  if (mainList) {
-    on(mainList, 'click', function (e) {
-      var a = closest(e.target, '[data-earlier] a');
-      if (!a || !hasFetch) { return; }
-      e.preventDefault();
-      var li = closest(a, '[data-earlier]');
+  // A list shows its latest page; older pages load as the "Load earlier"
+  // item nears the top (IntersectionObserver), one request at a time,
+  // keeping the scroll position. The item's link stays for keyboard and
+  // screen-reader users, and is a plain link without script.
+  function earlierLoader(list, urlFor) {
+    if (!list) { return; }
+    var loading = false;
+    var observer = null;
+    function scrolls() {
+      var o = window.getComputedStyle ? window.getComputedStyle(list).overflowY : '';
+      return o === 'auto' || o === 'scroll';
+    }
+    function watch() {
+      var li = $('[data-earlier]', list);
+      if (observer && li) { observer.observe(li); }
+    }
+    function load(li) {
+      var a = $('a', li);
+      if (loading || !a || !hasFetch) { return; }
+      loading = true;
+      if (observer) { observer.unobserve(li); }
       a.setAttribute('aria-disabled', 'true');
+      li.setAttribute('aria-busy', 'true');
       text(a, 'Loading…');
-      getHTML('/r/' + enc(room) + '/messages?before=' + enc(attr(a, 'data-before')), function (html) {
-        if (html === null) { text(a, 'Load earlier messages'); a.removeAttribute('aria-disabled'); return; }
-        var oldHeight = mainList.scrollHeight;
-        var oldTop = mainList.scrollTop;
+      getHTML(urlFor(attr(a, 'data-before')), function (html) {
+        loading = false;
+        if (html === null) {
+          text(a, 'Load earlier messages');
+          a.removeAttribute('aria-disabled');
+          li.removeAttribute('aria-busy');
+          return;
+        }
+        var oldHeight = list.scrollHeight;
+        var oldTop = list.scrollTop;
         var items = nodes(html);
         var first = li.nextElementSibling;
+        var hadFocus = d.activeElement === a;
         remove(li);
         var lastDay = '';
         each(items, function (n) {
-          mainList.insertBefore(n, first);
+          list.insertBefore(n, first);
           if (matches(n, 'li.msg')) { lastDay = attr(n, 'data-day'); }
         });
         // The page we already had may start with the same day's separator.
         if (first && matches(first, '.day') && attr(first, 'data-day') === lastDay) { remove(first); }
-        mainList.scrollTop = oldTop + (mainList.scrollHeight - oldHeight);
+        list.scrollTop = oldTop + (list.scrollHeight - oldHeight);
+        // A keyboard user who pressed the link stays on the next one.
+        var next = $('[data-earlier] a', list) || $('[data-start]', list);
+        if (hadFocus && next) {
+          if (!next.hasAttribute('href')) { next.setAttribute('tabindex', '-1'); }
+          next.focus({ preventScroll: true });
+        }
+        watch();
       });
+    }
+    on(list, 'click', function (e) {
+      var a = closest(e.target, '[data-earlier] a');
+      if (!a || !hasFetch) { return; }
+      e.preventDefault();
+      load(closest(a, '[data-earlier]'));
+    });
+    if ('IntersectionObserver' in window) {
+      observer = new window.IntersectionObserver(function (entries) {
+        each(entries, function (en) {
+          if (en.isIntersecting && scrolls()) { load(en.target); }
+        });
+      }, { root: list, rootMargin: '600px 0px 0px 0px' });
+      // After the list has been scrolled to its end.
+      window.setTimeout(watch, 0);
+    }
+  }
+  earlierLoader(mainList, function (before) {
+    return '/r/' + enc(room) + '/messages?before=' + enc(before);
+  });
+  if (threadList) {
+    earlierLoader(threadList, function (before) {
+      return '/r/' + enc(room) + '/messages?before=' + enc(before) + '&thread=' + enc(attr(closest(threadList, '[data-thread-panel]'), 'data-thread-panel'));
     });
   }
 
