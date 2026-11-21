@@ -28,7 +28,7 @@ import (
 //	WEB_PREVIEW=127.0.0.1:8095 go test ./internal/web -run TestPreviewServer -timeout 0
 //
 // Then open http://127.0.0.1:8095/?as=alex (or mina, jonas). The ?as= choice
-// is remembered in a cookie. It uses the agora_web_test database.
+// is remembered in a cookie. It uses the run's test database.
 func TestPreviewServer(t *testing.T) {
 	addr := os.Getenv("WEB_PREVIEW")
 	if addr == "" {

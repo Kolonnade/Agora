@@ -32,20 +32,16 @@ import (
 
 const testBase = "http://agora.test"
 
-// The handler tests need PostgreSQL. They use their own database, reset on
-// every run: WEB_TEST_DATABASE_URL, or agora_web_test on the local socket
-// (created if missing). Without a reachable server they are skipped.
+// The handler tests need PostgreSQL. They use WEB_TEST_DATABASE_URL, or a
+// database created for this run (TestMain) and dropped when it ends; each
+// test resets its schema. Without a reachable server they are skipped.
 func testPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	ctx := context.Background()
-	dsn := os.Getenv("WEB_TEST_DATABASE_URL")
-	if dsn == "" {
-		dsn = "postgres:///agora_web_test?host=/tmp"
-		if admin, err := pgxpool.New(ctx, "postgres:///postgres?host=/tmp"); err == nil {
-			_, _ = admin.Exec(ctx, `CREATE DATABASE agora_web_test`)
-			admin.Close()
-		}
+	if webDSN == "" {
+		t.Skipf("no test database (%v); set WEB_TEST_DATABASE_URL", webDBErr)
 	}
+	dsn := webDSN
 	pool, err := db.Open(ctx, dsn)
 	if err != nil {
 		t.Skipf("no test database (%v); set WEB_TEST_DATABASE_URL", err)
