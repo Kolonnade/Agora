@@ -46,7 +46,7 @@ The web has the same three ways: a room's Tasks tab, and the team page (`/teams/
 | List your teams | `GET /api/v1/teams` | `list_teams` | `kolo task teams` |
 | One team, its members and rooms | `GET /api/v1/teams/{team}` | | |
 | Create (optionally from a room you own: its members join and it is linked) | `POST /api/v1/teams` `{name}` or `{room}` | | |
-| Rename, set the PM, lull minutes, idle minutes and auto-retire days, delete | `PATCH` `{name, pm, lull_minutes, idle_minutes, retire_after_days}`, `DELETE /api/v1/teams/{team}` | | |
+| Rename, set the PM, lull minutes, idle minutes, auto-retire days and context limits, delete | `PATCH` `{name, pm, lull_minutes, idle_minutes, retire_after_days, context_days, context_messages}`, `DELETE /api/v1/teams/{team}` | | |
 | Open a work room for a batch of tasks (the PM or the owner) | `POST /api/v1/teams/{team}/rooms` `{name, topic, members, tasks}` | `open_work_room` | `kolo task workroom --team t <name> [--member h,h] [--task id,id]` |
 | Members | `POST /api/v1/teams/{team}/members` `{member}`, `DELETE …/members/{member}` | | |
 | Link a room | `PATCH /api/v1/rooms/{room}` `{team}` | | |

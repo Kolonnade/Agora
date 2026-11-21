@@ -479,3 +479,60 @@ func median(xs []float64) float64 {
 	slices.Sort(ys)
 	return ys[len(ys)/2]
 }
+
+// TestContextEvalLimits (0025) measures what a limit on how far back a run's
+// context reads costs, without Laya: for each window (the last W messages
+// before the trigger, a thread's root always), how many of the needed
+// messages are still inside it (the most any selection could keep) and how
+// much it is to read. The eval's rooms have no timestamps, so an age limit
+// shows here as the window it amounts to in a given room: a room with 20
+// messages a day reads 40 under a 2-day limit.
+func TestContextEvalLimits(t *testing.T) {
+	for _, file := range []string{"testdata/context.json", "testdata/context_holdout.json"} {
+		t.Setenv("SYSTEM1_CONTEXT_FILE", file)
+		cases := loadContextEval(t)
+		total := 0
+		var far []int // per case, how far back its oldest needed message is
+		for _, c := range cases {
+			oldest := 0
+			for i, rel := range c.Rel {
+				if !rel || (c.Case.Thread && i == 0) {
+					continue
+				}
+				total++
+				oldest = max(oldest, len(c.Rel)-i)
+			}
+			far = append(far, oldest)
+		}
+		slices.Sort(far)
+		t.Logf("%s: %d cases, %d needed messages; oldest needed per case, messages back: %v", file, len(cases), total, far)
+		for _, w := range []int{100, 80, 60, 40, 20, 10} {
+			kept, all, msgs, chars := 0, 0, 0, 0
+			for _, c := range cases {
+				n := len(c.Rel)
+				in, ok := 0, true
+				for i, rel := range c.Rel {
+					inside := i >= n-w || (c.Case.Thread && i == 0)
+					if inside {
+						msgs++
+						chars += len(c.Case.Before[i].Body)
+					}
+					if !rel || (c.Case.Thread && i == 0) {
+						continue
+					}
+					if inside {
+						in++
+					} else {
+						ok = false
+					}
+				}
+				kept += in
+				if ok {
+					all++
+				}
+			}
+			t.Logf("  window %3d: needed inside %d/%d (%.0f%%), all needed inside in %d/%d cases, %d messages / %d chars read",
+				w, kept, total, 100*float64(kept)/float64(max(total, 1)), all, len(cases), msgs, chars)
+		}
+	}
+}

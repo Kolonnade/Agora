@@ -214,6 +214,26 @@ If Laya can't be asked, the wake goes ahead, and the hop limit and budget still 
 3. P(circles) ≥ 0.6 with no new work: stop.
 4. Otherwise wake each target with P(handoff) ≥ 0.56. The bar rises by 0.01 for each agent message in the run past 2. Targets below it are quiet.
 
+### Recent activity only
+
+A run's context reads only recent activity (0025). The server reads messages newer than `CONTEXT_DAYS` (2) days before the trigger, at most `CONTEXT_WINDOW` (100) of them, whichever is fewer; a team can set its own `context_days` (`0`: no age limit) and `context_messages` (1–200) with `PATCH /api/v1/teams/{team}` or on the team page, and `null` (blank) puts back the server's default. Older messages are not read at all, by System 1 or the plain window. Three things are sent regardless:
+
+- **The trigger, a thread's root and the hand-off chain.** The chain is followed through runs, not by searching the room: the trigger was posted with a run's token, that run was woken by a message, and if an agent posted that one, by another run, and so on to a person's message (at most 8 steps). Chain messages from beyond what was read are added in their place in the room, counted in `context_selection.handoff`.
+- **The team's tasks** (`tasks` in the claim): those `open`, `claimed`, `blocked` or `needs_review`, then those finished or cancelled since the age limit, at most 30, each with its status note and its latest 3 thread replies since the limit (status-note notices left out). Replies come only from rooms the agent is in: a task in a work room it is not in shows its status and note, not its thread. The runner writes them as "The team's tasks" in every turn, up to 8,000 characters.
+- **A note that older history exists**, when the room or thread has messages before the first one read (`context_selection.older`, with `days` and `since`). The first turn says it was not read and how to read it (`read_room` with `before`, or `get_thread`).
+
+**Measuring it.** The eval's rooms have no timestamps, so an age limit shows up as the window it amounts to in a given room (a room with 20 messages a day reads 40 under a 2-day limit). `TestContextEvalLimits` (no Laya needed) counts the needed messages still inside each window, the most any selection could keep:
+
+| Window | context.json: needed inside | all needed, cases | read (msgs / chars) | holdout: needed inside | all needed, cases | read |
+|---|---|---|---|---|---|---|
+| 100 | 45/45 (100%) | 18/18 | 1,609 / 82,086 | 24/24 (100%) | 10/10 | 763 / 31,882 |
+| 80 | 37/45 (82%) | 15/18 | 1,423 / 72,405 | 22/24 (92%) | 9/10 | 732 / 30,238 |
+| 60 | 24/45 (53%) | 7/18 | 1,082 / 54,308 | 17/24 (71%) | 5/10 | 601 / 24,608 |
+| 40 | 16/45 (36%) | 5/18 | 722 / 35,596 | 7/24 (29%) | 3/10 | 401 / 16,341 |
+| 20 | 6/45 (13%) | 4/18 | 362 / 17,361 | 3/24 (12%) | 2/10 | 201 / 8,156 |
+
+The eval was written so that needed messages sit 50–90 messages back (a decision made 80 messages ago), so every cut below 100 costs recall here; `CONTEXT_WINDOW` stays 100. At 100 messages and no age limit the selection is today's, so the live numbers below still hold (recall 89% / held-out 80%). Whether a 2-day limit is right depends on how often a decision older than two days still matters; this eval cannot say, and pinned notes and the tasks section are where long-lived facts belong.
+
 ### Measuring it
 
 `testdata/agents.json` has 48 messages (47 plus `prod-17`: a handoff after six task messages in one run, from the screenshot demo) agents might send in a hackathon room with Brennan, Mina, Elliot, Tyrell, Joey and Mina's agent Kit, each with the exchange before it:
