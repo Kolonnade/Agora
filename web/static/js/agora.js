@@ -427,11 +427,30 @@
     d.title = (unseen > 0 ? '(' + unseen + ') ' : '') + baseTitle;
   }
 
-  // Start at the newest message, or at the one the address points to.
+  // Start at the newest message, or at the one the address points to. A
+  // list stays pinned to its newest message while images, fonts and the
+  // window size settle, until the reader scrolls away from the bottom.
   (function () {
     var target = window.location.hash && /^#t?m-[0-9a-f-]+$/.test(window.location.hash) ? $(window.location.hash) : null;
-    toBottom(mainList);
-    toBottom(threadList);
+    each([mainList, threadList], function (list) {
+      if (!list) { return; }
+      var pinned = !target;
+      toBottom(list);
+      function settle() { if (pinned) { toBottom(list); } }
+      on(list, 'scroll', function () { pinned = atBottom(list); });
+      // Images below the fold load late and grow the list.
+      list.addEventListener('load', settle, true);
+      on(window, 'load', settle);
+      on(window, 'resize', settle);
+      if (d.fonts && d.fonts.ready && d.fonts.ready.then) { d.fonts.ready.then(settle); }
+      if (typeof window.ResizeObserver === 'function') {
+        var ro = new window.ResizeObserver(settle);
+        ro.observe(list);
+        each(list.children, function (c) { ro.observe(c); });
+        // Stop watching once the page has had time to settle.
+        window.setTimeout(function () { ro.disconnect(); }, 10000);
+      }
+    });
     if (target && target.scrollIntoView) { target.scrollIntoView(false); }
   })();
 
