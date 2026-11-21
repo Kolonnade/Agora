@@ -379,17 +379,30 @@ func TestTasks(t *testing.T) {
 	e := newEnv(t)
 	slug := e.createRoom(e.alex, "work")
 	e.addMember(slug, e.alex, e.mina)
-	expect(t, e.get("/r/"+slug+"/tasks", e.alex), 200, "No tasks in this room yet.", `id="new"`)
+	// Without a team the room has no Tasks tab and no tasks.
+	body := expect(t, e.get("/r/"+slug+"/tasks", e.alex), 200, "not linked to a team", "Link a team")
+	if strings.Contains(body, `href="/r/`+slug+`/tasks"`) || strings.Contains(body, `id="new"`) {
+		t.Error("an unlinked room shows a Tasks tab or a new-task form")
+	}
+	expect(t, e.get("/r/"+slug+"/settings", e.alex), 200, `id="s-team"`, "Make a team of this room")
+	expect(t, e.post("/r/"+slug+"/tasks", e.alex, url.Values{"title": {"x"}}), 422, "not linked to a team")
+	// Make a team of the room's members; the room is linked to it.
+	w := e.post("/r/"+slug+"/team", e.alex, url.Values{"action": {"create"}})
+	if loc := w.Header().Get("Location"); w.Code != http.StatusSeeOther || !strings.Contains(loc, "done=team-linked") {
+		t.Fatalf("create team: %d %s %s", w.Code, loc, clip(w.Body.String()))
+	}
+	expect(t, e.get("/r/"+slug+"/settings", e.alex), 200, "Linked to team", `href="/teams/work"`, "Unlink team")
+	expect(t, e.get("/r/"+slug+"/tasks", e.alex), 200, "Team work has no tasks yet.", `id="new"`, `href="/r/`+slug+`/tasks"`, `href="/teams/work"`)
 
 	expect(t, e.post("/r/"+slug+"/tasks", e.alex, url.Values{"title": {""}}), 422, "Enter a title for the task.")
 	expect(t, e.post("/r/"+slug+"/tasks", e.alex, url.Values{"title": {"x"}, "assignee": {"@nobody"}}), 422, "task-assignee-error")
 	expect(t, e.post("/r/"+slug+"/tasks", e.alex, url.Values{"title": {"x"}, "due": {"next week"}}), 422, "YYYY-MM-DD")
 
-	w := e.post("/r/"+slug+"/tasks", e.alex, url.Values{"title": {"Bisect the flicker"}, "assignee": {"@mina"}, "due": {"2030-01-02"}})
+	w = e.post("/r/"+slug+"/tasks", e.alex, url.Values{"title": {"Bisect the flicker"}, "assignee": {"@mina"}, "due": {"2030-01-02"}})
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("create task: %d %s", w.Code, clip(w.Body.String()))
 	}
-	body := expect(t, e.get(w.Header().Get("Location"), e.alex), 200, "Task created.", "Bisect the flicker", "pill-open", "Mina Okafor", "Claim")
+	body = expect(t, e.get(w.Header().Get("Location"), e.alex), 200, "Task created.", "Bisect the flicker", "pill-open", "Mina Okafor", "Claim")
 	id := regexp.MustCompile(`data-task-id="([0-9a-f-]+)"`).FindStringSubmatch(body)[1]
 
 	// The task's message shows a card.
@@ -415,6 +428,86 @@ func TestTasks(t *testing.T) {
 	w = e.post("/r/"+slug+"/messages", e.alex, url.Values{"body": {"Write the flashing guide\n\nfor Intel Macs"}})
 	mid := strings.TrimPrefix(w.Header().Get("Location"), "/r/"+slug+"#m-")
 	expect(t, e.get("/r/"+slug+"/tasks?from="+mid, e.alex), 200, `value="Write the flashing guide"`, `name="thread_id" value="`+mid+`"`)
+
+	// Jonas joins the room but not the team: no Tasks tab, the task card
+	// in the chat has no Claim button, and the generic claim route is a 404.
+	e.addMember(slug, e.alex, e.jonas)
+	body = expect(t, e.get("/r/"+slug, e.jonas), 200, `class="task-card"`)
+	if strings.Contains(body, `href="/r/`+slug+`/tasks"`) || strings.Contains(body, `aria-label="Make this a task"`) {
+		t.Error("a room member outside the team gets the Tasks tab or Make this a task")
+	}
+	expect(t, e.get("/r/"+slug+"/tasks", e.jonas), 200, "belong to team work, and you are not on it")
+	expect(t, e.post("/tasks/"+id+"/status", e.jonas, url.Values{"status": {"open"}}), 404)
+	expect(t, e.get("/teams/work", e.jonas), 404)
+}
+
+func TestTeams(t *testing.T) {
+	e := newEnv(t)
+	expect(t, e.get("/teams", e.alex), 200, "You are not on any teams yet.", `action="/teams"`)
+	expect(t, e.post("/teams", e.alex, url.Values{"name": {""}}), 422, "Enter a name for the team.")
+	w := e.post("/teams", e.alex, url.Values{"name": {"Firmware Crew"}})
+	if loc := w.Header().Get("Location"); w.Code != http.StatusSeeOther || loc != "/teams/firmware-crew?done=team-created" {
+		t.Fatalf("create team: %d %s", w.Code, loc)
+	}
+	// No room yet: no way to create a task, and a hint how to get one.
+	body := expect(t, e.get("/teams/firmware-crew?done=team-created", e.alex), 200, "Team created.", "No tasks yet.", "link a room you are in to this team", "Delete this team")
+	if strings.Contains(body, `id="new"`) {
+		t.Error("new-task form without a room to announce in")
+	}
+	// Add Mina; Jonas is a stranger.
+	expect(t, e.post("/teams/firmware-crew/members", e.alex, url.Values{"member": {"@nobody"}}), 422, "Nobody here has that handle")
+	if w := e.post("/teams/firmware-crew/members", e.alex, url.Values{"member": {"@mina"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("add member: %d %s", w.Code, clip(w.Body.String()))
+	}
+	expect(t, e.get("/teams/firmware-crew", e.mina), 200, "Mina Okafor", "Alex Rivera", "Add one of your agents")
+	expect(t, e.get("/teams/firmware-crew", e.jonas), 404)
+	// Mina may not add people.
+	expect(t, e.post("/teams/firmware-crew/members", e.mina, url.Values{"member": {"@jonas"}}), 403)
+
+	// Link two rooms; the team page creates tasks announced in either.
+	a := e.createRoom(e.alex, "alpha")
+	b := e.createRoom(e.alex, "beta")
+	e.addMember(a, e.alex, e.mina)
+	expect(t, e.post("/r/"+a+"/team", e.alex, url.Values{"team": {""}}), 422, "Choose a team.")
+	for _, s := range []string{a, b} {
+		if w := e.post("/r/"+s+"/team", e.alex, url.Values{"team": {"firmware-crew"}}); w.Code != http.StatusSeeOther {
+			t.Fatalf("link %s: %d %s", s, w.Code, clip(w.Body.String()))
+		}
+	}
+	expect(t, e.get("/teams", e.alex), 200, "Firmware Crew", "#alpha", "#beta")
+	expect(t, e.get("/teams/firmware-crew", e.alex), 200, `name="room"`, `<option value="beta"`)
+	w = e.post("/teams/firmware-crew/tasks", e.alex, url.Values{"title": {"Flash rev C"}, "room": {b}})
+	if loc := w.Header().Get("Location"); w.Code != http.StatusSeeOther || !strings.Contains(loc, "done=created") {
+		t.Fatalf("team task: %d %s %s", w.Code, loc, clip(w.Body.String()))
+	}
+	// Assignees must be in the room the task is announced in: Mina is not in beta.
+	expect(t, e.post("/teams/firmware-crew/tasks", e.alex, url.Values{"title": {"x"}, "room": {b}, "assignee": {"@mina"}}), 422, "task-assignee-error")
+	// Both linked rooms show the task; Mina (not in beta) still sees it on alpha's tab.
+	expect(t, e.get("/r/"+a+"/tasks", e.mina), 200, "Flash rev C", "#beta")
+	expect(t, e.get("/r/"+b+"/tasks", e.alex), 200, "Flash rev C")
+	body = expect(t, e.get("/teams/firmware-crew", e.mina), 200, "Flash rev C", "Claim")
+	id := regexp.MustCompile(`data-task-id="([0-9a-f-]+)"`).FindStringSubmatch(body)[1]
+	w = e.post("/tasks/"+id+"/claim", e.mina, url.Values{"next": {"/teams/firmware-crew"}})
+	if loc := w.Header().Get("Location"); w.Code != http.StatusSeeOther || loc != "/teams/firmware-crew" {
+		t.Fatalf("claim from the team page: %d %s", w.Code, loc)
+	}
+	expect(t, e.get("/teams/firmware-crew?status=claimed", e.alex), 200, "pill-claimed", "Mina Okafor")
+
+	// Rename, then leave (Mina), then delete with the typed slug.
+	if w := e.post("/teams/firmware-crew", e.alex, url.Values{"name": {"Firmware"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("rename: %d", w.Code)
+	}
+	expect(t, e.get("/teams/firmware-crew", e.alex), 200, "<h1 class=\"room-title\">Firmware</h1>")
+	if w := e.post("/teams/firmware-crew/members/"+e.mina.ID+"/remove", e.mina, nil); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/teams" {
+		t.Fatalf("leave: %d %s", w.Code, w.Header().Get("Location"))
+	}
+	expect(t, e.get("/r/"+a+"/tasks", e.mina), 200, "you are not on it")
+	expect(t, e.post("/teams/firmware-crew/delete", e.alex, url.Values{"confirm": {"nope"}}), 422, "The team was not deleted.")
+	if w := e.post("/teams/firmware-crew/delete", e.alex, url.Values{"confirm": {"firmware-crew"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("delete: %d %s", w.Code, clip(w.Body.String()))
+	}
+	expect(t, e.get("/r/"+a+"/tasks", e.alex), 200, "not linked to a team")
+	expect(t, e.get("/teams/firmware-crew", e.alex), 404)
 }
 
 func TestRoomSettings(t *testing.T) {
@@ -576,7 +669,8 @@ func TestPagesHaveNoInlineCode(t *testing.T) {
 	slug := e.createRoom(e.alex, "csp")
 	w := e.post("/r/"+slug+"/messages", e.alex, url.Values{"body": {"hello"}})
 	mid := strings.TrimPrefix(w.Header().Get("Location"), "/r/"+slug+"#m-")
-	pages := []string{"/r/" + slug, "/r/" + slug + "/t/" + mid, "/r/" + slug + "/tasks", "/r/" + slug + "/settings",
+	e.post("/r/"+slug+"/team", e.alex, url.Values{"action": {"create"}})
+	pages := []string{"/r/" + slug, "/r/" + slug + "/t/" + mid, "/r/" + slug + "/tasks", "/r/" + slug + "/settings", "/teams", "/teams/" + slug,
 		"/settings/keys", "/settings/activity", "/admin/members", "/rooms/new", "/agents", "/agents/new", "/settings/profile"}
 	bad := regexp.MustCompile(`(?i)<script>|<script [^>]*>[^<]|\son[a-z]+=|\sstyle=|javascript:`)
 	for _, p := range pages {

@@ -3,66 +3,23 @@
   <div class="page">
     <div class="page-inner">
       {{template "notice" .Notice}}
-      {{with .Data}}<div class="page-head">
+      {{with .Data}}{{if .NoTasks}}<div class="page-head">
         <div>
           <h2 class="page-title">Tasks</h2>
-          <p class="page-lede">Work handed to people and agents in this room. A task is a message, so its results are replies in its thread.</p>
+        </div>
+      </div>
+      <section class="card card-body stack-sm">
+        <h3>{{.NoTasks.Title}}</h3>
+        <p class="text-muted measure">{{.NoTasks.Text}}</p>
+        {{if .NoTasks.SettingsURL}}<div><a class="btn btn-primary" href="{{.NoTasks.SettingsURL}}">Link a team</a></div>{{end}}
+      </section>{{else}}<div class="page-head">
+        <div>
+          <h2 class="page-title">Tasks</h2>
+          <p class="page-lede">The tasks of team <a href="/teams/{{pathEscape $.Room.Team}}">{{$.Room.TeamName}}</a>, which this room is linked to. A task is a message, so its results are replies in its thread.</p>
         </div>
         <a class="btn btn-primary" href="#new">{{icon "plus"}}New task</a>
       </div>
-      <nav class="filters" aria-label="Filter by status">
-        {{range .Filters}}<a class="filter" href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}{{if .Count}}<span class="count">{{.Count}}</span>{{end}}</a>
-        {{end}}
-      </nav>
-      {{if .Rows}}<ul class="card" data-task-list>
-        {{range .Rows}}<li class="task-row{{if .Closed}} is-closed{{end}}" data-task-id="{{.ID}}">
-          <div class="task-row-status"><span class="pill pill-{{.Status}}">{{.Status}}</span></div>
-          <div class="task-row-main">
-            <div class="task-row-title"><a href="{{.URL}}">{{.Title}}</a></div>
-            <div class="task-meta">{{if .Who}}{{range .Who}}<span>{{.Name}}{{if .Agent}} <span class="via">{{icon "agent"}}agent</span>{{else if .Via}} <span class="via">{{icon "agent"}}via {{.Via}}</span>{{end}}</span>{{end}}{{else}}<span>Unassigned</span>{{end}}{{if .Due}}<span>{{.Due}}</span>{{end}}<span>{{if eq .Status "open"}}{{.Created}}{{else}}{{.Updated}}{{end}}</span></div>
-          </div>
-          <div class="task-row-side">
-            {{if .Claimable}}<form method="post" action="{{.Action}}"><input type="hidden" name="next" value="{{.Next}}"><button class="btn btn-sm" type="submit">Claim</button></form>
-            {{else}}<form class="row row-nowrap" method="post" action="{{.StatusAction}}">
-              <input type="hidden" name="next" value="{{.Next}}">
-              <label class="sr-only" for="status-{{.ID}}">Status of {{.Title}}</label>
-              <select class="select select-sm" id="status-{{.ID}}" name="status">{{$cur := .Status}}{{range $.Data.Statuses}}<option value="{{.}}"{{if eq . $cur}} selected{{end}}>{{.}}</option>{{end}}</select>
-              <button class="btn btn-sm btn-ghost" type="submit">Set</button>
-            </form>{{end}}
-          </div>
-        </li>
-        {{end}}
-      </ul>{{else}}<div class="card card-body"><p class="text-muted">{{.Empty}}</p></div>{{end}}
-
-      {{with .Form}}<section class="card new-task" aria-labelledby="t-new" id="new">
-        <div class="card-head"><h2 class="card-title" id="t-new">New task</h2></div>
-        <form class="card-body stack" method="post" action="/r/{{pathEscape $.Room.Slug}}/tasks">
-          {{if .Error}}{{if eq .Field ""}}<p class="field-error" role="alert">{{.Error}}</p>{{end}}{{end}}
-          {{if .ThreadID}}<input type="hidden" name="thread_id" value="{{.ThreadID}}"><p class="hint">{{.FromText}}</p>{{end}}
-          <div class="field">
-            <label class="label" for="task-title">Title</label>
-            <input class="input" id="task-title" name="title" type="text" value="{{.Title}}" maxlength="200" required autocomplete="off"{{if eq .Field "title"}} aria-invalid="true" aria-describedby="task-title-error"{{end}}>
-            {{if eq .Field "title"}}<span class="field-error" id="task-title-error">{{.Error}}</span>{{end}}
-          </div>
-          <div class="field">
-            <label class="label" for="task-body">Details <span class="optional">(optional, markdown)</span></label>
-            <textarea class="textarea" id="task-body" name="body" rows="3">{{.Body}}</textarea>
-          </div>
-          <div class="field">
-            <label class="label" for="task-assignee">Assignee <span class="optional">(optional)</span></label>
-            <input class="input input-mono" id="task-assignee" name="assignee" type="text" value="{{.Assignee}}" placeholder="@{{$.Me.Handle}}/agent" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="task-assignee-hint{{if eq .Field "assignee"}} task-assignee-error{{end}}"{{if eq .Field "assignee"}} aria-invalid="true"{{end}}>
-            <span class="hint" id="task-assignee-hint">A person as <code>@handle</code>, or an agent as <code>@handle/label</code>. They are notified.</span>
-            {{if eq .Field "assignee"}}<span class="field-error" id="task-assignee-error">{{.Error}}</span>{{end}}
-          </div>
-          <div class="field">
-            <label class="label" for="task-due">Due <span class="optional">(optional)</span></label>
-            <input class="input input-mono input-date" id="task-due" name="due" type="date" value="{{.Due}}" placeholder="YYYY-MM-DD" aria-describedby="task-due-hint{{if eq .Field "due"}} task-due-error{{end}}"{{if eq .Field "due"}} aria-invalid="true"{{end}}>
-            <span class="hint" id="task-due-hint">Without a date picker, write it as YYYY-MM-DD.</span>
-            {{if eq .Field "due"}}<span class="field-error" id="task-due-error">{{.Error}}</span>{{end}}
-          </div>
-          <div><button class="btn btn-primary" type="submit">{{icon "task"}}Create task</button></div>
-        </form>
-      </section>{{end}}{{end}}
+      {{template "task-board" .}}{{end}}{{end}}
     </div>
   </div>
 </main>{{end}}

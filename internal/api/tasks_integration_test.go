@@ -19,7 +19,7 @@ type taskOut struct {
 func TestTaskCreateAssignClaimUpdate(t *testing.T) {
 	e := tu.NewEnv(t, tu.Options{})
 	alex, blake, casey := e.Member("alex"), e.Member("blake"), e.Member("casey")
-	rm := e.Room(alex, "General", blake)
+	rm := e.TeamRoom(alex, "General", blake)
 	e.Room(casey, "Elsewhere")
 	a := e.As(alex)
 	_, bot := e.AgentKey(alex, "fizz")
@@ -125,7 +125,7 @@ func TestTaskCreateAssignClaimUpdate(t *testing.T) {
 func TestTaskNoteInThreadedTask(t *testing.T) {
 	e := tu.NewEnv(t, tu.Options{})
 	alex := e.Member("alex")
-	rm := e.Room(alex, "General")
+	rm := e.TeamRoom(alex, "General")
 	a := e.As(alex)
 	root := a.Post(rm.Slug, "let's plan")
 	var out taskOut
@@ -150,7 +150,7 @@ func TestTaskNoteInThreadedTask(t *testing.T) {
 func TestTaskAssignmentRespectsMentionPolicy(t *testing.T) {
 	e := tu.NewEnv(t, tu.Options{})
 	alex, blake := e.Member("alex"), e.Member("blake")
-	rm := e.Room(alex, "General", blake)
+	rm := e.TeamRoom(alex, "General", blake)
 	_, bot := e.AgentKey(alex, "fizz") // owner policy
 	_, open := e.Key(alex, api.KeyRequest{Label: "open", Preset: "agent", MentionPolicy: "room"})
 	e.As(blake).Do("POST", "/api/v1/tasks", map[string]any{"room": rm.Slug, "title": "do my bidding", "assignee": "@alex/fizz"}).Expect(t, http.StatusCreated)
@@ -170,7 +170,7 @@ func TestTaskAssignmentRespectsMentionPolicy(t *testing.T) {
 func TestTaskClaimIsAtomic(t *testing.T) {
 	e := tu.NewEnv(t, tu.Options{})
 	alex := e.Member("alex")
-	rm := e.Room(alex, "General")
+	rm := e.TeamRoom(alex, "General")
 	var out taskOut
 	e.As(alex).Do("POST", "/api/v1/tasks", map[string]any{"room": rm.Slug, "title": "race"}).Expect(t, http.StatusCreated).JSON(t, &out)
 
@@ -179,6 +179,7 @@ func TestTaskClaimIsAtomic(t *testing.T) {
 	for i := range clients {
 		m := e.Member("racer" + string(rune('a'+i)))
 		e.As(alex).Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": m.Handle}).Expect(t, http.StatusOK)
+		e.As(alex).Do("POST", "/api/v1/teams/"+*rm.Team+"/members", map[string]string{"member": m.Handle}).Expect(t, http.StatusOK)
 		_, s := e.AgentKey(m, "bot")
 		clients[i] = e.Bearer(s)
 	}

@@ -77,7 +77,7 @@ type UI struct {
 
 // pageFiles are the templates under web/templates that are full pages. Each
 // is parsed together with layout.html.
-var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agent", "runners", "profile", "join", "invites", "connect"}
+var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agent", "runners", "profile", "join", "invites", "connect", "teams", "team"}
 
 // New parses the templates and fingerprints the static files.
 func New(cfg Config) (*UI, error) {
@@ -234,6 +234,19 @@ func (u *UI) Register(mux *http.ServeMux) {
 	post("/r/{room}/tasks", u.createTask)
 	post("/r/{room}/tasks/{id}/claim", u.claimTask)
 	post("/r/{room}/tasks/{id}/status", u.setTaskStatus)
+
+	post("/tasks/{id}/claim", u.claimTask)
+	post("/tasks/{id}/status", u.setTaskStatus)
+
+	get("/teams", u.teamsPage)
+	post("/teams", u.createTeam)
+	get("/teams/{team}", u.teamPage)
+	post("/teams/{team}", u.updateTeam)
+	post("/teams/{team}/tasks", u.createTeamTask)
+	post("/teams/{team}/members", u.addTeamMember)
+	post("/teams/{team}/members/{member}/remove", u.removeTeamMember)
+	post("/teams/{team}/delete", u.deleteTeam)
+	post("/r/{room}/team", u.roomTeam)
 
 	get("/r/{room}/settings", u.roomSettings)
 	post("/r/{room}/settings", u.updateRoom)

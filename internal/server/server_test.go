@@ -53,7 +53,7 @@ func TestRoomDeletionMinIO(t *testing.T) {
 	ctx := context.Background()
 	s3c := rawS3(t)
 	alex, blake := e.Member("alex"), e.Member("blake")
-	rm := e.Room(alex, "Doomed", blake)
+	rm := e.TeamRoom(alex, "Doomed", blake)
 	keep := e.Room(alex, "Keep")
 	full, err := e.Store.RoomFor(ctx, rm.ID, alex.ID)
 	if err != nil {

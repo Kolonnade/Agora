@@ -12,9 +12,13 @@ import (
 // TaskStatuses are the states a task moves through.
 var TaskStatuses = []string{"open", "claimed", "blocked", "needs_review", "done", "cancelled"}
 
-// Task is a unit of work attached to a message.
+// Task is a unit of work. It belongs to a team, whose members see and work
+// it, and is announced as a message in a room (RoomID, Room), whose thread
+// holds its discussion.
 type Task struct {
 	ID        string     `json:"id"`
+	TeamID    string     `json:"team_id"`
+	Team      string     `json:"team"`
 	RoomID    string     `json:"room_id"`
 	Room      string     `json:"room"`
 	MessageID string     `json:"message_id"`
@@ -29,11 +33,11 @@ type Task struct {
 	UpdatedAt time.Time  `json:"updated_at"`
 }
 
-const taskSelect = `SELECT t.id, t.room_id, r.slug, t.message_id, t.title, t.body, t.status,
+const taskSelect = `SELECT t.id, t.team_id, tm.slug, t.room_id, r.slug, t.message_id, t.title, t.body, t.status,
 	CASE WHEN ak.id IS NOT NULL THEN am.handle || '/' || ak.label WHEN am.id IS NOT NULL THEN am.handle END,
 	CASE WHEN ck.id IS NOT NULL THEN cm.handle || '/' || ck.label WHEN cm.id IS NOT NULL THEN cm.handle END,
 	cb.handle, t.due_at, t.created_at, t.updated_at
-	FROM tasks t JOIN rooms r ON r.id = t.room_id JOIN members cb ON cb.id = t.created_by
+	FROM tasks t JOIN teams tm ON tm.id = t.team_id JOIN rooms r ON r.id = t.room_id JOIN members cb ON cb.id = t.created_by
 	LEFT JOIN members am ON am.id = t.assignee_member_id LEFT JOIN api_keys ak ON ak.id = t.assignee_key_id
 	LEFT JOIN members cm ON cm.id = t.claimed_member_id LEFT JOIN api_keys ck ON ck.id = t.claimed_key_id`
 
@@ -44,7 +48,7 @@ func (s *Store) tasksWhere(ctx context.Context, q querier, where string, args ..
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Task, error) {
 		var t Task
-		err := r.Scan(&t.ID, &t.RoomID, &t.Room, &t.MessageID, &t.Title, &t.Body, &t.Status, &t.Assignee, &t.ClaimedBy, &t.CreatedBy, &t.DueAt, &t.CreatedAt, &t.UpdatedAt)
+		err := r.Scan(&t.ID, &t.TeamID, &t.Team, &t.RoomID, &t.Room, &t.MessageID, &t.Title, &t.Body, &t.Status, &t.Assignee, &t.ClaimedBy, &t.CreatedBy, &t.DueAt, &t.CreatedAt, &t.UpdatedAt)
 		return t, err
 	})
 }
@@ -63,15 +67,15 @@ func (s *Store) Task(ctx context.Context, id string) (Task, error) {
 
 // TaskFilter narrows ListTasks.
 type TaskFilter struct {
-	RoomIDs  []string
+	TeamIDs  []string
 	Status   string
 	Assignee string // handle or handle/label
 }
 
-// ListTasks lists tasks in the given rooms.
+// ListTasks lists the tasks of the given teams.
 func (s *Store) ListTasks(ctx context.Context, f TaskFilter) ([]Task, error) {
-	where := []string{`t.room_id = ANY($1::uuid[])`, `r.status = 'active'`}
-	args := []any{f.RoomIDs}
+	where := []string{`t.team_id = ANY($1::uuid[])`, `r.status = 'active'`}
+	args := []any{f.TeamIDs}
 	if f.Status != "" {
 		args = append(args, f.Status)
 		where = append(where, fmt.Sprintf(`t.status = $%d`, len(args)))
@@ -83,17 +87,20 @@ func (s *Store) ListTasks(ctx context.Context, f TaskFilter) ([]Task, error) {
 	return s.tasksWhere(ctx, s.Pool, strings.Join(where, " AND "), args...)
 }
 
-// NewTask is a task to create, with the message that announces it.
+// NewTask is a task to create, with the message that announces it. Post's
+// room is where it is announced; TeamID is the team it belongs to.
 type NewTask struct {
 	Post
+	TeamID   string
 	Title    string
 	Body     string
 	Assignee string // "", "handle" or "handle/label"
 	DueAt    *time.Time
 }
 
-// ErrUnknownAssignee is returned when the assignee is not in the room.
-var ErrUnknownAssignee = fmt.Errorf("store: assignee is not in this room")
+// ErrUnknownAssignee is returned when the assignee is not both on the
+// task's team and in the room it is announced in.
+var ErrUnknownAssignee = fmt.Errorf("store: assignee is not on this team and in this room")
 
 // CreateTask posts the task's message and creates the task in one transaction.
 func (s *Store) CreateTask(ctx context.Context, n NewTask, lim Limits) (Task, Message, error) {
@@ -106,12 +113,14 @@ func (s *Store) CreateTask(ctx context.Context, n NewTask, lim Limits) (Task, Me
 		var scopes []string
 		if l == "" {
 			err = s.Pool.QueryRow(ctx, `SELECT m.id FROM members m JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $2
-				WHERE m.handle = $1 AND m.status = 'active'`, h, n.RoomID).Scan(&aMember)
+				JOIN team_members tm ON tm.member_id = m.id AND tm.team_id = $3
+				WHERE m.handle = $1 AND m.status = 'active'`, h, n.RoomID, n.TeamID).Scan(&aMember)
 		} else {
 			err = s.Pool.QueryRow(ctx, `SELECT m.id, k.id, k.mention_policy, k.scopes FROM api_keys k JOIN members m ON m.id = k.member_id
 				JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $3
+				JOIN team_members tm ON tm.member_id = m.id AND tm.team_id = $4
 				WHERE m.handle = $1 AND k.label = $2 AND k.revoked_at IS NULL AND m.status = 'active'
-				  AND (k.expires_at IS NULL OR k.expires_at > now())`, h, l, n.RoomID).Scan(&aMember, &aKey, &policy, &scopes)
+				  AND (k.expires_at IS NULL OR k.expires_at > now())`, h, l, n.RoomID, n.TeamID).Scan(&aMember, &aKey, &policy, &scopes)
 		}
 		// An assignment wakes a key just as a mention does, so the key's
 		// mention policy decides whether it is delivered; the task is
@@ -140,9 +149,9 @@ func (s *Store) CreateTask(ctx context.Context, n NewTask, lim Limits) (Task, Me
 	var t Task
 	err = s.tx(ctx, func(tx pgx.Tx) error {
 		var id string
-		err := tx.QueryRow(ctx, `INSERT INTO tasks (room_id, message_id, title, body, assignee_member_id, assignee_key_id, created_by, due_at)
-			VALUES ($1, $2, $3, $4, NULLIF($5,'')::uuid, NULLIF($6,'')::uuid, $7, $8) RETURNING id`,
-			n.RoomID, msg.ID, n.Title, n.Body, aMember, aKey, n.AuthorID, n.DueAt).Scan(&id)
+		err := tx.QueryRow(ctx, `INSERT INTO tasks (team_id, room_id, message_id, title, body, assignee_member_id, assignee_key_id, created_by, due_at)
+			VALUES ($9, $1, $2, $3, $4, NULLIF($5,'')::uuid, NULLIF($6,'')::uuid, $7, $8) RETURNING id`,
+			n.RoomID, msg.ID, n.Title, n.Body, aMember, aKey, n.AuthorID, n.DueAt, n.TeamID).Scan(&id)
 		if err != nil {
 			return err
 		}
@@ -218,4 +227,12 @@ func (s *Store) UpdateTask(ctx context.Context, id string, status, title, body *
 		return err
 	})
 	return t, err
+}
+
+// RoomTaskCount is how many tasks were announced in a room. They go with
+// the room when it is deleted, whichever team they belong to.
+func (s *Store) RoomTaskCount(ctx context.Context, roomID string) (int64, error) {
+	var n int64
+	err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE room_id = $1`, roomID).Scan(&n)
+	return n, err
 }

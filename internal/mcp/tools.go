@@ -300,23 +300,32 @@ func init() {
 			return "POST", "/api/v1/inbox/" + strconv.FormatInt(in.ID, 10) + "/ack", nil, nil
 		})
 
+	passthrough("list_teams", "List your teams, with the rooms linked to each. Tasks belong to teams: every member sees and works the team's tasks.", "rooms:read",
+		func(none) (string, string, any, error) {
+			return "GET", "/api/v1/teams", nil, nil
+		})
 	type listTasks struct {
-		Room     string `json:"room,omitempty"`
+		Team     string `json:"team,omitempty" jsonschema:"team slug or id"`
+		Room     string `json:"room,omitempty" jsonschema:"a room: lists the tasks of the team it is linked to"`
 		Status   string `json:"status,omitempty" jsonschema:"open, claimed, blocked, needs_review, done or cancelled"`
 		Assignee string `json:"assignee,omitempty" jsonschema:"handle or handle/label"`
 	}
-	passthrough("list_tasks", "List tasks in your rooms, optionally by room, status or assignee.", "rooms:read",
+	passthrough("list_tasks", "List the tasks of your teams, optionally by team, room (its team's tasks), status or assignee.", "rooms:read",
 		func(in listTasks) (string, string, any, error) {
-			return "GET", "/api/v1/tasks" + query("room", in.Room, "status", in.Status, "assignee", in.Assignee), nil, nil
+			return "GET", "/api/v1/tasks" + query("team", in.Team, "room", in.Room, "status", in.Status, "assignee", in.Assignee), nil, nil
 		})
 	type createTask struct {
-		Room     string `json:"room"`
+		Team     string `json:"team,omitempty" jsonschema:"team slug or id; optional when room is given"`
+		Room     string `json:"room,omitempty" jsonschema:"room to announce it in, linked to the team; optional when team is given"`
 		Title    string `json:"title"`
 		Body     string `json:"body,omitempty" jsonschema:"Markdown details"`
-		Assignee string `json:"assignee,omitempty" jsonschema:"@handle or @handle/label of someone in the room"`
+		Assignee string `json:"assignee,omitempty" jsonschema:"@handle or @handle/label of someone on the team and in the room"`
 	}
-	passthrough("create_task", "Create a task in a room. It is announced as a message; an assignee gets it in their inbox.", "tasks:write",
+	passthrough("create_task", "Create a task for a team. Give room (a room linked to a team: the task is that team's) or team (it is announced in a room linked to the team), or both. It is announced as a message in the room; an assignee gets it in their inbox.", "tasks:write",
 		func(in createTask) (string, string, any, error) {
+			if in.Team == "" && in.Room == "" {
+				return "", "", nil, fmt.Errorf("team or room is required")
+			}
 			return "POST", "/api/v1/tasks", in, need("title", in.Title)
 		})
 	type taskIn struct {

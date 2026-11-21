@@ -63,6 +63,10 @@ type roomView struct {
 	BytesUsed             int64
 	LastSeq               int64
 	TotalTasks            int
+	// The room's team, if it is linked to one; HasTasks when the viewer is
+	// on it, so the room has a Tasks tab for them.
+	Team, TeamName string
+	HasTasks       bool
 }
 
 // roomContext is what every room page loads: the room, its members and tasks.
@@ -72,6 +76,11 @@ type roomContext struct {
 	ByID    map[string]store.RoomMember
 	ByHandl map[string]store.RoomMember
 	Agents  map[string]bool // lower-case handles of agent members
+	// Team is the room's team when the viewer is on it; Tasks are then
+	// that team's tasks. MyTeams are the ids of every team the viewer is
+	// on, to tell which task cards they may act on.
+	Team    *store.Team
+	MyTeams map[string]bool
 	Tasks   []store.Task
 	View    *roomView
 }
@@ -85,11 +94,26 @@ func (u *UI) loadRoom(ctx context.Context, v *viewer, ref string) (*roomContext,
 	if err != nil {
 		return nil, err
 	}
-	ts, err := u.st.ListTasks(ctx, store.TaskFilter{RoomIDs: []string{rm.ID}})
+	rc := &roomContext{Room: rm, Members: ms, ByID: map[string]store.RoomMember{}, ByHandl: map[string]store.RoomMember{}, MyTeams: map[string]bool{}}
+	mine, err := u.st.TeamIDsFor(ctx, v.M.ID)
 	if err != nil {
 		return nil, err
 	}
-	rc := &roomContext{Room: rm, Members: ms, Tasks: ts, ByID: map[string]store.RoomMember{}, ByHandl: map[string]store.RoomMember{}}
+	for _, id := range mine {
+		rc.MyTeams[id] = true
+	}
+	var ts []store.Task
+	if rm.TeamID != nil && rc.MyTeams[*rm.TeamID] {
+		t, err := u.st.TeamFor(ctx, *rm.TeamID, v.M.ID)
+		if err != nil {
+			return nil, err
+		}
+		rc.Team = &t
+		if ts, err = u.st.ListTasks(ctx, store.TaskFilter{TeamIDs: []string{t.ID}}); err != nil {
+			return nil, err
+		}
+	}
+	rc.Tasks = ts
 	for _, m := range ms {
 		rc.ByID[m.ID] = m
 		rc.ByHandl[m.Handle] = m
@@ -107,7 +131,13 @@ func (u *UI) loadRoom(ctx context.Context, v *viewer, ref string) (*roomContext,
 		}
 	}
 	rc.View = &roomView{ID: rm.ID, Slug: rm.Slug, Name: rm.Name, Topic: rm.Topic, Members: len(ms), OpenTasks: open,
-		IsOwner: rm.Role == "owner", Bucket: rm.Bucket, BytesUsed: rm.BytesUsed, LastSeq: rm.LastSeq, TotalTasks: len(ts)}
+		IsOwner: rm.Role == "owner", Bucket: rm.Bucket, BytesUsed: rm.BytesUsed, LastSeq: rm.LastSeq, TotalTasks: len(ts), HasTasks: rc.Team != nil}
+	if rm.Team != nil {
+		rc.View.Team = *rm.Team
+	}
+	if rc.Team != nil {
+		rc.View.TeamName = rc.Team.Name
+	}
 	return rc, nil
 }
 
@@ -202,6 +232,8 @@ type taskView struct {
 	Closed            bool
 	Created           string
 	Updated           string
+	Room              string // the room it was announced in
+	Editable          bool   // the viewer is on its team
 }
 
 type whoLine struct {
@@ -339,7 +371,7 @@ func (b *msgBuilder) build(m store.Message) msgView {
 	}
 	base := "/r/" + url.PathEscape(rc.Room.Slug)
 	mv.ThreadURL = base + "/t/" + m.ID
-	if m.ThreadID == nil {
+	if m.ThreadID == nil && rc.Team != nil {
 		mv.TaskURL = base + "/tasks?from=" + m.ID + "#new"
 	}
 	if !m.Deleted {
@@ -354,7 +386,7 @@ func (b *msgBuilder) build(m store.Message) msgView {
 		b.attachment(&mv, a)
 	}
 	if m.Task != nil {
-		tv := b.u.taskView(v, rc, *m.Task, base, mv.InThread)
+		tv := b.u.taskView(v, rc, *m.Task, mv.InThread)
 		tv.Next = b.next
 		mv.Task = &tv
 	}
@@ -475,10 +507,12 @@ func (b *msgBuilder) attachment(mv *msgView, a store.Asset) {
 	mv.Files = append(mv.Files, fileView{Href: href, Name: a.Filename, Meta: meta})
 }
 
-func (u *UI) taskView(v *viewer, rc *roomContext, t store.Task, base string, compact bool) taskView {
+// taskView shows a task. Its link opens its thread in the room it was
+// announced in; only members of its team may claim it or change its status.
+func (u *UI) taskView(v *viewer, rc *roomContext, t store.Task, compact bool) taskView {
 	now := v.Now.In(v.Loc)
-	tv := taskView{ID: t.ID, Title: t.Title, Status: t.Status, URL: base + "/t/" + t.MessageID, StatusAction: base + "/tasks/" + t.ID + "/status",
-		Closed: t.Status == "done" || t.Status == "cancelled"}
+	tv := taskView{ID: t.ID, Title: t.Title, Status: t.Status, URL: roomURL(t.Room) + "/t/" + t.MessageID, StatusAction: "/tasks/" + t.ID + "/status",
+		Closed: t.Status == "done" || t.Status == "cancelled", Room: t.Room, Editable: rc.MyTeams[t.TeamID]}
 	switch {
 	case t.ClaimedBy != nil:
 		tv.Who = append(tv.Who, whoLine{Prefix: "Claimed by", whoView: rc.who(*t.ClaimedBy)})
@@ -491,9 +525,9 @@ func (u *UI) taskView(v *viewer, rc *roomContext, t store.Task, base string, com
 			tv.Due = "Due today"
 		}
 	}
-	if t.Status == "open" {
+	if t.Status == "open" && tv.Editable {
 		tv.Claimable = true
-		tv.Action = base + "/tasks/" + t.ID + "/claim"
+		tv.Action = "/tasks/" + t.ID + "/claim"
 	}
 	creator := rc.who(t.CreatedBy)
 	tv.Created = "Created by " + firstName(creator.Name) + ", " + shortDate(t.CreatedAt.In(v.Loc), now)

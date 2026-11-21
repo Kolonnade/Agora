@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -295,38 +296,53 @@ func validStatus(s string) bool {
 func (a *API) listTasks(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
 	q := r.URL.Query()
-	var ids []string
+	ids, err := a.visibleTeams(r.Context(), p)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	if ref := q.Get("team"); ref != "" {
+		t, ok := a.team(w, r, ref)
+		if !ok {
+			return
+		}
+		ids = []string{t.ID}
+	}
 	if ref := q.Get("room"); ref != "" {
+		// A room's tasks are its team's; a room with no team has none.
 		rm, err := a.st.RoomFor(r.Context(), ref, p.MemberID)
 		if err != nil || !p.AllowsRoom(rm.ID) {
 			notFound(w)
 			return
 		}
-		ids = []string{rm.ID}
-	} else {
-		var err error
-		if ids, err = a.visibleRooms(r.Context(), p); err != nil {
-			a.fail(w, r, err)
-			return
+		var keep []string
+		for _, id := range ids {
+			if rm.TeamID != nil && *rm.TeamID == id {
+				keep = append(keep, id)
+			}
 		}
+		ids = keep
 	}
 	if s := q.Get("status"); s != "" && !validStatus(s) {
 		bad(w, "status must be one of "+strings.Join(store.TaskStatuses, ", "))
 		return
 	}
-	ts, err := a.st.ListTasks(r.Context(), store.TaskFilter{RoomIDs: ids, Status: q.Get("status"), Assignee: q.Get("assignee")})
-	if err != nil {
-		a.fail(w, r, err)
-		return
-	}
-	if ts == nil {
-		ts = []store.Task{}
+	ts := []store.Task{}
+	if len(ids) > 0 {
+		if ts, err = a.st.ListTasks(r.Context(), store.TaskFilter{TeamIDs: ids, Status: q.Get("status"), Assignee: q.Get("assignee")}); err != nil {
+			a.fail(w, r, err)
+			return
+		}
+		if ts == nil {
+			ts = []store.Task{}
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tasks": ts})
 }
 
 func (a *API) createTask(w http.ResponseWriter, r *http.Request) {
 	var in struct {
+		Team     string     `json:"team"`
 		Room     string     `json:"room"`
 		Title    string     `json:"title"`
 		Body     string     `json:"body"`
@@ -338,8 +354,57 @@ func (a *API) createTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := principal(r)
-	rm, ok := a.roomByID(w, r, in.Room)
-	if !ok {
+	// A task belongs to a team and is announced in a room linked to it: the
+	// room given, or else the first of the team's rooms the caller is in.
+	var rm store.Room
+	var tm store.Team
+	var ok bool
+	switch {
+	case in.Room != "":
+		if rm, ok = a.roomByID(w, r, in.Room); !ok {
+			return
+		}
+		if rm.TeamID == nil {
+			writeErr(w, http.StatusBadRequest, "no_team", "this room is not linked to a team, so it has no tasks; link it to a team first (PATCH /api/v1/rooms/{room} with {\"team\": ...})")
+			return
+		}
+		// The room is one the caller may use, so its team is one the key
+		// may see; only membership of the team is left to check.
+		ref := in.Team
+		if ref == "" {
+			ref = *rm.TeamID
+		}
+		var err error
+		if tm, err = a.st.TeamFor(r.Context(), ref, p.MemberID); err != nil {
+			if !errors.Is(err, store.ErrNotFound) {
+				a.fail(w, r, err)
+			} else if in.Team == "" {
+				writeErr(w, http.StatusForbidden, "not_on_team", "this room's tasks belong to team "+*rm.Team+", and you are not on it; ask its owner to add you")
+			} else {
+				notFound(w)
+			}
+			return
+		}
+		if tm.ID != *rm.TeamID {
+			bad(w, "room "+rm.Slug+" is linked to team "+*rm.Team+", not "+tm.Slug)
+			return
+		}
+	case in.Team != "":
+		if tm, ok = a.team(w, r, in.Team); !ok {
+			return
+		}
+		for _, tr := range tm.Rooms {
+			if x, err := a.st.RoomFor(r.Context(), tr.ID, p.MemberID); err == nil && p.AllowsRoom(x.ID) {
+				rm = x
+				break
+			}
+		}
+		if rm.ID == "" {
+			writeErr(w, http.StatusBadRequest, "no_room", "tasks are announced in a room linked to their team, and team "+tm.Slug+" has none you are in; link a room to it, or pass room")
+			return
+		}
+	default:
+		bad(w, "team or room is required")
 		return
 	}
 	if !p.Has(authz.MessagesWrite) {
@@ -356,11 +421,12 @@ func (a *API) createTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	t, msg, err := a.st.CreateTask(r.Context(), store.NewTask{
-		Post:  a.post(p, rm.ID, postIn{ThreadID: in.ThreadID}),
-		Title: strings.TrimSpace(in.Title), Body: in.Body, Assignee: in.Assignee, DueAt: in.DueAt,
+		Post:   a.post(p, rm.ID, postIn{ThreadID: in.ThreadID}),
+		TeamID: tm.ID,
+		Title:  strings.TrimSpace(in.Title), Body: in.Body, Assignee: in.Assignee, DueAt: in.DueAt,
 	}, a.cfg.Limits)
 	if err == store.ErrUnknownAssignee {
-		bad(w, "assignee must be @handle or @handle/label of someone in this room")
+		bad(w, "assignee must be @handle or @handle/label of someone on team "+tm.Slug+" and in room "+rm.Slug)
 		return
 	}
 	if err != nil {
@@ -371,13 +437,20 @@ func (a *API) createTask(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"task": t, "message": msg})
 }
 
+// task loads a task the caller may see: one of their teams'.
 func (a *API) task(w http.ResponseWriter, r *http.Request) (store.Task, bool) {
 	t, err := a.st.Task(r.Context(), r.PathValue("id"))
 	if err != nil {
 		notFound(w)
 		return t, false
 	}
-	if _, ok := a.roomByID(w, r, t.RoomID); !ok {
+	ok, err := a.allowsTeam(r.Context(), principal(r), t.TeamID)
+	if err != nil {
+		a.fail(w, r, err)
+		return t, false
+	}
+	if !ok {
+		notFound(w)
 		return t, false
 	}
 	return t, true
@@ -439,8 +512,13 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := principal(r)
-	// A note is posted as a reply in the task's thread.
-	if note := strings.TrimSpace(in.Note); note != "" && p.Has(authz.MessagesWrite) {
+	// A note is posted as a reply in the task's thread, by a caller who
+	// may post in the task's room (a team member need not be in it).
+	inRoom := false
+	if p.AllowsRoom(t.RoomID) {
+		inRoom, _ = a.st.IsRoomMember(r.Context(), t.RoomID, p.MemberID)
+	}
+	if note := strings.TrimSpace(in.Note); note != "" && p.Has(authz.MessagesWrite) && inRoom {
 		body := note
 		if in.Status != nil {
 			body = "Status → **" + *in.Status + "**\n\n" + note

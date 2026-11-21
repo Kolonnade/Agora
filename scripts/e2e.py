@@ -190,7 +190,14 @@ def main():
     s, v, _ = api(alex, "POST", f"/api/v1/rooms/{room}/messages", {"body": "x"}, key=ro)
     check(s == 403, "read-only key cannot post")
 
-    print("tasks")
+    print("teams and tasks")
+    s, v, _ = api(alex, "POST", "/api/v1/tasks", {"room": room, "title": "Too early"})
+    check(s == 400 and v["error"]["code"] == "no_team", "a room with no team has no tasks")
+    s, v, _ = api(alex, "POST", "/api/v1/teams", {"room": room})
+    check(s == 201 and v["team"]["member_count"] == 2 and v["team"]["rooms"][0]["slug"] == room, "a team made of the room's members, linked to the room")
+    team = v["team"]["slug"]
+    s, v, _ = api(alex, "GET", "/api/v1/teams", key=key)
+    check(s == 200 and [t["slug"] for t in v["teams"]] == [team], "the key lists Alex's team")
     s, v, _ = api(alex, "POST", "/api/v1/tasks", {"room": room, "title": "Write the summary", "assignee": f"@{handle}/fizz"})
     check(s == 201, "task created and assigned to the agent")
     tid = v["task"]["id"]

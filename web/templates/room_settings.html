@@ -41,6 +41,27 @@
         </div>{{end}}
       </section>
 
+      <section class="card" aria-labelledby="s-team-title" id="s-team">
+        <div class="card-head"><h2 class="card-title" id="s-team-title">Team</h2></div>
+        <div class="card-body stack">
+          {{if .Team}}<p class="measure">Linked to team {{if .TeamURL}}<a href="{{.TeamURL}}"><strong>{{.TeamName}}</strong></a>{{else}}<strong class="mono">{{.TeamName}}</strong>{{end}}. The Tasks tab shows the team's tasks, to the team's members.</p>
+          {{else}}<p class="measure">Not linked to a team, so this room has no tasks. Tasks belong to teams: link the room to one, and its Tasks tab shows that team's tasks to the team's members.</p>{{end}}
+          {{if $room.IsOwner}}
+          {{if .TeamError}}<p class="field-error" role="alert">{{.TeamError}}</p>{{end}}
+          {{if .TeamChoices}}<form class="input-row" method="post" action="/r/{{pathEscape $room.Slug}}/team">
+            <label class="sr-only" for="room-team">Team</label>
+            <select class="select" id="room-team" name="team">{{range .TeamChoices}}<option value="{{.Slug}}">{{.Name}}</option>{{end}}</select>
+            <button class="btn" type="submit">{{if .Team}}Link instead{{else}}Link team{{end}}</button>
+          </form>{{end}}
+          <div class="row">
+            {{if not .Team}}<form method="post" action="/r/{{pathEscape $room.Slug}}/team"><input type="hidden" name="action" value="create"><button class="btn" type="submit">{{icon "plus"}}Make a team of this room's members</button></form>{{end}}
+            {{if .Team}}<form method="post" action="/r/{{pathEscape $room.Slug}}/team"><input type="hidden" name="action" value="unlink"><button class="btn btn-ghost" type="submit">Unlink team</button></form>{{end}}
+          </div>
+          <p class="hint">A room is linked to at most one team; a team can have many rooms. Unlinking keeps the team's tasks. <a href="/teams">All your teams</a></p>
+          {{else}}<p class="hint">Only the room's owner can link or unlink a team.</p>{{end}}
+        </div>
+      </section>
+
       <section class="card" aria-labelledby="s-members" id="s-members">
         <div class="card-head"><h2 class="card-title" id="s-members">Members · {{len .Members}}</h2></div>
         <ul class="rows">

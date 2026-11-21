@@ -1,0 +1,286 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/Kolonnade/Agora/internal/authz"
+	"github.com/Kolonnade/Agora/internal/store"
+)
+
+// --- teams ---
+//
+// A team's members (people and agents) see and work its tasks; nobody else
+// does. A key limited to some rooms sees only the teams linked to those
+// rooms, so a room allowlist narrows tasks the same way it narrows rooms.
+
+// visibleTeams is every team id whose tasks the caller may see.
+func (a *API) visibleTeams(ctx context.Context, p *authz.Principal) ([]string, error) {
+	ids, err := a.st.TeamIDsFor(ctx, p.MemberID)
+	if err != nil {
+		return nil, err
+	}
+	if !p.IsKey() || p.RoomIDs == nil {
+		return ids, nil
+	}
+	linked, err := a.st.TeamIDsOfRooms(ctx, p.RoomIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := []string{}
+	for _, id := range ids {
+		if linked[id] {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
+// allowsTeam reports whether the caller may see teamID's tasks.
+func (a *API) allowsTeam(ctx context.Context, p *authz.Principal, teamID string) (bool, error) {
+	in, err := a.st.IsTeamMember(ctx, teamID, p.MemberID)
+	if err != nil || !in {
+		return false, err
+	}
+	if !p.IsKey() || p.RoomIDs == nil {
+		return true, nil
+	}
+	linked, err := a.st.TeamIDsOfRooms(ctx, p.RoomIDs)
+	return linked[teamID], err
+}
+
+// team loads a team the caller belongs to, by slug or id, honoring the key's
+// room allowlist. Every refusal is the same 404.
+func (a *API) team(w http.ResponseWriter, r *http.Request, ref string) (store.Team, bool) {
+	p := principal(r)
+	t, err := a.st.TeamFor(r.Context(), ref, p.MemberID)
+	if err == nil {
+		var ok bool
+		if ok, err = a.allowsTeam(r.Context(), p, t.ID); err == nil && !ok {
+			err = store.ErrNotFound
+		}
+	}
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			a.fail(w, r, err)
+			return t, false
+		}
+		notFound(w)
+		return t, false
+	}
+	return t, true
+}
+
+func teamOwnerOnly(w http.ResponseWriter, t store.Team) bool {
+	if t.Role != "owner" {
+		writeErr(w, http.StatusForbidden, "owner_only", "only the team's owner can do this")
+		return false
+	}
+	return true
+}
+
+func (a *API) listTeams(w http.ResponseWriter, r *http.Request) {
+	p := principal(r)
+	teams, err := a.st.TeamsFor(r.Context(), p.MemberID)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	ids, err := a.visibleTeams(r.Context(), p)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	ok := map[string]bool{}
+	for _, id := range ids {
+		ok[id] = true
+	}
+	out := []store.Team{}
+	for _, t := range teams {
+		if ok[t.ID] {
+			out = append(out, t)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"teams": out})
+}
+
+func (a *API) createTeam(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Name string `json:"name"`
+		Room string `json:"room"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	p := principal(r)
+	if p.IsKey() && p.RoomIDs != nil {
+		writeErr(w, http.StatusForbidden, "forbidden", "a key limited to particular rooms cannot create teams")
+		return
+	}
+	roomID := ""
+	if in.Room != "" {
+		rm, ok := a.roomByID(w, r, in.Room)
+		if !ok || !ownerOnly(w, rm) {
+			return
+		}
+		if rm.Team != nil {
+			writeErr(w, http.StatusConflict, "conflict", "this room is already linked to team "+*rm.Team+"; unlink it first")
+			return
+		}
+		roomID = rm.ID
+		if strings.TrimSpace(in.Name) == "" {
+			in.Name = rm.Name
+		}
+	}
+	if !validName(in.Name, 80) {
+		bad(w, "name is required, up to 80 characters, one line")
+		return
+	}
+	t, err := a.st.CreateTeam(r.Context(), p.MemberID, strings.TrimSpace(in.Name), roomID)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	a.audit(r, "team.create", roomID, t.Slug)
+	writeJSON(w, http.StatusCreated, map[string]any{"team": t})
+}
+
+func (a *API) getTeam(w http.ResponseWriter, r *http.Request) {
+	t, ok := a.team(w, r, r.PathValue("team"))
+	if !ok {
+		return
+	}
+	ms, err := a.st.TeamMembers(r.Context(), t.ID)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	if principal(r).IsKey() {
+		for i := range ms {
+			ms[i].Email = ""
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"team": t, "members": ms})
+}
+
+func (a *API) updateTeam(w http.ResponseWriter, r *http.Request) {
+	t, ok := a.team(w, r, r.PathValue("team"))
+	if !ok || !teamOwnerOnly(w, t) {
+		return
+	}
+	var in struct {
+		Name *string `json:"name"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.Name != nil {
+		if !validName(*in.Name, 80) {
+			bad(w, "name is required, up to 80 characters, one line")
+			return
+		}
+		if err := a.st.UpdateTeam(r.Context(), t.ID, strings.TrimSpace(*in.Name)); err != nil {
+			a.fail(w, r, err)
+			return
+		}
+	}
+	a.audit(r, "team.update", "", t.Slug)
+	t, _ = a.st.TeamFor(r.Context(), t.ID, principal(r).MemberID)
+	writeJSON(w, http.StatusOK, map[string]any{"team": t})
+}
+
+func (a *API) deleteTeam(w http.ResponseWriter, r *http.Request) {
+	t, ok := a.team(w, r, r.PathValue("team"))
+	if !ok || !teamOwnerOnly(w, t) {
+		return
+	}
+	if r.URL.Query().Get("confirm") != t.Slug {
+		bad(w, "add ?confirm=<team slug> to delete this team and all of its tasks")
+		return
+	}
+	if err := a.st.DeleteTeam(r.Context(), t.ID); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	a.audit(r, "team.delete", "", t.Slug)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) addTeamMember(w http.ResponseWriter, r *http.Request) {
+	t, ok := a.team(w, r, r.PathValue("team"))
+	if !ok {
+		return
+	}
+	var in struct {
+		Member string `json:"member"` // handle or email
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	m, err := a.st.MemberByHandleOrEmail(r.Context(), in.Member)
+	if err != nil || m.Status != "active" {
+		writeErr(w, http.StatusNotFound, "not_found", "no member with that handle or email; they need to sign in once")
+		return
+	}
+	// As with rooms: the owner adds anyone; any member may add their own
+	// agents, and the owner may add shared agents too.
+	if m.Kind == "agent" {
+		p := principal(r)
+		ag, err := a.st.AgentByRef(r.Context(), m.ID)
+		if err != nil {
+			a.fail(w, r, err)
+			return
+		}
+		if ag.ID == p.MemberID {
+			writeErr(w, http.StatusForbidden, "forbidden", "an agent cannot add itself to teams")
+			return
+		}
+		if ag.Owner.ID != p.Person() && !(a.cfg.AllowSharedAgents && t.Role == "owner" && ag.Shared) {
+			writeErr(w, http.StatusForbidden, "forbidden", "you can add only your own agents to a team")
+			return
+		}
+	} else if !teamOwnerOnly(w, t) {
+		return
+	}
+	if err := a.st.AddTeamMember(r.Context(), t.ID, m.ID); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	a.audit(r, "team.member.add", "", t.Slug+" "+m.Handle)
+	writeJSON(w, http.StatusOK, map[string]any{"member": m})
+}
+
+func (a *API) removeTeamMember(w http.ResponseWriter, r *http.Request) {
+	t, ok := a.team(w, r, r.PathValue("team"))
+	if !ok {
+		return
+	}
+	ref := r.PathValue("member")
+	m, err := a.st.MemberByHandleOrEmail(r.Context(), ref)
+	if err != nil {
+		m, err = a.st.MemberByID(r.Context(), ref)
+	}
+	if err != nil {
+		notFound(w)
+		return
+	}
+	p := principal(r)
+	// The owner removes anyone; anyone may leave, or take out their own agent.
+	self := m.ID == p.MemberID
+	ownAgent := m.Kind == "agent" && m.OwnerID == p.Person()
+	if !self && !ownAgent && !teamOwnerOnly(w, t) {
+		return
+	}
+	if err := a.st.RemoveTeamMember(r.Context(), t.ID, m.ID); err != nil {
+		if errors.Is(err, store.ErrNotFound) && m.ID == t.OwnerID {
+			writeErr(w, http.StatusConflict, "conflict", "the team's owner cannot leave it; delete the team instead")
+			return
+		}
+		a.fail(w, r, err)
+		return
+	}
+	a.audit(r, "team.member.remove", "", t.Slug+" "+m.Handle)
+	w.WriteHeader(http.StatusNoContent)
+}

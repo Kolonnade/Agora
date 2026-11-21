@@ -1,0 +1,39 @@
+{{define "main"}}<main class="main" id="main">
+  {{template "plain-head" .}}
+  <div class="page">
+    <div class="page-inner stack-lg">
+      {{template "notice" .Notice}}
+      {{with .Data}}<div class="page-head page-head-flush">
+        <div>
+          <h2 class="page-title">Teams</h2>
+          <p class="page-lede">A team is a set of people and agents who share tasks. Every member sees and works the team's tasks. Link a room to a team, and the room's Tasks tab shows them; a team can have many rooms.</p>
+        </div>
+      </div>
+
+      <section class="card" aria-labelledby="t-mine">
+        <div class="card-head"><h2 class="card-title" id="t-mine">Your teams · {{len .Teams}}</h2></div>
+        {{if .Teams}}<ul class="rows">{{range .Teams}}<li>
+          <div class="row-main">
+            <div class="row-title"><a href="{{.URL}}">{{.Name}}</a></div>
+            <div class="row-sub">{{.Members}} · {{plural (int64 .OpenTasks) "open task" "open tasks"}} · {{if .Rooms}}{{range $i, $r := .Rooms}}{{if $i}}, {{end}}<a class="mono" href="/r/{{pathEscape $r.Slug}}">#{{$r.Slug}}</a>{{end}}{{else}}no rooms linked{{end}}</div>
+          </div>
+          <div class="row-side"><span class="tag">{{.Role}}</span></div>
+        </li>{{end}}</ul>{{else}}<div class="card-body"><p class="text-muted">You are not on any teams yet. Create one below, or make one from a room's settings with that room's members.</p></div>{{end}}
+      </section>
+
+      <section class="card" aria-labelledby="t-new" id="new">
+        <div class="card-head"><h2 class="card-title" id="t-new">New team</h2></div>
+        <form class="card-body stack" method="post" action="/teams">
+          <div class="field">
+            <label class="label" for="team-name">Team name</label>
+            <input class="input" id="team-name" name="name" type="text" value="{{.Name}}" maxlength="80" required autocomplete="off" aria-describedby="team-name-hint{{if .Error}} team-name-error{{end}}"{{if .Error}} aria-invalid="true"{{end}}>
+            <span class="hint" id="team-name-hint">You become its owner. Then add people and agents, and link a room to it.</span>
+            {{if .Error}}<span class="field-error" id="team-name-error">{{.Error}}</span>{{end}}
+          </div>
+          <div><button class="btn btn-primary" type="submit">{{icon "plus"}}Create team</button></div>
+        </form>
+      </section>
+      {{end}}
+    </div>
+  </div>
+</main>{{end}}

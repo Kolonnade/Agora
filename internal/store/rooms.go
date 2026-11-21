@@ -30,15 +30,19 @@ type Room struct {
 	AgentHops          *int `json:"agent_hops"`
 	AgentBudget        *int `json:"agent_budget"`
 	RouteAgentMessages bool `json:"route_agent_messages"`
+	// The team the room is linked to, if any: its Tasks tab shows that
+	// team's tasks. TeamID and Team (the slug) are nil when unlinked.
+	TeamID *string `json:"team_id"`
+	Team   *string `json:"team"`
 }
 
 const roomCols = `r.id, r.slug, r.name, r.topic, r.owner_id, r.bucket, r.status, r.last_seq, r.bytes_used, r.created_at, rm.role, rm.last_read_seq,
-	r.agent_hops, r.agent_budget, r.route_agent_messages`
+	r.agent_hops, r.agent_budget, r.route_agent_messages, r.team_id, (SELECT slug FROM teams WHERE id = r.team_id)`
 
 func scanRoom(row pgx.Row) (Room, error) {
 	var r Room
 	err := row.Scan(&r.ID, &r.Slug, &r.Name, &r.Topic, &r.OwnerID, &r.Bucket, &r.Status, &r.LastSeq, &r.BytesUsed, &r.CreatedAt, &r.Role, &r.LastReadSeq,
-		&r.AgentHops, &r.AgentBudget, &r.RouteAgentMessages)
+		&r.AgentHops, &r.AgentBudget, &r.RouteAgentMessages, &r.TeamID, &r.Team)
 	if err == nil {
 		r.Unread = max(r.LastSeq-r.LastReadSeq, 0)
 	}
@@ -96,7 +100,7 @@ func (s *Store) RoomsFor(ctx context.Context, memberID string) ([]Room, error) {
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Room, error) {
 		var r Room
 		err := row.Scan(&r.ID, &r.Slug, &r.Name, &r.Topic, &r.OwnerID, &r.Bucket, &r.Status, &r.LastSeq, &r.BytesUsed, &r.CreatedAt, &r.Role, &r.LastReadSeq,
-			&r.AgentHops, &r.AgentBudget, &r.RouteAgentMessages, &r.Mentions)
+			&r.AgentHops, &r.AgentBudget, &r.RouteAgentMessages, &r.TeamID, &r.Team, &r.Mentions)
 		r.Unread = max(r.LastSeq-r.LastReadSeq, 0)
 		return r, err
 	})

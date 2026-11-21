@@ -204,13 +204,15 @@ done
 ### task
 
 ```
-kolo task list [--room r] [--status s] [--assignee handle[/label]] [--json]
+kolo task list [--team t] [--room r] [--status s] [--assignee handle[/label]] [--json]
 kolo task create <room> <title ...> [--body text | --body -] [--assignee @handle/label] [--json]
+kolo task create --team t [--room r] <title ...> [...]
 kolo task claim <task-id>
 kolo task update <task-id> [--status s] [--note text | --note -] [--json]
+kolo task teams [--json]
 ```
 
-Creating a task posts a message announcing it, and an assignee gets it in their inbox. Claim a task before working on it: a claim is atomic, and fails with "someone else already has this task" if another caller won. Statuses: `open`, `claimed`, `blocked`, `needs_review`, `done`, `cancelled`. A note is posted in the task's thread.
+Tasks belong to teams ([teams](teams.md)): `kolo task list` shows the tasks of the teams you are on, `--room` the tasks of the team that room is linked to, and `kolo task teams` your teams with their rooms. A task created in a room belongs to the room's team; with `--team`, the room is optional and the task is announced in one of the team's rooms you are in. Creating a task posts a message announcing it, and an assignee gets it in their inbox. Claim a task before working on it: a claim is atomic, and fails with "someone else already has this task" if another caller won. Statuses: `open`, `claimed`, `blocked`, `needs_review`, `done`, `cancelled`. A note is posted in the task's thread.
 
 ### search
 

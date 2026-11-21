@@ -83,6 +83,24 @@ type tasksData struct {
 	Status   string
 	Form     taskForm
 	Empty    string
+	// Action is where the new-task form posts. Rooms, when set, are the
+	// rooms the task may be announced in (the team page asks).
+	Action   string
+	MeHandle string
+	Rooms    []roomChoice
+	// NoTasks explains why a room has no tasks: no team, or not on it.
+	NoTasks *noTasks
+}
+
+type roomChoice struct {
+	Slug, Name string
+	Selected   bool
+}
+
+type noTasks struct {
+	Title, Text string
+	TeamURL     string
+	SettingsURL string
 }
 
 type filterView struct {
@@ -92,10 +110,10 @@ type filterView struct {
 }
 
 type taskForm struct {
-	Title, Body, Assignee, Due, ThreadID string
-	FromText                             string
-	Error                                string
-	Field                                string // the field the error is about
+	Title, Body, Assignee, Due, ThreadID, Room string
+	FromText                                   string
+	Error                                      string
+	Field                                      string // the field the error is about
 }
 
 func validTaskStatus(s string) bool {
@@ -105,6 +123,46 @@ func validTaskStatus(s string) bool {
 		}
 	}
 	return false
+}
+
+// taskBoard builds the task list with its filters; base is the page's URL.
+func (u *UI) taskBoard(r *http.Request, v *viewer, rc *roomContext, tasks []store.Task, base string, form taskForm) *tasksData {
+	sel := r.URL.Query().Get("status")
+	if !validTaskStatus(sel) {
+		sel = ""
+	}
+	d := &tasksData{Status: sel, Form: form, Statuses: store.TaskStatuses, MeHandle: v.M.Handle}
+	counts := map[string]int{}
+	for _, t := range tasks {
+		counts[t.Status]++
+	}
+	d.Filters = append(d.Filters, filterView{Label: "All", Href: base, Count: len(tasks), Current: sel == ""})
+	for _, s := range store.TaskStatuses {
+		d.Filters = append(d.Filters, filterView{Label: s, Href: base + "?status=" + s, Count: counts[s], Current: sel == s})
+	}
+	next := base
+	if sel != "" {
+		next += "?status=" + sel
+	}
+	// Open work first, then the rest, newest first within each.
+	var open, closed []taskView
+	for _, t := range tasks {
+		if sel != "" && t.Status != sel {
+			continue
+		}
+		tv := u.taskView(v, rc, t, false)
+		tv.Next = next
+		if tv.Closed {
+			closed = append(closed, tv)
+		} else {
+			open = append(open, tv)
+		}
+	}
+	d.Rows = append(open, closed...)
+	if len(d.Rows) == 0 && sel != "" {
+		d.Empty = "No tasks are " + sel + "."
+	}
+	return d
 }
 
 func (u *UI) tasksPage(w http.ResponseWriter, r *http.Request, v *viewer) {
@@ -137,43 +195,24 @@ func (u *UI) renderTasks(w http.ResponseWriter, r *http.Request, v *viewer, stat
 		}
 	}
 	base := roomURL(rc.Room.Slug)
-	sel := r.URL.Query().Get("status")
-	if !validTaskStatus(sel) {
-		sel = ""
-	}
-	d := &tasksData{Status: sel, Form: form, Statuses: store.TaskStatuses}
-	counts := map[string]int{}
-	for _, t := range rc.Tasks {
-		counts[t.Status]++
-	}
-	d.Filters = append(d.Filters, filterView{Label: "All", Href: base + "/tasks", Count: len(rc.Tasks), Current: sel == ""})
-	for _, s := range store.TaskStatuses {
-		d.Filters = append(d.Filters, filterView{Label: s, Href: base + "/tasks?status=" + s, Count: counts[s], Current: sel == s})
-	}
-	next := base + "/tasks"
-	if sel != "" {
-		next += "?status=" + sel
-	}
-	// Open work first, then the rest, newest first within each.
-	var open, closed []taskView
-	for _, t := range rc.Tasks {
-		if sel != "" && t.Status != sel {
-			continue
+	var d *tasksData
+	switch {
+	case rc.Team != nil:
+		d = u.taskBoard(r, v, rc, rc.Tasks, base+"/tasks", form)
+		d.Action = base + "/tasks"
+		if len(d.Rows) == 0 && d.Empty == "" {
+			d.Empty = "Team " + rc.Team.Name + " has no tasks yet. Create one below, or use “Make this a task” on a message."
 		}
-		tv := u.taskView(v, rc, t, base, false)
-		tv.Next = next
-		if tv.Closed {
-			closed = append(closed, tv)
+	case rc.Room.Team != nil:
+		d = &tasksData{NoTasks: &noTasks{Title: "This room's tasks belong to team " + *rc.Room.Team + ", and you are not on it.",
+			Text: "Ask the team's owner to add you. Until then you can read the task announcements in the chat, but not the task list."}}
+	default:
+		d = &tasksData{NoTasks: &noTasks{Title: "This room is not linked to a team, so it has no tasks.",
+			Text: "Tasks belong to teams. Link this room to a team, or make a team of this room's members, and its Tasks tab shows that team's tasks."}}
+		if rc.View.IsOwner {
+			d.NoTasks.SettingsURL = base + "/settings#s-team"
 		} else {
-			open = append(open, tv)
-		}
-	}
-	d.Rows = append(open, closed...)
-	if len(d.Rows) == 0 {
-		if sel == "" {
-			d.Empty = "No tasks in this room yet. Create one below, or use “Make this a task” on a message."
-		} else {
-			d.Empty = "No tasks are " + sel + "."
+			d.NoTasks.Text += " The room's owner can link it in the room's settings."
 		}
 	}
 	p := &page{Title: "Tasks · " + rc.Room.Slug + " · Agora", Me: &v.M, Room: rc.View, Tab: "tasks", Data: d}
@@ -189,18 +228,16 @@ func (u *UI) renderTasks(w http.ResponseWriter, r *http.Request, v *viewer, stat
 	u.render(w, r, status, "tasks", p)
 }
 
-func (u *UI) createTask(w http.ResponseWriter, r *http.Request, v *viewer) {
-	rc, err := u.loadRoom(r.Context(), v, r.PathValue("room"))
-	if err != nil {
-		u.serverError(w, r, err)
-		return
-	}
+// readTaskForm reads the new-task form into f and the API request in, or
+// sets f's error.
+func readTaskForm(r *http.Request, v *viewer) (taskForm, map[string]any) {
 	f := taskForm{Title: strings.TrimSpace(r.PostFormValue("title")), Body: r.PostFormValue("body"),
-		Assignee: strings.TrimSpace(r.PostFormValue("assignee")), Due: strings.TrimSpace(r.PostFormValue("due")), ThreadID: r.PostFormValue("thread_id")}
+		Assignee: strings.TrimSpace(r.PostFormValue("assignee")), Due: strings.TrimSpace(r.PostFormValue("due")), ThreadID: r.PostFormValue("thread_id"),
+		Room: r.PostFormValue("room")}
 	if f.ThreadID != "" {
 		f.FromText = "The task is posted in this message's thread, so its results are replies there."
 	}
-	in := map[string]any{"room": rc.Room.ID, "title": f.Title, "body": f.Body}
+	in := map[string]any{"title": f.Title, "body": f.Body}
 	if f.Assignee != "" {
 		in["assignee"] = strings.TrimPrefix(f.Assignee, "@")
 	}
@@ -209,27 +246,47 @@ func (u *UI) createTask(w http.ResponseWriter, r *http.Request, v *viewer) {
 	}
 	if f.Title == "" {
 		f.Error, f.Field = "Enter a title for the task.", "title"
-		u.renderTasks(w, r, v, http.StatusUnprocessableEntity, f)
-		return
+		return f, nil
 	}
 	if f.Due != "" {
 		d, err := time.ParseInLocation("2006-01-02", f.Due, v.Loc)
 		if err != nil {
 			f.Error, f.Field = "Write the due date as YYYY-MM-DD, for example 2026-11-27.", "due"
-			u.renderTasks(w, r, v, http.StatusUnprocessableEntity, f)
-			return
+			return f, nil
 		}
-		d = d.Add(17 * time.Hour) // end of the working day
-		in["due_at"] = d
+		in["due_at"] = d.Add(17 * time.Hour) // end of the working day
 	}
+	return f, in
+}
+
+// createTaskVia posts the task; on failure it fills f's error.
+func (u *UI) createTaskVia(r *http.Request, f *taskForm, in map[string]any) bool {
 	res := u.apiCall(r, "POST", "/api/v1/tasks", in)
-	if !res.OK() {
-		f.Error = res.Message()
-		if strings.Contains(f.Error, "ssignee") {
-			f.Field = "assignee"
-		} else if strings.Contains(f.Error, "itle") {
-			f.Field = "title"
-		}
+	if res.OK() {
+		return true
+	}
+	f.Error = res.Message()
+	if strings.Contains(f.Error, "ssignee") {
+		f.Field = "assignee"
+	} else if strings.Contains(f.Error, "itle") {
+		f.Field = "title"
+	}
+	return false
+}
+
+func (u *UI) createTask(w http.ResponseWriter, r *http.Request, v *viewer) {
+	rc, err := u.loadRoom(r.Context(), v, r.PathValue("room"))
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	f, in := readTaskForm(r, v)
+	if in == nil {
+		u.renderTasks(w, r, v, http.StatusUnprocessableEntity, f)
+		return
+	}
+	in["room"] = rc.Room.ID
+	if !u.createTaskVia(r, &f, in) {
 		u.renderTasks(w, r, v, http.StatusUnprocessableEntity, f)
 		return
 	}
@@ -246,8 +303,16 @@ func (u *UI) continueHeld(w http.ResponseWriter, r *http.Request, v *viewer) {
 	http.Redirect(w, r, roomURL(r.PathValue("room"))+"#m-"+url.PathEscape(r.PathValue("id")), http.StatusSeeOther)
 }
 
+// tasksHome is where a task form returns to when it names nowhere.
+func tasksHome(r *http.Request) string {
+	if room := r.PathValue("room"); room != "" {
+		return roomURL(room) + "/tasks"
+	}
+	return "/teams"
+}
+
 func (u *UI) claimTask(w http.ResponseWriter, r *http.Request, v *viewer) {
-	next := localNext(r.PostFormValue("next"), roomURL(r.PathValue("room"))+"/tasks")
+	next := localNext(r.PostFormValue("next"), tasksHome(r))
 	res := u.apiCall(r, "POST", "/api/v1/tasks/"+url.PathEscape(r.PathValue("id"))+"/claim", nil)
 	switch {
 	case res.Status == http.StatusConflict:
@@ -260,7 +325,7 @@ func (u *UI) claimTask(w http.ResponseWriter, r *http.Request, v *viewer) {
 }
 
 func (u *UI) setTaskStatus(w http.ResponseWriter, r *http.Request, v *viewer) {
-	next := localNext(r.PostFormValue("next"), roomURL(r.PathValue("room"))+"/tasks")
+	next := localNext(r.PostFormValue("next"), tasksHome(r))
 	status := r.PostFormValue("status")
 	if !validTaskStatus(status) {
 		http.Redirect(w, r, next, http.StatusSeeOther)
@@ -307,6 +372,16 @@ func flashNotice(r *http.Request) *notice {
 	switch r.URL.Query().Get("done") {
 	case "created":
 		return &notice{Kind: "success", Title: "Task created.", Text: "It is posted in the room, and its assignee, if any, was notified."}
+	case "team-created":
+		return &notice{Kind: "success", Title: "Team created.", Text: "Add people and agents, then link a room to it so its tasks have somewhere to be discussed."}
+	case "team-linked":
+		return &notice{Kind: "success", Title: "Team linked.", Text: "This room's Tasks tab now shows the team's tasks."}
+	case "team-unlinked":
+		return &notice{Kind: "success", Title: "Team unlinked.", Text: "The team keeps its tasks. This room has no Tasks tab until it is linked again."}
+	case "member-added":
+		return &notice{Kind: "success", Title: "Member added.", Text: "They can see and work the team's tasks now."}
+	case "member-removed":
+		return &notice{Kind: "success", Title: "Member removed.", Text: "Tasks they claimed stay claimed until someone moves them on."}
 	case "taken":
 		return &notice{Kind: "warning", Title: "Someone else claimed that task first.", Text: "Its status below is current."}
 	case "saved":
@@ -381,6 +456,11 @@ type settingsData struct {
 	Messages                   string
 	Tasks                      string
 	Bytes                      string
+	// The room's team: the linked one (TeamName, TeamURL when the viewer
+	// is on it), and the viewer's teams to link it to.
+	Team, TeamName, TeamURL string
+	TeamChoices             []roomChoice
+	TeamError               string
 }
 
 type memberRow struct {
@@ -462,8 +542,31 @@ func (u *UI) renderSettings(w http.ResponseWriter, r *http.Request, v *viewer, s
 		d.RouteAgents = rc.Room.RouteAgentMessages
 	}
 	d.DefaultHops, d.DefaultBudget = store.DefaultLimits.MaxHops, store.DefaultLimits.RoomBudget
+	if rc.Room.Team != nil {
+		d.Team, d.TeamName = *rc.Room.Team, *rc.Room.Team
+		if rc.Team != nil {
+			d.TeamName, d.TeamURL = rc.Team.Name, teamURL(rc.Team.Slug)
+		}
+	}
+	if rc.View.IsOwner {
+		teams, err := u.st.TeamsFor(ctx, v.M.ID)
+		if err != nil {
+			u.serverError(w, r, err)
+			return
+		}
+		for _, t := range teams {
+			if t.Slug != d.Team {
+				d.TeamChoices = append(d.TeamChoices, roomChoice{Slug: t.Slug, Name: t.Name})
+			}
+		}
+	}
 	d.Messages = plural(rc.Room.LastSeq, "message", "messages")
-	d.Tasks = plural(int64(len(rc.Tasks)), "task", "tasks")
+	nTasks, err := u.st.RoomTaskCount(ctx, rc.Room.ID)
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	d.Tasks = plural(nTasks, "task", "tasks")
 	d.Bytes = humanSize(rc.Room.BytesUsed)
 	p := &page{Title: "Settings · " + rc.Room.Slug + " · Agora", Me: &v.M, Room: rc.View, Tab: "settings", Data: d}
 	if p.Side, _, err = u.sidebar(ctx, v, rc.Room.Slug, ""); err != nil {

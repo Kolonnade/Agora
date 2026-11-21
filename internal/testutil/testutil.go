@@ -463,6 +463,26 @@ func (e *Env) Room(owner store.Member, name string, others ...store.Member) stor
 	return out.Room
 }
 
+// Team creates a team from a room its owner owns: the room's members join
+// and the room is linked, so tasks can be created in it.
+func (e *Env) Team(owner store.Member, room store.Room) store.Team {
+	e.T.Helper()
+	var out struct {
+		Team store.Team `json:"team"`
+	}
+	e.As(owner).Do("POST", "/api/v1/teams", map[string]string{"room": room.Slug}).Expect(e.T, http.StatusCreated).JSON(e.T, &out)
+	return out.Team
+}
+
+// TeamRoom is Room followed by Team: a room linked to a team of its members.
+func (e *Env) TeamRoom(owner store.Member, name string, others ...store.Member) store.Room {
+	e.T.Helper()
+	rm := e.Room(owner, name, others...)
+	t := e.Team(owner, rm)
+	rm.TeamID, rm.Team = &t.ID, &t.Slug
+	return rm
+}
+
 // Post posts a message and returns it.
 func (c *Client) Post(room, body string, extra ...map[string]any) store.Message {
 	c.e.T.Helper()

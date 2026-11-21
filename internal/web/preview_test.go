@@ -114,6 +114,7 @@ func seed(t *testing.T, e *env, a *api.API, base string) {
 		post(e.alex, "/r/website/members", url.Values{"member": {m.Handle}})
 		post(e.alex, "/r/workshop-kit/members", url.Values{"member": {m.Handle}})
 	}
+	post(e.alex, "/r/"+slug+"/team", url.Values{"action": {"create"}})
 	rm, _ := e.st.RoomFor(ctx, slug, e.alex.ID)
 
 	root := post(e.mina, "/r/"+slug+"/messages", url.Values{"body": {"Strip flickers at brightness below 8 on the rev C boards. Scope capture attached. The data line looks clean, so I suspect the PWM timer."}})

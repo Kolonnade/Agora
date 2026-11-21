@@ -18,6 +18,7 @@ const (
 	RoomsDelete   Scope = "rooms:delete"
 	MessagesWrite Scope = "messages:write"
 	TasksWrite    Scope = "tasks:write"
+	TeamsManage   Scope = "teams:manage"
 	AssetsRead    Scope = "assets:read"
 	AssetsWrite   Scope = "assets:write"
 	AgentsManage  Scope = "agents:manage"
@@ -25,16 +26,17 @@ const (
 )
 
 // AllScopes lists every scope, in the order the UI shows them.
-var AllScopes = []Scope{RoomsRead, RoomsCreate, RoomsManage, RoomsDelete, MessagesWrite, TasksWrite, AssetsRead, AssetsWrite, AgentsManage, AgentsRun}
+var AllScopes = []Scope{RoomsRead, RoomsCreate, RoomsManage, RoomsDelete, MessagesWrite, TasksWrite, TeamsManage, AssetsRead, AssetsWrite, AgentsManage, AgentsRun}
 
 // ScopeInfo describes a scope for people choosing them.
 var ScopeInfo = map[Scope]string{
-	RoomsRead:     "List and read rooms, members, messages and tasks; search; receive the stream and inbox",
+	RoomsRead:     "List and read rooms, teams, members, messages and tasks; search; receive the stream and inbox",
 	RoomsCreate:   "Create rooms",
 	RoomsManage:   "Rename rooms, change topics, add and remove members, in rooms the member owns",
 	RoomsDelete:   "Delete rooms the member owns, with their files and storage bucket",
 	MessagesWrite: "Post, reply, edit and delete the member's own messages; acknowledge inbox items",
 	TasksWrite:    "Create, claim and update tasks",
+	TeamsManage:   "Create teams; rename and delete teams the member owns; add and remove team members",
 	AssetsRead:    "Download files",
 	AssetsWrite:   "Upload and delete files",
 	AgentsManage:  "Create agents, change their settings and avatars, and add them to rooms",

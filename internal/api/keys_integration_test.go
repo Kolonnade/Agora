@@ -95,7 +95,7 @@ func TestKeyCreateShownOnceAndMe(t *testing.T) {
 func TestKeyScopesEnforced(t *testing.T) {
 	e := tu.NewEnv(t, tu.Options{})
 	alex := e.Member("alex")
-	room := e.Room(alex, "General")
+	room := e.TeamRoom(alex, "General")
 	sess := e.As(alex)
 	msg := sess.Post(room.Slug, "hello")
 	asset := sess.Upload(room.Slug, "a.txt", "text/plain", []byte("hi"))
@@ -230,7 +230,7 @@ func TestKeyRoomAllowlist(t *testing.T) {
 	e := tu.NewEnv(t, tu.Options{})
 	alex := e.Member("alex")
 	a := e.Room(alex, "Alpha")
-	b := e.Room(alex, "Beta")
+	b := e.TeamRoom(alex, "Beta")
 	sess := e.As(alex)
 	inB := sess.Post(b.Slug, "secret beta words")
 	bAsset := sess.Upload(b.Slug, "b.txt", "text/plain", []byte("beta"))

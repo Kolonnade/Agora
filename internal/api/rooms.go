@@ -171,9 +171,20 @@ func (a *API) updateRoom(w http.ResponseWriter, r *http.Request) {
 		AgentHops          optInt `json:"agent_hops"`
 		AgentBudget        optInt `json:"agent_budget"`
 		RouteAgentMessages *bool  `json:"route_agent_messages"`
+		// Team links the room to a team (slug or id) the caller is on;
+		// "" unlinks it.
+		Team *string `json:"team"`
 	}
 	if !decode(w, r, &in) {
 		return
+	}
+	teamID := ""
+	if in.Team != nil && *in.Team != "" {
+		t, ok := a.team(w, r, *in.Team)
+		if !ok {
+			return
+		}
+		teamID = t.ID
 	}
 	if in.AgentHops.Set && in.AgentHops.V != nil && (*in.AgentHops.V < 0 || *in.AgentHops.V > MaxAgentHops) {
 		bad(w, "agent_hops must be 0–10 (null for the default, 3)")
@@ -204,6 +215,12 @@ func (a *API) updateRoom(w http.ResponseWriter, r *http.Request) {
 	if in.AgentHops.Set || in.AgentBudget.Set || in.RouteAgentMessages != nil {
 		if err := a.st.UpdateRoomAgents(r.Context(), rm.ID, store.AgentSettings{
 			Hops: in.AgentHops.limit(), Budget: in.AgentBudget.limit(), Route: in.RouteAgentMessages}); err != nil {
+			a.fail(w, r, err)
+			return
+		}
+	}
+	if in.Team != nil {
+		if err := a.st.SetRoomTeam(r.Context(), rm.ID, teamID); err != nil {
 			a.fail(w, r, err)
 			return
 		}

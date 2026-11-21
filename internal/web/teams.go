@@ -1,0 +1,299 @@
+package web
+
+import (
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/Kolonnade/Agora/internal/store"
+)
+
+// --- teams ---
+//
+// A team owns tasks. Its page lists them, its members and the rooms linked
+// to it. Reads go to the store; changes go through the API.
+
+func teamURL(slug string) string { return "/teams/" + url.PathEscape(slug) }
+
+type teamsData struct {
+	Teams []teamRow
+	Name  string
+	Error string
+}
+
+type teamRow struct {
+	Name, URL, Role string
+	Members         string
+	OpenTasks       int
+	Rooms           []store.TeamRoom
+}
+
+func (u *UI) teamsPage(w http.ResponseWriter, r *http.Request, v *viewer) {
+	u.renderTeams(w, r, v, http.StatusOK, teamsData{})
+}
+
+func (u *UI) renderTeams(w http.ResponseWriter, r *http.Request, v *viewer, status int, d teamsData) {
+	ctx := r.Context()
+	teams, err := u.st.TeamsFor(ctx, v.M.ID)
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	for _, t := range teams {
+		d.Teams = append(d.Teams, teamRow{Name: t.Name, URL: teamURL(t.Slug), Role: t.Role, Members: plural(int64(t.MemberCount), "member", "members"),
+			OpenTasks: t.OpenTasks, Rooms: t.Rooms})
+	}
+	p := &page{Title: "Teams · Agora", Me: &v.M, Heading: "Teams", Data: d}
+	if p.Side, _, err = u.sidebar(ctx, v, "", "teams"); err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	if status == http.StatusOK {
+		p.Notice = flashNotice(r)
+	}
+	u.render(w, r, status, "teams", p)
+}
+
+func (u *UI) createTeam(w http.ResponseWriter, r *http.Request, v *viewer) {
+	name := strings.TrimSpace(r.PostFormValue("name"))
+	if name == "" {
+		u.renderTeams(w, r, v, http.StatusUnprocessableEntity, teamsData{Error: "Enter a name for the team."})
+		return
+	}
+	res := u.apiCall(r, "POST", "/api/v1/teams", map[string]string{"name": name})
+	if !res.OK() {
+		u.renderTeams(w, r, v, http.StatusUnprocessableEntity, teamsData{Name: name, Error: res.Message()})
+		return
+	}
+	var out struct {
+		Team store.Team `json:"team"`
+	}
+	_ = res.Decode(&out)
+	http.Redirect(w, r, teamURL(out.Team.Slug)+"?done=team-created", http.StatusSeeOther)
+}
+
+type teamData struct {
+	Team    store.Team
+	URL     string
+	IsOwner bool
+	Board   *tasksData
+	Members []memberRow
+	Rooms   []store.TeamRoom
+	// Forms.
+	Name, NameError    string
+	AddValue, AddError string
+	ConfirmErr         string
+	TaskCount          string
+}
+
+func (u *UI) teamPage(w http.ResponseWriter, r *http.Request, v *viewer) {
+	u.renderTeam(w, r, v, http.StatusOK, &teamData{}, taskForm{})
+}
+
+func (u *UI) renderTeam(w http.ResponseWriter, r *http.Request, v *viewer, status int, d *teamData, form taskForm) {
+	ctx := r.Context()
+	t, err := u.st.TeamFor(ctx, r.PathValue("team"), v.M.ID)
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	ms, err := u.st.TeamMembers(ctx, t.ID)
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	tasks, err := u.st.ListTasks(ctx, store.TaskFilter{TeamIDs: []string{t.ID}})
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	d.Team, d.URL, d.IsOwner, d.Rooms = t, teamURL(t.Slug), t.Role == "owner", t.Rooms
+	if d.Name == "" && d.NameError == "" {
+		d.Name = t.Name
+	}
+	d.TaskCount = plural(int64(len(tasks)), "task", "tasks")
+	// Task cards name people as the room pages do, from the team's members.
+	rc := &roomContext{ByID: map[string]store.RoomMember{}, ByHandl: map[string]store.RoomMember{}, MyTeams: map[string]bool{t.ID: true}}
+	for _, m := range ms {
+		rm := store.RoomMember{Member: m.Member, Role: m.Role}
+		rc.ByID[m.ID], rc.ByHandl[m.Handle] = rm, rm
+	}
+	for _, m := range ms {
+		row := memberRow{ID: m.ID, Handle: m.Handle, Name: m.Name, Initials: initials(m.Name, m.Handle), AvatarURL: localAvatar(m.Avatar),
+			Role: m.Role, You: m.ID == v.M.ID, Agent: m.Kind == "agent"}
+		if row.Name == "" {
+			row.Name = "@" + m.Handle
+		}
+		if row.Agent {
+			row.AgentURL = "/agents/" + url.PathEscape(m.Handle)
+			if o, ok := rc.ByID[m.OwnerID]; ok {
+				row.Owner = o.Name
+			}
+			if m.OwnerID == v.M.ID {
+				row.Owner = "you"
+			}
+		}
+		// The owner removes anyone; anyone may leave or take out their own agent.
+		if m.Role != "owner" && (d.IsOwner || row.You || (row.Agent && m.OwnerID == v.M.ID)) {
+			row.Removable = true
+			row.Action = d.URL + "/members/" + url.PathEscape(m.ID) + "/remove"
+		}
+		d.Members = append(d.Members, row)
+	}
+	board := u.taskBoard(r, v, rc, tasks, d.URL, form)
+	// A task is announced in one of the team's rooms; offer those the
+	// viewer is in.
+	for _, tr := range t.Rooms {
+		if in, _ := u.st.IsRoomMember(ctx, tr.ID, v.M.ID); in {
+			board.Rooms = append(board.Rooms, roomChoice{Slug: tr.Slug, Name: tr.Name, Selected: tr.Slug == form.Room})
+		}
+	}
+	if len(board.Rooms) > 0 {
+		board.Action = d.URL + "/tasks"
+	}
+	if len(board.Rows) == 0 && board.Empty == "" {
+		board.Empty = "No tasks yet."
+		if board.Action != "" {
+			board.Empty += " Create one below."
+		}
+	}
+	d.Board = board
+	p := &page{Title: t.Name + " · Teams · Agora", Me: &v.M, Heading: t.Name, Data: d}
+	if p.Side, _, err = u.sidebar(ctx, v, "", "teams"); err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	if status == http.StatusOK {
+		p.Notice = flashNotice(r)
+	}
+	u.render(w, r, status, "team", p)
+}
+
+func (u *UI) teamPath(r *http.Request) string {
+	return "/api/v1/teams/" + url.PathEscape(r.PathValue("team"))
+}
+
+func (u *UI) updateTeam(w http.ResponseWriter, r *http.Request, v *viewer) {
+	name := strings.TrimSpace(r.PostFormValue("name"))
+	res := u.apiCall(r, "PATCH", u.teamPath(r), map[string]string{"name": name})
+	if !res.OK() {
+		if res.Status == http.StatusNotFound || res.Status == http.StatusForbidden {
+			u.apiFailure(w, r, res)
+			return
+		}
+		u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{Name: name, NameError: res.Message()}, taskForm{})
+		return
+	}
+	http.Redirect(w, r, teamURL(r.PathValue("team"))+"?done=saved#s-team-settings", http.StatusSeeOther)
+}
+
+func (u *UI) addTeamMember(w http.ResponseWriter, r *http.Request, v *viewer) {
+	who := strings.TrimSpace(r.PostFormValue("member"))
+	if who == "" {
+		u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{AddError: "Enter a handle, such as @mina or @elliot, or an email address."}, taskForm{})
+		return
+	}
+	res := u.apiCall(r, "POST", u.teamPath(r)+"/members", map[string]string{"member": strings.TrimPrefix(who, "@")})
+	if !res.OK() {
+		if res.Status == http.StatusForbidden {
+			u.apiFailure(w, r, res)
+			return
+		}
+		msg := res.Message()
+		if res.Status == http.StatusNotFound && strings.Contains(msg, "handle") {
+			msg = "Nobody here has that handle or email. They need to sign in to Agora once."
+		} else if res.Status == http.StatusNotFound {
+			u.apiFailure(w, r, res)
+			return
+		}
+		u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{AddValue: who, AddError: msg}, taskForm{})
+		return
+	}
+	http.Redirect(w, r, teamURL(r.PathValue("team"))+"?done=member-added#s-team-members", http.StatusSeeOther)
+}
+
+func (u *UI) removeTeamMember(w http.ResponseWriter, r *http.Request, v *viewer) {
+	res := u.apiCall(r, "DELETE", u.teamPath(r)+"/members/"+url.PathEscape(r.PathValue("member")), nil)
+	if !res.OK() {
+		u.apiFailure(w, r, res)
+		return
+	}
+	if r.PathValue("member") == v.M.ID {
+		http.Redirect(w, r, "/teams", http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, teamURL(r.PathValue("team"))+"?done=member-removed#s-team-members", http.StatusSeeOther)
+}
+
+// deleteTeam compares the typed slug, then deletes through the API.
+func (u *UI) deleteTeam(w http.ResponseWriter, r *http.Request, v *viewer) {
+	t, err := u.st.TeamFor(r.Context(), r.PathValue("team"), v.M.ID)
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	typed := strings.TrimSpace(r.PostFormValue("confirm"))
+	if typed != t.Slug {
+		msg := "Type the team's name, " + t.Slug + ", exactly. The team was not deleted."
+		if typed == "" {
+			msg = "Type the team's name to confirm. The team was not deleted."
+		}
+		u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{ConfirmErr: msg}, taskForm{})
+		return
+	}
+	res := u.apiCall(r, "DELETE", "/api/v1/teams/"+url.PathEscape(t.ID)+"?confirm="+url.QueryEscape(t.Slug), nil)
+	if !res.OK() {
+		u.apiFailure(w, r, res)
+		return
+	}
+	http.Redirect(w, r, "/teams", http.StatusSeeOther)
+}
+
+// createTeamTask is the new-task form on a team's page: the task is
+// announced in the room chosen from the team's rooms.
+func (u *UI) createTeamTask(w http.ResponseWriter, r *http.Request, v *viewer) {
+	f, in := readTaskForm(r, v)
+	if in == nil {
+		u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{}, f)
+		return
+	}
+	in["team"] = r.PathValue("team")
+	if f.Room != "" {
+		in["room"] = f.Room
+	}
+	if !u.createTaskVia(r, &f, in) {
+		u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{}, f)
+		return
+	}
+	http.Redirect(w, r, teamURL(r.PathValue("team"))+"?done=created", http.StatusSeeOther)
+}
+
+// roomTeam is the room settings' Team card: link the room to one of the
+// viewer's teams, unlink it, or make a team of the room's members.
+func (u *UI) roomTeam(w http.ResponseWriter, r *http.Request, v *viewer) {
+	var res apiResult
+	done := "team-linked"
+	switch r.PostFormValue("action") {
+	case "create":
+		res = u.apiCall(r, "POST", "/api/v1/teams", map[string]string{"room": r.PathValue("room")})
+	case "unlink":
+		res = u.apiCall(r, "PATCH", u.roomPath(r), map[string]string{"team": ""})
+		done = "team-unlinked"
+	default:
+		team := strings.TrimSpace(r.PostFormValue("team"))
+		if team == "" {
+			u.renderSettings(w, r, v, http.StatusUnprocessableEntity, &settingsData{TeamError: "Choose a team."})
+			return
+		}
+		res = u.apiCall(r, "PATCH", u.roomPath(r), map[string]string{"team": team})
+	}
+	if !res.OK() {
+		if res.Status == http.StatusForbidden || (res.Status == http.StatusNotFound && r.PostFormValue("action") != "") {
+			u.apiFailure(w, r, res)
+			return
+		}
+		u.renderSettings(w, r, v, http.StatusUnprocessableEntity, &settingsData{TeamError: res.Message()})
+		return
+	}
+	http.Redirect(w, r, roomURL(r.PathValue("room"))+"/settings?done="+done+"#s-team", http.StatusSeeOther)
+}

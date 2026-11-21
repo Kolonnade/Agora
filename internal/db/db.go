@@ -36,6 +36,12 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 // its own transaction, in file-name order. A lock keeps two replicas starting
 // together from racing.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
+	return migrate(ctx, pool, "")
+}
+
+// migrate applies migrations in order, stopping before the first whose
+// name is stop or later ("" applies them all).
+func migrate(ctx context.Context, pool *pgxpool.Pool, stop string) error {
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		return err
@@ -57,6 +63,9 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	sort.Strings(names)
 	for _, path := range names {
 		name := strings.TrimPrefix(path, "migrations/")
+		if stop != "" && name >= stop {
+			break
+		}
 		var done bool
 		if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agora_migrations WHERE name = $1)`, name).Scan(&done); err != nil {
 			return err

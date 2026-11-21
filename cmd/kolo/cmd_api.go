@@ -476,10 +476,17 @@ func cmdAck(a *app, args []string) error {
 }
 
 const helpTask = `usage:
-  kolo task list [--room r] [--status s] [--assignee handle[/label]] [--json]
+  kolo task list [--team t] [--room r] [--status s] [--assignee handle[/label]] [--json]
   kolo task create <room> <title ...> [--body text | --body -] [--assignee @handle/label] [--json]
+  kolo task create --team t [--room r] <title ...> [...]
   kolo task claim <task-id>
   kolo task update <task-id> [--status s] [--note text | --note -] [--json]
+  kolo task teams [--json]
+
+Tasks belong to teams; you see the tasks of the teams you are on. A room
+linked to a team shares its tasks: --room lists that team's tasks, and a
+task created in a room belongs to the room's team. With --team, the room is
+optional (the task is announced in one of the team's rooms you are in).
 
 Statuses: open, claimed, blocked, needs_review, done, cancelled. Claiming
 fails (409) if someone already has the task. A note is posted in the
@@ -488,14 +495,51 @@ task's thread.
 
 func cmdTask(a *app, args []string) error {
 	if len(args) == 0 {
-		return usagef("task needs a subcommand: list, create, claim or update")
+		return usagef("task needs a subcommand: list, create, claim, update or teams")
 	}
 	sub, args := args[0], args[1:]
 	f := newFlags("task " + sub)
 	asJSON := f.Bool("json", false, "print the JSON answer")
 	switch sub {
+	case "teams":
+		if _, err := f.parse(args); err != nil {
+			return err
+		}
+		c, _, err := a.client(f)
+		if err != nil {
+			return err
+		}
+		var out struct {
+			Teams []struct {
+				Slug      string `json:"slug"`
+				Name      string `json:"name"`
+				OpenTasks int    `json:"open_tasks"`
+				Rooms     []struct {
+					Slug string `json:"slug"`
+				} `json:"rooms"`
+			} `json:"teams"`
+		}
+		raw, err := c.JSON(a.ctx, "GET", "/api/v1/teams", nil, &out)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return a.printJSON(raw)
+		}
+		if len(out.Teams) == 0 {
+			a.printf("no teams\n")
+		}
+		for _, t := range out.Teams {
+			var rooms []string
+			for _, r := range t.Rooms {
+				rooms = append(rooms, "#"+r.Slug)
+			}
+			a.printf("%-20s %3d open  %s  %s\n", t.Slug, t.OpenTasks, t.Name, strings.Join(rooms, " "))
+		}
+		return nil
 	case "list", "ls":
-		room := f.String("room", "", "only this room")
+		team := f.String("team", "", "only this team")
+		room := f.String("room", "", "only the tasks of this room's team")
 		status := f.String("status", "", "only this status")
 		assignee := f.String("assignee", "", "only this assignee")
 		if _, err := f.parse(args); err != nil {
@@ -508,7 +552,7 @@ func cmdTask(a *app, args []string) error {
 		var out struct {
 			Tasks []task `json:"tasks"`
 		}
-		raw, err := c.JSON(a.ctx, "GET", "/api/v1/tasks"+client.Query("room", *room, "status", *status, "assignee", strings.TrimPrefix(*assignee, "@")), nil, &out)
+		raw, err := c.JSON(a.ctx, "GET", "/api/v1/tasks"+client.Query("team", *team, "room", *room, "status", *status, "assignee", strings.TrimPrefix(*assignee, "@")), nil, &out)
 		if err != nil {
 			return err
 		}
@@ -525,12 +569,24 @@ func cmdTask(a *app, args []string) error {
 	case "create", "new":
 		body := f.String("body", "", "Markdown details, or - for stdin")
 		assignee := f.String("assignee", "", "@handle or @handle/label")
+		team := f.String("team", "", "the team the task belongs to")
+		room := f.String("room", "", "with --team: the room to announce it in")
 		pos, err := f.parse(args)
 		if err != nil {
 			return err
 		}
-		if len(pos) < 2 {
-			return usagef("task create needs a room and a title")
+		in := map[string]any{}
+		switch {
+		case *team != "":
+			in["team"] = *team
+			if *room != "" {
+				in["room"] = *room
+			}
+		case len(pos) > 0:
+			in["room"], pos = pos[0], pos[1:]
+		}
+		if len(pos) < 1 || len(in) == 0 {
+			return usagef("task create needs a room (or --team) and a title")
 		}
 		b := *body
 		if b == "-" {
@@ -538,7 +594,7 @@ func cmdTask(a *app, args []string) error {
 				return err
 			}
 		}
-		in := map[string]any{"room": pos[0], "title": strings.Join(pos[1:], " ")}
+		in["title"] = strings.Join(pos, " ")
 		if b != "" {
 			in["body"] = b
 		}
@@ -588,6 +644,7 @@ func cmdTask(a *app, args []string) error {
 
 type task struct {
 	ID        string    `json:"id"`
+	Team      string    `json:"team"`
 	Room      string    `json:"room"`
 	Title     string    `json:"title"`
 	Status    string    `json:"status"`
@@ -598,7 +655,7 @@ type task struct {
 }
 
 func (t task) line() string {
-	s := fmt.Sprintf("%s  %-12s #%s  %s", t.ID, t.Status, t.Room, t.Title)
+	s := fmt.Sprintf("%s  %-12s %s #%s  %s", t.ID, t.Status, t.Team, t.Room, t.Title)
 	if t.Assignee != nil && *t.Assignee != "" {
 		s += "  → @" + strings.TrimPrefix(*t.Assignee, "@")
 	}

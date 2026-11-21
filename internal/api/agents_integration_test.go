@@ -466,6 +466,7 @@ func TestTaskThreadCountsReviewRounds(t *testing.T) {
 		createAgent(t, b, map[string]any{"handle": h, "runtime": "claude", "mention_policy": "room"})
 		b.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": h}).Expect(t, http.StatusOK)
 	}
+	e.Team(brennan, rm)
 	_, rs := e.Key(brennan, api.KeyRequest{Label: "mac", Preset: "runner"})
 	runner := e.Bearer(rs)
 	finish := func(c *claimed) {

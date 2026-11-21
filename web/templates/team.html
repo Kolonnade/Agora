@@ -1,0 +1,84 @@
+{{define "main"}}<main class="main" id="main">
+  {{template "plain-head" .}}
+  <div class="page">
+    <div class="page-inner stack-lg">
+      {{template "notice" .Notice}}
+      {{with .Data}}{{$d := .}}<div>
+        <div class="page-head">
+          <div>
+            <h2 class="page-title">Tasks</h2>
+            <p class="page-lede">Every member of {{.Team.Name}} sees and works these tasks. Each is announced in one of the team's rooms, and its thread there holds the work.</p>
+          </div>
+          {{if .Board.Action}}<a class="btn btn-primary" href="#new">{{icon "plus"}}New task</a>{{end}}
+        </div>
+        {{template "task-board" .Board}}
+        {{if not .Board.Action}}<p class="hint">To create tasks here, link a room you are in to this team, from the room's settings. Tasks are announced and discussed in a room.</p>{{end}}
+      </div>
+
+      <section class="card" aria-labelledby="s-team-rooms">
+        <div class="card-head"><h2 class="card-title" id="s-team-rooms">Rooms · {{len .Rooms}}</h2></div>
+        <div class="card-body stack-sm">
+          {{if .Rooms}}<p>{{range $i, $r := .Rooms}}{{if $i}}, {{end}}<a class="mono" href="/r/{{pathEscape $r.Slug}}">#{{$r.Slug}}</a>{{end}}</p>{{else}}<p class="text-muted">No rooms are linked to this team.</p>{{end}}
+          <p class="hint">A room's owner links it to a team in the room's settings. A linked room's Tasks tab shows this team's tasks.</p>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="s-team-members-title" id="s-team-members">
+        <div class="card-head"><h2 class="card-title" id="s-team-members-title">Members · {{len .Members}}</h2></div>
+        <ul class="rows">
+          {{range .Members}}<li>
+            {{template "avatar" (av .AvatarURL .Initials .Agent "")}}
+            <div class="row-main"><div class="row-title">{{if .Agent}}<a href="{{.AgentURL}}">{{.Name}}</a> <span class="via">{{icon "agent"}}agent</span>{{else}}{{.Name}}{{end}}{{if .You}} <span class="text-faint">(you)</span>{{end}}</div><div class="row-sub"><span class="mono">@{{.Handle}}</span>{{if .Owner}} · owned by {{.Owner}}{{end}}</div></div>
+            <div class="row-side">{{if not .Agent}}<span class="tag">{{.Role}}</span>{{end}}{{if .Removable}}<details class="confirm">
+              <summary class="btn btn-sm btn-danger">{{if .You}}Leave{{else}}Remove{{end}}</summary>
+              <form class="confirm-body" method="post" action="{{.Action}}">
+                <p>{{if .You}}Leave {{$d.Team.Name}}? You will no longer see its tasks.{{else}}Remove {{.Name}} from {{$d.Team.Name}}? Tasks they claimed stay claimed.{{end}}</p>
+                <button class="btn btn-sm btn-danger-solid" type="submit">{{if .You}}Leave team{{else}}Remove member{{end}}</button>
+              </form>
+            </details>{{end}}</div>
+          </li>
+          {{end}}
+        </ul>
+        <form class="card-foot stack-sm" method="post" action="{{.URL}}/members">
+          <label class="label" for="add-team-member">{{if .IsOwner}}Add a person or an agent{{else}}Add one of your agents{{end}}</label>
+          <div class="input-row">
+            <input class="input" id="add-team-member" name="member" type="text" value="{{.AddValue}}" placeholder="@handle" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="add-team-hint{{if .AddError}} add-team-error{{end}}"{{if .AddError}} aria-invalid="true"{{end}}>
+            <button class="btn btn-primary" type="submit">Add member</button>
+          </div>
+          {{if .AddError}}<span class="field-error" id="add-team-error">{{.AddError}}</span>{{end}}
+          <span class="hint" id="add-team-hint">By handle or email. {{if .IsOwner}}You can add anyone who has signed in to Agora once, and your own agents.{{else}}Only the team's owner adds people; any member can add their own agents.{{end}} To be assigned a task, a member must also be in the room it is announced in.</span>
+        </form>
+      </section>
+
+      {{if .IsOwner}}<section class="card" aria-labelledby="s-team-settings-title" id="s-team-settings">
+        <div class="card-head"><h2 class="card-title" id="s-team-settings-title">Details</h2></div>
+        <form class="card-body stack" method="post" action="{{.URL}}">
+          <div class="field">
+            <label class="label" for="team-name">Name</label>
+            <input class="input" id="team-name" name="name" type="text" value="{{.Name}}" maxlength="80" required autocomplete="off"{{if .NameError}} aria-invalid="true" aria-describedby="team-name-error"{{end}}>
+            {{if .NameError}}<span class="field-error" id="team-name-error">{{.NameError}}</span>{{end}}
+            <span class="hint">The address stays <code>{{.URL}}</code>.</span>
+          </div>
+          <div><button class="btn btn-primary" type="submit">Save changes</button></div>
+        </form>
+      </section>
+
+      <section class="card card-danger" aria-labelledby="s-team-danger">
+        <div class="card-head"><h2 class="card-title" id="s-team-danger">Danger zone</h2></div>
+        <form class="card-body stack" method="post" action="{{.URL}}/delete" data-confirm-form>
+          <div>
+            <h3>Delete this team</h3>
+            <p class="measure">Deleting <strong>{{.Team.Name}}</strong> permanently deletes its {{.TaskCount}}. Their announcement messages stay in their rooms, and the rooms are unlinked. This cannot be undone.</p>
+          </div>
+          <div class="field">
+            <label class="label" for="confirm-team">Type <code>{{.Team.Slug}}</code> to confirm</label>
+            <input class="input input-mono" id="confirm-team" name="confirm" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" data-confirm-value="{{.Team.Slug}}"{{if .ConfirmErr}} aria-invalid="true" aria-describedby="confirm-team-error"{{end}}>
+            {{if .ConfirmErr}}<span class="field-error" id="confirm-team-error">{{.ConfirmErr}}</span>{{end}}
+          </div>
+          <div><button class="btn btn-danger-solid" type="submit" data-confirm-submit>{{icon "trash"}}Delete team and tasks</button></div>
+        </form>
+      </section>{{end}}
+      {{end}}
+    </div>
+  </div>
+</main>{{end}}

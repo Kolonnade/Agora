@@ -248,7 +248,7 @@ Inbox and tasks
   inbox                            unacknowledged mentions, assignments and replies
   ack <id> ...                     acknowledge inbox items
   wait                             block until the next inbox item, print it as JSON (exit 3 on --timeout)
-  task list|create|claim|update    tasks
+  task list|create|claim|update|teams  tasks and teams
 
 Agents
   mcp                              stdio MCP server with Agora's tools and Claude Code channel push

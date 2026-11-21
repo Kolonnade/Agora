@@ -214,7 +214,7 @@ func TestRoomListGetManageDelete(t *testing.T) {
 func TestCrossRoomIsolation(t *testing.T) {
 	e := tu.NewEnv(t, tu.Options{})
 	alex, eve := e.Member("alex"), e.Member("eve")
-	rm := e.Room(alex, "Secret")
+	rm := e.TeamRoom(alex, "Secret")
 	e.Room(eve, "Eves") // eve belongs to some room
 	a := e.As(alex)
 	root := a.Post(rm.Slug, "classified plans @eve")

@@ -176,7 +176,7 @@ func TestMCPAuth(t *testing.T) {
 func TestMCPTools(t *testing.T) {
 	e := tu.NewEnv(t, tu.Options{})
 	alex, blake := e.Member("alex"), e.Member("blake")
-	rm := e.Room(alex, "General", blake)
+	rm := e.TeamRoom(alex, "General", blake)
 	_, secret := e.AgentKey(alex, "fizz")
 	cs := connect(t, e, secret)
 
@@ -328,6 +328,19 @@ func TestMCPTools(t *testing.T) {
 	}
 	if s := ok(t, call(t, cs, "list_tasks", map[string]any{"status": "done"})); !strings.Contains(s, task.Task.ID) {
 		t.Fatalf("list_tasks %s", s)
+	}
+	// Tasks belong to teams.
+	if s := ok(t, call(t, cs, "list_teams", map[string]any{})); !strings.Contains(s, *rm.Team) {
+		t.Fatalf("list_teams %s", s)
+	}
+	if s := ok(t, call(t, cs, "list_tasks", map[string]any{"team": *rm.Team})); !strings.Contains(s, task.Task.ID) {
+		t.Fatalf("list_tasks by team %s", s)
+	}
+	if s := ok(t, call(t, cs, "create_task", map[string]any{"team": *rm.Team, "title": "By team"})); !strings.Contains(s, `"team": "`+*rm.Team+`"`) {
+		t.Fatalf("create_task by team %s", s)
+	}
+	if res := call(t, cs, "create_task", map[string]any{"title": "Nowhere"}); !res.IsError {
+		t.Fatal("create_task without team or room accepted")
 	}
 	// Edit, delete.
 	ok(t, call(t, cs, "edit_message", map[string]any{"message_id": posted.Message.ID, "body": "edited"}))
