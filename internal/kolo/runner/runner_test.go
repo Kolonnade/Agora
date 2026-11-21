@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -56,6 +58,11 @@ type fake struct {
 	// queries.
 	tasks       []map[string]any
 	taskQueries []string
+	// onePerAgent hands out a run only while its agent has none running,
+	// as the server does (ClaimRun); running maps a run id to its agent.
+	onePerAgent bool
+	running     map[string]string
+	claims      int
 }
 
 func newFake(t *testing.T) *fake {
@@ -115,9 +122,18 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"agents": []any{map[string]any{"handle": "elliot"}}, "lease_seconds": 120})
 	case p == "/api/v1/runner/claim":
 		f.mu.Lock()
+		f.claims++
 		var run *Run
-		if len(f.runs) > 0 {
-			run, f.runs = f.runs[0], f.runs[1:]
+		for i, q := range f.runs {
+			if f.onePerAgent && slices.Contains(slices.Collect(maps.Values(f.running)), q.Agent.ID) {
+				continue
+			}
+			run, f.runs = q, slices.Delete(f.runs, i, i+1)
+			if f.running == nil {
+				f.running = map[string]string{}
+			}
+			f.running[run.ID] = run.Agent.ID
+			break
 		}
 		f.mu.Unlock()
 		if run == nil {
@@ -136,6 +152,9 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, 200, map[string]any{"lease_seconds": 120})
 	case strings.HasSuffix(p, "/finish"):
+		f.mu.Lock()
+		delete(f.running, strings.TrimSuffix(strings.TrimPrefix(p, "/api/v1/runner/runs/"), "/finish"))
+		f.mu.Unlock()
 		f.finished <- body
 		writeJSON(w, 200, map[string]any{})
 	case r.Method == "POST" && strings.HasSuffix(p, "/assets"):

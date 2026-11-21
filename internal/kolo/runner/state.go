@@ -33,6 +33,11 @@ type Session struct {
 }
 
 // State is the runner's state file: sessions by "agent/room".
+//
+// Two workers of one runner share the file while the old one drains after
+// `kolo runner reload`, so Get, Put and Forget re-read it under an
+// exclusive lock on state.json.lock: neither worker overwrites the other's
+// sessions.
 type State struct {
 	Path string
 
@@ -43,30 +48,71 @@ type State struct {
 // LoadState reads the state file (a missing file is empty).
 func LoadState(path string) (*State, error) {
 	s := &State{Path: path, Sessions: map[string]Session{}}
-	b, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return s, nil
-	}
-	if err != nil {
+	if err := s.reload(); err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(b, s); err != nil {
-		// A corrupt state file only loses session continuity.
-		s.Sessions = map[string]Session{}
-	}
-	if s.Sessions == nil {
-		s.Sessions = map[string]Session{}
-	}
 	return s, nil
+}
+
+// reload replaces Sessions with the file's. s.mu is held, or s is new.
+func (s *State) reload() error {
+	if s.Path == "" {
+		if s.Sessions == nil {
+			s.Sessions = map[string]Session{}
+		}
+		return nil
+	}
+	b, err := os.ReadFile(s.Path)
+	if errors.Is(err, os.ErrNotExist) {
+		s.Sessions = map[string]Session{}
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var f struct {
+		Sessions map[string]Session `json:"sessions"`
+	}
+	// A corrupt state file only loses session continuity.
+	if json.Unmarshal(b, &f) != nil || f.Sessions == nil {
+		f.Sessions = map[string]Session{}
+	}
+	s.Sessions = f.Sessions
+	return nil
+}
+
+// locked runs fn with s.mu held and, when the state has a file, with the
+// file locked against other processes and freshly read.
+func (s *State) locked(fn func() error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.Path == "" {
+		return fn()
+	}
+	if err := os.MkdirAll(filepath.Dir(s.Path), 0o700); err != nil {
+		return err
+	}
+	unlock, err := lockFile(s.Path + ".lock")
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := s.reload(); err != nil {
+		return err
+	}
+	return fn()
 }
 
 func sessionKey(agent, room string) string { return agent + "/" + room }
 
 // Get returns the session for an agent in a room, if it used runtime rt.
 func (s *State) Get(agent, room, rt string) (Session, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	ss, ok := s.Sessions[sessionKey(agent, room)]
+	var ss Session
+	var ok bool
+	_ = s.locked(func() error {
+		ss, ok = s.Sessions[sessionKey(agent, room)]
+		return nil
+	})
 	if !ok || ss.Runtime != rt || ss.SessionID == "" {
 		return Session{}, false
 	}
@@ -75,19 +121,19 @@ func (s *State) Get(agent, room, rt string) (Session, bool) {
 
 // Put records a session and saves the file.
 func (s *State) Put(agent, room string, ss Session) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	ss.UpdatedAt = time.Now().UTC()
-	s.Sessions[sessionKey(agent, room)] = ss
-	return s.save()
+	return s.locked(func() error {
+		ss.UpdatedAt = time.Now().UTC()
+		s.Sessions[sessionKey(agent, room)] = ss
+		return s.save()
+	})
 }
 
 // Forget drops a session and saves the file.
 func (s *State) Forget(agent, room string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.Sessions, sessionKey(agent, room))
-	return s.save()
+	return s.locked(func() error {
+		delete(s.Sessions, sessionKey(agent, room))
+		return s.save()
+	})
 }
 
 func (s *State) save() error {

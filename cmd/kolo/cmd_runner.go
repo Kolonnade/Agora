@@ -9,23 +9,41 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
+	"github.com/Kolonnade/Agora/internal/kolo/config"
 	"github.com/Kolonnade/Agora/internal/kolo/daemon"
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
 	"github.com/Kolonnade/Agora/internal/kolo/update"
 )
 
 const helpRunner = `usage: kolo runner [--profile name] [--name NAME] [--concurrency 3] [--timeout 20m]
+                   [--drain-timeout DURATION]
                    [--runtime claude,codex,opencode] [--dir DIR] [--env NAME ...]
                    [--pass-env NAME ...] [--no-full-from-others=false] [--unsandboxed-shell]
                    [--workspace DIR] [--workspace-for HANDLE=DIR ...] [--workspace-deny GLOB ...] [--workspace-allow GLOB ...]
                    [--codex-network] [--allow-host HOST ...] [--outer-sandbox=false]
                    [--sandbox-read PATH ...] [--sandbox-write PATH ...]
                    [--print-launchd | --print-systemd]
+       kolo runner reload [--profile name] [--no-wait]
+       kolo runner status [--profile name] [--json]
+
+Reloading. kolo runner is a small parent process (what launchd or systemd
+runs) and a worker process that does the work below. kolo runner reload
+(or SIGHUP to the parent, or systemctl --user reload kolo-runner) starts a
+new worker with the saved settings and the kolo on disk; once it has
+reported to Agora, the old worker stops claiming, finishes its runs in
+progress and exits. No run is interrupted. Runs the old worker still has
+after --drain-timeout (default: --timeout) are stopped and reported.
+Save settings with kolo config set --runner-NAME VALUE (any flag below
+but the workspace ones, which have their own); flags on the command line
+override saved ones. kolo update reloads the runner after installing.
+kolo runner status shows the parent, its workers and their runs.
 
 Runs hosted Agora agents on this machine. The profile's key needs the
 agents:run scope; the runner serves the agents owned by the key's member.
@@ -115,57 +133,105 @@ and the messages System 1 chose, so nothing lasting is lost.
 the runner running.
 `
 
-func cmdRunner(a *app, args []string) error {
+// runnerOpts are kolo runner's flags.
+type runnerOpts struct {
+	name, timeout, drainTimeout, dir, workspace *string
+	concurrency, sessTurns, sessChars           *int
+	noFullFromOthers, unsandboxed, codexNet     *bool
+	outer, launchd, systemd                     *bool
+	rts, envs, passEnv, agentEnv, agentSecret   list
+	wsFor, wsDeny, wsAllow                      list
+	allowHosts, sbRead, sbWrite                 list
+
+	// Checked and derived values (check).
+	to, drainTo time.Duration
+	only        []string
+	agentEnvMap map[string][]string
+}
+
+func newRunnerFlags() (*flags, *runnerOpts) {
 	f := newFlags("runner")
-	name := f.String("name", "", "runner name shown in Agora (default: host name)")
-	concurrency := f.Int("concurrency", 3, "most runs at once")
-	timeout := f.String("timeout", "20m", "stop a run after this long")
-	sessTurns := f.Int("session-turns", runner.DefaultSessionTurns, "start a fresh CLI session for an agent in a room after this many turns (0: never)")
-	sessChars := f.Int("session-chars", runner.DefaultSessionChars, "start a fresh CLI session once the prompts and replies of one have reached this many characters (0: never)")
-	dir := f.String("dir", "", "runner directory (default ~/.local/share/agora-runner)")
-	var rts, envs list
-	f.Var(&rts, "runtime", "offer only these runtimes (repeatable or comma-separated)")
-	f.Var(&envs, "env", "pass this non-secret environment variable to the CLIs (repeatable)")
-	var passEnv, agentEnv, agentSecretEnv list
-	f.Var(&passEnv, "pass-env", "pass this secret environment variable to agents with full access (repeatable)")
-	f.Var(&agentEnv, "agent-env", "HANDLE=NAME[=VALUE][,...]: pass these environment variables to this agent's runs (repeatable)")
-	f.Var(&agentSecretEnv, "agent-secret-env", "HANDLE=NAME[,NAME...]: like --agent-env, for names that look secret; values come from the runner's environment (repeatable)")
-	noFullFromOthers := f.Bool("no-full-from-others", true, "run full-access agents at workspace access when someone other than the owner woke them")
-	unsandboxed := f.Bool("unsandboxed-shell", false, "without the outer sandbox, let OpenCode workspace agents run shell commands")
-	workspace := f.String("workspace", "", "the directory agents work in, e.g. ~/Developer (default: a private directory per agent)")
-	var wsFor, wsDeny, wsAllow, allowHosts, sbRead, sbWrite list
-	f.Var(&wsFor, "workspace-for", "HANDLE=DIR: this agent's workspace (repeatable)")
-	f.Var(&wsDeny, "workspace-deny", "a glob agents may never read, write or upload (repeatable)")
-	f.Var(&wsAllow, "workspace-allow", "a glob inside the workspace the deny list doesn't cover in the outer sandbox, e.g. **/.venv/** (repeatable)")
-	codexNet := f.Bool("codex-network", false, "give Codex agents open network access (git push, package installs)")
-	outer := f.Bool("outer-sandbox", true, "confine every CLI in the runner's own sandbox (Seatbelt on macOS, bubblewrap on Linux)")
-	f.Var(&allowHosts, "allow-host", "another host runs may reach through the outer sandbox (repeatable; *.example.com for subdomains)")
-	f.Var(&sbRead, "sandbox-read", "another home path the outer sandbox lets CLIs read (repeatable)")
-	f.Var(&sbWrite, "sandbox-write", "another home path the outer sandbox lets CLIs read and write (repeatable)")
-	launchd := f.Bool("print-launchd", false, "print a launchd LaunchAgent plist")
-	systemd := f.Bool("print-systemd", false, "print a systemd user unit")
-	if pos, err := f.parse(args); err != nil {
-		return err
-	} else if len(pos) > 0 {
-		return usagef("unexpected argument %q", pos[0])
+	o := &runnerOpts{}
+	o.name = f.String("name", "", "runner name shown in Agora (default: host name)")
+	o.concurrency = f.Int("concurrency", 3, "most runs at once")
+	o.timeout = f.String("timeout", "20m", "stop a run after this long")
+	o.drainTimeout = f.String("drain-timeout", "", "on reload, stop the old worker's runs still going after this long (default: --timeout)")
+	o.sessTurns = f.Int("session-turns", runner.DefaultSessionTurns, "start a fresh CLI session for an agent in a room after this many turns (0: never)")
+	o.sessChars = f.Int("session-chars", runner.DefaultSessionChars, "start a fresh CLI session once the prompts and replies of one have reached this many characters (0: never)")
+	o.dir = f.String("dir", "", "runner directory (default ~/.local/share/agora-runner)")
+	f.Var(&o.rts, "runtime", "offer only these runtimes (repeatable or comma-separated)")
+	f.Var(&o.envs, "env", "pass this non-secret environment variable to the CLIs (repeatable)")
+	f.Var(&o.passEnv, "pass-env", "pass this secret environment variable to agents with full access (repeatable)")
+	f.Var(&o.agentEnv, "agent-env", "HANDLE=NAME[=VALUE][,...]: pass these environment variables to this agent's runs (repeatable)")
+	f.Var(&o.agentSecret, "agent-secret-env", "HANDLE=NAME[,NAME...]: like --agent-env, for names that look secret; values come from the runner's environment (repeatable)")
+	o.noFullFromOthers = f.Bool("no-full-from-others", true, "run full-access agents at workspace access when someone other than the owner woke them")
+	o.unsandboxed = f.Bool("unsandboxed-shell", false, "without the outer sandbox, let OpenCode workspace agents run shell commands")
+	o.workspace = f.String("workspace", "", "the directory agents work in, e.g. ~/Developer (default: a private directory per agent)")
+	f.Var(&o.wsFor, "workspace-for", "HANDLE=DIR: this agent's workspace (repeatable)")
+	f.Var(&o.wsDeny, "workspace-deny", "a glob agents may never read, write or upload (repeatable)")
+	f.Var(&o.wsAllow, "workspace-allow", "a glob inside the workspace the deny list doesn't cover in the outer sandbox, e.g. **/.venv/** (repeatable)")
+	o.codexNet = f.Bool("codex-network", false, "give Codex agents open network access (git push, package installs)")
+	o.outer = f.Bool("outer-sandbox", true, "confine every CLI in the runner's own sandbox (Seatbelt on macOS, bubblewrap on Linux)")
+	f.Var(&o.allowHosts, "allow-host", "another host runs may reach through the outer sandbox (repeatable; *.example.com for subdomains)")
+	f.Var(&o.sbRead, "sandbox-read", "another home path the outer sandbox lets CLIs read (repeatable)")
+	f.Var(&o.sbWrite, "sandbox-write", "another home path the outer sandbox lets CLIs read and write (repeatable)")
+	o.launchd = f.Bool("print-launchd", false, "print a launchd LaunchAgent plist")
+	o.systemd = f.Bool("print-systemd", false, "print a systemd user unit")
+	return f, o
+}
+
+// savableRunnerFlag reports whether `kolo config set --runner-NAME` can
+// store the runner flag NAME. The workspace flags have their own config
+// set flags; the rest are not settings.
+func savableRunnerFlag(name string) bool {
+	switch name {
+	case "profile", "print-launchd", "print-systemd",
+		"workspace", "workspace-for", "workspace-deny", "workspace-allow", "codex-network":
+		return false
 	}
-	if *concurrency < 1 {
+	return true
+}
+
+// applySaved sets the saved runner flags that the command line did not.
+func applySaved(f *flags, saved map[string][]string) error {
+	given := map[string]bool{}
+	f.Visit(func(fl *flagSetFlag) { given[fl.Name] = true })
+	for _, n := range slices.Sorted(maps.Keys(saved)) {
+		if given[n] || !savableRunnerFlag(n) || f.Lookup(n) == nil {
+			continue
+		}
+		for _, v := range saved[n] {
+			if err := f.Set(n, v); err != nil {
+				return usagef("saved runner setting --%s %q: %v (change it with kolo config set --runner-%s)", n, v, err, n)
+			}
+		}
+	}
+	return nil
+}
+
+// check validates the flags that need no server, filling in the derived
+// values.
+func (o *runnerOpts) check() error {
+	if *o.concurrency < 1 {
 		return usagef("--concurrency must be at least 1")
 	}
-	if *sessTurns < 0 || *sessChars < 0 {
+	if *o.sessTurns < 0 || *o.sessChars < 0 {
 		return usagef("--session-turns and --session-chars can't be negative")
 	}
-	for _, n := range envs {
+	for _, n := range o.envs {
 		if runner.SecretName(n) {
 			return usagef("--env %s looks like a secret; use --pass-env %s, which passes it only to agents with full access", n, n)
 		}
 	}
-	to, err := parseTimeout(*timeout)
-	if err != nil {
+	var err error
+	if o.to, err = parseTimeout(*o.timeout); err != nil {
 		return usagef("--timeout: %v", err)
 	}
-	var only []string
-	for _, v := range rts {
+	if o.drainTo, err = parseTimeout(*o.drainTimeout); err != nil {
+		return usagef("--drain-timeout: %v", err)
+	}
+	o.only = nil
+	for _, v := range o.rts {
 		for _, r := range strings.Split(v, ",") {
 			r = strings.TrimSpace(r)
 			if r == "" {
@@ -174,56 +240,15 @@ func cmdRunner(a *app, args []string) error {
 			if !slices.Contains(runner.AllRuntimes, r) {
 				return usagef("--runtime: unknown runtime %q (claude, codex or opencode)", r)
 			}
-			only = append(only, r)
+			o.only = append(o.only, r)
 		}
 	}
-	if *launchd || *systemd {
-		return printRunnerService(a, *launchd, args)
-	}
-	c, res, err := a.client(f)
-	if err != nil {
-		return err
-	}
-	host, _ := os.Hostname()
-	host = strings.TrimSuffix(host, ".local")
-	n := strings.TrimSpace(*name)
-	if n == "" {
-		n = host
-		if i := strings.IndexByte(n, '.'); i > 0 {
-			n = n[:i]
-		}
-	}
-	d := *dir
-	if strings.HasPrefix(d, "~/") {
-		if h, err := os.UserHomeDir(); err == nil {
-			d = filepath.Join(h, d[2:])
-		}
-	}
-	logger := log.New(a.stderr, "kolo runner: ", log.LstdFlags)
-	home, _ := os.UserHomeDir()
-	ws, wsMap, deny, allow := "", map[string]string{}, []string{}, []string{}
-	cnet := *codexNet
-	if rs := res.Profile; rs != nil && rs.Runner != nil {
-		ws, deny, cnet = rs.Runner.Workspace, append(deny, rs.Runner.WorkspaceDeny...), cnet || rs.Runner.CodexNetwork
-		allow = append(allow, rs.Runner.WorkspaceAllow...)
-		for h, dd := range rs.Runner.WorkspaceFor {
-			wsMap[h] = dd
-		}
-	}
-	if *workspace != "" {
-		ws = *workspace
-	}
-	if ws != "" {
-		if ws, err = runner.CheckWorkspace(ws, home); err != nil {
-			return usagef("--workspace: %v", err)
-		}
-	}
-	agentEnvMap := map[string][]string{}
+	o.agentEnvMap = map[string][]string{}
 	for _, set := range []struct {
 		flag   string
 		vals   list
 		secret bool
-	}{{"--agent-env", agentEnv, false}, {"--agent-secret-env", agentSecretEnv, true}} {
+	}{{"--agent-env", o.agentEnv, false}, {"--agent-secret-env", o.agentSecret, true}} {
 		for _, kv := range set.vals {
 			h, names, ok := strings.Cut(kv, "=")
 			h = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(h), "@"))
@@ -239,12 +264,130 @@ func cmdRunner(a *app, args []string) error {
 				if err := runner.CheckAgentEnv(n, set.secret); err != nil {
 					return usagef("%s @%s: %v", set.flag, h, err)
 				}
-				agentEnvMap[h] = slices.DeleteFunc(agentEnvMap[h], func(x string) bool { return x == n || strings.HasPrefix(x, n+"=") })
-				agentEnvMap[h] = append(agentEnvMap[h], e)
+				o.agentEnvMap[h] = slices.DeleteFunc(o.agentEnvMap[h], func(x string) bool { return x == n || strings.HasPrefix(x, n+"=") })
+				o.agentEnvMap[h] = append(o.agentEnvMap[h], e)
 			}
 		}
 	}
-	for _, kv := range wsFor {
+	for _, g := range o.wsAllow {
+		if err := runner.CheckWorkspaceAllow(g); err != nil {
+			return usagef("--workspace-allow: %v", err)
+		}
+	}
+	return nil
+}
+
+// savedRunner returns the profile's saved runner settings, if any.
+func savedRunner(a *app, f *flags) *config.Runner {
+	st, err := a.openStore()
+	if err != nil {
+		return nil
+	}
+	file, err := st.Load()
+	if err != nil {
+		return nil
+	}
+	if p := file.Profiles[a.profileName(f, file)]; p != nil {
+		return p.Runner
+	}
+	return nil
+}
+
+// Environment of a worker process (see runner.WorkerLink).
+const (
+	envRunnerWorker = "KOLO_RUNNER_WORKER"
+	envRunnerStatus = "KOLO_RUNNER_STATUS"
+)
+
+func cmdRunner(a *app, args []string) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "reload":
+			return runnerReload(a, args[1:])
+		case "status":
+			return runnerStatus(a, args[1:])
+		}
+	}
+	f, o := newRunnerFlags()
+	if pos, err := f.parse(args); err != nil {
+		return err
+	} else if len(pos) > 0 {
+		return usagef("unexpected argument %q", pos[0])
+	}
+	saved := savedRunner(a, f)
+	if saved != nil {
+		if err := applySaved(f, saved.Flags); err != nil {
+			return err
+		}
+	}
+	if err := o.check(); err != nil {
+		return err
+	}
+	if *o.launchd || *o.systemd {
+		return printRunnerService(a, *o.launchd, args)
+	}
+	worker := os.Getenv(envRunnerWorker) != ""
+	if !worker && runner.ReloadSupported {
+		return runnerParent(a, f, o)
+	}
+	var link *runner.WorkerLink
+	if worker {
+		link = &runner.WorkerLink{In: a.stdin, Out: runner.WorkerEvents(), StatusPath: os.Getenv(envRunnerStatus), Pid: os.Getpid()}
+		os.Unsetenv(envRunnerWorker)
+		os.Unsetenv(envRunnerStatus)
+		// SIGHUP is for the parent; a hangup of the terminal reaches it.
+		signal.Ignore(syscall.SIGHUP)
+	}
+	return runnerWorker(a, f, o, saved, link)
+}
+
+// runnerWorker is the runner's work: today's `kolo runner`, run by the
+// parent as a worker process (link set), or in this process.
+func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *runner.WorkerLink) error {
+	c, res, err := a.client(f)
+	if err != nil {
+		return err
+	}
+	host, _ := os.Hostname()
+	host = strings.TrimSuffix(host, ".local")
+	n := strings.TrimSpace(*o.name)
+	if n == "" {
+		n = host
+		if i := strings.IndexByte(n, '.'); i > 0 {
+			n = n[:i]
+		}
+	}
+	d := *o.dir
+	if strings.HasPrefix(d, "~/") {
+		if h, err := os.UserHomeDir(); err == nil {
+			d = filepath.Join(h, d[2:])
+		}
+	}
+	prefix := "kolo runner: "
+	if link != nil {
+		prefix = fmt.Sprintf("kolo runner [%d]: ", os.Getpid())
+	}
+	logger := log.New(a.stderr, prefix, log.LstdFlags)
+	home, _ := os.UserHomeDir()
+	ws, wsMap, deny, allow := "", map[string]string{}, []string{}, []string{}
+	cnet := *o.codexNet
+	if rs := res.Profile; rs != nil && rs.Runner != nil {
+		ws, deny, cnet = rs.Runner.Workspace, append(deny, rs.Runner.WorkspaceDeny...), cnet || rs.Runner.CodexNetwork
+		allow = append(allow, rs.Runner.WorkspaceAllow...)
+		for h, dd := range rs.Runner.WorkspaceFor {
+			wsMap[h] = dd
+		}
+	}
+	if *o.workspace != "" {
+		ws = *o.workspace
+	}
+	if ws != "" {
+		if ws, err = runner.CheckWorkspace(ws, home); err != nil {
+			return usagef("--workspace: %v", err)
+		}
+	}
+	agentEnvMap := o.agentEnvMap
+	for _, kv := range o.wsFor {
 		h, dd, err := parseWorkspaceFor(kv, home)
 		if err != nil {
 			return err
@@ -256,11 +399,8 @@ func cmdRunner(a *app, args []string) error {
 			return usagef("workspace for @%s: %v", h, err)
 		}
 	}
-	deny = append(deny, wsDeny...)
-	for _, g := range wsAllow {
-		if err := runner.CheckWorkspaceAllow(g); err != nil {
-			return usagef("--workspace-allow: %v", err)
-		}
+	deny = append(deny, o.wsDeny...)
+	for _, g := range o.wsAllow {
 		allow = append(allow, strings.TrimSpace(g))
 	}
 	expand := func(ps []string) []string {
@@ -271,7 +411,7 @@ func cmdRunner(a *app, args []string) error {
 		return out
 	}
 	mech := ""
-	if *outer {
+	if *o.outer {
 		m, err := runner.OuterSandbox(a.ctx)
 		if err != nil {
 			return fmt.Errorf("the outer sandbox is unavailable: %v. Runs would not be confined, so the runner will not start. Fix it, or start with --outer-sandbox=false to rely on each CLI's own sandbox (Codex can then read your home folder)", err)
@@ -283,25 +423,26 @@ func cmdRunner(a *app, args []string) error {
 		Name:           n,
 		Hostname:       host,
 		Version:        versionString(),
-		Concurrency:    *concurrency,
-		Timeout:        to,
-		SessionTurns:   *sessTurns,
-		SessionChars:   *sessChars,
+		Concurrency:    *o.concurrency,
+		Timeout:        o.to,
+		DrainTimeout:   o.drainTo,
+		SessionTurns:   *o.sessTurns,
+		SessionChars:   *o.sessChars,
 		Dir:            d,
-		Detector:       &runner.Detector{Only: only},
-		ExtraEnv:       envs,
-		PassEnv:        passEnv,
+		Detector:       &runner.Detector{Only: o.only},
+		ExtraEnv:       o.envs,
+		PassEnv:        o.passEnv,
 		AgentEnv:       agentEnvMap,
-		Policy:         runner.Policy{FullFromOthers: !*noFullFromOthers, UnsandboxedShell: *unsandboxed},
+		Policy:         runner.Policy{FullFromOthers: !*o.noFullFromOthers, UnsandboxedShell: *o.unsandboxed},
 		Workspace:      ws,
 		WorkspaceFor:   wsMap,
 		WorkspaceDeny:  deny,
 		WorkspaceAllow: allow,
 		CodexNetwork:   cnet,
-		AllowHosts:     allowHosts,
+		AllowHosts:     o.allowHosts,
 		Outer:          mech,
-		SandboxRead:    expand(sbRead),
-		SandboxWrite:   expand(sbWrite),
+		SandboxRead:    expand(o.sbRead),
+		SandboxWrite:   expand(o.sbWrite),
 		Home:           home,
 		Logf:           func(format string, args ...any) { logger.Printf(format, args...) },
 		UpdateAvailable: func(ctx context.Context) (bool, error) {
@@ -312,21 +453,44 @@ func cmdRunner(a *app, args []string) error {
 			return !st.Current(), nil
 		},
 	}
-	if to == 0 {
+	if o.to == 0 {
 		r.Timeout = 24 * time.Hour
 	}
 	logger.Printf("%s as profile %q at %s", n, res.Name, res.URL)
 	if w := plainHTTPWarning(res.URL); w != "" {
 		logger.Printf("%s", w)
 	}
-	if !*noFullFromOthers {
+	if !*o.noFullFromOthers {
 		logger.Printf("WARNING: --no-full-from-others=false: agents with full access keep it when other people or their agents wake them")
 	}
-	if *unsandboxed {
+	if *o.unsandboxed {
 		logger.Printf("WARNING: --unsandboxed-shell: OpenCode agents with workspace access can run shell commands without a sandbox")
 	}
-	if len(passEnv) > 0 {
-		logger.Printf("passing %s to agents with full access", strings.Join(passEnv, ", "))
+	if len(o.passEnv) > 0 {
+		logger.Printf("passing %s to agents with full access", strings.Join(o.passEnv, ", "))
+	}
+	if saved != nil && len(saved.Flags) > 0 {
+		logger.Printf("saved settings: %s", savedFlagsString(saved.Flags))
+	}
+	if link != nil {
+		dt := r.DrainTimeout
+		if dt <= 0 {
+			dt = r.Timeout
+		}
+		var rts []string
+		if len(o.only) > 0 {
+			rts = append(rts, "runtimes "+strings.Join(o.only, ","))
+		}
+		if ws != "" {
+			rts = append(rts, "workspace "+ws)
+		}
+		if mech != "" {
+			rts = append(rts, "outer sandbox "+mech)
+		} else {
+			rts = append(rts, "no outer sandbox")
+		}
+		link.Attach(r, runner.WorkerInfo{Version: r.Version, Concurrency: r.Concurrency, Timeout: r.Timeout.String(),
+			DrainTimeout: dt.String(), Settings: strings.Join(rts, ", ")})
 	}
 	for _, h := range slices.Sorted(maps.Keys(agentEnvMap)) {
 		var names []string
@@ -387,7 +551,9 @@ func printRunnerService(a *app, launchd bool, args []string) error {
 	lines := strings.Split(sd, "\n")
 	for i, l := range lines {
 		if strings.HasPrefix(l, "ExecStart=") {
-			lines[i] = "ExecStart=" + systemdQuote(exe) + " " + strings.Join(q, " ")
+			// systemctl --user reload kolo-runner swaps in a new worker
+			// without stopping runs (kolo runner reload).
+			lines[i] = "ExecStart=" + systemdQuote(exe) + " " + strings.Join(q, " ") + "\nExecReload=/bin/kill -HUP $MAINPID"
 		}
 		if strings.HasPrefix(l, "Description=") {
 			lines[i] = "Description=kolo runner (Agora hosted agents)"

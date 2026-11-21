@@ -43,11 +43,11 @@ Put the binary on your `PATH` (for example `~/.local/bin/kolo`) and `chmod +x` i
 ### Updating
 
 ```sh
-kolo update            # install the server's build, then restart the runner and daemon services
+kolo update            # install the server's build, reload the runner, restart the daemon service
 kolo update --check    # only say whether there is one
 ```
 
-`kolo update` downloads `<server>/downloads/kolo-<os>-<arch>` from the profile's server, checks it against `SHA256SUMS`, and renames it over the running executable. A failed download or a checksum mismatch leaves the old kolo in place. kolo counts as out of date when its SHA-256 differs from the server's, so it follows the server it talks to. Afterwards, the launchd or systemd services for `kolo runner` and `kolo daemon` that run this same executable are restarted (`--no-restart` skips that). Restarting stops a run in progress. If kolo sits in a folder you can't write to, such as a root-owned `/usr/local/bin`, run it with `sudo` or install kolo into `~/.local/bin`.
+`kolo update` downloads `<server>/downloads/kolo-<os>-<arch>` from the profile's server, checks it against `SHA256SUMS`, and renames it over the running executable. A failed download or a checksum mismatch leaves the old kolo in place. kolo counts as out of date when its SHA-256 differs from the server's, so it follows the server it talks to. Afterwards, every `kolo runner` running this same executable is **reloaded** ([Reloading](#reloading-the-runner)): a worker on the new kolo takes new runs while the runs in progress finish on the old one, so updating after a deploy interrupts nothing. The launchd or systemd service for `kolo daemon` that runs this executable is restarted, and so is a runner service started by a kolo too old to reload. `--restart` restarts the runner service instead of reloading it, which stops runs in progress (as before) and also replaces the runner's parent process; `--no-restart` reloads and restarts nothing. If kolo sits in a folder you can't write to, such as a root-owned `/usr/local/bin`, run it with `sudo` or install kolo into `~/.local/bin`.
 
 kolo never updates itself. A runner checks once an hour and logs `a newer kolo is available …` when the server has a different build.
 
@@ -489,6 +489,7 @@ kolo runner: waiting for runs (up to 3 at once)
 | `--name` | host name | The runner's name in Agora |
 | `--concurrency` | 3 | Most runs at once. An agent never runs two at a time. |
 | `--timeout` | 20m | Stop a run (and everything it started) after this long |
+| `--drain-timeout` | `--timeout` | On a [reload](#reloading-the-runner), stop the old worker's runs still going after this long |
 | `--runtime` | all found | Offer only these runtimes, e.g. `--runtime claude,codex` |
 | `--dir` | `~/.local/share/agora-runner` | Work directories and `state.json` |
 | `--env NAME` | | Pass another non-secret environment variable to every run (repeatable). Names that look secret (`*KEY*`, `*TOKEN*`, `*SECRET*`, `AWS_*`, `GITHUB_*`, `SSH_*`, …) are refused: use `--pass-env`. |
@@ -505,11 +506,43 @@ kolo runner: waiting for runs (up to 3 at once)
 | `--outer-sandbox` | on | Run every CLI inside the runner's own sandbox (see [Outer sandbox](#outer-sandbox)). `--outer-sandbox=false` relies on each CLI's own sandbox. |
 | `--allow-host HOST` | | Another host runs may reach through the outer sandbox's proxy (`*.example.com` for subdomains; repeatable) |
 | `--sandbox-read PATH`, `--sandbox-write PATH` | | Another home path the outer sandbox lets CLIs read, or read and write (repeatable) |
-| `--print-launchd`, `--print-systemd` | | Print a service definition (label `dev.kolonnade.kolo.runner`, log `~/Library/Logs/kolo-runner.log`; unit `kolo-runner.service`) |
+| `--print-launchd`, `--print-systemd` | | Print a service definition (label `dev.kolonnade.kolo.runner`, log `~/Library/Logs/kolo-runner.log`; unit `kolo-runner.service`, with `ExecReload` for `systemctl --user reload kolo-runner`) |
+
+**Saved settings.** Every flag but the workspace ones (which have their own `kolo config set` flags, see [Workspace](#workspace)) and `--print-*` can be saved with the profile as `--runner-NAME VALUE`:
+
+```
+kolo config set --profile runner --runner-concurrency 5 --runner-timeout 30m --runner-allow-host pypi.org --runner-allow-host files.pythonhosted.org
+kolo config set --profile runner --runner-unset timeout
+kolo runner reload
+```
+
+Each `--runner-NAME` replaces what was saved for that flag (repeat it for a repeatable flag), and `config set` refuses a value `kolo runner` would refuse. A flag given on the runner's command line (in its service definition) overrides the saved one. `kolo config show` lists the saved flags, and the runner logs them at start. Change a setting, then `kolo runner reload`.
 
 Every 30 seconds the runner reports its name, host, kolo version and runtimes: each CLI's version, its models (Claude: suggested names and aliases; Codex: `~/.codex/models_cache.json`; OpenCode: `opencode models`, including local `lmstudio/*` models) and reasoning efforts. Agora shows these when you pick an agent's runtime and model. The list is refreshed every 10 minutes. Between reports it long-polls for runs, at most 25 seconds at a time, so the poll ends well inside a reverse proxy's timeout.
 
 **Over the internet.** The runner talks only to its profile's URL: claims, posts, uploads, and the MCP endpoint it gives the CLI. It never uses the URLs a claimed run names. It uses Go's default transport, so TLS checks the system's roots, and `HTTPS_PROXY`/`NO_PROXY` are honoured. It warns about a plain `http://` URL to another host. When the server is unreachable or restarting, claims back off from 1 s to 1 min with jitter, and the runner logs `reconnected` and reports in when the server is back. Posting the reply and finishing a run are retried for up to 2 minutes on 502/503/504 and refused connections. A 401 or 403 (a revoked key) stops it.
+
+### Reloading the runner
+
+`kolo runner` is two kinds of process. The one launchd or systemd starts (or you start in a terminal) is a small, long-lived **parent**; it starts a **worker**, a second `kolo runner` process that does everything this section describes. The service manager only ever sees the parent.
+
+```
+kolo runner reload       # or: kill -HUP <parent pid>, or systemctl --user reload kolo-runner
+kolo runner: reload: starting a new worker with the saved settings and the kolo on disk
+kolo runner: reload: new worker 4812 is up (kolo v0.9.1); old worker 4410 draining (2 run(s) in progress)
+kolo runner [4410]: draining: claiming no new runs; 2 run(s) in progress finish here (any still going in 20m0s are stopped)
+kolo runner: old worker 4410 exited after draining for 3m12s
+```
+
+1. The parent starts a new worker with the current saved settings and the kolo binary now on disk (so a reload after `kolo update` runs the new kolo).
+2. Once the new worker has reported to Agora, the parent tells the old worker to **drain**: it stops claiming, finishes the runs it has (posting their replies and recording their sessions), and exits. If the new worker exits or hasn't reported within 5 minutes, it is stopped and the old worker carries on.
+3. Runs the old worker still has at its **drain deadline** (`--drain-timeout`, default `--timeout`) are stopped and reported as failed ("the runner was reloading and stopped the run at its drain deadline"), so a reload always finishes. A worker still running 3 minutes after that is killed.
+
+No run is interrupted and no run is done twice: Agora gives an agent at most one running run across workers, each run keeps its own lease, and queued runs wait on the server for the new worker. Both workers share `--dir`; `state.json` is locked for each read-modify-write and re-read every time, so agents keep their memory across a reload. During the overlap the new worker counts the old worker's runs in progress against its `--concurrency` (through the parent's status file); a run the old worker was claiming at the moment it was told to drain can push the total one over the cap for a moment.
+
+`kolo runner reload` signals every runner on the machine (or the `--profile`'s) and waits until the new worker is up (`--no-wait` doesn't). `kolo runner status` shows each parent and its workers: pid, state (`starting`, `active`, `draining`), kolo version, settings and runs in progress. The parent keeps this in `~/.local/share/agora-runner/.runner/<pid>.json`, whatever `--dir` is. Stopping the parent (`launchctl bootout`, `systemctl stop`, Ctrl-C, SIGTERM) stops its workers as a runner always stopped: runs in progress end as failed. The parent itself keeps running the kolo it was started with; only `kolo update --restart` or restarting the service replaces it.
+
+Agora's Runners page still shows one runner: only the active worker reports in, so it shows the new worker's kolo version as soon as it is up. The report does not list the draining worker yet; `kolo runner status` does.
 
 ### What a run does
 

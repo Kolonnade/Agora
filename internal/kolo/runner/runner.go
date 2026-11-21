@@ -105,10 +105,27 @@ type Runner struct {
 	// os.Environ()).
 	Environ []string
 
-	state   *State
-	mu      sync.Mutex
-	agentMu map[string]*sync.Mutex
-	agents  string // last reported served agents, for logging changes
+	// Drain, once closed, makes Run stop claiming, let the runs in progress
+	// finish, and return nil: the old worker's part in `kolo runner
+	// reload`. Runs still going DrainTimeout (default Timeout) after the
+	// drain began are stopped and reported as such.
+	Drain        <-chan struct{}
+	DrainTimeout time.Duration
+	// OnReady is called once, after the first heartbeat the server took.
+	OnReady func()
+	// OnRuns is called with the runs in progress whenever they change.
+	OnRuns func([]RunInfo)
+	// OtherRuns counts the runs another worker of this runner has in
+	// progress (an old one draining), which count against Concurrency.
+	OtherRuns func() int
+
+	state     *State
+	readyOnce sync.Once
+	inflight  map[string]RunInfo
+	notifyMu  sync.Mutex
+	mu        sync.Mutex
+	agentMu   map[string]*sync.Mutex
+	agents    string // last reported served agents, for logging changes
 	// ownAgents are the ids of the agents this runner serves: the owner's.
 	ownAgents map[string]bool
 	// urlNoted is set once the server's own URL was found to differ.
@@ -144,14 +161,22 @@ func fatal(err error) bool {
 	return client.IsStatus(err, http.StatusUnauthorized) || client.IsStatus(err, http.StatusForbidden)
 }
 
-// Run serves until ctx ends. It returns an error only if the key cannot
-// run agents.
+// errDrainDeadline stops the runs a draining worker still has at its
+// deadline.
+var errDrainDeadline = errors.New("the drain deadline passed")
+
+// Run serves until ctx ends, which stops the runs in progress, or until
+// Drain is closed and the runs in progress have finished. It returns an
+// error only if the key cannot run agents.
 func (r *Runner) Run(ctx context.Context) error {
 	if r.Concurrency <= 0 {
 		r.Concurrency = 3
 	}
 	if r.Timeout <= 0 {
 		r.Timeout = 20 * time.Minute
+	}
+	if r.DrainTimeout <= 0 {
+		r.DrainTimeout = r.Timeout
 	}
 	if r.ClaimWait <= 0 {
 		r.ClaimWait = 25
@@ -191,6 +216,22 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 	r.state = st
 	r.agentMu = map[string]*sync.Mutex{}
+	r.mu.Lock()
+	r.inflight = map[string]RunInfo{}
+	r.mu.Unlock()
+
+	// claimCtx ends when the worker drains: no more claims, runner
+	// heartbeats or update checks. runCtx, which the runs use, ends with
+	// ctx or at the drain deadline.
+	claimCtx, stopClaims := context.WithCancel(ctx)
+	defer stopClaims()
+	runCtx, stopRuns := context.WithCancelCause(ctx)
+	defer stopRuns(nil)
+	finished := make(chan struct{})
+	defer close(finished)
+	if r.Drain != nil {
+		go r.drain(claimCtx, stopClaims, stopRuns, finished)
+	}
 
 	rts := r.Detector.Get(ctx)
 	if len(rts) == 0 {
@@ -207,6 +248,8 @@ func (r *Runner) Run(ctx context.Context) error {
 			return fmt.Errorf("heartbeat: %w (the runner key needs the agents:run scope)", err)
 		}
 		r.logf("heartbeat: %v", err)
+	} else {
+		r.ready()
 	}
 
 	var wg sync.WaitGroup
@@ -214,7 +257,7 @@ func (r *Runner) Run(ctx context.Context) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			r.watchUpdates(ctx)
+			r.watchUpdates(claimCtx)
 		}()
 	}
 	wg.Add(1)
@@ -224,11 +267,13 @@ func (r *Runner) Run(ctx context.Context) error {
 		defer t.Stop()
 		for {
 			select {
-			case <-ctx.Done():
+			case <-claimCtx.Done():
 				return
 			case <-t.C:
-				if err := r.heartbeat(ctx); err != nil && ctx.Err() == nil {
+				if err := r.heartbeat(claimCtx); err != nil && claimCtx.Err() == nil {
 					r.logf("heartbeat: %v", err)
+				} else if err == nil {
+					r.ready()
 				}
 			}
 		}
@@ -237,23 +282,41 @@ func (r *Runner) Run(ctx context.Context) error {
 	sem := make(chan struct{}, r.Concurrency)
 	backoff := time.Second
 	down := false // the last claim failed; log when it works again
+	full := false // waiting for another worker's runs; logged once
 	var ferr error
 	r.logf("waiting for runs (up to %d at once)", r.Concurrency)
 loop:
 	for {
 		select {
-		case <-ctx.Done():
+		case <-claimCtx.Done():
 			break loop
 		case sem <- struct{}{}:
 		}
-		names := Names(r.Detector.Get(ctx))
+		if r.OtherRuns != nil {
+			// During a reload the old worker's runs count against the cap.
+			if other := r.OtherRuns(); other > 0 && r.runsInProgress()+other >= r.Concurrency {
+				<-sem
+				if !full {
+					r.logf("%d run(s) in progress on the old worker; waiting for a free slot (up to %d at once)", other, r.Concurrency)
+					full = true
+				}
+				if !sleep(claimCtx, min(2*time.Second, r.every())) {
+					break loop
+				}
+				continue
+			}
+			full = false
+		}
+		names := Names(r.Detector.Get(claimCtx))
 		if len(names) == 0 {
 			<-sem
-			if !sleep(ctx, time.Minute) {
+			if !sleep(claimCtx, time.Minute) {
 				break loop
 			}
 			continue
 		}
+		// A claim already waiting is not cut off by a drain, so a run the
+		// server hands out at that moment is still run, not lost.
 		run, err := r.claim(ctx, names)
 		if err != nil {
 			<-sem
@@ -266,7 +329,7 @@ loop:
 			}
 			wait := jitter(backoff)
 			r.logf("claim: %v (retrying in %s)", err, wait.Round(100*time.Millisecond))
-			if !sleep(ctx, wait) {
+			if !sleep(claimCtx, wait) {
 				break loop
 			}
 			backoff = min(backoff*2, time.Minute)
@@ -278,7 +341,7 @@ loop:
 			down = false
 			// Report in at once, so the agents show online again without
 			// waiting for the next heartbeat.
-			if err := r.heartbeat(ctx); err != nil && ctx.Err() == nil {
+			if err := r.heartbeat(claimCtx); err != nil && claimCtx.Err() == nil {
 				r.logf("heartbeat: %v", err)
 			}
 		}
@@ -287,15 +350,95 @@ loop:
 			<-sem
 			continue
 		}
+		r.track(run)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			r.Handle(ctx, run)
+			defer r.untrack(run)
+			r.Handle(runCtx, run)
 		}()
 	}
 	wg.Wait()
 	return ferr
+}
+
+// ready tells OnReady, once, that the server took a heartbeat.
+func (r *Runner) ready() {
+	if r.OnReady != nil {
+		r.readyOnce.Do(r.OnReady)
+	}
+}
+
+// drain waits for Drain, then stops claims and, at the drain deadline,
+// the runs still in progress. It returns when Run does.
+func (r *Runner) drain(claimCtx context.Context, stopClaims context.CancelFunc, stopRuns context.CancelCauseFunc, finished <-chan struct{}) {
+	select {
+	case <-r.Drain:
+	case <-claimCtx.Done():
+		return
+	case <-finished:
+		return
+	}
+	r.logf("draining: claiming no new runs; %d run(s) in progress finish here (any still going in %s are stopped)", r.runsInProgress(), r.DrainTimeout)
+	stopClaims()
+	t := time.NewTimer(r.DrainTimeout)
+	defer t.Stop()
+	select {
+	case <-finished:
+	case <-t.C:
+		var ids []string
+		for _, ri := range r.Runs() {
+			ids = append(ids, short(ri.ID)+" (@"+ri.Agent+")")
+		}
+		if len(ids) > 0 {
+			r.logf("drain deadline (%s) passed: stopping %d run(s): %s", r.DrainTimeout, len(ids), strings.Join(ids, ", "))
+		}
+		stopRuns(errDrainDeadline)
+	}
+}
+
+// Runs lists the runs in progress, oldest first.
+func (r *Runner) Runs() []RunInfo {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]RunInfo, 0, len(r.inflight))
+	for _, ri := range r.inflight {
+		out = append(out, ri)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Started.Before(out[j].Started) })
+	return out
+}
+
+func (r *Runner) runsInProgress() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.inflight)
+}
+
+func (r *Runner) track(run *Run) {
+	r.mu.Lock()
+	r.inflight[run.ID] = RunInfo{ID: run.ID, Agent: run.Agent.Handle, Room: run.roomRef(), Started: time.Now().UTC()}
+	r.mu.Unlock()
+	r.notifyRuns()
+}
+
+func (r *Runner) untrack(run *Run) {
+	r.mu.Lock()
+	delete(r.inflight, run.ID)
+	r.mu.Unlock()
+	r.notifyRuns()
+}
+
+func (r *Runner) notifyRuns() {
+	if r.OnRuns == nil {
+		return
+	}
+	// One at a time, each with the list as it is now, so a stale list never
+	// arrives last.
+	r.notifyMu.Lock()
+	defer r.notifyMu.Unlock()
+	r.OnRuns(r.Runs())
 }
 
 // agentEnvFor returns the --agent-env names this run takes from the
@@ -377,7 +520,7 @@ func (r *Runner) watchUpdates(ctx context.Context) {
 		case err != nil:
 			// The server may not serve downloads; stay quiet.
 		case avail && !noted:
-			r.logf("a newer kolo is available from %s; run `kolo update` to install it and restart the runner", r.Client.BaseURL)
+			r.logf("a newer kolo is available from %s; run `kolo update` to install it and reload the runner", r.Client.BaseURL)
 			noted = true
 		case !avail:
 			noted = false
@@ -600,6 +743,10 @@ func (r *Runner) Handle(ctx context.Context, run *Run) {
 	}
 	if err != nil && ctx.Err() != nil {
 		err = errors.New("the runner shut down during the run")
+		if errors.Is(context.Cause(ctx), errDrainDeadline) {
+			r.logf("%s: stopped at the drain deadline", tag)
+			err = errors.New("the runner was reloading and stopped the run at its drain deadline")
+		}
 	}
 	r.deliver(context.WithoutCancel(ctx), run, tag, out, err)
 	r.logf("%s: finished after %s", tag, time.Since(start).Round(time.Second))
@@ -607,6 +754,11 @@ func (r *Runner) Handle(ctx context.Context, run *Run) {
 
 func (r *Runner) finishAbandoned(ctx context.Context, run *Run, tag string, rctx context.Context) {
 	if errors.Is(context.Cause(rctx), errCancelled) {
+		return
+	}
+	if errors.Is(context.Cause(ctx), errDrainDeadline) {
+		r.logf("%s: stopped at the drain deadline before it started", tag)
+		r.deliver(context.WithoutCancel(ctx), run, tag, nil, errors.New("the runner was reloading and reached its drain deadline before the run started"))
 		return
 	}
 	r.deliver(context.WithoutCancel(ctx), run, tag, nil, errors.New("the runner shut down before the run started"))

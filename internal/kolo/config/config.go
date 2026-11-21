@@ -42,6 +42,11 @@ type Runner struct {
 	WorkspaceAllow []string `json:"workspace_allow,omitempty"`
 	// CodexNetwork gives Codex agents open network access.
 	CodexNetwork bool `json:"codex_network,omitempty"`
+	// Flags are the other `kolo runner` flags saved with
+	// `kolo config set --runner-NAME VALUE`, by flag name (without dashes),
+	// each with its values in order (a repeatable flag can have several).
+	// A flag given on the command line replaces the saved one.
+	Flags map[string][]string `json:"flags,omitempty"`
 }
 
 // Daemon is what `kolo daemon` runs for each inbox item, and where it

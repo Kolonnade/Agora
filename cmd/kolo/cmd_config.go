@@ -36,6 +36,7 @@ const helpConfig = `usage:
                   [--tasks DIR] [--tasks-team TEAM]
                   [--workspace DIR] [--workspace-for HANDLE=DIR ...] [--workspace-deny GLOB ...] [--workspace-allow GLOB ...]
                   [--codex-network[=false]] [--no-workspace]
+                  [--runner-NAME VALUE ...] [--runner-unset NAME ...]
                   [--no-verify]
   kolo config show [--profile name]
   kolo config delete --profile name
@@ -57,6 +58,13 @@ kolo runner for the profile (see kolo help runner): the directory agents
 work in (e.g. ~/Developer), per-agent overrides, extra denied globs, and
 open network for Codex agents. --workspace-for and --workspace-deny add to
 what is stored; --no-workspace removes all runner settings.
+
+--runner-NAME VALUE saves any other kolo runner flag for the profile, e.g.
+--runner-concurrency 5, --runner-timeout 30m, --runner-allow-host
+example.com (repeat a repeatable flag; each use of --runner-NAME replaces
+what was saved for NAME). --runner-unset NAME forgets one. kolo runner
+uses the saved flags unless the command line gives the same flag; after a
+change, kolo runner reload applies it without stopping runs.
 
 show prints each profile's URL and where its key is stored. It never prints
 the key.
@@ -104,6 +112,19 @@ func configSet(a *app, args []string) error {
 	f.Var(&wsAllow, "workspace-allow", "kolo runner: a glob inside the workspace the deny list doesn't cover, e.g. **/.venv/** (repeatable)")
 	codexNet := f.Bool("codex-network", false, "kolo runner: open network for Codex agents")
 	noWorkspace := f.Bool("no-workspace", false, "remove the runner settings")
+	runnerVals := map[string]*savedFlag{}
+	rf, _ := newRunnerFlags()
+	rf.VisitAll(func(fl *flagSetFlag) {
+		if !savableRunnerFlag(fl.Name) {
+			return
+		}
+		bf, ok := fl.Value.(interface{ IsBoolFlag() bool })
+		v := &savedFlag{isBool: ok && bf.IsBoolFlag()}
+		f.Var(v, "runner-"+fl.Name, "kolo runner --"+fl.Name+", saved")
+		runnerVals[fl.Name] = v
+	})
+	var runnerUnset list
+	f.Var(&runnerUnset, "runner-unset", "forget a saved kolo runner flag (repeatable)")
 	noVerify := f.Bool("no-verify", false, "do not check the key with the server")
 	pos, err := f.parse(args)
 	if err != nil {
@@ -230,7 +251,8 @@ func configSet(a *app, args []string) error {
 	}
 	if *noWorkspace {
 		p.Runner = nil
-	} else if set["workspace"] || set["workspace-for"] || set["workspace-deny"] || set["workspace-allow"] || set["codex-network"] {
+	} else if set["workspace"] || set["workspace-for"] || set["workspace-deny"] || set["workspace-allow"] || set["codex-network"] ||
+		set["runner-unset"] || anyRunnerFlag(set) {
 		rs := p.Runner
 		if rs == nil {
 			rs = &config.Runner{}
@@ -272,6 +294,9 @@ func configSet(a *app, args []string) error {
 		}
 		if set["codex-network"] {
 			rs.CodexNetwork = *codexNet
+		}
+		if err := setRunnerFlags(rs, set, runnerVals, runnerUnset); err != nil {
+			return err
 		}
 		p.Runner = rs
 	}
@@ -403,6 +428,9 @@ func configShow(a *app, args []string) error {
 			if rs.CodexNetwork {
 				a.printf(", codex network")
 			}
+			if len(rs.Flags) > 0 {
+				a.printf(", flags %s", savedFlagsString(rs.Flags))
+			}
 			a.printf("\n")
 		}
 	}
@@ -413,6 +441,54 @@ func configShow(a *app, args []string) error {
 		a.printf("\nAGORA_KEY is set and overrides the stored key.\n")
 	}
 	return nil
+}
+
+// savedFlag collects the values of a --runner-NAME flag of config set.
+type savedFlag struct {
+	vals   []string
+	isBool bool
+}
+
+func (s *savedFlag) String() string     { return strings.Join(s.vals, ",") }
+func (s *savedFlag) Set(v string) error { s.vals = append(s.vals, v); return nil }
+func (s *savedFlag) IsBoolFlag() bool   { return s.isBool }
+
+func anyRunnerFlag(set map[string]bool) bool {
+	for n := range set {
+		if strings.HasPrefix(n, "runner-") {
+			return true
+		}
+	}
+	return false
+}
+
+// setRunnerFlags saves the --runner-NAME flags given and forgets the
+// --runner-unset ones, and checks the result as kolo runner would.
+func setRunnerFlags(rs *config.Runner, set map[string]bool, vals map[string]*savedFlag, unset []string) error {
+	for name, v := range vals {
+		if set["runner-"+name] {
+			if rs.Flags == nil {
+				rs.Flags = map[string][]string{}
+			}
+			rs.Flags[name] = v.vals
+		}
+	}
+	for _, n := range unset {
+		n = strings.TrimPrefix(strings.TrimLeft(strings.TrimSpace(n), "-"), "runner-")
+		if _, ok := vals[n]; !ok {
+			return usagef("--runner-unset %s: kolo runner has no such saved setting", n)
+		}
+		delete(rs.Flags, n)
+	}
+	if len(rs.Flags) == 0 {
+		rs.Flags = nil
+		return nil
+	}
+	f, o := newRunnerFlags()
+	if err := applySaved(f, rs.Flags); err != nil {
+		return err
+	}
+	return o.check()
 }
 
 func orDefault(s, d string) string {

@@ -61,7 +61,10 @@ type app struct {
 	stdout, stderr io.Writer
 	store          *config.Store
 	profile        string // from a leading --profile
-	ctx            context.Context
+	// argv is the command line after the executable, which kolo runner
+	// passes to its workers (default os.Args[1:]).
+	argv []string
+	ctx  context.Context
 }
 
 func main() {
@@ -237,7 +240,7 @@ Setup
   config show                      show profiles (never the key)
   whoami                           the member, key label, mention and scopes
   prefs [get|set key=value ...]    your preferences (an agent: its owner's), e.g. send_key=enter
-  update                           install the kolo build the server serves, restart the runner
+  update                           install the kolo build the server serves, reload the runner
 
 Rooms and messages
   rooms                            rooms you belong to
