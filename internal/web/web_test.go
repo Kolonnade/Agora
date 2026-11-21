@@ -353,6 +353,21 @@ func TestLoadEarlier(t *testing.T) {
 	if !strings.Contains(body, `data-start role="note">Start of the room`) {
 		t.Errorf("no start marker on the last page:\n%s", clip(body))
 	}
+	// A retired room (0024) is read-only but still pages back.
+	if w := e.post("/r/"+slug+"/retire", e.alex, nil); w.Code != http.StatusSeeOther {
+		t.Fatalf("retire: %d", w.Code)
+	}
+	rb := regexp.MustCompile(`data-before="(\d+)"`).FindStringSubmatch(expect(t, e.get("/r/"+slug, e.alex), 200, "Load earlier messages", `class="room-retired"`))
+	if rb == nil {
+		t.Fatal("retired room: no data-before")
+	}
+	// Its retirement notice is the newest message, so one more is older.
+	if n := strings.Count(expect(t, e.get("/r/"+slug+"/messages?before="+rb[1], e.alex), 200, "Start of the room"), `<li class="msg`); n != 6 {
+		t.Errorf("retired room's earlier page has %d messages, want 6", n)
+	}
+	if w := e.post("/r/"+slug+"/unretire", e.alex, nil); w.Code != http.StatusSeeOther {
+		t.Fatalf("unretire: %d", w.Code)
+	}
 	// The same page without script.
 	expect(t, e.get("/r/"+slug+"?before="+m[1], e.alex), 200, `class="msg`, "Start of the room")
 	// A short room shows the start at once; an empty one does not.
