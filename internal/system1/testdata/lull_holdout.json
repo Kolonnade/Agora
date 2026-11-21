@@ -1,0 +1,275 @@
+{
+ "agents": [
+  {
+   "handle": "paige",
+   "name": "Paige",
+   "role": "Project manager: hands out the team's tasks and keeps work moving."
+  },
+  {
+   "handle": "elliot",
+   "name": "Elliot",
+   "role": "Coder: implements changes, fixes bugs, writes tests."
+  },
+  {
+   "handle": "tyrell",
+   "name": "Tyrell",
+   "role": "Designer: images, icons and UI polish."
+  },
+  {
+   "handle": "kit",
+   "name": "Kit",
+   "role": "Backend: APIs, databases and deployment."
+  },
+  {
+   "handle": "vera",
+   "name": "Vera",
+   "role": "Reviewer: reviews diffs for correctness and quality."
+  }
+ ],
+ "people": [
+  "Brennan",
+  "Mina"
+ ],
+ "cases": [
+  {
+   "id": "h-idle-01",
+   "kind": "idle",
+   "want": "wake",
+   "quiet": 50,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "elliot",
+     "body": "PR 60 is merged and the task is closed out."
+    }
+   ]
+  },
+  {
+   "id": "h-idle-02",
+   "kind": "idle",
+   "want": "wake",
+   "quiet": 50,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "Mina",
+     "body": "cool, that's everything I needed. cheers"
+    }
+   ]
+  },
+  {
+   "id": "h-idle-03",
+   "kind": "idle",
+   "want": "wake",
+   "quiet": 50,
+   "open": 1,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "kit",
+     "body": "Backups now run nightly at 02:00; verified a restore. Marked done."
+    }
+   ]
+  },
+  {
+   "id": "h-idle-04",
+   "kind": "idle",
+   "want": "wake",
+   "quiet": 300,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "Signing off for the weekend \ud83d\udc4b"
+    }
+   ]
+  },
+  {
+   "id": "h-idle-05",
+   "kind": "idle",
+   "want": "wake",
+   "quiet": 50,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "tyrell",
+     "body": "Final mockups are in the design folder. That wraps up my part."
+    }
+   ]
+  },
+  {
+   "id": "h-idle-06",
+   "kind": "idle",
+   "want": "wake",
+   "quiet": 50,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "vera",
+     "body": "LGTM, approved and merged."
+    }
+   ]
+  },
+  {
+   "id": "h-idle-07",
+   "kind": "idle",
+   "want": "wake",
+   "quiet": 50,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "Added two tasks for next week: onboarding emails and the invoice PDF."
+    }
+   ]
+  },
+  {
+   "id": "h-idle-08",
+   "kind": "idle",
+   "want": "wake",
+   "quiet": 50,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "elliot",
+     "body": "Bug was a nil map in the cache; fixed, tested, pushed to main."
+    }
+   ]
+  },
+  {
+   "id": "h-wait-01",
+   "kind": "ongoing",
+   "want": "skip",
+   "quiet": 50,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "@tyrell any update on the banner?"
+    }
+   ]
+  },
+  {
+   "id": "h-wait-02",
+   "kind": "ongoing",
+   "want": "skip",
+   "quiet": 50,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "kit",
+     "body": "Rebuilding the search index, should be done in about two hours."
+    }
+   ]
+  },
+  {
+   "id": "h-wait-03",
+   "kind": "ongoing",
+   "want": "skip",
+   "quiet": 50,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "Mina",
+     "body": "On a call with the client now, back shortly with their answer."
+    }
+   ]
+  },
+  {
+   "id": "h-wait-04",
+   "kind": "ongoing",
+   "want": "skip",
+   "quiet": 50,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "elliot",
+     "body": "Still debugging the race in the uploader; I'll post what I find."
+    }
+   ]
+  },
+  {
+   "id": "h-wait-05",
+   "kind": "ongoing",
+   "want": "skip",
+   "quiet": 50,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "Which option should we ship, A or B? I'd like Mina to weigh in."
+    }
+   ]
+  },
+  {
+   "id": "h-wait-06",
+   "kind": "ongoing",
+   "want": "skip",
+   "quiet": 50,
+   "open": 2,
+   "blocked": 0,
+   "review": 1,
+   "prev": [
+    {
+     "who": "vera",
+     "body": "Reviewing the auth changes now, it's a big diff."
+    }
+   ]
+  },
+  {
+   "id": "h-wait-07",
+   "kind": "ongoing",
+   "want": "skip",
+   "quiet": 50,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "Mina",
+     "body": "I'll draft the release notes this afternoon and share them here."
+    }
+   ]
+  },
+  {
+   "id": "h-wait-08",
+   "kind": "ongoing",
+   "want": "skip",
+   "quiet": 50,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "Kit, can you check whether the backup ran last night?"
+    }
+   ]
+  }
+ ]
+}

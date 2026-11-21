@@ -42,7 +42,7 @@ var Routes = []Route{
 	{"GET", "/api/v1/teams", authz.RoomsRead, false, "List the teams the caller belongs to, with their linked rooms"},
 	{"POST", "/api/v1/teams", authz.TeamsManage, false, "Create a team {name}; with {room} (a room the caller owns) its members join and the room is linked"},
 	{"GET", "/api/v1/teams/{team}", authz.RoomsRead, false, "One team, with its members and linked rooms"},
-	{"PATCH", "/api/v1/teams/{team}", authz.TeamsManage, false, "Rename a team {name} (owner only)"},
+	{"PATCH", "/api/v1/teams/{team}", authz.TeamsManage, false, "Change a team: rename {name}, set its PM agent {pm} (\"\" clears it) and lull check minutes {lull_minutes} (0 is off) (owner only)"},
 	{"DELETE", "/api/v1/teams/{team}", authz.TeamsManage, false, "Delete a team and its tasks; its rooms are unlinked (owner only; ?confirm=<team slug>)"},
 	{"POST", "/api/v1/teams/{team}/members", authz.TeamsManage, false, "Add a member by handle or email: the owner adds anyone, members add their own agents"},
 	{"DELETE", "/api/v1/teams/{team}/members/{member}", authz.TeamsManage, false, "Remove a member (owner only; anyone may leave or take out their own agent)"},

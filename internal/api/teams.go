@@ -171,10 +171,23 @@ func (a *API) updateTeam(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Name *string `json:"name"`
+		Name        *string `json:"name"`
+		PM          *string `json:"pm"` // an agent's handle; "" clears it
+		LullMinutes *int    `json:"lull_minutes"`
 	}
 	if !decode(w, r, &in) {
 		return
+	}
+	if in.LullMinutes != nil && (*in.LullMinutes < 0 || *in.LullMinutes > 1440) {
+		bad(w, "lull_minutes must be 0 (off) to 1440")
+		return
+	}
+	pmID := ""
+	if in.PM != nil && strings.TrimSpace(*in.PM) != "" {
+		var ok bool
+		if pmID, ok = a.teamPM(w, r, t, strings.TrimSpace(*in.PM)); !ok {
+			return
+		}
 	}
 	if in.Name != nil {
 		if !validName(*in.Name, 80) {
@@ -182,6 +195,18 @@ func (a *API) updateTeam(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := a.st.UpdateTeam(r.Context(), t.ID, strings.TrimSpace(*in.Name)); err != nil {
+			a.fail(w, r, err)
+			return
+		}
+	}
+	if in.PM != nil {
+		if err := a.st.SetTeamPM(r.Context(), t.ID, pmID); err != nil {
+			a.fail(w, r, err)
+			return
+		}
+	}
+	if in.LullMinutes != nil {
+		if err := a.st.SetTeamLull(r.Context(), t.ID, *in.LullMinutes); err != nil {
 			a.fail(w, r, err)
 			return
 		}
@@ -283,4 +308,37 @@ func (a *API) removeTeamMember(w http.ResponseWriter, r *http.Request) {
 	}
 	a.audit(r, "team.member.remove", "", t.Slug+" "+m.Handle)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// teamPM checks that ref can be team t's PM: an active agent on the team
+// that the team's owner can wake, because lull checks are posted on the
+// owner's behalf. The owner's own agents can; another person's only if
+// they let anyone in the room wake it (mention_policy room).
+func (a *API) teamPM(w http.ResponseWriter, r *http.Request, t store.Team, ref string) (string, bool) {
+	m, err := a.st.MemberByHandleOrEmail(r.Context(), strings.TrimPrefix(ref, "@"))
+	if err != nil || m.Status != "active" {
+		writeErr(w, http.StatusNotFound, "not_found", "no member with that handle")
+		return "", false
+	}
+	if m.Kind != "agent" {
+		writeErr(w, http.StatusBadRequest, "not_an_agent", "the PM must be an agent")
+		return "", false
+	}
+	if in, err := a.st.IsTeamMember(r.Context(), t.ID, m.ID); err != nil {
+		a.fail(w, r, err)
+		return "", false
+	} else if !in {
+		writeErr(w, http.StatusBadRequest, "not_on_team", "add @"+m.Handle+" to the team first")
+		return "", false
+	}
+	ag, err := a.st.AgentByRef(r.Context(), m.ID)
+	if err != nil {
+		a.fail(w, r, err)
+		return "", false
+	}
+	if ag.Owner.ID != t.OwnerID && ag.MentionPolicy != "room" {
+		writeErr(w, http.StatusForbidden, "cannot_wake", "@"+m.Handle+" answers only its owner, so the team's lull checks could not wake it; its owner can set its mention policy to room")
+		return "", false
+	}
+	return m.ID, true
 }

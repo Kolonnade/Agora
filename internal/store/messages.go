@@ -205,6 +205,12 @@ type Post struct {
 	// NoHop: this message does not add an agent hop (a task's
 	// announcement).
 	NoHop bool
+	// Check: a lull check (lull.go) posted by the server on the team
+	// owner's behalf. It starts a new agent chain (hop 1), its wakes are
+	// runs with reason "check", and they go through the same limits as a
+	// key-posted message's: the hop limit, the room budget, the agent's
+	// daily runs and held wakes.
+	Check bool
 }
 
 // Limits on agents waking agents.
@@ -306,7 +312,9 @@ func (s *Store) PostMessage(ctx context.Context, p Post, lim Limits) (Message, e
 		// posting several messages in one run is one turn), or this is a
 		// task's announcement (NoHop), which never adds a hop.
 		hop := 0
-		if p.KeyID != "" {
+		if p.Check {
+			hop = 1
+		} else if p.KeyID != "" {
 			var prevHop int
 			var prevKey bool
 			var prevAuthor string
@@ -436,7 +444,7 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 		recips = append(recips, r)
 	}
 	keyDeliveryAllowed := func() (bool, error) {
-		if p.KeyID == "" {
+		if p.KeyID == "" && !p.Check {
 			return true, nil
 		}
 		if task != nil {
@@ -500,7 +508,11 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 			if aid, owner, policy, ok, err := agentIn(`m.handle = $1`, mm.Handle); err != nil {
 				return false, false, nil, nil, err
 			} else if ok {
-				if err := wake(aid, owner, policy, "mention"); err != nil {
+				reason := "mention"
+				if p.Check {
+					reason = "check"
+				}
+				if err := wake(aid, owner, policy, reason); err != nil {
 					return false, false, nil, nil, err
 				}
 				continue

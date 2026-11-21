@@ -3,6 +3,7 @@ package web
 import (
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/Kolonnade/Agora/internal/store"
@@ -84,6 +85,12 @@ type teamData struct {
 	AddValue, AddError string
 	ConfirmErr         string
 	TaskCount          string
+	// The PM card: the team's PM agent, the agents that could be, and the
+	// lull check minutes.
+	PM        *memberRow
+	PMChoices []roomChoice
+	Lull      int
+	PMError   string
 }
 
 func (u *UI) teamPage(w http.ResponseWriter, r *http.Request, v *viewer) {
@@ -139,6 +146,16 @@ func (u *UI) renderTeam(w http.ResponseWriter, r *http.Request, v *viewer, statu
 			row.Action = d.URL + "/members/" + url.PathEscape(m.ID) + "/remove"
 		}
 		d.Members = append(d.Members, row)
+		if row.Agent && t.PMID != nil && *t.PMID == m.ID {
+			pm := row
+			d.PM = &pm
+		}
+		if row.Agent {
+			d.PMChoices = append(d.PMChoices, roomChoice{Slug: m.Handle, Name: row.Name + " (@" + m.Handle + ")", Selected: t.PMID != nil && *t.PMID == m.ID})
+		}
+	}
+	if d.Lull == 0 && d.PMError == "" {
+		d.Lull = t.LullMinutes
 	}
 	board := u.taskBoard(r, v, rc, tasks, d.URL, form)
 	// A task is announced in one of the team's rooms; offer those the
@@ -185,6 +202,27 @@ func (u *UI) updateTeam(w http.ResponseWriter, r *http.Request, v *viewer) {
 		return
 	}
 	http.Redirect(w, r, teamURL(r.PathValue("team"))+"?done=saved#s-team-settings", http.StatusSeeOther)
+}
+
+// updateTeamPM saves the PM card: the PM agent ("" for none) and the lull
+// check minutes.
+func (u *UI) updateTeamPM(w http.ResponseWriter, r *http.Request, v *viewer) {
+	pm := strings.TrimSpace(r.PostFormValue("pm"))
+	minutes, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue("lull_minutes")))
+	if err != nil {
+		u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{PMError: "Enter the quiet time in minutes, 0 to 1440."}, taskForm{})
+		return
+	}
+	res := u.apiCall(r, "PATCH", u.teamPath(r), map[string]any{"pm": pm, "lull_minutes": minutes})
+	if !res.OK() {
+		if res.Status == http.StatusForbidden && !strings.Contains(res.Message(), "answers only") || res.Status == http.StatusNotFound && !strings.Contains(res.Message(), "handle") {
+			u.apiFailure(w, r, res)
+			return
+		}
+		u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{PMError: res.Message(), Lull: minutes}, taskForm{})
+		return
+	}
+	http.Redirect(w, r, teamURL(r.PathValue("team"))+"?done=saved#s-team-pm", http.StatusSeeOther)
 }
 
 func (u *UI) addTeamMember(w http.ResponseWriter, r *http.Request, v *viewer) {

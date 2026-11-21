@@ -51,6 +51,7 @@ type Config struct {
 	RunQueueTTL       time.Duration // RUN_QUEUE_TTL: fail queued runs no runner could take after this long (default 15m; 0 keeps them)
 	AllowSharedAgents bool          // ALLOW_SHARED_AGENTS: let owners share agents into other people's rooms (default false)
 	DownloadsDir      string        // DOWNLOADS_DIR: where the kolo binaries served at /downloads/ live; empty serves none
+	LullEvery         time.Duration // LULL_CHECK_EVERY: how often to look for teams whose rooms went quiet (default 1m; 0 turns lull checks off)
 
 	// System 1 routing (docs/system1-routing.md). Off when System1URL is empty.
 	System1URL           string        // SYSTEM1_URL: laya-server base URLs, comma-separated, fastest first; the rest are fallbacks
@@ -120,6 +121,9 @@ func Load() (*Config, error) {
 		errs = append(errs, err.Error())
 	}
 	if c.RunQueueTTL, err = envMinutes("RUN_QUEUE_TTL", 15*time.Minute); err != nil {
+		errs = append(errs, err.Error())
+	}
+	if c.LullEvery, err = envMinutes("LULL_CHECK_EVERY", time.Minute); err != nil {
 		errs = append(errs, err.Error())
 	}
 	if c.AllowSharedAgents, err = envBool("ALLOW_SHARED_AGENTS"); err != nil {

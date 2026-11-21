@@ -285,7 +285,9 @@ func (s *Service) GuardPost(ctx context.Context, p store.Post) store.Post {
 		return p
 	}
 	kind, _, err := s.Store.MemberKind(ctx, p.AuthorID)
-	if err != nil || (kind == "person" && p.KeyID == "") {
+	// A lull check (p.Check) is posted for a person by the server: it
+	// passes the guard like an agent's message.
+	if err != nil || (kind == "person" && p.KeyID == "" && !p.Check) {
 		return p
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)

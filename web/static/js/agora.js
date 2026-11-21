@@ -1203,6 +1203,8 @@
     }
     // A run the System 1 router started, with no @mention.
     if (run.reason === 'routed' && run.status !== 'failed') { rest += ' (not mentioned, picked by the router)'; }
+    // A team's PM, woken by a lull check.
+    if (run.reason === 'check' && run.status !== 'failed') { rest += ' (lull check: handing out waiting tasks)'; }
     line.appendChild(d.createTextNode(rest));
     if (inMain && run.thread_id && run.thread_id !== threadID && run.status !== 'failed') {
       line.appendChild(d.createTextNode(' in '));

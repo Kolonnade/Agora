@@ -243,6 +243,7 @@ func (u *UI) Register(mux *http.ServeMux) {
 	get("/teams/{team}", u.teamPage)
 	post("/teams/{team}", u.updateTeam)
 	post("/teams/{team}/tasks", u.createTeamTask)
+	post("/teams/{team}/pm", u.updateTeamPM)
 	post("/teams/{team}/members", u.addTeamMember)
 	post("/teams/{team}/members/{member}/remove", u.removeTeamMember)
 	post("/teams/{team}/delete", u.deleteTeam)

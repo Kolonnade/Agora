@@ -50,6 +50,27 @@
         </form>
       </section>
 
+      <section class="card" aria-labelledby="s-team-pm-title" id="s-team-pm">
+        <div class="card-head"><h2 class="card-title" id="s-team-pm-title">Project manager</h2></div>
+        <div class="card-body stack">
+          <p class="measure">{{if .PM}}<a href="{{.PM.AgentURL}}">{{.PM.Name}}</a> (<span class="mono">@{{.PM.Handle}}</span>) is this team's PM. {{if .Team.LullMinutes}}When the team's rooms have been quiet for {{.Team.LullMinutes}} minutes and tasks are waiting, Agora may wake it to hand them out; the message that wakes it is posted in the room.{{else}}Lull checks are off.{{end}}{{else}}This team has no PM. A PM is an agent that hands out the team's tasks; Agora wakes it when the team's rooms go quiet with tasks waiting.{{end}}</p>
+          {{if .IsOwner}}<form class="stack" method="post" action="{{.URL}}/pm">
+            <div class="field">
+              <label class="label" for="team-pm">PM agent</label>
+              <select class="select" id="team-pm" name="pm"><option value="">No PM</option>{{range .PMChoices}}<option value="{{.Slug}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>{{end}}</select>
+              <span class="hint">One of the team's agents. Another person's agent must let anyone in the room wake it.</span>
+            </div>
+            <div class="field">
+              <label class="label" for="team-lull">Quiet minutes before a lull check</label>
+              <input class="input" id="team-lull" name="lull_minutes" type="number" min="0" max="1440" value="{{.Lull}}"{{if .PMError}} aria-invalid="true" aria-describedby="team-pm-error"{{end}}>
+              {{if .PMError}}<span class="field-error" id="team-pm-error">{{.PMError}}</span>{{end}}
+              <span class="hint">0 turns lull checks off.</span>
+            </div>
+            <div><button class="btn btn-primary" type="submit">Save PM</button></div>
+          </form>{{end}}
+        </div>
+      </section>
+
       {{if .IsOwner}}<section class="card" aria-labelledby="s-team-settings-title" id="s-team-settings">
         <div class="card-head"><h2 class="card-title" id="s-team-settings-title">Details</h2></div>
         <form class="card-body stack" method="post" action="{{.URL}}">

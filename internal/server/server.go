@@ -57,6 +57,9 @@ type Server struct {
 	// System1 routes unmentioned messages to agents; nil when SYSTEM1_URL
 	// is unset.
 	System1 *system1.Service
+	// Lulls wakes teams' PM agents when their rooms go quiet with tasks
+	// waiting (System 1 decides when it is on).
+	Lulls *system1.Lulls
 
 	wake chan struct{}
 }
@@ -161,6 +164,11 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 			}
 			cancel()
 		}
+	}
+
+	s.Lulls = &system1.Lulls{Store: st, Log: log, Limits: store.DefaultLimits}
+	if s.System1 != nil {
+		s.Lulls.Ask, s.Lulls.Guard = s.System1.Router.Ask, s.System1.GuardPost
 	}
 
 	s.API = api.New(api.Config{
@@ -297,6 +305,9 @@ func (s *Server) Run(ctx context.Context) {
 	}
 	if s.Cfg != nil && s.Cfg.RunQueueTTL > 0 {
 		go s.runExpiryWorker(ctx, s.Cfg.RunQueueTTL)
+	}
+	if s.Lulls != nil && s.Cfg != nil && s.Cfg.LullEvery > 0 {
+		go s.Lulls.Run(ctx, s.Cfg.LullEvery)
 	}
 }
 

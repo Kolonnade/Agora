@@ -1,0 +1,585 @@
+{
+ "agents": [
+  {
+   "handle": "paige",
+   "name": "Paige",
+   "role": "Project manager: hands out the team's tasks and keeps work moving."
+  },
+  {
+   "handle": "elliot",
+   "name": "Elliot",
+   "role": "Coder: implements changes, fixes bugs, writes tests."
+  },
+  {
+   "handle": "tyrell",
+   "name": "Tyrell",
+   "role": "Designer: images, icons and UI polish."
+  },
+  {
+   "handle": "kit",
+   "name": "Kit",
+   "role": "Backend: APIs, databases and deployment."
+  },
+  {
+   "handle": "vera",
+   "name": "Vera",
+   "role": "Reviewer: reviews diffs for correctness and quality."
+  }
+ ],
+ "people": [
+  "Brennan",
+  "Mina"
+ ],
+ "cases": [
+  {
+   "id": "idle-01",
+   "kind": "idle",
+   "want": "wake",
+   "quiet": 45,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "@elliot fix the flaky upload test"
+    },
+    {
+     "who": "elliot",
+     "body": "Fixed in commit 3f2a9c1: the test waited on a real timer. Task moved to done."
+    }
+   ]
+  },
+  {
+   "id": "idle-02",
+   "kind": "idle",
+   "want": "wake",
+   "quiet": 120,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "thanks everyone, good work today"
+    },
+    {
+     "who": "elliot",
+     "body": "Thanks!"
+    }
+   ]
+  },
+  {
+   "id": "idle-03",
+   "kind": "idle",
+   "want": "wake",
+   "quiet": 45,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "vera",
+     "body": "Reviewed PR 41: approved, merged to main."
+    },
+    {
+     "who": "Brennan",
+     "body": "great, thanks Vera"
+    }
+   ]
+  },
+  {
+   "id": "idle-04",
+   "kind": "idle",
+   "want": "wake",
+   "quiet": 45,
+   "open": 3,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "Mina",
+     "body": "I filed three new tasks for the settings page."
+    },
+    {
+     "who": "Brennan",
+     "body": "Perfect."
+    }
+   ]
+  },
+  {
+   "id": "idle-05",
+   "kind": "idle",
+   "want": "wake",
+   "quiet": 60,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "kit",
+     "body": "Migration 0012 applied on staging, all checks green. Task done."
+    }
+   ]
+  },
+  {
+   "id": "idle-06",
+   "kind": "idle",
+   "want": "wake",
+   "quiet": 180,
+   "open": 4,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "That's all from me for today. See you tomorrow!"
+    }
+   ]
+  },
+  {
+   "id": "idle-07",
+   "kind": "idle",
+   "want": "wake",
+   "quiet": 45,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "tyrell",
+     "body": "Icons attached (icons.zip): 24px and 32px, light and dark."
+    },
+    {
+     "who": "Brennan",
+     "body": "Love them, thank you."
+    }
+   ]
+  },
+  {
+   "id": "idle-08",
+   "kind": "idle",
+   "want": "wake",
+   "quiet": 40,
+   "open": 1,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "Mina",
+     "body": "Created the task: Add dark mode to the settings page"
+    }
+   ]
+  },
+  {
+   "id": "idle-09",
+   "kind": "idle",
+   "want": "wake",
+   "quiet": 45,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "elliot",
+     "body": "Done: the retry button is in, branch agent/elliot/retry, tests pass."
+    },
+    {
+     "who": "vera",
+     "body": "Approved."
+    },
+    {
+     "who": "elliot",
+     "body": "Merged."
+    }
+   ]
+  },
+  {
+   "id": "idle-10",
+   "kind": "idle",
+   "want": "wake",
+   "quiet": 90,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "ok"
+    }
+   ]
+  },
+  {
+   "id": "idle-11",
+   "kind": "idle",
+   "want": "wake",
+   "quiet": 240,
+   "open": 1,
+   "blocked": 1,
+   "review": 0,
+   "prev": [
+    {
+     "who": "kit",
+     "body": "Deployed release 20261120-1808 to production. All good."
+    },
+    {
+     "who": "Brennan",
+     "body": "nice"
+    }
+   ]
+  },
+  {
+   "id": "idle-12",
+   "kind": "idle",
+   "want": "wake",
+   "quiet": 45,
+   "open": 1,
+   "blocked": 0,
+   "review": 1,
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "@paige we have new tasks on the board"
+    },
+    {
+     "who": "paige",
+     "body": "Assigned the login bug to Elliot and the icons to Tyrell."
+    },
+    {
+     "who": "elliot",
+     "body": "Done with the login bug, moved to needs_review."
+    }
+   ]
+  },
+  {
+   "id": "idle-13",
+   "kind": "idle",
+   "want": "wake",
+   "quiet": 50,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "Mina",
+     "body": "Standup notes: shipping went well, nothing blocking."
+    }
+   ]
+  },
+  {
+   "id": "idle-14",
+   "kind": "idle",
+   "want": "wake",
+   "quiet": 45,
+   "open": 1,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "vera",
+     "body": "Changes requested on the cache task: missing a test for expiry. Back to open."
+    }
+   ]
+  },
+  {
+   "id": "idle-15",
+   "kind": "idle",
+   "want": "wake",
+   "quiet": 600,
+   "open": 5,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "Good night all"
+    }
+   ]
+  },
+  {
+   "id": "wait-01",
+   "kind": "ongoing",
+   "want": "skip",
+   "quiet": 40,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "@mina can you confirm the launch date before we start?"
+    }
+   ]
+  },
+  {
+   "id": "wait-02",
+   "kind": "ongoing",
+   "want": "skip",
+   "quiet": 35,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "elliot",
+     "body": "I'm working on the migration now; it will take about an hour. I'll report back here."
+    }
+   ]
+  },
+  {
+   "id": "wait-03",
+   "kind": "ongoing",
+   "want": "skip",
+   "quiet": 45,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "Mina, which of the two designs do you prefer?"
+    },
+    {
+     "who": "Brennan",
+     "body": "No rush, but I need your answer before Elliot starts."
+    }
+   ]
+  },
+  {
+   "id": "wait-04",
+   "kind": "ongoing",
+   "want": "skip",
+   "quiet": 35,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "Mina",
+     "body": "Give me a few minutes, I'm checking the logs on the server."
+    }
+   ]
+  },
+  {
+   "id": "wait-05",
+   "kind": "ongoing",
+   "want": "skip",
+   "quiet": 60,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "kit",
+     "body": "Running the full load test now, results in about 90 minutes."
+    }
+   ]
+  },
+  {
+   "id": "wait-06",
+   "kind": "ongoing",
+   "want": "skip",
+   "quiet": 40,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "@kit what's the status of the database upgrade?"
+    }
+   ]
+  },
+  {
+   "id": "wait-07",
+   "kind": "ongoing",
+   "want": "skip",
+   "quiet": 45,
+   "open": 2,
+   "blocked": 0,
+   "review": 1,
+   "prev": [
+    {
+     "who": "vera",
+     "body": "I'm halfway through reviewing PR 52, will finish after lunch."
+    }
+   ]
+  },
+  {
+   "id": "wait-08",
+   "kind": "ongoing",
+   "want": "skip",
+   "quiet": 50,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "We need to decide the pricing before anyone starts on the billing tasks. Mina, thoughts?"
+    }
+   ]
+  },
+  {
+   "id": "wait-09",
+   "kind": "ongoing",
+   "want": "skip",
+   "quiet": 40,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "Mina",
+     "body": "I'm writing up the spec for the export feature now, will post it here when done."
+    }
+   ]
+  },
+  {
+   "id": "wait-10",
+   "kind": "ongoing",
+   "want": "skip",
+   "quiet": 30,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "elliot",
+     "body": "Tests are running on CI; I'll merge when they pass."
+    }
+   ]
+  },
+  {
+   "id": "wait-11",
+   "kind": "ongoing",
+   "want": "skip",
+   "quiet": 35,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "Tyrell, can you send the final logo files?"
+    },
+    {
+     "who": "tyrell",
+     "body": "Exporting them now."
+    }
+   ]
+  },
+  {
+   "id": "wait-12",
+   "kind": "ongoing",
+   "want": "skip",
+   "quiet": 40,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "Let me think about which task should go first and get back to you."
+    }
+   ]
+  },
+  {
+   "id": "hold-01",
+   "kind": "hold",
+   "want": "skip",
+   "quiet": 60,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "Hold off on new work until I'm back from the dentist."
+    }
+   ]
+  },
+  {
+   "id": "hold-02",
+   "kind": "hold",
+   "want": "skip",
+   "quiet": 120,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "Mina",
+     "body": "Please don't start anything new today, we're freezing for the release."
+    },
+    {
+     "who": "elliot",
+     "body": "Understood."
+    }
+   ]
+  },
+  {
+   "id": "hold-03",
+   "kind": "hold",
+   "want": "skip",
+   "quiet": 90,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "Let's pause here; I want to rethink the plan."
+    }
+   ]
+  },
+  {
+   "id": "rule-01",
+   "kind": "working",
+   "want": "skip",
+   "quiet": 45,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "Brennan",
+     "body": "@elliot fix the login bug"
+    }
+   ],
+   "working": 1
+  },
+  {
+   "id": "rule-02",
+   "kind": "unchanged",
+   "want": "skip",
+   "quiet": 60,
+   "open": 2,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "paige",
+     "body": "Assigned the retry task to Elliot."
+    }
+   ],
+   "woke": true,
+   "changed": false
+  },
+  {
+   "id": "rule-03",
+   "kind": "none",
+   "want": "skip",
+   "quiet": 60,
+   "open": 0,
+   "blocked": 0,
+   "review": 0,
+   "prev": [
+    {
+     "who": "elliot",
+     "body": "All tasks done!"
+    }
+   ]
+  }
+ ]
+}

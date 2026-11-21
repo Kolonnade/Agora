@@ -37,7 +37,7 @@ A message creates an `agent_runs` row (queued) when:
 - it mentions `@agent` and the agent is a member of the room, or
 - it replies in a thread whose root message was written by the agent.
 
-When the [System 1 router](system1-routing.md) is on (`SYSTEM1_URL`), a person's message that @mentions nobody and wakes nobody can also create a run with reason `routed`, for the agent or agents it concerns.
+When the [System 1 router](system1-routing.md) is on (`SYSTEM1_URL`), a person's message that @mentions nobody and wakes nobody can also create a run with reason `routed`, for the agent or agents it concerns. A team's PM agent also gets runs with reason `check` when the team's rooms go quiet with tasks waiting ([Teams](teams.md#the-pm-and-lull-checks)).
 
 These checks apply to agents exactly as they apply to API keys (and to routed runs):
 
@@ -122,7 +122,7 @@ Every change of status emits an `agent.run` event to the room (with the run's `r
 }
 ```
 
-`reason` is `mention`, `reply` or `routed`. For a routed run the runner tells the agent that nobody mentioned it and that it should answer `NO_REPLY` unless the message really is for it.
+`reason` is `mention`, `reply`, `routed` or `check`. For a routed run the runner tells the agent that nobody mentioned it and that it should answer `NO_REPLY` unless the message really is for it. A `check` run wakes a team's PM agent after a lull ([Teams](teams.md#the-pm-and-lull-checks)); the runner tells it to hand out the team's waiting tasks by @mentioning the right agent in each task's thread, or answer `NO_REPLY`.
 
 `thread_id` is where the reply belongs: the trigger's thread, or null for the top level of the room.
 

@@ -22,6 +22,13 @@ type Team struct {
 	Rooms       []TeamRoom `json:"rooms"`
 	MemberCount int        `json:"member_count"`
 	OpenTasks   int        `json:"open_tasks"`
+	// PM is the team's project manager agent (its handle), or nil. When
+	// the team's rooms have been quiet for LullMinutes while tasks wait,
+	// the server may wake it to hand them out (0 turns that off).
+	PMID        *string    `json:"pm_id"`
+	PM          *string    `json:"pm"`
+	LullMinutes int        `json:"lull_minutes"`
+	LullWokeAt  *time.Time `json:"lull_woke_at"`
 }
 
 // TeamRoom is a room linked to a team.
@@ -40,8 +47,10 @@ type TeamMember struct {
 
 const teamSelect = `SELECT t.id, t.slug, t.name, t.owner_id, t.created_at, tm.role,
 	(SELECT count(*) FROM team_members x WHERE x.team_id = t.id),
-	(SELECT count(*) FROM tasks k WHERE k.team_id = t.id AND k.status NOT IN ('done', 'cancelled'))
-	FROM teams t JOIN team_members tm ON tm.team_id = t.id AND tm.member_id = $1`
+	(SELECT count(*) FROM tasks k WHERE k.team_id = t.id AND k.status NOT IN ('done', 'cancelled')),
+	t.pm_id, pm.handle, t.lull_minutes, t.lull_woke_at
+	FROM teams t JOIN team_members tm ON tm.team_id = t.id AND tm.member_id = $1
+	LEFT JOIN members pm ON pm.id = t.pm_id`
 
 func (s *Store) teamsWhere(ctx context.Context, q querier, where string, args ...any) ([]Team, error) {
 	rows, err := q.Query(ctx, teamSelect+` WHERE `+where+` ORDER BY lower(t.name)`, args...)
@@ -50,7 +59,8 @@ func (s *Store) teamsWhere(ctx context.Context, q querier, where string, args ..
 	}
 	teams, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Team, error) {
 		var t Team
-		err := r.Scan(&t.ID, &t.Slug, &t.Name, &t.OwnerID, &t.CreatedAt, &t.Role, &t.MemberCount, &t.OpenTasks)
+		err := r.Scan(&t.ID, &t.Slug, &t.Name, &t.OwnerID, &t.CreatedAt, &t.Role, &t.MemberCount, &t.OpenTasks,
+			&t.PMID, &t.PM, &t.LullMinutes, &t.LullWokeAt)
 		t.Rooms = []TeamRoom{}
 		return t, err
 	})
@@ -198,6 +208,32 @@ func (s *Store) UpdateTeam(ctx context.Context, teamID, name string) error {
 	return nil
 }
 
+// SetTeamPM makes pmID (an agent on the team) the team's PM, or clears it
+// when pmID is "". Changing the PM starts lull checks afresh.
+func (s *Store) SetTeamPM(ctx context.Context, teamID, pmID string) error {
+	tag, err := s.Pool.Exec(ctx, `UPDATE teams SET pm_id = NULLIF($2, '')::uuid, lull_state = '', lull_woke_at = NULL,
+		lull_checked_at = NULL, updated_at = now() WHERE id = $1`, teamID, pmID)
+	if err != nil {
+		return notFound(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetTeamLull sets how many quiet minutes start a lull check (0: never).
+func (s *Store) SetTeamLull(ctx context.Context, teamID string, minutes int) error {
+	tag, err := s.Pool.Exec(ctx, `UPDATE teams SET lull_minutes = $2, updated_at = now() WHERE id = $1`, teamID, minutes)
+	if err != nil {
+		return notFound(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // DeleteTeam deletes a team and its tasks, and unlinks its rooms. The
 // tasks' announcement messages stay in their rooms.
 func (s *Store) DeleteTeam(ctx context.Context, teamID string) error {
@@ -232,16 +268,20 @@ func (s *Store) AddTeamMember(ctx context.Context, teamID, memberID string) erro
 	return notFound(err)
 }
 
-// RemoveTeamMember removes a member. The owner cannot be removed.
+// RemoveTeamMember removes a member. The owner cannot be removed. A PM
+// that leaves the team is no longer its PM.
 func (s *Store) RemoveTeamMember(ctx context.Context, teamID, memberID string) error {
-	tag, err := s.Pool.Exec(ctx, `DELETE FROM team_members WHERE team_id = $1 AND member_id = $2 AND role <> 'owner'`, teamID, memberID)
-	if err != nil {
-		return notFound(err)
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return s.tx(ctx, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `DELETE FROM team_members WHERE team_id = $1 AND member_id = $2 AND role <> 'owner'`, teamID, memberID)
+		if err != nil {
+			return notFound(err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		_, err = tx.Exec(ctx, `UPDATE teams SET pm_id = NULL, lull_state = '', lull_woke_at = NULL WHERE id = $1 AND pm_id = $2`, teamID, memberID)
+		return err
+	})
 }
 
 // SetRoomTeam links a room to a team, or unlinks it when teamID is "".

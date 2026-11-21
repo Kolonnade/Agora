@@ -115,6 +115,23 @@ func TestBuildPromptRouted(t *testing.T) {
 	}
 }
 
+func TestBuildPromptLullCheck(t *testing.T) {
+	r := sampleRun()
+	r.Reason = "check"
+	r.Trigger.Body = "@fizz the team's rooms have been quiet for 45 minutes and team core has 2 tasks waiting (2 open)."
+	r.Trigger.Via = &client.Via{Label: "lull check"}
+	p := BuildPrompt(r, 0)
+	for _, want := range []string{"Lull check: you are this team's PM", "list_tasks", "@mention it in the task's thread", "Do not do the tasks yourself",
+		"reply exactly NO_REPLY", "2 tasks waiting"} {
+		if !strings.Contains(p.User, want) {
+			t.Errorf("check prompt lacks %q:\n%s", want, p.User)
+		}
+	}
+	if strings.Contains(p.User, "You were mentioned") || strings.Contains(p.User, "Do not answer NO_REPLY") {
+		t.Errorf("a check run read as a mention:\n%s", p.User)
+	}
+}
+
 func TestBuildPromptIncludesLaterMessages(t *testing.T) {
 	r := sampleRun()
 	later := client.Message{ID: "m-4", Seq: 13, Author: client.Author{Handle: "alex", Name: "Alex"}, Body: "it only fails on arm64", CreatedAt: r.Trigger.CreatedAt.Add(time.Minute)}

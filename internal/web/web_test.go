@@ -493,6 +493,27 @@ func TestTeams(t *testing.T) {
 	}
 	expect(t, e.get("/teams/firmware-crew?status=claimed", e.alex), 200, "pill-claimed", "Mina Okafor")
 
+	// The PM card: the owner picks one of the team's agents and the quiet
+	// minutes; members see who it is.
+	expect(t, e.get("/teams/firmware-crew", e.alex), 200, "This team has no PM.", `action="/teams/firmware-crew/pm"`)
+	if w := e.post("/agents", e.alex, url.Values{"name": {"Pam"}, "handle": {"pam"}, "runtime": {"opencode"}, "scopes": {"rooms:read", "messages:write", "tasks:write"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("agent: %d %s", w.Code, clip(w.Body.String()))
+	}
+	expect(t, e.post("/teams/firmware-crew/pm", e.alex, url.Values{"pm": {"pam"}, "lull_minutes": {"30"}}), 422, "Add @pam to the team first")
+	if w := e.post("/teams/firmware-crew/members", e.alex, url.Values{"member": {"@pam"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("add agent: %d", w.Code)
+	}
+	expect(t, e.post("/teams/firmware-crew/pm", e.alex, url.Values{"pm": {"pam"}, "lull_minutes": {"soon"}}), 422, "Enter the quiet time in minutes")
+	if w := e.post("/teams/firmware-crew/pm", e.alex, url.Values{"pm": {"pam"}, "lull_minutes": {"45"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("set PM: %d %s", w.Code, clip(w.Body.String()))
+	}
+	expect(t, e.get("/teams/firmware-crew", e.alex), 200, "is this team", "quiet for 45 minutes", `<option value="pam" selected>`)
+	body = expect(t, e.get("/teams/firmware-crew", e.mina), 200, "quiet for 45 minutes")
+	if strings.Contains(body, `action="/teams/firmware-crew/pm"`) {
+		t.Error("a member who is not the owner sees the PM form")
+	}
+	expect(t, e.post("/teams/firmware-crew/pm", e.mina, url.Values{"pm": {""}, "lull_minutes": {"30"}}), 403)
+
 	// Rename, then leave (Mina), then delete with the typed slug.
 	if w := e.post("/teams/firmware-crew", e.alex, url.Values{"name": {"Firmware"}}); w.Code != http.StatusSeeOther {
 		t.Fatalf("rename: %d", w.Code)
