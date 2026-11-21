@@ -453,3 +453,88 @@ func TestContinueHeldAgents(t *testing.T) {
 	// Nothing left to continue.
 	b.Do("POST", "/api/v1/messages/"+m.ID+"/continue", nil).Expect(t, http.StatusConflict)
 }
+
+// In a task's thread, agent hand-offs don't count hops: the task's review
+// rounds (needs_review → open) cap them, and Continue starts those over.
+func TestTaskThreadCountsReviewRounds(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	brennan := e.Member("brennan")
+	rm := e.Room(brennan, "Lab")
+	b := e.As(brennan)
+	for _, h := range []string{"elliot", "tyrell"} {
+		createAgent(t, b, map[string]any{"handle": h, "runtime": "claude", "mention_policy": "room"})
+		b.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": h}).Expect(t, http.StatusOK)
+	}
+	_, rs := e.Key(brennan, api.KeyRequest{Label: "mac", Preset: "runner"})
+	runner := e.Bearer(rs)
+	finish := func(c *claimed) {
+		runner.Do("POST", "/api/v1/runner/runs/"+c.Run.ID+"/finish", map[string]any{"status": "done"})
+	}
+	var task struct {
+		Task store.Task `json:"task"`
+	}
+	b.Do("POST", "/api/v1/tasks", map[string]any{"room": rm.Slug, "title": "fix the comms fake"}).Expect(t, http.StatusCreated).JSON(t, &task)
+	thread := map[string]any{"thread_id": task.Task.MessageID}
+	setStatus := func(s string) {
+		b.Do("PATCH", "/api/v1/tasks/"+task.Task.ID, map[string]any{"status": s}).Expect(t, http.StatusOK)
+	}
+
+	b.Post(rm.Slug, "@elliot please do this one", thread)
+	cur := claim(t, runner)
+	// Eight hand-offs in the thread: well past the hop limit of 3, but no
+	// review round yet, so every one is delivered.
+	for i := 0; i < 8; i++ {
+		if cur == nil {
+			t.Fatalf("hand-off %d was not delivered", i)
+		}
+		other := "tyrell"
+		if cur.Run.Agent.Handle == "tyrell" {
+			other = "elliot"
+		}
+		m := e.Bearer(cur.Run.Token).Post(rm.Slug, "over to you @"+other, thread)
+		finish(cur)
+		if m.NeedsHuman {
+			t.Fatalf("hand-off %d held: %+v", i, m)
+		}
+		cur = claim(t, runner)
+	}
+	if cur == nil {
+		t.Fatal("no run after the hand-offs")
+	}
+	// Four send-backs: past the cap of 3, the next hand-off waits.
+	for i := 0; i < 4; i++ {
+		setStatus("needs_review")
+		setStatus("open")
+	}
+	other := "tyrell"
+	if cur.Run.Agent.Handle == "tyrell" {
+		other = "elliot"
+	}
+	var out struct {
+		Message store.Message `json:"message"`
+		Notice  string        `json:"notice"`
+	}
+	e.Bearer(cur.Run.Token).Do("POST", "/api/v1/rooms/"+rm.Slug+"/messages", map[string]any{"body": "changes needed again @" + other, "thread_id": task.Task.MessageID}).
+		Expect(t, http.StatusCreated).JSON(t, &out)
+	finish(cur)
+	if !out.Message.NeedsHuman || !strings.Contains(out.Message.HeldReason, `went back for changes 4 times`) || len(out.Message.Held) != 1 {
+		t.Fatalf("after four send-backs: %+v", out.Message)
+	}
+	if c := claim(t, runner); c != nil {
+		t.Fatalf("held hand-off woke %s", c.Run.Agent.Handle)
+	}
+	// Continue wakes it and starts the rounds over.
+	b.Do("POST", "/api/v1/messages/"+out.Message.ID+"/continue", nil).Expect(t, http.StatusOK)
+	c := claim(t, runner)
+	if c == nil || c.Run.Agent.Handle != other {
+		t.Fatalf("after continue: %+v", c)
+	}
+	// One more round is fine again.
+	setStatus("needs_review")
+	setStatus("open")
+	m := e.Bearer(c.Run.Token).Post(rm.Slug, "fixed, back to you @"+cur.Run.Agent.Handle, thread)
+	finish(c)
+	if m.NeedsHuman {
+		t.Fatalf("one round after continue was held: %+v", m)
+	}
+}

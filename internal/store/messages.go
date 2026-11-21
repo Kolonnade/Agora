@@ -211,11 +211,31 @@ type Post struct {
 type Limits struct {
 	MaxHops    int // consecutive key-posted messages before key mentions stop being delivered
 	RoomBudget int // key-to-key deliveries per room per 10 minutes
+	// MaxReviewRounds: in a task's thread, agent hand-offs don't count
+	// hops; they are held once the task has gone back for changes
+	// (needs_review → open) more than this many times. 0 means 3.
+	MaxReviewRounds int
+}
+
+func (l Limits) reviewRounds() int {
+	if l.MaxReviewRounds <= 0 {
+		return 3
+	}
+	return l.MaxReviewRounds
+}
+
+// taskThread is the task whose announcement a message replies to.
+type taskThread struct {
+	id, title string
+	rounds    int
 }
 
 // reason says which limit held a message's wakes.
-func (l Limits) reason(hop int) string {
-	if l.MaxHops >= 0 && hop > l.MaxHops {
+func (l Limits) reason(hop int, task *taskThread) string {
+	if task != nil && task.rounds > l.reviewRounds() {
+		return fmt.Sprintf("task %q went back for changes %d times (the limit is %d)", task.title, task.rounds, l.reviewRounds())
+	}
+	if task == nil && l.MaxHops >= 0 && hop > l.MaxHops {
 		return fmt.Sprintf("%d agent turns in a row (this room allows %d)", hop, l.MaxHops)
 	}
 	return fmt.Sprintf("this room's budget for agents waking agents (%d in 10 minutes) is used up", l.RoomBudget)
@@ -264,6 +284,19 @@ func (s *Store) PostMessage(ctx context.Context, p Post, lim Limits) (Message, e
 				return notFound(err)
 			}
 		}
+		// A reply in a task's thread is a hand-off about that task: it
+		// doesn't add a hop, and the task's review rounds cap it instead.
+		var task *taskThread
+		if p.ThreadID != "" {
+			var t taskThread
+			err := tx.QueryRow(ctx, `SELECT id, title, review_rounds FROM tasks WHERE message_id = $1`, p.ThreadID).Scan(&t.id, &t.title, &t.rounds)
+			if err == nil {
+				task = &t
+			} else if err != pgx.ErrNoRows {
+				return err
+			}
+		}
+		noHop := p.NoHop || task != nil
 		// Hops count turns between speakers, not messages: a key-posted
 		// message continues the chain one hop past the previous key-posted
 		// message, unless the same author wrote that one too (an agent
@@ -281,11 +314,11 @@ func (s *Store) PostMessage(ctx context.Context, p Post, lim Limits) (Message, e
 				return err
 			}
 			switch {
-			case prevKey && (prevAuthor == p.AuthorID || p.NoHop):
+			case prevKey && (prevAuthor == p.AuthorID || noHop):
 				hop = max(prevHop, 1)
 			case prevKey:
 				hop = prevHop + 1
-			case p.NoHop:
+			case noHop:
 				hop = 0
 			default:
 				hop = 1
@@ -310,14 +343,14 @@ func (s *Store) PostMessage(ctx context.Context, p Post, lim Limits) (Message, e
 			}
 		}
 
-		needsHuman, guarded, heldIDs, guardIDs, err := s.deliverMentions(ctx, tx, id, p, hop, lim, parentAuthor, parentKey)
+		needsHuman, guarded, heldIDs, guardIDs, err := s.deliverMentions(ctx, tx, id, p, hop, lim, task, parentAuthor, parentKey)
 		if err != nil {
 			return err
 		}
 		reason := ""
 		heldAgents := slices.Clone(heldIDs)
 		if needsHuman {
-			reason = lim.reason(hop)
+			reason = lim.reason(hop, task)
 		}
 		if guarded && p.HoldReason != "" {
 			needsHuman, reason = true, p.HoldReason
@@ -380,7 +413,7 @@ type recipient struct {
 // reports whether a key mention was held back by the hop limit or the room
 // budget, which flags the message as needing a human, and whether an agent
 // wake was held by p.Hold.
-func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p Post, hop int, lim Limits, parentAuthor, parentKey string) (held, guarded bool, heldIDs, guardIDs []string, err error) {
+func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p Post, hop int, lim Limits, task *taskThread, parentAuthor, parentKey string) (held, guarded bool, heldIDs, guardIDs []string, err error) {
 	var recips []recipient
 	seen := map[string]bool{}
 	add := func(r recipient) {
@@ -403,7 +436,11 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 		if p.KeyID == "" {
 			return true, nil
 		}
-		if hop > lim.MaxHops {
+		if task != nil {
+			if task.rounds > lim.reviewRounds() {
+				return false, nil
+			}
+		} else if hop > lim.MaxHops {
 			return false, nil
 		}
 		var n int
@@ -758,6 +795,13 @@ func (s *Store) ContinueHeld(ctx context.Context, msgID, callerID string) (Messa
 				return err
 			}
 			woke = append(woke, handle)
+		}
+		// In a task's thread, the cap is the task's review rounds: start
+		// them over.
+		if threadID != "" {
+			if _, err := tx.Exec(ctx, `UPDATE tasks SET review_rounds = 0 WHERE message_id = $1`, threadID); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(ctx, `UPDATE messages SET hop = 0, held_agents = $2, needs_human = $3,
 			held_reason = CASE WHEN $3 THEN held_reason ELSE '' END WHERE id = $1`, msgID, nilIfEmpty(keep), len(keep) > 0); err != nil {

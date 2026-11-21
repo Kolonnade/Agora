@@ -198,7 +198,10 @@ func (s *Store) UpdateTask(ctx context.Context, id string, status, title, body *
 	var t Task
 	err := s.tx(ctx, func(tx pgx.Tx) error {
 		var roomID string
+		// Sending a task back for changes (needs_review → open) is a review
+		// round; hand-offs in its thread are capped by those.
 		err := tx.QueryRow(ctx, `UPDATE tasks SET status = COALESCE($2, status), title = COALESCE($3, title), body = COALESCE($4, body),
+				review_rounds = review_rounds + CASE WHEN $2 = 'open' AND status = 'needs_review' THEN 1 ELSE 0 END,
 				claimed_member_id = CASE WHEN $2 = 'open' THEN NULL ELSE claimed_member_id END,
 				claimed_key_id = CASE WHEN $2 = 'open' THEN NULL ELSE claimed_key_id END,
 				updated_at = now()
