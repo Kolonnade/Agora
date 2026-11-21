@@ -207,7 +207,7 @@ func init() {
 		Room               string  `json:"room"`
 		Name               *string `json:"name,omitempty"`
 		Topic              *string `json:"topic,omitempty"`
-		AgentHops          *int    `json:"agent_hops,omitempty" jsonschema:"agent messages in a row (without a person) after which mentions between agents wait for a person: 0-10, default 3"`
+		AgentHops          *int    `json:"agent_hops,omitempty" jsonschema:"agent messages in a row (without a person) after which mentions between agents wait for a person: 0-10, default 6"`
 		AgentBudget        *int    `json:"agent_budget,omitempty" jsonschema:"agent-to-agent wakes per 10 minutes in this room: 0-200, default 30"`
 		RouteAgentMessages *bool   `json:"route_agent_messages,omitempty" jsonschema:"let an agent's message that mentions nobody reach the agent it clearly asks (default false)"`
 	}

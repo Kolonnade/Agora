@@ -211,9 +211,12 @@ func TestLoopPreventionHops(t *testing.T) {
 	_, ka := e.Key(alex, api.KeyRequest{Label: "ping", Preset: "agent", MentionPolicy: "room"})
 	_, kb := e.Key(blake, api.KeyRequest{Label: "pong", Preset: "agent", MentionPolicy: "room"})
 	pa, pb := e.Bearer(ka), e.Bearer(kb)
+	// This room allows 3 agent turns in a row (the default is 6).
+	const maxHops = 3
+	e.As(alex).Do("PATCH", "/api/v1/rooms/"+rm.Slug, map[string]any{"agent_hops": maxHops}).Expect(t, http.StatusOK)
 
-	// Keys alternate, each mentioning the other. The first MaxHops (3)
-	// consecutive key messages deliver; the fourth is posted but held.
+	// Keys alternate, each mentioning the other. The first 3 consecutive
+	// key messages deliver; the fourth is posted but held.
 	posts := []*tu.Client{pa, pb, pa, pb, pa}
 	targets := []string{"@blake/pong", "@alex/ping", "@blake/pong", "@alex/ping", "@blake/pong"}
 	var msgs []store.Message
@@ -224,7 +227,7 @@ func TestLoopPreventionHops(t *testing.T) {
 		if m.Hop != i+1 {
 			t.Errorf("message %d hop %d", i+1, m.Hop)
 		}
-		wantHeld := i+1 > store.DefaultLimits.MaxHops
+		wantHeld := i+1 > maxHops
 		if m.NeedsHuman != wantHeld {
 			t.Errorf("message %d (hop %d) needs_human=%v, want %v", i+1, m.Hop, m.NeedsHuman, wantHeld)
 		}

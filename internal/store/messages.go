@@ -249,7 +249,10 @@ func nilIfEmpty(ids []string) []string {
 }
 
 // DefaultLimits are the proposal's defaults.
-var DefaultLimits = Limits{MaxHops: 3, RoomBudget: 30}
+// MaxHops is 6: a PM → worker → reviewer → worker → reviewer loop takes
+// 4 or 5 turns, and unrelated agent work at a room's top level shares one
+// count. System 1's guard and the room budget catch agents going in circles.
+var DefaultLimits = Limits{MaxHops: 6, RoomBudget: 30}
 
 // ForRoom applies a room's own settings (nil keeps l's).
 func (l Limits) ForRoom(hops, budget *int) Limits {

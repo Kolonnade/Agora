@@ -358,6 +358,7 @@ func TestContinueHeldAgents(t *testing.T) {
 	brennan, blake := e.Member("brennan"), e.Member("blake")
 	rm := e.Room(brennan, "Lab", blake)
 	b := e.As(brennan)
+	b.Do("PATCH", "/api/v1/rooms/"+rm.Slug, map[string]any{"agent_hops": 3}).Expect(t, http.StatusOK)
 	for _, h := range []string{"elliot", "tyrell"} {
 		createAgent(t, b, map[string]any{"handle": h, "runtime": "claude", "mention_policy": "room"})
 		b.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": h}).Expect(t, http.StatusOK)
