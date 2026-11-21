@@ -75,6 +75,12 @@ func TestSearchKindsAndFilters(t *testing.T) {
 			t.Fatalf("snippet not highlighted: %q", r.Snippet)
 		}
 	}
+	// ts_headline drops what looks like an HTML tag; a snippet keeps it.
+	a.Post(rm.Slug, "Narwhal note: wrap it in <div> and check a<c & x > y")
+	out = search(t, a, q("narwhal"))
+	if len(out.Results) != 1 || !strings.Contains(out.Results[0].Snippet, "<div> and check a<c & x > y") {
+		t.Fatalf("snippet lost text: %+v", out.Results)
+	}
 	// Tasks by title, body and status note; the task's announcement is not
 	// a second result. (Setting a status note also posts it in the task's
 	// thread, and that reply is found as a reply.)

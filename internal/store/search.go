@@ -528,9 +528,11 @@ func (s *Store) Search(ctx context.Context, sc SearchScope, q SearchQuery, o Sea
 	}
 	tsArg := b.arg(tsq)
 	lim, off := b.arg(o.Limit+1), b.arg(offset)
+	// ts_headline's parser reads "<...>" as an HTML tag and drops it (and
+	// can swallow up to the next ">"), so "<" goes in as \x01 and comes back.
 	sql := `SELECT kind, id, room_id, room, team, message_id, thread_id, seq, a_id, a_handle, a_name, a_avatar, a_kind, title, status, pinned,
 	CASE WHEN ` + tsArg + ` = '' THEN left(doc, 280)
-		ELSE ts_headline(cfg::regconfig, doc, to_tsquery(cfg::regconfig, ` + tsArg + `), 'StartSel=' || chr(2) || ', StopSel=' || chr(3) || ', MaxWords=32, MinWords=12') END,
+		ELSE ts_headline(cfg::regconfig, replace(doc, '<', chr(1)), to_tsquery(cfg::regconfig, ` + tsArg + `), 'StartSel=' || chr(2) || ', StopSel=' || chr(3) || ', MaxWords=32, MinWords=12') END,
 	created_at, content_type, size
 	FROM (SELECT * FROM (` + union + `) u ORDER BY ` + order + ` LIMIT ` + lim + ` OFFSET ` + off + `) pg
 	ORDER BY ` + order
@@ -546,6 +548,7 @@ func (s *Store) Search(ctx context.Context, sc SearchScope, q SearchQuery, o Sea
 			&r.Title, &r.Status, &r.Pinned, &r.Snippet, &r.CreatedAt, &r.ContentType, &r.Size); err != nil {
 			return page, err
 		}
+		r.Snippet = strings.ReplaceAll(r.Snippet, "\x01", "<")
 		page.Results = append(page.Results, r)
 	}
 	if err := rows.Err(); err != nil {
