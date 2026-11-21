@@ -374,3 +374,66 @@ func TestMCPBehindProxyHost(t *testing.T) {
 		t.Fatalf("initialize with a public Host: %d", res.StatusCode)
 	}
 }
+
+// runToken wakes agent with a message from poster and claims the run,
+// returning its run token and id.
+func runToken(t *testing.T, runner, poster *tu.Client, room, agent string) (token, runID string) {
+	t.Helper()
+	poster.Post(room, "@"+agent+" please change my send key")
+	var c struct {
+		Run struct {
+			ID    string `json:"id"`
+			Token string `json:"token"`
+		} `json:"run"`
+	}
+	runner.Do("POST", "/api/v1/runner/claim", map[string]any{"wait": 0}).Expect(t, http.StatusOK).JSON(t, &c)
+	return c.Run.Token, c.Run.ID
+}
+
+func TestMCPPrefsTools(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	brennan, blake := e.Member("brennan"), e.Member("blake")
+	rm := e.Room(brennan, "Studio", blake)
+	b := e.As(brennan)
+	b.Do("POST", "/api/v1/agents", map[string]any{"handle": "elliot", "runtime": "claude", "mention_policy": "room",
+		"scopes": []string{"rooms:read", "messages:write", "prefs:write"}}).Expect(t, http.StatusCreated)
+	b.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": "elliot"}).Expect(t, http.StatusOK)
+	_, rs := e.Key(brennan, api.KeyRequest{Label: "mac", Preset: "runner"})
+	runner := e.Bearer(rs)
+
+	tok, runID := runToken(t, runner, b, rm.Slug, "elliot")
+	cs := connect(t, e, tok)
+	names := toolNames(t, cs)
+	if !slices.Contains(names, "get_prefs") || !slices.Contains(names, "set_prefs") {
+		t.Fatalf("tools %v", names)
+	}
+	if got := ok(t, call(t, cs, "get_prefs", map[string]any{})); !strings.Contains(got, `"handle": "brennan"`) || !strings.Contains(got, "send_key_touch") {
+		t.Fatalf("get_prefs %s", got)
+	}
+	res := call(t, cs, "set_prefs", map[string]any{"settings": map[string]string{"send_key": "space"}})
+	if !res.IsError || !strings.Contains(text(res, 0), "mod|enter|shift|alt") {
+		t.Fatalf("bad value %+v %s", res, text(res, 0))
+	}
+	if got := ok(t, call(t, cs, "set_prefs", map[string]any{"settings": map[string]string{"send_key": "enter"}})); !strings.Contains(got, `"to": "enter"`) {
+		t.Fatalf("set_prefs %s", got)
+	}
+	var p struct {
+		Prefs store.Prefs `json:"prefs"`
+	}
+	b.Do("GET", "/api/v1/me/prefs", nil).Expect(t, http.StatusOK).JSON(t, &p)
+	if p.Prefs.SendKey != "enter" {
+		t.Fatalf("owner prefs %+v", p.Prefs)
+	}
+	runner.Do("POST", "/api/v1/runner/runs/"+runID+"/finish", map[string]any{"status": "done"}).Expect(t, http.StatusOK)
+
+	// Blake's request: the tool reports the refusal.
+	tok, _ = runToken(t, runner, e.As(blake), rm.Slug, "elliot")
+	res = call(t, connect(t, e, tok), "set_prefs", map[string]any{"settings": map[string]string{"send_key": "alt"}})
+	if !res.IsError || !strings.Contains(text(res, 0), "not_from_owner") {
+		t.Fatalf("someone else's run %+v %s", res, text(res, 0))
+	}
+	b.Do("GET", "/api/v1/me/prefs", nil).Expect(t, http.StatusOK).JSON(t, &p)
+	if p.Prefs.SendKey != "enter" {
+		t.Fatalf("owner prefs changed by blake's request: %+v", p.Prefs)
+	}
+}

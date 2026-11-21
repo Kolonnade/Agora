@@ -208,6 +208,9 @@ func (a *API) createAgent(w http.ResponseWriter, r *http.Request) {
 		bad(w, "status is set with PATCH")
 		return
 	}
+	if !grantable(w, principal(r), in.Scopes, nil) {
+		return
+	}
 	if in.Shared != nil && *in.Shared && !a.cfg.AllowSharedAgents {
 		bad(w, errSharingOff)
 		return
@@ -241,6 +244,25 @@ func (a *API) createAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	a.audit(r, "agent.create", "", ag.Handle)
 	writeJSON(w, http.StatusCreated, map[string]any{"agent": a.view(ag)})
+}
+
+// personOnlyScopes are scopes only a person may grant an agent: an agent
+// with agents:manage must not hand them to itself or a sibling.
+var personOnlyScopes = []authz.Scope{authz.PrefsWrite}
+
+// grantable refuses an agent adding a person-only scope that the target
+// agent (had is its current scopes; nil for a new agent) does not have.
+func grantable(w http.ResponseWriter, p *authz.Principal, scopes *[]string, had []string) bool {
+	if scopes == nil || !p.IsAgent() {
+		return true
+	}
+	for _, s := range personOnlyScopes {
+		if slices.Contains(*scopes, string(s)) && !slices.Contains(had, string(s)) {
+			writeErr(w, http.StatusForbidden, "forbidden", "only a person can grant an agent "+string(s)+"; ask your owner")
+			return false
+		}
+	}
+	return true
 }
 
 func intOr(p *int, def int) int {
@@ -311,6 +333,9 @@ func (a *API) updateAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Shared != nil && *in.Shared && !a.cfg.AllowSharedAgents {
 		bad(w, errSharingOff)
+		return
+	}
+	if !grantable(w, principal(r), in.Scopes, ag.Scopes) {
 		return
 	}
 	// A runtime change clears settings that belonged to the old runtime,

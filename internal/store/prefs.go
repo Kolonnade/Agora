@@ -2,6 +2,9 @@ package store
 
 import (
 	"context"
+	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -20,13 +23,122 @@ type Prefs struct {
 // DefaultPrefs apply until a person changes them.
 var DefaultPrefs = Prefs{SendKey: "mod", SendKeyTouch: "button"}
 
+// PrefValue is one value a setting may take.
+type PrefValue struct {
+	Value       string `json:"value"`
+	Description string `json:"description"`
+}
+
+// PrefSetting describes one preference. PrefSettings is the one table the
+// API, MCP tools, kolo and error messages read, so a preference added there
+// is covered everywhere. Only low-risk display and input settings belong
+// here: anything touching keys, scopes, sign-in or rooms never does, since
+// a hosted agent with prefs:write may change these for its owner.
+type PrefSetting struct {
+	Key         string      `json:"key"`
+	Description string      `json:"description"`
+	Default     string      `json:"default"`
+	Values      []PrefValue `json:"values"`
+	field       func(*Prefs) *string
+}
+
+// PrefSettings lists every preference, in the order they are shown.
+var PrefSettings = []PrefSetting{
+	{
+		Key: "send_key", Description: "The key that sends a message on a keyboard", Default: DefaultPrefs.SendKey,
+		Values: []PrefValue{
+			{"mod", "Cmd+Return (Ctrl+Return off a Mac) sends; Return adds a line"},
+			{"enter", "Return sends; Shift+Return adds a line"},
+			{"shift", "Shift+Return sends; Return adds a line"},
+			{"alt", "Option+Return (Alt+Return off a Mac) sends; Return adds a line"},
+		},
+		field: func(p *Prefs) *string { return &p.SendKey },
+	},
+	{
+		Key: "send_key_touch", Description: "The same on a touch screen (phones and tablets)", Default: DefaultPrefs.SendKeyTouch,
+		Values: []PrefValue{
+			{"button", "Return adds a line; the Send button sends"},
+			{"enter", "Return sends"},
+		},
+		field: func(p *Prefs) *string { return &p.SendKeyTouch },
+	},
+}
+
+// PrefSettingByKey finds a setting.
+func PrefSettingByKey(key string) (PrefSetting, bool) {
+	for _, s := range PrefSettings {
+		if s.Key == key {
+			return s, true
+		}
+	}
+	return PrefSetting{}, false
+}
+
+// Valid reports whether v is one of the setting's values.
+func (s PrefSetting) Valid(v string) bool {
+	return slices.ContainsFunc(s.Values, func(x PrefValue) bool { return x.Value == v })
+}
+
+// Choices is the setting's values joined by |, e.g. "mod|enter|shift|alt".
+func (s PrefSetting) Choices() string {
+	vs := make([]string, len(s.Values))
+	for i, v := range s.Values {
+		vs[i] = v.Value
+	}
+	return strings.Join(vs, "|")
+}
+
+// Describe names a value: "enter (Return sends; Shift+Return adds a line)".
+func (s PrefSetting) Describe(v string) string {
+	for _, x := range s.Values {
+		if x.Value == v {
+			return v + " (" + x.Description + ")"
+		}
+	}
+	return v
+}
+
+// PrefsHelp lists every setting and its values, for error messages:
+// "send_key mod|enter|shift|alt, send_key_touch button|enter".
+func PrefsHelp() string {
+	parts := make([]string, len(PrefSettings))
+	for i, s := range PrefSettings {
+		parts[i] = s.Key + " " + s.Choices()
+	}
+	return strings.Join(parts, ", ")
+}
+
+// Get returns the value of a setting.
+func (p Prefs) Get(key string) string {
+	s, ok := PrefSettingByKey(key)
+	if !ok {
+		return ""
+	}
+	return *s.field(&p)
+}
+
+// Set changes a setting after checking the value.
+func (p *Prefs) Set(key, v string) error {
+	s, ok := PrefSettingByKey(key)
+	if !ok {
+		return fmt.Errorf("unknown setting %q; settings: %s", key, PrefsHelp())
+	}
+	if !s.Valid(v) {
+		return fmt.Errorf("%s must be one of %s (got %q); settings: %s", key, s.Choices(), v, PrefsHelp())
+	}
+	*s.field(p) = v
+	return nil
+}
+
 // ValidSendKey reports whether k is a send_key value; touch is for
 // send_key_touch.
 func ValidSendKey(k string, touch bool) bool {
+	key := "send_key"
 	if touch {
-		return k == "button" || k == "enter"
+		key = "send_key_touch"
 	}
-	return k == "mod" || k == "enter" || k == "shift" || k == "alt"
+	s, _ := PrefSettingByKey(key)
+	return s.Valid(k)
 }
 
 // Prefs returns a member's preferences, or the defaults.
@@ -39,10 +151,86 @@ func (s *Store) Prefs(ctx context.Context, memberID string) (Prefs, error) {
 	return p, err
 }
 
-// SetPrefs stores a member's preferences.
+// SetPrefs stores a member's preferences and tells their open pages, which
+// update their composers without a reload.
 func (s *Store) SetPrefs(ctx context.Context, memberID string, p Prefs) (Prefs, error) {
-	_, err := s.Pool.Exec(ctx, `INSERT INTO member_prefs (member_id, send_key, send_key_touch) VALUES ($1, $2, $3)
-		ON CONFLICT (member_id) DO UPDATE SET send_key = EXCLUDED.send_key, send_key_touch = EXCLUDED.send_key_touch, updated_at = now()`,
-		memberID, p.SendKey, p.SendKeyTouch)
+	err := s.tx(ctx, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO member_prefs (member_id, send_key, send_key_touch) VALUES ($1, $2, $3)
+			ON CONFLICT (member_id) DO UPDATE SET send_key = EXCLUDED.send_key, send_key_touch = EXCLUDED.send_key_touch, updated_at = now()`,
+			memberID, p.SendKey, p.SendKeyTouch)
+		if err != nil {
+			return err
+		}
+		_, err = emit(ctx, tx, "", memberID, "prefs.updated", map[string]any{"prefs": p})
+		return err
+	})
 	return p, err
+}
+
+// OwnerRequest is the run behind an agent's run token, when its owner asked
+// for it in person.
+type OwnerRequest struct {
+	RunID     string
+	RoomID    string
+	MessageID string // the owner's message that woke the agent
+	ThreadID  string // the thread to answer in: the trigger's, or the trigger itself
+}
+
+// OwnerRequestedRun returns the running run whose token is keyID, if the
+// agent's owner (ownerID) started it with a message they wrote themselves:
+// not through an API key (their own scripts and agents relay other people's
+// words), not a server-posted lull check, and not a deleted message. Any
+// other run, or a key that is not a live run token, is ErrNotFound. This is
+// the server's own check: it does not trust what the runner or the agent
+// says about who asked.
+func (s *Store) OwnerRequestedRun(ctx context.Context, keyID, ownerID string) (OwnerRequest, error) {
+	var o OwnerRequest
+	var thread *string
+	err := s.Pool.QueryRow(ctx, `SELECT x.id, x.room_id, t.id, t.thread_id::text
+		FROM agent_runs x
+		JOIN members ag ON ag.id = x.agent_id
+		JOIN messages t ON t.id = x.message_id
+		WHERE x.token_key_id = $1 AND x.status = 'running' AND x.reason IN ('mention', 'reply', 'routed')
+		  AND ag.owner_id = $2 AND t.author_id = $2 AND t.room_id = x.room_id
+		  AND t.via_key_id IS NULL AND t.via_label = '' AND t.deleted_at IS NULL`, keyID, ownerID).
+		Scan(&o.RunID, &o.RoomID, &o.MessageID, &thread)
+	if err != nil {
+		return o, notFound(err)
+	}
+	o.ThreadID = o.MessageID
+	if thread != nil {
+		o.ThreadID = *thread
+	}
+	return o, nil
+}
+
+// PrefChange is one setting an agent changed.
+type PrefChange struct {
+	Key  string `json:"key"`
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// PrefsNotice tells the owner, in the thread they asked in, which settings
+// their agent changed, from what to what, and how to undo it. It is posted
+// as the agent (a notice: it wakes nobody) and lands in the owner's inbox.
+func (s *Store) PrefsNotice(ctx context.Context, base Post, ownerID, ownerHandle string, o OwnerRequest, changes []PrefChange, lim Limits) (Message, error) {
+	var b strings.Builder
+	fmt.Fprintf(&b, "**Changed @%s's settings** at their request:", ownerHandle)
+	var undo []string
+	for _, c := range changes {
+		st, _ := PrefSettingByKey(c.Key)
+		fmt.Fprintf(&b, "\n- %s (%s): from %s to %s", c.Key, strings.ToLower(st.Description), st.Describe(c.From), st.Describe(c.To))
+		undo = append(undo, c.Key+"="+c.From)
+	}
+	fmt.Fprintf(&b, "\n\nTo undo, ask me to set %s, or change it in Settings → Profile.", strings.Join(undo, " "))
+	base.RoomID, base.Body, base.Notice, base.ThreadID, base.AssetIDs = o.RoomID, b.String(), true, o.ThreadID, nil
+	m, err := s.PostMessage(ctx, base, lim)
+	if err != nil {
+		return m, err
+	}
+	err = s.tx(ctx, func(tx pgx.Tx) error {
+		return insertInbox(ctx, tx, recipient{memberID: ownerID, reason: "reply"}, o.RoomID, m.ID, "")
+	})
+	return m, err
 }

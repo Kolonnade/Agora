@@ -23,10 +23,15 @@ const (
 	AssetsWrite   Scope = "assets:write"
 	AgentsManage  Scope = "agents:manage"
 	AgentsRun     Scope = "agents:run"
+	// PrefsWrite changes the member's display and input preferences
+	// (send_key and the like), or, for a hosted agent, its owner's, and
+	// only in a run its owner started. Never part of a preset or the
+	// default agent scopes: the owner grants it explicitly.
+	PrefsWrite Scope = "prefs:write"
 )
 
 // AllScopes lists every scope, in the order the UI shows them.
-var AllScopes = []Scope{RoomsRead, RoomsCreate, RoomsManage, RoomsDelete, MessagesWrite, TasksWrite, TeamsManage, AssetsRead, AssetsWrite, AgentsManage, AgentsRun}
+var AllScopes = []Scope{RoomsRead, RoomsCreate, RoomsManage, RoomsDelete, MessagesWrite, TasksWrite, TeamsManage, AssetsRead, AssetsWrite, AgentsManage, AgentsRun, PrefsWrite}
 
 // ScopeInfo describes a scope for people choosing them.
 var ScopeInfo = map[Scope]string{
@@ -41,6 +46,7 @@ var ScopeInfo = map[Scope]string{
 	AssetsWrite:   "Upload and delete files",
 	AgentsManage:  "Create agents, change their settings and avatars, and add them to rooms",
 	AgentsRun:     "Run the member's agents: claim their work and post as them (for kolo runner)",
+	PrefsWrite:    "Read and change the member's display and input preferences, such as the send key; a hosted agent changes its owner's, only when its owner asked in that run. Never keys, scopes, sign-in or rooms",
 }
 
 // Presets are named scope sets offered when creating a key.

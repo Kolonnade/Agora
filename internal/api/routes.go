@@ -18,8 +18,8 @@ type Route struct {
 // Routes lists every endpoint, in the order the docs show them.
 var Routes = []Route{
 	{"GET", "/api/v1/me", "", false, "The caller: member, key label and scopes"},
-	{"GET", "/api/v1/me/prefs", "", false, "The caller's preferences: send_key, send_key_touch"},
-	{"PATCH", "/api/v1/me/prefs", "", false, "Change the caller's preferences (people only): send_key mod|enter|shift|alt, send_key_touch button|enter"},
+	{"GET", "/api/v1/me/prefs", "", false, "The caller's preferences, with every setting's values and descriptions (settings). A hosted agent needs prefs:write and reads its owner's"},
+	{"PATCH", "/api/v1/me/prefs", authz.PrefsWrite, false, "Change preferences {setting: value}: send_key mod|enter|shift|alt, send_key_touch button|enter. A hosted agent changes its owner's, only in a run its owner started with a message of their own (else 403 not_from_owner); each change is posted in that thread and put in the owner's inbox"},
 	{"GET", "/api/v1/rooms", authz.RoomsRead, false, "List rooms the caller belongs to"},
 	{"POST", "/api/v1/rooms", authz.RoomsCreate, false, "Create a room (and its storage bucket); the caller owns it"},
 	{"GET", "/api/v1/rooms/{room}", authz.RoomsRead, false, "One room"},

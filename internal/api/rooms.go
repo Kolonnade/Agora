@@ -1,13 +1,16 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/Kolonnade/Agora/internal/authz"
 	"github.com/Kolonnade/Agora/internal/keys"
 	"github.com/Kolonnade/Agora/internal/store"
 )
@@ -31,53 +34,137 @@ func (a *API) me(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// prefsTarget is whose preferences the caller reads and changes: their own,
+// or, for a hosted agent holding prefs:write, its owner's. Nobody else's:
+// the target never comes from the request.
+func (a *API) prefsTarget(w http.ResponseWriter, r *http.Request) (string, bool) {
+	p := principal(r)
+	if !p.IsAgent() {
+		return p.MemberID, true
+	}
+	if !p.Has(authz.PrefsWrite) {
+		missingScope(w, authz.PrefsWrite)
+		return "", false
+	}
+	return p.OwnerID, true
+}
+
+func (a *API) prefsBody(ctx context.Context, memberID string, prefs store.Prefs) (map[string]any, error) {
+	m, err := a.st.MemberByID(ctx, memberID)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"member": map[string]string{"id": m.ID, "handle": m.Handle}, "prefs": prefs, "settings": store.PrefSettings}, nil
+}
+
 func (a *API) getPrefs(w http.ResponseWriter, r *http.Request) {
-	p, err := a.st.Prefs(r.Context(), principal(r).MemberID)
+	target, ok := a.prefsTarget(w, r)
+	if !ok {
+		return
+	}
+	p, err := a.st.Prefs(r.Context(), target)
 	if err != nil {
 		a.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"prefs": p})
-}
-
-func (a *API) setPrefs(w http.ResponseWriter, r *http.Request) {
-	p := principal(r)
-	if p.OwnerID != "" {
-		writeErr(w, http.StatusForbidden, "forbidden", "agents have no preferences")
+	out, err := a.prefsBody(r.Context(), target, p)
+	if err != nil {
+		a.fail(w, r, err)
 		return
 	}
-	var in struct {
-		SendKey      *string `json:"send_key"`
-		SendKeyTouch *string `json:"send_key_touch"`
+	writeJSON(w, http.StatusOK, out)
+}
+
+// setPrefs changes preferences listed in store.PrefSettings. A person (or
+// their key with prefs:write) changes their own. A hosted agent with
+// prefs:write changes its owner's, and only during a run its owner started
+// with a message of their own, checked here against the run behind its
+// token; each change is posted in that thread and put in the owner's inbox.
+func (a *API) setPrefs(w http.ResponseWriter, r *http.Request) {
+	p := principal(r)
+	target, ok := a.prefsTarget(w, r)
+	if !ok {
+		return
 	}
+	var in map[string]string
 	if !decode(w, r, &in) {
 		return
 	}
-	cur, err := a.st.Prefs(r.Context(), p.MemberID)
+	if len(in) == 0 {
+		bad(w, "give at least one setting; settings: "+store.PrefsHelp())
+		return
+	}
+	var req store.OwnerRequest
+	if p.IsAgent() {
+		var err error
+		req, err = a.st.OwnerRequestedRun(r.Context(), p.KeyID, p.OwnerID)
+		if err != nil {
+			if !errors.Is(err, store.ErrNotFound) {
+				a.fail(w, r, err)
+				return
+			}
+			a.audit(r, "prefs.refused", "", "not asked by the owner")
+			writeErr(w, http.StatusForbidden, "not_from_owner",
+				"an agent may change its owner's settings only in a run its owner started with a message of their own; ask your owner to request it themselves")
+			return
+		}
+	}
+	cur, err := a.st.Prefs(r.Context(), target)
 	if err != nil {
 		a.fail(w, r, err)
 		return
 	}
-	if in.SendKey != nil {
-		if !store.ValidSendKey(*in.SendKey, false) {
-			bad(w, "send_key must be mod, enter, shift or alt")
+	next := cur
+	keys := make([]string, 0, len(in))
+	for k := range in {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	var changes []store.PrefChange
+	for _, k := range keys {
+		if err := next.Set(k, in[k]); err != nil {
+			bad(w, err.Error())
 			return
 		}
-		cur.SendKey = *in.SendKey
-	}
-	if in.SendKeyTouch != nil {
-		if !store.ValidSendKey(*in.SendKeyTouch, true) {
-			bad(w, "send_key_touch must be button or enter")
-			return
+		if from := cur.Get(k); from != in[k] {
+			changes = append(changes, store.PrefChange{Key: k, From: from, To: in[k]})
 		}
-		cur.SendKeyTouch = *in.SendKeyTouch
 	}
-	out, err := a.st.SetPrefs(r.Context(), p.MemberID, cur)
+	out, err := a.st.SetPrefs(r.Context(), target, next)
 	if err != nil {
 		a.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"prefs": out})
+	body, err := a.prefsBody(r.Context(), target, out)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	if changes == nil {
+		changes = []store.PrefChange{}
+	}
+	body["changed"] = changes
+	if len(changes) > 0 && p.IsKey() {
+		var what []string
+		for _, c := range changes {
+			what = append(what, c.Key+" "+c.From+"→"+c.To)
+		}
+		a.audit(r, "prefs.update", req.RoomID, strings.Join(what, ", "))
+		if p.IsAgent() {
+			// Also in the owner's own activity log, whose settings these are.
+			a.st.Audit(r.Context(), p.OwnerID, p.KeyID, p.KeyLabel, "prefs.update", req.RoomID, "@"+p.Handle+": "+strings.Join(what, ", "))
+		}
+	}
+	if len(changes) > 0 && p.IsAgent() {
+		owner := body["member"].(map[string]string)["handle"]
+		base := store.Post{AuthorID: p.MemberID, KeyID: p.KeyID, KeyLabel: p.KeyLabel}
+		if m, err := a.st.PrefsNotice(r.Context(), base, p.OwnerID, owner, req, changes, a.cfg.Limits); err != nil {
+			a.log.Warn("prefs notice", "agent", p.Handle, "err", err)
+		} else {
+			body["notice_id"] = m.ID
+		}
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 func (a *API) listRooms(w http.ResponseWriter, r *http.Request) {

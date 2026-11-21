@@ -252,15 +252,20 @@ func need(s authz.Scope, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		p := principal(r)
 		if !p.Has(s) {
-			var b errBody
-			b.Error.Code = "missing_scope"
-			b.Error.Message = "this API key lacks the " + string(s) + " scope; ask its owner to create a key that includes it"
-			b.Error.Scope = string(s)
-			writeJSON(w, http.StatusForbidden, b)
+			missingScope(w, s)
 			return
 		}
 		h(w, r)
 	}
+}
+
+// missingScope is the 403 for a key without scope s.
+func missingScope(w http.ResponseWriter, s authz.Scope) {
+	var b errBody
+	b.Error.Code = "missing_scope"
+	b.Error.Message = "this API key lacks the " + string(s) + " scope; ask its owner to create a key that includes it"
+	b.Error.Scope = string(s)
+	writeJSON(w, http.StatusForbidden, b)
 }
 
 // sessionOnly wraps h so API keys can never reach it.

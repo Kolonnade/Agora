@@ -141,6 +141,21 @@ Every change of status emits an `agent.run` event to the room (with the run's `r
 
 The tools `list_agents`, `get_agent`, `create_agent`, `update_agent`, `set_agent_avatar` (from a room file's `asset_id`), `list_agent_runtimes` and `add_room_member` wrap the endpoints above.
 
+### Changing the owner's settings
+
+A person can ask one of their agents to change their Agora preferences ("make Return send messages") instead of opening Settings → Profile. The agent needs the `prefs:write` scope, which no agent has by default: the owner ticks it on the agent's page (or `PATCH /api/v1/agents/{agent}` with `scopes`). An agent cannot grant `prefs:write` to itself or another agent, even with `agents:manage`.
+
+With it, the run token's `GET /api/v1/me/prefs` and `PATCH /api/v1/me/prefs` (MCP `get_prefs` and `set_prefs`, `kolo prefs`) read and change the **owner's** preferences. The owner is the only possible target: the request has no member field. The server allows a change only when:
+
+- the token belongs to a run that is still running, and
+- that run's trigger is a message the owner wrote themselves: not a lull check (reason `check`), not posted through an API key (the owner's scripts and agents relay other people's words), and not deleted.
+
+This is checked on the server against the run, not taken from the runner or the prompt, so someone else in the room asking the agent (with `mention_policy: room`), or an agent passing a request along, gets `403 not_from_owner`. Reading needs only the scope.
+
+Each change is posted as a notice in the trigger's thread ("**Changed @brennan's settings** at their request: send_key (…): from mod (…) to enter (…). To undo, ask me to set send_key=mod, or change it in Settings → Profile."), which wakes nobody, and the owner gets an inbox item for it. The change and any refused attempt are in the audit log (`prefs.update`, `prefs.refused`). Open pages pick up the new setting at once through the stream's `prefs.updated` event.
+
+Preferences are only display and input settings, listed in one table (`store.PrefSettings`) that the API, the MCP tool descriptions, `kolo prefs` and the error messages all read. Keys, scopes, sign-in and room membership are never preferences. The residual risk is prompt injection through the run's context (other people's messages, files, pins) persuading the agent during an owner-started run; that is why the scope is off by default and limited to these low-risk settings, and why every change is announced.
+
 ## Runner: `kolo runner`
 
 The runner runs on a machine where the CLIs are signed in, usually the owner's own computer. Setting one up is one command, `curl -fsSL https://<host>/install | sh`, and one click in the browser, which can also create a starter agent per CLI found ([setup](remote-agents.md#setting-up-a-computer)). It authenticates with a key that has the `agents:run` scope, and talks only to the URL in its profile. For each run it:

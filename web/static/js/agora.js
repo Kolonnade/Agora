@@ -838,6 +838,9 @@
     });
   }
 
+  // sendKeyWatchers re-read each composer's send key after prefs.updated.
+  var sendKeyWatchers = [];
+
   function setupComposer(form) {
     var ta = $('textarea', form);
     var filesBox = $('[data-files]', form);
@@ -886,7 +889,11 @@
     // "button" (Return adds a line, the Send button sends) or "enter".
     var mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || '');
     var touch = !!(window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches);
-    var sendKey = touch ? (attr(form, 'data-send-key-touch') || 'button') : (attr(form, 'data-send-key') || 'mod');
+    var sendKey = 'mod';
+    function readSendKey() {
+      sendKey = touch ? (attr(form, 'data-send-key-touch') || 'button') : (attr(form, 'data-send-key') || 'mod');
+    }
+    readSendKey();
     function sends(e) {
       var enter = e.key === 'Enter' || e.keyCode === 13;
       if (!enter || e.isComposing || e.keyCode === 229) { return false; }
@@ -904,9 +911,12 @@
       e.preventDefault();
       submit();
     });
-    (function () {
-      var h = $('.composer-hint', form);
-      if (!h) { return; }
+    // Esc clears the text (attachments stay). Esc again on the empty box,
+    // or Cmd+Z, brings it back. The @ list, when open, takes Esc first.
+    var hint = $('.composer-hint', form);
+    var hintHTML = '';
+    function keyHint() {
+      if (!hint) { return; }
       var k = function (t) { return '<kbd>' + t + '</kbd>'; };
       var html = {
         mod: k(mac ? '\u2318' : 'Ctrl') + k('Return') + ' to send',
@@ -914,13 +924,13 @@
         shift: k('Shift') + k('Return') + ' to send',
         alt: k(mac ? '\u2325' : 'Alt') + k('Return') + ' to send'
       }[sendKey];
-      if (html) { h.innerHTML = html; }
-    })();
-
-    // Esc clears the text (attachments stay). Esc again on the empty box,
-    // or Cmd+Z, brings it back. The @ list, when open, takes Esc first.
-    var hint = $('.composer-hint', form);
-    var hintHTML = hint ? hint.innerHTML : '';
+      if (html) { hint.innerHTML = html; }
+      hintHTML = hint.innerHTML;
+    }
+    keyHint();
+    // The setting changed elsewhere (another tab, or an agent the person
+    // asked): the stream's prefs.updated sets the attributes, then this.
+    sendKeyWatchers.push(function () { readSendKey(); keyHint(); });
     var cleared = '';
     var hintTimer = null;
     function showHint(msg) {
@@ -1411,6 +1421,15 @@
       case 'member.updated':
         // An avatar or name changed: the next page load shows it everywhere.
         if (here && data.member && data.member.id) { memberChanged(data.member); }
+        break;
+      case 'prefs.updated':
+        if (data.prefs) {
+          each($$('form[data-composer]'), function (f) {
+            if (data.prefs.send_key) { f.setAttribute('data-send-key', data.prefs.send_key); }
+            if (data.prefs.send_key_touch) { f.setAttribute('data-send-key-touch', data.prefs.send_key_touch); }
+          });
+          each(sendKeyWatchers, function (fn) { fn(); });
+        }
         break;
       case 'inbox.item':
         if (data.key_id) { break; }

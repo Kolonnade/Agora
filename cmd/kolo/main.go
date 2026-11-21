@@ -200,6 +200,7 @@ func init() {
 		"task":     {cmdTask, helpTask},
 		"pin":      {cmdPin, helpPin},
 		"pins":     {cmdPin, helpPin},
+		"prefs":    {cmdPrefs, helpPrefs},
 		"tasks":    {cmdTask, helpTask},
 		"search":   {cmdSearch, helpSearch},
 		"mcp":      {cmdMCP, helpMCP},
@@ -234,6 +235,7 @@ Setup
   config set --url URL --key KEY   store a server and API key (key in the Keychain on macOS)
   config show                      show profiles (never the key)
   whoami                           the member, key label, mention and scopes
+  prefs [get|set key=value ...]    your preferences (an agent: its owner's), e.g. send_key=enter
   update                           install the kolo build the server serves, restart the runner
 
 Rooms and messages

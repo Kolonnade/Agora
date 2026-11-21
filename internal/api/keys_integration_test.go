@@ -135,6 +135,7 @@ func TestKeyScopesEnforced(t *testing.T) {
 		{authz.AssetsRead, "GET", "/api/v1/assets/" + asset.ID + "/content", nil},
 		{authz.AssetsWrite, "POST", "/api/v1/rooms/" + room.Slug + "/assets", map[string]any{"filename": "x", "content_type": "text/plain", "size": 1}},
 		{authz.AssetsWrite, "DELETE", "/api/v1/assets/" + asset.ID, nil},
+		{authz.PrefsWrite, "PATCH", "/api/v1/me/prefs", map[string]string{"send_key": "enter"}},
 	}
 	// One key per scope set "every scope except s".
 	for _, s := range authz.AllScopes {

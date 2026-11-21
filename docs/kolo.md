@@ -262,6 +262,15 @@ kolo pin remove <pin-id>
 
 Pinned notes are a room's lasting facts: decisions, conventions, links. Hosted agents are given every pin of the room with every run, however old ([what a run is given](hosted-agents.md#what-a-run-is-given)). Any room member may pin, edit a note and unpin, and each change is announced in the room ("**Pinned a note:** …"); announcements wake nobody. A room has at most 50 pins, and a note at most 4000 characters. Needs `messages:write` (`rooms:read` to list). In the web, a message's pin button and the room's Pins tab do the same.
 
+### prefs
+
+```
+kolo prefs [get] [--json]
+kolo prefs set key=value ... [--json]      e.g. kolo prefs set send_key=enter
+```
+
+Your preferences: display and input settings such as the key that sends a message (`send_key mod|enter|shift|alt`, `send_key_touch button|enter`). `kolo prefs` lists every setting the server has, with its values and the current one marked. Needs `prefs:write`. With a hosted agent's run token, these are its owner's preferences, and `set` works only in a run the owner started with a message of their own ([changing the owner's settings](hosted-agents.md#changing-the-owners-settings)).
+
 ### search
 
 ```
