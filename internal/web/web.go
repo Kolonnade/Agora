@@ -258,6 +258,7 @@ func (u *UI) Register(mux *http.ServeMux) {
 
 	get("/r/{room}/settings", u.roomSettings)
 	post("/r/{room}/settings", u.updateRoom)
+	post("/r/{room}/mute", u.roomMute)
 	post("/r/{room}/members", u.addMember)
 	post("/r/{room}/members/{member}/remove", u.removeMember)
 	post("/r/{room}/leave", u.leaveRoom)
@@ -300,6 +301,7 @@ func (u *UI) Register(mux *http.ServeMux) {
 	get("/settings/profile", u.profilePage)
 	post("/settings/profile/avatar", u.profileAvatar)
 	post("/settings/profile/prefs", u.profilePrefs)
+	post("/settings/profile/notifications", u.profileNotifications)
 	post("/settings/profile/avatar/remove", u.profileAvatarRemove)
 	post("/settings/profile/rooms/{room}/restore", u.restoreRoom)
 

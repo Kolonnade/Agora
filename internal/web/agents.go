@@ -296,6 +296,8 @@ func agentNotice(r *http.Request) *notice {
 		return &notice{Kind: "success", Title: "Saved.", Text: "Message boxes use your send key once their page reloads."}
 	case "theme":
 		return &notice{Kind: "success", Title: "Theme saved.", Text: "Your other open pages switch to it too."}
+	case "notify":
+		return &notice{Kind: "success", Title: "Saved.", Text: "New messages notify you at this level while you're away."}
 	case "avatar-removed":
 		return &notice{Kind: "success", Title: "Avatar removed.", Text: "Initials show in its place."}
 	case "room-added":
@@ -944,6 +946,8 @@ type profileData struct {
 	Themes []themeChoice
 	// Rooms the viewer owns that are pending deletion (0032).
 	Pending []pendingRow
+	Notify  store.NotifySettings
+	Hours   []int
 }
 
 // themeChoice is one theme on the profile page, with its light and dark
@@ -982,7 +986,16 @@ func (u *UI) renderProfile(w http.ResponseWriter, r *http.Request, v *viewer, st
 		u.serverError(w, r, err)
 		return
 	}
-	d := &profileData{Name: v.M.Name, Handle: v.M.Handle, Email: v.M.Email, Prefs: prefs, Themes: themeChoices(),
+	notify, err := u.st.NotifySettingsFor(r.Context(), v.M.ID)
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	hours := make([]int, 24)
+	for i := range hours {
+		hours[i] = i
+	}
+	d := &profileData{Name: v.M.Name, Handle: v.M.Handle, Email: v.M.Email, Prefs: prefs, Themes: themeChoices(), Notify: notify, Hours: hours,
 		Avatar: avatarEditor{URL: localAvatar(v.M.Avatar), Initials: initials(v.M.Name, v.M.Handle), Action: "/settings/profile/avatar",
 			RemoveAction: "/settings/profile/avatar/remove", API: "/api/v1/me/avatar", Error: avatarErr}}
 	if d.Pending, err = u.pendingRows(r.Context(), v); err != nil {
@@ -1019,6 +1032,24 @@ func (u *UI) profilePrefs(w http.ResponseWriter, r *http.Request, v *viewer) {
 		return
 	}
 	http.Redirect(w, r, "/settings/profile?done=prefs#p-sending", http.StatusSeeOther)
+}
+
+// profileNotifications saves the away-notification settings. Push and email
+// aren't sent yet (0028, 0029), so only the level, previews, hour and time
+// zone are on the form; the others keep their stored values.
+func (u *UI) profileNotifications(w http.ResponseWriter, r *http.Request, v *viewer) {
+	hour, err := strconv.Atoi(r.PostFormValue("email_hour"))
+	if err != nil {
+		hour = -1 // the API refuses it with a clear message
+	}
+	res := u.apiCall(r, "PATCH", "/api/v1/me/notifications", map[string]any{
+		"notify_level": r.PostFormValue("notify_level"), "hide_previews": r.PostFormValue("hide_previews") == "1",
+		"email_hour": hour, "timezone": strings.TrimSpace(r.PostFormValue("timezone"))})
+	if !res.OK() {
+		u.apiFailure(w, r, res)
+		return
+	}
+	http.Redirect(w, r, "/settings/profile?done=notify#p-notify", http.StatusSeeOther)
 }
 
 func (u *UI) profileAvatar(w http.ResponseWriter, r *http.Request, v *viewer) {

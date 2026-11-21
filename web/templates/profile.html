@@ -94,6 +94,46 @@
           <div><button class="btn btn-primary" type="submit">Save</button></div>
         </form>
       </section>
+
+      <section class="card" aria-labelledby="p-notify" id="p-notify">
+        <div class="card-head"><h2 class="card-title" id="p-notify">Notifications</h2></div>
+        <form class="card-body stack" method="post" action="/settings/profile/notifications" data-notify-form>
+          <p class="measure">While none of your Agora pages is open and visible, new messages are kept for you as notifications. Coming back to any page clears them, on every device.</p>
+          <fieldset class="field">
+            <legend class="label">Notify me about</legend>
+            <div class="choices">
+              <label class="choice"><input type="radio" name="notify_level" value="mentions_and_dms"{{if eq .Notify.NotifyLevel "mentions_and_dms"}} checked{{end}}>
+                <span class="choice-body"><span class="choice-title">Mentions, assignments and replies</span><span class="choice-desc">@mentions of you, tasks assigned to you and replies in your threads.</span></span></label>
+              <label class="choice"><input type="radio" name="notify_level" value="all"{{if eq .Notify.NotifyLevel "all"}} checked{{end}}>
+                <span class="choice-body"><span class="choice-title">Every message</span><span class="choice-desc">In every room you're in, except rooms you muted.</span></span></label>
+              <label class="choice"><input type="radio" name="notify_level" value="none"{{if eq .Notify.NotifyLevel "none"}} checked{{end}}>
+                <span class="choice-body"><span class="choice-title">Nothing</span><span class="choice-desc">No notifications at all.</span></span></label>
+            </div>
+          </fieldset>
+          <label class="choice"><input type="checkbox" name="hide_previews" value="1"{{if .Notify.HidePreviews}} checked{{end}}>
+            <span class="choice-body"><span class="choice-title">Hide message previews</span><span class="choice-desc">Notifications say who wrote and where, not what.</span></span></label>
+          <fieldset class="field" disabled>
+            <legend class="label">Browser push <span class="tag">coming soon</span></legend>
+            <label class="choice"><input type="checkbox"{{if .Notify.PushEnabled}} checked{{end}}>
+              <span class="choice-body"><span class="choice-title">Send push notifications</span><span class="choice-desc">Available once browser push is added.</span></span></label>
+          </fieldset>
+          <fieldset class="field">
+            <legend class="label">Evening email <span class="tag">coming soon</span></legend>
+            <label class="choice"><input type="checkbox" disabled{{if .Notify.EmailEnabled}} checked{{end}}>
+              <span class="choice-body"><span class="choice-title">Email me a summary of what I missed</span><span class="choice-desc">Available once the email summary is added.</span></span></label>
+            <div class="input-row">
+              <label class="label" for="notify-hour">At</label>
+              <select class="input" id="notify-hour" name="email_hour">{{range .Hours}}<option value="{{.}}"{{if eq . $.Data.Notify.EmailHour}} selected{{end}}>{{printf "%02d:00" .}}</option>{{end}}</select>
+            </div>
+          </fieldset>
+          <div class="field">
+            <label class="label" for="notify-tz">Time zone</label>
+            <input class="input input-mono" id="notify-tz" name="timezone" type="text" value="{{.Notify.Timezone}}" placeholder="Europe/Berlin" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="notify-tz-hint" data-notify-tz>
+            <span class="hint" id="notify-tz-hint">Set from your browser when you open Agora. The evening email uses it.</span>
+          </div>
+          <div><button class="btn btn-primary" type="submit">Save</button></div>
+        </form>
+      </section>
       {{end}}
     </div>
   </div>

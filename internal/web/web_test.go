@@ -862,3 +862,28 @@ func TestMoveTasksWeb(t *testing.T) {
 		t.Error("move card offered with no tasks to move")
 	}
 }
+
+// Away notifications (0027): the profile card and a room's mute.
+func TestNotificationSettingsWeb(t *testing.T) {
+	e := newEnv(t)
+	slug := e.createRoom(e.alex, "notify")
+	e.addMember(slug, e.alex, e.mina)
+
+	expect(t, e.get("/settings/profile", e.mina), 200, "Notifications", `action="/settings/profile/notifications"`,
+		`value="mentions_and_dms" checked`, `<option value="18" selected>18:00</option>`, "data-notify-tz", "coming soon")
+	w := e.post("/settings/profile/notifications", e.mina, url.Values{"notify_level": {"all"}, "hide_previews": {"1"}, "email_hour": {"7"}, "timezone": {"Europe/Berlin"}})
+	if w.Code != http.StatusSeeOther || !strings.HasSuffix(w.Header().Get("Location"), "#p-notify") {
+		t.Fatalf("save: %d %s", w.Code, clip(w.Body.String()))
+	}
+	expect(t, e.get("/settings/profile?done=notify", e.mina), 200, `value="all" checked`, `name="hide_previews" value="1" checked`,
+		`<option value="7" selected>07:00</option>`, `value="Europe/Berlin"`, "New messages notify you at this level")
+	expect(t, e.post("/settings/profile/notifications", e.mina, url.Values{"notify_level": {"loud"}, "email_hour": {"7"}}), 400)
+
+	expect(t, e.get("/r/"+slug+"/settings", e.mina), 200, `id="s-notify"`, "Mute this room")
+	if w := e.post("/r/"+slug+"/mute", e.mina, url.Values{"muted": {"1"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("mute: %d %s", w.Code, clip(w.Body.String()))
+	}
+	expect(t, e.get("/r/"+slug+"/settings", e.mina), 200, "Muted for you", "Unmute")
+	// Every signed-in page tells the script to report presence and clear.
+	expect(t, e.get("/r/"+slug, e.mina), 200, `data-notify="1"`)
+}

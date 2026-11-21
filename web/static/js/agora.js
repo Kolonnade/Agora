@@ -436,8 +436,35 @@
   }
   function toBottom(list) { if (list) { list.scrollTop = list.scrollHeight; } }
 
+  // The tab shows how much arrived while it was hidden: a count in the
+  // title and a dot on the favicon (in-app only; no push).
+  var iconLink = $('link[rel="icon"]');
+  var baseIcon = iconLink ? iconLink.href : '';
+  var badgeIcon = '';
+  var badgeOn = false;
+  function setBadge(on) {
+    badgeOn = on;
+    if (!iconLink || !baseIcon) { return; }
+    if (on && !badgeIcon) {
+      // The same icon with a dot: fetch its SVG once and add a circle. (An
+      // SVG used as an icon can't load another image, so it is inlined.)
+      // data: images are allowed by the CSP.
+      if (!hasFetch || badgeIcon === null) { return; }
+      badgeIcon = null;
+      window.fetch(baseIcon, { credentials: 'same-origin' }).then(function (res) { return res.text(); }).then(function (svg) {
+        var i = svg.lastIndexOf('</svg>');
+        if (i < 0) { return; }
+        badgeIcon = 'data:image/svg+xml,' + enc(svg.slice(0, i) + '<circle cx="19" cy="5" r="5" fill="#ff3b30" stroke="#0a0d0b" stroke-width="1.5"/></svg>');
+        setBadge(badgeOn);
+      }, function () {});
+      return;
+    }
+    var want = on ? badgeIcon : baseIcon;
+    if (want && iconLink.href !== want) { iconLink.href = want; }
+  }
   function setTitle() {
     d.title = (unseen > 0 ? '(' + unseen + ') ' : '') + baseTitle;
+    setBadge(unseen > 0 && d.hidden);
   }
 
   // Start at the newest message, or at the one the address points to. A
@@ -1396,6 +1423,7 @@
           }
         } else if (data.author && data.author.id !== meID) {
           bump(ev.room, 'data-unread');
+          if (d.hidden) { unseen++; setTitle(); }
         }
         break;
       case 'message.updated':
@@ -1494,9 +1522,13 @@
         if (data.key_id) { break; }
         if (!here || d.hidden || pageKind !== 'chat') {
           if (!here) { bump(ev.room, 'data-mentions'); }
-          unseen++;
-          setTitle();
+          // A hidden tab already counted the message itself above.
+          if (here || !d.hidden) { unseen++; setTitle(); }
         }
+        break;
+      case 'notifications.cleared':
+        // The person came back on another page or device.
+        if (d.hidden || pageKind !== 'chat') { unseen = 0; setTitle(); }
         break;
     }
   }
@@ -1539,7 +1571,7 @@
       try { ev = JSON.parse(msg.data); } catch (e) { return; }
       if (!ev) { return; }
       if (typeof ev.cursor === 'number' && ev.cursor > cursor) { cursor = ev.cursor; }
-      if (ev.type === 'hello') { retry = 0; showStatus(false); loadActiveRuns(); return; }
+      if (ev.type === 'hello') { retry = 0; showStatus(false); loadActiveRuns(); sendPresence(); return; }
       try { handle(ev); } catch (e) {}
     };
     sock.onclose = function () {
@@ -1557,6 +1589,39 @@
     var delay = Math.min(30000, 1000 * Math.pow(2, retry)) + Math.floor(Math.random() * 1000);
     retry = Math.min(retry + 1, 5);
     retryTimer = window.setTimeout(function () { retryTimer = null; connect(); }, delay);
+  }
+
+  // ── away notifications (docs/notifications.md) ───────────────────────
+  // The page tells the server whether it is visible, on load, on every
+  // change and every 30 s as a heartbeat; a person with no visible page is
+  // away. Coming back (load, or the tab turning visible) is Clear.
+  var notify = shell && attr(shell, 'data-notify') === '1';
+  var timeZone = '';
+  try { timeZone = (window.Intl && window.Intl.DateTimeFormat().resolvedOptions().timeZone) || ''; } catch (e) {}
+
+  function sendPresence() {
+    if (!ws || ws.readyState !== 1) { return; }
+    try { ws.send(JSON.stringify({ type: 'presence', visible: !d.hidden })); } catch (e) {}
+  }
+  function clearNotifications() {
+    if (!notify || d.hidden) { return; }
+    api('POST', '/api/v1/notifications/clear', { timezone: timeZone }, function () {});
+  }
+
+  if (notify) {
+    clearNotifications();
+    on(d, 'visibilitychange', function () {
+      sendPresence();
+      if (!d.hidden) {
+        clearNotifications();
+        if (pageKind !== 'chat') { unseen = 0; }
+        setTitle();
+      }
+    });
+    if (live) { window.setInterval(sendPresence, 30000); }
+    // The profile form starts with the browser's zone when none is stored.
+    var tzInput = $('[data-notify-tz]');
+    if (tzInput && !tzInput.value && timeZone) { tzInput.value = timeZone; }
   }
 
   if (live) {

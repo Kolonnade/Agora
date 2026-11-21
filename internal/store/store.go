@@ -26,6 +26,9 @@ const Notify = "agora_events"
 // Store wraps the pool.
 type Store struct {
 	Pool *pgxpool.Pool
+	// Clock, when set, replaces time.Now for presence and notifications
+	// (tests move time with it).
+	Clock func() time.Time
 }
 
 // New returns a Store over pool.

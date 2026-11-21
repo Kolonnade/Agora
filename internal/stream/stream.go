@@ -211,7 +211,23 @@ func (h *Hub) Handler() http.Handler {
 			return
 		}
 		defer c.CloseNow()
-		ctx := c.CloseRead(context.WithoutCancel(r.Context()))
+		base := context.WithoutCancel(r.Context())
+		// A person's own page reports presence (visible, hidden, heartbeat)
+		// for away notifications. Keys and agents are not people on a page:
+		// their sockets stay write-only.
+		if p.IsKey() || p.IsAgent() {
+			h.serve(c.CloseRead(base), c, f, since)
+			return
+		}
+		ctx, cancel := context.WithCancel(base)
+		defer cancel()
+		connID := store.NewUUID()
+		defer func() {
+			if err := h.st.PresenceGone(base, connID); err != nil {
+				h.log.Warn("presence gone", "err", err)
+			}
+		}()
+		go h.readPresence(ctx, cancel, c, p.MemberID, connID)
 		h.serve(ctx, c, f, since)
 	})
 }
@@ -305,6 +321,45 @@ func (h *Hub) serve(ctx context.Context, c *websocket.Conn, f *filter, since int
 				_ = c.Close(websocket.StatusPolicyViolation, "credentials no longer valid")
 				return
 			}
+		}
+	}
+}
+
+// presenceMsg is what a page sends: {"type":"presence","visible":true}
+// on load, on visibilitychange and as its heartbeat.
+type presenceMsg struct {
+	Type    string `json:"type"`
+	Visible *bool  `json:"visible"`
+}
+
+// readPresence reads the page's presence reports until the socket closes,
+// then cancels ctx (the read side doubles as close detection, as CloseRead
+// did). Each report is stored with the time it arrived; a socket silent for
+// store.PresenceTTL counts as gone even if this process dies.
+func (h *Hub) readPresence(ctx context.Context, cancel context.CancelFunc, c *websocket.Conn, memberID, connID string) {
+	defer cancel()
+	c.SetReadLimit(1024)
+	if err := h.st.PrunePresence(ctx); err != nil {
+		h.log.Warn("presence prune", "err", err)
+	}
+	visible := false
+	for {
+		typ, b, err := c.Read(ctx)
+		if err != nil {
+			return
+		}
+		if typ != websocket.MessageText {
+			continue
+		}
+		var m presenceMsg
+		if json.Unmarshal(b, &m) != nil || (m.Type != "presence" && m.Type != "heartbeat") {
+			continue
+		}
+		if m.Visible != nil {
+			visible = *m.Visible
+		}
+		if err := h.st.SetPresence(ctx, connID, memberID, visible); err != nil && ctx.Err() == nil {
+			h.log.Warn("presence", "err", err)
 		}
 	}
 }

@@ -41,6 +41,18 @@
         </div>{{end}}
       </section>
 
+      <section class="card" aria-labelledby="s-notify-title" id="s-notify">
+        <div class="card-head"><h2 class="card-title" id="s-notify-title">Notifications</h2></div>
+        <form class="card-body stack-sm" method="post" action="/r/{{pathEscape $room.Slug}}/mute">
+          {{if .Muted}}<p class="measure">Muted for you. Messages here don't notify you while you're away, except when someone @mentions you.</p>
+          <input type="hidden" name="muted" value="0">
+          <div><button class="btn" type="submit">Unmute</button></div>
+          {{else}}<p class="measure">While you're away, messages here notify you at the level set in <a href="/settings/profile#p-notify">your profile</a>. Mute the room to hear only @mentions of you.</p>
+          <input type="hidden" name="muted" value="1">
+          <div><button class="btn" type="submit">Mute this room</button></div>{{end}}
+        </form>
+      </section>
+
       <section class="card" aria-labelledby="s-team-title" id="s-team">
         <div class="card-head"><h2 class="card-title" id="s-team-title">Team</h2></div>
         <div class="card-body stack">

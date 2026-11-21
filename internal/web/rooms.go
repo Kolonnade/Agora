@@ -506,7 +506,9 @@ type settingsData struct {
 	// is on it), and the viewer's teams to link it to.
 	Team, TeamName, TeamURL string
 	TeamChoices             []roomChoice
-	TeamError               string
+	// Muted: the viewer muted this room's away notifications (0027).
+	Muted     bool
+	TeamError string
 }
 
 type memberRow struct {
@@ -615,6 +617,10 @@ func (u *UI) renderSettings(w http.ResponseWriter, r *http.Request, v *viewer, s
 	d.Tasks = plural(nTasks, "task", "tasks")
 	d.Bytes = humanSize(rc.Room.BytesUsed)
 	d.DeleteAfter = u.deleteAfter(v)
+	if d.Muted, err = u.st.RoomMuted(ctx, rc.Room.ID, v.M.ID); err != nil {
+		u.serverError(w, r, err)
+		return
+	}
 	p := &page{Title: "Settings · " + rc.Room.Slug + " · Agora", Me: &v.M, Room: rc.View, Tab: "settings", Data: d}
 	if p.Side, _, err = u.sidebar(ctx, v, rc.Room.Slug, ""); err != nil {
 		u.serverError(w, r, err)
@@ -629,6 +635,16 @@ func (u *UI) renderSettings(w http.ResponseWriter, r *http.Request, v *viewer, s
 		w.Header().Set("Cache-Control", "no-store")
 	}
 	u.render(w, r, status, "room_settings", p)
+}
+
+// roomMute mutes or unmutes this room's away notifications for the viewer.
+func (u *UI) roomMute(w http.ResponseWriter, r *http.Request, v *viewer) {
+	res := u.apiCall(r, "PUT", u.roomPath(r)+"/mute", map[string]bool{"muted": r.PostFormValue("muted") == "1"})
+	if !res.OK() {
+		u.apiFailure(w, r, res)
+		return
+	}
+	http.Redirect(w, r, roomURL(r.PathValue("room"))+"/settings?done=saved#s-notify", http.StatusSeeOther)
 }
 
 func (u *UI) roomPath(r *http.Request) string {

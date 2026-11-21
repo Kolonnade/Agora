@@ -178,6 +178,11 @@ func (s *Store) CreateTask(ctx context.Context, n NewTask, lim Limits) (Task, Me
 			if err := insertInbox(ctx, tx, recipient{memberID: aMember, keyID: aKey, reason: "assignment"}, n.RoomID, msg.ID, id); err != nil {
 				return err
 			}
+			if aKey == "" {
+				if err := s.notifyAway(ctx, tx, msg.ID, n.RoomID, n.AuthorID, map[string]string{aMember: "assignment"}); err != nil {
+					return err
+				}
+			}
 		}
 		_, err = emit(ctx, tx, n.RoomID, "", "task.created", t)
 		return err

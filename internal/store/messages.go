@@ -374,6 +374,14 @@ func (s *Store) PostMessage(ctx context.Context, p Post, lim Limits) (Message, e
 				return err
 			}
 		}
+		// Away notifications: the people this message addresses (their
+		// inbox got it), and everyone else at the "all" level. Lull checks
+		// and notices wake nobody, so they notify nobody either.
+		if !p.Notice && !p.Check {
+			if err := s.notifyAwayFromInbox(ctx, tx, id, p.RoomID, p.AuthorID); err != nil {
+				return err
+			}
+		}
 		reason := ""
 		heldAgents := slices.Clone(heldIDs)
 		if needsHuman {
@@ -722,6 +730,11 @@ func (s *Store) DeleteMessage(ctx context.Context, id, authorID string) error {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM inbox WHERE message_id = $1`, id); err != nil {
+			return err
+		}
+		// Unsent notification items go; ones already pushed or emailed stay
+		// as the record of what was sent.
+		if _, err := tx.Exec(ctx, `DELETE FROM notification_items WHERE message_id = $1 AND pushed_at IS NULL AND emailed_at IS NULL`, id); err != nil {
 			return err
 		}
 		_, err = emit(ctx, tx, roomID, "", "message.deleted", map[string]any{"room": slug, "id": id, "thread_id": thread})

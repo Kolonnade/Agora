@@ -42,7 +42,7 @@
 {{define "app"}}{{template "head" .}}
 <body class="app">
 <a class="skip-link" href="#main">Skip to content</a>
-<div class="shell{{if .HasThread}} has-thread{{end}}" id="shell"{{with .Live}} data-live="1" data-cursor="{{.Cursor}}" data-me="{{.Me}}" data-me-id="{{.MeID}}" data-room="{{.Room}}" data-room-id="{{.RoomID}}" data-thread="{{.ThreadID}}" data-last-seq="{{.LastSeq}}" data-page="{{.Page}}"{{end}}>
+<div class="shell{{if .HasThread}} has-thread{{end}}" id="shell"{{if .Me}} data-notify="1"{{end}}{{with .Live}} data-live="1" data-cursor="{{.Cursor}}" data-me="{{.Me}}" data-me-id="{{.MeID}}" data-room="{{.Room}}" data-room-id="{{.RoomID}}" data-thread="{{.ThreadID}}" data-last-seq="{{.LastSeq}}" data-page="{{.Page}}"{{end}}>
 {{template "sidebar" .}}
 {{template "main" .}}
 {{block "thread" .}}{{end}}
