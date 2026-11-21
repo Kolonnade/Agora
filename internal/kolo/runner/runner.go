@@ -25,6 +25,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Agora/internal/kolo/taskfiles"
 )
 
 // Runner claims runs and runs them.
@@ -635,6 +636,33 @@ func (r *Runner) WorkDir(run *Run) string {
 	return filepath.Join(r.Dir, safeName(run.Agent.Handle, "agent"), safeName(run.Room.Slug, safeName(run.Room.ID, "room")))
 }
 
+// syncTasks mirrors the tasks of the run's room's team as Markdown files
+// in the agent's scratch directory (<scratch>/tasks/<team>/<id>.md), read
+// with the run token, so they are exactly the tasks the agent may see. The
+// copy is one-way and rewritten every run. It returns the folder, or ""
+// when the room has no tasks or they could not be read.
+func (r *Runner) syncTasks(ctx context.Context, run *Run, scratch string) string {
+	if run.Token == "" {
+		return ""
+	}
+	sctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	m := &taskfiles.Mirror{Root: filepath.Join(scratch, "tasks"), Strict: true}
+	ts, err := taskfiles.List(sctx, client.New(r.Client.BaseURL, run.Token), "", run.roomRef())
+	if err != nil {
+		r.logf("run %s: reading tasks: %v", short(run.ID), err)
+		return ""
+	}
+	if _, err := m.Sync(ts); err != nil {
+		r.logf("run %s: writing task files: %v", short(run.ID), err)
+		return ""
+	}
+	if len(ts) == 0 {
+		return ""
+	}
+	return filepath.Join(m.Root, taskfiles.TeamDir(ts[0]))
+}
+
 // Execute runs the CLI for a run and collects its answer and files.
 func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	rt := run.Agent.Runtime
@@ -672,6 +700,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	defer os.RemoveAll(stateDir)
 	ws := r.workspace(run, work, outbox)
 	run.ws = ws
+	run.tasksDir = r.syncTasks(ctx, run, work)
 	if rt == Codex && r.Outer == "" && ws.Shared {
 		r.mu.Lock()
 		first := !r.codexReadsNoted
@@ -769,6 +798,9 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		}
 		return nil, fmt.Errorf("%s failed: %s", rt, describe(runErr, err, res.Err, stderr))
 	}
+	// The agent may have changed tasks during the turn: refresh the copy
+	// for whoever looks at the folder before the next run.
+	r.syncTasks(ctx, run, work)
 	if res.SessionID != "" {
 		if err := r.state.Put(agentKey, roomKey, Session{Runtime: rt, SessionID: res.SessionID, LastSeq: maxSeq, Fingerprint: fp}); err != nil {
 			r.logf("run %s: saving session: %v", short(run.ID), err)

@@ -236,3 +236,26 @@ func (s *Store) RoomTaskCount(ctx context.Context, roomID string) (int64, error)
 	err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE room_id = $1`, roomID).Scan(&n)
 	return n, err
 }
+
+// DeleteTask deletes a task. Its announcement message and thread stay, as
+// ordinary messages. A task.deleted event (the task as it was) tells open
+// pages and task mirrors (kolo task sync) to drop it.
+func (s *Store) DeleteTask(ctx context.Context, id string) (Task, error) {
+	var t Task
+	err := s.tx(ctx, func(tx pgx.Tx) error {
+		ts, err := s.tasksWhere(ctx, tx, `t.id::text = $1`, id)
+		if err != nil {
+			return notFound(err)
+		}
+		if len(ts) == 0 {
+			return ErrNotFound
+		}
+		t = ts[0]
+		if _, err := tx.Exec(ctx, `DELETE FROM tasks WHERE id = $1`, t.ID); err != nil {
+			return err
+		}
+		_, err = emit(ctx, tx, t.RoomID, "", "task.deleted", t)
+		return err
+	})
+	return t, err
+}

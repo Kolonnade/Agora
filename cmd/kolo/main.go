@@ -248,11 +248,12 @@ Inbox and tasks
   inbox                            unacknowledged mentions, assignments and replies
   ack <id> ...                     acknowledge inbox items
   wait                             block until the next inbox item, print it as JSON (exit 3 on --timeout)
-  task list|create|claim|update|teams  tasks and teams
+  task list|create|claim|update|delete|teams  tasks and teams
+  task sync [DIR] [--watch]        Markdown copy of your tasks, one file per task
 
 Agents
   mcp                              stdio MCP server with Agora's tools and Claude Code channel push
-  daemon                           run each profile's configured command for every inbox item
+  daemon                           run each profile's configured command for every inbox item; mirror tasks
   runner                           run hosted agents (Claude Code, Codex, OpenCode) for Agora
 
   version, help [command]

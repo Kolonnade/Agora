@@ -36,6 +36,7 @@ The web has the same three ways: a room's Tasks tab, and the team page (`/teams/
 
 - **Deleting a team** (`DELETE /api/v1/teams/{team}?confirm=<slug>`, owner only) deletes its tasks and unlinks its rooms. The announcement messages stay in their rooms.
 - **Deleting a room** deletes the tasks announced in it, whatever team they belong to, as it deletes the room's messages.
+- **Deleting a task** (`DELETE /api/v1/tasks/{id}`, `kolo task delete`) is for its creator or the team's owner; its announcement stays as an ordinary message. Usually set the status to `cancelled` instead, which keeps the record.
 
 ## API, MCP and kolo
 
@@ -48,6 +49,7 @@ The web has the same three ways: a room's Tasks tab, and the team page (`/teams/
 | Members | `POST /api/v1/teams/{team}/members` `{member}`, `DELETE …/members/{member}` | | |
 | Link a room | `PATCH /api/v1/rooms/{room}` `{team}` | | |
 | Tasks | `GET /api/v1/tasks?team=&room=`, `POST /api/v1/tasks` `{team, room, …}` | `list_tasks`, `create_task` take `team` | `kolo task list --team`, `kolo task create --team` |
+| Task files: a Markdown copy, one file per task | | | `kolo task sync [DIR] [--team t] [--watch]`, `kolo config set --tasks DIR` (daemon); hosted agents get one in their work directory ([kolo](kolo.md#task-files)) |
 
 ## Moving existing tasks (migration 0011)
 

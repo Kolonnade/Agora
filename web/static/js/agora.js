@@ -1356,6 +1356,12 @@
           if (data.message_id) { refreshMessage(data.message_id); }
         }
         break;
+      case 'task.deleted':
+        if (here) {
+          each($$('.task-row[data-task-id="' + data.id + '"]'), remove);
+          if (data.message_id) { refreshMessage(data.message_id); }
+        }
+        break;
       case 'room.updated':
         var link = roomLink(ev.room);
         if (link) { text($('.room-name', link), data.name); }

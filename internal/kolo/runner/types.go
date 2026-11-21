@@ -74,6 +74,7 @@ type Run struct {
 	ownAgents map[string]bool // ids of the owner's agents (from the heartbeat)
 	ws        *Workspace      // where the CLI works (nil: the private work directory)
 	baseSeq   int64           // the room's last seq when the CLI started
+	tasksDir  string          // where the room's team's tasks are mirrored ("" for none)
 }
 
 // roomRef is how the REST API names the run's room.

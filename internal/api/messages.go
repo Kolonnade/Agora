@@ -536,3 +536,31 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 	a.audit(r, "task.update", t.RoomID, t.ID)
 	writeJSON(w, http.StatusOK, map[string]any{"task": out})
 }
+
+// deleteTask deletes a task: its creator or the team's owner may. The
+// announcement and its thread stay as ordinary messages.
+func (a *API) deleteTask(w http.ResponseWriter, r *http.Request) {
+	t, ok := a.task(w, r)
+	if !ok {
+		return
+	}
+	p := principal(r)
+	if t.CreatedBy != p.Handle {
+		tm, err := a.st.TeamFor(r.Context(), t.TeamID, p.MemberID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			a.fail(w, r, err)
+			return
+		}
+		if err != nil || tm.Role != "owner" {
+			writeErr(w, http.StatusForbidden, "not_allowed", "only the task's creator or the team's owner can delete it; set its status to cancelled instead")
+			return
+		}
+	}
+	out, err := a.st.DeleteTask(r.Context(), t.ID)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	a.audit(r, "task.delete", t.RoomID, t.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"task": out, "deleted": true})
+}

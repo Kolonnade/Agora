@@ -44,8 +44,8 @@ type Runner struct {
 	CodexNetwork bool `json:"codex_network,omitempty"`
 }
 
-// Daemon is what `kolo daemon` runs for each inbox item. The command comes
-// only from here, never from a message.
+// Daemon is what `kolo daemon` runs for each inbox item, and where it
+// mirrors tasks. The command comes only from here, never from a message.
 type Daemon struct {
 	// Run is the command: a string is run with /bin/sh -c, a list is run
 	// directly.
@@ -58,7 +58,15 @@ type Daemon struct {
 	Timeout string `json:"timeout,omitempty"`
 	// Env adds environment variables to the command.
 	Env map[string]string `json:"env,omitempty"`
+	// Tasks is a folder the daemon keeps a Markdown copy of the key's
+	// tasks in (<tasks>/<team>/<id>.md), following the event stream.
+	// TasksTeam limits it to one team. A daemon may have Tasks and no Run.
+	Tasks     string `json:"tasks,omitempty"`
+	TasksTeam string `json:"tasks_team,omitempty"`
 }
+
+// Serves reports whether kolo daemon has anything to do for the profile.
+func (d *Daemon) Serves() bool { return d != nil && (len(d.Run) > 0 || d.Tasks != "") }
 
 // Command is an argv, written in JSON as a list or as a shell string.
 type Command []string

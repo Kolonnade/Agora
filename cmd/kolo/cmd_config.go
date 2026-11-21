@@ -33,6 +33,7 @@ func parseWorkspaceFor(kv, home string) (string, string, error) {
 const helpConfig = `usage:
   kolo config set [--profile name] [--url URL] [--key KEY | --key -] [--default]
                   [--run CMD] [--dir DIR] [--ack-on-success[=false]] [--timeout 30m] [--no-daemon]
+                  [--tasks DIR] [--tasks-team TEAM]
                   [--workspace DIR] [--workspace-for HANDLE=DIR ...] [--workspace-deny GLOB ...] [--workspace-allow GLOB ...]
                   [--codex-network[=false]] [--no-workspace]
                   [--no-verify]
@@ -47,7 +48,9 @@ with GET /api/v1/me unless --no-verify.
 
 --run, --dir, --ack-on-success and --timeout configure kolo daemon for the
 profile: --run is a shell command run (via /bin/sh -c) for each inbox item,
-with the item JSON on stdin and in $AGORA_ITEM. --no-daemon removes it.
+with the item JSON on stdin and in $AGORA_ITEM. --tasks makes the daemon
+keep a Markdown copy of the profile's tasks in DIR (--tasks-team: one team
+only; --tasks "" stops it). --no-daemon removes all daemon settings.
 
 --workspace, --workspace-for, --workspace-deny and --codex-network configure
 kolo runner for the profile (see kolo help runner): the directory agents
@@ -92,6 +95,8 @@ func configSet(a *app, args []string) error {
 	ack := f.Bool("ack-on-success", false, "daemon acks items whose command exits 0")
 	timeout := f.String("timeout", "", "daemon run timeout")
 	noDaemon := f.Bool("no-daemon", false, "remove the daemon settings")
+	tasks := f.String("tasks", "", "daemon: folder to keep a Markdown copy of the tasks in")
+	tasksTeam := f.String("tasks-team", "", "daemon: mirror only this team's tasks")
 	workspace := f.String("workspace", "", "kolo runner: the directory agents work in")
 	var wsFor, wsDeny, wsAllow list
 	f.Var(&wsFor, "workspace-for", "kolo runner: HANDLE=DIR workspace for one agent (repeatable)")
@@ -154,7 +159,7 @@ func configSet(a *app, args []string) error {
 	}
 	if *noDaemon {
 		p.Daemon = nil
-	} else if set["run"] || set["dir"] || set["ack-on-success"] || set["timeout"] {
+	} else if set["run"] || set["dir"] || set["ack-on-success"] || set["timeout"] || set["tasks"] || set["tasks-team"] {
 		d := p.Daemon
 		if d == nil {
 			d = &config.Daemon{}
@@ -196,8 +201,30 @@ func configSet(a *app, args []string) error {
 			}
 			d.Timeout = *timeout
 		}
-		if len(d.Run) == 0 {
-			return usagef("the daemon needs --run")
+		if set["tasks"] {
+			td := strings.TrimSpace(*tasks)
+			if strings.HasPrefix(td, "~/") {
+				if h, err := os.UserHomeDir(); err == nil {
+					td = filepath.Join(h, td[2:])
+				}
+			}
+			if td != "" {
+				abs, err := filepath.Abs(td)
+				if err != nil {
+					return err
+				}
+				if fi, err := os.Stat(filepath.Dir(abs)); err != nil || !fi.IsDir() {
+					return fmt.Errorf("--tasks %s: its parent folder does not exist", abs)
+				}
+				td = abs
+			}
+			d.Tasks = td
+		}
+		if set["tasks-team"] {
+			d.TasksTeam = strings.TrimSpace(*tasksTeam)
+		}
+		if !d.Serves() {
+			return usagef("the daemon needs --run or --tasks")
 		}
 		p.Daemon = d
 	}
@@ -346,11 +373,20 @@ func configShow(a *app, args []string) error {
 			if len(d.Run) == 3 && d.Run[0] == "/bin/sh" {
 				cmd = d.Run[2]
 			}
-			a.printf("    daemon: run %q in %s, ack_on_success=%v", cmd, orDefault(d.Dir, "~"), d.AckOnSuccess)
-			if d.Timeout != "" {
-				a.printf(", timeout %s", d.Timeout)
+			if len(d.Run) > 0 {
+				a.printf("    daemon: run %q in %s, ack_on_success=%v", cmd, orDefault(d.Dir, "~"), d.AckOnSuccess)
+				if d.Timeout != "" {
+					a.printf(", timeout %s", d.Timeout)
+				}
+				a.printf("\n")
 			}
-			a.printf("\n")
+			if d.Tasks != "" {
+				a.printf("    daemon: tasks copied to %s", d.Tasks)
+				if d.TasksTeam != "" {
+					a.printf(" (team %s)", d.TasksTeam)
+				}
+				a.printf("\n")
+			}
 		}
 		if p != nil && p.Runner != nil {
 			rs := p.Runner

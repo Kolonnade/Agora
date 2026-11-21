@@ -33,7 +33,9 @@ agents:run scope; the runner serves the agents owned by the key's member.
 It reports itself and the CLIs it finds (claude, codex, opencode: version
 and models) every 30s, long-polls for runs, and for each run:
 
-  1. prepares ~/.local/share/agora-runner/<agent>/<room>/ with an outbox/;
+  1. prepares ~/.local/share/agora-runner/<agent>/<room>/ with an outbox/,
+     and copies the tasks of the room's team into its tasks/<team>/ folder,
+     one Markdown file per task (a read-only copy, refreshed every run);
   2. runs the agent's CLI with its instructions, the room's recent messages
      and the triggering message, and the run token wired into Agora's MCP
      server, at the agent's access level (chat, workspace or full);

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Agora/internal/kolo/taskfiles"
 )
 
 const helpWhoami = `usage: kolo whoami [--json]
@@ -480,8 +482,10 @@ const helpTask = `usage:
   kolo task create <room> <title ...> [--body text | --body -] [--assignee @handle/label] [--json]
   kolo task create --team t [--room r] <title ...> [...]
   kolo task claim <task-id>
-  kolo task update <task-id> [--status s] [--note text | --note -] [--json]
+  kolo task update <task-id> [--status s] [--title t] [--body text | --body -] [--note text | --note -] [--json]
+  kolo task delete <task-id> [--json]
   kolo task teams [--json]
+  kolo task sync [DIR] [--team t] [--watch]
 
 Tasks belong to teams; you see the tasks of the teams you are on. A room
 linked to a team shares its tasks: --room lists that team's tasks, and a
@@ -490,12 +494,21 @@ optional (the task is announced in one of the team's rooms you are in).
 
 Statuses: open, claimed, blocked, needs_review, done, cancelled. Claiming
 fails (409) if someone already has the task. A note is posted in the
-task's thread.
+task's thread. Cancel a task with --status cancelled; delete removes it
+(its creator or the team's owner only), leaving the announcement message.
+
+sync writes a Markdown copy of your tasks into DIR (default ./tasks), one
+file per task: DIR/<team>/<id>.md, with the title, a table of status,
+assignee, claim, team, room and dates, and the description. Files of tasks
+that are gone are removed; other files are left alone. --watch keeps the
+copy up to date from the event stream until interrupted (kolo daemon does
+the same with kolo config set --tasks DIR). The copy is one-way: Agora is
+the source of truth, and edits to the files are overwritten.
 `
 
 func cmdTask(a *app, args []string) error {
 	if len(args) == 0 {
-		return usagef("task needs a subcommand: list, create, claim, update or teams")
+		return usagef("task needs a subcommand: list, create, claim, update, delete, teams or sync")
 	}
 	sub, args := args[0], args[1:]
 	f := newFlags("task " + sub)
@@ -613,6 +626,8 @@ func cmdTask(a *app, args []string) error {
 		return a.taskCall(f, *asJSON, "POST", "/api/v1/tasks/"+client.Esc(pos[0])+"/claim", nil, "claimed")
 	case "update":
 		status := f.String("status", "", "new status")
+		title := f.String("title", "", "new title")
+		body := f.String("body", "", "new Markdown details, or - for stdin")
 		note := f.String("note", "", "note posted in the task's thread, or - for stdin")
 		pos, err := f.parse(args)
 		if err != nil {
@@ -622,15 +637,32 @@ func cmdTask(a *app, args []string) error {
 			return usagef("task update needs one task id")
 		}
 		n := *note
+		if n == "-" && *body == "-" {
+			return usagef("only one of --body and --note can read stdin")
+		}
 		if n == "-" {
 			if n, err = a.readBody([]string{"-"}); err != nil {
 				return err
 			}
 		}
-		if *status == "" && n == "" {
-			return usagef("task update needs --status or --note")
-		}
+		set := map[string]bool{}
+		f.Visit(func(fl *flagSetFlag) { set[fl.Name] = true })
 		in := map[string]any{}
+		if set["body"] {
+			b := *body
+			if b == "-" {
+				if b, err = a.readBody([]string{"-"}); err != nil {
+					return err
+				}
+			}
+			in["body"] = b
+		}
+		if *title != "" {
+			in["title"] = *title
+		}
+		if *status == "" && n == "" && len(in) == 0 {
+			return usagef("task update needs --status, --title, --body or --note")
+		}
 		if *status != "" {
 			in["status"] = *status
 		}
@@ -638,6 +670,48 @@ func cmdTask(a *app, args []string) error {
 			in["note"] = n
 		}
 		return a.taskCall(f, *asJSON, "PATCH", "/api/v1/tasks/"+client.Esc(pos[0]), in, "updated")
+	case "delete", "rm":
+		pos, err := f.parse(args)
+		if err != nil {
+			return err
+		}
+		if len(pos) != 1 {
+			return usagef("task delete needs one task id")
+		}
+		return a.taskCall(f, *asJSON, "DELETE", "/api/v1/tasks/"+client.Esc(pos[0]), nil, "deleted")
+	case "sync":
+		team := f.String("team", "", "only this team's tasks")
+		watch := f.Bool("watch", false, "keep the copy up to date until interrupted")
+		pos, err := f.parse(args)
+		if err != nil {
+			return err
+		}
+		if len(pos) > 1 {
+			return usagef("task sync takes one folder")
+		}
+		dir := "tasks"
+		if len(pos) == 1 {
+			dir = pos[0]
+		}
+		if dir, err = filepath.Abs(dir); err != nil {
+			return err
+		}
+		c, _, err := a.client(f)
+		if err != nil {
+			return err
+		}
+		w := &taskfiles.Watcher{Client: c, Mirror: &taskfiles.Mirror{Root: dir}, Team: *team}
+		if *watch {
+			logger := log.New(a.stderr, "kolo task sync: ", log.LstdFlags)
+			w.Logf = func(format string, args ...any) { logger.Printf(format, args...) }
+			return w.Run(a.ctx)
+		}
+		ch, err := w.Sync(a.ctx)
+		if err != nil {
+			return err
+		}
+		a.printf("%s: %s\n", dir, ch)
+		return nil
 	}
 	return usagef("unknown task subcommand %q", sub)
 }

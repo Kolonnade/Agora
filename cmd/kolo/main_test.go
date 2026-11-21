@@ -355,3 +355,25 @@ func TestConfigWorkspace(t *testing.T) {
 		t.Error("--no-workspace kept the settings")
 	}
 }
+
+func TestConfigSetTasksFolder(t *testing.T) {
+	srv := kolotest.New()
+	defer srv.Close()
+	ta := configured(t, srv)
+	dir := filepath.Join(t.TempDir(), "tasks")
+	// A daemon may mirror tasks with no command.
+	if code := ta.do("config", "set", "--tasks", dir, "--tasks-team", "core"); code != 0 {
+		t.Fatalf("set --tasks: %d %s", code, ta.errb)
+	}
+	ta.do("config", "show")
+	if !strings.Contains(ta.out.String(), "tasks copied to "+dir+" (team core)") || strings.Contains(ta.out.String(), "run \"") {
+		t.Errorf("show: %s", ta.out)
+	}
+	if code := ta.do("config", "set", "--tasks", filepath.Join(t.TempDir(), "no", "such", "tasks")); code == 0 {
+		t.Error("a tasks folder with no parent was accepted")
+	}
+	// Turning the copy off leaves nothing for the daemon to do.
+	if code := ta.do("config", "set", "--tasks", ""); code == 0 || !strings.Contains(ta.errb.String(), "--run or --tasks") {
+		t.Errorf("emptied daemon accepted: %d %s", code, ta.errb)
+	}
+}

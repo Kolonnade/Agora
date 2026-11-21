@@ -136,7 +136,7 @@ The tools `list_agents`, `get_agent`, `create_agent`, `update_agent`, `set_agent
 
 The runner runs on a machine where the CLIs are signed in, usually the owner's own computer. Setting one up is one command, `curl -fsSL https://<host>/install | sh`, and one click in the browser, which can also create a starter agent per CLI found ([setup](remote-agents.md#setting-up-a-computer)). It authenticates with a key that has the `agents:run` scope, and talks only to the URL in its profile. For each run it:
 
-1. Prepares a work directory, `~/.local/share/agora-runner/<agent>/<room>/`, with an `outbox/` folder inside it.
+1. Prepares a work directory, `~/.local/share/agora-runner/<agent>/<room>/`, with an `outbox/` folder inside it, and copies the tasks of the room's team into its `tasks/<team>/` folder as Markdown files, one per task (read with the run token; refreshed at the start and end of every run). The copy is one-way: Agora is the source of truth, and edits to the files are overwritten. See [task files](kolo.md#task-files-for-hosted-agents).
 2. Builds a prompt from the agent's instructions, the room, the context messages and the trigger.
 3. Runs the CLI with the run token wired into Agora's MCP server:
 

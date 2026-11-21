@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Agora/internal/kolo/taskfiles"
 )
 
 const runnerKey = "agora_RunnerKey0123456789"
@@ -51,6 +52,10 @@ type fake struct {
 	// first listing (the runner's starting point) gets only last_seq 10.
 	listed []map[string]any
 	lists  int
+	// tasks is what GET /api/v1/tasks returns; taskQueries records its
+	// queries.
+	tasks       []map[string]any
+	taskQueries []string
 }
 
 func newFake(t *testing.T) *fake {
@@ -140,6 +145,12 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"asset": map[string]any{"id": id, "status": "ready"}})
 	case r.Method == "POST" && strings.HasSuffix(p, "/messages"):
 		writeJSON(w, 201, map[string]any{"message": map[string]any{"id": "m-reply"}})
+	case r.Method == "GET" && p == "/api/v1/tasks":
+		f.mu.Lock()
+		f.taskQueries = append(f.taskQueries, r.URL.RawQuery)
+		ts := append([]map[string]any{}, f.tasks...)
+		f.mu.Unlock()
+		writeJSON(w, 200, map[string]any{"tasks": ts})
 	case r.Method == "GET" && strings.HasSuffix(p, "/messages"):
 		f.mu.Lock()
 		f.lists++
@@ -537,5 +548,46 @@ func TestWatchUpdates(t *testing.T) {
 	r.watchUpdates(ctx)
 	if len(logs) != 2 || !strings.Contains(logs[0], "kolo update") {
 		t.Errorf("logs %q", logs)
+	}
+}
+
+func TestRunnerMirrorsTasks(t *testing.T) {
+	s := newSetup(t, Claude, `cat tasks/core/1a2b3c4d.md > "$HOME/seen.md"
+echo '{"type":"result","is_error":false,"result":"Read it.","session_id":"sess-7"}'`)
+	s.f.tasks = []map[string]any{{"id": "1a2b3c4d-0000-4000-8000-000000000001", "team_id": "9f9f9f9f-0000-4000-8000-000000000009", "team": "core",
+		"room": "studio", "title": "Ship the chart", "body": "Use the new colours.", "status": "open", "created_by": "dana",
+		"created_at": "2026-11-20T10:00:00Z", "updated_at": "2026-11-20T10:00:00Z"}}
+	work := filepath.Join(s.dir, "elliot", "studio")
+	// A file of a task that is gone is removed at the start of the run.
+	os.MkdirAll(filepath.Join(work, "tasks", "core"), 0o700)
+	stale := taskfiles.Render(taskfiles.Task{ID: "dead0000-0000-4000-8000-000000000000", Team: "core", Title: "Old"})
+	os.WriteFile(filepath.Join(work, "tasks", "core", "dead0000.md"), stale, 0o644)
+
+	if fin := s.runOne(t, sampleRun()); fin["status"] != "done" {
+		t.Fatalf("finish %v", fin)
+	}
+	seen, err := os.ReadFile(filepath.Join(s.home, "seen.md"))
+	if err != nil || !strings.Contains(string(seen), "# 1a2b3c4d — Ship the chart") || !strings.Contains(string(seen), "Use the new colours.") {
+		t.Fatalf("the CLI did not see the task file (%v):\n%s", err, seen)
+	}
+	if _, err := os.Stat(filepath.Join(work, "tasks", "core", "dead0000.md")); !os.IsNotExist(err) {
+		t.Errorf("stale task file kept: %v", err)
+	}
+	// Read with the run token, for the run's room, at the start and the end.
+	s.f.mu.Lock()
+	qs := append([]string{}, s.f.taskQueries...)
+	s.f.mu.Unlock()
+	if len(qs) != 2 || qs[0] != "room=studio" {
+		t.Errorf("task queries %v", qs)
+	}
+	for _, r := range s.f.requests() {
+		if r.Path == "/api/v1/tasks" && r.Auth != "Bearer agora_RunToken0123456789" {
+			t.Errorf("tasks read with %q", r.Auth)
+		}
+	}
+	args, _ := os.ReadFile(s.argsF)
+	real, _ := filepath.EvalSymlinks(work)
+	if !strings.Contains(string(args), "tasks are copied into "+filepath.Join(real, "tasks", "core")+",") {
+		t.Errorf("the prompt does not point at the task files:\n%s", args)
 	}
 }

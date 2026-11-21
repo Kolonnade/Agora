@@ -77,6 +77,13 @@ Configure it with:
   kolo config set --profile fizz --dir ~/src/app --ack-on-success \
     --run 'claude -p "An Agora inbox item addressed to you is on stdin. Handle it, and reply in its thread with: kolo post <room> --thread <thread_id> -" --allowedTools "Bash(kolo:*)"'
 
+With a tasks folder (kolo config set --tasks DIR [--tasks-team TEAM]), the
+daemon also keeps a Markdown copy of the profile's tasks there, one file
+per task (DIR/<team>/<id>.md), updated as tasks are created, claimed,
+changed, cancelled or deleted; a profile may have a tasks folder and no
+command. The copy is one-way: Agora is the source of truth and local edits
+are overwritten. See kolo help task (sync).
+
 --profile serves just that profile. --print-launchd and --print-systemd
 print a LaunchAgent plist or a systemd user unit that keeps the daemon
 running.
@@ -122,16 +129,16 @@ func cmdDaemon(a *app, args []string) error {
 	}
 	names := []string{}
 	for n, p := range file.Profiles {
-		if p != nil && p.Daemon != nil && len(p.Daemon.Run) > 0 && (only == "" || n == only) {
+		if p != nil && p.Daemon.Serves() && (only == "" || n == only) {
 			names = append(names, n)
 		}
 	}
 	slices.Sort(names)
 	if len(names) == 0 {
 		if only != "" {
-			return fmt.Errorf("profile %q has no daemon command; set one with: kolo config set --profile %s --run '...'", only, only)
+			return fmt.Errorf("profile %q has no daemon command or tasks folder; set one with: kolo config set --profile %s --run '...' (or --tasks DIR)", only, only)
 		}
-		return errors.New("no profile has a daemon command; set one with: kolo config set --run '...' [--dir DIR] [--ack-on-success]")
+		return errors.New("no profile has a daemon command or tasks folder; set one with: kolo config set --run '...' [--dir DIR] [--ack-on-success], or --tasks DIR")
 	}
 	logger := log.New(a.stderr, "kolo daemon: ", log.LstdFlags)
 	logf := func(format string, args ...any) { logger.Printf(format, args...) }

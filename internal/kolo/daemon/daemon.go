@@ -1,8 +1,9 @@
 // Package daemon is `kolo daemon`: for each profile with a daemon command,
 // hold the event stream and run the owner's command for every inbox item,
-// one at a time per profile. The command comes only from the local
-// configuration, never from a message; the item is passed as data (stdin
-// and $AGORA_ITEM).
+// one at a time per profile; and for each profile with a tasks folder, keep
+// a Markdown copy of the key's tasks there (see taskfiles). The command
+// comes only from the local configuration, never from a message; the item
+// is passed as data (stdin and $AGORA_ITEM).
 package daemon
 
 import (
@@ -20,6 +21,7 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/kolo/config"
+	"github.com/Kolonnade/Agora/internal/kolo/taskfiles"
 )
 
 // Agent is one profile the daemon serves.
@@ -39,11 +41,36 @@ func (a *Agent) logf(format string, args ...any) {
 	}
 }
 
-// Run serves the agent until ctx ends.
+// Run serves the agent until ctx ends: the inbox command (daemon.run) and
+// the task mirror (daemon.tasks), whichever are configured.
 func (a *Agent) Run(ctx context.Context) error {
-	if len(a.Config.Run) == 0 {
-		return fmt.Errorf("profile %s: daemon.run is empty", a.Profile)
+	if !a.Config.Serves() {
+		return fmt.Errorf("profile %s: daemon.run and daemon.tasks are empty", a.Profile)
 	}
+	if a.Config.Tasks == "" {
+		return a.runInbox(ctx)
+	}
+	w := &taskfiles.Watcher{Client: a.Client, Mirror: &taskfiles.Mirror{Root: a.Config.Tasks}, Team: a.Config.TasksTeam, Logf: a.logf}
+	if len(a.Config.Run) == 0 {
+		return w.Run(ctx)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	werr := make(chan error, 1)
+	go func() {
+		err := w.Run(ctx)
+		if err != nil {
+			a.logf("task mirror stopped: %v", err)
+		}
+		werr <- err
+	}()
+	err := a.runInbox(ctx)
+	cancel()
+	<-werr
+	return err
+}
+
+func (a *Agent) runInbox(ctx context.Context) error {
 	a.seen = map[int64]bool{}
 	queue := make(chan json.RawMessage, 1024)
 	var wg sync.WaitGroup

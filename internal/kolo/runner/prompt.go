@@ -154,6 +154,10 @@ func guidanceFor(r *Run) string {
 			where = "- Your working directory (" + ws.Dir + ") is yours and persists between turns in this room."
 		}
 	}
+	if r.tasksDir != "" {
+		where += "\n- This room's team's tasks are copied into " + r.tasksDir + ", one Markdown file per task (<id>.md: status, assignee, claim, dates and description), refreshed at the start and end of each of your turns. " +
+			"Read or grep them for context. They are a read-only copy: edits there are overwritten; change tasks with the task tools."
+	}
 	return strings.NewReplacer("{{outbox}}", outbox, "{{where}}", where).Replace(guidance) + workspaceNote(r)
 }
 
