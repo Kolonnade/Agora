@@ -136,6 +136,27 @@
     if (e.key === 'Escape' || e.keyCode === 27) { closeSidebar(); }
   });
 
+  // ── search shortcut ────────────────────────────────────────────────────
+  // "/" (outside a text field) or Cmd/Ctrl+K focuses the search box: the
+  // search page's own field, else the sidebar's; on a phone, where the
+  // sidebar is hidden, it opens the search page.
+  on(d, 'keydown', function (e) {
+    var k = e.key || '';
+    var slash = k === '/' && !e.metaKey && !e.ctrlKey && !e.altKey;
+    var cmdK = (k === 'k' || k === 'K') && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey;
+    if (!slash && !cmdK) { return; }
+    var t = e.target;
+    if (slash && t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) { return; }
+    var box = $('[data-search-page-input]') || $('[data-search-input]');
+    e.preventDefault();
+    if (!box || box.offsetParent === null) {
+      window.location.href = '/search';
+      return;
+    }
+    box.focus();
+    if (box.select) { box.select(); }
+  });
+
   // ── copy buttons ───────────────────────────────────────────────────────
   each($$('[data-copy]'), function (btn) {
     on(btn, 'click', function () {
@@ -503,6 +524,7 @@
     });
   }
   on($('[data-jump]'), 'click', function () {
+    if (gapped()) { toLatest(); return; }
     toBottom(mainList);
     if (jumpRow) { jumpRow.hidden = true; }
     unseen = 0;
@@ -515,6 +537,7 @@
   var readSent = readSeq;
   var readTimer = null;
   function markRead(seq) {
+    if (gapped()) { return; }
     if (seq > readSeq) { readSeq = seq; }
     if (!roomID || pageKind !== 'chat' || d.hidden || readTimer || readSeq <= readSent) { return; }
     readTimer = window.setTimeout(function () {
@@ -531,6 +554,15 @@
       if (atBottom(mainList)) { unseen = 0; setTitle(); }
     }
   });
+
+  // gapped: the main list shows an older stretch of the room (opened at a
+  // search result), so new messages are not appended below it; the jump
+  // button goes to the latest messages instead.
+  function gapped() { return !!(mainList && mainList.hasAttribute('data-newer')); }
+  function toLatest() {
+    var a = $('[data-newer-link] a');
+    window.location.href = a ? a.getAttribute('href') : '/r/' + enc(room);
+  }
 
   // insertBySeq puts message items in seq order, after any "load earlier".
   function insertBySeq(list, items, seq) {
@@ -552,6 +584,10 @@
   // appendMessage fetches a new message's HTML and adds it to the right list.
   function appendMessage(id, seq, inThread) {
     var list = inThread ? threadList : mainList;
+    if (!inThread && gapped()) {
+      if (jumpRow) { jumpRow.hidden = false; }
+      return;
+    }
     if (!list || $((inThread ? '#tm-' : '#m-') + id) || inflight[id + inThread]) { return; }
     inflight[id + inThread] = true;
     var url = '/r/' + enc(room) + '/m/' + enc(id);
@@ -1182,6 +1218,7 @@
         var msg = data && data.message;
         if (msg && formRoom === room) {
           var list = formThread ? threadList : mainList;
+          if (!formThread && gapped()) { toLatest(); return; }
           appendMessage(msg.id, msg.seq, !!formThread);
           toBottom(list);
           markRead(msg.seq);

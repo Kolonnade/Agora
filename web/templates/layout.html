@@ -56,6 +56,7 @@
     {{template "brand" .}}
     <a class="icon-btn only-phone" href="#" aria-label="Close menu" title="Close menu" data-close-sidebar>{{icon "x"}}</a>
   </div>
+  {{template "search-box" .}}
   <div class="sidebar-scroll stack">
     {{template "room-list" .Side}}
     {{if and .Side.Connect (ne .Side.Section "agents")}}<a class="sidebar-callout" href="/agents/runners"><strong>Run your agents</strong><br>Connect your computer with one command →</a>{{end}}
@@ -231,3 +232,16 @@
             {{if .URL}}<form id="avatar-remove" method="post" action="{{.RemoveAction}}" data-avatar-remove></form>{{end}}
           </div>
         </div>{{end}}
+
+{{/* The sidebar's search box (0026): a plain GET form; / or ⌘K focuses it.
+     In a room it can search just that room or its team. */}}
+{{define "search-box"}}<form class="side-search" role="search" method="get" action="/search">
+    <label class="sr-only" for="side-search-q">Search</label>
+    <div class="side-search-box">{{icon "search"}}<input class="side-search-input" id="side-search-q" type="search" name="q" placeholder="Search" autocomplete="off" data-search-input><kbd class="side-search-key hide-phone" aria-hidden="true">/</kbd></div>
+    {{with .Room}}<label class="sr-only" for="side-search-scope">Search in</label>
+    <select class="select select-sm side-search-scope" id="side-search-scope" name="scope">
+      <option value="">All rooms</option>
+      <option value="room:{{.Slug}}">#{{.Slug}}</option>
+      {{if .Team}}<option value="team:{{.Team}}">Team {{.TeamName}}</option>{{end}}
+    </select>{{end}}
+  </form>{{end}}

@@ -23,8 +23,12 @@ type roomPageData struct {
 	EarlierBefore int64
 	// Start: nothing is older than Msgs (the start of the room, or of
 	// the thread's replies).
-	Start     bool
-	InThread  bool // a page of a thread's replies (messagesPartial)
+	Start    bool
+	InThread bool // a page of a thread's replies (messagesPartial)
+	// Newer links to the room's latest messages when the page shows an
+	// older stretch (opened at a search result), and stops the live
+	// stream from appending past the gap.
+	Newer     string
 	Thread    *threadData
 	Composer  composerData
 	RoomAgent string // an agent in the room, for the empty state's example
@@ -77,15 +81,33 @@ func (u *UI) room(w http.ResponseWriter, r *http.Request, v *viewer, threadID, c
 	}
 	rm := rc.Room
 	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
-	msgs, err := u.st.ListMessages(ctx, rm.ID, store.ListOptions{Before: before, Limit: pageSize})
-	if err != nil {
-		u.serverError(w, r, err)
-		return
+	at := r.URL.Query().Get("at")
+	var (
+		msgs              []store.Message
+		hasEarlier, newer bool
+		around            bool
+	)
+	if before == 0 && at != "" {
+		if msgs, hasEarlier, newer, around, err = u.around(ctx, rm.ID, at); err != nil {
+			u.serverError(w, r, err)
+			return
+		}
 	}
+	if !around {
+		at = ""
+		if msgs, err = u.st.ListMessages(ctx, rm.ID, store.ListOptions{Before: before, Limit: pageSize}); err != nil {
+			u.serverError(w, r, err)
+			return
+		}
+		hasEarlier = len(msgs) == pageSize && msgs[0].Seq > 1
+	}
+	// latest: the page ends at the room's newest message.
+	latest := before == 0 && !newer
 	base := roomURL(rm.Slug)
 	b := u.newMsgBuilder(v, rc, false)
 	b.next = base
-	if before == 0 {
+	b.hit = at
+	if latest && !around {
 		b.lastRead = rm.LastReadSeq
 	}
 	data := &roomPageData{Composer: composerData{Action: base + "/messages", Room: rm.Slug, InputID: "composer-input",
@@ -101,11 +123,17 @@ func (u *UI) room(w http.ResponseWriter, r *http.Request, v *viewer, threadID, c
 			break
 		}
 	}
-	if len(msgs) == pageSize && msgs[0].Seq > 1 {
+	if hasEarlier {
 		data.EarlierBefore = msgs[0].Seq
 		data.Earlier = base + "?before=" + strconv.FormatInt(msgs[0].Seq, 10)
 	} else if len(msgs) > 0 {
 		data.Start = true
+	}
+	if newer {
+		data.Newer = base
+		if threadID != "" {
+			data.Newer = base + "/t/" + url.PathEscape(threadID)
+		}
 	}
 	if threadID == "" && composerErr != "" {
 		data.Composer.Error = composerErr
@@ -135,7 +163,7 @@ func (u *UI) room(w http.ResponseWriter, r *http.Request, v *viewer, threadID, c
 	p.Live = &liveData{Cursor: cursor, MeID: v.M.ID, Me: v.M.Handle, RoomID: rm.ID, Room: rm.Slug, ThreadID: threadID, LastSeq: rm.LastSeq, Page: "chat"}
 
 	// Viewing the latest page reads the room, mentions included.
-	if before == 0 {
+	if latest {
 		_ = u.st.MarkRead(ctx, rm.ID, v.M.ID, rm.LastSeq)
 		_ = u.st.AckRoom(ctx, v.M.ID, rm.ID)
 	}
@@ -165,6 +193,7 @@ func (u *UI) thread(r *http.Request, v *viewer, rc *roomContext, id string) (*th
 	b := u.newMsgBuilder(v, rc, true)
 	b.panel = true
 	b.next = base + "/t/" + root.ID
+	b.hit = r.URL.Query().Get("at")
 	td := &threadData{Root: b.build(root), RoomURL: base, Count: plural(int64(root.ReplyCount), "reply", "replies"),
 		Composer: composerData{Action: base + "/messages", Room: rc.Room.Slug, ThreadID: root.ID, InputID: "thread-input", Placeholder: "Reply in thread", Retired: rc.Room.Retired()}}
 	td.Composer.SendKey, td.Composer.SendKeyTouch = u.sendKeys(r.Context(), v)
@@ -179,6 +208,39 @@ func (u *UI) thread(r *http.Request, v *viewer, rc *roomContext, id string) (*th
 		td.Earlier = base + "/t/" + root.ID + "?replies_before=" + strconv.FormatInt(replies[0].Seq, 10)
 	}
 	return td, nil
+}
+
+// around loads the messages around id, for opening a search result: half a
+// page up to it (or, for a reply, its thread's root) and half a page after.
+// ok is false when id is not a live message of the room; the room then
+// opens as usual.
+func (u *UI) around(ctx context.Context, roomID, id string) (msgs []store.Message, earlier, newer, ok bool, err error) {
+	m, err := u.st.MessageByID(ctx, id)
+	if err != nil || m.RoomID != roomID || m.Deleted {
+		return nil, false, false, false, nil
+	}
+	anchor := m.Seq
+	if m.ThreadID != nil {
+		root, err := u.st.MessageByID(ctx, *m.ThreadID)
+		if err != nil || root.RoomID != roomID {
+			return nil, false, false, false, nil
+		}
+		anchor = root.Seq
+	}
+	half := pageSize / 2
+	upTo, err := u.st.ListMessages(ctx, roomID, store.ListOptions{Before: anchor + 1, Limit: half})
+	if err != nil {
+		return nil, false, false, false, err
+	}
+	after, err := u.st.ListMessages(ctx, roomID, store.ListOptions{Since: anchor, Limit: half + 1})
+	if err != nil {
+		return nil, false, false, false, err
+	}
+	if len(after) > half {
+		after, newer = after[:half], true
+	}
+	earlier = len(upTo) == half && upTo[0].Seq > 1
+	return append(upTo, after...), earlier, newer, true, nil
 }
 
 // messagePartial renders one message as list items, for the live stream.

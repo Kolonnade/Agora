@@ -261,6 +261,7 @@ type msgView struct {
 	DayLabel string
 	DaySep   bool // render a day separator before this message
 	NewLine  bool // render the "New" line before this message
+	Hit      bool // the message a search result opened at
 }
 
 type imageView struct {
@@ -392,6 +393,7 @@ type msgBuilder struct {
 	lastDay  string // day key of the previous message, for separators
 	lastRead int64  // seq of the last message read; -1 disables the New line
 	newDone  bool
+	hit      string // id of the message a search result opened at
 }
 
 func (u *UI) newMsgBuilder(v *viewer, rc *roomContext, inThread bool) *msgBuilder {
@@ -406,7 +408,7 @@ func (b *msgBuilder) build(m store.Message) msgView {
 		AuthorName: m.Author.Name, Initials: initials(m.Author.Name, m.Author.Handle), AvatarURL: localAvatar(m.Author.Avatar), AuthorID: m.Author.ID,
 		TimeISO: m.CreatedAt.UTC().Format(time.RFC3339), TimeLabel: t.Format("15:04"), TimeTitle: t.Format("Mon 2 Jan 2006 15:04 MST"),
 		Edited: m.EditedAt != nil && !m.Deleted, Deleted: m.Deleted, InThread: b.inThread || m.ThreadID != nil, Panel: b.panel,
-		DayKey: dayKey(t), DayLabel: dayLabel(t, v.Now.In(v.Loc)),
+		DayKey: dayKey(t), DayLabel: dayLabel(t, v.Now.In(v.Loc)), Hit: b.hit != "" && m.ID == b.hit,
 	}
 	if mv.AuthorName == "" {
 		mv.AuthorName = "@" + m.Author.Handle

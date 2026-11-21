@@ -1,7 +1,7 @@
 {{define "main"}}<main class="main" id="main">
   {{template "room-head" .}}
   {{with .Notice}}<div class="room-notice">{{template "notice" .}}</div>{{end}}
-  <ol class="msg-list" aria-label="Messages in {{.Room.Slug}}" aria-live="polite" aria-relevant="additions" data-main-list data-last-day="{{.Data.LastDay}}">
+  <ol class="msg-list" aria-label="Messages in {{.Room.Slug}}" aria-live="polite" aria-relevant="additions" data-main-list data-last-day="{{.Data.LastDay}}"{{if .Data.Newer}} data-newer{{end}}>
   {{if .Data.Earlier}}{{template "earlier" .Data}}{{else if .Data.Start}}{{template "start" .Data}}{{end}}
   {{if not .Data.Msgs}}<li class="msg-empty" data-empty>
     <div class="empty">
@@ -16,6 +16,7 @@
     </div>
   </li>{{end}}
   {{range .Data.Msgs}}{{template "msg" .}}{{end}}
+  {{with .Data.Newer}}<li class="load-earlier" data-newer-link><a class="btn btn-sm" href="{{.}}">Jump to the latest messages</a></li>{{end}}
   </ol>
   <div class="agent-work" data-agent-work aria-live="polite" hidden></div>
   <div class="jump-row" data-jump-row hidden><button class="btn btn-sm" type="button" data-jump>New messages</button></div>
@@ -58,7 +59,7 @@
 <li class="msg-system is-warn" data-for="{{.ID}}">{{.NeedsHuman}}{{with .ContinueURL}} <form class="msg-continue" method="post" action="{{.}}"><button class="btn btn-sm" type="submit">Continue</button></form>{{end}}</li>{{end}}
 {{end}}
 
-{{define "msg-li"}}<li class="msg{{if not .InThread}} has-actions{{end}}{{if .Mentioned}} is-mentioned{{end}}" id="{{if .Panel}}tm{{else}}m{{end}}-{{.ID}}" data-id="{{.ID}}" data-author="{{.AuthorID}}" data-seq="{{.Seq}}" data-day="{{.DayKey}}">
+{{define "msg-li"}}<li class="msg{{if not .InThread}} has-actions{{end}}{{if .Mentioned}} is-mentioned{{end}}{{if .Hit}} is-hit{{end}}" id="{{if .Panel}}tm{{else}}m{{end}}-{{.ID}}" data-id="{{.ID}}" data-author="{{.AuthorID}}" data-seq="{{.Seq}}" data-day="{{.DayKey}}">
     {{if and .Agent (not .AgentMember)}}{{template "avatar" (av "" "" true "")}}{{else}}{{template "avatar" (av .AvatarURL .Initials .Agent "")}}{{end}}
     <div class="msg-main">
       <div class="msg-head"><span class="msg-author">{{.AuthorName}}</span>{{if .AgentMember}}<span class="via">{{icon "agent"}}agent</span>{{else if .Agent}}<span class="via">{{icon "agent"}}via {{.Via}}</span>{{end}}<time class="msg-time" datetime="{{.TimeISO}}" title="{{.TimeTitle}}">{{.TimeLabel}}</time>{{if .Pinned}}<a class="msg-pinned" href="/r/{{pathEscape .Room}}/pins" title="Pinned: every agent run in this room is given it">{{icon "pin"}}pinned</a>{{end}}</div>

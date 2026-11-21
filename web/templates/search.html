@@ -1,0 +1,85 @@
+{{define "main"}}<main class="main" id="main">
+  {{template "plain-head" .}}
+  <div class="page">
+    <div class="page-inner">
+      {{with .Data}}<form class="card card-body search-form" role="search" method="get" action="/search">
+        <div class="input-row">
+          <label class="sr-only" for="search-q">Search for</label>
+          <input class="input" id="search-q" type="search" name="q" value="{{.Q}}" placeholder="Words, &quot;a phrase&quot;, -exclude, from:@handle is:task" autocomplete="off" data-search-page-input{{if not .Searched}} autofocus{{end}}{{if .Error}} aria-invalid="true" aria-describedby="search-error"{{end}}>
+          <button class="btn btn-primary" type="submit">{{icon "search"}}Search</button>
+        </div>
+        {{if .Error}}<p class="field-error" id="search-error" role="alert">{{.Error}}</p>{{end}}
+        {{if .Kind}}<input type="hidden" name="kind" value="{{.Kind}}">{{end}}
+        <details class="search-more"{{if or .From .After .Before .Team .HasFile .In}} open{{end}}>
+          <summary>Filters</summary>
+          <div class="search-grid">
+            <div class="field">
+              <label class="label" for="search-in">Room</label>
+              <select class="select" id="search-in" name="in">{{range .AllRooms}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+            </div>
+            <div class="field">
+              <label class="label" for="search-team">Team</label>
+              <select class="select" id="search-team" name="team">{{range .AllTeams}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+            </div>
+            <div class="field">
+              <label class="label" for="search-from">From</label>
+              <input class="input" id="search-from" name="from" value="{{.From}}" placeholder="@handle" autocomplete="off" autocapitalize="off">
+            </div>
+            <div class="field">
+              <label class="label" for="search-order">Order</label>
+              <select class="select" id="search-order" name="order">
+                <option value=""{{if eq .Order ""}} selected{{end}}>Best match</option>
+                <option value="newest"{{if eq .Order "newest"}} selected{{end}}>Newest first</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="label" for="search-after">On or after</label>
+              <input class="input" id="search-after" name="after" type="date" value="{{.After}}" placeholder="YYYY-MM-DD">
+            </div>
+            <div class="field">
+              <label class="label" for="search-before">Before</label>
+              <input class="input" id="search-before" name="before" type="date" value="{{.Before}}" placeholder="YYYY-MM-DD">
+            </div>
+            <label class="check search-check"><input type="checkbox" name="has" value="file"{{if .HasFile}} checked{{end}}><span class="check-text">Only with files</span></label>
+          </div>
+          <p class="hint">The same filters work typed into the search: <code>from:@ana</code> <code>in:#general</code> <code>team:core</code> <code>has:file</code> <code>is:task</code> <code>after:2026-11-01</code> <code>before:2026-11-21</code>. Press <kbd>/</kbd> anywhere to search.</p>
+        </details>
+      </form>
+
+      {{if .Searched}}{{if not .Error}}
+      <nav class="filters search-kinds" aria-label="Filter by kind">
+        {{range .Kinds}}<a class="filter" href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>
+        {{end}}
+      </nav>
+      <div class="search-layout">
+        {{if .Rooms}}<nav class="search-rooms" aria-label="Filter by room">
+          <ul>{{range .Rooms}}<li><a class="search-room" href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}><span class="truncate">{{.Label}}</span><span class="count">{{.Count}}</span></a></li>{{end}}</ul>
+        </nav>{{end}}
+        <section class="search-results" aria-labelledby="search-summary">
+          <p class="text-muted text-sm" id="search-summary">{{.Summary}}</p>
+          {{if .Results}}<ol class="card search-list">
+            {{range .Results}}<li class="search-hit">
+              <div class="search-hit-head">
+                <span class="tag search-kind search-kind-{{.Kind}}">{{.KindLabel}}</span>
+                {{if .Status}}<span class="pill pill-{{.Status}}">{{.Status}}</span>{{end}}
+                {{if .Pinned}}<span class="msg-pinned">{{icon "pin"}}pinned</span>{{end}}
+                <span class="mono">#{{.Room}}</span>
+                <span><strong>{{.Author}}</strong>{{if .Agent}} <span class="via">{{icon "agent"}}agent</span>{{end}}</span>
+                <time class="msg-time" datetime="{{.TimeISO}}" title="{{.TimeTitle}}">{{.Time}}</time>
+              </div>
+              <a class="search-hit-link" href="{{.URL}}">{{if .Title}}<span class="search-hit-title">{{if eq .Kind "file"}}{{icon "file"}}{{end}}{{.Title}}</span>{{if .FileMeta}} <span class="text-faint text-sm">{{.FileMeta}}</span>{{end}}{{end}}{{if .Snippet}}<span class="search-snippet">{{.Snippet}}</span>{{end}}</a>
+            </li>
+            {{end}}
+          </ol>{{else}}<div class="card card-body"><p class="text-muted">No messages, tasks, notes or files match. Try fewer words, the start of a word, or remove a filter.</p></div>{{end}}
+          {{if or .Next .First}}<nav class="row search-pages" aria-label="Pages">
+            {{if .First}}<a class="btn btn-sm" href="{{.First}}">First page</a>{{end}}
+            {{if .Next}}<a class="btn btn-sm" href="{{.Next}}">Next page</a>{{end}}
+          </nav>{{end}}
+        </section>
+      </div>
+      {{end}}{{else}}<div class="card card-body stack-sm">
+        <p class="text-muted measure">Search messages, thread replies, tasks (titles, descriptions and status notes), pinned notes and file names in every room and team you're in. The start of a word is enough: <code>deplo</code> finds "deploying".</p>
+      </div>{{end}}{{end}}
+    </div>
+  </div>
+</main>{{end}}
