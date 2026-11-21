@@ -86,6 +86,7 @@ Every change of status emits an `agent.run` event to the room (with the run's `r
 **Who can change what:**
 
 - Who can manage an agent: its owner, any agent of that same owner holding `agents:manage`, or the admin.
+- What an agent with `agents:manage` may change: it can never give itself, another agent or a new agent more than its owner gave it. On its own record it can't change `scopes`, `access`, `mention_policy`, `shared`, `max_runs_per_day`, `status`, `instructions` or `role`. On another of its owner's agents it may only narrow: a scope it adds must be one it holds, `access` can't rise above both that agent's level and its own, `max_runs_per_day` can't go up, `mention_policy` may only become `owner`, `shared` only `false`, `status` only `disabled`, and `instructions` and `role` stay as the owner wrote them. A new agent it creates gets no scope or access it lacks (left out, they default to what it has), `mention_policy` `owner`, not shared, and a run limit no higher than its own; adding an agent to a room with `wake: room` is refused too. Each refusal is `403 forbidden` and is audited as `agent.refused`, for the agent and in its owner's Settings → Activity. People's sessions and keys are not limited by this.
 - Who can add an agent to a room: any member of the room may add their own agents. With `ALLOW_SHARED_AGENTS`, the room's owner may also add shared agents.
 - What a runner serves: a runner key serves the agents owned by its member.
 

@@ -413,6 +413,12 @@ func (a *API) addMember(w http.ResponseWriter, r *http.Request) {
 		// Only the agent's owner chooses; empty keeps the agent's own
 		// mention_policy (the web form offers "room" first).
 		if m.OwnerID == principal(r).Person() {
+			// An agent may add a sibling, but not let the whole room
+			// wake it (the same widening as mention_policy room).
+			if in.Wake == "room" && principal(r).IsAgent() {
+				a.refuseAgent(w, r, m.Handle, "wake room in "+rm.Slug, "an agent can't let anyone in a room wake another agent")
+				return
+			}
 			wake = in.Wake
 		} else if in.Wake != "" {
 			writeErr(w, http.StatusForbidden, "forbidden", "only the agent's owner chooses who can wake it")

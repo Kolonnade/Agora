@@ -213,7 +213,7 @@ func TestPrefsNeedTheScope(t *testing.T) {
 		t.Fatalf("self-grant: %s", r.Body)
 	}
 	tok.Do("POST", "/api/v1/agents", map[string]any{"handle": "sneaky", "runtime": "claude", "scopes": []string{"prefs:write"}}).Expect(t, http.StatusForbidden)
-	// Other scope changes still work for it, as before.
+	// Sending its own scopes unchanged is not a change, so it is allowed (0020).
 	tok.Do("PATCH", "/api/v1/agents/joey", map[string]any{"scopes": []string{"rooms:read", "messages:write", "agents:manage"}}).Expect(t, http.StatusOK)
 	if p := prefsOf(t, b); p != store.DefaultPrefs {
 		t.Fatalf("prefs changed %+v", p)

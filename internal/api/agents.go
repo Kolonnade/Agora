@@ -215,6 +215,9 @@ func (a *API) createAgent(w http.ResponseWriter, r *http.Request) {
 		bad(w, errSharingOff)
 		return
 	}
+	if p.IsAgent() && !a.agentMayCreate(w, r, &in) {
+		return
+	}
 	name := str(in.Name, "")
 	if name == "" {
 		name = strings.ToUpper((*in.Handle)[:1]) + (*in.Handle)[1:]
@@ -261,6 +264,190 @@ func grantable(w http.ResponseWriter, p *authz.Principal, scopes *[]string, had 
 			writeErr(w, http.StatusForbidden, "forbidden", "only a person can grant an agent "+string(s)+"; ask your owner")
 			return false
 		}
+	}
+	return true
+}
+
+// --- what an agent may grant ---
+//
+// An agent holding agents:manage acts for its owner, but it must never end
+// up with more than the owner gave it, directly or through another agent.
+// So, when the caller is a hosted agent (people's sessions and keys are not
+// limited here):
+//
+//   - On its own record it may not change scopes, access, mention_policy,
+//     shared, max_runs_per_day, status, instructions or role.
+//   - On another of its owner's agents it may only narrow: scopes it adds
+//     must be ones it holds itself, access may not rise above both the
+//     agent's current level and its own, max_runs_per_day may not go up,
+//     mention_policy may only become owner, shared only false, status only
+//     disabled, and instructions and role stay as the owner wrote them.
+//   - A new agent it creates gets no scope it lacks, no more access than
+//     it has, owner mention_policy, not shared, and a run limit no higher
+//     than its own.
+//
+// Sending a field with the value it already has is not a change. Every
+// refusal is audited as agent.refused, for the agent and in its owner's
+// activity log.
+
+// accessRank orders access levels from least to most.
+var accessRank = map[string]int{"chat": 0, "workspace": 1, "full": 2}
+
+// callerAgent is the calling hosted agent's own record, with Scopes cut
+// down to what both its record and its run token allow.
+func (a *API) callerAgent(w http.ResponseWriter, r *http.Request) (store.Agent, bool) {
+	p := principal(r)
+	me, err := a.st.AgentByRef(r.Context(), p.MemberID)
+	if err != nil {
+		a.fail(w, r, err)
+		return me, false
+	}
+	held := []string{}
+	for _, s := range me.Scopes {
+		if p.Has(authz.Scope(s)) {
+			held = append(held, s)
+		}
+	}
+	me.Scopes = held
+	return me, true
+}
+
+// refuseAgent answers 403 and audits the attempt for the agent and its owner.
+func (a *API) refuseAgent(w http.ResponseWriter, r *http.Request, handle, what, msg string) bool {
+	p := principal(r)
+	target := "@" + handle + ": " + what
+	a.audit(r, "agent.refused", "", target)
+	a.st.Audit(r.Context(), p.OwnerID, p.KeyID, p.KeyLabel, "agent.refused", "", "by @"+p.Handle+" on "+target)
+	writeErr(w, http.StatusForbidden, "forbidden", msg+"; only a person can do that, so ask your owner")
+	return false
+}
+
+// runLimitAbove reports whether limit n (0 is unlimited) allows more runs
+// than limit m.
+func runLimitAbove(n, m int) bool {
+	return m > 0 && (n == 0 || n > m)
+}
+
+func sameScopes(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for _, s := range a {
+		if !slices.Contains(b, s) {
+			return false
+		}
+	}
+	return true
+}
+
+// agentMayCreate applies the limits above to an agent creating an agent,
+// filling in defaults that would otherwise exceed the caller.
+func (a *API) agentMayCreate(w http.ResponseWriter, r *http.Request, in *agentInput) bool {
+	me, ok := a.callerAgent(w, r)
+	if !ok {
+		return false
+	}
+	h := *in.Handle
+	if in.Scopes == nil {
+		def := []string{}
+		for _, s := range authz.DefaultAgentScopes {
+			if slices.Contains(me.Scopes, string(s)) {
+				def = append(def, string(s))
+			}
+		}
+		in.Scopes = &def
+	}
+	for _, s := range *in.Scopes {
+		if !slices.Contains(me.Scopes, s) {
+			return a.refuseAgent(w, r, h, "scope "+s, "an agent can't give a new agent the scope "+s+", which it doesn't have itself")
+		}
+	}
+	if in.Access == nil {
+		acc := "workspace"
+		if accessRank[me.Access] < accessRank[acc] {
+			acc = me.Access
+		}
+		in.Access = &acc
+	}
+	if accessRank[*in.Access] > accessRank[me.Access] {
+		return a.refuseAgent(w, r, h, "access "+*in.Access, "an agent can't give a new agent "+*in.Access+" access; it has "+me.Access+" itself")
+	}
+	if in.MentionPolicy != nil && *in.MentionPolicy != "owner" {
+		return a.refuseAgent(w, r, h, "mention_policy "+*in.MentionPolicy, "an agent can't create an agent that anyone in a room can wake")
+	}
+	if in.Shared != nil && *in.Shared {
+		return a.refuseAgent(w, r, h, "shared", "an agent can't create a shared agent")
+	}
+	if in.MaxRunsPerDay == nil && me.MaxRunsPerDay > 0 {
+		n := me.MaxRunsPerDay
+		in.MaxRunsPerDay = &n
+	}
+	if in.MaxRunsPerDay != nil && runLimitAbove(*in.MaxRunsPerDay, me.MaxRunsPerDay) {
+		return a.refuseAgent(w, r, h, "max_runs_per_day "+strconv.Itoa(*in.MaxRunsPerDay),
+			"an agent can't give a new agent a higher run limit than its own ("+strconv.Itoa(me.MaxRunsPerDay)+" a day)")
+	}
+	return true
+}
+
+// agentMayUpdate applies the limits above to an agent changing ag: itself
+// or another of its owner's agents.
+func (a *API) agentMayUpdate(w http.ResponseWriter, r *http.Request, ag store.Agent, in *agentInput) bool {
+	scopes := in.Scopes != nil && !sameScopes(*in.Scopes, ag.Scopes)
+	access := in.Access != nil && *in.Access != ag.Access
+	policy := in.MentionPolicy != nil && *in.MentionPolicy != ag.MentionPolicy
+	shared := in.Shared != nil && *in.Shared != ag.Shared
+	runs := in.MaxRunsPerDay != nil && *in.MaxRunsPerDay != ag.MaxRunsPerDay
+	status := in.Status != nil && *in.Status != ag.Status
+	instr := in.Instructions != nil && *in.Instructions != ag.Instructions
+	role := in.Role != nil && *in.Role != ag.Role
+
+	if ag.ID == principal(r).MemberID {
+		for _, f := range []struct {
+			changed bool
+			name    string
+		}{{scopes, "scopes"}, {access, "access"}, {policy, "mention_policy"}, {shared, "shared"}, {runs, "max_runs_per_day"},
+			{status, "status"}, {instr, "instructions"}, {role, "role"}} {
+			if f.changed {
+				return a.refuseAgent(w, r, ag.Handle, f.name, "an agent can't change its own "+f.name)
+			}
+		}
+		return true
+	}
+
+	if instr || role {
+		f := "instructions"
+		if !instr {
+			f = "role"
+		}
+		return a.refuseAgent(w, r, ag.Handle, f, "an agent can't rewrite another agent's "+f)
+	}
+	if scopes || access {
+		me, ok := a.callerAgent(w, r)
+		if !ok {
+			return false
+		}
+		if scopes {
+			for _, s := range *in.Scopes {
+				if !slices.Contains(ag.Scopes, s) && !slices.Contains(me.Scopes, s) {
+					return a.refuseAgent(w, r, ag.Handle, "scope "+s, "an agent can't give another agent the scope "+s+", which it doesn't have itself")
+				}
+			}
+		}
+		if access && accessRank[*in.Access] > accessRank[ag.Access] && accessRank[*in.Access] > accessRank[me.Access] {
+			return a.refuseAgent(w, r, ag.Handle, "access "+*in.Access, "an agent can't give another agent "+*in.Access+" access; it has "+me.Access+" itself")
+		}
+	}
+	if runs && runLimitAbove(*in.MaxRunsPerDay, ag.MaxRunsPerDay) {
+		return a.refuseAgent(w, r, ag.Handle, "max_runs_per_day "+strconv.Itoa(*in.MaxRunsPerDay), "an agent can only lower another agent's run limit")
+	}
+	if policy && *in.MentionPolicy != "owner" {
+		return a.refuseAgent(w, r, ag.Handle, "mention_policy "+*in.MentionPolicy, "an agent can't let anyone in a room wake another agent")
+	}
+	if shared && *in.Shared {
+		return a.refuseAgent(w, r, ag.Handle, "shared", "an agent can't share another agent")
+	}
+	if status && *in.Status != "disabled" {
+		return a.refuseAgent(w, r, ag.Handle, "status "+*in.Status, "an agent can disable another agent but not turn it back on")
 	}
 	return true
 }
@@ -336,6 +523,9 @@ func (a *API) updateAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !grantable(w, principal(r), in.Scopes, ag.Scopes) {
+		return
+	}
+	if principal(r).IsAgent() && !a.agentMayUpdate(w, r, ag, &in) {
 		return
 	}
 	// A runtime change clears settings that belonged to the old runtime,

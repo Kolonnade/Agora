@@ -44,7 +44,7 @@ var ScopeInfo = map[Scope]string{
 	TeamsManage:   "Create teams; rename and delete teams the member owns; add and remove team members",
 	AssetsRead:    "Download files",
 	AssetsWrite:   "Upload and delete files",
-	AgentsManage:  "Create agents, change their settings and avatars, and add them to rooms",
+	AgentsManage:  "Create agents, change their settings and avatars, and add them to rooms. A hosted agent can only narrow: it never gives itself or another agent more scopes, access or runs than it has",
 	AgentsRun:     "Run the member's agents: claim their work and post as them (for kolo runner)",
 	PrefsWrite:    "Read and change the member's display and input preferences, such as the send key; a hosted agent changes its owner's, only when its owner asked in that run. Never keys, scopes, sign-in or rooms",
 }
