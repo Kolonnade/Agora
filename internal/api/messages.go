@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -84,7 +85,32 @@ func (a *API) postMessage(w http.ResponseWriter, r *http.Request) {
 	if a.cfg.Posted != nil {
 		a.cfg.Posted(msg)
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"message": msg})
+	out := map[string]any{"message": msg}
+	if n := heldNotice(msg); n != "" {
+		out["notice"] = n
+	}
+	writeJSON(w, http.StatusCreated, out)
+}
+
+// heldNotice tells the poster, in words an agent will act on, that some of
+// its mentions were not delivered.
+func heldNotice(m store.Message) string {
+	if !m.NeedsHuman || len(m.Held) == 0 {
+		return ""
+	}
+	who := make([]string, len(m.Held))
+	for i, h := range m.Held {
+		who[i] = "@" + h
+	}
+	verb := "was"
+	if len(who) > 1 {
+		verb = "were"
+	}
+	why := m.HeldReason
+	if why == "" {
+		why = "a limit on agents waking agents"
+	}
+	return fmt.Sprintf("Not delivered: %s %s not woken (%s). Don't mention them again: a person (the room's owner, or their owner) has to let them continue, with Continue on this message. Say so in your reply and stop.", strings.Join(who, ", "), verb, why)
 }
 
 // message loads a message the caller may see.
@@ -98,6 +124,34 @@ func (a *API) message(w http.ResponseWriter, r *http.Request) (store.Message, bo
 		return m, false
 	}
 	return m, true
+}
+
+// continueHeld lets the agents a message held go on. Only a person may:
+// an agent (or its run token) can't lift a limit set on agents.
+func (a *API) continueHeld(w http.ResponseWriter, r *http.Request) {
+	m, ok := a.message(w, r)
+	if !ok {
+		return
+	}
+	p := principal(r)
+	if p.OwnerID != "" {
+		writeErr(w, http.StatusForbidden, "forbidden", "only a person can let held agents continue")
+		return
+	}
+	msg, woke, err := a.st.ContinueHeld(r.Context(), m.ID, p.MemberID)
+	if err == store.ErrNotHeld {
+		writeErr(w, http.StatusConflict, "not_held", "this message holds no agents you can let continue (the room owner can release any; others only their own agents)")
+		return
+	}
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	if woke == nil {
+		woke = []string{}
+	}
+	a.audit(r, "message.continue", msg.RoomID, msg.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"message": msg, "woke": woke})
 }
 
 func (a *API) getMessage(w http.ResponseWriter, r *http.Request) {

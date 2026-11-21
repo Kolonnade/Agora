@@ -49,7 +49,7 @@
 
 {{/* A message and its needs-a-human notice. */}}
 {{define "msg-item"}}{{template "msg-li" .}}{{if .NeedsHuman}}
-<li class="msg-system is-warn" data-for="{{.ID}}">{{.NeedsHuman}}</li>{{end}}
+<li class="msg-system is-warn" data-for="{{.ID}}">{{.NeedsHuman}}{{with .ContinueURL}} <form class="msg-continue" method="post" action="{{.}}"><button class="btn btn-sm" type="submit">Continue</button></form>{{end}}</li>{{end}}
 {{end}}
 
 {{define "msg-li"}}<li class="msg{{if not .InThread}} has-actions{{end}}{{if .Mentioned}} is-mentioned{{end}}" id="{{if .Panel}}tm{{else}}m{{end}}-{{.ID}}" data-id="{{.ID}}" data-author="{{.AuthorID}}" data-seq="{{.Seq}}" data-day="{{.DayKey}}">

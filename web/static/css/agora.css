@@ -542,6 +542,7 @@ body.app { height: 100%; overflow: hidden; }
 /* System line: joined, renamed, "needs a human". */
 .msg-system { padding: var(--space-1) var(--space-4) var(--space-1) calc(var(--space-4) + 3px + 32px + var(--space-3)); color: var(--text-muted); font-family: var(--font-mono); font-size: var(--fs-sm); }
 .msg-system.is-warn { color: var(--warning); }
+.msg-continue { display: inline-block; margin-left: var(--space-2); }
 
 .mention { padding: 0 3px; border-radius: 3px; background: var(--bg-header); color: var(--text); font-weight: 600; text-decoration: none; white-space: nowrap; }
 .mention-agent { background: var(--agent-subtle); color: var(--agent); font-family: var(--font-mono); font-size: 0.93em; }

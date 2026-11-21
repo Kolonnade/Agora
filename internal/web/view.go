@@ -170,6 +170,9 @@ type msgView struct {
 	InThread    bool // a reply, or the root shown in the thread panel: no actions
 	Panel       bool // rendered in the thread panel (ids are tm-…)
 	NeedsHuman  string
+	// ContinueURL lets the viewer release the agents this message held
+	// (the room's owner, or the owner of a held agent).
+	ContinueURL string
 
 	DayKey   string
 	DayLabel string
@@ -372,8 +375,28 @@ func (b *msgBuilder) build(m store.Message) msgView {
 	}
 	if m.NeedsHuman {
 		mv.NeedsHuman = b.needsHuman(m)
+		if b.mayContinue(m) {
+			mv.ContinueURL = roomURL(rc.Room.Slug) + "/m/" + url.PathEscape(m.ID) + "/continue"
+		}
 	}
 	return mv
+}
+
+// mayContinue: the viewer is a person who can release one of the agents
+// the message held.
+func (b *msgBuilder) mayContinue(m store.Message) bool {
+	if len(m.Held) == 0 || b.v == nil || b.v.M.Kind == "agent" || b.rc == nil {
+		return false
+	}
+	if me, ok := b.rc.ByID[b.v.M.ID]; ok && me.Role == "owner" {
+		return true
+	}
+	for _, h := range m.Held {
+		if a, ok := b.rc.ByHandl[strings.ToLower(h)]; ok && a.OwnerID == b.v.M.ID {
+			return true
+		}
+	}
+	return false
 }
 
 func (b *msgBuilder) needsHuman(m store.Message) string {

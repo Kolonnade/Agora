@@ -228,6 +228,7 @@ func (u *UI) Register(mux *http.ServeMux) {
 	get("/r/{room}/m/{id}", u.messagePartial)
 	get("/r/{room}/messages", u.messagesPartial)
 	post("/r/{room}/messages", u.postMessage)
+	post("/r/{room}/m/{id}/continue", u.continueHeld)
 
 	get("/r/{room}/tasks", u.tasksPage)
 	post("/r/{room}/tasks", u.createTask)

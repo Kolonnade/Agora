@@ -236,6 +236,16 @@ func (u *UI) createTask(w http.ResponseWriter, r *http.Request, v *viewer) {
 	http.Redirect(w, r, roomURL(rc.Room.Slug)+"/tasks?done=created", http.StatusSeeOther)
 }
 
+// continueHeld releases the agents a message held, then returns to it.
+func (u *UI) continueHeld(w http.ResponseWriter, r *http.Request, v *viewer) {
+	res := u.apiCall(r, "POST", "/api/v1/messages/"+url.PathEscape(r.PathValue("id"))+"/continue", nil)
+	if !res.OK() && res.Status != http.StatusConflict {
+		u.apiFailure(w, r, res)
+		return
+	}
+	http.Redirect(w, r, roomURL(r.PathValue("room"))+"#m-"+url.PathEscape(r.PathValue("id")), http.StatusSeeOther)
+}
+
 func (u *UI) claimTask(w http.ResponseWriter, r *http.Request, v *viewer) {
 	next := localNext(r.PostFormValue("next"), roomURL(r.PathValue("room"))+"/tasks")
 	res := u.apiCall(r, "POST", "/api/v1/tasks/"+url.PathEscape(r.PathValue("id"))+"/claim", nil)

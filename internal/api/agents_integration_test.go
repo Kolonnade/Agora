@@ -350,3 +350,106 @@ func TestRoomRunsAndAgentOwnerRemoval(t *testing.T) {
 	// But Brennan cannot remove Blake from Blake's room.
 	b.Do("DELETE", "/api/v1/rooms/"+rm.Slug+"/members/blake", nil).Expect(t, http.StatusForbidden)
 }
+
+// A message whose wakes the hop limit held says so in its response, tells
+// the held agents' owner, and a person can let the chain continue.
+func TestContinueHeldAgents(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	brennan, blake := e.Member("brennan"), e.Member("blake")
+	rm := e.Room(brennan, "Lab", blake)
+	b := e.As(brennan)
+	for _, h := range []string{"elliot", "tyrell"} {
+		createAgent(t, b, map[string]any{"handle": h, "runtime": "claude", "mention_policy": "room"})
+		b.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": h}).Expect(t, http.StatusOK)
+	}
+	_, rs := e.Key(brennan, api.KeyRequest{Label: "mac", Preset: "runner"})
+	runner := e.Bearer(rs)
+	finish := func(c *claimed) {
+		runner.Do("POST", "/api/v1/runner/runs/"+c.Run.ID+"/finish", map[string]any{"status": "done"})
+	}
+
+	b.Post(rm.Slug, "@elliot start, then hand to @tyrell")
+	if c := claim(t, runner); c != nil {
+		finish(c)
+	}
+	b.Post(rm.Slug, "@elliot go")
+	cur := claim(t, runner)
+	var held struct {
+		Message store.Message `json:"message"`
+		Notice  string        `json:"notice"`
+	}
+	for i := 0; i < 10 && cur != nil; i++ {
+		other := "tyrell"
+		if cur.Run.Agent.Handle == "tyrell" {
+			other = "elliot"
+		}
+		var out struct {
+			Message store.Message `json:"message"`
+			Notice  string        `json:"notice"`
+		}
+		e.Bearer(cur.Run.Token).Do("POST", "/api/v1/rooms/"+rm.Slug+"/messages", map[string]any{"body": "review round, over to you @" + other}).
+			Expect(t, http.StatusCreated).JSON(t, &out)
+		if out.Message.NeedsHuman {
+			held = out
+			// An agent can't lift the limit on its own chain.
+			e.Bearer(cur.Run.Token).Do("POST", "/api/v1/messages/"+out.Message.ID+"/continue", nil).Expect(t, http.StatusForbidden)
+		}
+		finish(cur)
+		cur = claim(t, runner)
+	}
+	m := held.Message
+	if !m.NeedsHuman || len(m.Held) != 1 || !strings.Contains(m.HeldReason, "agent turns in a row") {
+		t.Fatalf("held message %+v", m)
+	}
+	target := m.Held[0]
+	if !strings.Contains(held.Notice, "Not delivered: @"+target) || !strings.Contains(held.Notice, "Continue") {
+		t.Fatalf("notice %q", held.Notice)
+	}
+	// The held agents' owner has an inbox item for it.
+	var inbox struct {
+		Items []struct {
+			Reason  string        `json:"reason"`
+			Message store.Message `json:"message"`
+		} `json:"items"`
+	}
+	b.Do("GET", "/api/v1/inbox", nil).Expect(t, http.StatusOK).JSON(t, &inbox)
+	found := false
+	for _, it := range inbox.Items {
+		found = found || (it.Reason == "held" && it.Message.ID == m.ID)
+	}
+	if !found {
+		t.Fatalf("no held inbox item: %+v", inbox.Items)
+	}
+
+	// A member who owns none of the held agents and isn't the room owner
+	// can't release them.
+	e.As(blake).Do("POST", "/api/v1/messages/"+m.ID+"/continue", nil).Expect(t, http.StatusConflict)
+
+	var cont struct {
+		Message store.Message `json:"message"`
+		Woke    []string      `json:"woke"`
+	}
+	b.Do("POST", "/api/v1/messages/"+m.ID+"/continue", nil).Expect(t, http.StatusOK).JSON(t, &cont)
+	if len(cont.Woke) != 1 || cont.Woke[0] != target || cont.Message.NeedsHuman || len(cont.Message.Held) != 0 || cont.Message.Hop != 0 {
+		t.Fatalf("continue %+v", cont)
+	}
+	c := claim(t, runner)
+	if c == nil || c.Run.Agent.Handle != target || c.Run.Trigger == nil || c.Run.Trigger.ID != m.ID {
+		t.Fatalf("continued run %+v", c)
+	}
+	// The chain starts over: the woken agent's next handoff is delivered.
+	other := "tyrell"
+	if target == "tyrell" {
+		other = "elliot"
+	}
+	next := e.Bearer(c.Run.Token).Post(rm.Slug, "fixed it, back to you @"+other)
+	finish(c)
+	if next.NeedsHuman || next.Hop != 1 {
+		t.Fatalf("after continue: hop %d needs_human %v", next.Hop, next.NeedsHuman)
+	}
+	if c := claim(t, runner); c == nil || c.Run.Agent.Handle != other {
+		t.Fatalf("handoff after continue: %+v", c)
+	}
+	// Nothing left to continue.
+	b.Do("POST", "/api/v1/messages/"+m.ID+"/continue", nil).Expect(t, http.StatusConflict)
+}

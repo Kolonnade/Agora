@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/Kolonnade/Agora/internal/store"
 )
 
 func TestAgentWakeAndAgentTalkSettings(t *testing.T) {
@@ -45,4 +47,48 @@ func TestAgentWakeAndAgentTalkSettings(t *testing.T) {
 	expect(t, e.post("/r/"+slug+"/settings", e.alex, url.Values{"section": {"agents"}, "hops": {"99"}}), 422, "Agent messages in a row must be between 0 and 10.")
 	expect(t, e.post("/r/"+slug+"/settings", e.alex, url.Values{"section": {"agents"}, "hops": {"two"}}), 422, "whole numbers")
 	expect(t, e.post("/r/"+slug+"/settings", e.mina, url.Values{"section": {"agents"}, "hops": {"5"}}), 403)
+}
+
+// A message whose agent wake was held shows Continue to the people who can
+// release it, and the button wakes the agent.
+func TestContinueHeldButton(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	slug := e.createRoom(e.alex, "loop")
+	e.addMember(slug, e.alex, e.mina)
+	for _, h := range []string{"fizz", "buzz"} {
+		if w := e.post("/agents", e.mina, url.Values{"name": {h}, "handle": {h}, "runtime": {"opencode"}, "scopes": {"rooms:read", "messages:write"}}); w.Code != http.StatusSeeOther {
+			t.Fatalf("create %s: %d", h, w.Code)
+		}
+		if w := e.post("/r/"+slug+"/members", e.mina, url.Values{"kind": {"agent"}, "member": {h}, "wake": {"room"}}); w.Code != http.StatusSeeOther {
+			t.Fatalf("add %s: %d", h, w.Code)
+		}
+	}
+	fizz, _ := e.st.MemberByHandleOrEmail(ctx, "fizz")
+	buzz, _ := e.st.MemberByHandleOrEmail(ctx, "buzz")
+	rm, err := e.st.RoomFor(ctx, slug, e.alex.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Fizz hands to Buzz, and the guard held it as going in circles.
+	m, err := e.st.PostMessage(ctx, store.Post{RoomID: rm.ID, AuthorID: fizz.ID, Body: "@buzz over to you",
+		Hold: map[string]bool{buzz.ID: true}, HoldReason: "going in circles"}, store.DefaultLimits)
+	if err != nil || !m.NeedsHuman || len(m.Held) != 1 || m.Held[0] != "buzz" {
+		t.Fatalf("held post %+v %v", m, err)
+	}
+	action := "/r/" + slug + "/m/" + m.ID + "/continue"
+	// Mina owns Buzz and Alex owns the room: both see Continue.
+	expect(t, e.get("/r/"+slug, e.mina), 200, "Agents paused: going in circles, so @buzz was not woken", `action="`+action+`"`)
+	expect(t, e.get("/r/"+slug, e.alex), 200, `action="`+action+`"`)
+	if w := e.post(action, e.mina, url.Values{}); w.Code != http.StatusSeeOther {
+		t.Fatalf("continue: %d %s", w.Code, clip(w.Body.String()))
+	}
+	body := expect(t, e.get("/r/"+slug, e.mina), 200)
+	if strings.Contains(body, "Agents paused") || strings.Contains(body, action) {
+		t.Error("the notice stayed after Continue")
+	}
+	runs, err := e.st.RunsForAgent(ctx, buzz.ID, 10)
+	if err != nil || len(runs) != 1 || runs[0].Status != "queued" {
+		t.Fatalf("buzz runs %+v %v", runs, err)
+	}
 }
