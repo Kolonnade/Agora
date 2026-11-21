@@ -280,7 +280,7 @@ func TestCrossRoomIsolation(t *testing.T) {
 			}
 			// Lists and search without a room filter show nothing of it.
 			var hits struct {
-				Results []store.SearchHit `json:"results"`
+				Results []store.SearchResult `json:"results"`
 			}
 			c.Do("GET", "/api/v1/search?q=classified", nil).Expect(t, http.StatusOK).JSON(t, &hits)
 			if len(hits.Results) != 0 {

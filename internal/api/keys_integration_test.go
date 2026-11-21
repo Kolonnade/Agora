@@ -274,7 +274,7 @@ func TestKeyRoomAllowlist(t *testing.T) {
 	k.Do("DELETE", "/api/v1/assets/"+bAsset.ID, nil).Expect(t, http.StatusNotFound)
 	// Search and task lists without a room only cover allowed rooms.
 	var hits struct {
-		Results []store.SearchHit `json:"results"`
+		Results []store.SearchResult `json:"results"`
 	}
 	k.Do("GET", "/api/v1/search?q=beta", nil).Expect(t, http.StatusOK).JSON(t, &hits)
 	if len(hits.Results) != 0 {

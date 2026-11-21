@@ -749,45 +749,6 @@ func (s *Store) DeleteMessage(ctx context.Context, id, authorID string) error {
 	})
 }
 
-// SearchHit is one search result.
-type SearchHit struct {
-	Message
-	Snippet string `json:"snippet"`
-}
-
-// Search finds messages in the given rooms.
-func (s *Store) Search(ctx context.Context, roomIDs []string, q string, limit int) ([]SearchHit, error) {
-	if limit <= 0 || limit > 100 {
-		limit = 25
-	}
-	rows, err := s.Pool.Query(ctx, `SELECT `+msgCols+`, ts_headline('english', m.body, websearch_to_tsquery('english', $2), 'MaxWords=24, MinWords=8')`+msgFrom+`
-		WHERE m.room_id = ANY($1::uuid[]) AND r.status = 'active' AND m.deleted_at IS NULL AND m.search @@ websearch_to_tsquery('english', $2)
-		ORDER BY ts_rank(m.search, websearch_to_tsquery('english', $2)) DESC, m.created_at DESC LIMIT $3`, roomIDs, q, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []SearchHit
-	for rows.Next() {
-		var (
-			h     SearchHit
-			keyID *string
-			label string
-		)
-		if err := rows.Scan(&h.ID, &h.RoomID, &h.Room, &h.Seq, &h.ThreadID, &h.Author.ID, &h.Author.Handle, &h.Author.Name, &h.Author.Avatar, &h.Author.Kind,
-			&keyID, &label, &h.Body, &h.ReplyCount, &h.LastReplyAt, &h.Hop, &h.NeedsHuman, &h.CreatedAt, &h.EditedAt, &h.Deleted, &h.HeldReason, &h.Held, &h.Snippet); err != nil {
-			return nil, err
-		}
-		if label != "" {
-			h.Via = &Via{Label: label}
-		}
-		h.Mentions = []string{}
-		h.Attachments = []Asset{}
-		out = append(out, h)
-	}
-	return out, rows.Err()
-}
-
 // ErrNotHeld: the message holds no agent wakes the caller may release.
 var ErrNotHeld = errors.New("no held agents you can let continue")
 

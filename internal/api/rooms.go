@@ -512,39 +512,6 @@ func (a *API) markRead(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (a *API) search(w http.ResponseWriter, r *http.Request) {
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	if q == "" {
-		bad(w, "q is required")
-		return
-	}
-	p := principal(r)
-	var ids []string
-	if ref := r.URL.Query().Get("room"); ref != "" {
-		rm, err := a.st.RoomFor(r.Context(), ref, p.MemberID)
-		if err != nil || !p.AllowsRoom(rm.ID) {
-			notFound(w)
-			return
-		}
-		ids = []string{rm.ID}
-	} else {
-		var err error
-		if ids, err = a.visibleRooms(r.Context(), p); err != nil {
-			a.fail(w, r, err)
-			return
-		}
-	}
-	hits, err := a.st.Search(r.Context(), ids, q, int(qint(r, "limit")))
-	if err != nil {
-		a.fail(w, r, err)
-		return
-	}
-	if hits == nil {
-		hits = []store.SearchHit{}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"results": hits})
-}
-
 var errNoBody = errors.New("empty")
 
 // Caps on a room's agent limits.

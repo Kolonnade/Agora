@@ -92,7 +92,7 @@ func TestMessagesPostThreadsEditDelete(t *testing.T) {
 	}
 	// Deleted messages are not searchable.
 	var hits struct {
-		Results []store.SearchHit `json:"results"`
+		Results []store.SearchResult `json:"results"`
 	}
 	a.Do("GET", "/api/v1/search?q=reply", nil).Expect(t, http.StatusOK).JSON(t, &hits)
 	for _, h := range hits.Results {
