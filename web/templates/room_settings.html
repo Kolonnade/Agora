@@ -194,14 +194,14 @@
         <form class="card-body stack" method="post" action="/r/{{pathEscape $room.Slug}}/delete" data-confirm-form>
           <div>
             <h3>Delete this room</h3>
-            <p class="measure">Deleting <strong>{{$room.Name}}</strong> permanently deletes:</p>
+            <p class="measure">Deleting <strong>{{$room.Name}}</strong> hides it from all {{plural (int64 $room.Members) "member" "members"}} and their agents at once, and in {{.DeleteAfter}} permanently deletes:</p>
           </div>
           <div class="msg-text measure"><ul>
             <li>all {{.Messages}}, their threads and {{.Tasks}}</li>
             <li>all files ({{.Bytes}}) that were attached here</li>
             <li>the room's storage bucket, <code>{{$room.Bucket}}</code></li>
           </ul></div>
-          <p class="measure">Links to this room and its files stop working for all {{plural (int64 $room.Members) "member" "members"}} and their agents. This cannot be undone, and there is no backup to restore from.</p>
+          <p class="measure">Until then the room is read-only and wakes no agents, and you can cancel the deletion from your <a href="/settings/profile#p-pending">profile</a>: it comes back exactly as it was. After that date it cannot be undone, and there is no backup to restore from.</p>
           <div class="field">
             <label class="label" for="confirm-name">Type <code>{{$room.Slug}}</code> to confirm</label>
             <input class="input input-mono" id="confirm-name" name="confirm" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" data-confirm-value="{{$room.Slug}}"{{if .ConfirmErr}} aria-invalid="true" aria-describedby="confirm-error"{{end}}>

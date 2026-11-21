@@ -122,8 +122,9 @@ func (w *Watcher) Run(ctx context.Context) error {
 func (w *Watcher) Handle(ctx context.Context, ev client.Event) {
 	switch ev.Type {
 	case "task.created", "task.updated", "task.deleted":
-	case "room.updated", "room.deleted", "member.removed":
-		// A room linked or unlinked, deleted (with its tasks), or left.
+	case "room.updated", "room.deleted", "room.restored", "member.removed":
+		// A room linked or unlinked, deleted (with its tasks) or restored
+		// (0032), or left.
 		w.resync(ctx, ev.Type)
 		return
 	default:

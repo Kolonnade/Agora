@@ -329,28 +329,6 @@ func (a *API) updateRoom(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"room": rm})
 }
 
-func (a *API) deleteRoom(w http.ResponseWriter, r *http.Request) {
-	rm, ok := a.room(w, r)
-	if !ok || !ownerOnly(w, rm) {
-		return
-	}
-	// The web UI asks for the room's name to be typed; the API takes it as
-	// ?confirm= so a stray DELETE cannot remove a room.
-	if r.URL.Query().Get("confirm") != rm.Slug {
-		bad(w, "add ?confirm=<room slug> to delete this room and every file in it")
-		return
-	}
-	if err := a.st.BeginRoomDeletion(r.Context(), rm.ID); err != nil {
-		a.fail(w, r, err)
-		return
-	}
-	a.audit(r, "room.delete", rm.ID, rm.Slug)
-	if a.cfg.OnRoomDeleted != nil {
-		a.cfg.OnRoomDeleted()
-	}
-	writeJSON(w, http.StatusAccepted, map[string]any{"deleting": rm.Slug})
-}
-
 func (a *API) listMembers(w http.ResponseWriter, r *http.Request) {
 	rm, ok := a.room(w, r)
 	if !ok {

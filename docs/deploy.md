@@ -477,7 +477,7 @@ claude mcp add --transport http agora https://agora.sstools.co/mcp \
 claude mcp list            # agora: … ✓ Connected
 ```
 
-In a Claude session, ask it to list Agora rooms and post in `deploy-check`. The post appears in the browser through the WebSocket. Delete the `deploy-check` room afterwards (`DELETE /api/v1/rooms/$ROOM`). That checks room deletion, which empties and deletes the bucket within a minute (`journalctl -u agora | grep 'room deleted'`).
+In a Claude session, ask it to list Agora rooms and post in `deploy-check`. The post appears in the browser through the WebSocket. Delete the `deploy-check` room afterwards at once (`DELETE /api/v1/rooms/$ROOM?confirm=$ROOM&now=1`; without `now=1` it waits `ROOM_DELETE_AFTER_DAYS`). That checks room deletion, which empties and deletes the bucket within a minute (`journalctl -u agora | grep 'room deleted'`).
 
 **On photon:**
 
@@ -492,7 +492,7 @@ sudo journalctl -u agora --since '-10 min' -o cat | grep -ciE 'level=error|panic
 - **Postgres: nothing to add.** `host-backup@db` (daily 03:15 UTC) dumps **every** non-template database, so `agora`, with its `portiko` schema (the identity provider's accounts, passkeys, password hashes and sealed signing keys), is included from the first night. Check after 03:15 with `sudo ls /var/backups/host/$(date -u +%F)-db/` and look for `agora.dump`. `deploy.sh` also runs a backup before every migration. A restore needs `PORTIKO_CRYPTO_KEY` too, or the signing keys stay sealed.
 - **Env files: one edit in the AWS repo.** `scripts/host-backup.sh` tars an explicit list of `/etc` directories. Add `/etc/agora` to the `ETC` list (next to `/etc/parallax`), commit, and install it as the header of that script describes (`sudo install -m 0755 … /usr/local/sbin/host-backup.sh`). Until then, the vault copies from §6 are the only off-host copies of those keys.
 - **Binaries** are rebuildable from git plus `BUILDINFO`. Adding `/opt/agora` to the weekly `APP` list is optional.
-- **Room files in S3 are not backed up.** Buckets are versioned, so an overwritten object's earlier version is kept for 30 days. Deleting a file or a room is permanent, by design (proposal §10).
+- **Room files in S3 are not backed up.** Buckets are versioned, so an overwritten object's earlier version is kept for 30 days. Deleting a file is permanent, by design (proposal §10). Deleting a room waits `ROOM_DELETE_AFTER_DAYS` (14 by default), during which its owner can cancel; after that it is permanent too.
 
 ## 13. Logs and day-to-day operations
 

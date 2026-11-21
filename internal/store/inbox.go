@@ -16,6 +16,9 @@ type InboxItem struct {
 	Message   *Message  `json:"message"`
 	TaskID    *string   `json:"task_id"`
 	CreatedAt time.Time `json:"created_at"`
+	// DeleteAt is when the room is deleted, for reason deletion: the
+	// owner's reminder a day before a room they own is deleted (0032).
+	DeleteAt *time.Time `json:"delete_at,omitempty"`
 }
 
 // Inbox lists unacknowledged items after id for a member (keyID empty) or one
@@ -24,9 +27,12 @@ func (s *Store) Inbox(ctx context.Context, memberID, keyID string, after int64, 
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	rows, err := s.Pool.Query(ctx, `SELECT i.id, i.reason, i.room_id, r.slug, i.message_id, i.task_id, i.created_at
+	// A room pending deletion is hidden, except for its owner's reminder.
+	rows, err := s.Pool.Query(ctx, `SELECT i.id, i.reason, i.room_id, r.slug, i.message_id, i.task_id, i.created_at,
+			CASE WHEN i.reason = 'deletion' THEN r.delete_at END
 		FROM inbox i JOIN rooms r ON r.id = i.room_id
-		WHERE i.member_id = $1 AND i.key_id IS NOT DISTINCT FROM NULLIF($2,'')::uuid AND i.acked_at IS NULL AND i.id > $3 AND r.status = 'active'
+		WHERE i.member_id = $1 AND i.key_id IS NOT DISTINCT FROM NULLIF($2,'')::uuid AND i.acked_at IS NULL AND i.id > $3
+		  AND (r.status = 'active' OR (i.reason = 'deletion' AND r.status = 'pending_delete'))
 		ORDER BY i.id LIMIT $4`, memberID, keyID, after, limit)
 	if err != nil {
 		return nil, err
@@ -37,7 +43,7 @@ func (s *Store) Inbox(ctx context.Context, memberID, keyID string, after int64, 
 	}
 	rs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (row, error) {
 		var x row
-		err := r.Scan(&x.item.ID, &x.item.Reason, &x.item.RoomID, &x.item.Room, &x.msgID, &x.item.TaskID, &x.item.CreatedAt)
+		err := r.Scan(&x.item.ID, &x.item.Reason, &x.item.RoomID, &x.item.Room, &x.msgID, &x.item.TaskID, &x.item.CreatedAt, &x.item.DeleteAt)
 		return x, err
 	})
 	if err != nil {

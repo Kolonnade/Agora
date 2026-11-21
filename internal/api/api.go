@@ -46,6 +46,10 @@ type Config struct {
 	RatePerMinute int
 	// OnRoomDeleted wakes the room deletion worker.
 	OnRoomDeleted func()
+	// RoomDeleteAfter is how long a deleted room waits, hidden and
+	// restorable by its owner, before it is removed (0032;
+	// ROOM_DELETE_AFTER_DAYS). 0 means DefaultRoomDeleteAfter.
+	RoomDeleteAfter time.Duration
 	// Wait blocks until an inbox item for p arrives (long-poll inbox).
 	Wait func(ctx context.Context, p *authz.Principal) bool
 	// AllowSharedAgents lets owners mark agents shared, so other rooms'
@@ -99,6 +103,9 @@ func New(cfg Config) *API {
 	}
 	if cfg.RatePerMinute == 0 {
 		cfg.RatePerMinute = 600
+	}
+	if cfg.RoomDeleteAfter <= 0 {
+		cfg.RoomDeleteAfter = DefaultRoomDeleteAfter
 	}
 	a := &API{cfg: cfg, st: cfg.Store, log: cfg.Log, mux: http.NewServeMux(), rate: newLimiter(cfg.RatePerMinute)}
 	a.routes()

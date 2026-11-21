@@ -291,11 +291,24 @@ func init() {
 
 	type deleteRoom struct {
 		Room    string `json:"room"`
-		Confirm string `json:"confirm" jsonschema:"the room's slug again, to confirm. Deletes every message and file in the room, and its storage bucket. Cannot be undone."`
+		Confirm string `json:"confirm" jsonschema:"the room's slug again, to confirm"`
+		Now     bool   `json:"now,omitempty" jsonschema:"delete at once, with no grace period and no way to cancel. Only when your owner explicitly asked for that."`
 	}
-	passthrough("delete_room", "Permanently delete a room you own: its messages, tasks, files and storage bucket. Only do this when your owner explicitly asked.", "rooms:delete",
+	passthrough("delete_room", "Delete a room you own: it is hidden from every member at once, and its messages, tasks, files and storage bucket are removed after a grace period (14 days by default; delete_at in the answer). Until then its owner can cancel with restore_room. Only do this when your owner explicitly asked.", "rooms:delete",
 		func(in deleteRoom) (string, string, any, error) {
-			return "DELETE", "/api/v1/rooms/" + esc(in.Room) + query("confirm", in.Confirm), nil, need("confirm", in.Confirm)
+			now := ""
+			if in.Now {
+				now = "1"
+			}
+			return "DELETE", "/api/v1/rooms/" + esc(in.Room) + query("confirm", in.Confirm, "now", now), nil, need("confirm", in.Confirm)
+		})
+	passthrough("restore_room", "Cancel the pending deletion of a room you own: it comes back exactly as it was, with its members, messages, tasks and files.", "rooms:delete",
+		func(in roomIn) (string, string, any, error) {
+			return "POST", "/api/v1/rooms/" + esc(in.Room) + "/restore", nil, need("room", in.Room)
+		})
+	passthrough("list_pending_deletions", "List the rooms you own that are pending deletion, with the date each will be deleted.", "rooms:read",
+		func(none) (string, string, any, error) {
+			return "GET", "/api/v1/me/rooms/pending-deletion", nil, nil
 		})
 
 	passthrough("retire_room", "Retire (archive) a room: it becomes read-only (no new messages, replies, edits, uploads, pins, tasks, claims or invites, and no agent runs) and is kept, still readable and searchable; nothing is deleted. Its owner can retire it, and a team's PM a work room it opened once its tasks are done or cancelled. Its owner can un-retire it.", "",

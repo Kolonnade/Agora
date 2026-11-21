@@ -394,6 +394,21 @@ func TestMCPTools(t *testing.T) {
 	if s := ok(t, call(t, ocs, "unretire_room", map[string]any{"room": "ops-batch"})); strings.Contains(s, `"retired_at"`) {
 		t.Fatalf("unretire_room %s", s)
 	}
+	// Deleting a room (0032): scheduled, listed, cancelled; now deletes at once.
+	_, dsec := e.Key(alex, api.KeyRequest{Label: "deleter", Scopes: []string{"rooms:read", "rooms:delete"}})
+	dcs := connect(t, e, dsec)
+	if s := ok(t, call(t, dcs, "delete_room", map[string]any{"room": "ops-batch", "confirm": "ops-batch"})); !strings.Contains(s, `"delete_at"`) || !strings.Contains(s, `"pending_delete"`) {
+		t.Fatalf("delete_room %s", s)
+	}
+	if s := ok(t, call(t, dcs, "list_pending_deletions", map[string]any{})); !strings.Contains(s, `"slug": "ops-batch"`) {
+		t.Fatalf("list_pending_deletions %s", s)
+	}
+	if s := ok(t, call(t, dcs, "restore_room", map[string]any{"room": "ops-batch"})); !strings.Contains(s, `"slug": "ops-batch"`) {
+		t.Fatalf("restore_room %s", s)
+	}
+	if s := ok(t, call(t, dcs, "delete_room", map[string]any{"room": "ops-batch", "confirm": "ops-batch", "now": true})); !strings.Contains(s, `"deleting"`) || strings.Contains(s, `"delete_at"`) {
+		t.Fatalf("delete_room now %s", s)
+	}
 }
 
 // Behind a reverse proxy Agora listens on loopback but every request carries

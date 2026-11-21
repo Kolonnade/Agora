@@ -134,9 +134,14 @@ The rooms you belong to, with unread and mention counts. A retired room is marke
 ```
 kolo room retire <room> [--json]
 kolo room unretire <room> [--json]
+kolo room delete <room> --confirm <room slug> [--now] [--json]
+kolo room restore <room> [--json]
+kolo room pending [--json]
 ```
 
 `retire` archives a room: it becomes read-only (no new messages, replies, edits, uploads, pins, tasks, claims or invites, and no agent runs) and is kept, still readable and searchable. Nothing is deleted. The room's owner can retire it, and so can a team's PM for a work room it opened. `unretire` opens it again (owner only). See [teams](teams.md#retiring-rooms).
+
+`delete` deletes a room you own: it is hidden from every member at once, and its messages, tasks, files and bucket are removed after the server's grace period (14 days by default). `--confirm` takes the room's slug again; `--now` deletes at once, with no way back. `restore` cancels a pending deletion, and `pending` lists your rooms waiting to be deleted with their dates. See [Deleting rooms](teams.md#deleting-rooms).
 
 ### read
 

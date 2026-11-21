@@ -1470,6 +1470,7 @@
         }
         break;
       case 'room.created':
+      case 'room.restored':
         refreshSidebar();
         break;
       case 'agent.run':

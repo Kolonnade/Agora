@@ -10,7 +10,19 @@
         </div>
       </div>
 
-      <section class="card" aria-labelledby="p-avatar">
+      {{if .Pending}}<section class="card card-danger" aria-labelledby="p-pending" id="p-pending">
+        <div class="card-head"><h2 class="card-title" id="p-pending">Rooms pending deletion</h2></div>
+        <div class="card-body stack">
+          <p class="measure">These rooms you own are hidden from their members, and will be deleted with their messages, tasks and files on the date shown. Cancel a deletion to bring the room back exactly as it was.</p>
+          {{range .Pending}}<div class="row spread">
+            <p><strong>{{.Name}}</strong> <span class="mono text-faint">#{{.Slug}}</span>{{if .Retired}} <span class="text-faint">(retired)</span>{{end}}<br>
+              <span class="text-faint">Deleted on <time datetime="{{.DeleteISO}}">{{.DeleteOn}}</time>, {{.Left}}</span></p>
+            <form method="post" action="/settings/profile/rooms/{{pathEscape .Slug}}/restore"><button class="btn" type="submit">Cancel deletion</button></form>
+          </div>{{end}}
+        </div>
+      </section>
+
+      {{end}}<section class="card" aria-labelledby="p-avatar">
         <div class="card-head"><h2 class="card-title" id="p-avatar">Avatar</h2></div>
         {{template "avatar-editor" .Avatar}}
       </section>

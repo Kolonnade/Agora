@@ -18,6 +18,7 @@ import (
 
 	pstore "github.com/Kolonnade/Poikile/store"
 
+	"github.com/Kolonnade/Agora/internal/api"
 	"github.com/Kolonnade/Agora/internal/store"
 	tu "github.com/Kolonnade/Agora/internal/testutil"
 )
@@ -97,7 +98,8 @@ func TestRoomDeletionMinIO(t *testing.T) {
 	a.Do("POST", "/api/v1/tasks", map[string]any{"room": rm.Slug, "title": "t", "assignee": "blake"}).Expect(t, http.StatusCreated)
 	a.Do("POST", "/api/v1/rooms/"+rm.Slug+"/invites", nil).Expect(t, http.StatusCreated)
 
-	a.Do("DELETE", "/api/v1/rooms/"+rm.Slug+"?confirm="+rm.Slug, nil).Expect(t, http.StatusAccepted)
+	// At once (?now=1); TestRoomDeletionMemory goes through the grace period.
+	a.Do("DELETE", "/api/v1/rooms/"+rm.Slug+"?confirm="+rm.Slug+"&now=1", nil).Expect(t, http.StatusAccepted)
 	// Hidden at once, before the storage is gone.
 	a.Do("GET", "/api/v1/rooms/"+rm.Slug, nil).Expect(t, http.StatusNotFound)
 	a.Do("GET", "/api/v1/assets/"+txt.ID+"/content", nil).Expect(t, http.StatusNotFound)
@@ -166,6 +168,7 @@ func TestRoomDeletionMemory(t *testing.T) {
 	a.Post(rm.Slug, "hi")
 	a.Do("DELETE", "/api/v1/rooms/"+rm.Slug+"?confirm="+rm.Slug, nil).Expect(t, http.StatusAccepted)
 	srv := &Server{Store: e.Store, Assets: e.Assets, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	srv.BeginDueDeletions(ctx, time.Now().Add(api.DefaultRoomDeleteAfter+time.Minute))
 	srv.DeleteRooms(ctx)
 	if _, _, err := e.Provider.Get(ctx, full.Bucket, img.ID); err == nil {
 		t.Fatal("object kept")

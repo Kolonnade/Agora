@@ -41,6 +41,9 @@ type Config struct {
 	MaxFileBytes int64  // MAX_FILE_BYTES (default 10 MiB)
 	DailyUpload  int64  // ROOM_DAILY_UPLOAD_BYTES (default 200 MiB per room per 24 hours; 0 turns it off)
 	RoomBudget   int64  // ROOM_BUDGET_BYTES (default 10 GiB)
+	// RoomDeleteAfter is how long a deleted room waits, hidden and
+	// restorable by its owner, before it is removed (0032).
+	RoomDeleteAfter time.Duration // ROOM_DELETE_AFTER_DAYS (default 14)
 
 	// Development.
 	Insecure bool // INSECURE=1 allows http:// and drops Secure cookies
@@ -125,6 +128,11 @@ func Load() (*Config, error) {
 		c.DailyUpload = 0
 	} else if c.DailyUpload, err = envInt("ROOM_DAILY_UPLOAD_BYTES", 200<<20); err != nil {
 		errs = append(errs, err.Error())
+	}
+	if n, err := envInt("ROOM_DELETE_AFTER_DAYS", 14); err != nil || n > 365 {
+		errs = append(errs, "ROOM_DELETE_AFTER_DAYS must be a whole number of days from 1 to 365")
+	} else {
+		c.RoomDeleteAfter = time.Duration(n) * 24 * time.Hour
 	}
 	if c.RunQueueTTL, err = envMinutes("RUN_QUEUE_TTL", 15*time.Minute); err != nil {
 		errs = append(errs, err.Error())

@@ -158,13 +158,17 @@ func (f *filter) allow(ctx context.Context, ev store.Event) bool {
 		return d.KeyID == f.p.KeyID
 	}
 	switch ev.Type {
-	case "member.added", "room.created":
+	case "member.added", "room.created", "room.restored":
+		// room.restored: a room whose deletion was cancelled is back for
+		// its members (0032).
 		var d memberData
 		_ = json.Unmarshal(ev.Data, &d)
 		if !f.rooms[ev.RoomID] {
 			_ = f.refresh(ctx)
 		}
 	case "room.deleted":
+		// Sent when a deletion is scheduled (with delete_at) or done at
+		// once: either way the room is gone for its members.
 		ok := f.rooms[ev.RoomID]
 		delete(f.rooms, ev.RoomID)
 		return ok

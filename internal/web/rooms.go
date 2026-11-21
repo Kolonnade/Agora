@@ -499,6 +499,9 @@ type settingsData struct {
 	Messages                   string
 	Tasks                      string
 	Bytes                      string
+	// DeleteAfter says when a room deleted now is removed (0032), as "14
+	// days" and the date.
+	DeleteAfter string
 	// The room's team: the linked one (TeamName, TeamURL when the viewer
 	// is on it), and the viewer's teams to link it to.
 	Team, TeamName, TeamURL string
@@ -611,6 +614,7 @@ func (u *UI) renderSettings(w http.ResponseWriter, r *http.Request, v *viewer, s
 	}
 	d.Tasks = plural(nTasks, "task", "tasks")
 	d.Bytes = humanSize(rc.Room.BytesUsed)
+	d.DeleteAfter = u.deleteAfter(v)
 	p := &page{Title: "Settings · " + rc.Room.Slug + " · Agora", Me: &v.M, Room: rc.View, Tab: "settings", Data: d}
 	if p.Side, _, err = u.sidebar(ctx, v, rc.Room.Slug, ""); err != nil {
 		u.serverError(w, r, err)
@@ -877,7 +881,8 @@ func (u *UI) createInvite(w http.ResponseWriter, r *http.Request, v *viewer) {
 }
 
 // deleteRoom compares the typed name on the server, then deletes through the
-// API, which marks the room deleting and wakes the deletion worker.
+// API, which schedules the deletion (0032): the room is hidden at once and
+// the owner can cancel from their profile, where this goes next.
 func (u *UI) deleteRoom(w http.ResponseWriter, r *http.Request, v *viewer) {
 	rm, err := u.st.RoomFor(r.Context(), r.PathValue("room"), v.M.ID)
 	if err != nil {
@@ -898,7 +903,7 @@ func (u *UI) deleteRoom(w http.ResponseWriter, r *http.Request, v *viewer) {
 		u.apiFailure(w, r, res)
 		return
 	}
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	http.Redirect(w, r, "/settings/profile?done=room-deleting#p-pending", http.StatusSeeOther)
 }
 
 // --- invites ---

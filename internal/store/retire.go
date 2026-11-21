@@ -26,10 +26,10 @@ var ErrNotRetired = errors.New("store: the room is not retired")
 const RetireLabel = "retirement"
 
 // writable returns ErrRetired for a retired room and ErrNotFound for one
-// that does not exist.
+// that does not exist or is not active (pending deletion or deleting).
 func writable(ctx context.Context, q querier, roomID string) error {
 	var retired bool
-	if err := q.QueryRow(ctx, `SELECT retired_at IS NOT NULL FROM rooms WHERE id = $1`, roomID).Scan(&retired); err != nil {
+	if err := q.QueryRow(ctx, `SELECT retired_at IS NOT NULL FROM rooms WHERE id = $1 AND status = 'active'`, roomID).Scan(&retired); err != nil {
 		return notFound(err)
 	}
 	if retired {

@@ -242,6 +242,7 @@ Setup
 Rooms and messages
   rooms                            rooms you belong to
   room retire|unretire <room>      archive a room (read-only, kept), or open it again
+  room delete|restore|pending      delete a room (after a grace period), cancel that, list pending
   read <room>                      read messages (--thread id, --since seq)
   post <room> <body | ->           post a message (--thread id, --attach file ...)
   search <query>                   full-text search (--room)

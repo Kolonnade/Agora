@@ -354,13 +354,20 @@ func (s *Store) AcceptInvite(ctx context.Context, hash []byte, memberID string) 
 	return roomID, s.AddRoomMember(ctx, roomID, memberID)
 }
 
-// BeginRoomDeletion marks a room deleting, hiding it everywhere at once.
+// BeginRoomDeletion marks an active or pending room deleting, so the
+// deletion worker removes its storage and rows. An active room is hidden
+// everywhere at once (room.deleted); a pending one already is.
 func (s *Store) BeginRoomDeletion(ctx context.Context, roomID string) error {
 	return s.tx(ctx, func(tx pgx.Tx) error {
-		var slug string
-		err := tx.QueryRow(ctx, `UPDATE rooms SET status = 'deleting', updated_at = now() WHERE id = $1 AND status = 'active' RETURNING slug`, roomID).Scan(&slug)
+		var slug, was string
+		err := tx.QueryRow(ctx, `UPDATE rooms r SET status = 'deleting', updated_at = now()
+			FROM (SELECT id, status FROM rooms WHERE id = $1 FOR UPDATE) old
+			WHERE r.id = old.id AND old.status IN ('active', 'pending_delete') RETURNING r.slug, old.status`, roomID).Scan(&slug, &was)
 		if err != nil {
 			return notFound(err)
+		}
+		if was != "active" {
+			return nil
 		}
 		_, err = emit(ctx, tx, roomID, "", "room.deleted", map[string]any{"room": slug})
 		return err
@@ -369,19 +376,21 @@ func (s *Store) BeginRoomDeletion(ctx context.Context, roomID string) error {
 
 // DeletingRoom is a room waiting for its storage to be removed.
 type DeletingRoom struct {
-	ID     string
-	Bucket string
+	ID      string
+	Bucket  string
+	Slug    string
+	OwnerID string
 }
 
 // RoomsDeleting lists rooms whose deletion has not finished.
 func (s *Store) RoomsDeleting(ctx context.Context) ([]DeletingRoom, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT id, bucket FROM rooms WHERE status = 'deleting' ORDER BY updated_at`)
+	rows, err := s.Pool.Query(ctx, `SELECT id, bucket, slug, owner_id FROM rooms WHERE status = 'deleting' ORDER BY updated_at`)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (DeletingRoom, error) {
 		var d DeletingRoom
-		err := r.Scan(&d.ID, &d.Bucket)
+		err := r.Scan(&d.ID, &d.Bucket, &d.Slug, &d.OwnerID)
 		return d, err
 	})
 }

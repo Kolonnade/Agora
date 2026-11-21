@@ -188,14 +188,15 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 	s.API = api.New(api.Config{
 		Store: st, Assets: as, Log: log, BaseURL: c.BaseURL,
 		MaxFileBytes: c.MaxFileBytes, RoomBudget: c.RoomBudget, DailyUpload: c.DailyUpload,
-		Sessions:      s.sessionPrincipal,
-		OnRoomDeleted: s.Wake,
-		Wait:          hub.Wait,
-		Posted:        s.System1.Posted,
-		Guard:         s.System1.GuardPost,
-		SelectContext: selectContext,
-		ContextWindow: c.ContextWindow,
-		ContextRecent: c.ContextRecent,
+		Sessions:        s.sessionPrincipal,
+		OnRoomDeleted:   s.Wake,
+		RoomDeleteAfter: c.RoomDeleteAfter,
+		Wait:            hub.Wait,
+		Posted:          s.System1.Posted,
+		Guard:           s.System1.GuardPost,
+		SelectContext:   selectContext,
+		ContextWindow:   c.ContextWindow,
+		ContextRecent:   c.ContextRecent,
 
 		AllowSharedAgents: c.AllowSharedAgents,
 		Invites:           s.inviteSettings(),
@@ -360,12 +361,16 @@ func (s *Server) ExpireRuns(ctx context.Context, ttl time.Duration) {
 // deletionWorker finishes room deletions: every object of every asset (cache
 // evicted first), then the bucket, then the rows. It is idempotent, so a
 // restart resumes where it left off. Each pass also retires finished work
-// rooms (RetireRooms).
+// rooms (RetireRooms), reminds owners a day before their rooms are deleted
+// (RemindDeletions) and begins the deletion of rooms past their delete_at
+// (BeginDueDeletions, 0032).
 func (s *Server) deletionWorker(ctx context.Context) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
 	for {
 		s.RetireRooms(ctx, time.Now())
+		s.RemindDeletions(ctx, time.Now())
+		s.BeginDueDeletions(ctx, time.Now())
 		s.DeleteRooms(ctx)
 		s.sweepPending(ctx)
 		select {
@@ -389,7 +394,8 @@ func (s *Server) DeleteRooms(ctx context.Context) {
 			s.Log.Error("delete room", "room", rm.ID, "bucket", rm.Bucket, "err", err)
 			continue
 		}
-		s.Log.Info("room deleted", "room", rm.ID, "bucket", rm.Bucket)
+		s.Store.Audit(ctx, rm.OwnerID, "", store.DeletionLabel, "room.deleted", rm.ID, rm.Slug)
+		s.Log.Info("room deleted", "room", rm.Slug, "id", rm.ID, "bucket", rm.Bucket)
 	}
 }
 

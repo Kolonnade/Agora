@@ -280,3 +280,33 @@ func TestStreamRecheckDisconnects(t *testing.T) {
 		t.Fatalf("expected policy close, got %v", err)
 	}
 }
+
+// A room pending deletion (0032) drops out of its members' streams with
+// room.deleted, and comes back with room.restored when it is cancelled.
+func TestStreamPendingDeletion(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	alex, blake := e.Member("alex"), e.Member("blake")
+	rm := e.Room(alex, "General", blake)
+	a := e.As(alex)
+	sb, _ := dial(t, e, e.As(blake), "")
+	a.Do("DELETE", "/api/v1/rooms/"+rm.Slug+"?confirm="+rm.Slug, nil).Expect(t, http.StatusAccepted)
+	evs := sb.until("room.deleted")
+	var d struct {
+		DeleteAt *time.Time `json:"delete_at"`
+	}
+	_ = json.Unmarshal(evs[len(evs)-1].Data, &d)
+	if evs[len(evs)-1].Room != rm.ID || d.DeleteAt == nil {
+		t.Fatalf("room.deleted %+v", evs)
+	}
+	a.Do("POST", "/api/v1/rooms/"+rm.Slug+"/restore", nil).Expect(t, http.StatusOK)
+	if evs := sb.until("room.restored"); evs[len(evs)-1].Room != rm.ID {
+		t.Fatalf("room.restored %+v", evs)
+	}
+	// The restore notice, and what follows, reach the member again.
+	evs = sb.until("message.created")
+	var m store.Message
+	_ = json.Unmarshal(evs[len(evs)-1].Data, &m)
+	if !strings.Contains(m.Body, "Deletion cancelled") {
+		t.Fatalf("after restore got %+v", m)
+	}
+}

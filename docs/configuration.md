@@ -29,6 +29,7 @@ In production the environment comes from `/etc/agora/agora.env`, which systemd r
 | `MAX_FILE_BYTES` | `10485760` (10 MiB) | no | Largest single upload, as a positive integer. Keep Apache's `LimitRequestBody` a little above it. |
 | `ROOM_DAILY_UPLOAD_BYTES` | `209715200` (200 MiB) | no | Bytes one room may take in uploads in any 24 hours, so a runaway agent cannot fill storage. `0` turns it off. |
 | `ROOM_BUDGET_BYTES` | `10737418240` (10 GiB) | no | Storage budget per room, as a positive integer. |
+| `ROOM_DELETE_AFTER_DAYS` | `14` | no | How long a deleted room waits before it is removed (1 to 365 days). Until then it is hidden from its members and read-only, and its owner can cancel the deletion from their profile. See [Deleting rooms](teams.md#deleting-rooms). |
 | `INSECURE` | off | no | `1` allows an `http://` `BASE_URL` and drops the `Secure` flag from cookies. Local development only. |
 | `LOG_LEVEL` | `info` | no | `debug`, `info`, `warn` or `error`. Logs are text (`log/slog`) on stderr, which systemd sends to the journal. |
 | `TMPDIR` | system default | no | Where uploads are spooled before they go to storage (Go's `os.TempDir`). The systemd unit sets `/var/cache/agora/uploads`, because `/tmp` on AL2023 is a RAM-backed tmpfs and `ProtectSystem=strict` makes nearly everything else read-only. |

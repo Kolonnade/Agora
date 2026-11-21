@@ -942,6 +942,8 @@ type profileData struct {
 	Email  string
 	Prefs  store.Prefs
 	Themes []themeChoice
+	// Rooms the viewer owns that are pending deletion (0032).
+	Pending []pendingRow
 }
 
 // themeChoice is one theme on the profile page, with its light and dark
@@ -983,9 +985,16 @@ func (u *UI) renderProfile(w http.ResponseWriter, r *http.Request, v *viewer, st
 	d := &profileData{Name: v.M.Name, Handle: v.M.Handle, Email: v.M.Email, Prefs: prefs, Themes: themeChoices(),
 		Avatar: avatarEditor{URL: localAvatar(v.M.Avatar), Initials: initials(v.M.Name, v.M.Handle), Action: "/settings/profile/avatar",
 			RemoveAction: "/settings/profile/avatar/remove", API: "/api/v1/me/avatar", Error: avatarErr}}
+	if d.Pending, err = u.pendingRows(r.Context(), v); err != nil {
+		u.serverError(w, r, err)
+		return
+	}
 	p := &page{Title: "Profile · Agora", Me: &v.M, Side: side, Heading: "Settings", Data: d}
 	if status == http.StatusOK {
 		p.Notice = agentNotice(r)
+		if p.Notice == nil {
+			p.Notice = deletionNotice(r)
+		}
 	}
 	u.render(w, r, status, "profile", p)
 }

@@ -188,16 +188,15 @@ func TestRoomListGetManageDelete(t *testing.T) {
 		t.Fatalf("bogus invite: %v", err)
 	}
 
-	// Delete: owner only, needs ?confirm=slug, then the room is gone everywhere.
+	// Delete: owner only, needs ?confirm=slug, then the room is gone
+	// everywhere (pending deletion, 0032: TestRoomDeletionScheduled).
 	e.As(blake).Do("DELETE", "/api/v1/rooms/"+rm.Slug+"?confirm="+rm.Slug, nil).Expect(t, http.StatusForbidden)
 	e.As(alex).Do("DELETE", "/api/v1/rooms/"+rm.Slug, nil).Expect(t, http.StatusBadRequest)
 	e.As(alex).Do("DELETE", "/api/v1/rooms/"+rm.Slug+"?confirm=nope", nil).Expect(t, http.StatusBadRequest)
 	e.As(alex).Do("DELETE", "/api/v1/rooms/"+rm.Slug+"?confirm="+rm.Slug, nil).Expect(t, http.StatusAccepted)
-	if e.RoomDeletions.Load() != 1 {
-		t.Fatal("deletion worker not woken")
-	}
 	e.As(alex).Do("GET", "/api/v1/rooms/"+rm.Slug, nil).Expect(t, http.StatusNotFound)
-	e.As(alex).Do("DELETE", "/api/v1/rooms/"+rm.Slug+"?confirm="+rm.Slug, nil).Expect(t, http.StatusNotFound)
+	e.As(blake).Do("DELETE", "/api/v1/rooms/"+rm.Slug+"?confirm="+rm.Slug, nil).Expect(t, http.StatusNotFound)
+	e.As(alex).Do("DELETE", "/api/v1/rooms/"+rm.Slug+"?confirm="+rm.Slug, nil).Expect(t, http.StatusConflict)
 	e.As(alex).Do("GET", "/api/v1/rooms", nil).Expect(t, http.StatusOK).JSON(t, &list)
 	if len(list.Rooms) != 0 {
 		t.Fatalf("deleting room still listed: %+v", list.Rooms)
