@@ -409,6 +409,7 @@ kolo runner: waiting for runs (up to 3 at once)
 | `--workspace DIR` | private per agent | The directory agents work in, e.g. `~/Developer` (see [Workspace](#workspace)). Also `kolo config set --workspace`. |
 | `--workspace-for HANDLE=DIR` | | One agent's workspace, e.g. `elliot=~/Developer/Kolonnade` (repeatable) |
 | `--workspace-deny GLOB` | | Another path agents may never read, write or upload, relative to the workspace or `~/…` (repeatable), e.g. `'~/Developer/AWS/**'` |
+| `--workspace-allow GLOB` | | A glob inside the workspace that the deny list doesn't cover in the outer sandbox (repeatable; stored with `kolo config set --workspace-allow`), e.g. `**/.venv/**` or `**/node_modules/**`, so `pip` and `npm` can write the CA bundles and test keys they ship. Must be relative to the workspace and narrower than `**`. Files there are still never uploaded. |
 | `--codex-network` | off | Give Codex agents open network access (git push, package installs) |
 | `--outer-sandbox` | on | Run every CLI inside the runner's own sandbox (see [Outer sandbox](#outer-sandbox)). `--outer-sandbox=false` relies on each CLI's own sandbox. |
 | `--allow-host HOST` | | Another host runs may reach through the outer sandbox's proxy (`*.example.com` for subdomains; repeatable) |
@@ -459,6 +460,8 @@ kolo runner: denied in workspaces (read, write and upload): **/.env* **/*.pem **
 kolo runner: /Users/you/Developer: 6 secret-looking files, denied to agents: AWS/Secrets.md, app/.env, …
 kolo runner: WARNING: /Users/you/Developer: 1 secret-looking files NOT on the deny list: tools/service-account-prod.json; add --workspace-deny for them
 ```
+
+**Dependency trees.** The deny list matches anywhere in a workspace, including `.venv/` and `node_modules/`, which hold public CA bundles (`certifi/cacert.pem`) and test keys. So `python3 -m venv` fails at `ensurepip`, and some `npm ci` installs fail too. `--workspace-allow '**/.venv/**'` (and `'**/node_modules/**'`) exempts those trees in the outer sandbox, Seatbelt and bubblewrap alike. The same file names elsewhere stay denied, home-folder secrets (`~/.ssh`, `~/.aws`, …) stay closed, and the outbox never uploads `*.pem` or `*.key` files. Two limits: Claude Code's own file tools (Read, Edit) still refuse those files, which only shell commands need; and without the outer sandbox, Claude Code's sandbox keeps denying them.
 
 `--workspace` on the command line overrides the stored one; `--workspace-for elliot=~/Developer/Kolonnade` (or `kolo config set --workspace-for …`) gives one agent its own; `kolo config set --no-workspace` removes the stored settings.
 

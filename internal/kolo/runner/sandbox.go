@@ -72,6 +72,9 @@ type Jail struct {
 	Deny []string
 	// NoWrite are absolute globs readable but never writable.
 	NoWrite []string
+	// Allow are absolute globs inside the workspace that Deny and NoWrite
+	// do not cover (--workspace-allow).
+	Allow []string
 	// ProxyPort, when set, limits network traffic to this machine: the CLI
 	// reaches the internet only through the runner's proxy on this port.
 	ProxyPort int
@@ -111,6 +114,9 @@ func (j *Jail) Seatbelt() string {
 	}
 	for _, g := range j.Deny {
 		w(fmt.Sprintf(`(deny file-read* file-write* (regex #"%s"))`, globRegex(g)))
+	}
+	for _, g := range j.Allow {
+		w(fmt.Sprintf(`(allow file-read* file-write* (regex #"%s"))`, globRegex(g)))
 	}
 	for _, f := range withCanonical(j.ROFiles) {
 		w(fmt.Sprintf(`(allow file-read* (literal "%s"))`, sbQuote(f)))
@@ -207,7 +213,7 @@ func (j *Jail) wrap(mech string, inv *Invocation) (*Invocation, error) {
 		}
 		var denied []string
 		for _, d := range j.denyRoots() {
-			denied = append(denied, ScanDenied(d, j.Deny, 8, 50000, 3*time.Second)...)
+			denied = append(denied, j.notAllowed(ScanDenied(d, j.Deny, 8, 50000, 3*time.Second))...)
 		}
 		args := j.Bwrap(denied)
 		if inv.Dir != "" {
@@ -219,6 +225,21 @@ func (j *Jail) wrap(mech string, inv *Invocation) (*Invocation, error) {
 		return nil, fmt.Errorf("unknown outer sandbox %q", mech)
 	}
 	return &out, nil
+}
+
+// notAllowed drops the paths --workspace-allow covers.
+func (j *Jail) notAllowed(paths []string) []string {
+	if len(j.Allow) == 0 {
+		return paths
+	}
+	m := newGlobMatcher(j.Allow)
+	var out []string
+	for _, p := range paths {
+		if !m.Match(p) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // denyRoots are the RW directories (workspace, scratch) the deny list can

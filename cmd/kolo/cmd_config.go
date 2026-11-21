@@ -33,7 +33,7 @@ func parseWorkspaceFor(kv, home string) (string, string, error) {
 const helpConfig = `usage:
   kolo config set [--profile name] [--url URL] [--key KEY | --key -] [--default]
                   [--run CMD] [--dir DIR] [--ack-on-success[=false]] [--timeout 30m] [--no-daemon]
-                  [--workspace DIR] [--workspace-for HANDLE=DIR ...] [--workspace-deny GLOB ...]
+                  [--workspace DIR] [--workspace-for HANDLE=DIR ...] [--workspace-deny GLOB ...] [--workspace-allow GLOB ...]
                   [--codex-network[=false]] [--no-workspace]
                   [--no-verify]
   kolo config show [--profile name]
@@ -93,9 +93,10 @@ func configSet(a *app, args []string) error {
 	timeout := f.String("timeout", "", "daemon run timeout")
 	noDaemon := f.Bool("no-daemon", false, "remove the daemon settings")
 	workspace := f.String("workspace", "", "kolo runner: the directory agents work in")
-	var wsFor, wsDeny list
+	var wsFor, wsDeny, wsAllow list
 	f.Var(&wsFor, "workspace-for", "kolo runner: HANDLE=DIR workspace for one agent (repeatable)")
 	f.Var(&wsDeny, "workspace-deny", "kolo runner: a glob agents may never read or write (repeatable)")
+	f.Var(&wsAllow, "workspace-allow", "kolo runner: a glob inside the workspace the deny list doesn't cover, e.g. **/.venv/** (repeatable)")
 	codexNet := f.Bool("codex-network", false, "kolo runner: open network for Codex agents")
 	noWorkspace := f.Bool("no-workspace", false, "remove the runner settings")
 	noVerify := f.Bool("no-verify", false, "do not check the key with the server")
@@ -202,7 +203,7 @@ func configSet(a *app, args []string) error {
 	}
 	if *noWorkspace {
 		p.Runner = nil
-	} else if set["workspace"] || set["workspace-for"] || set["workspace-deny"] || set["codex-network"] {
+	} else if set["workspace"] || set["workspace-for"] || set["workspace-deny"] || set["workspace-allow"] || set["codex-network"] {
 		rs := p.Runner
 		if rs == nil {
 			rs = &config.Runner{}
@@ -232,6 +233,14 @@ func configSet(a *app, args []string) error {
 		for _, g := range wsDeny {
 			if g = strings.TrimSpace(g); g != "" && !slices.Contains(rs.WorkspaceDeny, g) {
 				rs.WorkspaceDeny = append(rs.WorkspaceDeny, g)
+			}
+		}
+		for _, g := range wsAllow {
+			if err := runner.CheckWorkspaceAllow(g); err != nil {
+				return usagef("--workspace-allow: %v", err)
+			}
+			if g = strings.TrimSpace(g); !slices.Contains(rs.WorkspaceAllow, g) {
+				rs.WorkspaceAllow = append(rs.WorkspaceAllow, g)
 			}
 		}
 		if set["codex-network"] {
@@ -351,6 +360,9 @@ func configShow(a *app, args []string) error {
 			}
 			if len(rs.WorkspaceDeny) > 0 {
 				a.printf(", deny %s", strings.Join(rs.WorkspaceDeny, " "))
+			}
+			if len(rs.WorkspaceAllow) > 0 {
+				a.printf(", allow %s", strings.Join(rs.WorkspaceAllow, " "))
 			}
 			if rs.CodexNetwork {
 				a.printf(", codex network")

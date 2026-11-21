@@ -58,6 +58,9 @@ type Workspace struct {
 	// Deny are absolute glob patterns (from DefaultWorkspaceDeny and
 	// --workspace-deny) that are never readable or writable.
 	Deny []string
+	// Allow are absolute glob patterns (from --workspace-allow) inside the
+	// workspace that Deny does not cover in the outer sandbox.
+	Allow []string
 }
 
 // ExpandHome turns a leading ~ into home.
@@ -122,6 +125,23 @@ func DenyPatterns(workspace, home string, patterns []string) []string {
 		}
 	}
 	return out
+}
+
+// CheckWorkspaceAllow vets a --workspace-allow glob: relative to the
+// workspace (no / or ~, no ..), and narrower than everything.
+func CheckWorkspaceAllow(g string) error {
+	g = strings.TrimPrefix(strings.TrimSpace(g), "./")
+	switch {
+	case g == "":
+		return errors.New("empty glob")
+	case strings.HasPrefix(g, "/") || strings.HasPrefix(g, "~"):
+		return fmt.Errorf("%q: allow globs are relative to the workspace", g)
+	case strings.Contains("/"+g+"/", "/../"):
+		return fmt.Errorf("%q: allow globs stay inside the workspace", g)
+	case strings.Trim(g, "*/") == "":
+		return fmt.Errorf("%q would allow everything; name the folders, e.g. **/.venv/**", g)
+	}
+	return nil
 }
 
 // globRegex translates an absolute glob into a POSIX extended regex that

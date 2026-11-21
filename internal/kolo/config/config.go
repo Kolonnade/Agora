@@ -37,6 +37,9 @@ type Runner struct {
 	WorkspaceFor map[string]string `json:"workspace_for,omitempty"`
 	// WorkspaceDeny are extra globs agents may never read, write or upload.
 	WorkspaceDeny []string `json:"workspace_deny,omitempty"`
+	// WorkspaceAllow are globs inside a workspace that the deny list does
+	// not cover (e.g. **/.venv/**), so installers can write CA bundles.
+	WorkspaceAllow []string `json:"workspace_allow,omitempty"`
 	// CodexNetwork gives Codex agents open network access.
 	CodexNetwork bool `json:"codex_network,omitempty"`
 }

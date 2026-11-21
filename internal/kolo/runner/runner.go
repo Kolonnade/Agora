@@ -64,6 +64,10 @@ type Runner struct {
 	WorkspaceFor map[string]string
 	// WorkspaceDeny adds globs to DefaultWorkspaceDeny.
 	WorkspaceDeny []string
+	// WorkspaceAllow are globs inside a workspace (checked with
+	// CheckWorkspaceAllow) that the deny list does not cover in the outer
+	// sandbox, e.g. **/.venv/** for pip's CA bundle. Uploads stay filtered.
+	WorkspaceAllow []string
 	// CodexNetwork gives Codex agents network access beyond their
 	// provider (git push, package installs).
 	CodexNetwork bool
@@ -1190,6 +1194,7 @@ func (r *Runner) workspace(run *Run, scratch, outbox string) *Workspace {
 		ws.Dir, ws.Shared = dir, true
 	}
 	ws.Deny = DenyPatterns(ws.Dir, r.Home, append(slices.Clone(DefaultWorkspaceDeny), r.WorkspaceDeny...))
+	ws.Allow = DenyPatterns(ws.Dir, r.Home, r.WorkspaceAllow)
 	return ws
 }
 
@@ -1275,7 +1280,7 @@ func (r *Runner) keychainFor(run *Run, rt string, hosts []string) bool {
 func (r *Runner) jail(rt string, ws *Workspace, stateDir, codexHome string) *Jail {
 	rw, ro, roFiles, patterns := cliState(rt, r.Home, codexHome)
 	tro, trw := toolchains(r.Home)
-	j := &Jail{Home: r.Home, RWPatterns: patterns, ROFiles: roFiles, Deny: ws.Deny}
+	j := &Jail{Home: r.Home, RWPatterns: patterns, ROFiles: roFiles, Deny: ws.Deny, Allow: ws.Allow}
 	j.RO = append(append(append(j.RO, ro...), tro...), r.SandboxRead...)
 	j.RW = append(append(append(j.RW, trw...), rw...), r.SandboxWrite...)
 	j.RW = append(j.RW, ws.Dir, ws.Scratch, stateDir)
@@ -1334,6 +1339,21 @@ func (r *Runner) describeSandbox() {
 		more := ""
 		if res.Truncated {
 			more = " (scan stopped early; there may be more)"
+		}
+		if len(r.WorkspaceAllow) > 0 {
+			allow := newGlobMatcher(DenyPatterns(d, r.Home, r.WorkspaceAllow))
+			var denied, opened []string
+			for _, f := range res.Denied {
+				if allow.Match(f) {
+					opened = append(opened, f)
+				} else {
+					denied = append(denied, f)
+				}
+			}
+			res.Denied = denied
+			if len(opened) > 0 {
+				r.logf("%s: %d secret-looking files readable by agents under --workspace-allow %s (still never uploaded): %s", d, len(opened), strings.Join(r.WorkspaceAllow, " "), listShort(opened, d, 8))
+			}
 		}
 		if len(res.Denied) > 0 {
 			r.logf("%s: %d secret-looking files, denied to agents%s: %s", d, len(res.Denied), more, listShort(res.Denied, d, 8))

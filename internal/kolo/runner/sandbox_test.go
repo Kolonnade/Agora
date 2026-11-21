@@ -492,3 +492,67 @@ echo "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\"
 		t.Error("auth.json not linked")
 	}
 }
+
+// --workspace-allow opens dependency trees (pip's CA bundle under .venv) in
+// the outer sandbox, and nothing else: the same file names elsewhere stay
+// denied, and home secrets stay closed.
+func TestSeatbeltWorkspaceAllow(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS only")
+	}
+	if _, err := OuterSandbox(context.Background()); err != nil {
+		t.Skipf("no Seatbelt here: %v", err)
+	}
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	ws, scratch := filepath.Join(home, "Developer"), filepath.Join(home, "runner", "scratch")
+	for p, b := range map[string]string{
+		"Developer/app/.venv/lib/site-packages/certifi/cacert.pem": "CA", "Developer/app/certs/server.pem": "S",
+		"Developer/app/.env": "S", ".ssh/id_rsa": "S",
+	} {
+		os.MkdirAll(filepath.Join(home, filepath.Dir(p)), 0o700)
+		os.WriteFile(filepath.Join(home, p), []byte(b), 0o600)
+	}
+	os.MkdirAll(scratch, 0o700)
+	j := testJail(home, ws, scratch)
+	j.Allow = DenyPatterns(ws, home, []string{"**/.venv/**", "**/node_modules/**"})
+	for _, c := range []struct {
+		cmd  string
+		want bool
+	}{
+		{"cat Developer/app/.venv/lib/site-packages/certifi/cacert.pem", true},
+		{"mkdir -p Developer/app/.venv/tmp && echo x > Developer/app/.venv/tmp/tmpab12_cacert.pem", true},
+		{"mkdir -p Developer/web/node_modules/pkg/test && echo x > Developer/web/node_modules/pkg/test/fixture.key", true},
+		{"cat Developer/app/certs/server.pem", false},
+		{"echo x > Developer/app/other.pem", false},
+		{"cat Developer/app/.env", false},
+		{"cat .ssh/id_rsa", false},
+	} {
+		cmd := exec.Command(SandboxExec, "-p", j.Seatbelt(), "/bin/sh", "-c", c.cmd)
+		cmd.Dir = home
+		out, err := cmd.CombinedOutput()
+		if (err == nil) != c.want {
+			t.Errorf("%q: allowed=%v, want %v (%s)", c.cmd, err == nil, c.want, strings.TrimSpace(string(out)))
+		}
+	}
+	// bwrap masks denied files up front; allowed ones are left alone.
+	denied := j.notAllowed(ScanDenied(ws, j.Deny, 8, 1000, time.Second))
+	for _, p := range denied {
+		if strings.Contains(p, ".venv") {
+			t.Errorf("bwrap would mask an allowed file: %s", p)
+		}
+	}
+	if !slices.Contains(denied, filepath.Join(ws, "app", "certs", "server.pem")) {
+		t.Errorf("denied %v", denied)
+	}
+}
+
+func TestCheckWorkspaceAllow(t *testing.T) {
+	for g, ok := range map[string]bool{
+		"**/.venv/**": true, "**/node_modules/**": true, "./.tmp/**": true,
+		"**": false, "**/*": false, "*": false, "": false, "/etc/**": false, "~/.ssh/**": false, "../other/**": false, "a/../../b": false,
+	} {
+		if err := CheckWorkspaceAllow(g); (err == nil) != ok {
+			t.Errorf("CheckWorkspaceAllow(%q) = %v", g, err)
+		}
+	}
+}

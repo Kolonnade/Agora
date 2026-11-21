@@ -22,7 +22,7 @@ import (
 const helpRunner = `usage: kolo runner [--profile name] [--name NAME] [--concurrency 3] [--timeout 20m]
                    [--runtime claude,codex,opencode] [--dir DIR] [--env NAME ...]
                    [--pass-env NAME ...] [--no-full-from-others=false] [--unsandboxed-shell]
-                   [--workspace DIR] [--workspace-for HANDLE=DIR ...] [--workspace-deny GLOB ...]
+                   [--workspace DIR] [--workspace-for HANDLE=DIR ...] [--workspace-deny GLOB ...] [--workspace-allow GLOB ...]
                    [--codex-network] [--allow-host HOST ...] [--outer-sandbox=false]
                    [--sandbox-read PATH ...] [--sandbox-write PATH ...]
                    [--print-launchd | --print-systemd]
@@ -70,7 +70,11 @@ are told to work on a git branch per task. Store the setting with
 kolo config set --workspace. Inside a workspace these stay unreadable,
 unwritable and are never uploaded: .env*, *.pem, *.key, *.p12, SSH keys,
 .aws/, .ssh/, credentials and secrets data files, Secrets*.md, plus each
---workspace-deny glob (relative to the workspace, or ~/...). Git hooks and
+--workspace-deny glob (relative to the workspace, or ~/...). In the outer
+sandbox, each --workspace-allow glob (relative to the workspace, e.g.
+**/.venv/** or **/node_modules/**) is exempt from that list, so pip and npm
+can write the CA bundles and test keys they ship; such files are still
+never uploaded. Git hooks and
 config, .envrc and editor/agent settings are write-protected. At start the
 runner lists secret-looking files it finds and which ones the list misses.
 
@@ -119,9 +123,10 @@ func cmdRunner(a *app, args []string) error {
 	noFullFromOthers := f.Bool("no-full-from-others", true, "run full-access agents at workspace access when someone other than the owner woke them")
 	unsandboxed := f.Bool("unsandboxed-shell", false, "without the outer sandbox, let OpenCode workspace agents run shell commands")
 	workspace := f.String("workspace", "", "the directory agents work in, e.g. ~/Developer (default: a private directory per agent)")
-	var wsFor, wsDeny, allowHosts, sbRead, sbWrite list
+	var wsFor, wsDeny, wsAllow, allowHosts, sbRead, sbWrite list
 	f.Var(&wsFor, "workspace-for", "HANDLE=DIR: this agent's workspace (repeatable)")
 	f.Var(&wsDeny, "workspace-deny", "a glob agents may never read, write or upload (repeatable)")
+	f.Var(&wsAllow, "workspace-allow", "a glob inside the workspace the deny list doesn't cover in the outer sandbox, e.g. **/.venv/** (repeatable)")
 	codexNet := f.Bool("codex-network", false, "give Codex agents open network access (git push, package installs)")
 	outer := f.Bool("outer-sandbox", true, "confine every CLI in the runner's own sandbox (Seatbelt on macOS, bubblewrap on Linux)")
 	f.Var(&allowHosts, "allow-host", "another host runs may reach through the outer sandbox (repeatable; *.example.com for subdomains)")
@@ -183,10 +188,11 @@ func cmdRunner(a *app, args []string) error {
 	}
 	logger := log.New(a.stderr, "kolo runner: ", log.LstdFlags)
 	home, _ := os.UserHomeDir()
-	ws, wsMap, deny := "", map[string]string{}, []string{}
+	ws, wsMap, deny, allow := "", map[string]string{}, []string{}, []string{}
 	cnet := *codexNet
 	if rs := res.Profile; rs != nil && rs.Runner != nil {
 		ws, deny, cnet = rs.Runner.Workspace, append(deny, rs.Runner.WorkspaceDeny...), cnet || rs.Runner.CodexNetwork
+		allow = append(allow, rs.Runner.WorkspaceAllow...)
 		for h, dd := range rs.Runner.WorkspaceFor {
 			wsMap[h] = dd
 		}
@@ -238,6 +244,12 @@ func cmdRunner(a *app, args []string) error {
 		}
 	}
 	deny = append(deny, wsDeny...)
+	for _, g := range wsAllow {
+		if err := runner.CheckWorkspaceAllow(g); err != nil {
+			return usagef("--workspace-allow: %v", err)
+		}
+		allow = append(allow, strings.TrimSpace(g))
+	}
 	expand := func(ps []string) []string {
 		var out []string
 		for _, p := range ps {
@@ -254,28 +266,29 @@ func cmdRunner(a *app, args []string) error {
 		mech = m
 	}
 	r := &runner.Runner{
-		Client:        c,
-		Name:          n,
-		Hostname:      host,
-		Version:       versionString(),
-		Concurrency:   *concurrency,
-		Timeout:       to,
-		Dir:           d,
-		Detector:      &runner.Detector{Only: only},
-		ExtraEnv:      envs,
-		PassEnv:       passEnv,
-		AgentEnv:      agentEnvMap,
-		Policy:        runner.Policy{FullFromOthers: !*noFullFromOthers, UnsandboxedShell: *unsandboxed},
-		Workspace:     ws,
-		WorkspaceFor:  wsMap,
-		WorkspaceDeny: deny,
-		CodexNetwork:  cnet,
-		AllowHosts:    allowHosts,
-		Outer:         mech,
-		SandboxRead:   expand(sbRead),
-		SandboxWrite:  expand(sbWrite),
-		Home:          home,
-		Logf:          func(format string, args ...any) { logger.Printf(format, args...) },
+		Client:         c,
+		Name:           n,
+		Hostname:       host,
+		Version:        versionString(),
+		Concurrency:    *concurrency,
+		Timeout:        to,
+		Dir:            d,
+		Detector:       &runner.Detector{Only: only},
+		ExtraEnv:       envs,
+		PassEnv:        passEnv,
+		AgentEnv:       agentEnvMap,
+		Policy:         runner.Policy{FullFromOthers: !*noFullFromOthers, UnsandboxedShell: *unsandboxed},
+		Workspace:      ws,
+		WorkspaceFor:   wsMap,
+		WorkspaceDeny:  deny,
+		WorkspaceAllow: allow,
+		CodexNetwork:   cnet,
+		AllowHosts:     allowHosts,
+		Outer:          mech,
+		SandboxRead:    expand(sbRead),
+		SandboxWrite:   expand(sbWrite),
+		Home:           home,
+		Logf:           func(format string, args ...any) { logger.Printf(format, args...) },
 		UpdateAvailable: func(ctx context.Context) (bool, error) {
 			st, err := update.Check(ctx, c.HTTP, res.URL)
 			if err != nil {
