@@ -375,7 +375,8 @@ func TestLoadEarlier(t *testing.T) {
 			t.Fatalf("reply %d: %d", i, w.Code)
 		}
 	}
-	body = expect(t, e.get("/r/"+short+"/t/"+root[1], e.alex), 200, "reply 52", "Load earlier messages", "/t/"+root[1]+"?before=")
+	e.post("/r/"+short+"/messages", e.alex, url.Values{"body": {"after the thread"}})
+	body = expect(t, e.get("/r/"+short+"/t/"+root[1], e.alex), 200, "reply 52", "Load earlier messages", "/t/"+root[1]+"?replies_before=")
 	if strings.Contains(body, ">reply 2<") || strings.Count(body, `id="tm-`) > pageSize+1 {
 		t.Errorf("thread shows more than its latest page")
 	}
@@ -387,7 +388,9 @@ func TestLoadEarlier(t *testing.T) {
 	if n := strings.Count(page, `id="tm-`); n != 3 || strings.Contains(page, "Load earlier") || strings.Contains(page, "hello") {
 		t.Errorf("older replies: %d items\n%s", n, clip(page))
 	}
-	expect(t, e.get("/r/"+short+"/t/"+root[1]+"?before="+tb[1], e.alex), 200, "reply 0")
+	// Without script the thread pages by its own parameter; the main list
+	// keeps its latest page.
+	expect(t, e.get("/r/"+short+"/t/"+root[1]+"?replies_before="+tb[1], e.alex), 200, "reply 0", "after the thread")
 	// A thread of another room, or a reply as the root, is not found.
 	if w := e.get("/r/"+slug+"/messages?before="+tb[1]+"&thread="+root[1], e.alex); w.Code != http.StatusNotFound {
 		t.Errorf("other room's thread: %d", w.Code)

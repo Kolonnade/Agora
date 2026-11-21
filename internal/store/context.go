@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -83,23 +84,33 @@ const (
 // latest ContextTaskReplies thread replies since notBefore. Tasks finished
 // before notBefore are left out. Replies are read only from rooms memberID
 // (the agent the run is for) belongs to: a task announced in a work room it
-// is not in shows its status and note, not its thread.
+// is not in shows its status and note, not its thread. An agent that is
+// not on the team gets none, as list_tasks shows it none.
 func (s *Store) ContextTasks(ctx context.Context, teamID, memberID string, notBefore time.Time) ([]ContextTask, error) {
+	if on, err := s.IsTeamMember(ctx, teamID, memberID); err != nil || !on {
+		return nil, err
+	}
 	ts, err := s.tasksWhere(ctx, s.Pool, `t.team_id = $1 AND (t.status IN ('open', 'claimed', 'blocked', 'needs_review')
 		OR ($2::timestamptz IS NOT NULL AND t.updated_at >= $2::timestamptz))`, teamID, nullTime(notBefore))
 	if err != nil {
 		return nil, err
 	}
-	// Active first (newest first, as tasksWhere orders), then finished.
-	var active, finished []Task
-	for _, t := range ts {
-		if t.Status == "done" || t.Status == "cancelled" {
-			finished = append(finished, t)
-		} else {
-			active = append(active, t)
+	// Work under way first (claimed, blocked, in review), then open
+	// tasks, then finished ones; newest first within each, as tasksWhere
+	// orders. Over MaxContextTasks the tail is cut.
+	rank := map[string]int{"claimed": 0, "blocked": 0, "needs_review": 0, "open": 1}
+	all := slices.Clone(ts)
+	slices.SortStableFunc(all, func(a, b Task) int {
+		ra, ok := rank[a.Status]
+		if !ok {
+			ra = 2
 		}
-	}
-	all := append(active, finished...)
+		rb, ok := rank[b.Status]
+		if !ok {
+			rb = 2
+		}
+		return ra - rb
+	})
 	if len(all) > MaxContextTasks {
 		all = all[:MaxContextTasks]
 	}

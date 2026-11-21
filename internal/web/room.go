@@ -153,9 +153,10 @@ func (u *UI) thread(r *http.Request, v *viewer, rc *roomContext, id string) (*th
 			return nil, store.ErrNotFound
 		}
 	}
-	// ?before=: an earlier page of replies (the "Load earlier replies"
-	// link without script).
-	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+	// ?replies_before=: an earlier page of replies (the "Load earlier"
+	// link without script). Its own parameter: ?before= pages the main
+	// list, and seqs are the room's, so sharing it would move both.
+	before, _ := strconv.ParseInt(r.URL.Query().Get("replies_before"), 10, 64)
 	replies, err := u.st.ListMessages(r.Context(), rc.Room.ID, store.ListOptions{ThreadID: root.ID, Before: before, Limit: pageSize})
 	if err != nil {
 		return nil, err
@@ -175,7 +176,7 @@ func (u *UI) thread(r *http.Request, v *viewer, rc *roomContext, id string) (*th
 	}
 	if len(replies) == pageSize {
 		td.EarlierBefore = replies[0].Seq
-		td.Earlier = base + "/t/" + root.ID + "?before=" + strconv.FormatInt(replies[0].Seq, 10)
+		td.Earlier = base + "/t/" + root.ID + "?replies_before=" + strconv.FormatInt(replies[0].Seq, 10)
 	}
 	return td, nil
 }
@@ -248,7 +249,7 @@ func (u *UI) messagesPartial(w http.ResponseWriter, r *http.Request, v *viewer) 
 	switch {
 	case len(msgs) == pageSize && threadID != "":
 		data.EarlierBefore = msgs[0].Seq
-		data.Earlier = b.next + "?before=" + strconv.FormatInt(msgs[0].Seq, 10)
+		data.Earlier = b.next + "?replies_before=" + strconv.FormatInt(msgs[0].Seq, 10)
 	case len(msgs) == pageSize && msgs[0].Seq > 1:
 		data.EarlierBefore = msgs[0].Seq
 		data.Earlier = base + "?before=" + strconv.FormatInt(msgs[0].Seq, 10)

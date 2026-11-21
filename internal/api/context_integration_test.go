@@ -197,3 +197,61 @@ func TestRunContextTasksOtherRoom(t *testing.T) {
 		t.Fatalf("tasks %+v", c.Run.Tasks)
 	}
 }
+
+// An agent in a team's room but not on the team gets none of the team's
+// tasks, as list_tasks shows it none.
+func TestRunContextTasksNotOnTeam(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{ContextDays: 2})
+	brennan := e.Member("brennan")
+	core := e.Room(brennan, "Core")
+	b := e.As(brennan)
+	team := e.Team(brennan, core)
+	newTask(t, b, map[string]any{"room": core.Slug, "title": "Team only"})
+	createAgent(t, b, map[string]any{"handle": "outsider", "runtime": "claude"})
+	b.Do("POST", "/api/v1/rooms/"+core.Slug+"/members", map[string]string{"member": "outsider"}).Expect(t, http.StatusOK)
+	var tm struct {
+		Members []store.TeamMember `json:"members"`
+	}
+	b.Do("GET", "/api/v1/teams/"+team.Slug, nil).Expect(t, http.StatusOK).JSON(t, &tm)
+	for _, m := range tm.Members {
+		if m.Handle == "outsider" {
+			b.Do("DELETE", "/api/v1/teams/"+team.Slug+"/members/outsider", nil).Expect(t, http.StatusOK)
+		}
+	}
+	_, rs := e.Key(brennan, api.KeyRequest{Label: "mac", Preset: "runner"})
+	runner := e.Bearer(rs)
+	b.Post(core.Slug, "@outsider hello")
+	c := claimRecent(t, runner)
+	if c.Run.Trigger == nil || len(c.Run.Tasks) != 0 {
+		t.Fatalf("outsider got tasks: %+v", c.Run.Tasks)
+	}
+	// On the team, it does.
+	b.Do("POST", "/api/v1/teams/"+team.Slug+"/members", map[string]string{"member": "outsider"}).Expect(t, http.StatusOK)
+	runner.Do("POST", "/api/v1/runner/runs/"+c.Run.ID+"/finish", map[string]any{"status": "done"}).Expect(t, http.StatusOK)
+	b.Post(core.Slug, "@outsider again")
+	if c := claimRecent(t, runner); len(c.Run.Tasks) != 1 {
+		t.Fatalf("team member got %d tasks", len(c.Run.Tasks))
+	}
+}
+
+// Over the cap, work under way is kept before open tasks.
+func TestRunContextTasksOrder(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	brennan := e.Member("brennan")
+	core := e.Room(brennan, "Core")
+	b := e.As(brennan)
+	createAgent(t, b, map[string]any{"handle": "elliot", "runtime": "claude"})
+	b.Do("POST", "/api/v1/rooms/"+core.Slug+"/members", map[string]string{"member": "elliot"}).Expect(t, http.StatusOK)
+	e.Team(brennan, core)
+	blocked := newTask(t, b, map[string]any{"room": core.Slug, "title": "Oldest, blocked"})
+	b.Do("PATCH", "/api/v1/tasks/"+blocked.ID, map[string]any{"status": "blocked"}).Expect(t, http.StatusOK)
+	for i := range store.MaxContextTasks {
+		newTask(t, b, map[string]any{"room": core.Slug, "title": fmt.Sprintf("open %d", i)})
+	}
+	_, rs := e.Key(brennan, api.KeyRequest{Label: "mac", Preset: "runner"})
+	b.Post(core.Slug, "@elliot what is going on?")
+	c := claimRecent(t, e.Bearer(rs))
+	if len(c.Run.Tasks) != store.MaxContextTasks || c.Run.Tasks[0].ID != blocked.ID {
+		t.Fatalf("%d tasks, first %q", len(c.Run.Tasks), c.Run.Tasks[0].Title)
+	}
+}
