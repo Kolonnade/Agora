@@ -389,6 +389,35 @@ func init() {
 			}
 			return "PATCH", "/api/v1/tasks/" + esc(in.TaskID), b, need("task_id", in.TaskID)
 		})
+	type moveTask struct {
+		TaskID string `json:"task_id"`
+		Team   string `json:"team" jsonschema:"the team to move it to (slug or id)"`
+		Room   string `json:"room,omitempty" jsonschema:"a room of that team to announce it in again, when its room is not linked to the team; default: the first of the team's rooms you are in"`
+	}
+	passthrough("move_task", "Move a task to another team. You must be on both teams and be the task's creator or the owner of its team. If its room is not linked to the new team it is announced again in one of that team's rooms; an assignee or claim by someone not on the new team is cleared.", "tasks:write",
+		func(in moveTask) (string, string, any, error) {
+			b := map[string]any{"team": in.Team}
+			if in.Room != "" {
+				b["room"] = in.Room
+			}
+			if err := need("team", in.Team); err != nil {
+				return "", "", nil, err
+			}
+			return "PATCH", "/api/v1/tasks/" + esc(in.TaskID), b, need("task_id", in.TaskID)
+		})
+	type moveTasks struct {
+		From   string `json:"from" jsonschema:"the team to move tasks out of"`
+		Team   string `json:"team" jsonschema:"the team to move them to"`
+		Status string `json:"status,omitempty" jsonschema:"only tasks with this status: open, claimed, blocked, needs_review, done or cancelled"`
+		Room   string `json:"room,omitempty" jsonschema:"a room of the new team to announce tasks in again, when their room is not linked to it"`
+	}
+	passthrough("move_tasks", "Move every task of one team (or every task with a status) to another team, for example to merge two teams. Tasks you may not move are returned as skipped.", "tasks:write",
+		func(in moveTasks) (string, string, any, error) {
+			if err := need("from", in.From); err != nil {
+				return "", "", nil, err
+			}
+			return "POST", "/api/v1/tasks/move", in, need("team", in.Team)
+		})
 
 	type listAssets struct {
 		Room string `json:"room"`

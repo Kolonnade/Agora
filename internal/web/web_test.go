@@ -814,3 +814,55 @@ func TestPins(t *testing.T) {
 		t.Error("the note is still listed")
 	}
 }
+
+// TestMoveTasksWeb (0021): the task row's Move form and the team page's
+// "Move tasks" card.
+func TestMoveTasksWeb(t *testing.T) {
+	e := newEnv(t)
+	a := e.createRoom(e.alex, "alpha")
+	b := e.createRoom(e.alex, "beta")
+	e.addMember(a, e.alex, e.mina)
+	for _, s := range []string{a, b} {
+		if w := e.post("/r/"+s+"/team", e.alex, url.Values{"action": {"create"}}); w.Code != http.StatusSeeOther {
+			t.Fatalf("team of %s: %d %s", s, w.Code, clip(w.Body.String()))
+		}
+	}
+	for _, title := range []string{"First", "Second", "Third"} {
+		if w := e.post("/r/"+a+"/tasks", e.alex, url.Values{"title": {title}}); w.Code != http.StatusSeeOther {
+			t.Fatalf("task: %d %s", w.Code, clip(w.Body.String()))
+		}
+	}
+	// Alex is on both teams and owns alpha: each row offers Move to beta,
+	// and the team page offers moving them all. Mina is only on alpha.
+	body := expect(t, e.get("/r/"+a+"/tasks", e.alex), 200, `data-task-board="`, "Move to team", `<option value="`+b+`">`)
+	id := regexp.MustCompile(`data-task-id="([0-9a-f-]+)"`).FindStringSubmatch(body)[1]
+	expect(t, e.get("/teams/"+a, e.alex), 200, "Move tasks to another team", `action="/teams/`+a+`/move"`, `data-live="1"`, `data-page="team"`)
+	body = expect(t, e.get("/r/"+a+"/tasks", e.mina), 200, "First")
+	if strings.Contains(body, "Move to team") {
+		t.Error("Mina, on one team, is offered a move")
+	}
+	expect(t, e.post("/tasks/"+id+"/move", e.mina, url.Values{"team": {b}}), 403)
+
+	w := e.post("/tasks/"+id+"/move", e.alex, url.Values{"team": {b}, "next": {"/r/" + a + "/tasks"}})
+	if loc := w.Header().Get("Location"); w.Code != http.StatusSeeOther || loc != "/r/"+a+"/tasks?done=moved" {
+		t.Fatalf("move: %d %s %s", w.Code, loc, clip(w.Body.String()))
+	}
+	expect(t, e.get("/r/"+a+"/tasks?done=moved", e.alex), 200, "Task moved.")
+	body = expect(t, e.get("/r/"+b+"/tasks", e.alex), 200, "#"+b)
+	if n := strings.Count(body, `<li class="task-row`); n != 1 {
+		t.Fatalf("beta has %d tasks", n)
+	}
+	expect(t, e.get("/r/"+b, e.alex), 200, "Moved here from team")
+
+	// Move the rest from the team page, then alpha has none left.
+	expect(t, e.post("/teams/"+a+"/move", e.alex, url.Values{"team": {""}}), 422, "Choose a team to move the tasks to.")
+	w = e.post("/teams/"+a+"/move", e.alex, url.Values{"team": {b}, "status": {"open"}})
+	if loc := w.Header().Get("Location"); w.Code != http.StatusSeeOther || loc != "/teams/"+a+"?done=tasks-moved" {
+		t.Fatalf("bulk move: %d %s %s", w.Code, loc, clip(w.Body.String()))
+	}
+	expect(t, e.get("/teams/"+b, e.alex), 200, "Second", "Third", "First", "Move tasks to another team")
+	body = expect(t, e.get("/teams/"+a, e.alex), 200, "No tasks yet.")
+	if strings.Contains(body, "Move tasks to another team") {
+		t.Error("move card offered with no tasks to move")
+	}
+}

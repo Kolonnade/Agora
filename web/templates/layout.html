@@ -118,7 +118,7 @@
 
 {{/* A task list with status filters and the new-task form, for a room's
      Tasks tab and a team's page. Takes *tasksData. */}}
-{{define "task-board"}}{{$b := .}}<nav class="filters" aria-label="Filter by status">
+{{define "task-board"}}{{$b := .}}<nav class="filters" aria-label="Filter by status" data-task-board="{{.TeamID}}">
         {{range .Filters}}<a class="filter" href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}{{if .Count}}<span class="count">{{.Count}}</span>{{end}}</a>
         {{end}}
       </nav>
@@ -137,6 +137,16 @@
               <select class="select select-sm" id="status-{{.ID}}" name="status">{{$cur := .Status}}{{range $b.Statuses}}<option value="{{.}}"{{if eq . $cur}} selected{{end}}>{{.}}</option>{{end}}</select>
               <button class="btn btn-sm btn-ghost" type="submit">Set</button>
             </form>{{end}}
+            {{if .MoveAction}}<details class="confirm">
+              <summary class="btn btn-sm btn-ghost">Move</summary>
+              <form class="confirm-body stack-sm" method="post" action="{{.MoveAction}}">
+                <input type="hidden" name="next" value="{{.Next}}">
+                <label class="label" for="move-{{.ID}}">Move to team</label>
+                <select class="select select-sm" id="move-{{.ID}}" name="team">{{range $b.MoveTo}}<option value="{{.Slug}}">{{.Name}}</option>{{end}}</select>
+                <p class="hint">If #{{.Room}} is not one of that team's rooms, the task is announced again in one of them. Its assignee and claim stay only if they are on that team.</p>
+                <button class="btn btn-sm btn-primary" type="submit">Move task</button>
+              </form>
+            </details>{{end}}
           </div>
         </li>
         {{end}}

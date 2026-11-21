@@ -259,3 +259,122 @@ func (s *Store) DeleteTask(ctx context.Context, id string) (Task, error) {
 	})
 	return t, err
 }
+
+// TaskMove moves a task to another team (0021).
+type TaskMove struct {
+	TaskID   string
+	ToTeamID string
+	// RoomID is the room the task is announced in after the move, linked
+	// to the destination team. When it is not the task's room, the task
+	// is announced again there by Announce's author, and that message
+	// becomes the task's.
+	RoomID   string
+	Announce Post
+	// FromTeam names the source team in the new announcement.
+	FromTeam string
+}
+
+// TaskMoved is the result of a move.
+type TaskMoved struct {
+	Task Task // as it is now
+	From Task // as it was
+	// Reannounced: the task got a new announcement (Task.MessageID) in
+	// another room; From.MessageID is the old one.
+	Reannounced bool
+	// The assignee or claim that was cleared because they are not on the
+	// destination team (or, for the assignee, not in its room).
+	ClearedAssignee, ClearedClaim *string
+}
+
+// ErrMovedMeanwhile is returned when the task changed team or room while it
+// was being moved.
+var ErrMovedMeanwhile = fmt.Errorf("store: the task was moved by someone else meanwhile")
+
+// MoveTask moves a task to another team. An assignee who is not on the
+// destination team and in the room it is announced in is cleared, and so is
+// a claim by someone not on the destination team (a claimed task goes back
+// to open). Review rounds are kept. task.updated goes to the old and the
+// new room, so open Tasks tabs and task mirrors follow it.
+func (s *Store) MoveTask(ctx context.Context, m TaskMove, lim Limits) (TaskMoved, error) {
+	var out TaskMoved
+	cur, err := s.tasksWhere(ctx, s.Pool, `t.id::text = $1`, m.TaskID)
+	if err != nil {
+		return out, notFound(err)
+	}
+	if len(cur) == 0 {
+		return out, ErrNotFound
+	}
+	out.From = cur[0]
+	msgID := out.From.MessageID
+	if m.RoomID != out.From.RoomID {
+		// Announce it again, pointing back at where it was discussed.
+		thread := s.TaskThreadRoot(ctx, out.From.MessageID)
+		body := "**Task:** " + out.From.Title
+		if out.From.Body != "" {
+			body += "\n\n" + out.From.Body
+		}
+		body += "\n\n_Moved here from team **" + m.FromTeam + "**; its earlier discussion is in [#" + out.From.Room + "](/r/" + out.From.Room + "/t/" + thread + ")._"
+		p := m.Announce
+		p.RoomID, p.Body, p.ThreadID, p.AssetIDs, p.NoHop = m.RoomID, body, "", nil, true
+		msg, err := s.PostMessage(ctx, p, lim)
+		if err != nil {
+			return out, err
+		}
+		msgID = msg.ID
+		out.Reannounced = true
+	}
+	err = s.tx(ctx, func(tx pgx.Tx) error {
+		var team, room string
+		var keepAssignee, keepClaim bool
+		err := tx.QueryRow(ctx, `SELECT team_id, room_id,
+				assignee_member_id IS NULL OR (EXISTS (SELECT 1 FROM team_members x WHERE x.team_id = $2 AND x.member_id = t.assignee_member_id)
+					AND EXISTS (SELECT 1 FROM room_members x WHERE x.room_id = $3 AND x.member_id = t.assignee_member_id)),
+				claimed_member_id IS NULL OR EXISTS (SELECT 1 FROM team_members x WHERE x.team_id = $2 AND x.member_id = t.claimed_member_id)
+			FROM tasks t WHERE id = $1 FOR UPDATE`, out.From.ID, m.ToTeamID, m.RoomID).Scan(&team, &room, &keepAssignee, &keepClaim)
+		if err != nil {
+			return notFound(err)
+		}
+		if team != out.From.TeamID || room != out.From.RoomID {
+			return ErrMovedMeanwhile
+		}
+		if _, err := tx.Exec(ctx, `UPDATE tasks SET team_id = $2, room_id = $3, message_id = $4,
+				assignee_member_id = CASE WHEN $5 THEN assignee_member_id END,
+				assignee_key_id = CASE WHEN $5 THEN assignee_key_id END,
+				claimed_member_id = CASE WHEN $6 THEN claimed_member_id END,
+				claimed_key_id = CASE WHEN $6 THEN claimed_key_id END,
+				status = CASE WHEN NOT $6 AND status = 'claimed' THEN 'open' ELSE status END,
+				updated_at = now()
+			WHERE id = $1`, out.From.ID, m.ToTeamID, m.RoomID, msgID, keepAssignee, keepClaim); err != nil {
+			return err
+		}
+		if !keepAssignee {
+			out.ClearedAssignee = out.From.Assignee
+		}
+		if !keepClaim {
+			out.ClearedClaim = out.From.ClaimedBy
+		}
+		ts, err := s.tasksWhere(ctx, tx, `t.id = $1`, out.From.ID)
+		if err != nil {
+			return err
+		}
+		out.Task = ts[0]
+		if _, err := emit(ctx, tx, m.RoomID, "", "task.updated", out.Task); err != nil {
+			return err
+		}
+		if out.From.RoomID != m.RoomID {
+			_, err = emit(ctx, tx, out.From.RoomID, "", "task.updated", out.Task)
+		}
+		return err
+	})
+	return out, err
+}
+
+// TaskThreadRoot is the message whose thread holds a task's discussion:
+// its announcement, or the thread the announcement was posted in.
+func (s *Store) TaskThreadRoot(ctx context.Context, messageID string) string {
+	var parent *string
+	if err := s.Pool.QueryRow(ctx, `SELECT thread_id::text FROM messages WHERE id = $1`, messageID).Scan(&parent); err == nil && parent != nil {
+		return *parent
+	}
+	return messageID
+}

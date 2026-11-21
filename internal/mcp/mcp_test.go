@@ -342,6 +342,17 @@ func TestMCPTools(t *testing.T) {
 	if res := call(t, cs, "create_task", map[string]any{"title": "Nowhere"}); !res.IsError {
 		t.Fatal("create_task without team or room accepted")
 	}
+	// Moving tasks to another team (0021): one, then the rest.
+	ops := e.TeamRoom(alex, "Ops")
+	if s := ok(t, call(t, cs, "move_task", map[string]any{"task_id": task.Task.ID, "team": *ops.Team})); !strings.Contains(s, `"team": "`+*ops.Team+`"`) || !strings.Contains(s, `"room": "`+ops.Slug+`"`) {
+		t.Fatalf("move_task %s", s)
+	}
+	if res := call(t, cs, "move_task", map[string]any{"task_id": task.Task.ID}); !res.IsError {
+		t.Fatal("move_task without team accepted")
+	}
+	if s := ok(t, call(t, cs, "move_tasks", map[string]any{"from": *rm.Team, "team": *ops.Team, "status": "open"})); !strings.Contains(s, "By team") || !strings.Contains(s, `"skipped": []`) {
+		t.Fatalf("move_tasks %s", s)
+	}
 	// Edit, delete.
 	ok(t, call(t, cs, "edit_message", map[string]any{"message_id": posted.Message.ID, "body": "edited"}))
 	ok(t, call(t, cs, "delete_asset", map[string]any{"asset_id": zip.Asset.ID}))

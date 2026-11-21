@@ -134,6 +134,8 @@ func (w *Watcher) Handle(ctx context.Context, ev client.Event) {
 		return
 	}
 	if w.Team != "" && w.Team != t.Team && w.Team != t.TeamID {
+		// Not this watcher's team, but it may have been until it moved.
+		w.remove(t.ID)
 		return
 	}
 	if ev.Type == "task.deleted" {
@@ -154,12 +156,23 @@ func (w *Watcher) Handle(ctx context.Context, ev client.Event) {
 		}
 		return
 	}
+	if w.Team != "" && w.Team != out.Task.Team && w.Team != out.Task.TeamID {
+		w.remove(t.ID)
+		return
+	}
 	w.mu.Lock()
 	wrote, err := w.Mirror.Put(out.Task)
+	var moved bool
+	if err == nil {
+		// A task that moved team leaves its file in the old team's folder.
+		moved, err = w.Mirror.RemoveStale(out.Task)
+	}
 	w.mu.Unlock()
 	switch {
 	case err != nil:
 		w.logf("tasks: writing task %s: %v", ShortID(t.ID), err)
+	case moved:
+		w.logf("tasks: %s %s (%s, moved from another team)", ev.Type, w.Mirror.Path(out.Task), out.Task.Status)
 	case wrote:
 		w.logf("tasks: %s %s (%s)", ev.Type, w.Mirror.Path(out.Task), out.Task.Status)
 	}

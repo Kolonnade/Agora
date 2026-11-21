@@ -91,6 +91,8 @@ type teamData struct {
 	PMChoices []roomChoice
 	Lull      int
 	PMError   string
+	// Moving every task (or those with a status) to another team.
+	MoveError string
 }
 
 func (u *UI) teamPage(w http.ResponseWriter, r *http.Request, v *viewer) {
@@ -157,7 +159,7 @@ func (u *UI) renderTeam(w http.ResponseWriter, r *http.Request, v *viewer, statu
 	if d.Lull == 0 && d.PMError == "" {
 		d.Lull = t.LullMinutes
 	}
-	board := u.taskBoard(r, v, rc, tasks, d.URL, form)
+	board := u.taskBoard(r, v, rc, t.ID, tasks, d.URL, form)
 	// A task is announced in one of the team's rooms; offer those the
 	// viewer is in.
 	for _, tr := range t.Rooms {
@@ -183,6 +185,9 @@ func (u *UI) renderTeam(w http.ResponseWriter, r *http.Request, v *viewer, statu
 	if status == http.StatusOK {
 		p.Notice = flashNotice(r)
 	}
+	// Live: task events from the team's rooms update the board.
+	cursor, _ := u.st.LatestEventID(ctx)
+	p.Live = &liveData{Cursor: cursor, MeID: v.M.ID, Me: v.M.Handle, Page: "team"}
 	u.render(w, r, status, "team", p)
 }
 
@@ -304,6 +309,42 @@ func (u *UI) createTeamTask(w http.ResponseWriter, r *http.Request, v *viewer) {
 		return
 	}
 	http.Redirect(w, r, teamURL(r.PathValue("team"))+"?done=created", http.StatusSeeOther)
+}
+
+// moveTeamTasks is the team page's "Move tasks" card: every task (or those
+// with a status) the viewer may move goes to another of their teams.
+func (u *UI) moveTeamTasks(w http.ResponseWriter, r *http.Request, v *viewer) {
+	in := map[string]any{"from": r.PathValue("team"), "team": strings.TrimSpace(r.PostFormValue("team"))}
+	if s := r.PostFormValue("status"); s != "" {
+		in["status"] = s
+	}
+	if in["team"] == "" {
+		u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{MoveError: "Choose a team to move the tasks to."}, taskForm{})
+		return
+	}
+	res := u.apiCall(r, "POST", "/api/v1/tasks/move", in)
+	if !res.OK() {
+		if res.Status == http.StatusNotFound || res.Status == http.StatusForbidden {
+			u.apiFailure(w, r, res)
+			return
+		}
+		u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{MoveError: res.Message()}, taskForm{})
+		return
+	}
+	var out struct {
+		Moved   []store.Task `json:"moved"`
+		Skipped []struct {
+			Task    store.Task `json:"task"`
+			Message string     `json:"message"`
+		} `json:"skipped"`
+	}
+	_ = res.Decode(&out)
+	if len(out.Skipped) > 0 {
+		msg := plural(int64(len(out.Moved)), "task", "tasks") + " moved; " + plural(int64(len(out.Skipped)), "task was", "tasks were") + " not moved: " + out.Skipped[0].Message
+		u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{MoveError: msg}, taskForm{})
+		return
+	}
+	http.Redirect(w, r, teamURL(r.PathValue("team"))+"?done=tasks-moved", http.StatusSeeOther)
 }
 
 // roomTeam is the room settings' Team card: link the room to one of the

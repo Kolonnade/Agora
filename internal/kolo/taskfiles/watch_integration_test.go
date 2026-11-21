@@ -107,3 +107,58 @@ func TestWatcherFollowsTasks(t *testing.T) {
 		t.Fatalf("announcement after delete %+v", msgs.Messages)
 	}
 }
+
+// TestWatcherFollowsMoves (0021): a task moved to another team leaves its
+// old team's folder for the new one's; a watcher of the old team only drops
+// it, and one of the new team picks it up.
+func TestWatcherFollowsMoves(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	alex := e.Member("alex")
+	alpha := e.TeamRoom(alex, "Alpha")
+	beta := e.TeamRoom(alex, "Beta")
+	_, key := e.AgentKey(alex, "fizz")
+	var out struct {
+		Task store.Task `json:"task"`
+	}
+	e.As(alex).Do("POST", "/api/v1/tasks", map[string]any{"room": alpha.Slug, "title": "Moving on"}).Expect(t, http.StatusCreated).JSON(t, &out)
+	tk := out.Task
+	e.As(alex).Do("POST", "/api/v1/tasks", map[string]any{"room": alpha.Slug, "title": "Staying"}).Expect(t, http.StatusCreated)
+
+	base := t.TempDir()
+	run := func(dir, team string) func() {
+		w := &taskfiles.Watcher{Client: client.New(e.URL, key), Mirror: &taskfiles.Mirror{Root: filepath.Join(base, dir)}, Team: team, Resync: time.Hour, Logf: t.Logf}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- w.Run(ctx) }()
+		return func() {
+			cancel()
+			if err := <-done; err != nil {
+				t.Errorf("watcher: %v", err)
+			}
+		}
+	}
+	exists := func(dir, team string) bool {
+		_, err := os.Stat(filepath.Join(base, dir, team, taskfiles.ShortID(tk.ID)+".md"))
+		return err == nil
+	}
+	defer run("all", "")()
+	defer run("alpha", *alpha.Team)()
+	defer run("beta", *beta.Team)()
+	tu.Eventually(t, 5*time.Second, "files at start", func() bool { return exists("all", *alpha.Team) && exists("alpha", *alpha.Team) })
+
+	e.As(alex).Do("PATCH", "/api/v1/tasks/"+tk.ID, map[string]any{"team": *beta.Team}).Expect(t, http.StatusOK)
+	tu.Eventually(t, 5*time.Second, "file moved to the new team's folder", func() bool {
+		return exists("all", *beta.Team) && !exists("all", *alpha.Team) && !exists("alpha", *alpha.Team) && exists("beta", *beta.Team)
+	})
+	// The old team's folder keeps its other task.
+	if es, err := os.ReadDir(filepath.Join(base, "all", *alpha.Team)); err != nil || len(es) != 1 {
+		t.Fatalf("alpha folder %v %v", es, err)
+	}
+	// Moved back with the last task: the emptied folder goes.
+	e.As(alex).Do("POST", "/api/v1/tasks/move", map[string]any{"from": *alpha.Team, "team": *beta.Team}).Expect(t, http.StatusOK)
+	tu.Eventually(t, 5*time.Second, "alpha folder removed", func() bool {
+		_, err := os.Stat(filepath.Join(base, "all", *alpha.Team))
+		es, _ := os.ReadDir(filepath.Join(base, "all", *beta.Team))
+		return os.IsNotExist(err) && len(es) == 2
+	})
+}

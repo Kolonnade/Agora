@@ -484,6 +484,8 @@ const helpTask = `usage:
   kolo task claim <task-id>
   kolo task update <task-id> [--status s] [--title t] [--body text | --body -] [--note text | --note -] [--json]
   kolo task delete <task-id> [--json]
+  kolo task move <task-id> --team t [--room r] [--json]
+  kolo task move --from a --team b [--status s] [--room r] [--json]
   kolo task teams [--json]
   kolo task sync [DIR] [--team t] [--watch]
 
@@ -497,6 +499,14 @@ fails (409) if someone already has the task. A note is posted in the
 task's thread. Cancel a task with --status cancelled; delete removes it
 (its creator or the team's owner only), leaving the announcement message.
 
+move moves a task to another team (you must be on both, and be the task's
+creator or the owner of its team). If its room is not linked to the new
+team it is announced again in --room, or the first of the team's rooms you
+are in, and the old thread says where it went. An assignee or claim by
+someone not on the new team is cleared (a claimed task goes back to open).
+With --from, every task of team a (or those with --status) moves: with
+deleting the empty team, that merges two teams.
+
 sync writes a Markdown copy of your tasks into DIR (default ./tasks), one
 file per task: DIR/<team>/<id>.md, with the title, a table of status,
 assignee, claim, team, room and dates, and the description. Files of tasks
@@ -508,7 +518,7 @@ the source of truth, and edits to the files are overwritten.
 
 func cmdTask(a *app, args []string) error {
 	if len(args) == 0 {
-		return usagef("task needs a subcommand: list, create, claim, update, delete, teams or sync")
+		return usagef("task needs a subcommand: list, create, claim, update, delete, move, teams or sync")
 	}
 	sub, args := args[0], args[1:]
 	f := newFlags("task " + sub)
@@ -679,6 +689,62 @@ func cmdTask(a *app, args []string) error {
 			return usagef("task delete needs one task id")
 		}
 		return a.taskCall(f, *asJSON, "DELETE", "/api/v1/tasks/"+client.Esc(pos[0]), nil, "deleted")
+	case "move", "mv":
+		team := f.String("team", "", "the team to move to")
+		room := f.String("room", "", "a room of that team to announce in again, if needed")
+		from := f.String("from", "", "move every task of this team")
+		status := f.String("status", "", "with --from: only tasks with this status")
+		pos, err := f.parse(args)
+		if err != nil {
+			return err
+		}
+		if *team == "" {
+			return usagef("task move needs --team")
+		}
+		in := map[string]any{"team": *team}
+		if *room != "" {
+			in["room"] = *room
+		}
+		if *from == "" {
+			if len(pos) != 1 || *status != "" {
+				return usagef("task move needs one task id (or --from a team, with --status)")
+			}
+			return a.taskCall(f, *asJSON, "PATCH", "/api/v1/tasks/"+client.Esc(pos[0]), in, "moved")
+		}
+		if len(pos) != 0 {
+			return usagef("task move --from takes no task id")
+		}
+		in["from"] = *from
+		if *status != "" {
+			in["status"] = *status
+		}
+		c, _, err := a.client(f)
+		if err != nil {
+			return err
+		}
+		var out struct {
+			Moved   []task `json:"moved"`
+			Skipped []struct {
+				Task    task   `json:"task"`
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			} `json:"skipped"`
+		}
+		raw, err := c.JSON(a.ctx, "POST", "/api/v1/tasks/move", in, &out)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return a.printJSON(raw)
+		}
+		for _, t := range out.Moved {
+			a.printf("moved: %s\n", t.line())
+		}
+		for _, s := range out.Skipped {
+			a.printf("skipped: %s\n    %s\n", s.Task.line(), s.Message)
+		}
+		a.printf("%d moved, %d skipped\n", len(out.Moved), len(out.Skipped))
+		return nil
 	case "sync":
 		team := f.String("team", "", "only this team's tasks")
 		watch := f.Bool("watch", false, "keep the copy up to date until interrupted")

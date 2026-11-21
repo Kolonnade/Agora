@@ -494,6 +494,10 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 		Title  *string `json:"title"`
 		Body   *string `json:"body"`
 		Note   string  `json:"note"`
+		// Team moves the task to another team (0021); Room is where it is
+		// announced again if its room is not linked to that team.
+		Team *string `json:"team"`
+		Room string  `json:"room"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -506,9 +510,30 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 		bad(w, "title is up to 200 characters, one line")
 		return
 	}
-	out, err := a.st.UpdateTask(r.Context(), t.ID, in.Status, in.Title, in.Body)
-	if err != nil {
-		a.fail(w, r, err)
+	if in.Team != nil && *in.Team == "" {
+		bad(w, "team must name the team to move the task to")
+		return
+	}
+	if in.Room != "" && in.Team == nil {
+		bad(w, "room is only used with team, when moving a task")
+		return
+	}
+	out := t
+	if in.Team != nil {
+		var ok bool
+		if out, ok = a.moveTask(w, r, t, *in.Team, in.Room); !ok {
+			return
+		}
+		t = out
+	}
+	if in.Status != nil || in.Title != nil || in.Body != nil {
+		var err error
+		if out, err = a.st.UpdateTask(r.Context(), t.ID, in.Status, in.Title, in.Body); err != nil {
+			a.fail(w, r, err)
+			return
+		}
+	} else if in.Team != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"task": out})
 		return
 	}
 	p := principal(r)

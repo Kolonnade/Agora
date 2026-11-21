@@ -15,6 +15,23 @@
         {{if not .Board.Action}}<p class="hint">To create tasks here, link a room you are in to this team, from the room's settings. Tasks are announced and discussed in a room.</p>{{end}}
       </div>
 
+      {{if and .Board.MoveTo .Board.Rows}}<section class="card" aria-labelledby="s-team-move-title" id="s-team-move">
+        <div class="card-head"><h2 class="card-title" id="s-team-move-title">Move tasks to another team</h2></div>
+        <form class="card-body stack" method="post" action="{{.URL}}/move">
+          <p class="measure">Moves every task of {{.Team.Name}}{{if not .IsOwner}} that you created{{end}}, or only those with one status, to another of your teams. To merge two teams, move all the tasks and then delete the empty team. A task whose room is not one of the other team's rooms is announced again in one of them, and its old thread says where it went.</p>
+          <div class="field">
+            <label class="label" for="move-team">To team</label>
+            <select class="select" id="move-team" name="team"{{if .MoveError}} aria-invalid="true" aria-describedby="move-team-error"{{end}}>{{range .Board.MoveTo}}<option value="{{.Slug}}">{{.Name}}</option>{{end}}</select>
+            {{if .MoveError}}<span class="field-error" id="move-team-error">{{.MoveError}}</span>{{end}}
+          </div>
+          <div class="field">
+            <label class="label" for="move-status">Tasks</label>
+            <select class="select" id="move-status" name="status"><option value="">All</option>{{range .Board.Statuses}}<option value="{{.}}">{{.}}</option>{{end}}</select>
+          </div>
+          <div><button class="btn btn-primary" type="submit">Move tasks</button></div>
+        </form>
+      </section>{{end}}
+
       <section class="card" aria-labelledby="s-team-rooms">
         <div class="card-head"><h2 class="card-title" id="s-team-rooms">Rooms · {{len .Rooms}}</h2></div>
         <div class="card-body stack-sm">

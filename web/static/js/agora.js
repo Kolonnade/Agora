@@ -1177,6 +1177,28 @@
     });
   }
 
+  // A task board (a room's Tasks tab or a team page) lists one team's tasks,
+  // from any of its rooms. A task moved to another team leaves it; a task
+  // that arrives (moved here, or new) reloads it, unless a form on the page
+  // is being filled in.
+  var board = $('[data-task-board]');
+  function boardTask(t) {
+    if (!board || !t || !t.id) { return; }
+    var rows = $$('.task-row[data-task-id="' + t.id + '"]');
+    if (t.team_id !== attr(board, 'data-task-board')) {
+      each(rows, remove);
+      return;
+    }
+    if (rows.length) {
+      updateTask(t);
+      return;
+    }
+    var a = d.activeElement;
+    var busy = (a && a.form) || $$('details.confirm[open]').length > 0;
+    var title = $('#task-title');
+    if (!busy && !(title && title.value)) { window.location.reload(); }
+  }
+
   // ── agents at work ─────────────────────────────────────────────────────
   // agent.run events say when an agent is queued, working, done or failed.
   var mainWork = $('[data-agent-work]');
@@ -1366,6 +1388,7 @@
           updateTask(data);
           if (data.message_id) { refreshMessage(data.message_id); }
         }
+        boardTask(data);
         break;
       case 'task.deleted':
         if (here) {

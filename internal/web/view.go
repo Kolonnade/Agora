@@ -253,6 +253,7 @@ type taskView struct {
 	Updated           string
 	Room              string // the room it was announced in
 	Editable          bool   // the viewer is on its team
+	MoveAction        string // the "Move to team" form, when the viewer may move it
 }
 
 type whoLine struct {

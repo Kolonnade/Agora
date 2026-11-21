@@ -158,3 +158,39 @@ func TestMirrorDoesNotFollowSymlinks(t *testing.T) {
 		t.Fatalf("wrote through a symlinked root: %v", es)
 	}
 }
+
+func TestMirrorRemoveStale(t *testing.T) {
+	m := &Mirror{Root: t.TempDir()}
+	tk := Task{ID: "0b8f1c2e-1111-4222-8333-944455556666", Team: "alpha", Title: "Moving"}
+	other := Task{ID: "7c8f1c2e-1111-4222-8333-944455557777", Team: "alpha", Title: "Staying"}
+	for _, x := range []Task{tk, other} {
+		if _, err := m.Put(x); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mine := filepath.Join(m.Root, "beta", "notes.md")
+	if err := os.MkdirAll(filepath.Dir(mine), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mine, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := m.RemoveStale(tk); err != nil || removed {
+		t.Fatalf("nothing stale yet: %v %v", removed, err)
+	}
+	tk.Team = "beta"
+	if _, err := m.Put(tk); err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := m.RemoveStale(tk); err != nil || !removed {
+		t.Fatalf("stale copy: %v %v", removed, err)
+	}
+	if _, err := os.Stat(filepath.Join(m.Root, "alpha", FileName(tk))); !os.IsNotExist(err) {
+		t.Fatalf("old copy still there: %v", err)
+	}
+	for _, p := range []string{m.Path(tk), m.Path(other), mine} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("%s: %v", p, err)
+		}
+	}
+}

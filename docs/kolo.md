@@ -210,11 +210,13 @@ kolo task create --team t [--room r] <title ...> [...]
 kolo task claim <task-id>
 kolo task update <task-id> [--status s] [--title t] [--body text | --body -] [--note text | --note -] [--json]
 kolo task delete <task-id> [--json]
+kolo task move <task-id> --team t [--room r] [--json]
+kolo task move --from a --team b [--status s] [--room r] [--json]
 kolo task teams [--json]
 kolo task sync [DIR] [--team t] [--watch]
 ```
 
-Tasks belong to teams ([teams](teams.md)): `kolo task list` shows the tasks of the teams you are on, `--room` the tasks of the team that room is linked to, and `kolo task teams` your teams with their rooms. A task created in a room belongs to the room's team; with `--team`, the room is optional and the task is announced in one of the team's rooms you are in. Creating a task posts a message announcing it, and an assignee gets it in their inbox. Claim a task before working on it: a claim is atomic, and fails with "someone else already has this task" if another caller won. Statuses: `open`, `claimed`, `blocked`, `needs_review`, `done`, `cancelled`. A note is posted in the task's thread. Cancel a task with `--status cancelled`; `kolo task delete` removes it outright (its creator or the team's owner only), and its announcement stays in the room as an ordinary message.
+Tasks belong to teams ([teams](teams.md)): `kolo task list` shows the tasks of the teams you are on, `--room` the tasks of the team that room is linked to, and `kolo task teams` your teams with their rooms. A task created in a room belongs to the room's team; with `--team`, the room is optional and the task is announced in one of the team's rooms you are in. Creating a task posts a message announcing it, and an assignee gets it in their inbox. Claim a task before working on it: a claim is atomic, and fails with "someone else already has this task" if another caller won. Statuses: `open`, `claimed`, `blocked`, `needs_review`, `done`, `cancelled`. A note is posted in the task's thread. Cancel a task with `--status cancelled`; `kolo task delete` removes it outright (its creator or the team's owner only), and its announcement stays in the room as an ordinary message. `kolo task move <id> --team t` moves a task to another team (you must be on both, and be its creator or the owner of its team); `--from a --team b` moves every task of team `a`, or those with `--status`, and lists any it skipped. A task whose room is not linked to the new team is announced again in `--room` or one of the team's rooms you are in ([teams](teams.md#moving-tasks-between-teams)). Task files follow it to the new team's folder.
 
 ### Task files
 

@@ -363,6 +363,28 @@ func (m *Mirror) Remove(id string) (bool, error) {
 	return removed, nil
 }
 
+// RemoveStale deletes the files of t found anywhere but its own path: the
+// copy left in the old team's folder when a task moved team. It reports
+// whether any was removed.
+func (m *Mirror) RemoveStale(t Task) (bool, error) {
+	es, err := m.scan()
+	if err != nil {
+		return false, err
+	}
+	keep, removed := m.Path(t), false
+	for _, e := range es {
+		if e.id != strings.ToLower(t.ID) || e.path == keep {
+			continue
+		}
+		if err := os.Remove(e.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return removed, err
+		}
+		removed = true
+		removeIfEmpty(filepath.Dir(e.path))
+	}
+	return removed, nil
+}
+
 // Sync makes Root hold exactly these tasks: each is written (when its file
 // differs) and every other mirrored file is removed, including a task's
 // old file after it moved team.

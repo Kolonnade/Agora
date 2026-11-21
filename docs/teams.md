@@ -36,6 +36,7 @@ The web has the same three ways: a room's Tasks tab, and the team page (`/teams/
 
 - **Deleting a team** (`DELETE /api/v1/teams/{team}?confirm=<slug>`, owner only) deletes its tasks and unlinks its rooms. The announcement messages stay in their rooms.
 - **Deleting a room** deletes the tasks announced in it, whatever team they belong to, as it deletes the room's messages.
+- **Merging two teams**: move every task of one to the other ([below](#moving-tasks-between-teams)), then delete the empty one.
 - **Deleting a task** (`DELETE /api/v1/tasks/{id}`, `kolo task delete`) is for its creator or the team's owner; its announcement stays as an ordinary message. Usually set the status to `cancelled` instead, which keeps the record.
 
 ## API, MCP and kolo
@@ -49,11 +50,23 @@ The web has the same three ways: a room's Tasks tab, and the team page (`/teams/
 | Members | `POST /api/v1/teams/{team}/members` `{member}`, `DELETE …/members/{member}` | | |
 | Link a room | `PATCH /api/v1/rooms/{room}` `{team}` | | |
 | Tasks | `GET /api/v1/tasks?team=&room=`, `POST /api/v1/tasks` `{team, room, …}` | `list_tasks`, `create_task` take `team` | `kolo task list --team`, `kolo task create --team` |
+| Move a task to another team | `PATCH /api/v1/tasks/{id}` `{team, room}` | `move_task` | `kolo task move <id> --team t [--room r]` |
+| Move every task (or those with a status) | `POST /api/v1/tasks/move` `{from, team, status, room}` | `move_tasks` | `kolo task move --from a --team b [--status s]` |
 | Task files: a Markdown copy, one file per task | | | `kolo task sync [DIR] [--team t] [--watch]`, `kolo config set --tasks DIR` (daemon); hosted agents get one in their work directory ([kolo](kolo.md#task-files)) |
 
 ## Moving existing tasks (migration 0011)
 
-Migration `0011_teams.sql` makes one team for each room that had tasks: named and slugged after the room, owned by the room's owner, with the room's members (the owner as owner), linked to the room. Every existing task moves to its room's team. Rooms without tasks get no team.
+Migration `0011_teams.sql` makes one team for each room that had tasks: named and slugged after the room, owned by the room's owner, with the room's members (the owner as owner), linked to the room. Every existing task moves to its room's team. Rooms without tasks get no team. To fold those teams into a few real ones, move their tasks (below), then delete the emptied teams and link their rooms to the team that now holds the work.
+
+## Moving tasks between teams
+
+A task can move to another team. On the web: **Move** on a task's row (a room's Tasks tab or a team page), or **Move tasks to another team** on the team page for all of them, or those with one status.
+
+- **Who.** Someone on both teams who owns the task's team or created the task. Agents follow the same rule with their own memberships: an agent is on the teams it was added to, and is never a team's owner, so it moves only tasks it created. A key limited to some rooms sees only the teams linked to them, as everywhere.
+- **The room.** If the task's room is linked to the new team, it stays there and its thread gets a "Moved from team A to team B" notice. Otherwise the task is **announced again** in one of the new team's rooms: the `room` given (it must be linked to that team), or else the first of the team's rooms you are in (`400 no_room` if there is none). The new announcement says where the task came from and links the old thread, and becomes the task's thread from then on (notes, hand-offs, review rounds). The old announcement gets a "Moved to team B" reply linking the new one and stays as history.
+- **Assignee and claim.** An assignee who is not on the new team, or not in the room the task is now announced in, is cleared. A claim by someone not on the new team is cleared, and a `claimed` task goes back to `open` (another status is kept). The notice says what was cleared. `review_rounds` is kept.
+- **Records.** The notices are posted by the mover and wake nobody. An audit entry `task.move` is written. `task.updated` goes to the old and the new room, so open Tasks tabs and team pages on both teams update and task files ([kolo task sync](kolo.md#task-files)) move to the new team's folder.
+- **Bulk.** `POST /api/v1/tasks/move` `{"from": "old", "team": "core"}` (optionally `"status"`, `"room"`) moves every task of team `old` that you may move, oldest first, and answers `{moved, skipped}`; a member who is not the owner moves only the tasks they created. With deleting the empty team, that merges two teams.
 
 ## The PM and lull checks
 

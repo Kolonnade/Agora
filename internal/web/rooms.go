@@ -90,6 +90,10 @@ type tasksData struct {
 	Rooms    []roomChoice
 	// NoTasks explains why a room has no tasks: no team, or not on it.
 	NoTasks *noTasks
+	// TeamID is the team whose tasks these are. MoveTo are the viewer's
+	// other teams, which a task here may be moved to (0021).
+	TeamID string
+	MoveTo []roomChoice
 }
 
 type roomChoice struct {
@@ -126,12 +130,24 @@ func validTaskStatus(s string) bool {
 }
 
 // taskBoard builds the task list with its filters; base is the page's URL.
-func (u *UI) taskBoard(r *http.Request, v *viewer, rc *roomContext, tasks []store.Task, base string, form taskForm) *tasksData {
+func (u *UI) taskBoard(r *http.Request, v *viewer, rc *roomContext, teamID string, tasks []store.Task, base string, form taskForm) *tasksData {
 	sel := r.URL.Query().Get("status")
 	if !validTaskStatus(sel) {
 		sel = ""
 	}
-	d := &tasksData{Status: sel, Form: form, Statuses: store.TaskStatuses, MeHandle: v.M.Handle}
+	d := &tasksData{Status: sel, Form: form, Statuses: store.TaskStatuses, MeHandle: v.M.Handle, TeamID: teamID}
+	// A task moves to another of the viewer's teams if they own its team
+	// or created it; the API decides, this only offers it.
+	owner := false
+	if teams, err := u.st.TeamsFor(r.Context(), v.M.ID); err == nil {
+		for _, t := range teams {
+			if t.ID == teamID {
+				owner = t.Role == "owner"
+			} else {
+				d.MoveTo = append(d.MoveTo, roomChoice{Slug: t.Slug, Name: t.Name})
+			}
+		}
+	}
 	counts := map[string]int{}
 	for _, t := range tasks {
 		counts[t.Status]++
@@ -152,6 +168,9 @@ func (u *UI) taskBoard(r *http.Request, v *viewer, rc *roomContext, tasks []stor
 		}
 		tv := u.taskView(v, rc, t, false)
 		tv.Next = next
+		if tv.Editable && len(d.MoveTo) > 0 && (owner || t.CreatedBy == v.M.Handle) {
+			tv.MoveAction = "/tasks/" + t.ID + "/move"
+		}
 		if tv.Closed {
 			closed = append(closed, tv)
 		} else {
@@ -198,7 +217,7 @@ func (u *UI) renderTasks(w http.ResponseWriter, r *http.Request, v *viewer, stat
 	var d *tasksData
 	switch {
 	case rc.Team != nil:
-		d = u.taskBoard(r, v, rc, rc.Tasks, base+"/tasks", form)
+		d = u.taskBoard(r, v, rc, rc.Team.ID, rc.Tasks, base+"/tasks", form)
 		d.Action = base + "/tasks"
 		if len(d.Rows) == 0 && d.Empty == "" {
 			d.Empty = "Team " + rc.Team.Name + " has no tasks yet. Create one below, or use “Make this a task” on a message."
@@ -324,6 +343,24 @@ func (u *UI) claimTask(w http.ResponseWriter, r *http.Request, v *viewer) {
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
+// moveTask is a task row's "Move to team" form. The task is announced
+// again in one of the new team's rooms (the API's default) when its room is
+// not linked to that team.
+func (u *UI) moveTask(w http.ResponseWriter, r *http.Request, v *viewer) {
+	next := localNext(r.PostFormValue("next"), tasksHome(r))
+	team := strings.TrimSpace(r.PostFormValue("team"))
+	if team == "" {
+		http.Redirect(w, r, next, http.StatusSeeOther)
+		return
+	}
+	res := u.apiCall(r, "PATCH", "/api/v1/tasks/"+url.PathEscape(r.PathValue("id")), map[string]any{"team": team})
+	if !res.OK() {
+		u.apiFailure(w, r, res)
+		return
+	}
+	http.Redirect(w, r, addQuery(next, "done", "moved"), http.StatusSeeOther)
+}
+
 func (u *UI) setTaskStatus(w http.ResponseWriter, r *http.Request, v *viewer) {
 	next := localNext(r.PostFormValue("next"), tasksHome(r))
 	status := r.PostFormValue("status")
@@ -372,6 +409,10 @@ func flashNotice(r *http.Request) *notice {
 	switch r.URL.Query().Get("done") {
 	case "created":
 		return &notice{Kind: "success", Title: "Task created.", Text: "It is posted in the room, and its assignee, if any, was notified."}
+	case "moved":
+		return &notice{Kind: "success", Title: "Task moved.", Text: "Its old thread says where it went. If its room is not one of the new team's, it was announced again in one of that team's rooms."}
+	case "tasks-moved":
+		return &notice{Kind: "success", Title: "Tasks moved.", Text: "Each task's old thread says where it went."}
 	case "team-created":
 		return &notice{Kind: "success", Title: "Team created.", Text: "Add people and agents, then link a room to it so its tasks have somewhere to be discussed."}
 	case "team-linked":
