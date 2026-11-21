@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"io/fs"
 	"log/slog"
 	"mime/multipart"
 	"net/http"
@@ -26,6 +27,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/authz"
 	"github.com/Kolonnade/Agora/internal/db"
 	"github.com/Kolonnade/Agora/internal/store"
+	webroot "github.com/Kolonnade/Agora/web"
 )
 
 const testBase = "http://agora.test"
@@ -706,6 +708,63 @@ func TestPagesHaveNoInlineCode(t *testing.T) {
 	body := expect(t, e.get("/", store.Member{}), 200)
 	if m := bad.FindString(body); m != "" {
 		t.Errorf("landing contains %q", m)
+	}
+}
+
+// iconBtnTag matches the opening tag of an icon-only control.
+var iconBtnTag = regexp.MustCompile(`<(?:a|button|label)\s[^>]*class="(?:[^"]*\s)?icon-btn(?:\s[^"]*)?"[^>]*>`)
+
+// TestIconButtonsHaveTitles checks every icon-only control carries a title,
+// so hovering it shows what it does (issue 0017): an aria-label alone is read
+// by screen readers but never shown. It scans the template sources, the
+// script that builds the composer's remove buttons, and the rendered pages.
+func TestIconButtonsHaveTitles(t *testing.T) {
+	check := func(where, html string) int {
+		tags := iconBtnTag.FindAllString(html, -1)
+		for _, tag := range tags {
+			if !strings.Contains(tag, ` title="`) {
+				t.Errorf("%s: icon button without a title: %s", where, tag)
+			}
+		}
+		return len(tags)
+	}
+	names, err := fs.Glob(webroot.Files, "templates/*.html")
+	if err != nil || len(names) == 0 {
+		t.Fatalf("templates: %v %v", names, err)
+	}
+	seen := 0
+	for _, name := range names {
+		b, err := fs.ReadFile(webroot.Files, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen += check(name, string(b))
+	}
+	if seen < 10 {
+		t.Errorf("found only %d icon buttons in the templates; is the pattern stale?", seen)
+	}
+	js, err := fs.ReadFile(webroot.Files, "static/js/agora.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(js), "btn.title = 'Remove ' + name;") {
+		t.Error("agora.js: the composer's remove-file button has no title")
+	}
+
+	e := newEnv(t)
+	slug := e.createRoom(e.alex, "tips")
+	w := e.post("/r/"+slug+"/messages", e.alex, url.Values{"body": {"hello"}})
+	mid := strings.TrimPrefix(w.Header().Get("Location"), "/r/"+slug+"#m-")
+	e.post("/r/"+slug+"/team", e.alex, url.Values{"action": {"create"}})
+	for _, p := range []string{"/r/" + slug, "/r/" + slug + "/t/" + mid, "/r/" + slug + "/tasks", "/r/" + slug + "/pins",
+		"/r/" + slug + "/settings", "/teams", "/teams/" + slug, "/settings/keys", "/agents", "/settings/profile"} {
+		body := expect(t, e.get(p, e.alex), 200)
+		if n := check(p, body); n == 0 {
+			t.Errorf("%s: no icon buttons rendered", p)
+		}
+		if !strings.Contains(body, `aria-label="Sign out" title="Sign out"`) {
+			t.Errorf("%s: sign-out button has no tooltip", p)
+		}
 	}
 }
 

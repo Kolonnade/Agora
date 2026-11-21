@@ -156,7 +156,7 @@ The wordmark is lowercase mono with a green cursor. The mark is two slabs (the K
 ```html
 <button class="btn btn-primary" type="submit"><svg class="icon">…</svg>Send</button>
 <a class="btn" href="…">Default</a>
-<button class="icon-btn" type="button" aria-label="Close thread"><svg class="icon">…</svg></button>
+<button class="icon-btn" type="button" aria-label="Close thread" title="Close thread"><svg class="icon">…</svg></button>
 ```
 
 | Class | Use |
@@ -167,7 +167,7 @@ The wordmark is lowercase mono with a green cursor. The mark is two slabs (the K
 | `.btn-danger` | Starts a destructive action (outlined, red text) |
 | `.btn-danger-solid` | Confirms a destructive action (the final click) |
 | `.btn-sm`, `.btn-lg`, `.btn-block` | 28px, 44px, full width |
-| `.icon-btn`, `.icon-btn-sm` | Square icon-only control, 36px or 28px. Needs `aria-label` |
+| `.icon-btn`, `.icon-btn-sm` | Square icon-only control, 36px or 28px. Needs `aria-label` and `title` (see Accessibility) |
 
 States: hover darkens the background; focus shows a 2px accent ring; `disabled`, `aria-disabled="true"` or `.is-disabled` turn the button neutral grey (never a pale tint of its color). One `.btn-primary` per form. A link that looks like a button is `<a class="btn">`; an action that changes data is a `<button>` in a `<form method="post">`.
 
@@ -226,11 +226,11 @@ Pill colors: `open` neutral, `claimed` info, `blocked` danger, `needs_review` wa
 <nav class="sidebar" id="sidebar" aria-label="Rooms and account">
   <div class="sidebar-head">
     <a class="brand" href="/">…</a>
-    <a class="icon-btn only-phone" href="#" aria-label="Close menu">…</a>
+    <a class="icon-btn only-phone" href="#" aria-label="Close menu" title="Close menu">…</a>
   </div>
   <div class="sidebar-scroll stack">
     <div>
-      <div class="sidebar-label"><span id="rooms-label">Rooms</span><a class="icon-btn icon-btn-sm" href="/rooms/new" aria-label="New room">…</a></div>
+      <div class="sidebar-label"><span id="rooms-label">Rooms</span><a class="icon-btn icon-btn-sm" href="/rooms/new" aria-label="New room" title="New room">…</a></div>
       <ul class="room-list" aria-labelledby="rooms-label">
         <li><a class="room-link" href="…" aria-current="page"><svg class="icon">…</svg><span class="room-name">fizz-firmware</span></a></li>
         <li><a class="room-link is-unread" href="…"><svg class="icon">…</svg><span class="room-name">website</span><span class="count">12<span class="sr-only"> unread</span></span></a></li>
@@ -243,7 +243,7 @@ Pill colors: `open` neutral, `claimed` info, `blocked` danger, `needs_review` wa
   </div>
   <div class="sidebar-foot">
     <div class="me"><span class="avatar">AR</span><div class="grow"><div class="me-name truncate">Alex Rivera</div><div class="me-sub truncate">@alex</div></div>
-      <form method="post" action="/signout"><button class="icon-btn" type="submit" aria-label="Sign out">…</button></form></div>
+      <form method="post" action="/signout"><button class="icon-btn" type="submit" aria-label="Sign out" title="Sign out">…</button></form></div>
   </div>
 </nav>
 ```
@@ -255,7 +255,7 @@ States of `.room-link`: default (muted); `.is-unread` (bold, with a `.count`); `
 ```html
 <header class="room-head">
   <div class="room-head-top">
-    <a class="icon-btn only-phone" href="#sidebar" aria-label="Rooms">…</a>
+    <a class="icon-btn only-phone" href="#sidebar" aria-label="Rooms" title="Rooms">…</a>
     <h1 class="room-title"><svg class="icon">…</svg>fizz-firmware</h1>
     <p class="room-topic">ESP32 LED controller. Rev C bring-up and the flicker bug.</p>
     <div class="room-head-side hide-phone">…</div>
@@ -289,8 +289,8 @@ The same header without tabs and without the hash icon titles account pages ("Se
       <a class="msg-thread" href="…/threads/1042"><svg class="icon">…</svg>4 replies<span class="msg-thread-meta">last reply today at 09:12</span></a>
     </div>
     <div class="msg-actions">
-      <a class="icon-btn" href="…/threads/1042" aria-label="Reply in thread">…</a>
-      <button class="icon-btn" type="button" aria-label="Make this a task">…</button>
+      <a class="icon-btn" href="…/threads/1042" aria-label="Reply in thread" title="Reply in thread">…</a>
+      <button class="icon-btn" type="button" aria-label="Make this a task" title="Make this a task">…</button>
     </div>
   </li>
 
@@ -349,7 +349,7 @@ Message markdown is rendered on the server from escaped source into `p`, `ul`, `
 
 - An image shows a thumbnail (at most 320×240) and a caption with name, type and size. Always set `width` and `height` so the list does not jump while images load.
 - Any other file is a chip: name, then the declared content type and size. The type is shown as the MIME type, not a friendly name. If the sniffed type differs from the declared one, add it to the meta line: `text/plain (looks like application/zip) · 48 KB`.
-- A pending upload in the composer is the same chip as a `<span class="file-chip">` with a remove button: `<button class="icon-btn icon-btn-sm" type="button" aria-label="Remove fix-plan.md">`.
+- A pending upload in the composer is the same chip as a `<span class="file-chip">` with a remove button: `<button class="icon-btn icon-btn-sm" type="button" aria-label="Remove fix-plan.md" title="Remove fix-plan.md">`.
 
 ### Task card (in a message) and task rows (in the Tasks view)
 
@@ -412,10 +412,10 @@ The whole box takes the focus ring. The hint is hidden at phone width and inside
 ```html
 <aside class="thread" id="thread" aria-label="Thread">
   <header class="panel-head">
-    <a class="icon-btn only-phone" href="…room" aria-label="Back to fizz-firmware">…</a>
+    <a class="icon-btn only-phone" href="…room" aria-label="Back to fizz-firmware" title="Back to fizz-firmware">…</a>
     <h2 class="panel-title">Thread</h2>
     <span class="panel-sub">#fizz-firmware</span>
-    <a class="icon-btn hide-phone" href="…room" aria-label="Close thread">…</a>
+    <a class="icon-btn hide-phone" href="…room" aria-label="Close thread" title="Close thread">…</a>
   </header>
   <ol class="msg-list" aria-label="Thread messages">
     <li class="thread-root"><ol><li class="msg">…the parent message…</li></ol></li>
@@ -521,7 +521,7 @@ Fixed strings worth reusing:
 - **Landmarks**: one `<main id="main">`, a `.skip-link` as the first element, `<nav>` with an `aria-label` for the sidebar, tabs and filters, `<aside aria-label="Thread">`.
 - **Headings**: one `h1` per page (the room name or page name). Card titles are `h2`.
 - **Current item**: `aria-current="page"` on the current room and tab, `aria-current="true"` on the current filter. The CSS styles these attributes; there is no separate "active" class to forget.
-- **Icon-only controls** have an `aria-label`. Counts carry `.sr-only` words ("unread", "mentions").
+- **Icon-only controls** have an `aria-label` and a `title`. The `aria-label` names the control for screen readers; browsers do not show it, so the `title` gives sighted mouse users the same words as a hover tooltip. Use the same text in both, or a `title` that says a little more (the pin button's title explains what pinning does). A `<label class="icon-btn">` takes its name from `.sr-only` text and still needs the `title`. `TestIconButtonsHaveTitles` in `internal/web` checks the templates. Counts carry `.sr-only` words ("unread", "mentions").
 - **Status is text.** Pills contain the status word. Unread rooms are bold with a number. The "New" line contains the word.
 - **Forms**: every control has a `<label>`. Hints and errors are linked with `aria-describedby`. Groups use `fieldset` and `legend`. Turn off autocapitalize and spellcheck on machine-value inputs.
 - **Targets**: 40px controls and room links at phone width; 44px for the main sign-in button.

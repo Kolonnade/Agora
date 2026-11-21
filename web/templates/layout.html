@@ -54,7 +54,7 @@
 {{define "sidebar"}}<nav class="sidebar" id="sidebar" aria-label="Rooms and account">
   <div class="sidebar-head">
     {{template "brand" .}}
-    <a class="icon-btn only-phone" href="#" aria-label="Close menu" data-close-sidebar>{{icon "x"}}</a>
+    <a class="icon-btn only-phone" href="#" aria-label="Close menu" title="Close menu" data-close-sidebar>{{icon "x"}}</a>
   </div>
   <div class="sidebar-scroll stack">
     {{template "room-list" .Side}}
@@ -80,7 +80,7 @@
         <div class="me-name truncate">{{if .Me.Name}}{{.Me.Name}}{{else}}@{{.Me.Handle}}{{end}}</div>
         <div class="me-sub truncate">@{{.Me.Handle}}</div>
       </div>
-      <form method="post" action="/auth/logout"><button class="icon-btn" type="submit" aria-label="Sign out">{{icon "sign-out"}}</button></form>
+      <form method="post" action="/auth/logout"><button class="icon-btn" type="submit" aria-label="Sign out" title="Sign out">{{icon "sign-out"}}</button></form>
     </div>
   </div>
 </nav>{{end}}
@@ -93,7 +93,7 @@
 
 {{/* The room list, also served alone at /sidebar for live refresh. */}}
 {{define "room-list"}}<div id="room-list-wrap">
-      <div class="sidebar-label"><span id="rooms-label">Rooms</span><a class="icon-btn icon-btn-sm" href="/rooms/new" aria-label="New room"{{if eq .Section "new"}} aria-current="page"{{end}}>{{icon "plus"}}</a></div>
+      <div class="sidebar-label"><span id="rooms-label">Rooms</span><a class="icon-btn icon-btn-sm" href="/rooms/new" aria-label="New room" title="New room"{{if eq .Section "new"}} aria-current="page"{{end}}>{{icon "plus"}}</a></div>
       {{if .Rooms}}<ul class="room-list" aria-labelledby="rooms-label">
       {{range .Rooms}}<li><a class="room-link{{if or .Unread .Mentions}} is-unread{{end}}" href="/r/{{pathEscape .Slug}}" data-room-id="{{.ID}}" data-unread="{{.Unread}}" data-mentions="{{.Mentions}}"{{if .Current}} aria-current="page"{{end}}>{{icon "hash"}}<span class="room-name">{{.Name}}</span>{{if .Mentions}}<span class="count count-mention">@{{.Mentions}}<span class="sr-only"> mentions</span></span>{{else if .Unread}}<span class="count">{{.Unread}}<span class="sr-only"> unread</span></span>{{end}}</a></li>
       {{end}}</ul>{{else}}<p class="text-faint text-sm sidebar-empty">No rooms yet.</p>{{end}}
@@ -102,11 +102,11 @@
 {{/* Room header with tabs. */}}
 {{define "room-head"}}<header class="room-head">
     <div class="room-head-top">
-      <a class="icon-btn only-phone" href="#sidebar" aria-label="Rooms" data-open-sidebar>{{icon "menu"}}</a>
+      <a class="icon-btn only-phone" href="#sidebar" aria-label="Rooms" title="Rooms" data-open-sidebar>{{icon "menu"}}</a>
       <h1 class="room-title">{{icon "hash"}}<span data-room-name>{{.Room.Name}}</span></h1>
       <p class="room-topic" data-room-topic>{{if .Room.Topic}}{{.Room.Topic}}{{else}}No topic yet.{{end}}</p>
       <div class="room-head-side hide-phone"><a class="side-count" href="/r/{{pathEscape .Room.Slug}}/settings#s-members">{{icon "users"}}{{plural (int64 .Room.Members) "member" "members"}}</a><a class="btn btn-sm" href="/r/{{pathEscape .Room.Slug}}/settings#s-agents">{{icon "agent"}}Add agent</a></div>
-      <a class="icon-btn only-phone room-head-members" href="/r/{{pathEscape .Room.Slug}}/settings#s-members" aria-label="Members and agents">{{icon "users"}}</a>
+      <a class="icon-btn only-phone room-head-members" href="/r/{{pathEscape .Room.Slug}}/settings#s-members" aria-label="Members and agents" title="Members and agents">{{icon "users"}}</a>
     </div>
     <nav class="tabs" aria-label="Room sections">
       <a class="tab" href="/r/{{pathEscape .Room.Slug}}"{{if eq .Tab "chat"}} aria-current="page"{{end}}>Chat</a>
@@ -180,7 +180,7 @@
 {{/* Account pages: the same header without tabs or the hash. */}}
 {{define "plain-head"}}<header class="room-head">
     <div class="room-head-top">
-      <a class="icon-btn only-phone" href="#sidebar" aria-label="Rooms" data-open-sidebar>{{icon "menu"}}</a>
+      <a class="icon-btn only-phone" href="#sidebar" aria-label="Rooms" title="Rooms" data-open-sidebar>{{icon "menu"}}</a>
       <h1 class="room-title">{{.Heading}}</h1>
     </div>
   </header>{{end}}

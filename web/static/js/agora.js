@@ -613,6 +613,7 @@
     var btn = $('button', el);
     btn.innerHTML = icons.x;
     btn.setAttribute('aria-label', 'Remove ' + name);
+    btn.title = 'Remove ' + name;
     return el;
   }
 
