@@ -156,12 +156,11 @@ func (a *API) openWorkRoom(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, "storage_unavailable", "could not create the room's storage; try again")
 		return
 	}
-	ids := make([]string, len(tasks))
-	for i, k := range tasks {
-		ids[i] = k.ID
-	}
+	// The tasks are recorded on the room as each one moves in
+	// (moveInTeam), so one that fails to move is not counted as the
+	// room's (0024 retires the room when all of its tasks are finished).
 	rm, err := a.st.CreateWorkRoom(ctx, store.NewWorkRoom{ID: id, Bucket: bkt, Name: strings.TrimSpace(in.Name), Topic: strings.TrimSpace(in.Topic),
-		TeamID: t.ID, OwnerID: t.OwnerID, OpenedBy: p.MemberID, Members: members, TaskIDs: ids})
+		TeamID: t.ID, OwnerID: t.OwnerID, OpenedBy: p.MemberID, Members: members})
 	if err != nil {
 		a.fail(w, r, err)
 		return

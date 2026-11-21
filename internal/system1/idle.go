@@ -71,6 +71,20 @@ func (s *Lulls) idle(ctx context.Context, t store.IdleTeam, now time.Time) (Idle
 		s.log().Debug("system1 idle", "team", t.Slug, "pm", t.PM.Handle, "wake", false, "why", res.Why, "tasks", ids)
 		return res, nil
 	}
+	// Claim the tasks first: of two servers on the same pass, only the
+	// one that claims a task names it.
+	claimed, err := s.Store.ClaimIdle(ctx, t.Tasks, now)
+	if err != nil {
+		if len(claimed) > 0 {
+			_ = s.Store.UnclaimIdle(ctx, claimed)
+		}
+		return res, err
+	}
+	if len(claimed) == 0 {
+		res.Why = "another server is checking these tasks"
+		return res, nil
+	}
+	t.Tasks, res.Tasks = claimed, claimed
 	rm := idleRoom(t)
 	p := store.Post{RoomID: rm.ID, AuthorID: t.OwnerID, KeyLabel: store.IdleLabel, Check: true, Body: IdleBody(t, now)}
 	if s.Guard != nil {
@@ -82,13 +96,13 @@ func (s *Lulls) idle(ctx context.Context, t store.IdleTeam, now time.Time) (Idle
 	}
 	msg, err := s.Store.PostMessage(ctx, p, lim)
 	if err != nil {
+		if uerr := s.Store.UnclaimIdle(ctx, claimed); uerr != nil {
+			s.log().Warn("idle check: unclaim", "team", t.Slug, "err", uerr)
+		}
 		return res, err
 	}
 	res.Message = &msg
 	if res.Runs, err = s.Store.RunsForMessage(ctx, msg.ID); err != nil {
-		return res, err
-	}
-	if err := s.Store.MarkIdleWoke(ctx, t.Tasks, now); err != nil {
 		return res, err
 	}
 	s.log().Info("system1 idle", "team", t.Slug, "pm", t.PM.Handle, "wake", true, "room", rm.Slug, "tasks", ids,

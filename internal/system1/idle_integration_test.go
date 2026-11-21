@@ -183,3 +183,98 @@ func TestIdleWakesPM(t *testing.T) {
 	}
 	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"idle_minutes": 2000}).Expect(t, http.StatusBadRequest)
 }
+
+// Two servers on the same pass send one idle check between them: each
+// claims the tasks before posting, and a claim that loses names nothing.
+// A check that could not be posted is unclaimed, so it is tried again.
+func TestIdleCheckOnce(t *testing.T) {
+	laya := guardLaya(t)
+	defer laya.Close()
+	e, svc, brennan, rm, runner := lullSetup(t, laya.URL)
+	b := e.As(brennan)
+	ctx := context.Background()
+	b.Do("POST", "/api/v1/agents", map[string]any{"handle": "paige", "runtime": "claude", "role": "Project manager: hands out tasks."}).Expect(t, http.StatusCreated)
+	b.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": "paige"}).Expect(t, http.StatusOK)
+	team := e.Team(brennan, rm)
+	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"pm": "paige", "lull_minutes": 0, "idle_minutes": 30}).Expect(t, http.StatusOK)
+	var out struct {
+		Task store.Task `json:"task"`
+	}
+	b.Do("POST", "/api/v1/tasks", map[string]any{"room": rm.Slug, "title": "Fix the upload retry"}).Expect(t, http.StatusCreated).JSON(t, &out)
+	task := out.Task
+	b.Post(rm.Slug, "@elliot please claim and do this", map[string]any{"thread_id": task.MessageID})
+	c := openClaim(t, runner)
+	if c == nil || c.Run.Agent.Handle != "elliot" {
+		t.Fatalf("elliot: %+v", c)
+	}
+	e.Bearer(c.Run.Token).Do("POST", "/api/v1/tasks/"+task.ID+"/claim", nil).Expect(t, http.StatusOK)
+	finish(runner, c)
+	for _, q := range []string{
+		`UPDATE messages SET created_at = created_at - interval '40 minutes'`,
+		`UPDATE agent_runs SET created_at = created_at - interval '40 minutes', started_at = started_at - interval '40 minutes',
+			finished_at = finished_at - interval '40 minutes'`,
+		`UPDATE tasks SET claimed_at = claimed_at - interval '40 minutes'`,
+	} {
+		if _, err := e.Pool.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Both servers read the task as idle; only the first claim wins.
+	now := time.Now()
+	one, err := e.Store.IdleTeams(ctx, now)
+	if err != nil || len(one) != 1 || len(one[0].Tasks) != 1 {
+		t.Fatalf("server 1 read: %+v %v", one, err)
+	}
+	two, err := e.Store.IdleTeams(ctx, now)
+	if err != nil || len(two) != 1 || len(two[0].Tasks) != 1 {
+		t.Fatalf("server 2 read: %+v %v", two, err)
+	}
+	if got, err := e.Store.ClaimIdle(ctx, one[0].Tasks, now); err != nil || len(got) != 1 {
+		t.Fatalf("server 1 claim: %+v %v", got, err)
+	}
+	if got, err := e.Store.ClaimIdle(ctx, two[0].Tasks, now); err != nil || len(got) != 0 {
+		t.Fatalf("server 2 claimed too: %+v %v", got, err)
+	}
+	// Server 1 could not post: it unclaims, and the task is idle again.
+	if err := e.Store.UnclaimIdle(ctx, one[0].Tasks); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := e.Store.IdleTeams(ctx, now); err != nil || len(again) != 1 {
+		t.Fatalf("after unclaim: %+v %v", again, err)
+	}
+
+	// Two ticks at once: one check, one PM run.
+	lulls := []*system1.Lulls{{Store: e.Store, Guard: svc.GuardPost}, {Store: e.Store, Guard: svc.GuardPost}}
+	results := make(chan []system1.IdleResult, 2)
+	start := make(chan struct{})
+	for _, l := range lulls {
+		go func(l *system1.Lulls) {
+			<-start
+			rs, err := l.IdleTick(ctx)
+			if err != nil {
+				t.Error(err)
+			}
+			results <- rs
+		}(l)
+	}
+	close(start)
+	posted := 0
+	for range lulls {
+		for _, r := range <-results {
+			if r.Message != nil {
+				posted++
+			}
+		}
+	}
+	var checks, runs int
+	if err := e.Pool.QueryRow(ctx, `SELECT count(*) FROM messages WHERE via_label = $1`, store.IdleLabel).Scan(&checks); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Pool.QueryRow(ctx, `SELECT count(*) FROM agent_runs x JOIN members m ON m.id = x.agent_id WHERE m.handle = 'paige' AND x.reason = 'check'`).Scan(&runs); err != nil {
+		t.Fatal(err)
+	}
+	if posted != 1 || checks != 1 || runs != 1 {
+		t.Fatalf("posted %d, checks %d, PM check runs %d; want 1 each", posted, checks, runs)
+	}
+}

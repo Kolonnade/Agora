@@ -22,12 +22,11 @@ type NewWorkRoom struct {
 	// Members besides the owner (the opener among them when it is not the
 	// owner). Each must already be on the team; the caller checks.
 	Members []string
-	// TaskIDs are the team's tasks it is opened for.
-	TaskIDs []string
 }
 
-// CreateWorkRoom creates a work room linked to its team, with its members
-// and the tasks it is for, in one transaction. The room is returned as the
+// CreateWorkRoom creates a work room linked to its team, with its members,
+// in one transaction. Its tasks are recorded as they move in
+// (AddWorkRoomTask). The room is returned as the
 // opener sees it.
 func (s *Store) CreateWorkRoom(ctx context.Context, n NewWorkRoom) (Room, error) {
 	var r Room
@@ -46,9 +45,6 @@ func (s *Store) CreateWorkRoom(ctx context.Context, n NewWorkRoom) (Room, error)
 				return err
 			}
 		}
-		if err := addWorkRoomTasks(ctx, tx, id, n.TeamID, n.TaskIDs); err != nil {
-			return err
-		}
 		r, err = scanRoom(tx.QueryRow(ctx, `SELECT `+roomCols+` FROM rooms r JOIN room_members rm ON rm.room_id = r.id AND rm.member_id = $2 WHERE r.id = $1`, id, n.OpenedBy))
 		if err != nil {
 			return err
@@ -59,15 +55,6 @@ func (s *Store) CreateWorkRoom(ctx context.Context, n NewWorkRoom) (Room, error)
 		return emitRoomTeam(ctx, tx, r.ID)
 	})
 	return r, err
-}
-
-func addWorkRoomTasks(ctx context.Context, tx pgx.Tx, roomID, teamID string, taskIDs []string) error {
-	if len(taskIDs) == 0 {
-		return nil
-	}
-	_, err := tx.Exec(ctx, `INSERT INTO work_room_tasks (room_id, task_id)
-		SELECT $1, id FROM tasks WHERE id = ANY($2::uuid[]) AND team_id = $3 ON CONFLICT DO NOTHING`, roomID, taskIDs, teamID)
-	return err
 }
 
 // AddWorkRoomTask records that a work room is also for taskID (a task of

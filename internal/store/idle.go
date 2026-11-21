@@ -26,8 +26,8 @@ type IdleTask struct {
 	// agent's last run, or the latest message in its thread.
 	Since time.Time
 	// State sums up the task and that activity; the PM is woken once per
-	// state.
-	State string
+	// state. Before is the state recorded when the PM was last woken.
+	State, Before string
 }
 
 // IdleTeam is a team with idle tasks the PM has not been woken about.
@@ -98,7 +98,7 @@ func (s *Store) IdleTeams(ctx context.Context, now time.Time) ([]IdleTeam, error
 		if len(ts) == 0 {
 			continue
 		}
-		k := IdleTask{Task: ts[0], AgentID: x.agentID, Agent: x.agent, Since: x.since}
+		k := IdleTask{Task: ts[0], AgentID: x.agentID, Agent: x.agent, Since: x.since, Before: x.before}
 		k.State = idleState(k.Task, x.agentID, x.run, x.msg)
 		if k.State == x.before {
 			continue // the PM was woken about it, and nothing changed
@@ -141,11 +141,31 @@ func idleState(t Task, agentID, run, msg string) string {
 	return hex.EncodeToString(h.Sum(nil))[:24]
 }
 
-// MarkIdleWoke records that the PM was woken (or a wake was tried) about
-// these tasks, as they were then.
-func (s *Store) MarkIdleWoke(ctx context.Context, tasks []IdleTask, now time.Time) error {
+// ClaimIdle records, before the PM is woken, that it is being woken about
+// these tasks as they are now, and returns those this caller claimed: a
+// task whose recorded state is no longer the one read (another server
+// claimed it meanwhile) is left out, so two servers never send the same
+// check.
+func (s *Store) ClaimIdle(ctx context.Context, tasks []IdleTask, now time.Time) ([]IdleTask, error) {
+	var out []IdleTask
 	for _, k := range tasks {
-		if _, err := s.Pool.Exec(ctx, `UPDATE tasks SET idle_state = $2, idle_woke_at = $3 WHERE id = $1`, k.ID, k.State, now); err != nil {
+		tag, err := s.Pool.Exec(ctx, `UPDATE tasks SET idle_state = $2, idle_woke_at = $3 WHERE id = $1 AND idle_state = $4`,
+			k.ID, k.State, now, k.Before)
+		if err != nil {
+			return out, err
+		}
+		if tag.RowsAffected() == 1 {
+			out = append(out, k)
+		}
+	}
+	return out, nil
+}
+
+// UnclaimIdle puts back the states ClaimIdle replaced, when the check
+// could not be posted, so it is tried again on a later pass.
+func (s *Store) UnclaimIdle(ctx context.Context, tasks []IdleTask) error {
+	for _, k := range tasks {
+		if _, err := s.Pool.Exec(ctx, `UPDATE tasks SET idle_state = $3 WHERE id = $1 AND idle_state = $2`, k.ID, k.State, k.Before); err != nil {
 			return err
 		}
 	}
