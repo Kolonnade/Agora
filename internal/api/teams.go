@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -178,8 +179,22 @@ func (a *API) updateTeam(w http.ResponseWriter, r *http.Request) {
 		// RetireAfterDays: retire a work room once its tasks are all done
 		// or cancelled and it has been quiet this many days (0 is off).
 		RetireAfterDays *int `json:"retire_after_days"`
+		// Context limits (0025): a number sets it, null puts back the
+		// server's default, absent leaves it.
+		ContextDays     json.RawMessage `json:"context_days"`
+		ContextMessages json.RawMessage `json:"context_messages"`
 	}
 	if !decode(w, r, &in) {
+		return
+	}
+	cDays, cMsgs := t.ContextDays, t.ContextMessages
+	var okDays, okMsgs bool
+	if cDays, okDays = nullableInt(in.ContextDays, cDays, 0, 365); !okDays {
+		bad(w, "context_days must be 0 (no age limit) to 365, or null for the server's default")
+		return
+	}
+	if cMsgs, okMsgs = nullableInt(in.ContextMessages, cMsgs, 1, 200); !okMsgs {
+		bad(w, "context_messages must be 1 to 200, or null for the server's default")
 		return
 	}
 	if in.LullMinutes != nil && (*in.LullMinutes < 0 || *in.LullMinutes > 1440) {
@@ -231,6 +246,12 @@ func (a *API) updateTeam(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.RetireAfterDays != nil {
 		if err := a.st.SetTeamRetire(r.Context(), t.ID, *in.RetireAfterDays); err != nil {
+			a.fail(w, r, err)
+			return
+		}
+	}
+	if in.ContextDays != nil || in.ContextMessages != nil {
+		if err := a.st.SetTeamContext(r.Context(), t.ID, cDays, cMsgs); err != nil {
 			a.fail(w, r, err)
 			return
 		}
@@ -365,4 +386,21 @@ func (a *API) teamPM(w http.ResponseWriter, r *http.Request, t store.Team, ref s
 		return "", false
 	}
 	return m.ID, true
+}
+
+// nullableInt reads an optional whole number from a JSON field: absent keeps
+// cur, null clears it, a number in [lo, hi] sets it; ok is false for
+// anything else.
+func nullableInt(raw json.RawMessage, cur *int, lo, hi int) (*int, bool) {
+	if raw == nil {
+		return cur, true
+	}
+	if string(raw) == "null" {
+		return nil, true
+	}
+	var n int
+	if err := json.Unmarshal(raw, &n); err != nil || n < lo || n > hi {
+		return cur, false
+	}
+	return &n, true
 }

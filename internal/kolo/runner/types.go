@@ -71,10 +71,14 @@ type Run struct {
 	// out (nil from servers older than issue 0015).
 	Selection *Selection `json:"context_selection"`
 	// Pins are the room's pinned notes, given with every run.
-	Pins   []Pin  `json:"pins"`
-	Token  string `json:"token"`
-	APIURL string `json:"api_url"`
-	MCPURL string `json:"mcp_url"`
+	Pins []Pin `json:"pins"`
+	// Tasks are the room's team's active tasks, and those finished within
+	// the context's age limit, with their status notes and latest thread
+	// replies (0025; nil from older servers).
+	Tasks  []ContextTask `json:"tasks"`
+	Token  string        `json:"token"`
+	APIURL string        `json:"api_url"`
+	MCPURL string        `json:"mcp_url"`
 
 	// Set by the runner's policy (see policy.go), not by Agora.
 	effAccess string          // the access the CLI really gets
@@ -95,6 +99,27 @@ type Selection struct {
 	// Omitted maps a message id (in Context, or the trigger's) to how many
 	// messages were left out right before it.
 	Omitted map[string]int `json:"omitted"`
+	// Days is the age limit on what was read (0: none), Since the oldest
+	// time read; Older says the room (or thread) has earlier messages
+	// that were not read (0025).
+	Days  int        `json:"days"`
+	Since *time.Time `json:"since"`
+	Older bool       `json:"older"`
+}
+
+// ContextTask is one of the team's tasks as a run's context shows it.
+type ContextTask struct {
+	ID           string           `json:"id"`
+	Title        string           `json:"title"`
+	Status       string           `json:"status"`
+	Room         string           `json:"room"`
+	MessageID    string           `json:"message_id"`
+	Assignee     *string          `json:"assignee"`
+	ClaimedBy    *string          `json:"claimed_by"`
+	StatusNote   string           `json:"status_note"`
+	StatusNoteAt *time.Time       `json:"status_note_at"`
+	StatusNoteBy *string          `json:"status_note_by"`
+	Replies      []client.Message `json:"replies"`
 }
 
 // Pin is a room's pinned message or standalone note.

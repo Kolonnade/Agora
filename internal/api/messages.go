@@ -626,7 +626,7 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 				post.Body = "Status → **" + *in.Status + "**\n\n" + note
 			}
 		default:
-			post.Body = "**Status note:** " + *in.StatusNote
+			post.Body = store.StatusNotePrefix + *in.StatusNote
 			if in.Status != nil {
 				post.Body = "Status → **" + *in.Status + "**\n\n" + post.Body
 			}

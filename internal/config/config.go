@@ -72,6 +72,7 @@ type Config struct {
 	// A run's context (docs/hosted-agents.md, docs/system1-routing.md).
 	ContextWindow   int           // CONTEXT_WINDOW: messages System 1 reads to choose a run's context (default 100, at most 200)
 	ContextRecent   int           // CONTEXT_RECENT: the plain window sent without selection or when it fails (default 40)
+	ContextDays     int           // CONTEXT_DAYS: a run's context reads only messages newer than this many days (default 2; 0 is no age limit); a team may set its own
 	System1Context  bool          // SYSTEM1_CONTEXT: on (default, when SYSTEM1_URL is set) or off
 	System1CtxLimit time.Duration // SYSTEM1_CONTEXT_TIMEOUT_MS: how long a selection may take before the plain window is sent (default 10000)
 }
@@ -182,6 +183,11 @@ func Load() (*Config, error) {
 		errs = append(errs, "CONTEXT_RECENT must be a whole number from 1 to 200")
 	} else {
 		c.ContextRecent = int(n)
+	}
+	if n, err := envInt("CONTEXT_DAYS", 2); err != nil || n < 0 || n > 365 {
+		errs = append(errs, "CONTEXT_DAYS must be a whole number from 0 (no age limit) to 365")
+	} else {
+		c.ContextDays = int(n)
 	}
 	switch v := strings.ToLower(strings.TrimSpace(os.Getenv("SYSTEM1_CONTEXT"))); v {
 	case "", "on", "1", "true", "yes":

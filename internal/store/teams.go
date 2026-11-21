@@ -37,6 +37,12 @@ type Team struct {
 	// task it was opened for is done or cancelled and it has been quiet
 	// this many days (0 turns that off, the default).
 	RetireAfterDays int `json:"retire_after_days"`
+	// ContextDays and ContextMessages limit a run's context in the team's
+	// rooms to recent activity (0025): messages newer than ContextDays
+	// days (0: no age limit), at most ContextMessages of them. nil takes
+	// the server's default.
+	ContextDays     *int `json:"context_days"`
+	ContextMessages *int `json:"context_messages"`
 }
 
 // TeamRoom is a room linked to a team.
@@ -60,7 +66,7 @@ type TeamMember struct {
 const teamSelect = `SELECT t.id, t.slug, t.name, t.owner_id, t.created_at, tm.role,
 	(SELECT count(*) FROM team_members x WHERE x.team_id = t.id),
 	(SELECT count(*) FROM tasks k WHERE k.team_id = t.id AND k.status NOT IN ('done', 'cancelled')),
-	t.pm_id, pm.handle, t.lull_minutes, t.lull_woke_at, t.idle_minutes, t.retire_after_days
+	t.pm_id, pm.handle, t.lull_minutes, t.lull_woke_at, t.idle_minutes, t.retire_after_days, t.context_days, t.context_messages
 	FROM teams t JOIN team_members tm ON tm.team_id = t.id AND tm.member_id = $1
 	LEFT JOIN members pm ON pm.id = t.pm_id`
 
@@ -72,7 +78,7 @@ func (s *Store) teamsWhere(ctx context.Context, q querier, where string, args ..
 	teams, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Team, error) {
 		var t Team
 		err := r.Scan(&t.ID, &t.Slug, &t.Name, &t.OwnerID, &t.CreatedAt, &t.Role, &t.MemberCount, &t.OpenTasks,
-			&t.PMID, &t.PM, &t.LullMinutes, &t.LullWokeAt, &t.IdleMinutes, &t.RetireAfterDays)
+			&t.PMID, &t.PM, &t.LullMinutes, &t.LullWokeAt, &t.IdleMinutes, &t.RetireAfterDays, &t.ContextDays, &t.ContextMessages)
 		t.Rooms = []TeamRoom{}
 		return t, err
 	})
@@ -252,6 +258,19 @@ func (s *Store) SetTeamIdle(ctx context.Context, teamID string, minutes int) err
 // retired automatically (0: never).
 func (s *Store) SetTeamRetire(ctx context.Context, teamID string, days int) error {
 	tag, err := s.Pool.Exec(ctx, `UPDATE teams SET retire_after_days = $2, updated_at = now() WHERE id = $1`, teamID, days)
+	if err != nil {
+		return notFound(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetTeamContext sets the team's context limits (0025); nil puts back the
+// server's default.
+func (s *Store) SetTeamContext(ctx context.Context, teamID string, days, messages *int) error {
+	tag, err := s.Pool.Exec(ctx, `UPDATE teams SET context_days = $2, context_messages = $3, updated_at = now() WHERE id = $1`, teamID, days, messages)
 	if err != nil {
 		return notFound(err)
 	}

@@ -71,6 +71,10 @@ type Config struct {
 	// default 100); ContextRecent is the plain window sent without
 	// selection, or when it fails (CONTEXT_RECENT, default 40).
 	ContextWindow, ContextRecent int
+	// ContextDays: a run's context reads only messages newer than this many
+	// days before its trigger (CONTEXT_DAYS; 0 is no age limit). A team's
+	// context_days and context_messages override it and ContextWindow.
+	ContextDays int
 	// Invites bounds who may create sign-up invites.
 	Invites InviteSettings
 }

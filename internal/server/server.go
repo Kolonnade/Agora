@@ -197,6 +197,7 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 		SelectContext:   selectContext,
 		ContextWindow:   c.ContextWindow,
 		ContextRecent:   c.ContextRecent,
+		ContextDays:     c.ContextDays,
 
 		AllowSharedAgents: c.AllowSharedAgents,
 		Invites:           s.inviteSettings(),

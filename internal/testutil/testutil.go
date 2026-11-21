@@ -177,6 +177,9 @@ type Options struct {
 	// context (System 1's selection).
 	SelectContext                func(context.Context, store.Message, []store.Message, bool) ([]bool, error)
 	ContextWindow, ContextRecent int
+	// ContextDays: the server's default age limit on a run's context (0:
+	// none).
+	ContextDays int
 }
 
 // Env is one wired-up Agora API over a fresh database.
@@ -235,6 +238,7 @@ func NewEnv(t testing.TB, o Options) *Env {
 		SelectContext: o.SelectContext,
 		ContextWindow: o.ContextWindow,
 		ContextRecent: o.ContextRecent,
+		ContextDays:   o.ContextDays,
 
 		AllowSharedAgents: o.AllowSharedAgents,
 	})

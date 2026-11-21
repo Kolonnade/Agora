@@ -150,6 +150,9 @@ type ListOptions struct {
 	Since    int64
 	Before   int64
 	Limit    int
+	// NotBefore leaves out messages created before it (0025: a run's
+	// context reads only recent activity). Zero: no limit.
+	NotBefore time.Time
 }
 
 // ListMessages lists top-level messages in a room, or a thread's replies.
@@ -162,6 +165,10 @@ func (s *Store) ListMessages(ctx context.Context, roomID string, o ListOptions) 
 	if o.ThreadID != "" {
 		where = ` WHERE m.room_id = $1 AND m.thread_id = $2`
 		args = append(args, o.ThreadID)
+	}
+	if !o.NotBefore.IsZero() {
+		args = append(args, o.NotBefore)
+		where += ` AND m.created_at >= $` + itoa(int64(len(args)))
 	}
 	var sql string
 	if o.Since > 0 {

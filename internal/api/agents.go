@@ -896,11 +896,14 @@ func (a *API) writeClaim(w http.ResponseWriter, r *http.Request, c *store.Claime
 	if c.Run.MessageID != nil {
 		if m, err := a.st.MessageByID(ctx, *c.Run.MessageID); err == nil {
 			trigger = &m
-			sel = a.runContext(ctx, c.Run.RoomID, m)
+			sel = a.runContext(ctx, c.Run.RoomID, c.Agent.ID, m)
 		}
 	}
 	if sel.Messages == nil {
 		sel.Messages = []store.Message{}
+	}
+	if sel.Tasks == nil {
+		sel.Tasks = []store.ContextTask{}
 	}
 	pins, err := a.st.ListPins(ctx, c.Run.RoomID)
 	if err != nil || pins == nil {
@@ -910,7 +913,7 @@ func (a *API) writeClaim(w http.ResponseWriter, r *http.Request, c *store.Claime
 	writeJSON(w, http.StatusOK, map[string]any{"run": map[string]any{
 		"id": c.Run.ID, "attempt": c.Attempt, "lease_seconds": int(store.LeaseFor.Seconds()),
 		"agent": a.view(c.Agent), "room": room, "trigger": trigger, "reason": c.Run.Reason, "thread_id": c.Run.ThreadID,
-		"context": sel.Messages, "context_selection": sel.Info, "pins": pins,
+		"context": sel.Messages, "context_selection": sel.Info, "pins": pins, "tasks": sel.Tasks,
 		"token": token, "api_url": base, "mcp_url": base + "/mcp",
 	}})
 }
@@ -919,6 +922,9 @@ func (a *API) writeClaim(w http.ResponseWriter, r *http.Request, c *store.Claime
 type runContext struct {
 	Messages []store.Message
 	Info     contextInfo
+	// Tasks are the team's active tasks (and those finished within the
+	// age limit), with their status notes and latest thread replies (0025).
+	Tasks []store.ContextTask
 }
 
 // contextInfo tells the runner how the context was chosen and where
@@ -934,6 +940,14 @@ type contextInfo struct {
 	// Omitted maps a message id (a context message, or the trigger) to
 	// the number of messages left out right before it.
 	Omitted map[string]int `json:"omitted"`
+	// Days is the age limit applied (0: none) and Since the oldest time
+	// read; Older says the room has earlier messages that were not read
+	// (agents can read them with read_room before=). Handoff counts
+	// hand-off messages sent from beyond the window (0025).
+	Days    int        `json:"days"`
+	Since   *time.Time `json:"since,omitempty"`
+	Older   bool       `json:"older"`
+	Handoff int        `json:"handoff"`
 }
 
 func (a *API) contextSizes() (window, recent int) {
@@ -952,14 +966,39 @@ func (a *API) contextSizes() (window, recent int) {
 // trigger while the run was queued) and keeps what the agent needs:
 // System 1's choice when it is on and answers, else the latest
 // ContextRecent messages.
-func (a *API) runContext(ctx context.Context, roomID string, trigger store.Message) runContext {
+func (a *API) runContext(ctx context.Context, roomID, agentID string, trigger store.Message) runContext {
 	window, recent := a.contextSizes()
+	days := a.cfg.ContextDays
+	teamID, tDays, tMsgs, err := a.st.RoomContextLimits(ctx, roomID)
+	if err != nil {
+		return runContext{}
+	}
+	if tDays != nil {
+		days = *tDays
+	}
+	if tMsgs != nil {
+		window, recent = min(window, *tMsgs), min(recent, *tMsgs)
+	}
+	var notBefore time.Time
+	if days > 0 {
+		notBefore = trigger.CreatedAt.Add(-time.Duration(days) * 24 * time.Hour)
+	}
 	if a.cfg.SelectContext == nil {
 		window = recent
 	}
-	msgs, err := a.st.RunContext(ctx, roomID, trigger, window)
+	msgs, err := a.st.RunContext(ctx, roomID, trigger, window, notBefore)
 	if err != nil {
 		return runContext{}
+	}
+	// The hand-off chain that led to the trigger is always sent, from
+	// the runs that posted it, however old (0015, 0025).
+	chain, err := a.st.HandoffChain(ctx, roomID, trigger)
+	if err != nil {
+		a.log.Warn("hand-off chain", "message", trigger.ID, "err", err)
+	}
+	inChain := map[string]bool{}
+	for _, m := range chain {
+		inChain[m.ID] = true
 	}
 	thread := trigger.ThreadID != nil
 	keep := make([]bool, len(msgs))
@@ -1000,7 +1039,17 @@ func (a *API) runContext(ctx context.Context, roomID string, trigger store.Messa
 			n++
 		}
 	}
-	info := contextInfo{Method: method, Window: len(msgs), Omitted: map[string]int{}}
+	read := map[string]bool{}
+	for i, m := range msgs {
+		read[m.ID] = true
+		if inChain[m.ID] {
+			keep[i] = true
+		}
+	}
+	info := contextInfo{Method: method, Window: len(msgs), Omitted: map[string]int{}, Days: days}
+	if !notBefore.IsZero() {
+		info.Since = &notBefore
+	}
 	out := []store.Message{}
 	gap := 0
 	for i, m := range msgs {
@@ -1025,13 +1074,60 @@ func (a *API) runContext(ctx context.Context, roomID string, trigger store.Messa
 		gap = 0
 		out = append(out, m)
 	}
+	// Hand-off messages beyond what was read go in by their place in the
+	// room.
+	for _, m := range chain {
+		if read[m.ID] {
+			continue
+		}
+		info.Handoff++
+		j := len(out)
+		for j > 0 && out[j-1].Seq > m.Seq {
+			j--
+		}
+		out = slices.Insert(out, j, m)
+	}
 	info.Kept = len(out)
 	for _, m := range out {
 		if m.ID == trigger.ID {
 			info.Kept--
 		}
 	}
-	return runContext{Messages: out, Info: info}
+	// Older: the room (or thread) has messages before the first one read.
+	// With none read, every message there is older.
+	o := store.ListOptions{Limit: 1}
+	if first := firstRead(msgs, thread); first != nil {
+		o.Before = first.Seq
+	}
+	if thread {
+		o.ThreadID = *trigger.ThreadID
+	}
+	if older, err := a.st.ListMessages(ctx, roomID, o); err == nil && len(older) > 0 {
+		info.Older = true
+	}
+	rc := runContext{Messages: out, Info: info}
+	if teamID != "" {
+		if rc.Tasks, err = a.st.ContextTasks(ctx, teamID, agentID, notBefore); err != nil {
+			a.log.Warn("context tasks", "room", roomID, "err", err)
+			rc.Tasks = nil
+		}
+	}
+	return rc
+}
+
+// firstRead is the oldest message read for a run's context, not counting a
+// thread's root (which is always read).
+func firstRead(msgs []store.Message, thread bool) *store.Message {
+	if thread {
+		if len(msgs) < 2 {
+			return nil
+		}
+		return &msgs[1]
+	}
+	if len(msgs) == 0 {
+		return nil
+	}
+	return &msgs[0]
 }
 
 func (a *API) runnerRunHeartbeat(w http.ResponseWriter, r *http.Request) {
