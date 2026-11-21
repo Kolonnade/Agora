@@ -22,6 +22,9 @@ func personOnly(w http.ResponseWriter, r *http.Request) bool {
 
 // clearNotifications is Clear: the person is back on a page. The page calls
 // it on load and whenever it becomes visible, with the browser's time zone.
+// The route is session-only (routes.go): a key, even the person's own, is
+// not the person being back, just as a key's socket doesn't count as
+// presence (0027 review).
 func (a *API) clearNotifications(w http.ResponseWriter, r *http.Request) {
 	if !personOnly(w, r) {
 		return

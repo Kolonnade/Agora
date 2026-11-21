@@ -35,6 +35,7 @@ How Agora implements [`chat-notifications-spec.md`](chat-notifications-spec.md).
 ## Clear
 
 - **Call:** `POST /api/v1/notifications/clear` with `{timezone}`. The page calls it on load and whenever it becomes visible.
+- **Who may call it:** only a browser session. No API key, not even the person's own with every scope, can clear (`403 session_required`). A key isn't the person being back, just as a key's socket doesn't count as presence.
 - **What it does:**
   - sets `cleared_at` on every pending item;
   - clears `push_due_at` and `last_push_at`, which cancels a scheduled push and resets the cooldown;

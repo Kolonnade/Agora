@@ -276,11 +276,43 @@ func TestNotificationsAgents(t *testing.T) {
 		t.Fatal("no run")
 	}
 	tok := e.Bearer(c.Run.Token)
-	for _, r := range []struct{ method, path string }{
-		{"GET", "/api/v1/me/notifications"}, {"PATCH", "/api/v1/me/notifications"}, {"POST", "/api/v1/notifications/clear"}, {"PUT", "/api/v1/rooms/" + rm.Slug + "/mute"},
+	for _, r := range []struct{ method, path, code string }{
+		{"GET", "/api/v1/me/notifications", "people_only"}, {"PATCH", "/api/v1/me/notifications", "people_only"},
+		{"POST", "/api/v1/notifications/clear", "session_required"}, {"PUT", "/api/v1/rooms/" + rm.Slug + "/mute", "people_only"},
 	} {
-		if code := tok.Do(r.method, r.path, map[string]any{}).Expect(t, http.StatusForbidden).ErrCode(); code != "people_only" {
-			t.Fatalf("%s %s: %s", r.method, r.path, code)
+		if code := tok.Do(r.method, r.path, map[string]any{}).Expect(t, http.StatusForbidden).ErrCode(); code != r.code {
+			t.Fatalf("%s %s: %s, want %s", r.method, r.path, code, r.code)
 		}
+	}
+}
+
+// Clear means the person is back on a page. No API key may do it, not even
+// the person's own with every scope: it would hide their notifications and
+// drop them from tonight's digest without them seeing anything (0027 review).
+func TestNotificationsClearIsSessionOnly(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	ctx := context.Background()
+	withClock(e)
+	alex, blake := e.Member("alex"), e.Member("blake")
+	rm := e.Room(alex, "Studio", blake)
+	e.As(alex).Post(rm.Slug, "@blake are you there?")
+	_, minimal := e.Key(blake, api.KeyRequest{Label: "cli", Scopes: []string{"rooms:read"}})
+	_, full := e.Key(blake, api.KeyRequest{Label: "all", Scopes: []string{"rooms:read", "messages:write", "prefs:write"}})
+	for _, sec := range []string{minimal, full} {
+		code := e.Bearer(sec).Do("POST", "/api/v1/notifications/clear", map[string]string{"timezone": "Asia/Tokyo"}).Expect(t, http.StatusForbidden).ErrCode()
+		if code != "session_required" {
+			t.Fatalf("key clear: %s", code)
+		}
+	}
+	if n := len(pendingFor(t, e, blake)); n != 1 {
+		t.Fatalf("a key cleared items: %d pending, want 1", n)
+	}
+	s, err := e.Store.NotifySettingsFor(ctx, blake.ID)
+	if err != nil || s.Timezone != "" {
+		t.Fatalf("a key set the time zone: %q %v", s.Timezone, err)
+	}
+	e.As(blake).Do("POST", "/api/v1/notifications/clear", map[string]string{"timezone": "Asia/Tokyo"}).Expect(t, http.StatusOK)
+	if n := len(pendingFor(t, e, blake)); n != 0 {
+		t.Fatalf("the page's clear left %d items", n)
 	}
 }
