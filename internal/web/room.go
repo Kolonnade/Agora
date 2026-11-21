@@ -189,11 +189,31 @@ func (u *UI) thread(r *http.Request, v *viewer, rc *roomContext, id string) (*th
 	if err != nil {
 		return nil, err
 	}
+	hasEarlier := len(replies) == pageSize
+	// ?at=: a search result (0026). A reply older than the latest page
+	// opens the thread at it: half a page up to it and every reply after
+	// it (at most 200; with more, the thread opens at its latest page).
+	hit := r.URL.Query().Get("at")
+	if before == 0 && hit != "" && hasEarlier {
+		if hm, err := u.st.MessageByID(r.Context(), hit); err == nil && hm.ThreadID != nil && *hm.ThreadID == root.ID && !hm.Deleted && hm.Seq < replies[0].Seq {
+			upTo, err := u.st.ListMessages(r.Context(), rc.Room.ID, store.ListOptions{ThreadID: root.ID, Before: hm.Seq + 1, Limit: pageSize / 2})
+			if err != nil {
+				return nil, err
+			}
+			rest, err := u.st.ListMessages(r.Context(), rc.Room.ID, store.ListOptions{ThreadID: root.ID, Since: hm.Seq, Limit: 200})
+			if err != nil {
+				return nil, err
+			}
+			if len(rest) < 200 {
+				replies, hasEarlier = append(upTo, rest...), len(upTo) == pageSize/2
+			}
+		}
+	}
 	base := roomURL(rc.Room.Slug)
 	b := u.newMsgBuilder(v, rc, true)
 	b.panel = true
 	b.next = base + "/t/" + root.ID
-	b.hit = r.URL.Query().Get("at")
+	b.hit = hit
 	td := &threadData{Root: b.build(root), RoomURL: base, Count: plural(int64(root.ReplyCount), "reply", "replies"),
 		Composer: composerData{Action: base + "/messages", Room: rc.Room.Slug, ThreadID: root.ID, InputID: "thread-input", Placeholder: "Reply in thread", Retired: rc.Room.Retired()}}
 	td.Composer.SendKey, td.Composer.SendKeyTouch = u.sendKeys(r.Context(), v)
@@ -203,7 +223,7 @@ func (u *UI) thread(r *http.Request, v *viewer, rc *roomContext, id string) (*th
 	for _, m := range replies {
 		td.Replies = append(td.Replies, b.build(m))
 	}
-	if len(replies) == pageSize {
+	if hasEarlier {
 		td.EarlierBefore = replies[0].Seq
 		td.Earlier = base + "/t/" + root.ID + "?replies_before=" + strconv.FormatInt(replies[0].Seq, 10)
 	}

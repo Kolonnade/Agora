@@ -254,6 +254,63 @@ func TSQuery(text string) string {
 	return strings.Join(parts, " & ")
 }
 
+// tsQueryExpr is TSQuery as SQL (a tsquery value), with each word a prefix
+// of either its English stem or the word itself. A prefix can't go
+// through the English stemmer alone: "capy" stems to "capi", which
+// "capybara" doesn't start with, while "migration" must still find
+// "migrations" (stored as "migrat"). Phrases are matched by their English
+// stems, as to_tsquery does. A stop word on its own adds nothing,
+// as with to_tsquery('english', ...). arg adds a query parameter. "" when
+// TSQuery is "".
+func tsQueryExpr(text string, arg func(any) string) string {
+	term := func(w string) string {
+		a := arg(strings.ToLower(w)+":*") + `::text`
+		en := `to_tsquery('english', ` + a + `)`
+		return `(CASE WHEN numnode(` + en + `) = 0 THEN ` + en + ` ELSE ` + en + ` || to_tsquery('simple', ` + a + `) END)`
+	}
+	var parts []string
+	or := false
+	for _, tok := range searchTokens(text) {
+		quoted := strings.HasPrefix(tok, `"`) || strings.HasPrefix(tok, `-"`)
+		if !quoted && strings.EqualFold(tok, "or") {
+			or = len(parts) > 0
+			continue
+		}
+		neg := false
+		if strings.HasPrefix(tok, "-") && len(tok) > 1 {
+			neg, tok = true, tok[1:]
+		}
+		words := strings.FieldsFunc(tok, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+		if len(words) == 0 {
+			continue
+		}
+		var op string
+		if len(words) == 1 {
+			op = term(words[0])
+		} else {
+			// A phrase goes through the English parser whole, so a stop
+			// word inside it keeps its place ("pipeline is flaky").
+			for i, w := range words {
+				words[i] = strings.ToLower(w) + ":*"
+			}
+			op = `to_tsquery('english', ` + arg(strings.Join(words, " <-> ")) + `::text)`
+		}
+		if neg {
+			op = `(!! ` + op + `)`
+		}
+		if or && !neg {
+			parts[len(parts)-1] = "(" + parts[len(parts)-1] + " || " + op + ")"
+		} else {
+			parts = append(parts, op)
+		}
+		or = false
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "(" + strings.Join(parts, " && ") + ")"
+}
+
 // SearchScope is what the caller may see: rooms whose messages, pins and
 // files they may read, and teams whose tasks they may read.
 type SearchScope struct {
@@ -369,7 +426,7 @@ func (s *Store) searchUnion(b *searchSQL, sc SearchScope, q SearchQuery, tsq str
 	}
 	var text string
 	if tsq != "" {
-		text = b.arg(tsq)
+		text = tsQueryExpr(q.Text, b.arg)
 	}
 	var from, room, team, after, before string
 	if q.From != "" {
@@ -414,13 +471,13 @@ func (s *Store) searchUnion(b *searchSQL, sc SearchScope, q SearchQuery, tsq str
 		if text == "" {
 			return `0::real`
 		}
-		return `ts_rank(` + col + `, to_tsquery('` + cfg + `', ` + text + `))`
+		return `ts_rank(` + col + `, ` + text + `)`
 	}
 	match := func(col, cfg string) string {
 		if text == "" {
 			return ""
 		}
-		return ` AND ` + col + ` @@ to_tsquery('` + cfg + `', ` + text + `)`
+		return ` AND ` + col + ` @@ ` + text
 	}
 
 	var branches []string
@@ -526,13 +583,15 @@ func (s *Store) Search(ctx context.Context, sc SearchScope, q SearchQuery, o Sea
 	if union == "" {
 		return page, nil
 	}
-	tsArg := b.arg(tsq)
 	lim, off := b.arg(o.Limit+1), b.arg(offset)
 	// ts_headline's parser reads "<...>" as an HTML tag and drops it (and
 	// can swallow up to the next ">"), so "<" goes in as \x01 and comes back.
+	snippet := `left(doc, 280)`
+	if tsq != "" {
+		snippet = `ts_headline(cfg::regconfig, replace(doc, '<', chr(1)), ` + tsQueryExpr(q.Text, b.arg) + `, 'StartSel=' || chr(2) || ', StopSel=' || chr(3) || ', MaxWords=32, MinWords=12')`
+	}
 	sql := `SELECT kind, id, room_id, room, team, message_id, thread_id, seq, a_id, a_handle, a_name, a_avatar, a_kind, title, status, pinned,
-	CASE WHEN ` + tsArg + ` = '' THEN left(doc, 280)
-		ELSE ts_headline(cfg::regconfig, replace(doc, '<', chr(1)), to_tsquery(cfg::regconfig, ` + tsArg + `), 'StartSel=' || chr(2) || ', StopSel=' || chr(3) || ', MaxWords=32, MinWords=12') END,
+	` + snippet + `,
 	created_at, content_type, size
 	FROM (SELECT * FROM (` + union + `) u ORDER BY ` + order + ` LIMIT ` + lim + ` OFFSET ` + off + `) pg
 	ORDER BY ` + order

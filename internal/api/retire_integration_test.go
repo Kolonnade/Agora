@@ -147,7 +147,7 @@ func TestRetireRoom(t *testing.T) {
 	b.Do("GET", "/api/v1/assets/"+img.ID+"/content", nil).Expect(t, http.StatusOK)
 	b.Do("POST", base+"/read", map[string]any{"seq": 100}).Expect(t, http.StatusNoContent)
 	var hits struct {
-		Results []store.SearchHit `json:"results"`
+		Results []store.SearchResult `json:"results"`
 	}
 	b.Do("GET", "/api/v1/search?q=batch&room="+batch, nil).Expect(t, http.StatusOK).JSON(t, &hits)
 	if len(hits.Results) == 0 {

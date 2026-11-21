@@ -174,3 +174,38 @@ func TestRoomOpensAtMessage(t *testing.T) {
 		t.Fatalf("nonsense: %d", w.Code)
 	}
 }
+
+// A search result for an old reply in a long thread opens the thread at
+// it, although the thread panel shows only its latest page of replies
+// (0025): the replies up to it, it, and every one after (0026).
+func TestSearchOpensOldReply(t *testing.T) {
+	e := newEnv(t)
+	core := e.createRoom(e.alex, "core")
+	var root struct {
+		Message store.Message `json:"message"`
+	}
+	if code := e.apiJSON("POST", "/api/v1/rooms/"+core+"/messages", e.alex, map[string]any{"body": "long thread"}, &root); code != http.StatusCreated {
+		t.Fatalf("root: %d", code)
+	}
+	var replies []string
+	for i := 0; i < pageSize+20; i++ {
+		var res struct {
+			Message store.Message `json:"message"`
+		}
+		if code := e.apiJSON("POST", "/api/v1/rooms/"+core+"/messages", e.alex, map[string]any{"body": fmt.Sprintf("reply %d", i), "thread_id": root.Message.ID}, &res); code != http.StatusCreated {
+			t.Fatalf("reply %d: %d", i, code)
+		}
+		replies = append(replies, res.Message.ID)
+	}
+	base := "/r/" + core + "/t/" + root.Message.ID
+	// Without ?at= the panel shows the latest page only.
+	if body := e.get(base, e.alex).Body.String(); strings.Contains(body, `id="tm-`+replies[5]+`"`) {
+		t.Fatal("old reply on the thread's first page")
+	}
+	body := expect(t, e.get(base+"?at="+replies[5], e.alex), 200, `is-hit" id="tm-`+replies[5]+`"`, `id="tm-`+replies[0]+`"`, `id="tm-`+replies[len(replies)-1]+`"`)
+	if strings.Contains(body, "replies_before=") {
+		t.Error("offers earlier replies when they are all shown")
+	}
+	// A hit further in leaves earlier replies to page back to.
+	expect(t, e.get(base+"?at="+replies[40], e.alex), 200, `is-hit" id="tm-`+replies[40]+`"`, `id="tm-`+replies[len(replies)-1]+`"`, "replies_before=")
+}

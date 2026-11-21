@@ -149,7 +149,12 @@ func (u *UI) searchPage(w http.ResponseWriter, r *http.Request, v *viewer) {
 			return
 		}
 		d.Error = err.Error()
-		d.Error = strings.ToUpper(d.Error[:1]) + d.Error[1:] + "."
+		// A sentence, unless it starts with what was typed ("is:banana is
+		// not a kind"), which stays as typed.
+		if first, _, _ := strings.Cut(d.Error, " "); !strings.Contains(first, ":") {
+			d.Error = strings.ToUpper(d.Error[:1]) + d.Error[1:]
+		}
+		d.Error += "."
 		status = http.StatusUnprocessableEntity
 	}
 	p.Title = "Search: " + d.Q + " · Agora"
