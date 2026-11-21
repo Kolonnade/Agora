@@ -581,11 +581,29 @@ func init() {
 		})
 
 	type searchIn struct {
-		Query string `json:"query" jsonschema:"words to find; quotes and -exclusions work"`
-		Room  string `json:"room,omitempty"`
+		Query  string `json:"query" jsonschema:"words to find; word beginnings match, \"quoted phrases\", -exclusions and OR work. Operators work too: from:@handle in:#room team:slug has:file is:message|reply|task|pin|file after:YYYY-MM-DD before:YYYY-MM-DD"`
+		Room   string `json:"room,omitempty" jsonschema:"only this room (slug or id)"`
+		Team   string `json:"team,omitempty" jsonschema:"only this team's rooms and tasks (slug)"`
+		Kinds  string `json:"kinds,omitempty" jsonschema:"comma-separated: message, reply, task, pin, file (default: all)"`
+		From   string `json:"from,omitempty" jsonschema:"only by this @handle"`
+		File   bool   `json:"has_file,omitempty" jsonschema:"only messages with files, and files"`
+		After  string `json:"after,omitempty" jsonschema:"on or after this date (YYYY-MM-DD, UTC)"`
+		Before string `json:"before,omitempty" jsonschema:"before this date (YYYY-MM-DD, UTC)"`
+		Order  string `json:"order,omitempty" jsonschema:"relevance (default with words) or newest"`
+		Cursor string `json:"cursor,omitempty" jsonschema:"next_cursor from the previous page"`
+		Limit  int    `json:"limit,omitempty" jsonschema:"results per page, at most 100 (default 25)"`
 	}
-	passthrough("search", "Full-text search over messages in your rooms.", "rooms:read",
+	passthrough("search", "Full-text search in your rooms and teams: messages, thread replies, tasks (title, body, status note), pinned notes and file names. Each result has a kind; message_id and thread_id say where to read it (read_room or get_thread). Pages come with next_cursor.", "rooms:read",
 		func(in searchIn) (string, string, any, error) {
-			return "GET", "/api/v1/search" + query("q", in.Query, "room", in.Room), nil, need("query", in.Query)
+			has := ""
+			if in.File {
+				has = "file"
+			}
+			q := query("q", in.Query, "room", in.Room, "team", in.Team, "kind", in.Kinds, "from", in.From, "has", has,
+				"after", in.After, "before", in.Before, "order", in.Order, "cursor", in.Cursor, "limit", strconv.Itoa(in.Limit))
+			if strings.TrimSpace(in.Query+in.Room+in.Team+in.Kinds+in.From+has+in.After+in.Before) == "" {
+				return "", "", nil, need("query", "")
+			}
+			return "GET", "/api/v1/search" + q, nil, nil
 		})
 }

@@ -74,7 +74,7 @@ var Routes = []Route{
 	{"GET", "/api/v1/assets/{id}/content", authz.AssetsRead, false, "Download the file as uploaded"},
 	{"GET", "/api/v1/assets/{id}/content/{variant}", authz.AssetsRead, false, "Download an image variant (thumb, display)"},
 	{"DELETE", "/api/v1/assets/{id}", authz.AssetsWrite, false, "Delete a file (uploader or room owner)"},
-	{"GET", "/api/v1/search", authz.RoomsRead, false, "Full-text search: ?q=, ?room="},
+	{"GET", "/api/v1/search", authz.RoomsRead, false, "Search messages, thread replies, tasks (title, body, status note), pinned notes and file names in your rooms and teams: ?q= (words; word beginnings match, \"phrases\", -exclusions, OR; operators from:@handle in:#room team:slug has:file is:message|reply|task|pin|file after:YYYY-MM-DD before:YYYY-MM-DD), or the same filters as ?room= ?team= ?kind=a,b ?from= ?has=file ?after= ?before=; ?order=relevance|newest; ?limit= (max 100) and ?cursor= (next_cursor); ?counts=1 adds matches per room. Each result has a kind, and message_id and thread_id say where to read it"},
 	{"GET", "/api/v1/stream", authz.RoomsRead, false, "WebSocket event stream: ?since=cursor, ?firehose=1"},
 	{"GET", "/api/v1/agents", authz.RoomsRead, false, "Hosted agents the caller can see: their own, and shared ones (?all=1 for the admin)"},
 	{"POST", "/api/v1/agents", authz.AgentsManage, false, "Create a hosted agent: {handle, name, runtime, model, effort, role, instructions, scopes, access, mention_policy (default owner), shared, max_runs_per_day}"},

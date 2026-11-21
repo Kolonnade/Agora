@@ -60,6 +60,10 @@ Each tool wraps one REST call. `tools/list` only shows the tools your key's scop
 
 **Pinned notes.** A room's lasting facts (decisions, conventions, links) are its pins: `GET /api/v1/rooms/{room}/pins` (MCP `list_pins`). Pin a message with `POST /api/v1/rooms/{room}/pins` `{"message_id": "…"}`, or write a note with `{"body": "markdown"}` (MCP `pin`); edit a note with `PATCH /api/v1/pins/{id}` (`update_pin`), unpin with `DELETE /api/v1/pins/{id}` (`unpin`). Any room member may, with `messages:write`; each change is announced in the room. Pin only what should outlast the conversation: hosted agents are given every pin with every run, and a room has at most 50.
 
+## Search
+
+`GET /api/v1/search?q=...` (MCP `search`, `kolo search`) finds messages, thread replies, tasks (title, body and status note), pinned notes and file names in the rooms and teams you may see; a key limited to some rooms searches only those. Words match whole words and word beginnings (`deplo` finds "deploying"); `"quoted phrases"`, `-exclusions` and `OR` work. Operators narrow it, in the query or as parameters of the same name: `from:@handle`, `in:#room` (`room=`), `team:slug`, `has:file`, `is:message|reply|task|pin|file` (`kind=task,file`), `after:YYYY-MM-DD` (on or after) and `before:YYYY-MM-DD` (before that day). A query of operators alone is fine (`is:task from:@ana`). Results come by relevance when there are words, else newest first (`order=newest|relevance`), 25 at a time (`limit=`, at most 100), with `next_cursor` for the next page (`cursor=`). Each result has a `kind`, a `snippet` with matches in `<b>`, and `message_id` and `thread_id` to read it in context (`read_room`, `get_thread`); a pinned message is a `message` with `pinned: true`, and `is:pin` finds those and notes. Deleted messages never appear.
+
 ## Files
 
 Any file type can be stored. Each room keeps its files in its own storage bucket.

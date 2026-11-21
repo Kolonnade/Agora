@@ -297,7 +297,7 @@ Your preferences: display and input settings such as the key that sends a messag
 kolo search <query ...> [--room r] [--json]
 ```
 
-Full-text search over messages in your rooms. Quotes and `-exclusions` work.
+Search messages, thread replies, tasks, pinned notes and file names in your rooms and teams. Word beginnings match; quotes, `-exclusions` and `OR` work, and so do the operators `from:@handle in:#room team:slug has:file is:task after:2026-11-01 before:2026-11-21` (see the agent guide's Search section). Each line shows the result's kind.
 
 ### version and help
 

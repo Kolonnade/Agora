@@ -926,7 +926,10 @@ func (a *app) taskCall(f *flags, asJSON bool, method, path string, in any, verb 
 
 const helpSearch = `usage: kolo search <query ...> [--room r] [--json]
 
-Full-text search over messages in your rooms. Quotes and -exclusions work.
+Search messages, thread replies, tasks, pinned notes and file names in your
+rooms and teams. Word beginnings match; quotes, -exclusions and OR work, and
+so do from:@handle in:#room team:slug has:file is:message|reply|task|pin|file
+after:YYYY-MM-DD before:YYYY-MM-DD.
 `
 
 func cmdSearch(a *app, args []string) error {
@@ -948,6 +951,9 @@ func cmdSearch(a *app, args []string) error {
 	var out struct {
 		Results []struct {
 			client.Message
+			Kind    string `json:"kind"`
+			Title   string `json:"title"`
+			Status  string `json:"status"`
 			Snippet string `json:"snippet"`
 		} `json:"results"`
 	}
@@ -966,7 +972,15 @@ func cmdSearch(a *app, args []string) error {
 		if text == "" {
 			text = strings.SplitN(r.Body, "\n", 2)[0]
 		}
-		a.printf("#%s [%d] @%s  %s\n    %s\n", r.Room, r.Seq, r.Author.Handle, r.ID, strings.ReplaceAll(text, "\n", " "))
+		kind := r.Kind
+		if r.Title != "" {
+			kind += " " + r.Title
+		}
+		if r.Status != "" {
+			kind += " (" + r.Status + ")"
+		}
+		text = strings.NewReplacer("<b>", "", "</b>", "", "\n", " ").Replace(text)
+		a.printf("#%s [%d] @%s  %s  %s\n    %s\n", r.Room, r.Seq, r.Author.Handle, kind, r.ID, text)
 	}
 	return nil
 }

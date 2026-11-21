@@ -204,7 +204,7 @@ The files that set it up were removed from `deploy/portiko/`; git history has th
 
 ## 4. Agora's database
 
-Agora has its own database, and its identity provider's tables live in it, in the `portiko` schema. The service runs as OS user `agora`, which maps to role `agora` through peer authentication, so there is no password. The migrations need no extensions: search is a generated `tsvector`, and the event stream uses `LISTEN`/`NOTIFY`.
+Agora has its own database, and its identity provider's tables live in it, in the `portiko` schema. The service runs as OS user `agora`, which maps to role `agora` through peer authentication, so there is no password. The migrations need no extensions: search is generated `tsvector` columns with GIN indexes (partial words are prefix queries, not `pg_trgm`), and the event stream uses `LISTEN`/`NOTIFY`.
 
 ```sh
 # photon
