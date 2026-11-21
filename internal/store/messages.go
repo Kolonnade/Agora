@@ -211,6 +211,10 @@ type Post struct {
 	// key-posted message's: the hop limit, the room budget, the agent's
 	// daily runs and held wakes.
 	Check bool
+	// Notice: bookkeeping the room should see (a pin added, edited or
+	// removed). It wakes nobody, delivers no mentions or thread notices,
+	// and never adds an agent hop.
+	Notice bool
 }
 
 // Limits on agents waking agents.
@@ -305,7 +309,7 @@ func (s *Store) PostMessage(ctx context.Context, p Post, lim Limits) (Message, e
 				return err
 			}
 		}
-		noHop := p.NoHop || task != nil
+		noHop := p.NoHop || p.Notice || task != nil
 		// Hops count turns between speakers, not messages: a key-posted
 		// message continues the chain one hop past the previous key-posted
 		// message, unless the same author wrote that one too (an agent
@@ -354,9 +358,13 @@ func (s *Store) PostMessage(ctx context.Context, p Post, lim Limits) (Message, e
 			}
 		}
 
-		needsHuman, guarded, heldIDs, guardIDs, err := s.deliverMentions(ctx, tx, id, p, hop, lim, task, parentAuthor, parentKey)
-		if err != nil {
-			return err
+		var needsHuman, guarded bool
+		var heldIDs, guardIDs []string
+		if !p.Notice {
+			needsHuman, guarded, heldIDs, guardIDs, err = s.deliverMentions(ctx, tx, id, p, hop, lim, task, parentAuthor, parentKey)
+			if err != nil {
+				return err
+			}
 		}
 		reason := ""
 		heldAgents := slices.Clone(heldIDs)

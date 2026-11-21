@@ -591,3 +591,46 @@ echo '{"type":"result","is_error":false,"result":"Read it.","session_id":"sess-7
 		t.Errorf("the prompt does not point at the task files:\n%s", args)
 	}
 }
+
+func TestRunnerSessionLimits(t *testing.T) {
+	s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"sess-1"}'`)
+	s.r.SessionTurns = 2
+	s.runOne(t, sampleRun())
+	st, _ := LoadState(filepath.Join(s.dir, "state.json"))
+	ss, _ := st.Get("ag1", "r1", Claude)
+	if ss.Turns != 1 || ss.Chars == 0 || len(ss.Seen) != 3 {
+		t.Fatalf("after one turn %+v", ss)
+	}
+	run2 := sampleRun()
+	run2.ID = "run-2"
+	s.runOne(t, run2)
+	args, _ := os.ReadFile(s.argsF)
+	if !strings.Contains(string(args), "--resume\nsess-1\n") {
+		t.Errorf("second turn not resumed:\n%s", args)
+	}
+	st, _ = LoadState(filepath.Join(s.dir, "state.json"))
+	if ss, _ = st.Get("ag1", "r1", Claude); ss.Turns != 2 {
+		t.Fatalf("after two turns %+v", ss)
+	}
+	// The third run starts fresh, with the whole context again.
+	run3 := sampleRun()
+	run3.ID = "run-3"
+	s.runOne(t, run3)
+	args, _ = os.ReadFile(s.argsF)
+	if strings.Contains(string(args), "--resume") || !strings.Contains(string(args), "Here is the log") {
+		t.Errorf("third turn should start a fresh session with the context:\n%s", args)
+	}
+	st, _ = LoadState(filepath.Join(s.dir, "state.json"))
+	if ss, _ = st.Get("ag1", "r1", Claude); ss.Turns != 1 {
+		t.Errorf("fresh session %+v", ss)
+	}
+	// A size limit does the same.
+	s.r.SessionTurns, s.r.SessionChars = 0, 10
+	run4 := sampleRun()
+	run4.ID = "run-4"
+	s.runOne(t, run4)
+	args, _ = os.ReadFile(s.argsF)
+	if strings.Contains(string(args), "--resume") {
+		t.Errorf("size limit ignored:\n%s", args)
+	}
+}

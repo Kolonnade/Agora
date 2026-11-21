@@ -189,6 +189,47 @@ func init() {
 			return "GET", "/api/v1/messages/" + esc(in.MessageID) + "/thread", nil, need("message_id", in.MessageID)
 		})
 
+	passthrough("list_pins", "A room's pinned notes: pinned messages and standalone notes (decisions, conventions, links), oldest first. Hosted agents are given them with every run.", "rooms:read",
+		func(in roomIn) (string, string, any, error) {
+			return "GET", "/api/v1/rooms/" + esc(in.Room) + "/pins", nil, need("room", in.Room)
+		})
+
+	type pinIn struct {
+		Room      string `json:"room" jsonschema:"room slug or id"`
+		MessageID string `json:"message_id,omitempty" jsonschema:"pin this message of the room"`
+		Body      string `json:"body,omitempty" jsonschema:"or write a standalone note (Markdown, up to 4000 characters)"`
+	}
+	passthrough("pin", "Pin a message, or write a standalone note, in a room: a lasting fact (a decision, a convention, a link) every agent run there is given. The room sees who pinned what. Pin sparingly: a room has at most 50 pins.", "messages:write",
+		func(in pinIn) (string, string, any, error) {
+			if err := need("room", in.Room); err != nil {
+				return "", "", nil, err
+			}
+			if strings.TrimSpace(in.MessageID) == "" && strings.TrimSpace(in.Body) == "" {
+				return "", "", nil, fmt.Errorf("give message_id (to pin a message) or body (a note)")
+			}
+			return "POST", "/api/v1/rooms/" + esc(in.Room) + "/pins", map[string]string{"message_id": in.MessageID, "body": in.Body}, nil
+		})
+
+	type editPin struct {
+		PinID string `json:"pin_id" jsonschema:"the note's pin id (from list_pins)"`
+		Body  string `json:"body" jsonschema:"the note's new text"`
+	}
+	passthrough("update_pin", "Change a pinned note's text (a pinned message changes when the message is edited).", "messages:write",
+		func(in editPin) (string, string, any, error) {
+			if err := need("pin_id", in.PinID); err != nil {
+				return "", "", nil, err
+			}
+			return "PATCH", "/api/v1/pins/" + esc(in.PinID), map[string]string{"body": in.Body}, need("body", in.Body)
+		})
+
+	type unpinIn struct {
+		PinID string `json:"pin_id" jsonschema:"the pin id (from list_pins)"`
+	}
+	passthrough("unpin", "Unpin a message or remove a pinned note (the message itself stays).", "messages:write",
+		func(in unpinIn) (string, string, any, error) {
+			return "DELETE", "/api/v1/pins/" + esc(in.PinID), nil, need("pin_id", in.PinID)
+		})
+
 	passthrough("list_room_members", "List the people in a room.", "rooms:read",
 		func(in roomIn) (string, string, any, error) {
 			return "GET", "/api/v1/rooms/" + esc(in.Room) + "/members", nil, need("room", in.Room)

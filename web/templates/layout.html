@@ -111,6 +111,7 @@
     <nav class="tabs" aria-label="Room sections">
       <a class="tab" href="/r/{{pathEscape .Room.Slug}}"{{if eq .Tab "chat"}} aria-current="page"{{end}}>Chat</a>
       {{if .Room.HasTasks}}<a class="tab" href="/r/{{pathEscape .Room.Slug}}/tasks"{{if eq .Tab "tasks"}} aria-current="page"{{end}}>Tasks{{if .Room.OpenTasks}}<span class="count" data-open-tasks>{{.Room.OpenTasks}}<span class="sr-only"> unfinished</span></span>{{end}}</a>{{end}}
+      <a class="tab" href="/r/{{pathEscape .Room.Slug}}/pins"{{if eq .Tab "pins"}} aria-current="page"{{end}}>Pins<span class="count" data-pin-count{{if not .Room.Pins}} hidden{{end}}>{{.Room.Pins}}<span class="sr-only"> pinned</span></span></a>
       <a class="tab" href="/r/{{pathEscape .Room.Slug}}/settings"{{if eq .Tab "settings"}} aria-current="page"{{end}}>Settings</a>
     </nav>
   </header>{{end}}

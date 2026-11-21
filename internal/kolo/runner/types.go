@@ -5,6 +5,8 @@
 package runner
 
 import (
+	"time"
+
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 )
 
@@ -65,9 +67,14 @@ type Run struct {
 	Reason       string           `json:"reason"`
 	ThreadID     *string          `json:"thread_id"`
 	Context      []client.Message `json:"context"`
-	Token        string           `json:"token"`
-	APIURL       string           `json:"api_url"`
-	MCPURL       string           `json:"mcp_url"`
+	// Selection says how Context was chosen and where messages were left
+	// out (nil from servers older than issue 0015).
+	Selection *Selection `json:"context_selection"`
+	// Pins are the room's pinned notes, given with every run.
+	Pins   []Pin  `json:"pins"`
+	Token  string `json:"token"`
+	APIURL string `json:"api_url"`
+	MCPURL string `json:"mcp_url"`
 
 	// Set by the runner's policy (see policy.go), not by Agora.
 	effAccess string          // the access the CLI really gets
@@ -75,6 +82,33 @@ type Run struct {
 	ws        *Workspace      // where the CLI works (nil: the private work directory)
 	baseSeq   int64           // the room's last seq when the CLI started
 	tasksDir  string          // where the room's team's tasks are mirrored ("" for none)
+	seen      map[string]bool // messages the resumed CLI session already has (nil: use lastSeq)
+}
+
+// Selection is how a run's context was chosen.
+type Selection struct {
+	// Method is "system1" (System 1 picked the messages the request needs)
+	// or "recent" (the latest messages).
+	Method string `json:"method"`
+	Window int    `json:"window"`
+	Kept   int    `json:"kept"`
+	// Omitted maps a message id (in Context, or the trigger's) to how many
+	// messages were left out right before it.
+	Omitted map[string]int `json:"omitted"`
+}
+
+// Pin is a room's pinned message or standalone note.
+type Pin struct {
+	ID        string     `json:"id"`
+	Kind      string     `json:"kind"` // "message" or "note"
+	MessageID *string    `json:"message_id"`
+	Body      string     `json:"body"`
+	Author    Person     `json:"author"`
+	PinnedBy  Person     `json:"pinned_by"`
+	Files     []string   `json:"files"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
+	MessageAt *time.Time `json:"message_at"`
 }
 
 // roomRef is how the REST API names the run's room.

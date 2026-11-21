@@ -104,6 +104,12 @@ It talks to the profile's URL only (HTTPS, through HTTPS_PROXY if set),
 long-polls for at most 25 s at a time, and when the server is unreachable
 it retries with backoff up to a minute apart, so it rides out restarts.
 
+Each agent keeps one CLI session per room, so it remembers earlier turns.
+A session is replaced by a fresh one after --session-turns turns (default
+20) or once its prompts and replies reach --session-chars characters
+(default 200000); the fresh session starts with the room's pinned notes
+and the messages System 1 chose, so nothing lasting is lost.
+
 --name defaults to the host name. --runtime limits which CLIs are offered.
 --print-launchd and --print-systemd print a service definition that keeps
 the runner running.
@@ -114,6 +120,8 @@ func cmdRunner(a *app, args []string) error {
 	name := f.String("name", "", "runner name shown in Agora (default: host name)")
 	concurrency := f.Int("concurrency", 3, "most runs at once")
 	timeout := f.String("timeout", "20m", "stop a run after this long")
+	sessTurns := f.Int("session-turns", runner.DefaultSessionTurns, "start a fresh CLI session for an agent in a room after this many turns (0: never)")
+	sessChars := f.Int("session-chars", runner.DefaultSessionChars, "start a fresh CLI session once the prompts and replies of one have reached this many characters (0: never)")
 	dir := f.String("dir", "", "runner directory (default ~/.local/share/agora-runner)")
 	var rts, envs list
 	f.Var(&rts, "runtime", "offer only these runtimes (repeatable or comma-separated)")
@@ -143,6 +151,9 @@ func cmdRunner(a *app, args []string) error {
 	}
 	if *concurrency < 1 {
 		return usagef("--concurrency must be at least 1")
+	}
+	if *sessTurns < 0 || *sessChars < 0 {
+		return usagef("--session-turns and --session-chars can't be negative")
 	}
 	for _, n := range envs {
 		if runner.SecretName(n) {
@@ -274,6 +285,8 @@ func cmdRunner(a *app, args []string) error {
 		Version:        versionString(),
 		Concurrency:    *concurrency,
 		Timeout:        to,
+		SessionTurns:   *sessTurns,
+		SessionChars:   *sessChars,
 		Dir:            d,
 		Detector:       &runner.Detector{Only: only},
 		ExtraEnv:       envs,

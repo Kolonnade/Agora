@@ -20,6 +20,16 @@ type Session struct {
 	// started with. A different one starts a new session, so a changed rule,
 	// owner or requester never inherits an earlier conversation.
 	Fingerprint string `json:"fingerprint,omitempty"`
+	// Turns and Chars measure the session: runs resumed in it, and the
+	// characters of the prompts sent and replies received. Past the
+	// runner's limits a fresh session starts.
+	Turns int `json:"turns,omitempty"`
+	Chars int `json:"chars,omitempty"`
+	// Seen are the ids of the messages quoted to the session (newest
+	// last). With selected context, an older message can matter later, so
+	// what the session has is tracked by id; nil (a session saved before
+	// this) falls back to LastSeq.
+	Seen []string `json:"seen,omitempty"`
 }
 
 // State is the runner's state file: sessions by "agent/room".

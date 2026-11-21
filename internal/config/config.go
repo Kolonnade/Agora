@@ -65,6 +65,12 @@ type Config struct {
 	System1Margin        float64       // SYSTEM1_MARGIN, a second responder's distance from the best fit
 	System1MaxResponders int           // SYSTEM1_MAX_RESPONDERS, cap for messages to everyone (default 2)
 	System1FollowMargin  float64       // SYSTEM1_FOLLOW_MARGIN, how much better another agent must fit to take over from the last speaker
+
+	// A run's context (docs/hosted-agents.md, docs/system1-routing.md).
+	ContextWindow   int           // CONTEXT_WINDOW: messages System 1 reads to choose a run's context (default 100, at most 200)
+	ContextRecent   int           // CONTEXT_RECENT: the plain window sent without selection or when it fails (default 40)
+	System1Context  bool          // SYSTEM1_CONTEXT: on (default, when SYSTEM1_URL is set) or off
+	System1CtxLimit time.Duration // SYSTEM1_CONTEXT_TIMEOUT_MS: how long a selection may take before the plain window is sent (default 10000)
 }
 
 // Load reads and validates the environment.
@@ -158,6 +164,28 @@ func Load() (*Config, error) {
 		errs = append(errs, err.Error())
 	} else {
 		c.System1MaxResponders = int(n)
+	}
+	if n, err := envInt("CONTEXT_WINDOW", 100); err != nil || n > 200 {
+		errs = append(errs, "CONTEXT_WINDOW must be a whole number from 1 to 200")
+	} else {
+		c.ContextWindow = int(n)
+	}
+	if n, err := envInt("CONTEXT_RECENT", 40); err != nil || n > 200 {
+		errs = append(errs, "CONTEXT_RECENT must be a whole number from 1 to 200")
+	} else {
+		c.ContextRecent = int(n)
+	}
+	switch v := strings.ToLower(strings.TrimSpace(os.Getenv("SYSTEM1_CONTEXT"))); v {
+	case "", "on", "1", "true", "yes":
+		c.System1Context = true
+	case "off", "0", "false", "no":
+	default:
+		errs = append(errs, "SYSTEM1_CONTEXT must be on or off")
+	}
+	if n, err := envInt("SYSTEM1_CONTEXT_TIMEOUT_MS", 10000); err != nil {
+		errs = append(errs, err.Error())
+	} else {
+		c.System1CtxLimit = time.Duration(n) * time.Millisecond
 	}
 	for _, f := range []struct {
 		name string

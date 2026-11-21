@@ -198,6 +198,8 @@ func init() {
 		"ack":      {cmdAck, helpAck},
 		"wait":     {cmdWait, helpWait},
 		"task":     {cmdTask, helpTask},
+		"pin":      {cmdPin, helpPin},
+		"pins":     {cmdPin, helpPin},
 		"tasks":    {cmdTask, helpTask},
 		"search":   {cmdSearch, helpSearch},
 		"mcp":      {cmdMCP, helpMCP},
@@ -239,6 +241,7 @@ Rooms and messages
   read <room>                      read messages (--thread id, --since seq)
   post <room> <body | ->           post a message (--thread id, --attach file ...)
   search <query>                   full-text search (--room)
+  pin list|add|edit|remove         a room's pinned notes (given to every agent run)
 
 Files
   upload <room> <file>             upload a file (--type mime)

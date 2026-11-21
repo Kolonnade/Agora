@@ -67,6 +67,8 @@ type roomView struct {
 	// on it, so the room has a Tasks tab for them.
 	Team, TeamName string
 	HasTasks       bool
+	// Pins is how many pinned notes the room has.
+	Pins int
 }
 
 // roomContext is what every room page loads: the room, its members and tasks.
@@ -82,7 +84,11 @@ type roomContext struct {
 	Team    *store.Team
 	MyTeams map[string]bool
 	Tasks   []store.Task
-	View    *roomView
+	// Pins are the room's pinned notes; Pinned maps a pinned message's id
+	// to its pin's id.
+	Pins   []store.Pin
+	Pinned map[string]string
+	View   *roomView
 }
 
 func (u *UI) loadRoom(ctx context.Context, v *viewer, ref string) (*roomContext, error) {
@@ -114,6 +120,15 @@ func (u *UI) loadRoom(ctx context.Context, v *viewer, ref string) (*roomContext,
 		}
 	}
 	rc.Tasks = ts
+	if rc.Pins, err = u.st.ListPins(ctx, rm.ID); err != nil {
+		return nil, err
+	}
+	rc.Pinned = map[string]string{}
+	for _, p := range rc.Pins {
+		if p.MessageID != nil {
+			rc.Pinned[*p.MessageID] = p.ID
+		}
+	}
 	for _, m := range ms {
 		rc.ByID[m.ID] = m
 		rc.ByHandl[m.Handle] = m
@@ -131,7 +146,7 @@ func (u *UI) loadRoom(ctx context.Context, v *viewer, ref string) (*roomContext,
 		}
 	}
 	rc.View = &roomView{ID: rm.ID, Slug: rm.Slug, Name: rm.Name, Topic: rm.Topic, Members: len(ms), OpenTasks: open,
-		IsOwner: rm.Role == "owner", Bucket: rm.Bucket, BytesUsed: rm.BytesUsed, LastSeq: rm.LastSeq, TotalTasks: len(ts), HasTasks: rc.Team != nil}
+		IsOwner: rm.Role == "owner", Bucket: rm.Bucket, BytesUsed: rm.BytesUsed, LastSeq: rm.LastSeq, TotalTasks: len(ts), HasTasks: rc.Team != nil, Pins: len(rc.Pins)}
 	if rm.Team != nil {
 		rc.View.Team = *rm.Team
 	}
@@ -197,9 +212,13 @@ type msgView struct {
 	LastReply   string
 	ThreadURL   string
 	TaskURL     string
-	InThread    bool // a reply, or the root shown in the thread panel: no actions
-	Panel       bool // rendered in the thread panel (ids are tm-…)
-	NeedsHuman  string
+	// PinURL pins the message; UnpinURL (set when it is pinned) unpins it.
+	PinURL, UnpinURL string
+	Pinned           bool
+	Next             string // where a pin form returns to
+	InThread         bool   // a reply, or the root shown in the thread panel: no actions
+	Panel            bool   // rendered in the thread panel (ids are tm-…)
+	NeedsHuman       string
 	// ContinueURL lets the viewer release the agents this message held
 	// (the room's owner, or the owner of a held agent).
 	ContinueURL string
@@ -373,6 +392,14 @@ func (b *msgBuilder) build(m store.Message) msgView {
 	mv.ThreadURL = base + "/t/" + m.ID
 	if m.ThreadID == nil && rc.Team != nil {
 		mv.TaskURL = base + "/tasks?from=" + m.ID + "#new"
+	}
+	mv.Next = b.next
+	if !m.Deleted {
+		if id, ok := rc.Pinned[m.ID]; ok {
+			mv.Pinned, mv.UnpinURL = true, base+"/pins/"+url.PathEscape(id)+"/remove"
+		} else {
+			mv.PinURL = base + "/pins"
+		}
 	}
 	if !m.Deleted {
 		mv.HTML = MarkdownWith(m.Body, v.M.Handle, rc.Agents)

@@ -40,6 +40,13 @@ type Runner struct {
 	Concurrency int
 	// Timeout bounds one CLI run (default 20 minutes).
 	Timeout time.Duration
+	// SessionTurns and SessionChars bound a resumed CLI session: after
+	// that many turns, or once the prompts and replies sent through it
+	// reach that many characters, the next run starts a fresh session (with
+	// the pinned notes and the selected context). 0 means no limit; New
+	// runners from cmd_runner default to DefaultSessionTurns and
+	// DefaultSessionChars.
+	SessionTurns, SessionChars int
 	// Dir is the runner's directory (default ~/.local/share/agora-runner).
 	Dir      string
 	Detector *Detector
@@ -749,13 +756,29 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		_ = r.state.Forget(agentKey, roomKey)
 		resumed = false
 	}
+	if resumed {
+		if why := r.sessionFull(sess); why != "" {
+			r.logf("run %s: the session %s; starting a fresh one with the pinned notes and the selected context", short(run.ID), why)
+			_ = r.state.Forget(agentKey, roomKey)
+			resumed = false
+		}
+	}
 	var res Result
+	var prompt Prompt
 	for attempt := 0; ; attempt++ {
 		last := int64(0)
 		if resumed {
 			last = sess.LastSeq
 		}
-		job := &Job{Run: run, WorkDir: ws.Dir, Scratch: work, StateDir: stateDir, Prompt: BuildPrompt(run, last), MCPURL: mcpURL, CodexHome: codexHome,
+		run.seen = nil
+		if resumed && sess.Seen != nil {
+			run.seen = map[string]bool{}
+			for _, id := range sess.Seen {
+				run.seen[id] = true
+			}
+		}
+		prompt = BuildPrompt(run, last)
+		job := &Job{Run: run, WorkDir: ws.Dir, Scratch: work, StateDir: stateDir, Prompt: prompt, MCPURL: mcpURL, CodexHome: codexHome,
 			Deny: ws.Deny, Outer: r.Outer != "", CodexNetwork: r.CodexNetwork, NetHosts: r.netHosts(run, rt)}
 		if r.Home != "" {
 			job.Skills = filepath.Join(r.Home, ".claude", "skills")
@@ -802,7 +825,13 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	// for whoever looks at the folder before the next run.
 	r.syncTasks(ctx, run, work)
 	if res.SessionID != "" {
-		if err := r.state.Put(agentKey, roomKey, Session{Runtime: rt, SessionID: res.SessionID, LastSeq: maxSeq, Fingerprint: fp}); err != nil {
+		next := Session{Runtime: rt, SessionID: res.SessionID, LastSeq: maxSeq, Fingerprint: fp, Turns: 1,
+			Chars: len(prompt.System) + len(prompt.User) + len(res.Text)}
+		if resumed {
+			next.Turns, next.Chars, next.Seen = sess.Turns+1, sess.Chars+len(prompt.User)+len(res.Text), sess.Seen
+		}
+		next.Seen = addSeen(next.Seen, run)
+		if err := r.state.Put(agentKey, roomKey, next); err != nil {
 			r.logf("run %s: saving session: %v", short(run.ID), err)
 		}
 	}
@@ -1412,6 +1441,51 @@ func listShort(paths []string, base string, n int) string {
 		out = append(out, p)
 	}
 	return strings.Join(out, ", ")
+}
+
+// Defaults for kolo runner's --session-turns and --session-chars.
+const (
+	DefaultSessionTurns = 20
+	DefaultSessionChars = 200000
+)
+
+// sessionFull says why a saved session should not be resumed: it reached
+// the runner's turn or size limit. "" means resume it.
+func (r *Runner) sessionFull(s Session) string {
+	switch {
+	case r.SessionTurns > 0 && s.Turns >= r.SessionTurns:
+		return fmt.Sprintf("has had %d turns (the limit is %d)", s.Turns, r.SessionTurns)
+	case r.SessionChars > 0 && s.Chars >= r.SessionChars:
+		return fmt.Sprintf("has reached %d characters of prompts and replies (the limit is %d)", s.Chars, r.SessionChars)
+	}
+	return ""
+}
+
+// maxSeen bounds the message ids a session remembers quoting.
+const maxSeen = 2000
+
+// addSeen records the messages a run quoted (or that the session already
+// had) as seen by its session, keeping the newest maxSeen.
+func addSeen(seen []string, run *Run) []string {
+	have := map[string]bool{}
+	for _, id := range seen {
+		have[id] = true
+	}
+	out := append([]string(nil), seen...)
+	add := func(id string) {
+		if id != "" && !have[id] {
+			have[id] = true
+			out = append(out, id)
+		}
+	}
+	for _, m := range run.Context {
+		add(m.ID)
+	}
+	add(run.Trigger.ID)
+	if len(out) > maxSeen {
+		out = out[len(out)-maxSeen:]
+	}
+	return out
 }
 
 // sessionFingerprint hashes what a session's behaviour depends on:

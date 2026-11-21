@@ -77,7 +77,7 @@ type UI struct {
 
 // pageFiles are the templates under web/templates that are full pages. Each
 // is parsed together with layout.html.
-var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agent", "runners", "profile", "join", "invites", "connect", "teams", "team"}
+var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "pins", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agent", "runners", "profile", "join", "invites", "connect", "teams", "team"}
 
 // New parses the templates and fingerprints the static files.
 func New(cfg Config) (*UI, error) {
@@ -234,6 +234,11 @@ func (u *UI) Register(mux *http.ServeMux) {
 	post("/r/{room}/tasks", u.createTask)
 	post("/r/{room}/tasks/{id}/claim", u.claimTask)
 	post("/r/{room}/tasks/{id}/status", u.setTaskStatus)
+
+	get("/r/{room}/pins", u.pinsPage)
+	post("/r/{room}/pins", u.createPin)
+	post("/r/{room}/pins/{id}", u.updatePin)
+	post("/r/{room}/pins/{id}/remove", u.removePin)
 
 	post("/tasks/{id}/claim", u.claimTask)
 	post("/tasks/{id}/status", u.setTaskStatus)

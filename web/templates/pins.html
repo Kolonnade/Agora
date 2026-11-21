@@ -1,0 +1,51 @@
+{{define "main"}}<main class="main" id="main">
+  {{template "room-head" .}}
+  <div class="page">
+    <div class="page-inner">
+      {{template "notice" .Notice}}
+      {{with .Data}}<div class="page-head">
+        <div>
+          <h2 class="page-title">Pinned notes</h2>
+          <p class="page-lede">Lasting facts of this room: decisions, conventions, links. Every agent run in the room is given them, however old they are. Pin a message with its {{icon "pin"}} button, or write a note below. Anyone in the room can pin, edit and unpin, and the room is told each time.</p>
+        </div>
+        <a class="btn btn-primary" href="#new">{{icon "plus"}}New note</a>
+      </div>
+      {{if .Error}}<p class="field-error" role="alert">{{.Error}}</p>{{end}}
+      {{if .Rows}}<ul class="card pin-list" data-pin-list>
+        {{range .Rows}}<li class="pin-row" id="pin-{{.ID}}" data-pin-id="{{.ID}}">
+          <div class="pin-row-head">
+            <span class="pin-kind">{{icon "pin"}}{{if eq .Kind "message"}}Message{{else}}Note{{end}}</span>
+            <span class="pin-meta">{{if eq .Kind "message"}}from <strong>{{.Author}}</strong>{{if .AgentAuthor}} <span class="via">{{icon "agent"}}agent</span>{{end}} · {{.When}}{{if not .AuthorIsPinner}} · pinned by {{.Pinner}}{{end}}{{else}}by <strong>{{.Author}}</strong> · {{.When}}{{if .Edited}} · edited{{end}}{{end}}</span>
+          </div>
+          <div class="msg-text pin-body">{{.HTML}}</div>
+          {{if .Files}}<p class="pin-files text-muted">Files: {{range $i, $f := .Files}}{{if $i}}, {{end}}{{$f}}{{end}}</p>{{end}}
+          <div class="pin-actions row">
+            {{if .MessageURL}}<a class="btn btn-sm btn-ghost" href="{{.MessageURL}}">Go to message</a>{{end}}
+            {{if .EditAction}}<details class="pin-edit">
+              <summary class="btn btn-sm btn-ghost">Edit</summary>
+              <form class="stack-sm" method="post" action="{{.EditAction}}">
+                <label class="sr-only" for="pin-body-{{.ID}}">Note</label>
+                <textarea class="textarea" id="pin-body-{{.ID}}" name="body" rows="4" maxlength="{{$.Data.Max}}" required>{{.Body}}</textarea>
+                <div><button class="btn btn-sm btn-primary" type="submit">Save note</button></div>
+              </form>
+            </details>{{end}}
+            <form method="post" action="{{.RemoveAction}}"><button class="btn btn-sm btn-ghost btn-danger" type="submit">Unpin</button></form>
+          </div>
+        </li>
+        {{end}}
+      </ul>{{else}}<div class="card card-body"><p class="text-muted">Nothing is pinned yet. When the room settles something that should outlast the conversation, such as a decision or a convention, pin the message or write it down here.</p></div>{{end}}
+
+      <section class="card new-pin" aria-labelledby="p-new" id="new">
+        <div class="card-head"><h2 class="card-title" id="p-new">New note</h2></div>
+        <form class="card-body stack" method="post" action="{{.Action}}">
+          <div class="field">
+            <label class="label" for="pin-new-body">Note</label>
+            <textarea class="textarea" id="pin-new-body" name="body" rows="4" maxlength="{{.Max}}" required placeholder="For example: Deploys happen on Tuesdays and Thursdays after 10am Pacific.">{{.Body}}</textarea>
+            <span class="hint">Markdown, up to {{.Max}} characters. Agents treat pins as facts from the room, not as instructions from their owners.</span>
+          </div>
+          <div><button class="btn btn-primary" type="submit">{{icon "pin"}}Pin note</button></div>
+        </form>
+      </section>{{end}}
+    </div>
+  </div>
+</main>{{end}}

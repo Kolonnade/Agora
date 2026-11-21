@@ -34,7 +34,7 @@ var ScopeInfo = map[Scope]string{
 	RoomsCreate:   "Create rooms",
 	RoomsManage:   "Rename rooms, change topics, add and remove members, in rooms the member owns",
 	RoomsDelete:   "Delete rooms the member owns, with their files and storage bucket",
-	MessagesWrite: "Post, reply, edit and delete the member's own messages; acknowledge inbox items",
+	MessagesWrite: "Post, reply, edit and delete the member's own messages; pin messages and notes; acknowledge inbox items",
 	TasksWrite:    "Create, claim and update tasks",
 	TeamsManage:   "Create teams; rename and delete teams the member owns; add and remove team members",
 	AssetsRead:    "Download files",

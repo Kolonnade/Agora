@@ -691,7 +691,7 @@ func TestPagesHaveNoInlineCode(t *testing.T) {
 	w := e.post("/r/"+slug+"/messages", e.alex, url.Values{"body": {"hello"}})
 	mid := strings.TrimPrefix(w.Header().Get("Location"), "/r/"+slug+"#m-")
 	e.post("/r/"+slug+"/team", e.alex, url.Values{"action": {"create"}})
-	pages := []string{"/r/" + slug, "/r/" + slug + "/t/" + mid, "/r/" + slug + "/tasks", "/r/" + slug + "/settings", "/teams", "/teams/" + slug,
+	pages := []string{"/r/" + slug, "/r/" + slug + "/t/" + mid, "/r/" + slug + "/tasks", "/r/" + slug + "/pins", "/r/" + slug + "/settings", "/teams", "/teams/" + slug,
 		"/settings/keys", "/settings/activity", "/admin/members", "/rooms/new", "/agents", "/agents/new", "/settings/profile"}
 	bad := regexp.MustCompile(`(?i)<script>|<script [^>]*>[^<]|\son[a-z]+=|\sstyle=|javascript:`)
 	for _, p := range pages {
@@ -717,5 +717,41 @@ func TestHumanSize(t *testing.T) {
 	}
 	if got := plural(1284, "message", "messages"); got != "1,284 messages" {
 		t.Errorf("plural = %q", got)
+	}
+}
+
+func TestPins(t *testing.T) {
+	e := newEnv(t)
+	slug := e.createRoom(e.alex, "notes")
+	e.addMember(slug, e.alex, e.mina)
+	expect(t, e.get("/r/"+slug+"/pins", e.alex), 200, "Pinned notes", "Nothing is pinned yet", `id="new"`)
+	expect(t, e.post("/r/"+slug+"/pins", e.alex, url.Values{"body": {" "}}), 422, "Write the note first.")
+	w := e.post("/r/"+slug+"/pins", e.alex, url.Values{"body": {"Deploys happen on **Tuesdays**."}})
+	if loc := w.Header().Get("Location"); w.Code != http.StatusSeeOther || !strings.Contains(loc, "done=pinned") {
+		t.Fatalf("pin note: %d %s", w.Code, loc)
+	}
+	body := expect(t, e.get("/r/"+slug+"/pins", e.mina), 200, "<strong>Tuesdays</strong>", "Note", "data-pin-count>1<")
+	id := regexp.MustCompile(`data-pin-id="([0-9a-f-]+)"`).FindStringSubmatch(body)[1]
+	// The room was told, and its messages have Pin buttons.
+	chat := expect(t, e.get("/r/"+slug, e.mina), 200, "Pinned a note:", `aria-label="Pin this message"`)
+	mid := regexp.MustCompile(`data-id="([0-9a-f-]+)"`).FindStringSubmatch(chat)[1]
+	w = e.post("/r/"+slug+"/pins", e.mina, url.Values{"message_id": {mid}, "next": {"/r/" + slug}})
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("pin message: %d %s", w.Code, clip(w.Body.String()))
+	}
+	expect(t, e.get("/r/"+slug, e.mina), 200, `class="msg-pinned"`, `aria-label="Unpin this message"`)
+	expect(t, e.get("/r/"+slug+"/pins", e.alex), 200, "Go to message", "data-pin-count>2<")
+	// Edit and unpin the note.
+	w = e.post("/r/"+slug+"/pins/"+id, e.mina, url.Values{"body": {"Deploys: Tuesdays and Thursdays."}})
+	if loc := w.Header().Get("Location"); !strings.Contains(loc, "done=edited") {
+		t.Fatalf("edit: %d %s", w.Code, loc)
+	}
+	expect(t, e.get("/r/"+slug+"/pins", e.alex), 200, "Tuesdays and Thursdays", "edited")
+	w = e.post("/r/"+slug+"/pins/"+id+"/remove", e.alex, nil)
+	if loc := w.Header().Get("Location"); !strings.Contains(loc, "done=unpinned") {
+		t.Fatalf("unpin: %d %s", w.Code, loc)
+	}
+	if body := expect(t, e.get(w.Header().Get("Location"), e.alex), 200, "Unpinned."); strings.Contains(body, "Tuesdays and Thursdays.</p>") {
+		t.Error("the note is still listed")
 	}
 }

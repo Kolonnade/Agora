@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -673,25 +674,149 @@ func (a *API) writeClaim(w http.ResponseWriter, r *http.Request, c *store.Claime
 	ctx := r.Context()
 	room := map[string]any{"id": c.Run.RoomID, "slug": c.Run.Room}
 	var trigger *store.Message
-	var context []store.Message
+	var sel runContext
 	if rm, err := a.st.RoomFor(ctx, c.Run.RoomID, c.Agent.ID); err == nil {
 		room["name"], room["topic"] = rm.Name, rm.Topic
 	}
 	if c.Run.MessageID != nil {
 		if m, err := a.st.MessageByID(ctx, *c.Run.MessageID); err == nil {
 			trigger = &m
-			context, _ = a.st.RunContext(ctx, c.Run.RoomID, m, 40)
+			sel = a.runContext(ctx, c.Run.RoomID, m)
 		}
 	}
-	if context == nil {
-		context = []store.Message{}
+	if sel.Messages == nil {
+		sel.Messages = []store.Message{}
+	}
+	pins, err := a.st.ListPins(ctx, c.Run.RoomID)
+	if err != nil || pins == nil {
+		pins = []store.Pin{}
 	}
 	base := strings.TrimSuffix(a.cfg.BaseURL, "/")
 	writeJSON(w, http.StatusOK, map[string]any{"run": map[string]any{
 		"id": c.Run.ID, "attempt": c.Attempt, "lease_seconds": int(store.LeaseFor.Seconds()),
 		"agent": a.view(c.Agent), "room": room, "trigger": trigger, "reason": c.Run.Reason, "thread_id": c.Run.ThreadID,
-		"context": context, "token": token, "api_url": base, "mcp_url": base + "/mcp",
+		"context": sel.Messages, "context_selection": sel.Info, "pins": pins,
+		"token": token, "api_url": base, "mcp_url": base + "/mcp",
 	}})
+}
+
+// runContext is what a run is given of the conversation.
+type runContext struct {
+	Messages []store.Message
+	Info     contextInfo
+}
+
+// contextInfo tells the runner how the context was chosen and where
+// messages were left out.
+type contextInfo struct {
+	// Method is "system1" (System 1 chose the messages) or "recent" (the
+	// plain recent window).
+	Method string `json:"method"`
+	// Window is how many messages were read; Kept how many are sent
+	// (neither counts the trigger, which Messages also holds).
+	Window int `json:"window"`
+	Kept   int `json:"kept"`
+	// Omitted maps a message id (a context message, or the trigger) to
+	// the number of messages left out right before it.
+	Omitted map[string]int `json:"omitted"`
+}
+
+func (a *API) contextSizes() (window, recent int) {
+	window, recent = a.cfg.ContextWindow, a.cfg.ContextRecent
+	if recent <= 0 {
+		recent = 40
+	}
+	if window <= 0 {
+		window = 100
+	}
+	return max(window, recent), recent
+}
+
+// runContext reads the conversation around a run's trigger (the thread,
+// or the room's latest top-level messages, including any posted after the
+// trigger while the run was queued) and keeps what the agent needs:
+// System 1's choice when it is on and answers, else the latest
+// ContextRecent messages.
+func (a *API) runContext(ctx context.Context, roomID string, trigger store.Message) runContext {
+	window, recent := a.contextSizes()
+	if a.cfg.SelectContext == nil {
+		window = recent
+	}
+	msgs, err := a.st.RunContext(ctx, roomID, trigger, window)
+	if err != nil {
+		return runContext{}
+	}
+	thread := trigger.ThreadID != nil
+	keep := make([]bool, len(msgs))
+	var before []store.Message
+	var beforeIdx []int
+	for i, m := range msgs {
+		switch {
+		case m.ID == trigger.ID:
+		case m.Seq > trigger.Seq:
+			keep[i] = true // posted after the trigger: always sent
+		default:
+			before = append(before, m)
+			beforeIdx = append(beforeIdx, i)
+		}
+	}
+	method := "recent"
+	if a.cfg.SelectContext != nil && len(before) > 0 {
+		if k, err := a.cfg.SelectContext(ctx, trigger, before, thread); err == nil && len(k) == len(before) {
+			method = "system1"
+			for j, i := range beforeIdx {
+				keep[i] = k[j]
+			}
+		} else if err != nil {
+			a.log.Warn("context selection failed; sending the recent window", "room", trigger.Room, "message", trigger.ID, "err", err)
+		}
+	}
+	if method == "recent" {
+		// The latest messages, counting the trigger, as before selection
+		// existed; a thread's root always.
+		n := 0
+		for i := len(msgs) - 1; i >= 0; i-- {
+			m := msgs[i]
+			if m.ID == trigger.ID {
+				n++
+				continue
+			}
+			keep[i] = n < recent || (thread && i == 0)
+			n++
+		}
+	}
+	info := contextInfo{Method: method, Window: len(msgs), Omitted: map[string]int{}}
+	out := []store.Message{}
+	gap := 0
+	for i, m := range msgs {
+		if m.ID == trigger.ID {
+			// The trigger stays in the list (runners quote it on its
+			// own), but counts in neither the window nor what was kept.
+			info.Window--
+			if gap > 0 {
+				info.Omitted[m.ID] = gap
+			}
+			gap = 0
+			out = append(out, m)
+			continue
+		}
+		if !keep[i] {
+			gap++
+			continue
+		}
+		if gap > 0 {
+			info.Omitted[m.ID] = gap
+		}
+		gap = 0
+		out = append(out, m)
+	}
+	info.Kept = len(out)
+	for _, m := range out {
+		if m.ID == trigger.ID {
+			info.Kept--
+		}
+	}
+	return runContext{Messages: out, Info: info}
 }
 
 func (a *API) runnerRunHeartbeat(w http.ResponseWriter, r *http.Request) {

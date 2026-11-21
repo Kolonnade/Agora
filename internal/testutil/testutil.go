@@ -191,6 +191,10 @@ type Options struct {
 	Guard func(context.Context, store.Post) store.Post
 	// AllowSharedAgents turns on ALLOW_SHARED_AGENTS.
 	AllowSharedAgents bool
+	// SelectContext, ContextWindow and ContextRecent configure a run's
+	// context (System 1's selection).
+	SelectContext                func(context.Context, store.Message, []store.Message, bool) ([]bool, error)
+	ContextWindow, ContextRecent int
 }
 
 // Env is one wired-up Agora API over a fresh database.
@@ -246,6 +250,9 @@ func NewEnv(t testing.TB, o Options) *Env {
 		Wait:          e.Hub.Wait,
 		Posted:        o.Posted,
 		Guard:         o.Guard,
+		SelectContext: o.SelectContext,
+		ContextWindow: o.ContextWindow,
+		ContextRecent: o.ContextRecent,
 
 		AllowSharedAgents: o.AllowSharedAgents,
 	})

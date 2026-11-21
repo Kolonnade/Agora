@@ -634,6 +634,25 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .filter[aria-current="true"] { border-color: var(--text); background: var(--text); color: var(--bg-panel); font-weight: 700; }
 .filter[aria-current="true"] > .count { background: var(--bg-panel); color: var(--text); }
 
+/* Pins: a message's pinned mark, its pin button, and the Pins tab. */
+.msg-pinned { display: inline-flex; align-items: center; gap: 2px; margin-left: var(--space-2); color: var(--text-faint); font-family: var(--font-mono); font-size: var(--fs-xs); text-decoration: none; }
+.msg-pinned .icon { width: 12px; height: 12px; }
+.msg-action-form { display: contents; }
+.msg-actions .icon-btn.is-on { color: var(--accent); }
+.pin-row { padding: var(--space-3) var(--space-4); border-bottom: var(--border-w) solid var(--border); }
+.pin-row:last-child { border-bottom: 0; }
+.pin-row-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); }
+.pin-kind { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-weight: 700; }
+.pin-kind .icon { width: 14px; height: 14px; }
+.pin-meta { color: var(--text-muted); }
+.pin-body { margin-top: var(--space-1); overflow-wrap: anywhere; }
+.pin-files { margin-top: var(--space-1); font-size: var(--fs-sm); }
+.pin-actions { margin-top: var(--space-2); gap: var(--space-2); align-items: flex-start; }
+.pin-edit { flex: 1 1 100%; }
+.pin-edit > summary { list-style: none; display: inline-flex; cursor: pointer; }
+.pin-edit > summary::-webkit-details-marker { display: none; }
+.pin-edit[open] > summary { margin-bottom: var(--space-2); }
+.new-pin { margin-top: var(--space-5); }
 .task-row { display: flex; align-items: flex-start; padding: var(--space-3) var(--space-4); border-bottom: var(--border-w) solid var(--border); }
 .task-row:last-child { border-bottom: 0; }
 .task-row-status { flex: 0 0 116px; padding-top: 1px; }

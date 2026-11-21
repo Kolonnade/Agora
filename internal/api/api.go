@@ -58,6 +58,15 @@ type Config struct {
 	// Guard, if set, checks a post before it is stored and may hold some of
 	// its agent wakes (System 1's guard on agents waking agents).
 	Guard func(context.Context, store.Post) store.Post
+	// SelectContext, if set, picks which of the messages before a run's
+	// trigger its agent needs (System 1's context selection): before is
+	// oldest first (in a thread, the root first), and keep says which to
+	// send. An error, or nil SelectContext, sends the plain recent window.
+	SelectContext func(ctx context.Context, trigger store.Message, before []store.Message, thread bool) (keep []bool, err error)
+	// ContextWindow is how many messages selection reads (CONTEXT_WINDOW,
+	// default 100); ContextRecent is the plain window sent without
+	// selection, or when it fails (CONTEXT_RECENT, default 40).
+	ContextWindow, ContextRecent int
 	// Invites bounds who may create sign-up invites.
 	Invites InviteSettings
 }

@@ -166,6 +166,20 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 		}
 	}
 
+	// Context selection asks one question per earlier message, so it has
+	// its own clients: a longer timeout, and a slow selection never puts
+	// routing's clients into their back-off.
+	var selectContext func(context.Context, store.Message, []store.Message, bool) ([]bool, error)
+	if c.System1URL != "" && c.System1Context {
+		cl := system1.NewFailover(system1.SplitList(c.System1URL), system1.SplitList(c.System1Key), 2)
+		for _, one := range cl {
+			one.Timeout = c.System1CtxLimit
+		}
+		sel := &system1.ContextSelector{Ask: cl, Timeout: c.System1CtxLimit, Log: log}
+		selectContext = sel.Select
+		log.Info("system1 context selection on", "window", c.ContextWindow, "fallback", c.ContextRecent)
+	}
+
 	s.Lulls = &system1.Lulls{Store: st, Log: log, Limits: store.DefaultLimits}
 	if s.System1 != nil {
 		s.Lulls.Ask, s.Lulls.Guard = s.System1.Router.Ask, s.System1.GuardPost
@@ -179,6 +193,9 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 		Wait:          hub.Wait,
 		Posted:        s.System1.Posted,
 		Guard:         s.System1.GuardPost,
+		SelectContext: selectContext,
+		ContextWindow: c.ContextWindow,
+		ContextRecent: c.ContextRecent,
 
 		AllowSharedAgents: c.AllowSharedAgents,
 		Invites:           s.inviteSettings(),

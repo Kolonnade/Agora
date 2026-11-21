@@ -1362,6 +1362,25 @@
           if (data.message_id) { refreshMessage(data.message_id); }
         }
         break;
+      case 'pin.created':
+      case 'pin.updated':
+      case 'pin.deleted':
+        if (here) {
+          var pc = $('[data-pin-count]');
+          if (pc && ev.type !== 'pin.updated') {
+            var n = Math.max(0, (parseInt(pc.textContent, 10) || 0) + (ev.type === 'pin.created' ? 1 : -1));
+            pc.firstChild.nodeValue = String(n);
+            pc.hidden = n === 0;
+          }
+          if (data.message_id) { refreshMessage(data.message_id); }
+          // The Pins tab reloads to show the change, unless a note is
+          // being written or edited there.
+          if (pageKind === 'pins') {
+            var busy = d.activeElement && d.activeElement.tagName === 'TEXTAREA' && d.activeElement.value;
+            if (!busy) { window.location.reload(); }
+          }
+        }
+        break;
       case 'room.updated':
         var link = roomLink(ev.room);
         if (link) { text($('.room-name', link), data.name); }
