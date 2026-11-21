@@ -127,18 +127,24 @@ func IdleBody(t store.IdleTeam, now time.Time) string {
 	// The agents are named without an @: the check wakes only the PM.
 	for _, k := range t.Tasks {
 		fmt.Fprintf(&b, "\n- **%s** (`%s`, [thread](/r/%s/t/%s) in #%s), claimed by %s, idle for %s",
-			oneLineTitle(k.Title), shortID(k.ID), k.Room, k.MessageID, k.Room, k.Agent, minutes(now.Sub(k.Since)))
+			inert(oneLineTitle(k.Title)), shortID(k.ID), k.Room, k.MessageID, k.Room, k.Agent, minutes(now.Sub(k.Since)))
 		if note := strings.TrimSpace(k.StatusNote); note != "" {
-			fmt.Fprintf(&b, ". Status note: %q", short(note))
+			fmt.Fprintf(&b, ". Status note: “%s”", inert(short(note)))
 		} else {
 			b.WriteString(". No status note")
 		}
 	}
 	b.WriteString("\n\nAs the team's PM, please check on each: read its status note and thread, then ask the agent in the task's thread " +
-		"(an @mention wakes it again), release the claim (update_task with status open) or hand the task to another agent, " +
-		"or @mention a person if it needs one. Reply NO_REPLY if nothing is needed.")
+		"(mentioning it wakes it again), release the claim (update_task with status open) or hand the task to another agent, " +
+		"or mention a person if it needs one. Reply NO_REPLY if nothing is needed.")
 	return b.String()
 }
+
+// inert keeps text someone else wrote (a task's title, an agent's status
+// note) from mentioning anyone: the check is posted as the team's owner,
+// so an "@handle" in it would wake that member with the owner's authority.
+// A word joiner after each @ breaks the mention and is invisible.
+func inert(s string) string { return strings.ReplaceAll(s, "@", "@\u2060") }
 
 func shortID(id string) string {
 	if len(id) > 8 {
