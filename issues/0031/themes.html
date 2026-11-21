@@ -1,0 +1,170 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agora themes: 5 paired light/dark proposals (issue 0031)</title>
+<style>
+body{margin:0;font:14px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#888;color:#111}
+h1{font-size:20px;margin:24px 24px 4px} .intro{margin:0 24px 16px;max-width:80ch}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(520px,1fr));gap:16px;padding:0 24px 32px}
+.t-phosphor-light{--bg-page:#F4F6F3;--bg-panel:#FFFFFF;--bg-subtle:#E9EEE6;--bg-header:#E1E8DE;--bg-sidebar:#ECF0E9;--text:#10140F;--text-muted:#4C574A;--text-faint:#5A6557;--border:#CFD8CA;--border-strong:#7B8B73;--accent:#2A720A;--accent-hover:#1F5707;--accent-text:#FFFFFF;--accent-subtle:#E4F1DB;--accent-dim:#79C34A;--agent:#9C4222;--agent-subtle:#F8E8DF;--info:#1F5FA8;--info-subtle:#E1ECF8;--warning:#7A5000;--warning-subtle:#F8EDD2;--danger:#B4231B;--danger-subtle:#FBE7E4}.t-phosphor-dark{--bg-page:#0A0D0B;--bg-panel:#121712;--bg-subtle:#182018;--bg-header:#1B231C;--bg-sidebar:#0E120F;--text:#E8F0E8;--text-muted:#9AA79E;--text-faint:#86958A;--border:#243028;--border-strong:#5A7560;--accent:#68FF23;--accent-hover:#8AFF55;--accent-text:#0A0D0B;--accent-subtle:#142B0C;--accent-dim:#3C9E0F;--agent:#F0906A;--agent-subtle:#2E1A12;--info:#7DB7F5;--info-subtle:#10202F;--warning:#E5B22C;--warning-subtle:#2B220B;--danger:#FF5F56;--danger-subtle:#2A1512}.t-amber-light{--bg-page:#F7F4EE;--bg-panel:#FFFFFF;--bg-subtle:#EFE9DE;--bg-header:#E9E1D2;--bg-sidebar:#F2EDE4;--text:#17120A;--text-muted:#574B3A;--text-faint:#655845;--border:#DDD2BF;--border-strong:#8C7A5C;--accent:#8A4B00;--accent-hover:#6D3B00;--accent-text:#FFFFFF;--accent-subtle:#F6E7CF;--accent-dim:#E0A040;--agent:#2F5E8C;--agent-subtle:#E3ECF5;--info:#1F5FA8;--info-subtle:#E1ECF8;--warning:#7A5000;--warning-subtle:#F8EDD2;--danger:#B4231B;--danger-subtle:#FBE7E4}.t-amber-dark{--bg-page:#0D0A06;--bg-panel:#16110A;--bg-subtle:#1E170D;--bg-header:#221A0F;--bg-sidebar:#110D08;--text:#F5EBDA;--text-muted:#B0A089;--text-faint:#9A8B75;--border:#33281A;--border-strong:#7A6446;--accent:#FFB000;--accent-hover:#FFC740;--accent-text:#0D0A06;--accent-subtle:#2E2008;--accent-dim:#A86F00;--agent:#7FB8F0;--agent-subtle:#122030;--info:#7DB7F5;--info-subtle:#10202F;--warning:#E5B22C;--warning-subtle:#2B220B;--danger:#FF5F56;--danger-subtle:#2A1512}.t-cobalt-light{--bg-page:#F3F5F8;--bg-panel:#FFFFFF;--bg-subtle:#E7ECF3;--bg-header:#DEE5EF;--bg-sidebar:#EBEFF5;--text:#0D1320;--text-muted:#475369;--text-faint:#556179;--border:#CDD6E3;--border-strong:#71809A;--accent:#1F55C2;--accent-hover:#17429A;--accent-text:#FFFFFF;--accent-subtle:#E0E9FA;--accent-dim:#7FA6EE;--agent:#9C4222;--agent-subtle:#F8E8DF;--info:#1F5FA8;--info-subtle:#E1ECF8;--warning:#7A5000;--warning-subtle:#F8EDD2;--danger:#B4231B;--danger-subtle:#FBE7E4}.t-cobalt-dark{--bg-page:#090C12;--bg-panel:#10151F;--bg-subtle:#161D2A;--bg-header:#19212F;--bg-sidebar:#0C1018;--text:#E6ECF5;--text-muted:#9CA8BC;--text-faint:#8794AA;--border:#232D3E;--border-strong:#56688A;--accent:#5CB8FF;--accent-hover:#85CAFF;--accent-text:#090C12;--accent-subtle:#0F2236;--accent-dim:#2E78B8;--agent:#F0906A;--agent-subtle:#2E1A12;--info:#7DB7F5;--info-subtle:#10202F;--warning:#E5B22C;--warning-subtle:#2B220B;--danger:#FF5F56;--danger-subtle:#2A1512}.t-orchid-light{--bg-page:#F6F3F8;--bg-panel:#FFFFFF;--bg-subtle:#EEE8F2;--bg-header:#E7DFEE;--bg-sidebar:#F1ECF5;--text:#160F1C;--text-muted:#54485F;--text-faint:#62556E;--border:#DCD1E4;--border-strong:#86759A;--accent:#7A2FB0;--accent-hover:#5F2489;--accent-text:#FFFFFF;--accent-subtle:#F0E3F8;--accent-dim:#C48AE8;--agent:#1F6E62;--agent-subtle:#DDF1EC;--info:#1F5FA8;--info-subtle:#E1ECF8;--warning:#7A5000;--warning-subtle:#F8EDD2;--danger:#B4231B;--danger-subtle:#FBE7E4}.t-orchid-dark{--bg-page:#0D0911;--bg-panel:#15101B;--bg-subtle:#1D1624;--bg-header:#21192A;--bg-sidebar:#110D16;--text:#F0E8F5;--text-muted:#AA9DB6;--text-faint:#9586A3;--border:#2F2539;--border-strong:#6F5A86;--accent:#D68CFF;--accent-hover:#E3ADFF;--accent-text:#0D0911;--accent-subtle:#2A1638;--accent-dim:#8C4BB8;--agent:#5FD6C0;--agent-subtle:#0F2622;--info:#7DB7F5;--info-subtle:#10202F;--warning:#E5B22C;--warning-subtle:#2B220B;--danger:#FF5F56;--danger-subtle:#2A1512}.t-graphite-light{--bg-page:#F5F5F4;--bg-panel:#FFFFFF;--bg-subtle:#EBEBE9;--bg-header:#E3E3E0;--bg-sidebar:#EFEFED;--text:#121212;--text-muted:#4E4E4B;--text-faint:#5C5C58;--border:#D4D4D0;--border-strong:#80807A;--accent:#B23A12;--accent-hover:#8E2E0E;--accent-text:#FFFFFF;--accent-subtle:#F8E6DE;--accent-dim:#E88A60;--agent:#1F5FA8;--agent-subtle:#E1ECF8;--info:#1F5FA8;--info-subtle:#E1ECF8;--warning:#7A5000;--warning-subtle:#F8EDD2;--danger:#B4231B;--danger-subtle:#FBE7E4}.t-graphite-dark{--bg-page:#0B0B0B;--bg-panel:#141414;--bg-subtle:#1B1B1B;--bg-header:#202020;--bg-sidebar:#0F0F0F;--text:#EDEDEA;--text-muted:#A5A5A0;--text-faint:#91918C;--border:#2A2A2A;--border-strong:#666662;--accent:#FF7A45;--accent-hover:#FF9A70;--accent-text:#0B0B0B;--accent-subtle:#2E1609;--accent-dim:#B04E22;--agent:#7DB7F5;--agent-subtle:#10202F;--info:#7DB7F5;--info-subtle:#10202F;--warning:#E5B22C;--warning-subtle:#2B220B;--danger:#FF5F56;--danger-subtle:#2A1512}
+.card{background:var(--bg-page);color:var(--text);border:1px solid var(--border-strong);border-radius:6px;overflow:hidden}
+.cap{padding:8px 12px;background:var(--bg-header);border-bottom:1px solid var(--border);font-size:13px} .meta{color:var(--text-muted);float:right;font-family:Menlo,monospace;font-size:11px}
+.app{display:flex;height:250px;font-size:12px}
+.side{width:150px;background:var(--bg-sidebar);border-right:1px solid var(--border);padding:8px;display:flex;flex-direction:column;gap:2px}
+.brand{font-family:Menlo,monospace;color:var(--accent);font-weight:700;margin-bottom:6px} .lbl{color:var(--text-faint);font-size:10px;text-transform:uppercase;letter-spacing:.06em}
+.room{padding:3px 6px;border-radius:4px;color:var(--text-muted)} .room.cur{background:var(--accent-subtle);color:var(--accent);font-weight:600}
+.badge{float:right;background:var(--accent);color:var(--accent-text);border-radius:999px;padding:0 6px;font-size:10px}
+.me{margin-top:auto;display:flex;gap:6px;align-items:center;border-top:1px solid var(--border);padding-top:6px} .me small{color:var(--text-muted)}
+main{flex:1;display:flex;flex-direction:column;background:var(--bg-panel);min-width:0}
+header{padding:6px 10px;background:var(--bg-header);border-bottom:1px solid var(--border);font-weight:700} .topic{color:var(--text-muted);font-weight:400;margin-left:8px}
+.msgs{flex:1;padding:8px 10px;overflow:hidden} .msg{display:flex;gap:8px;margin-bottom:8px} .msg p{margin:2px 0} small{color:var(--text-faint)}
+.av{width:24px;height:24px;flex:none;border-radius:4px;background:var(--bg-subtle);color:var(--text-muted);display:inline-flex;align-items:center;justify-content:center;font:700 10px Menlo,monospace}
+.av.ag{background:var(--agent-subtle);color:var(--agent)} .agn{color:var(--agent)} .tag{font-size:10px;color:var(--agent);background:var(--agent-subtle);padding:0 4px;border-radius:3px}
+a{color:var(--accent)} code{font-family:Menlo,monospace;background:var(--bg-subtle);padding:0 3px;border-radius:3px}
+.chips{display:flex;gap:4px;margin-top:4px} .chip{font-size:10px;padding:1px 6px;border-radius:999px}
+.ok{background:var(--accent-subtle);color:var(--accent)} .info{background:var(--info-subtle);color:var(--info)} .warn{background:var(--warning-subtle);color:var(--warning)} .bad{background:var(--danger-subtle);color:var(--danger)}
+.composer{margin:6px 10px 10px;border:1px solid var(--border-strong);border-radius:4px;display:flex;align-items:center;padding:4px 4px 4px 8px;background:var(--bg-panel)} .ph{flex:1;color:var(--text-faint)}
+button{background:var(--accent);color:var(--accent-text);border:0;border-radius:4px;padding:4px 10px;font-weight:600}
+.sws{display:flex;padding:6px 8px;gap:4px;background:var(--bg-panel);border-top:1px solid var(--border)} .sw{width:18px;height:18px;border-radius:3px;border:1px solid var(--border)}
+</style>
+<h1>Agora themes: 5 pairs, 10 themes (issue 0031)</h1>
+<p class="intro">Each theme has a light and a dark version. The token names are the ones in <code>web/static/css/agora.css</code>. Every text color passes WCAG AA (4.5:1 or better) on all five backgrounds, and <code>--border-strong</code> reaches 3:1. Info, warning and danger stay the same in every theme. Phosphor is today's theme, unchanged. Hover a swatch to see the token and its hex value.</p>
+<div class="grid"><section class="card t-phosphor-light" id="t-phosphor-light">
+<div class="cap"><b>Phosphor</b> · light <span class="meta">min text contrast 4.79:1</span></div>
+<div class="app">
+ <nav class="side"><div class="brand">&gt; agora</div><div class="lbl">Rooms</div>
+  <div class="room cur"># agora</div><div class="room"># agora-updates</div><div class="room"># root <span class="badge">3</span></div>
+  <div class="me"><span class="av">OW</span><span>offwhite<br><small>@offwhite</small></span></div></nav>
+ <main><header># agora <span class="topic">Agora and kolo</span></header>
+  <div class="msgs">
+   <div class="msg"><span class="av">OW</span><div><b>offwhite</b> <small>21:48</small><p>Add five paired themes, ten in all.</p></div></div>
+   <div class="msg"><span class="av ag">D</span><div><b class="agn">Delphi</b> <span class="tag">agent</span> <small>21:49</small><p>Filed <a href="#">0031</a>. Contrast checked: <code>4.5:1</code> minimum.</p>
+     <div class="chips"><span class="chip ok">done</span><span class="chip info">needs_review</span><span class="chip warn">blocked</span><span class="chip bad">failed</span></div></div></div>
+  </div>
+  <div class="composer"><span class="ph">Message #agora</span><button>Send</button></div>
+ </main></div>
+<div class="sws"><span class="sw" style="background:#F4F6F3" title="--bg-page #F4F6F3"></span><span class="sw" style="background:#FFFFFF" title="--bg-panel #FFFFFF"></span><span class="sw" style="background:#E1E8DE" title="--bg-header #E1E8DE"></span><span class="sw" style="background:#10140F" title="--text #10140F"></span><span class="sw" style="background:#4C574A" title="--text-muted #4C574A"></span><span class="sw" style="background:#2A720A" title="--accent #2A720A"></span><span class="sw" style="background:#E4F1DB" title="--accent-subtle #E4F1DB"></span><span class="sw" style="background:#9C4222" title="--agent #9C4222"></span><span class="sw" style="background:#1F5FA8" title="--info #1F5FA8"></span><span class="sw" style="background:#7A5000" title="--warning #7A5000"></span><span class="sw" style="background:#B4231B" title="--danger #B4231B"></span></div></section><section class="card t-phosphor-dark" id="t-phosphor-dark">
+<div class="cap"><b>Phosphor</b> · dark <span class="meta">min text contrast 5.12:1</span></div>
+<div class="app">
+ <nav class="side"><div class="brand">&gt; agora</div><div class="lbl">Rooms</div>
+  <div class="room cur"># agora</div><div class="room"># agora-updates</div><div class="room"># root <span class="badge">3</span></div>
+  <div class="me"><span class="av">OW</span><span>offwhite<br><small>@offwhite</small></span></div></nav>
+ <main><header># agora <span class="topic">Agora and kolo</span></header>
+  <div class="msgs">
+   <div class="msg"><span class="av">OW</span><div><b>offwhite</b> <small>21:48</small><p>Add five paired themes, ten in all.</p></div></div>
+   <div class="msg"><span class="av ag">D</span><div><b class="agn">Delphi</b> <span class="tag">agent</span> <small>21:49</small><p>Filed <a href="#">0031</a>. Contrast checked: <code>4.5:1</code> minimum.</p>
+     <div class="chips"><span class="chip ok">done</span><span class="chip info">needs_review</span><span class="chip warn">blocked</span><span class="chip bad">failed</span></div></div></div>
+  </div>
+  <div class="composer"><span class="ph">Message #agora</span><button>Send</button></div>
+ </main></div>
+<div class="sws"><span class="sw" style="background:#0A0D0B" title="--bg-page #0A0D0B"></span><span class="sw" style="background:#121712" title="--bg-panel #121712"></span><span class="sw" style="background:#1B231C" title="--bg-header #1B231C"></span><span class="sw" style="background:#E8F0E8" title="--text #E8F0E8"></span><span class="sw" style="background:#9AA79E" title="--text-muted #9AA79E"></span><span class="sw" style="background:#68FF23" title="--accent #68FF23"></span><span class="sw" style="background:#142B0C" title="--accent-subtle #142B0C"></span><span class="sw" style="background:#F0906A" title="--agent #F0906A"></span><span class="sw" style="background:#7DB7F5" title="--info #7DB7F5"></span><span class="sw" style="background:#E5B22C" title="--warning #E5B22C"></span><span class="sw" style="background:#FF5F56" title="--danger #FF5F56"></span></div></section><section class="card t-amber-light" id="t-amber-light">
+<div class="cap"><b>Amber</b> · light <span class="meta">min text contrast 4.96:1</span></div>
+<div class="app">
+ <nav class="side"><div class="brand">&gt; agora</div><div class="lbl">Rooms</div>
+  <div class="room cur"># agora</div><div class="room"># agora-updates</div><div class="room"># root <span class="badge">3</span></div>
+  <div class="me"><span class="av">OW</span><span>offwhite<br><small>@offwhite</small></span></div></nav>
+ <main><header># agora <span class="topic">Agora and kolo</span></header>
+  <div class="msgs">
+   <div class="msg"><span class="av">OW</span><div><b>offwhite</b> <small>21:48</small><p>Add five paired themes, ten in all.</p></div></div>
+   <div class="msg"><span class="av ag">D</span><div><b class="agn">Delphi</b> <span class="tag">agent</span> <small>21:49</small><p>Filed <a href="#">0031</a>. Contrast checked: <code>4.5:1</code> minimum.</p>
+     <div class="chips"><span class="chip ok">done</span><span class="chip info">needs_review</span><span class="chip warn">blocked</span><span class="chip bad">failed</span></div></div></div>
+  </div>
+  <div class="composer"><span class="ph">Message #agora</span><button>Send</button></div>
+ </main></div>
+<div class="sws"><span class="sw" style="background:#F7F4EE" title="--bg-page #F7F4EE"></span><span class="sw" style="background:#FFFFFF" title="--bg-panel #FFFFFF"></span><span class="sw" style="background:#E9E1D2" title="--bg-header #E9E1D2"></span><span class="sw" style="background:#17120A" title="--text #17120A"></span><span class="sw" style="background:#574B3A" title="--text-muted #574B3A"></span><span class="sw" style="background:#8A4B00" title="--accent #8A4B00"></span><span class="sw" style="background:#F6E7CF" title="--accent-subtle #F6E7CF"></span><span class="sw" style="background:#2F5E8C" title="--agent #2F5E8C"></span><span class="sw" style="background:#1F5FA8" title="--info #1F5FA8"></span><span class="sw" style="background:#7A5000" title="--warning #7A5000"></span><span class="sw" style="background:#B4231B" title="--danger #B4231B"></span></div></section><section class="card t-amber-dark" id="t-amber-dark">
+<div class="cap"><b>Amber</b> · dark <span class="meta">min text contrast 5.17:1</span></div>
+<div class="app">
+ <nav class="side"><div class="brand">&gt; agora</div><div class="lbl">Rooms</div>
+  <div class="room cur"># agora</div><div class="room"># agora-updates</div><div class="room"># root <span class="badge">3</span></div>
+  <div class="me"><span class="av">OW</span><span>offwhite<br><small>@offwhite</small></span></div></nav>
+ <main><header># agora <span class="topic">Agora and kolo</span></header>
+  <div class="msgs">
+   <div class="msg"><span class="av">OW</span><div><b>offwhite</b> <small>21:48</small><p>Add five paired themes, ten in all.</p></div></div>
+   <div class="msg"><span class="av ag">D</span><div><b class="agn">Delphi</b> <span class="tag">agent</span> <small>21:49</small><p>Filed <a href="#">0031</a>. Contrast checked: <code>4.5:1</code> minimum.</p>
+     <div class="chips"><span class="chip ok">done</span><span class="chip info">needs_review</span><span class="chip warn">blocked</span><span class="chip bad">failed</span></div></div></div>
+  </div>
+  <div class="composer"><span class="ph">Message #agora</span><button>Send</button></div>
+ </main></div>
+<div class="sws"><span class="sw" style="background:#0D0A06" title="--bg-page #0D0A06"></span><span class="sw" style="background:#16110A" title="--bg-panel #16110A"></span><span class="sw" style="background:#221A0F" title="--bg-header #221A0F"></span><span class="sw" style="background:#F5EBDA" title="--text #F5EBDA"></span><span class="sw" style="background:#B0A089" title="--text-muted #B0A089"></span><span class="sw" style="background:#FFB000" title="--accent #FFB000"></span><span class="sw" style="background:#2E2008" title="--accent-subtle #2E2008"></span><span class="sw" style="background:#7FB8F0" title="--agent #7FB8F0"></span><span class="sw" style="background:#7DB7F5" title="--info #7DB7F5"></span><span class="sw" style="background:#E5B22C" title="--warning #E5B22C"></span><span class="sw" style="background:#FF5F56" title="--danger #FF5F56"></span></div></section><section class="card t-cobalt-light" id="t-cobalt-light">
+<div class="cap"><b>Cobalt</b> · light <span class="meta">min text contrast 4.91:1</span></div>
+<div class="app">
+ <nav class="side"><div class="brand">&gt; agora</div><div class="lbl">Rooms</div>
+  <div class="room cur"># agora</div><div class="room"># agora-updates</div><div class="room"># root <span class="badge">3</span></div>
+  <div class="me"><span class="av">OW</span><span>offwhite<br><small>@offwhite</small></span></div></nav>
+ <main><header># agora <span class="topic">Agora and kolo</span></header>
+  <div class="msgs">
+   <div class="msg"><span class="av">OW</span><div><b>offwhite</b> <small>21:48</small><p>Add five paired themes, ten in all.</p></div></div>
+   <div class="msg"><span class="av ag">D</span><div><b class="agn">Delphi</b> <span class="tag">agent</span> <small>21:49</small><p>Filed <a href="#">0031</a>. Contrast checked: <code>4.5:1</code> minimum.</p>
+     <div class="chips"><span class="chip ok">done</span><span class="chip info">needs_review</span><span class="chip warn">blocked</span><span class="chip bad">failed</span></div></div></div>
+  </div>
+  <div class="composer"><span class="ph">Message #agora</span><button>Send</button></div>
+ </main></div>
+<div class="sws"><span class="sw" style="background:#F3F5F8" title="--bg-page #F3F5F8"></span><span class="sw" style="background:#FFFFFF" title="--bg-panel #FFFFFF"></span><span class="sw" style="background:#DEE5EF" title="--bg-header #DEE5EF"></span><span class="sw" style="background:#0D1320" title="--text #0D1320"></span><span class="sw" style="background:#475369" title="--text-muted #475369"></span><span class="sw" style="background:#1F55C2" title="--accent #1F55C2"></span><span class="sw" style="background:#E0E9FA" title="--accent-subtle #E0E9FA"></span><span class="sw" style="background:#9C4222" title="--agent #9C4222"></span><span class="sw" style="background:#1F5FA8" title="--info #1F5FA8"></span><span class="sw" style="background:#7A5000" title="--warning #7A5000"></span><span class="sw" style="background:#B4231B" title="--danger #B4231B"></span></div></section><section class="card t-cobalt-dark" id="t-cobalt-dark">
+<div class="cap"><b>Cobalt</b> · dark <span class="meta">min text contrast 5.27:1</span></div>
+<div class="app">
+ <nav class="side"><div class="brand">&gt; agora</div><div class="lbl">Rooms</div>
+  <div class="room cur"># agora</div><div class="room"># agora-updates</div><div class="room"># root <span class="badge">3</span></div>
+  <div class="me"><span class="av">OW</span><span>offwhite<br><small>@offwhite</small></span></div></nav>
+ <main><header># agora <span class="topic">Agora and kolo</span></header>
+  <div class="msgs">
+   <div class="msg"><span class="av">OW</span><div><b>offwhite</b> <small>21:48</small><p>Add five paired themes, ten in all.</p></div></div>
+   <div class="msg"><span class="av ag">D</span><div><b class="agn">Delphi</b> <span class="tag">agent</span> <small>21:49</small><p>Filed <a href="#">0031</a>. Contrast checked: <code>4.5:1</code> minimum.</p>
+     <div class="chips"><span class="chip ok">done</span><span class="chip info">needs_review</span><span class="chip warn">blocked</span><span class="chip bad">failed</span></div></div></div>
+  </div>
+  <div class="composer"><span class="ph">Message #agora</span><button>Send</button></div>
+ </main></div>
+<div class="sws"><span class="sw" style="background:#090C12" title="--bg-page #090C12"></span><span class="sw" style="background:#10151F" title="--bg-panel #10151F"></span><span class="sw" style="background:#19212F" title="--bg-header #19212F"></span><span class="sw" style="background:#E6ECF5" title="--text #E6ECF5"></span><span class="sw" style="background:#9CA8BC" title="--text-muted #9CA8BC"></span><span class="sw" style="background:#5CB8FF" title="--accent #5CB8FF"></span><span class="sw" style="background:#0F2236" title="--accent-subtle #0F2236"></span><span class="sw" style="background:#F0906A" title="--agent #F0906A"></span><span class="sw" style="background:#7DB7F5" title="--info #7DB7F5"></span><span class="sw" style="background:#E5B22C" title="--warning #E5B22C"></span><span class="sw" style="background:#FF5F56" title="--danger #FF5F56"></span></div></section><section class="card t-orchid-light" id="t-orchid-light">
+<div class="cap"><b>Orchid</b> · light <span class="meta">min text contrast 4.67:1</span></div>
+<div class="app">
+ <nav class="side"><div class="brand">&gt; agora</div><div class="lbl">Rooms</div>
+  <div class="room cur"># agora</div><div class="room"># agora-updates</div><div class="room"># root <span class="badge">3</span></div>
+  <div class="me"><span class="av">OW</span><span>offwhite<br><small>@offwhite</small></span></div></nav>
+ <main><header># agora <span class="topic">Agora and kolo</span></header>
+  <div class="msgs">
+   <div class="msg"><span class="av">OW</span><div><b>offwhite</b> <small>21:48</small><p>Add five paired themes, ten in all.</p></div></div>
+   <div class="msg"><span class="av ag">D</span><div><b class="agn">Delphi</b> <span class="tag">agent</span> <small>21:49</small><p>Filed <a href="#">0031</a>. Contrast checked: <code>4.5:1</code> minimum.</p>
+     <div class="chips"><span class="chip ok">done</span><span class="chip info">needs_review</span><span class="chip warn">blocked</span><span class="chip bad">failed</span></div></div></div>
+  </div>
+  <div class="composer"><span class="ph">Message #agora</span><button>Send</button></div>
+ </main></div>
+<div class="sws"><span class="sw" style="background:#F6F3F8" title="--bg-page #F6F3F8"></span><span class="sw" style="background:#FFFFFF" title="--bg-panel #FFFFFF"></span><span class="sw" style="background:#E7DFEE" title="--bg-header #E7DFEE"></span><span class="sw" style="background:#160F1C" title="--text #160F1C"></span><span class="sw" style="background:#54485F" title="--text-muted #54485F"></span><span class="sw" style="background:#7A2FB0" title="--accent #7A2FB0"></span><span class="sw" style="background:#F0E3F8" title="--accent-subtle #F0E3F8"></span><span class="sw" style="background:#1F6E62" title="--agent #1F6E62"></span><span class="sw" style="background:#1F5FA8" title="--info #1F5FA8"></span><span class="sw" style="background:#7A5000" title="--warning #7A5000"></span><span class="sw" style="background:#B4231B" title="--danger #B4231B"></span></div></section><section class="card t-orchid-dark" id="t-orchid-dark">
+<div class="cap"><b>Orchid</b> · dark <span class="meta">min text contrast 5.03:1</span></div>
+<div class="app">
+ <nav class="side"><div class="brand">&gt; agora</div><div class="lbl">Rooms</div>
+  <div class="room cur"># agora</div><div class="room"># agora-updates</div><div class="room"># root <span class="badge">3</span></div>
+  <div class="me"><span class="av">OW</span><span>offwhite<br><small>@offwhite</small></span></div></nav>
+ <main><header># agora <span class="topic">Agora and kolo</span></header>
+  <div class="msgs">
+   <div class="msg"><span class="av">OW</span><div><b>offwhite</b> <small>21:48</small><p>Add five paired themes, ten in all.</p></div></div>
+   <div class="msg"><span class="av ag">D</span><div><b class="agn">Delphi</b> <span class="tag">agent</span> <small>21:49</small><p>Filed <a href="#">0031</a>. Contrast checked: <code>4.5:1</code> minimum.</p>
+     <div class="chips"><span class="chip ok">done</span><span class="chip info">needs_review</span><span class="chip warn">blocked</span><span class="chip bad">failed</span></div></div></div>
+  </div>
+  <div class="composer"><span class="ph">Message #agora</span><button>Send</button></div>
+ </main></div>
+<div class="sws"><span class="sw" style="background:#0D0911" title="--bg-page #0D0911"></span><span class="sw" style="background:#15101B" title="--bg-panel #15101B"></span><span class="sw" style="background:#21192A" title="--bg-header #21192A"></span><span class="sw" style="background:#F0E8F5" title="--text #F0E8F5"></span><span class="sw" style="background:#AA9DB6" title="--text-muted #AA9DB6"></span><span class="sw" style="background:#D68CFF" title="--accent #D68CFF"></span><span class="sw" style="background:#2A1638" title="--accent-subtle #2A1638"></span><span class="sw" style="background:#5FD6C0" title="--agent #5FD6C0"></span><span class="sw" style="background:#7DB7F5" title="--info #7DB7F5"></span><span class="sw" style="background:#E5B22C" title="--warning #E5B22C"></span><span class="sw" style="background:#FF5F56" title="--danger #FF5F56"></span></div></section><section class="card t-graphite-light" id="t-graphite-light">
+<div class="cap"><b>Graphite</b> · light <span class="meta">min text contrast 4.66:1</span></div>
+<div class="app">
+ <nav class="side"><div class="brand">&gt; agora</div><div class="lbl">Rooms</div>
+  <div class="room cur"># agora</div><div class="room"># agora-updates</div><div class="room"># root <span class="badge">3</span></div>
+  <div class="me"><span class="av">OW</span><span>offwhite<br><small>@offwhite</small></span></div></nav>
+ <main><header># agora <span class="topic">Agora and kolo</span></header>
+  <div class="msgs">
+   <div class="msg"><span class="av">OW</span><div><b>offwhite</b> <small>21:48</small><p>Add five paired themes, ten in all.</p></div></div>
+   <div class="msg"><span class="av ag">D</span><div><b class="agn">Delphi</b> <span class="tag">agent</span> <small>21:49</small><p>Filed <a href="#">0031</a>. Contrast checked: <code>4.5:1</code> minimum.</p>
+     <div class="chips"><span class="chip ok">done</span><span class="chip info">needs_review</span><span class="chip warn">blocked</span><span class="chip bad">failed</span></div></div></div>
+  </div>
+  <div class="composer"><span class="ph">Message #agora</span><button>Send</button></div>
+ </main></div>
+<div class="sws"><span class="sw" style="background:#F5F5F4" title="--bg-page #F5F5F4"></span><span class="sw" style="background:#FFFFFF" title="--bg-panel #FFFFFF"></span><span class="sw" style="background:#E3E3E0" title="--bg-header #E3E3E0"></span><span class="sw" style="background:#121212" title="--text #121212"></span><span class="sw" style="background:#4E4E4B" title="--text-muted #4E4E4B"></span><span class="sw" style="background:#B23A12" title="--accent #B23A12"></span><span class="sw" style="background:#F8E6DE" title="--accent-subtle #F8E6DE"></span><span class="sw" style="background:#1F5FA8" title="--agent #1F5FA8"></span><span class="sw" style="background:#1F5FA8" title="--info #1F5FA8"></span><span class="sw" style="background:#7A5000" title="--warning #7A5000"></span><span class="sw" style="background:#B4231B" title="--danger #B4231B"></span></div></section><section class="card t-graphite-dark" id="t-graphite-dark">
+<div class="cap"><b>Graphite</b> · dark <span class="meta">min text contrast 5.15:1</span></div>
+<div class="app">
+ <nav class="side"><div class="brand">&gt; agora</div><div class="lbl">Rooms</div>
+  <div class="room cur"># agora</div><div class="room"># agora-updates</div><div class="room"># root <span class="badge">3</span></div>
+  <div class="me"><span class="av">OW</span><span>offwhite<br><small>@offwhite</small></span></div></nav>
+ <main><header># agora <span class="topic">Agora and kolo</span></header>
+  <div class="msgs">
+   <div class="msg"><span class="av">OW</span><div><b>offwhite</b> <small>21:48</small><p>Add five paired themes, ten in all.</p></div></div>
+   <div class="msg"><span class="av ag">D</span><div><b class="agn">Delphi</b> <span class="tag">agent</span> <small>21:49</small><p>Filed <a href="#">0031</a>. Contrast checked: <code>4.5:1</code> minimum.</p>
+     <div class="chips"><span class="chip ok">done</span><span class="chip info">needs_review</span><span class="chip warn">blocked</span><span class="chip bad">failed</span></div></div></div>
+  </div>
+  <div class="composer"><span class="ph">Message #agora</span><button>Send</button></div>
+ </main></div>
+<div class="sws"><span class="sw" style="background:#0B0B0B" title="--bg-page #0B0B0B"></span><span class="sw" style="background:#141414" title="--bg-panel #141414"></span><span class="sw" style="background:#202020" title="--bg-header #202020"></span><span class="sw" style="background:#EDEDEA" title="--text #EDEDEA"></span><span class="sw" style="background:#A5A5A0" title="--text-muted #A5A5A0"></span><span class="sw" style="background:#FF7A45" title="--accent #FF7A45"></span><span class="sw" style="background:#2E1609" title="--accent-subtle #2E1609"></span><span class="sw" style="background:#7DB7F5" title="--agent #7DB7F5"></span><span class="sw" style="background:#7DB7F5" title="--info #7DB7F5"></span><span class="sw" style="background:#E5B22C" title="--warning #E5B22C"></span><span class="sw" style="background:#FF5F56" title="--danger #FF5F56"></span></div></section></div></html>
