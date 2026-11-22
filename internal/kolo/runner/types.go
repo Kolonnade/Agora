@@ -83,8 +83,8 @@ type Run struct {
 	TaskID string    `json:"task_id"`
 	Task   *TaskInfo `json:"task"`
 	Token  string    `json:"token"`
-	APIURL string        `json:"api_url"`
-	MCPURL string        `json:"mcp_url"`
+	APIURL string    `json:"api_url"`
+	MCPURL string    `json:"mcp_url"`
 
 	// Set by the runner's policy (see policy.go), not by Agora.
 	effAccess string          // the access the CLI really gets
