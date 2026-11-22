@@ -65,9 +65,32 @@ type Server struct {
 	// Logf goes to stderr, which MCP clients log.
 	Logf func(format string, args ...any)
 
+	// Presence (0035): report this session to Agora with heartbeats and
+	// offer its named actions (needs messages:write). kolo mcp
+	// --no-presence turns it off.
+	Presence bool
+	// Harness overrides the harness detected from the client's clientInfo.
+	Harness string
+	// WorkDir is where the session works (default: the working directory);
+	// its checkout's remote and .agora/actions.json are used.
+	WorkDir string
+	// ProfileActions is the profile's own actions file, if any.
+	ProfileActions string
+	// Follow are rooms to follow from the start.
+	Follow []string
+	// ShareGit reports the checkout's git status to the session's rooms
+	// (share_git_status); StateDir holds the salt and throttle state.
+	ShareGit    bool
+	GitLogCount int
+	StateDir    string
+	// HeartbeatEvery, PollEvery and FollowEvery override the defaults
+	// (tests).
+	HeartbeatEvery, PollEvery, FollowEvery time.Duration
+
 	// ready is closed once the client has initialized.
 	ready     chan struct{}
 	readyOnce sync.Once
+	live      *live
 }
 
 func (s *Server) logf(format string, args ...any) {
@@ -85,9 +108,17 @@ func (s *Server) Run(ctx context.Context, t sdk.Transport) error {
 	}
 	s.ready = make(chan struct{})
 	push := s.Push && slices.Contains(scopes, "rooms:read")
+	if s.Presence && slices.Contains(scopes, "messages:write") {
+		s.live = newLive(s, push)
+	}
 	opts := &sdk.ServerOptions{
 		Instructions: mcp.Instructions,
-		InitializedHandler: func(context.Context, *sdk.InitializedRequest) {
+		InitializedHandler: func(_ context.Context, req *sdk.InitializedRequest) {
+			if s.live != nil && req != nil && req.Session != nil {
+				if p := req.Session.InitializeParams(); p != nil && p.ClientInfo != nil {
+					s.live.setClient(p.ClientInfo.Name, p.ClientInfo.Version)
+				}
+			}
 			s.readyOnce.Do(func() { close(s.ready) })
 		},
 	}
@@ -98,19 +129,41 @@ func (s *Server) Run(ctx context.Context, t sdk.Transport) error {
 			Experimental: map[string]any{Capability: map[string]any{}},
 		}
 	}
+	if s.live != nil {
+		opts.Instructions += SessionInstructions
+	}
 	srv := mcp.BuildWithOptions(caller, scopes, s.Version, opts)
 	if slices.Contains(scopes, "assets:write") {
 		s.addUploadFile(srv)
+	}
+	if s.live != nil {
+		s.live.addTools(srv)
+		srv.AddReceivingMiddleware(s.live.middleware)
 	}
 	ct := &captureTransport{inner: t, got: make(chan struct{})}
 	ss, err := srv.Connect(ctx, ct, nil)
 	if err != nil {
 		return err
 	}
+	pctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var bg sync.WaitGroup
+	defer bg.Wait()
+	defer cancel()
+	if s.live != nil && push {
+		s.live.notify = func(p Params) {
+			if err := ct.notify(pctx, Method, p); err != nil && pctx.Err() == nil {
+				s.logf("kolo mcp: sending channel notification: %v", err)
+			}
+		}
+	}
 	if push {
-		pctx, cancel := context.WithCancel(ctx)
-		defer cancel()
-		go s.pushLoop(pctx, ct)
+		bg.Add(1)
+		go func() { defer bg.Done(); s.pushLoop(pctx, ct) }()
+	}
+	if s.live != nil {
+		bg.Add(1)
+		go func() { defer bg.Done(); s.live.run(pctx) }()
 	}
 	return ss.Wait()
 }
@@ -209,6 +262,10 @@ func (s *Server) pushLoop(ctx context.Context, ct *captureTransport) {
 		},
 	}
 	err := st.Run(ctx, func(ev client.Event) error {
+		if ev.Type == "session.request" && s.live != nil {
+			s.live.wake()
+			return nil
+		}
 		if ev.Type != "inbox.item" {
 			return nil
 		}
@@ -230,6 +287,11 @@ func (s *Server) pushLoop(ctx context.Context, ct *captureTransport) {
 		var it client.InboxItem
 		if err := json.Unmarshal(raw, &it); err != nil {
 			send(FromEvent(ev, d))
+			return nil
+		}
+		// An action call by mention reaches the session as a checked
+		// request, or not at all: never as free-form text.
+		if s.live != nil && it.Message != nil && s.live.isActionCall(it.Message.Body) {
 			return nil
 		}
 		send(FromItem(it))

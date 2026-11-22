@@ -22,6 +22,16 @@
         </div>
       </section>
 
+      {{end}}{{if .Sessions}}<section class="card" aria-labelledby="p-sessions" id="p-sessions">
+        <div class="card-head"><h2 class="card-title" id="p-sessions">Your sessions · {{len .Sessions}}</h2></div>
+        <ul class="rows">
+          {{range .Sessions}}<li class="session-row{{if not .Online}} is-offline{{end}}">
+            <div class="row-main"><div class="row-title">{{.Harness}} · <span class="mono">{{.Mention}}</span></div>
+              <div class="row-sub">{{if .Online}}{{if .Busy}}busy{{else}}idle{{end}}{{else}}offline{{end}} · seen <time datetime="{{.SeenISO}}">{{.Seen}}</time> · {{if .Remote}}<span class="mono">{{.Remote}}</span>{{else}}no git repository: shown only here{{end}} · {{len .Actions}} action{{if ne (len .Actions) 1}}s{{end}}</div></div>
+          </li>{{end}}
+        </ul>
+      </section>
+
       {{end}}<section class="card" aria-labelledby="p-avatar">
         <div class="card-head"><h2 class="card-title" id="p-avatar">Avatar</h2></div>
         {{template "avatar-editor" .Avatar}}

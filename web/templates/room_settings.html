@@ -128,6 +128,12 @@
             </details>{{end}}</div>
           </li>
           {{end}}
+          {{range $room.AllSessions}}<li class="session-row{{if not .Online}} is-offline{{end}}">
+            {{template "avatar" (av "" "" true "")}}
+            <div class="row-main"><div class="row-title">{{.Harness}} session{{if .Online}} available{{end}} · <span class="mono">{{.Mention}}</span>{{if .Mine}} <span class="text-faint">(yours)</span>{{end}}</div>
+              <div class="row-sub">{{if .Online}}{{if .Busy}}busy{{else}}idle{{end}}{{else}}offline{{end}} · seen <time datetime="{{.SeenISO}}">{{.Seen}}</time> · {{len .Actions}} action{{if ne (len .Actions) 1}}s{{end}}</div></div>
+            <div class="row-side"><span class="tag">session</span></div>
+          </li>{{end}}
         </ul>
         {{if $room.IsOwner}}<form class="card-foot stack-sm" method="post" action="/r/{{pathEscape $room.Slug}}/members">
           <label class="label" for="add-member">Add someone who already uses Agora</label>

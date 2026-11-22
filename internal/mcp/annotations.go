@@ -14,6 +14,7 @@ var readOnlyTools = map[string]bool{
 	"read_inbox": true, "list_teams": true, "list_tasks": true, "list_assets": true, "get_asset": true, "search": true,
 	"list_agents": true, "get_agent": true, "list_agent_activity": true, "list_agent_runtimes": true,
 	"room_git_status": true,
+	"list_sessions":   true, "list_session_actions": true, "get_session_request": true,
 }
 
 // toolSpec is an authenticated tool's definition, annotated when it only
@@ -54,6 +55,7 @@ var writeTools = map[string]bool{
 	"remove_room_member":   true,
 	"restore_room":         true,
 	"retire_room":          true,
+	"run_session_action":   true,
 	"set_agent_avatar":     true,
 	"set_prefs":            true,
 	"set_profile":          true,

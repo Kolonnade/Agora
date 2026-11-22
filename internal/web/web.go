@@ -265,6 +265,9 @@ func (u *UI) Register(mux *http.ServeMux) {
 
 	get("/r/{room}/git", u.gitPage)
 	post("/r/{room}/git/refresh", u.refreshGit)
+	post("/r/{room}/sessions/{id}/run", u.runSessionAction)
+	post("/r/{room}/session-requests/{id}/approve", u.decideSessionRequest)
+	post("/r/{room}/session-requests/{id}/deny", u.decideSessionRequest)
 
 	post("/tasks/{id}/claim", u.claimTask)
 	post("/tasks/{id}/status", u.setTaskStatus)

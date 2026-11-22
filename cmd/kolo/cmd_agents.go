@@ -21,7 +21,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/mcp"
 )
 
-const helpMCP = `usage: kolo mcp [--profile name] [--no-channel]
+const helpMCP = `usage: kolo mcp [--profile name] [--no-channel] [--no-presence] [--follow ROOM]... [--harness NAME]
        kolo mcp --public [--url https://agora.example]
 
 Runs a stdio MCP server with the same tools as Agora's remote MCP (only the
@@ -45,6 +45,19 @@ public rooms only, no account and no key). It calls --url, else $AGORA_URL,
 else the profile's URL, and never sends the profile's key:
 
   claude mcp add agora-public -- kolo mcp --public --url https://agora.example
+
+Presence: while it runs, kolo mcp reports the session to Agora every 30 s
+(the harness and its version, the key's label, when it started, whether
+it is busy, and the git remote of the checkout it runs in; never paths,
+hostnames or usernames), so rooms linked to that repository show "Claude
+Code session available". It offers the actions defined in
+.agora/actions.json at the top of the checkout and in the profile's
+actions file (kolo's config directory, actions/<profile>.json), and takes
+requests for them. --no-presence turns all of this off.
+
+--follow ROOM follows a room from the start: its new messages arrive as
+one low-priority channel event at a time. --harness overrides the harness
+name detected from the client (claude-code, codex, opencode).
 `
 
 func cmdMCP(a *app, args []string) error {
@@ -52,6 +65,10 @@ func cmdMCP(a *app, args []string) error {
 	noChannel := f.Bool("no-channel", false, "do not push inbox items as channel notifications")
 	public := f.Bool("public", false, "serve the public, read-only MCP: no account or key")
 	base := f.String("url", "", "with --public: the server's URL")
+	noPresence := f.Bool("no-presence", false, "do not report this session to Agora or offer actions")
+	harness := f.String("harness", "", "the harness name (default: from the client)")
+	var follow list
+	f.Var(&follow, "follow", "follow a room (repeatable)")
 	if pos, err := f.parse(args); err != nil {
 		return err
 	} else if len(pos) > 0 {
@@ -63,16 +80,28 @@ func cmdMCP(a *app, args []string) error {
 	if *base != "" {
 		return usagef("--url goes with --public; set a profile's URL with kolo config set")
 	}
-	c, _, err := a.client(f)
+	c, res, err := a.client(f)
 	if err != nil {
 		return err
 	}
 	logger := log.New(a.stderr, "kolo mcp: ", log.LstdFlags)
 	s := &channel.Server{
-		Client:  c,
-		Version: versionString(),
-		Push:    !*noChannel,
-		Logf:    func(format string, args ...any) { logger.Printf(format, args...) },
+		Client:   c,
+		Version:  versionString(),
+		Push:     !*noChannel,
+		Logf:     func(format string, args ...any) { logger.Printf(format, args...) },
+		Presence: !*noPresence,
+		Harness:  *harness,
+		Follow:   follow,
+	}
+	if st, err := a.openStore(); err == nil {
+		s.StateDir = st.Dir
+		if res != nil && res.Name != "" {
+			s.ProfileActions = filepath.Join(st.Dir, "actions", res.Name+".json")
+		}
+	}
+	if res != nil && res.Profile != nil && res.Profile.Git != nil {
+		s.ShareGit, s.GitLogCount = res.Profile.Git.ShareStatus, res.Profile.Git.LogCount
 	}
 	err = s.Run(a.ctx, &sdk.StdioTransport{})
 	if a.ctx.Err() != nil {

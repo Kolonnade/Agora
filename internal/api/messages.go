@@ -87,6 +87,12 @@ func (a *API) postMessage(w http.ResponseWriter, r *http.Request) {
 		a.cfg.Posted(msg)
 	}
 	out := map[string]any{"message": msg}
+	// "@handle/label action k=v": a call of a live session's action (0035).
+	if q, refused := a.mentionAction(r.Context(), p, msg); q != nil {
+		out["session_request"] = q
+	} else if refused != "" {
+		out["session_refused"] = refused
+	}
 	if n := heldNotice(msg); n != "" {
 		out["notice"] = n
 	}

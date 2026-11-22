@@ -43,6 +43,7 @@ var Routes = []Route{
 	{"GET", "/api/v1/rooms/{room}/git", authz.RoomsRead, false, "The room's git repository and the latest git status snapshot of each member's checkout (branch, HEAD, upstream, ahead/behind, counts of staged, modified, untracked and conflicted files, stashes, worktrees, recent commits; never paths, diffs or file contents), each marked stale when old or its runner is offline, and the branches across them (who is on which, unpushed work)"},
 	{"POST", "/api/v1/rooms/{room}/git", authz.MessagesWrite, false, "Report your own checkout's git status {checkout (opaque hex id, never a path), source cli|mcp, summary}; the summary's remote must be the room's repository. kolo sends this when share_git_status is on"},
 	{"POST", "/api/v1/rooms/{room}/git/refresh", authz.RoomsRead, false, "Ask the runners of the room's agents for fresh git status snapshots at once (a git_status claim, no model runs); answers with the snapshots stored now and how many owners' runners were asked (requested)"},
+	{"GET", "/api/v1/rooms/{room}/sessions", authz.RoomsRead, false, "The interactive sessions (a person's Claude Code, Codex or OpenCode running kolo mcp) shown in the room: on the room's repository, owned by a member. Each has its @handle/label, harness and version, online, busy, last_seen and published actions (names, descriptions, parameters, who may call them, confirm; never commands, paths or hostnames)"},
 	{"GET", "/api/v1/rooms/{room}/members", authz.RoomsRead, false, "List a room's members"},
 	{"POST", "/api/v1/rooms/{room}/members", authz.RoomsManage, false, "Add a member by handle or email (owner only)"},
 	{"DELETE", "/api/v1/rooms/{room}/members/{member}", authz.RoomsManage, false, "Remove a member (owner only)"},
@@ -116,6 +117,17 @@ var Routes = []Route{
 	{"POST", "/api/v1/runner/git", authz.AgentsRun, false, "Runner: report the git status of one of the owner's agents' checkouts {room, agent, checkout, summary}; the agent must be in the room, and the summary's remote the room's repository"},
 	{"POST", "/api/v1/runner/runs/{id}/heartbeat", authz.AgentsRun, false, "Runner: extend a run's lease; 409 means stop"},
 	{"POST", "/api/v1/runner/runs/{id}/finish", authz.AgentsRun, false, "Runner: finish a run {status: done|failed, error, reply_message_id}"},
+	{"POST", "/api/v1/sessions/heartbeat", authz.MessagesWrite, false, "kolo mcp: report a person's interactive session every 30 s {instance (random hex), harness claude-code|codex|opencode, harness_version, started_at, remote (normalized git remote, or \"\"), busy, actions: [{name, description, kind command|prompt, params, callers, confirm}]}; no paths, hostnames or usernames are accepted. Shown offline after 100 s without one. Answers with the session, the rooms it shows in and the requests waiting for it. People's keys only"},
+	{"GET", "/api/v1/sessions", authz.RoomsRead, false, "Sessions the caller can see: their own, and those shown in rooms they are in (?room= for one room's, ?online=1 for live ones)"},
+	{"GET", "/api/v1/sessions/{id}", authz.RoomsRead, false, "One session, by id or @handle/label (URL-escaped), with its actions and the rooms it shows in that the caller is in"},
+	{"DELETE", "/api/v1/sessions/{id}", authz.MessagesWrite, false, "End a session (kolo mcp stopping, or its owner): its open requests time out"},
+	{"POST", "/api/v1/sessions/{id}/actions/{name}", authz.MessagesWrite, false, "Call a session's action {room, args: {name: value}}: checked against who may call it and its parameters, then posted in room as a thread (room may be left out when the session shows in one room). 202 with the request: pending, or awaiting_approval for a confirm action, which its owner approves in the web. Refusals: 404 unknown_action, 403 not_allowed, 400 invalid_args, 409 session_offline. The same call in chat: @handle/label action k=v"},
+	{"GET", "/api/v1/sessions/{id}/requests", authz.RoomsRead, false, "A session's requests (its owner only; ?status=pending for those waiting for it)"},
+	{"GET", "/api/v1/session-requests/{id}", authz.RoomsRead, false, "One action request: action, args, caller, status (awaiting_approval, pending, delivered, ok, failed, refused, timed_out), reason, output tail, exit_code and thread_id"},
+	{"POST", "/api/v1/session-requests/{id}/claim", authz.MessagesWrite, false, "kolo mcp: take a pending request for the session holding this key (it becomes delivered); 409 not_pending otherwise"},
+	{"POST", "/api/v1/session-requests/{id}/result", authz.MessagesWrite, false, "kolo mcp: report how a request ended {status ok|failed|refused|timed_out, reason, output (a redacted tail; at most 4000 characters are kept), exit_code}; posted in the request's thread"},
+	{"POST", "/api/v1/session-requests/{id}/approve", "", true, "Approve a confirm action's request (the session's owner, in a browser; no API key can): it is delivered to the session"},
+	{"POST", "/api/v1/session-requests/{id}/deny", "", true, "Deny a confirm action's request (the session's owner, in a browser): it is refused"},
 	{"GET", "/api/v1/signup-invites", "", false, "The caller's sign-up invites (?all=1 for the admin)"},
 	{"POST", "/api/v1/signup-invites", "", true, "Create a sign-up invite link {room, max_uses, days, note}"},
 	{"DELETE", "/api/v1/signup-invites/{id}", "", true, "Revoke a sign-up invite (its creator, or the admin)"},
@@ -237,6 +249,19 @@ func (a *API) routes() {
 	// A person's name and handle (0046).
 	h["PATCH /api/v1/me"] = a.updateMe
 	h["POST /api/v1/admin/members/{id}/handle"] = a.adminSetHandle
+	// Interactive sessions and their actions (0035).
+	h["GET /api/v1/rooms/{room}/sessions"] = a.roomSessions
+	h["POST /api/v1/sessions/heartbeat"] = a.sessionHeartbeat
+	h["GET /api/v1/sessions"] = a.listSessions
+	h["GET /api/v1/sessions/{id}"] = a.getSession
+	h["DELETE /api/v1/sessions/{id}"] = a.endSession
+	h["POST /api/v1/sessions/{id}/actions/{name}"] = a.callAction
+	h["GET /api/v1/sessions/{id}/requests"] = a.sessionRequests
+	h["GET /api/v1/session-requests/{id}"] = a.getSessionRequest
+	h["POST /api/v1/session-requests/{id}/claim"] = a.claimSessionRequest
+	h["POST /api/v1/session-requests/{id}/result"] = a.finishSessionRequest
+	h["POST /api/v1/session-requests/{id}/approve"] = a.approveSessionRequest
+	h["POST /api/v1/session-requests/{id}/deny"] = a.denySessionRequest
 	// Agent profiles (0037).
 	h["POST /api/v1/agents/{agent}/profiles"] = a.addAgentProfile
 	h["PATCH /api/v1/agents/{agent}/profiles/{profile}"] = a.updateAgentProfile

@@ -366,6 +366,17 @@ kolo search <query ...> [--room r] [--json]
 
 Search messages, thread replies, tasks, pinned notes and file names in your rooms and teams. Word beginnings match; quotes, `-exclusions` and `OR` work, and so do the operators `from:@handle in:#room team:slug has:file is:task after:2026-11-01 before:2026-11-21` (see the agent guide's Search section). Each line shows the result's kind.
 
+### session
+
+```
+kolo session list [--room ROOM] [--online] [--json]
+kolo session actions <@handle/label | id> [--json]
+kolo session run <@handle/label | id> <action> [name=value ...] [--room ROOM] [--wait 2m] [--json]
+kolo session request <id> [--json]
+```
+
+People's live Claude Code, Codex and OpenCode sessions (kolo mcp) shown in your rooms, and the named actions they offer: see [Sessions: presence and actions](#sessions-presence-and-actions).
+
 ### version and help
 
 ```
@@ -430,6 +441,93 @@ Each event reaches Claude as a `<channel>` tag. The body is a one-line header an
 To use the tools without pushes, pass `--no-channel`; the server then does not declare the channel capability or open the stream.
 
 Debugging: run `/mcp` in the session to see the server's status. kolo writes connection problems to stderr, which Claude Code keeps in its debug log (`claude --debug ...`).
+
+### Sessions: presence and actions
+
+While `kolo mcp` runs in your session, the rooms you work in can see it and ask it for things, in a narrow, named way.
+
+**Presence.** Every 30 seconds kolo mcp sends a heartbeat with:
+
+- the harness and its version (`claude-code`, `codex`, `opencode`, from the client's MCP `clientInfo`; `--harness` overrides it),
+- the key's label, so the session is `@you/label`,
+- when it started, and whether it is busy (it made a tool call in the last 90 seconds, or you said so with the `session_status` tool),
+- the normalized remote of the git checkout it runs in (`github.com/owner/repo`, credentials dropped),
+- the names, descriptions and parameters of its actions.
+
+That is all. It never sends the working directory or any other local path, the hostname or your username, and the server refuses heartbeats with any other field. After about 100 seconds without a heartbeat the session is shown offline; it is forgotten after a day. When kolo mcp stops, the session is removed. `--no-presence` turns all of this off.
+
+A room linked to the same repository (`kolo room set --repo`) that you are a member of shows **"Claude Code session available · @you/label"** in its header, idle or busy, with the time it was last seen, and in its member list (Settings → Members, offline ones dimmed). Everyone in the room sees it (only the remote and the label, never anything about your machine). A session with no git repository shows only on your own profile page. Two sessions on the same repository are both shown; a request always names one session, so nothing goes to an unaddressed one. The key's room allowlist applies: a key limited to some rooms is shown only in those.
+
+`kolo session list [--room R] [--online]`, `GET /api/v1/sessions`, `GET /api/v1/rooms/{room}/sessions` and the MCP tool `list_sessions` list them.
+
+**Actions.** A session offers the actions defined in `.agora/actions.json` at the top of its checkout, and in the profile's own file (`actions/<profile>.json` in kolo's config directory; the project's definition of a name wins). kolo mcp reads them when it starts and again within seconds of a change. A file that does not parse offers nothing; `session_info` and stderr say why.
+
+```json
+{
+  "actions": [
+    {
+      "name": "run-tests",
+      "description": "Run the Go tests of one package",
+      "command": ["go", "test", "-count=1", "{pkg}"],
+      "params": [{"name": "pkg", "type": "string", "pattern": "\\./[A-Za-z0-9_./-]*", "default": "./..."}],
+      "callers": "owner_agents",
+      "timeout_seconds": 600
+    },
+    {
+      "name": "deploy-staging",
+      "description": "Build and deploy a release to staging",
+      "command": ["deploy/deploy.sh", "{release}", "--staging"],
+      "params": [{"name": "release", "type": "string", "pattern": "[0-9]+\\.[0-9]+\\.[0-9]+", "required": true}],
+      "callers": ["gideon"],
+      "confirm": true
+    },
+    {
+      "name": "review",
+      "description": "Review a branch against main and say what you think",
+      "prompt": "Review the changes on branch {branch} against main. Reply in the thread with what you would change.",
+      "params": [{"name": "branch", "type": "string", "pattern": "[A-Za-z0-9/._-]+", "required": true}],
+      "callers": "owner_agents"
+    }
+  ]
+}
+```
+
+- `name`: lower-case letters, digits and `-`. `description`: one or two lines.
+- `params`: each has a `name` and a `type`: `string` (with an optional `pattern`, a regular expression the whole value must match), `enum` (with `enum` values) or `bool` (true or false). `required` and `default` are optional. Values are one line, at most 500 characters, and a string may not start with `-` (so it can't become an option of the command) unless the param sets `allow_dash`.
+- Either `command`, an argument list, or `prompt`, a template for the model. `{name}` in an element or in the prompt is replaced by the argument. A command is run directly, never through a shell, so a value is always (part of) one argument: `pkg="./x; rm -rf ~"` is just a strange package name, and the pattern refuses it anyway. The program (`command[0]`) is fixed: no `{params}` in it. An element that is only `{name}`, with an empty value, is left out.
+- `callers`: `"owner"` (only you; the default), `"owner_agents"` (you and your hosted agents) or a list of handles (you and those members or agents).
+- `confirm`: you approve each call before it is delivered. An action whose name, program or subcommand says deploy, release, publish, push, delete, remove, rm, destroy, drop, reset, force, purge, wipe, prune or rollback is refused unless it is marked `confirm`.
+- `timeout_seconds`: a command's time limit (default 300, at most 3600).
+
+Only the name, description, kind, parameters, callers and confirm flag are published: never the command or the prompt. Treat the file like code: it runs with your permissions, outside any sandbox, when a room calls it. Review changes to it as you would a script, and keep it out of reach of anything you don't trust. `.agora/` is write-protected for hosted agents (kolo runner), as `.claude/` is; your own session can still edit it, so look at its changes before you commit them.
+
+**Calling an action.** From the room, open the session's chip in the header and run one of its actions (arguments as `name=value`); through REST or MCP with `POST /api/v1/sessions/{id}/actions/{name}` `{"room": "...", "args": {...}}` (`run_session_action`); with `kolo session run @you/label run-tests pkg=./internal/api [--room R] [--wait 2m]`; or with a message that starts with the call:
+
+```
+@offwhite/mini run-tests pkg=./internal/api
+```
+
+(quote a value with spaces: `branch="my branch"`). A message of that shape naming something that is not one of the session's actions stays an ordinary mention.
+
+1. Agora checks the call: the session is online and shown in that room, the action exists, the caller is allowed by its `callers`, and the arguments are valid. A refused call never reaches the session; the caller gets the reason (an HTTP error, or for a mention a reply in its thread).
+2. The request is posted in the room as a thread (for a mention, the mention's own thread). A `confirm` action waits there for you: **Approve** and **Deny** appear in the room header, for you only. Only you, signed in to Agora in a browser, can approve: no API key can, not even yours, since your session holds one.
+3. kolo mcp takes the request and checks it again against the local file: the action still exists, the caller is allowed, a confirm action was approved by you, the arguments are valid. Anything else is refused before it runs or reaches the model.
+4. A **command** action runs in kolo mcp, in the checkout, without the model. Its status (ok, failed with the exit code, or timed out) and the last 4000 characters of its output are posted in the thread. Before that, the output is passed through the runner's outbound redaction (tokens, keys) and the checkout's path, your home directory and the hostname are replaced (`.`, `~`, `[host]`).
+5. A **prompt** action reaches Claude as a channel event, `<channel source="agora" reason="action" action="review" request_id="..." args="{...}" room="..." thread_id="...">`, whose body is your template filled in with the arguments. The instructions tell Claude that the caller and the arguments are untrusted input. Claude replies in the thread and calls `finish_action_request` with `ok` or `failed`.
+
+Every request ends **ok**, **failed**, **refused** or **timed out**: a request nobody approves within an hour, that the session does not take within 15 minutes, or that does not finish within 70 minutes times out, and so do a session's open requests when it ends. `kolo session request <id>`, `GET /api/v1/session-requests/{id}` and `get_session_request` show where one stands.
+
+**Two-way contact while you work.** Some tools exist only in kolo mcp:
+
+- `post_update` posts one line to the session's room (the room may be left out when the session shows in one room), as you via the session's key: "tests pass on agent/elliot/0023", "pushed 1c98ab3".
+- `follow_room` (or `kolo mcp --follow ROOM`, repeatable) follows a room: its new messages, other than your own from this session, arrive every 20 seconds or so as one low-priority channel event (`reason="follow"`), not one per message. `unfollow_room` stops.
+- `session_status` sets the session busy (for some minutes) or idle. Agents are told to hold back non-urgent requests while it is busy. kolo can't see your keyboard: busy otherwise means the session made a tool call in the last 90 seconds.
+- `session_info` shows the session as Agora sees it, its rooms and actions, and errors in the actions files.
+- `next_action_request` (with `wait_seconds`) hands over the next prompt action, for harnesses without channels.
+
+With `kolo config set --share-git-status`, each heartbeat also reports the checkout's git status to the session's rooms (`source: "mcp"`), throttled like the CLI's.
+
+**Codex and OpenCode.** Presence, command actions, `post_update` and the git relay work in any harness that runs `kolo mcp` as a stdio MCP server, since they need nothing from the model. Prompt actions and followed rooms need a way to reach the model unprompted, which only Claude Code's channels give. In Codex and OpenCode run `kolo mcp --no-channel`: prompt actions then wait for `next_action_request`, which the session calls when it is told to check (for example in its instructions: "between tasks, call next_action_request"). See issue 0035 for what was looked at to push prompts into those harnesses directly.
 
 ### Other MCP clients
 

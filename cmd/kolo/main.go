@@ -212,6 +212,7 @@ func init() {
 		"daemon":   {cmdDaemon, helpDaemon},
 		"runner":   {cmdRunner, helpRunner},
 		"agents":   {cmdAgents, helpAgents},
+		"session":  {cmdSession, helpSession},
 		"git":      {cmdGit, helpGit},
 		"broker":   {cmdBroker, helpBroker},
 	}
@@ -254,6 +255,7 @@ Rooms and messages
   room archive <room> [--wait]     a zip archive of a room you own (-o file.zip)
   room set <room> --repo REMOTE    link a room to a git repository (--branch, --no-repo)
   git status <room> [--refresh]    where each member's checkout of the room's repository stands
+  session list|actions|run|request people's live Claude Code sessions and their named actions
   read <room>                      read messages (--thread id, --since seq)
   post <room> <body | ->           post a message (--thread id, --attach file ...)
   search <query>                   full-text search (--room)

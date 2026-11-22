@@ -119,6 +119,27 @@
       <div class="room-head-side hide-phone"><a class="side-count" href="/r/{{pathEscape .Room.Slug}}/settings#s-members">{{icon "users"}}{{plural (int64 .Room.Members) "member" "members"}}</a>{{if not .Room.Retired}}<a class="btn btn-sm" href="/r/{{pathEscape .Room.Slug}}/settings#s-agents">{{icon "agent"}}Add agent</a>{{end}}</div>
       <a class="icon-btn only-phone room-head-members" href="/r/{{pathEscape .Room.Slug}}/settings#s-members" aria-label="Members and agents" title="Members and agents">{{icon "users"}}</a>
     </div>
+    {{if or .Room.Sessions .Room.Approvals}}<div class="session-strip" role="group" aria-label="Live sessions">
+      {{range .Room.Sessions}}{{$s := .}}<details class="session-chip{{if .Busy}} is-busy{{end}}" data-session-id="{{.ID}}">
+        <summary><span class="session-dot" aria-hidden="true"></span><span>{{.Harness}} session available · <span class="mono">{{.Mention}}</span></span> <span class="session-state">{{if .Busy}}busy{{else}}idle{{end}} · seen <time datetime="{{.SeenISO}}">{{.Seen}}</time></span></summary>
+        <div class="session-menu stack-sm">
+          {{if .Actions}}<p class="hint">Actions this session offers. Each call is posted here as a thread with its result.{{if .Busy}} It is busy: hold back what can wait.{{end}}</p>
+          {{range .Actions}}<form class="session-action stack-sm" method="post" action="{{$s.RunAction}}">
+            <input type="hidden" name="action" value="{{.Name}}">
+            <div><strong class="mono">{{.Name}}</strong>{{if .Confirm}} <span class="tag">needs approval</span>{{end}} <span class="text-faint">· {{.Kind}} · {{.Callers}}</span></div>
+            <p class="text-sm">{{.Description}}</p>
+            {{if .HasParams}}<label class="sr-only" for="args-{{$s.ID}}-{{.Name}}">Arguments for {{.Name}}</label>
+            <input class="input" id="args-{{$s.ID}}-{{.Name}}" name="args" type="text" placeholder="{{.Params}}" autocomplete="off" autocapitalize="none" spellcheck="false">{{end}}
+            <button class="btn btn-sm" type="submit">Run {{.Name}}</button>
+          </form>{{end}}{{else}}<p class="hint">This session offers no actions. Mention {{.Mention}} to reach it.</p>{{end}}
+        </div>
+      </details>{{end}}
+      {{range .Room.Approvals}}<div class="session-approval" role="status">
+        <span><strong class="mono">{{.Action}}</strong> on {{.Session}} by {{.Caller}}{{if .Args}} <span class="mono text-faint">{{.Args}}</span>{{end}} awaits your approval. <a href="{{.ThreadURL}}">Thread</a></span>
+        <form method="post" action="{{.Approve}}"><button class="btn btn-sm btn-primary" type="submit">Approve</button></form>
+        <form method="post" action="{{.Deny}}"><button class="btn btn-sm btn-ghost" type="submit">Deny</button></form>
+      </div>{{end}}
+    </div>{{end}}
     {{if .Room.Retired}}<div class="room-retired" role="status">
       <p>{{icon "clock"}}<strong>Retired{{with .Room.RetiredBy}} by @{{.}}{{end}} on <time datetime="{{.Room.RetiredISO}}">{{.Room.RetiredOn}}</time>.</strong> This room is archived and read-only: you can read, search and download, but nothing new can be posted. To keep working on one of its tasks, move it to another room of its team.</p>
       {{if .Room.IsOwner}}<form method="post" action="/r/{{pathEscape .Room.Slug}}/unretire"><button class="btn btn-sm" type="submit">Un-retire</button></form>{{end}}

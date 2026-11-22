@@ -1030,6 +1030,9 @@ type profileData struct {
 	// Details is the Name and handle form (0046): what was typed when it
 	// was refused, the rules, and old handles still reserved.
 	Details detailsForm
+	// Sessions are the viewer's own live sessions (0035), shown here whether
+	// or not they work in a room's repository.
+	Sessions []sessionChip
 }
 
 // detailsForm is the profile's Name and handle form.
@@ -1127,6 +1130,11 @@ func (u *UI) renderProfileWith(w http.ResponseWriter, r *http.Request, v *viewer
 	}
 	d.PushOn, d.PushKey = u.cfg.PushKey != "", u.cfg.PushKey
 	d.EmailOn = u.cfg.EmailOn
+	if ls, err := u.st.SessionsOf(r.Context(), v.M.ID); err == nil {
+		for _, l := range ls {
+			d.Sessions = append(d.Sessions, chipOf(l, "", v.M.ID, time.Now()))
+		}
+	}
 	subs, err := u.st.PushSubscriptions(r.Context(), v.M.ID)
 	if err != nil {
 		u.serverError(w, r, err)

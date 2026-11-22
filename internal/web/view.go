@@ -85,6 +85,11 @@ type roomView struct {
 	// HasRepo: the room is linked to a git repository, so it has a Git
 	// tab (0034).
 	HasRepo bool
+	// Sessions are the live sessions shown in the room (0035), online ones;
+	// AllSessions every one, for the member list. Approvals are the
+	// viewer's own sessions' requests awaiting their approval here.
+	Sessions, AllSessions []sessionChip
+	Approvals             []approvalRow
 }
 
 // roomContext is what every room page loads: the room, its members and tasks.
@@ -193,6 +198,9 @@ func (u *UI) loadRoom(ctx context.Context, v *viewer, ref string) (*roomContext,
 	}
 	if rc.Team != nil {
 		rc.View.TeamName = rc.Team.Name
+	}
+	if err := u.loadSessions(ctx, rc, v); err != nil {
+		return nil, err
 	}
 	return rc, nil
 }

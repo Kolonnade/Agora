@@ -41,9 +41,10 @@ var writeProtected = []string{
 	"**/.git/hooks/**", "**/.git/config", "**/.envrc", "**/.vscode/**", "**/.idea/**",
 	"**/.claude/**", "**/.mcp.json", "**/.codex/**", "**/.opencode/**", "**/opencode.json",
 	"**/.husky/**", "**/.pre-commit-config.yaml", "**/.gitmodules",
-	// The broker's repository scripts (0022): approval is by hash, but
-	// agents shouldn't be able to change the list at all.
-	"**/.agora",
+	// The broker's repository scripts (0022) and a session's actions (0035):
+	// scripts are approved by hash, and actions run in a person's own
+	// session when called from a room; agents can change neither.
+	"**/.agora", "**/.agora/**",
 }
 
 // Workspace is where an agent's CLI works: a directory of the owner's

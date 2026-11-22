@@ -292,6 +292,54 @@ func init() {
 			return "GET", "/api/v1/rooms/" + esc(in.Room) + "/git", nil, nil
 		})
 
+	// Interactive sessions (0035).
+	type sessionsIn struct {
+		Room   string `json:"room,omitempty" jsonschema:"only the sessions shown in this room (slug or id)"`
+		Online bool   `json:"online,omitempty" jsonschema:"only sessions online now"`
+	}
+	passthrough("list_sessions", "Interactive sessions you can see: people's own Claude Code, Codex or OpenCode sessions running kolo mcp, shown in rooms linked to the git repository they work in. Each has its @handle/label, online and busy (hold back non-urgent requests while busy), last_seen and its actions.", "rooms:read",
+		func(in sessionsIn) (string, string, any, error) {
+			online := ""
+			if in.Online {
+				online = "1"
+			}
+			return "GET", "/api/v1/sessions" + query("room", strings.TrimPrefix(in.Room, "#"), "online", online), nil, nil
+		})
+	type sessionIn struct {
+		Session string `json:"session" jsonschema:"the session's id or @handle/label"`
+	}
+	passthrough("list_session_actions", "A session's named actions: name, description, kind (command or prompt), typed parameters (string with a pattern, enum, bool; required, default), who may call it, and confirm (its owner approves each call). Call one with run_session_action instead of asking in chat.", "rooms:read",
+		func(in sessionIn) (string, string, any, error) {
+			return "GET", "/api/v1/sessions/" + url.PathEscape(strings.TrimSpace(in.Session)), nil, need("session", in.Session)
+		})
+	type runActionIn struct {
+		Session string            `json:"session" jsonschema:"the session's id or @handle/label"`
+		Action  string            `json:"action" jsonschema:"the action's name, from list_session_actions"`
+		Args    map[string]string `json:"args,omitempty" jsonschema:"the action's arguments by parameter name, as strings (bools: true or false)"`
+		Room    string            `json:"room,omitempty" jsonschema:"the room the request belongs to; may be left out when the session shows in one room you are in"`
+	}
+	passthrough("run_session_action", "Call a session's action. Agora checks that you may call it and validates the arguments; the session checks again before anything runs. The request is posted in the room as a thread and its result is replied there; a confirm action waits for its owner's approval. Answers with the request (status pending or awaiting_approval); follow it with get_session_request. A refusal says why: don't retry it unchanged.", "messages:write",
+		func(in runActionIn) (string, string, any, error) {
+			if err := need("session", in.Session); err != nil {
+				return "", "", nil, err
+			}
+			if err := need("action", in.Action); err != nil {
+				return "", "", nil, err
+			}
+			body := map[string]any{"args": in.Args}
+			if in.Room != "" {
+				body["room"] = strings.TrimPrefix(in.Room, "#")
+			}
+			return "POST", "/api/v1/sessions/" + url.PathEscape(strings.TrimSpace(in.Session)) + "/actions/" + esc(in.Action), body, nil
+		})
+	type requestIn struct {
+		ID string `json:"id" jsonschema:"the request's id"`
+	}
+	passthrough("get_session_request", "One action request: its status (awaiting_approval, pending, delivered, ok, failed, refused, timed_out), reason, exit_code, the tail of its output and its thread_id.", "rooms:read",
+		func(in requestIn) (string, string, any, error) {
+			return "GET", "/api/v1/session-requests/" + esc(in.ID), nil, need("id", in.ID)
+		})
+
 	type memberIn struct {
 		Room   string `json:"room"`
 		Member string `json:"member" jsonschema:"handle (without @) or email address"`
