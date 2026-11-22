@@ -251,6 +251,11 @@ type msgView struct {
 	AgentMember bool // the author is an agent member (badge, no "via")
 	AuthorID    string
 	Via         string
+	// Check is a notice the server posted for a team (a lull, idle,
+	// free, pipeline or run-end check): it is stored under the team
+	// owner's account with a label and no key, but shown as from Agora,
+	// never as something the owner wrote.
+	Check bool
 	// Session is "via Claude Code · 1a2b3c4d" for a message posted from a
 	// person's interactive session (0058); SessionURL points at the
 	// session in the room header while it is live there.
@@ -447,6 +452,11 @@ func (b *msgBuilder) build(m store.Message) msgView {
 	case m.Author.Kind == "agent":
 		// An agent member posts with a run token; its label is noise.
 		mv.Agent, mv.AgentMember = true, true
+	case m.Via != nil && m.Via.KeyID == "":
+		// Posted by the server itself (a check), not by a key or a person.
+		mv.Check = true
+		mv.Via = m.Via.Label
+		mv.AuthorName, mv.Initials, mv.AvatarURL, mv.AuthorID = "Agora", "A", "", ""
 	case m.Via != nil:
 		mv.Agent = true
 		mv.Via = m.Via.Label
