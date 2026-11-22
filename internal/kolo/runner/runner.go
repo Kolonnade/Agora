@@ -87,6 +87,9 @@ type Runner struct {
 	// its files directory: per file, and in all (defaults DefaultFileLimit
 	// and DefaultFilesLimit).
 	FileLimit, FilesLimit int64
+	// TaskFilesLimit bounds one task's files folder, kept between the
+	// task's runs (0053; 0 means DefaultTaskFilesLimit).
+	TaskFilesLimit int64
 	// Broker runs the commands the owner allowed outside the sandbox
 	// (0022, broker.go); nil or not Enabled offers none.
 	Broker *Broker
@@ -299,6 +302,9 @@ func (r *Runner) Run(ctx context.Context) error {
 	if r.Drain != nil {
 		go r.drain(claimCtx, stopClaims, stopRuns, finished)
 	}
+	// Task files folders of finished, moved or unused tasks (0053): at
+	// start and every hour; a live run's is locked.
+	go r.sweepTaskFilesLoop(claimCtx)
 	// Git status reports in the background (0034) end with the runner.
 	r.git().ctx = runCtx
 	defer func() {
@@ -1114,11 +1120,52 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	run.tasksDir = r.syncTasks(ctx, run, work)
 	run.envNote = r.environmentNote(ctx, run, rt)
 
+	agentKey := orStr(run.Agent.ID, run.Agent.Handle)
+	// Per agent and task for a task run, else per agent and room (0043).
+	roomKey := run.sessionScope()
+	maxSeq := run.Trigger.Seq
+	for _, m := range run.Context {
+		maxSeq = max(maxSeq, m.Seq)
+	}
+
+	fp := sessionFingerprint(run)
+	sess, resumed := r.state.Get(agentKey, roomKey, rt)
+	if resumed && sess.Fingerprint != fp {
+		r.logf("run %s: instructions, rules or requester changed since the last session; starting a new one", short(run.ID))
+		_ = r.state.Forget(agentKey, roomKey)
+		resumed = false
+	}
+	if resumed && profileSwitched(sess, run) {
+		// A new profile never continues another profile's conversation
+		// (0037), even with the same runtime, model and effort.
+		r.logf("run %s: @%s switched to profile %s since the last session; starting a new one", short(run.ID), run.Agent.Handle, orStr(run.Agent.ActiveProfile, "?"))
+		_ = r.state.Forget(agentKey, roomKey)
+		resumed = false
+	}
+	if resumed {
+		if why := r.sessionFull(sess); why != "" {
+			r.logf("run %s: the session %s; starting a fresh one with the pinned notes and the selected context", short(run.ID), why)
+			_ = r.state.Forget(agentKey, roomKey)
+			resumed = false
+		}
+	}
+	start := time.Now()
+
 	// The run's files folder (0041): the trigger's attachments, and what
-	// fetch_file saves. Deleted when Execute returns, however the run ends.
-	files, err := newRunFiles(work, r.runClient(run), r.FileLimit, r.FilesLimit)
+	// fetch_file saves. Deleted when Execute returns, however the run ends;
+	// a task's is kept for its next runs (0053), and emptied when its
+	// session starts over.
+	files, err := r.filesFor(run, work)
 	if err != nil {
 		return nil, fmt.Errorf("making the run's files folder: %w", err)
+	}
+	if files.task != nil {
+		key := files.task.key
+		defer r.afterTaskRun(ctx, run, key)
+		if !resumed {
+			files.Clear()
+		}
+		run.kept, run.taskFiles = files.Existing(), true
 	}
 	defer files.Close()
 	run.filesDir = files.Dir
@@ -1167,36 +1214,6 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		codexEnvHome = h
 		env = append(env, "CODEX_HOME="+h)
 		defer func() { r.mu.Lock(); relinkCodexHome(codexHome, h); r.mu.Unlock() }()
-	}
-	agentKey := orStr(run.Agent.ID, run.Agent.Handle)
-	// Per agent and task for a task run, else per agent and room (0043).
-	roomKey := run.sessionScope()
-	maxSeq := run.Trigger.Seq
-	for _, m := range run.Context {
-		maxSeq = max(maxSeq, m.Seq)
-	}
-
-	start := time.Now()
-	fp := sessionFingerprint(run)
-	sess, resumed := r.state.Get(agentKey, roomKey, rt)
-	if resumed && sess.Fingerprint != fp {
-		r.logf("run %s: instructions, rules or requester changed since the last session; starting a new one", short(run.ID))
-		_ = r.state.Forget(agentKey, roomKey)
-		resumed = false
-	}
-	if resumed && profileSwitched(sess, run) {
-		// A new profile never continues another profile's conversation
-		// (0037), even with the same runtime, model and effort.
-		r.logf("run %s: @%s switched to profile %s since the last session; starting a new one", short(run.ID), run.Agent.Handle, orStr(run.Agent.ActiveProfile, "?"))
-		_ = r.state.Forget(agentKey, roomKey)
-		resumed = false
-	}
-	if resumed {
-		if why := r.sessionFull(sess); why != "" {
-			r.logf("run %s: the session %s; starting a fresh one with the pinned notes and the selected context", short(run.ID), why)
-			_ = r.state.Forget(agentKey, roomKey)
-			resumed = false
-		}
 	}
 	var res Result
 	var prompt Prompt

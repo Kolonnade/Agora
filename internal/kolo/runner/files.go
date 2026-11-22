@@ -47,6 +47,9 @@ type runFiles struct {
 	fileMax  int64
 	totalMax int64
 
+	// task is set for a task's folder (0053), kept between its runs.
+	task *taskState
+
 	mu   sync.Mutex
 	used int64
 }
@@ -99,6 +102,17 @@ func (f *runFiles) Close() {
 		return
 	}
 	f.root.Close()
+	if f.task != nil {
+		// A task's folder stays for its next run (0053).
+		_ = f.task.ix.update(func(m map[string]*taskFolder) error {
+			if e := m[f.task.key]; e != nil {
+				e.LastUsed = time.Now().UTC()
+			}
+			return nil
+		})
+		f.unlock()
+		return
+	}
 	_ = os.RemoveAll(f.Dir)
 	f.unlock()
 }
@@ -235,6 +249,10 @@ type Saved struct {
 func (f *runFiles) Save(ctx context.Context, a client.Asset, variant string) (*Saved, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	// A task's folder may have it from an earlier run (0053).
+	if s := f.reuse(a, variant); s != nil {
+		return s, nil
+	}
 	known := int64(0)
 	if variant == "" {
 		known = a.Size
@@ -277,7 +295,9 @@ func (f *runFiles) Save(ctx context.Context, a client.Asset, variant string) (*S
 		return nil, err
 	}
 	f.used += n
-	return &Saved{Path: filepath.Join(f.Dir, name), AssetID: a.ID, Filename: a.Filename, ContentType: orStr(ctype, a.ContentType), Size: n, Variant: variant}, nil
+	s := &Saved{Path: filepath.Join(f.Dir, name), AssetID: a.ID, Filename: a.Filename, ContentType: orStr(ctype, a.ContentType), Size: n, Variant: variant}
+	f.recorded(s)
+	return s, nil
 }
 
 // Prefetch downloads the originals of a message's attachments before the
@@ -290,6 +310,15 @@ func (f *runFiles) Prefetch(ctx context.Context, atts []client.Asset, logf func(
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	out := map[string]string{}
+	if f.task != nil {
+		// The trigger's files are never evicted to make room.
+		f.mu.Lock()
+		f.task.keep = map[string]bool{}
+		for _, a := range atts {
+			f.task.keep[localName(a.ID, "", a.Filename)] = true
+		}
+		f.mu.Unlock()
+	}
 	for _, a := range atts {
 		if a.ID == "" {
 			continue

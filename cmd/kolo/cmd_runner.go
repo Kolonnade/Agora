@@ -28,7 +28,7 @@ const helpRunner = `usage: kolo runner [--profile name] [--name NAME] [--notes T
                    [--drain-timeout DURATION] [--dir DIR]
                    [--runtime claude,codex,opencode]
                    [--session-turns 20] [--session-chars 200000]
-                   [--file-limit 25] [--files-limit 100]
+                   [--file-limit 25] [--files-limit 100] [--task-files-limit 500]
                    [--env NAME ...] [--pass-env NAME ...]
                    [--agent-env HANDLE=NAME[=VALUE],... ...] [--agent-secret-env HANDLE=NAME,... ...]
                    [--no-full-from-others=false] [--unsandboxed-shell]
@@ -95,7 +95,9 @@ kept per task, for runs on a task (assigned, or in its thread), and per
 agent and room for other runs (state.json in --dir), so agents remember
 earlier turns of the same work. Attachments of the triggering message are
 downloaded into the run's files folder first, up to --file-limit MB each
-and --files-limit MB per run.
+and --files-limit MB per run. A task's runs share one files folder, kept
+between them up to --task-files-limit MB and removed when the task is
+done, cancelled or moved, or unused for 14 days.
 
 Safety. Room messages are untrusted input: the prompt tells agents so,
 tells them never to share secrets or files from this machine, and says so
@@ -233,7 +235,7 @@ type runnerOpts struct {
 	budget, stall                               *string
 	agentBudget                                 list
 	concurrency, sessTurns, sessChars           *int
-	fileLimit, filesLimit                       *int
+	fileLimit, filesLimit, taskFilesLimit       *int
 	noFullFromOthers, unsandboxed, codexNet     *bool
 	outer, launchd, systemd                     *bool
 	gitStatus                                   *bool
@@ -271,6 +273,7 @@ func newRunnerFlags() (*flags, *runnerOpts) {
 	o.sessChars = f.Int("session-chars", runner.DefaultSessionChars, "start a fresh CLI session once the prompts and replies of one have reached this many characters (0: never)")
 	o.fileLimit = f.Int("file-limit", runner.DefaultFileLimit>>20, "download room files up to this many MB into a run's files folder")
 	o.filesLimit = f.Int("files-limit", runner.DefaultFilesLimit>>20, "download at most this many MB of room files per run")
+	o.taskFilesLimit = f.Int("task-files-limit", runner.DefaultTaskFilesLimit>>20, "keep at most this many MB in a task's files folder, which lasts between its runs; the oldest files go first")
 	o.dir = f.String("dir", "", "runner directory (default ~/.local/share/agora-runner)")
 	f.Var(&o.rts, "runtime", "offer only these runtimes (repeatable or comma-separated)")
 	f.Var(&o.envs, "env", "pass this non-secret environment variable to the CLIs (repeatable)")
@@ -342,8 +345,8 @@ func (o *runnerOpts) check() error {
 	if *o.sessTurns < 0 || *o.sessChars < 0 {
 		return usagef("--session-turns and --session-chars can't be negative")
 	}
-	if *o.fileLimit < 1 || *o.filesLimit < 1 {
-		return usagef("--file-limit and --files-limit must be at least 1 (MB)")
+	if *o.fileLimit < 1 || *o.filesLimit < 1 || *o.taskFilesLimit < 1 {
+		return usagef("--file-limit, --files-limit and --task-files-limit must be at least 1 (MB)")
 	}
 	for _, n := range o.envs {
 		if runner.SecretName(n) {
@@ -605,6 +608,7 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 		SessionChars:   *o.sessChars,
 		FileLimit:      int64(*o.fileLimit) << 20,
 		FilesLimit:     int64(*o.filesLimit) << 20,
+		TaskFilesLimit: int64(*o.taskFilesLimit) << 20,
 		Dir:            d,
 		Detector:       &runner.Detector{Only: o.only},
 		ExtraEnv:       o.envs,

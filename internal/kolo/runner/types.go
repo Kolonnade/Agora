@@ -118,6 +118,8 @@ type Run struct {
 	tasksDir  string            // where the room's team's tasks are mirrored ("" for none)
 	seen      map[string]bool   // messages the resumed CLI session already has (nil: use lastSeq)
 	filesDir  string            // the run's files folder ("" for none)
+	kept      []KeptFile        // what a task's folder held when the run started (0053)
+	taskFiles bool              // filesDir is the task's folder, kept between its runs (0053)
 	fetched   map[string]string // trigger attachment id → local path, or why it was not downloaded
 	noFetch   bool              // fetch_file cannot save files (no local MCP)
 	repoDir   string            // the agent's checkout of Repo ("" when none was found)
