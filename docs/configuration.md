@@ -80,7 +80,7 @@ In production the environment comes from `/etc/agora/agora.env`, which systemd r
 | `PORTIKO_PASSWORDS` | `allow` | no | `allow` lets a person set a password after the emailed code, instead of or as well as a passkey; `off` is passkeys only. (Portiko's own default is `off`; Agora's is `allow`.) |
 | `PORTIKO_SERVICE_NAME` | `Agora` | no | Shown on the sign-in page and as the passkey relying party's name. |
 | `PORTIKO_EMAIL_FROM` | none | with SMTP | From address of sign-in codes and security notices, e.g. `Agora <noreply@sstools.co>`. |
-| `PORTIKO_SMTP_HOST` | none | **yes**, unless `INSECURE=1` | SMTP server, e.g. `email-smtp.us-east-1.amazonaws.com` for SES. Without it (development only) codes are printed to the log. |
+| `PORTIKO_SMTP_HOST` | none | **yes**, unless `INSECURE=1` | SMTP server, e.g. `email-smtp.us-east-1.amazonaws.com` for SES. Without it (development only) codes are printed to the log. Agora also sends the [evening email](notifications.md#evening-email) through it, and has none without it. |
 | `PORTIKO_SMTP_PORT` | `587` | no | STARTTLS port. |
 | `PORTIKO_SMTP_USERNAME` | none | with SES | SMTP user name: on photon, the SES SMTP credential minted for Agora. |
 | `PORTIKO_SMTP_PASSWORD` | none | with SES | Its password. |

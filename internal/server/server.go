@@ -31,8 +31,10 @@ import (
 	"github.com/Kolonnade/Agora/internal/assets"
 	"github.com/Kolonnade/Agora/internal/authz"
 	"github.com/Kolonnade/Agora/internal/config"
+	"github.com/Kolonnade/Agora/internal/digest"
 	"github.com/Kolonnade/Agora/internal/discovery"
 	"github.com/Kolonnade/Agora/internal/idp"
+	"github.com/Kolonnade/Agora/internal/mail"
 	"github.com/Kolonnade/Agora/internal/mcp"
 	"github.com/Kolonnade/Agora/internal/push"
 	"github.com/Kolonnade/Agora/internal/store"
@@ -67,6 +69,8 @@ type Server struct {
 	Archives *archive.Builder
 	// Push sends Web Push notifications; nil when VAPID keys are unset.
 	Push *push.Service
+	// Digest sends the evening email (0029); nil without SMTP.
+	Digest *digest.Service
 
 	wake        chan struct{}
 	archiveWake chan struct{}
@@ -210,6 +214,17 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 		log.Info("web push on", "batch_delay", c.Push.BatchDelay, "cooldown", c.Push.Cooldown)
 	}
 
+	// The evening email (0029) uses the built-in sign-in's SMTP server. The
+	// unsubscribe key is always set, so links in mail already sent keep
+	// working if SMTP is later turned off.
+	digestKey := digest.UnsubscribeKey(c.CookieKey)
+	if e := c.Embedded; e != nil && e.SMTPHost != "" {
+		s.Digest = &digest.Service{Store: st, Log: log, BaseURL: c.BaseURL, Key: digestKey,
+			Mailer: &mail.SMTP{Host: e.SMTPHost, Port: e.SMTPPort, Username: e.SMTPUsername, Password: e.SMTPPassword,
+				From: e.EmailFrom, SkipDomains: e.TestMailDomains, Log: log}}
+		log.Info("evening email on", "smtp", e.SMTPHost)
+	}
+
 	s.API = api.New(api.Config{
 		Store: st, Assets: as, Log: log, BaseURL: c.BaseURL,
 		MaxFileBytes: c.MaxFileBytes, RoomBudget: c.RoomBudget, DailyUpload: c.DailyUpload,
@@ -244,7 +259,8 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 
 	ui, err := web.New(web.Config{Store: st, API: s.API, RP: rpc, BaseURL: c.BaseURL, Log: log, Version: Version, Insecure: c.Insecure,
 		AllowSharedAgents: c.AllowSharedAgents, DownloadsDir: c.DownloadsDir, RunQueueTTL: c.RunQueueTTL, ArchiveKeep: c.RoomArchiveKeep,
-		Invites: s.inviteSettings(), InviteOnly: c.InviteOnly(), PushKey: c.Push.PublicKey})
+		Invites: s.inviteSettings(), InviteOnly: c.InviteOnly(), PushKey: c.Push.PublicKey,
+		EmailOn: s.Digest != nil, DigestKey: digestKey})
 	if err != nil {
 		return nil, err
 	}
@@ -385,6 +401,9 @@ func (s *Server) Run(ctx context.Context) {
 	}
 	if s.Push != nil {
 		go s.Push.Run(ctx, s.Cfg.Push.PollEvery)
+	}
+	if s.Digest != nil {
+		go s.Digest.Run(ctx, digest.DefaultEvery)
 	}
 }
 

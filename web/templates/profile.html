@@ -119,9 +119,13 @@
               <span class="choice-body"><span class="choice-title">Send push notifications</span><span class="choice-desc">To the devices listed under Push notifications: one notification a couple of minutes after the first message while you're away, then at most one an hour.</span></span></label>
           </fieldset>
           {{end}}          <fieldset class="field">
-            <legend class="label">Evening email <span class="tag">coming soon</span></legend>
-            <label class="choice"><input type="checkbox" disabled{{if .Notify.EmailEnabled}} checked{{end}}>
-              <span class="choice-body"><span class="choice-title">Email me a summary of what I missed</span><span class="choice-desc">Available once the email summary is added.</span></span></label>
+            <legend class="label">Evening email</legend>
+            {{if .EmailOn}}<input type="hidden" name="email_form" value="1">
+            <label class="choice"><input type="checkbox" name="email_enabled" value="1"{{if .Notify.EmailEnabled}} checked{{end}}>
+              <span class="choice-body"><span class="choice-title">Email me a summary of what I missed</span><span class="choice-desc">At most one email a day, at the hour below in your time zone, listing the messages still waiting for you. Coming back to Agora before then cancels it.</span></span></label>
+            {{else}}<label class="choice"><input type="checkbox" disabled>
+              <span class="choice-body"><span class="choice-title">Email me a summary of what I missed</span><span class="choice-desc">This server has no email set up, so Agora sends no evening email.</span></span></label>
+            {{end}}
             <div class="input-row">
               <label class="label" for="notify-hour">At</label>
               <select class="input" id="notify-hour" name="email_hour">{{range .Hours}}<option value="{{.}}"{{if eq . $.Data.Notify.EmailHour}} selected{{end}}>{{printf "%02d:00" .}}</option>{{end}}</select>

@@ -980,6 +980,8 @@ type profileData struct {
 	PushOn      bool
 	PushKey     string
 	PushDevices []pushDevice
+	// EmailOn: the server sends the evening email (0029).
+	EmailOn bool
 }
 
 // pushDevice is one browser with push on, on the profile page.
@@ -1044,6 +1046,7 @@ func (u *UI) renderProfile(w http.ResponseWriter, r *http.Request, v *viewer, st
 		return
 	}
 	d.PushOn, d.PushKey = u.cfg.PushKey != "", u.cfg.PushKey
+	d.EmailOn = u.cfg.EmailOn
 	subs, err := u.st.PushSubscriptions(r.Context(), v.M.ID)
 	if err != nil {
 		u.serverError(w, r, err)
@@ -1088,9 +1091,9 @@ func (u *UI) profilePrefs(w http.ResponseWriter, r *http.Request, v *viewer) {
 	http.Redirect(w, r, "/settings/profile?done=prefs#p-sending", http.StatusSeeOther)
 }
 
-// profileNotifications saves the away-notification settings. Email isn't
-// sent yet (0029), so its switch isn't on the form and keeps its stored
-// value; push is, when the server has it (0028).
+// profileNotifications saves the away-notification settings. The push and
+// email switches are on the form only when the server has push (0028) or
+// email (0029); otherwise they keep their stored values.
 func (u *UI) profileNotifications(w http.ResponseWriter, r *http.Request, v *viewer) {
 	hour, err := strconv.Atoi(r.PostFormValue("email_hour"))
 	if err != nil {
@@ -1101,6 +1104,9 @@ func (u *UI) profileNotifications(w http.ResponseWriter, r *http.Request, v *vie
 		"email_hour": hour, "timezone": strings.TrimSpace(r.PostFormValue("timezone"))}
 	if r.PostFormValue("push_form") == "1" {
 		body["push_enabled"] = r.PostFormValue("push_enabled") == "1"
+	}
+	if r.PostFormValue("email_form") == "1" {
+		body["email_enabled"] = r.PostFormValue("email_enabled") == "1"
 	}
 	res := u.apiCall(r, "PATCH", "/api/v1/me/notifications", body)
 	if !res.OK() {

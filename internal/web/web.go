@@ -62,6 +62,10 @@ type Config struct {
 	InviteOnly bool
 	// PushKey is the VAPID public key when Web Push is on (0028).
 	PushKey string
+	// EmailOn says the server sends the evening email (0029: SMTP is set);
+	// DigestKey checks its unsubscribe links.
+	EmailOn   bool
+	DigestKey []byte
 }
 
 // UI serves pages.
@@ -83,7 +87,7 @@ type UI struct {
 
 // pageFiles are the templates under web/templates that are full pages. Each
 // is parsed together with layout.html.
-var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "pins", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agents_activity", "agent", "runners", "profile", "join", "invites", "connect", "teams", "team", "search"}
+var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "pins", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agents_activity", "agent", "runners", "profile", "join", "invites", "connect", "teams", "team", "search", "unsubscribe"}
 
 // New parses the templates and fingerprints the static files.
 func New(cfg Config) (*UI, error) {
@@ -226,6 +230,10 @@ func (u *UI) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /sw.js", u.serveServiceWorker)
 	mux.HandleFunc("GET /manifest.webmanifest", u.serveManifest)
 	mux.HandleFunc("GET /{$}", u.root)
+	// The evening email's unsubscribe link (0029, unsubscribe.go): no
+	// session, the signed token is the authority.
+	mux.HandleFunc("GET /unsubscribe/{token}", u.unsubscribePage)
+	mux.HandleFunc("POST /unsubscribe/{token}", u.unsubscribe)
 
 	get := func(pat string, h viewerHandler) { mux.Handle("GET "+pat, u.signedIn(h)) }
 	post := func(pat string, h viewerHandler) { mux.Handle("POST "+pat, u.signedIn(u.sameOriginOnly(h))) }

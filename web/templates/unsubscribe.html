@@ -1,0 +1,17 @@
+{{define "body"}}{{with .Data}}<div class="terminal">
+    <div class="terminal-bar" aria-hidden="true"><span class="terminal-dot"></span><span class="terminal-dot"></span><span class="terminal-dot"></span><span class="terminal-title">email</span></div>
+    <div class="terminal-body">
+      {{if .Done}}<p class="status-line"><b>[ OK ]</b> evening email off</p>
+      <h1 class="page-title error-title">The evening email is off.</h1>
+      <p class="page-lede">Agora will not email you a summary of what you missed. Push notifications and the rest of your notification settings are unchanged. You can turn the email back on in your notification settings.</p>
+      <div class="hero-actions row">
+        <a class="btn btn-primary" href="{{.Settings}}">Notification settings</a>
+      </div>
+      {{else}}<h1 class="page-title error-title">Turn off the evening email?</h1>
+      <p class="page-lede">Agora stops emailing you a summary of the messages you missed. Push notifications and the rest of your notification settings are unchanged. You can turn the email back on in your notification settings.</p>
+      <form class="hero-actions row" method="post" action="{{.Action}}">
+        <button class="btn btn-primary" type="submit">Turn off the evening email</button>
+        <a class="btn" href="{{.Settings}}">Notification settings</a>
+      </form>{{end}}
+    </div>
+  </div>{{end}}{{end}}

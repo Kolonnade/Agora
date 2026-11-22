@@ -76,7 +76,11 @@ type envOpts struct {
 	AllowShared  bool
 	DownloadsDir string
 	PushKey      string // VAPID public key: Web Push on (0028)
+	EmailOn      bool   // the evening email is on (0029)
 }
+
+// testDigestKey signs unsubscribe links in tests.
+var testDigestKey = []byte("test digest key")
 
 func newEnv(t *testing.T) *env { return newEnvWith(t, envOpts{}) }
 
@@ -108,7 +112,7 @@ func newEnvWith(t *testing.T, o envOpts) *env {
 	}
 	a := api.New(api.Config{Store: st, Assets: as, Log: log, BaseURL: testBase, Sessions: principal, AllowSharedAgents: o.AllowShared, PushKey: o.PushKey})
 	ui, err := New(Config{Store: st, API: a, BaseURL: testBase, Log: log, AllowSharedAgents: o.AllowShared, DownloadsDir: o.DownloadsDir,
-		RunQueueTTL: 15 * time.Minute, PushKey: o.PushKey})
+		RunQueueTTL: 15 * time.Minute, PushKey: o.PushKey, EmailOn: o.EmailOn, DigestKey: testDigestKey})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1031,7 +1035,7 @@ func TestNotificationSettingsWeb(t *testing.T) {
 	e.addMember(slug, e.alex, e.mina)
 
 	expect(t, e.get("/settings/profile", e.mina), 200, "Notifications", `action="/settings/profile/notifications"`,
-		`value="mentions_and_dms" checked`, `<option value="18" selected>18:00</option>`, "data-notify-tz", "coming soon")
+		`value="mentions_and_dms" checked`, `<option value="18" selected>18:00</option>`, "data-notify-tz", "This server has no email set up")
 	w := e.post("/settings/profile/notifications", e.mina, url.Values{"notify_level": {"all"}, "hide_previews": {"1"}, "email_hour": {"7"}, "timezone": {"Europe/Berlin"}})
 	if w.Code != http.StatusSeeOther || !strings.HasSuffix(w.Header().Get("Location"), "#p-notify") {
 		t.Fatalf("save: %d %s", w.Code, clip(w.Body.String()))

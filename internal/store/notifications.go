@@ -133,6 +133,11 @@ func (s *Store) notifyAwayFromInbox(ctx context.Context, tx pgx.Tx, msgID, roomI
 func (s *Store) ClearNotifications(ctx context.Context, memberID string) (n, pushed int64, err error) {
 	err = s.tx(ctx, func(tx pgx.Tx) error {
 		now := s.now()
+		// The settings row first, then the items: the order the push poller
+		// and the evening email lock them in, so they can't deadlock.
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM member_notification_state WHERE member_id = $1 FOR UPDATE`, memberID); err != nil {
+			return err
+		}
 		if err := tx.QueryRow(ctx, `WITH c AS (UPDATE notification_items SET cleared_at = $2 WHERE member_id = $1 AND cleared_at IS NULL RETURNING pushed_at)
 			SELECT count(*), count(pushed_at) FROM c`, memberID, now).Scan(&n, &pushed); err != nil {
 			return err

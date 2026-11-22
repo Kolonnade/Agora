@@ -1,6 +1,6 @@
 # Away notifications
 
-How Agora implements [`chat-notifications-spec.md`](chat-notifications-spec.md). Issue 0027 built the foundation: presence, notification items, Clear, muted rooms, the settings and the in-tab badge. Issue 0028 added [Web Push](#web-push). The evening email digest (0029) reads what is described here.
+How Agora implements [`chat-notifications-spec.md`](chat-notifications-spec.md). Issue 0027 built the foundation: presence, notification items, Clear, muted rooms, the settings and the in-tab badge. Issue 0028 added [Web Push](#web-push), and 0029 the [evening email](#evening-email).
 
 ## How the spec maps to Agora
 
@@ -54,7 +54,7 @@ How Agora implements [`chat-notifications-spec.md`](chat-notifications-spec.md).
 | `notify_level` | `mentions_and_dms` | `all`, `mentions_and_dms` or `none` |
 | `push_enabled` | true | push to the person's devices ([Web Push](#web-push)) |
 | `hide_previews` | false | |
-| `email_enabled` | true | used once 0029 lands |
+| `email_enabled` | true | the [evening email](#evening-email); also turned off by its unsubscribe link |
 | `email_hour` | 18 | 0–23, in the person's local time |
 | `timezone` | | IANA name |
 
@@ -63,7 +63,7 @@ The same row holds 0028's and 0029's scheduling state: `push_due_at`, `last_push
 - **REST:** `GET /api/v1/me/notifications` and `PATCH /api/v1/me/notifications`, which changes only the fields given.
   - A person's key can read them with any scope, and needs `prefs:write` to change them.
   - Bad values give a `400`.
-- **Web:** the **Notifications** card on `/settings/profile`. The push switch is shown when the server has VAPID keys; the email controls are shown but disabled ("coming soon") until 0029.
+- **Web:** the **Notifications** card on `/settings/profile`. The push switch is shown when the server has VAPID keys; the email switch is enabled when the server has SMTP, and otherwise disabled with "This server has no email set up".
 - **Mute:** `PUT /api/v1/rooms/{room}/mute {muted}` (needs `prefs:write`) and `GET` (needs `rooms:read`). In the web app it's the **Notifications** card on the room's Settings tab. The room has no header menu, so the Settings tab is where room actions live.
 
 ## In-tab badge
@@ -136,6 +136,43 @@ One notification per send, in the Declarative Web Push format, which Safari 18.4
 
 Nothing new is needed: the worker and the manifest are same-origin, so `default-src 'self'` (and `script-src 'self'`, which `worker-src` falls back to) covers both, and the pages stay free of inline code (`TestPagesHaveNoInlineCode`, `TestPushProfileCard`).
 
+## Evening email
+
+Issue 0029. At most one email a day, at the hour the person chose, listing what is still waiting for them. It uses the SMTP server of the built-in sign-in (`PORTIKO_SMTP_*` and `PORTIKO_EMAIL_FROM`, [configuration](configuration.md#sign-in-embedded-or-external)), so it is off without `PORTIKO_EMBEDDED=1` and `PORTIKO_SMTP_HOST`, and the settings card says "This server has no email set up". Mail to `PORTIKO_TEST_MAIL_DOMAINS` is logged, never sent, as Portiko does with sign-in codes.
+
+### Who gets one, and when
+
+The job (`digest.Service.Run`) runs every 15 minutes in every server process. A person is due when all of these hold:
+
+- `email_enabled` is on;
+- their local time, worked out from their IANA `timezone` at run time, has reached `email_hour`. DST is handled because no offset is stored: on the night the clocks go forward, an hour that is skipped (02:00 in New York) is reached at 03:00; when they go back, the repeated hour sends once. No time zone recorded means UTC;
+- `last_digest_local_date` is before their local today;
+- they aren't Active;
+- they have uncleared items with `emailed_at IS NULL`, in rooms that aren't pending deletion (0032) and that they still belong to.
+
+Only people are mailed, never agents, and only at an address that parses as one plain address. Agora's addresses come from its sign-in, where Portiko verifies each one with an emailed code before it's used (and it always reports `email_verified`).
+
+`store.DigestCandidates` finds the people due, giving anyone with items but no settings row a row with the defaults. `store.ClaimDigest` then takes each person's row with `SELECT … FOR UPDATE SKIP LOCKED` (so two processes never take the same person), checks every rule again, sets `emailed_at` on the items and `last_digest_local_date` to today, and sends **inside that transaction**. A send that fails rolls everything back, and the next run tries again (still at most once that local day). The only way to get two emails is a crash between the SMTP server accepting the message and the commit. That's the opposite trade from push, where losing one notification is better than repeating it: here a lost day's summary is worse than a rare duplicate.
+
+Coming back (Clear) before the hour cancels the email, because it only picks uncleared items. Items stay uncleared after the email until the person returns, but are never emailed again: the next evening lists only what came after. Items already pushed are included.
+
+### Content
+
+- **Subject:** `You have 4 unread messages`, or `3 unread messages in #general` when they are all in one room.
+- **Body:** the messages grouped by room (rooms in the order of their first message), each with the sender (`Sam Okafor · via bench-bot` for a message sent with a key), the time in the person's zone (`15:02` today, `Thu 19 Nov 15:02` earlier) and a preview of about 160 characters on one line. With `hide_previews` there is no preview. At most 20 are listed, then "And 5 more messages."; every one is marked emailed.
+- **Button:** `Open #general` to the room when there is one room, otherwise `Open Agora` to home, where the sidebar shows what's unread. Links carry no token; normal sign-in applies.
+- **Footer:** the time zone, a link to the notification settings and a **Turn off this email** link.
+- **Formats:** HTML (inline styles, the Phosphor light colors) and plain text, as `multipart/alternative`. Names, room names and message text are untrusted: the HTML is escaped by `html/template`, and control and invisible formatting characters (bidi overrides) are removed. A sample is in [`issues/0029/`](../issues/0029/).
+
+### Unsubscribe
+
+The link is `/unsubscribe/<token>`. The token is the member id and an HMAC-SHA256 over it, with a key derived from `COOKIE_KEY` (`digest.UnsubscribeKey`), so it needs no table and survives restarts. It can only turn the evening email off. It never signs anyone in.
+
+- **Headers:** `List-Unsubscribe: <https://…/unsubscribe/<token>>` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click` (RFC 8058), plus `Auto-Submitted: auto-generated`.
+- **`GET`** shows a page with one button, **Turn off the evening email**, and changes nothing, because mail scanners open links.
+- **`POST`** turns `email_enabled` off. That's either the page's button or the mail client's one-click request (body `List-Unsubscribe=One-Click`, answered with `200` and a line of text). It needs no session and no same-origin check, because the request comes from the mail provider and the token is the authority.
+- A tampered or truncated token gets the 404 page "This unsubscribe link does not work." The page and its responses are `no-store` with `Referrer-Policy: no-referrer`.
+
 ## Choices and limits
 
 - Presence is a table, not `LISTEN/NOTIFY` with a TTL. That's one query per check, and durable across process restarts.
@@ -146,4 +183,6 @@ Nothing new is needed: the worker and the manifest are same-origin, so `default-
   - `internal/api/notifications_integration_test.go` covers levels, away vs active, muted plus mentions, assignment, deletion, Clear, settings and agents;
   - `internal/web/web_test.go` (`TestNotificationSettingsWeb`) covers the profile card and the room mute;
   - `internal/push/push_test.go` covers the push schedule (first push at +2m with everything in the window, the cooldown, no repeat push, returning in the window, returning resetting the cooldown, a message during a send, two pollers) and the sender against a mock push service that decrypts each push (`410`/`404` cleanup, retries and `Retry-After`, clear pushes skipping Safari);
-  - `internal/api/push_integration_test.go` and `internal/web/push_test.go` cover the subscription endpoints, the profile card, `/sw.js` and the manifest.
+  - `internal/api/push_integration_test.go` and `internal/web/push_test.go` cover the subscription endpoints, the profile card, `/sw.js` and the manifest;
+  - `internal/digest/digest_test.go` covers the evening email with a fake mailer: once per local day, skipped when cleared, when Active or with email off, time zones and DST, hidden previews, agents and unusable addresses, grouping and the cap, a failed send being retried, two processes, and the unsubscribe token (valid, tampered, wrong key). `smtp_test.go` sends one through the real SMTP sender to an in-process SMTP server (`internal/mail/mailtest`), or to a local catcher such as Mailpit with `AGORA_TEST_SMTP=127.0.0.1:1025`;
+  - `internal/mail/mail_test.go` covers the MIME message and header injection; `internal/web/digest_test.go` covers the settings card's email switch and the unsubscribe page, including the one-click `POST`.
