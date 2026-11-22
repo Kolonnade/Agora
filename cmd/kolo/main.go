@@ -102,6 +102,7 @@ func (a *app) run(args []string) int {
 		fmt.Fprintf(a.stderr, "kolo: unknown command %q\n\n%s", cmd, usageText)
 		return exitUsage
 	}
+	a.rememberShellPath()
 	if err := c.run(a, rest); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(a.stdout, c.help)
@@ -292,3 +293,18 @@ of every command and subcommand with its flags (name, default, usage,
 whether it is a switch), whether it takes --json, the help texts and the
 exit codes.
 `
+
+// rememberShellPath saves the folders on this terminal's PATH, so the runner
+// service, whose PATH is short, finds the CLIs this shell finds (0066). Only
+// from a terminal, never from the runner's own processes.
+func (a *app) rememberShellPath() {
+	if os.Getenv(envRunnerWorker) != "" {
+		return
+	}
+	if fi, ok := a.stdin.(*os.File); !ok || !isTerminal(fi) {
+		return
+	}
+	if dir, err := config.Dir(); err == nil {
+		_ = config.SaveShellPath(dir, os.Getenv("PATH"))
+	}
+}

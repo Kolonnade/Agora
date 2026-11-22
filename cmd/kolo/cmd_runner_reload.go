@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Kolonnade/Agora/internal/kolo/config"
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
 	"github.com/Kolonnade/Agora/internal/kolo/update"
 )
@@ -69,13 +70,23 @@ func runnerParent(a *app, f *flags, o *runnerOpts) error {
 	}()
 	logger.Printf("runner parent %d (kolo runner reload or SIGHUP swaps in a new worker without stopping runs)", os.Getpid())
 	sup := &runner.Supervisor{
-		Start: runner.ExecWorker{
-			Exe:    exe,
-			Args:   argv,
-			Env:    append(os.Environ(), envRunnerWorker+"=1", envRunnerStatus+"="+path),
-			Stdout: a.stdout,
-			Stderr: a.stderr,
-		}.Start,
+		// Each worker (the first, and each reload's) gets the folders saved
+		// from the person's terminal on its PATH, read again every time (0066).
+		Start: func() (runner.WorkerProc, error) {
+			env := os.Environ()
+			if dir, err := config.Dir(); err == nil {
+				if extra := config.LoadShellPath(dir); len(extra) > 0 {
+					env = config.WithPath(env, config.MergePath(os.Getenv("PATH"), extra))
+				}
+			}
+			return runner.ExecWorker{
+				Exe:    exe,
+				Args:   argv,
+				Env:    append(env, envRunnerWorker+"=1", envRunnerStatus+"="+path),
+				Stdout: a.stdout,
+				Stderr: a.stderr,
+			}.Start()
+		},
 		Status:     runner.ParentStatus{Pid: os.Getpid(), Exe: exe, Name: strings.TrimSpace(*o.name), Profile: profile, Started: time.Now().UTC()},
 		StatusPath: path,
 		Logf:       logger.Printf,
