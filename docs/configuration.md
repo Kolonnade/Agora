@@ -196,10 +196,11 @@ AGORA=http://localhost:8090 PORTIKO_LOG=/path/to/agora.log scripts/e2e.py
 
 It finds the embedded provider at `AGORA/id`; for a separate Portiko set `PORTIKO` to its issuer and `PORTIKO_LOG` to its log.
 
-Phone layout test, against the same running instance: it opens a room in headless Chromium as a 390×844 touch screen and checks the page fits, then opens a stand-in on-screen keyboard the way iOS Safari does (the window keeps its height, `visualViewport` shrinks, the page is scrolled to the field) and checks the composer sits right above it, the header stays on screen and the newest message stays in view. Chromium comes from `CHROME` or the Playwright cache; it needs Node 22 or later.
+UI tests (Chromium desktop and phone, and iOS Safari in a Tart VM) start their own instance; see [ui-testing.md](ui-testing.md):
 
 ```sh
-AGORA=http://localhost:8090 PORTIKO_LOG=/path/to/agora.log scripts/mobile.py
+scripts/ui-test.sh             # all suites
+scripts/ui-test.sh --chromium  # the host suites only
 ```
 
 Smoke test:

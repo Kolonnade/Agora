@@ -233,8 +233,8 @@ Status flow: `open` → `in-progress` → `resolved`. **Never set `closed`** —
 ### Build / verify command for this project
 
 - `go vet ./... && go test ./...` from the repo root.
-- Web changes: also check the page in a browser. Any change to layout, CSS or agora.js: run `scripts/mobile.py` against a local instance (phone-sized window, stand-in on-screen keyboard); it must pass. kolo runner changes: also try a real run where it matters.
-- Deploys: `deploy/build-release.sh --test && deploy/deploy.sh <release> --yes`, only with the owner present (see `docs/handoff.md`).
+- Web changes: also check the page in a browser. Any change to layout, CSS, templates or agora.js: run `scripts/ui-test.sh` (Chromium desktop and phone, and iOS Safari in a Tart VM; see `docs/ui-testing.md`); it must pass. `--chromium` runs the fast host suites while iterating; the full run is required before resolving. kolo runner changes: also try a real run where it matters.
+- Deploys: `deploy/build-release.sh --test && deploy/deploy.sh <release> --yes`, only with the owner present (see `docs/handoff.md`). `--test` runs the UI tests too, and `deploy.sh` refuses a release without a UI test pass.
 
 ### When the subagent can't finish
 

@@ -37,6 +37,11 @@
 # Usage:
 #   deploy/build-release.sh [--no-kolo] [--portiko] [--test]
 #
+# --test runs go test and the UI tests (scripts/ui-test.sh: Chromium desktop
+# and phone, and iOS Safari in a Tart VM; docs/ui-testing.md) and records
+# the result in BUILDINFO. deploy/deploy.sh refuses a release whose UI tests
+# did not pass, so a deployable release needs --test.
+#
 # Agora runs its identity provider in-process (PORTIKO_EMBEDDED=1), so the
 # standalone portiko binary is built only on request, for an external issuer.
 #
@@ -117,9 +122,17 @@ for d in "$ROOT" "$WORKSPACE/Portiko" "$WORKSPACE/Poikile"; do
     fi
 done
 
+UI_TESTS="not run (build without --test)"
 if (( RUN_TESTS )); then
     say "go test ./..."
     CGO_ENABLED=1 go test ./...
+    say "UI tests (scripts/ui-test.sh)"
+    if "$ROOT/scripts/ui-test.sh"; then
+        UI_TESTS="passed chromium-desktop chromium-phone ios-safari"
+    else
+        rm -rf "$OUT"
+        die "UI tests failed; nothing was built (screenshots in build/ui-tests/)"
+    fi
 fi
 
 say "agora linux/${GOARCH_HOST}"
@@ -156,6 +169,7 @@ fi
     printf 'agora     %s\n' "$(gitinfo "$ROOT")"
     printf 'portiko   %s\n' "$(gitinfo "$WORKSPACE/Portiko")"
     printf 'poikile   %s\n' "$(gitinfo "$WORKSPACE/Poikile")"
+    printf 'ui-tests  %s\n' "$UI_TESTS"
     printf 'go.mod pins (unused in workspace mode):\n'
     awk '/github.com\/Kolonnade\/(Portiko|Poikile) /{print "  " $1 " " $2}' go.mod
 } > "$OUT/BUILDINFO"

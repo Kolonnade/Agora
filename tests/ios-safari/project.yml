@@ -1,0 +1,43 @@
+# Agora's mobile Safari UI tests: XCUITest driving the real Safari in an
+# iOS Simulator, inside a disposable Tart VM (scripts/ui-test.sh --safari).
+# Generate the project with `xcodegen` (scripts/ui-test.sh does it); the
+# .xcodeproj is not checked in.
+name: AgoraSafari
+options:
+  bundleIdPrefix: co.sstools.agora
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"  # XCTest UI tests are main-thread code; Swift 6 isolation adds noise, not safety
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGN_STYLE: Manual
+    DEVELOPMENT_TEAM: ""
+targets:
+  AgoraTestHost:
+    type: application
+    platform: iOS
+    sources: [Host]
+    info:
+      path: Host/Info.plist
+      properties:
+        UILaunchScreen: {}
+        CFBundleDisplayName: Agora Test Host
+  AgoraSafariUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: AgoraTestHost
+    settings:
+      base:
+        TEST_TARGET_NAME: AgoraTestHost
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  AgoraSafariUITests:
+    build:
+      targets:
+        AgoraTestHost: all
+        AgoraSafariUITests: [test]
+    test:
+      targets: [AgoraSafariUITests]

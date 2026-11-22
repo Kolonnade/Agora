@@ -231,6 +231,11 @@ if grep -q ' dirty$' "$REL_DIR/BUILDINFO"; then
     (( ALLOW_DIRTY )) || die "BUILDINFO says a checkout was dirty; commit and rebuild, or pass --allow-dirty"
     note "WARNING: deploying a dirty build (--allow-dirty)"
 fi
+# No regressions: only a release whose UI tests passed (build-release.sh
+# --test; docs/ui-testing.md) goes out. Rollbacks are not gated.
+grep -q '^ui-tests  passed' "$REL_DIR/BUILDINFO" \
+    || die "BUILDINFO has no UI test pass ($(sed -n 's/^ui-tests  //p' "$REL_DIR/BUILDINFO" | head -1)); rebuild with deploy/build-release.sh --test"
+note "UI tests passed: $(sed -n 's/^ui-tests  passed //p' "$REL_DIR/BUILDINFO")"
 SHA=$(shasum -a 256 "$TARBALL" | awk '{print $1}')
 
 say "Preflight: ${EC2_HOST}"

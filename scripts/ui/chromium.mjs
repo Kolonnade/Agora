@@ -1,29 +1,37 @@
-// Phone layout check (0072): drives headless Chromium over the DevTools
-// protocol as an iPhone-sized touch screen and checks that the room page
-// fits the window, and that the composer stays above an on-screen keyboard.
+// Agora's Chromium UI tests (docs/ui-testing.md): headless Chromium over
+// the DevTools protocol, as a desktop window and as an iPhone-sized touch
+// screen. Real input events: mouse clicks and taps, inserted text.
 //
-// Chromium has no on-screen keyboard, so the test stands in for one the way
-// iOS Safari behaves: the window keeps its full height, visualViewport
-// shrinks to the part above the keyboard, and Safari scrolls the page to
-// bring the focused field into view. A fake visualViewport is installed
-// before the page's scripts run.
+//   desktop  open rooms from the sidebar, type, send, see the message
+//   phone    open a room from the menu, type, send; the page fits the
+//            screen; a stand-in on-screen keyboard (0072)
 //
-// Run through scripts/mobile.py, which seeds an account and a room:
-//   node scripts/mobile.mjs <chrome> <agora base URL> <cookies.json> <room slug>
+// Chromium has no on-screen keyboard, so the phone suite stands in for one
+// the ways iOS Safari behaves: the window keeps its full height and
+// visualViewport shrinks; or innerHeight shrinks too; or Safari pans the
+// visible area instead of scrolling. A fake visualViewport is installed
+// before the page's scripts run. The real keyboard is covered by the iOS
+// Safari suite (tests/ios-safari).
+//
+// Run through scripts/ui-test.sh, which starts Agora and seeds it:
+//   node scripts/ui/chromium.mjs <chrome> <agora base URL> <seed.json> <screenshot dir>
 // Node 22 or later (built-in WebSocket and fetch). No other dependencies.
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const [CHROME, BASE, COOKIES, ROOM] = process.argv.slice(2);
-if (!ROOM) { console.error('usage: mobile.mjs <chrome> <base URL> <cookies.json> <room slug>'); process.exit(2); }
+const [CHROME, BASE, SEED, SHOTS] = process.argv.slice(2);
+if (!SHOTS) { console.error('usage: chromium.mjs <chrome> <base URL> <seed.json> <screenshot dir>'); process.exit(2); }
+const seed = JSON.parse(readFileSync(SEED, 'utf8'));
+const BUSY = seed.rooms[0], QUIET = seed.rooms[1];
+mkdirSync(SHOTS, { recursive: true });
 
 const W = 390, H = 844, KEYBOARD = 336; // iPhone 15-sized window and keyboard
 const port = 9300 + Math.floor(Math.random() * 600);
-const profile = mkdtempSync(join(tmpdir(), 'agora-mobile-'));
+const profile = mkdtempSync(join(tmpdir(), 'agora-ui-'));
 const chrome = spawn(CHROME, ['--headless', '--disable-gpu', `--remote-debugging-port=${port}`,
-  `--user-data-dir=${profile}`, `--window-size=${W},${H}`, 'about:blank'], { stdio: 'ignore' });
+  `--user-data-dir=${profile}`, '--window-size=1280,800', 'about:blank'], { stdio: 'ignore' });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const done = code => { try { chrome.kill(); } catch {} setTimeout(() => { try { rmSync(profile, { recursive: true, force: true }); } catch {} process.exit(code); }, 300); };
 
@@ -44,6 +52,54 @@ const ev = async expr => {
   return r.result?.result?.value;
 };
 const settle = () => ev('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 150))))');
+const shot = async name => writeFileSync(join(SHOTS, name + '.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'));
+// waitFor polls a page expression until it is truthy. A navigation in
+// between destroys the context; that just means "not yet".
+const waitFor = async (expr, ms = 8000) => {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    try { const v = await ev(expr); if (v) return v; } catch {}
+    await sleep(100);
+  }
+  return null;
+};
+let touch = false;
+// press clicks (desktop) or taps (phone) the first visible match of sel,
+// at its centre, with real input events.
+const press = async sel => {
+  const at = await waitFor(`(() => {
+    const e = [...document.querySelectorAll(${JSON.stringify(sel)})].find(e => {
+      const b = e.getBoundingClientRect(), cs = getComputedStyle(e);
+      return b.width > 0 && b.height > 0 && cs.visibility !== 'hidden' && b.bottom > 0 && b.top < innerHeight;
+    });
+    if (!e) return null;
+    const b = e.getBoundingClientRect();
+    return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+  })()`, 5000);
+  if (!at) throw new Error('nothing visible to press: ' + sel);
+  if (touch) {
+    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: at.x, y: at.y }] });
+    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  } else {
+    for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
+  }
+};
+const go = async path => {
+  await send('Page.navigate', { url: BASE + path });
+  await waitFor(`document.readyState === 'complete'`, 10000); await sleep(300); await settle();
+};
+const atPath = path => waitFor(`location.pathname === ${JSON.stringify(path)} && document.readyState === 'complete' && !!document.querySelector('form.composer textarea')`, 10000);
+const listHas = text => waitFor(`[...document.querySelectorAll('[data-main-list] > li')].some(li => li.textContent.includes(${JSON.stringify(text)}))`, 10000);
+// sendMessage types into the room composer and presses Send.
+const sendMessage = async text => {
+  await press('form.composer textarea');
+  await sleep(100);
+  await send('Input.insertText', { text });
+  await press('form.composer button[type=submit]');
+  const shown = await listHas(text);
+  const cleared = await waitFor(`document.querySelector('form.composer textarea').value === ''`, 5000);
+  return { shown: !!shown, cleared: !!cleared };
+};
 
 // The stand-in keyboard. window.__kb(px, {shrink, pan}) opens a keyboard
 // px tall (0 closes it). Safari does it in more than one way, and the page
@@ -108,13 +164,43 @@ try {
   await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
   ws.onmessage = m => { const j = JSON.parse(m.data); const p = j.id && pending.get(j.id); if (p) { pending.delete(j.id); p.res(j); } };
   await send('Page.enable'); await send('Runtime.enable'); await send('Network.enable');
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: fakeViewport });
+  for (const c of seed.cookies) await send('Network.setCookie', { name: c.name, value: c.value, url: BASE });
+  const stamp = Date.now().toString(36);
+
+  // ---- desktop -----------------------------------------------------------
+  console.log('desktop: open rooms from the sidebar, type and send');
+  await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await go('/');
+  check(await waitFor(`!!document.querySelector('a.room-link')`), 'signed in: the sidebar lists rooms', await ev('location.pathname'));
+  await press(`a.room-link[href="/r/${QUIET.slug}"]`);
+  check(await atPath(`/r/${QUIET.slug}`), `the sidebar opens #${QUIET.slug}`, await ev('location.pathname'));
+  let r = await sendMessage(`desktop hello ${stamp}`);
+  check(r.shown, 'a typed message appears after Send', r);
+  check(r.cleared, 'the composer is empty after sending', r);
+  await press(`a.room-link[href="/r/${BUSY.slug}"]`);
+  check(await atPath(`/r/${BUSY.slug}`), `the sidebar opens #${BUSY.slug}`, await ev('location.pathname'));
+  check(await listHas('Message 40.'), 'the busy room shows its newest message', null);
+  await shot('desktop-room');
+
+  // ---- phone -------------------------------------------------------------
+  console.log('phone: open a room from the menu, type and send');
   await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 3, mobile: true });
   await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   await send('Network.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' });
-  await send('Page.addScriptToEvaluateOnNewDocument', { source: fakeViewport });
-  for (const c of JSON.parse(readFileSync(COOKIES, 'utf8'))) await send('Network.setCookie', { name: c.name, value: c.value, url: BASE });
+  touch = true;
+  await go('/');
+  await press('[data-open-sidebar]');
+  check(await waitFor(`(() => { const l = document.querySelector('a.room-link[href="/r/${QUIET.slug}"]'); if (!l) return false; const b = l.getBoundingClientRect(); return b.width > 0 && b.left >= 0 && b.right <= innerWidth; })()`), 'the Rooms menu opens', null);
+  await shot('phone-menu');
+  await press(`a.room-link[href="/r/${QUIET.slug}"]`);
+  check(await atPath(`/r/${QUIET.slug}`), `the menu opens #${QUIET.slug}`, await ev('location.pathname'));
+  r = await sendMessage(`phone hello ${stamp}`);
+  check(r.shown, 'a typed message appears after Send', r);
+  check(r.cleared, 'the composer is empty after sending', r);
+  await ev('document.activeElement && document.activeElement.blur()');
 
-  const url = `${BASE}/r/${encodeURIComponent(ROOM)}`;
+  const url = `${BASE}/r/${encodeURIComponent(BUSY.slug)}`;
   await send('Page.navigate', { url });
   for (let i = 0; i < 50 && (await ev('document.readyState')) !== 'complete'; i++) await sleep(100);
   await sleep(500); await settle();
@@ -129,7 +215,7 @@ try {
   check(g.shell && g.shell.height === H, 'the shell fills the window', g.shell);
   check(g.composer.bottom <= H && g.input.top >= 0, 'the composer is on screen', g.composer);
   check(g.last && g.last.bottom <= g.composer.top + 1, 'the newest message sits above the composer', { last: g.last, composer: g.composer, text: g.lastText });
-  writeFileSync(join(tmpdir(), 'agora-mobile-1.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'));
+  writeFileSync(join(SHOTS, 'phone-room.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'));
 
   const visible = H - KEYBOARD;
   const ways = [
@@ -155,7 +241,7 @@ try {
     check(g.scrollTop === 0, 'the page itself is not scrolled', g.scrollTop);
     check(g.header && g.header.top >= top - 1, 'the room header is on screen', { header: g.header, screen: [top, bottom] });
     check(g.last && g.last.bottom <= g.composer.top + 1 && g.last.bottom > top, 'the newest message is still in view above the composer', { last: g.last, composer: g.composer });
-    if (!o.shrink && !o.pan) writeFileSync(join(tmpdir(), 'agora-mobile-2.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'));
+    if (!o.shrink && !o.pan) writeFileSync(join(SHOTS, 'phone-keyboard.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'));
     if (o.shrink && o.pan) break; // the last way stays open for the typing check
     await ev(`(() => { document.activeElement.blur(); window.__kb(0); return true; })()`); await settle();
   }
@@ -184,6 +270,6 @@ try {
   failures++;
   console.log('  FAIL ' + (e && e.message || e));
 }
-console.log(failures ? `FAILURES: ${failures}` : 'phone layout: all checks passed');
-console.log(`screenshots: ${join(tmpdir(), 'agora-mobile-1.png')}, ${join(tmpdir(), 'agora-mobile-2.png')}`);
+console.log(failures ? `FAILURES: ${failures}` : 'chromium: all checks passed');
+console.log(`screenshots: ${SHOTS}`);
 done(failures ? 1 : 0);

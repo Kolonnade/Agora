@@ -1,0 +1,142 @@
+// Agora in the real Safari on an iPhone Simulator, with the real
+// on-screen keyboard: sign in, open a room from the menu, type, send.
+//
+// Run only inside a Tart VM, through scripts/ui-test.sh --safari, which
+// starts a local Agora, seeds an account and a room, and passes:
+//   AGORA_URL       the Agora the Simulator reaches (http://localhost:PORT)
+//   AGORA_EMAIL     a seeded account with a password
+//   AGORA_PASSWORD
+//   AGORA_ROOM      the name of a seeded room with enough messages to scroll
+//   AGORA_SHOTS     a folder for screenshots (optional)
+// (xcodebuild passes each TEST_RUNNER_<NAME> environment variable to the
+// test as <NAME>.)
+import XCTest
+
+final class AgoraSafariUITests: XCTestCase {
+    let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+    var env: [String: String] { ProcessInfo.processInfo.environment }
+
+    func need(_ name: String) throws -> String {
+        guard let v = env[name], !v.isEmpty else { throw XCTSkip("\(name) is not set; run through scripts/ui-test.sh --safari") }
+        return v
+    }
+
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    func shot(_ name: String) {
+        let s = XCUIScreen.main.screenshot()
+        let a = XCTAttachment(screenshot: s)
+        a.name = name
+        a.lifetime = .keepAlways
+        add(a)
+        if let dir = env["AGORA_SHOTS"] {
+            try? s.pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
+        }
+    }
+
+    /// Opens a URL in Safari through the test host app.
+    func open(_ url: String) {
+        let host = XCUIApplication()
+        host.launchEnvironment["OPEN_URL"] = url
+        host.launch()
+        XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 30), "Safari did not open \(url)")
+        dismissSafariSheets()
+    }
+
+    /// First-run sheets and prompts that would sit over the page.
+    func dismissSafariSheets() {
+        for label in ["Continue", "Not Now", "Close", "Done"] {
+            let b = safari.buttons[label]
+            if b.waitForExistence(timeout: 1), b.isHittable { b.tap() }
+        }
+    }
+
+    func web() -> XCUIElement { safari.webViews.firstMatch }
+
+    func element(_ q: XCUIElementQuery, containing text: String) -> XCUIElement {
+        q.matching(NSPredicate(format: "label CONTAINS[c] %@", text)).firstMatch
+    }
+
+    func signIn() throws {
+        let base = try need("AGORA_URL")
+        open(base + "/auth/login")
+        let email = web().textFields.matching(NSPredicate(format: "label CONTAINS[c] 'Email'")).firstMatch
+        if !email.waitForExistence(timeout: 20) {
+            // Already signed in: the app's menu button is there.
+            if element(web().links, containing: "Rooms").exists { return }
+            shot("signin-missing")
+            XCTFail("no sign-in form and no app at \(base)")
+        }
+        email.tap()
+        email.typeText(try need("AGORA_EMAIL"))
+        let pw = web().secureTextFields.firstMatch
+        XCTAssertTrue(pw.waitForExistence(timeout: 5), "no password field")
+        pw.tap()
+        pw.typeText(try need("AGORA_PASSWORD"))
+        shot("01-signin")
+        web().buttons["Sign in with password"].tap()
+        // iOS offers to save the password.
+        for label in ["Not Now", "Never for This Website"] {
+            let b = safari.buttons[label]
+            if b.waitForExistence(timeout: 3) { b.tap(); break }
+        }
+        XCTAssertTrue(element(web().links, containing: "Rooms").waitForExistence(timeout: 20), "did not reach the app after signing in")
+    }
+
+    /// The text field and the Send button must be fully above the
+    /// keyboard, and the room header still on screen.
+    func assertComposerAboveKeyboard(_ step: String, room: String, file: StaticString = #filePath, line: UInt = #line) {
+        let kb = safari.keyboards.firstMatch
+        XCTAssertTrue(kb.waitForExistence(timeout: 10), "\(step): no on-screen keyboard", file: file, line: line)
+        // Let the page settle after the keyboard animation.
+        Thread.sleep(forTimeInterval: 1.5)
+        let k = kb.frame
+        let field = web().textViews.firstMatch.frame
+        let send = web().buttons["Send"].frame
+        let header = element(web().staticTexts, containing: room).frame
+        let screen = XCUIScreen.main.screenshot().image.size
+        let detail = "keyboard \(k), field \(field), send \(send), header \(header), screen \(screen)"
+        shot(step)
+        XCTAssertGreaterThan(field.height, 0, "\(step): composer has no height: \(detail)", file: file, line: line)
+        XCTAssertLessThanOrEqual(field.maxY, k.minY + 1, "\(step): the keyboard covers the text being typed: \(detail)", file: file, line: line)
+        XCTAssertLessThanOrEqual(send.maxY, k.minY + 1, "\(step): the keyboard covers the Send button: \(detail)", file: file, line: line)
+        XCTAssertGreaterThanOrEqual(field.minY, 0, "\(step): the composer is above the top of the screen: \(detail)", file: file, line: line)
+        XCTAssertGreaterThanOrEqual(header.minY, 0, "\(step): the room header was pushed off the screen: \(detail)", file: file, line: line)
+    }
+
+    func testOpenRoomTypeAndSend() throws {
+        let room = try need("AGORA_ROOM")
+        try signIn()
+
+        // Into the room through the phone menu.
+        element(web().links, containing: "Rooms").tap()
+        let link = element(web().links, containing: room)
+        XCTAssertTrue(link.waitForExistence(timeout: 10), "room \(room) is not in the menu")
+        shot("02-menu")
+        link.tap()
+        let field = web().textViews.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 15), "no composer in \(room)")
+        XCTAssertTrue(element(web().staticTexts, containing: room).waitForExistence(timeout: 5), "not in \(room)")
+        shot("03-room")
+
+        // The keyboard opens.
+        field.tap()
+        assertComposerAboveKeyboard("04-keyboard-open", room: room)
+
+        // Typing several lines grows the composer; it must stay above.
+        let text = "Hello from Safari on iPhone \(Int(Date().timeIntervalSince1970))"
+        field.typeText(text)
+        assertComposerAboveKeyboard("05-typed", room: room)
+        field.typeText("\nsecond line\nthird line")
+        assertComposerAboveKeyboard("06-three-lines", room: room)
+
+        // Send, and the message shows up in the room.
+        web().buttons["Send"].tap()
+        let sent = element(web().staticTexts, containing: text)
+        XCTAssertTrue(sent.waitForExistence(timeout: 15), "the sent message did not appear")
+        shot("07-sent")
+        XCTAssertFalse(((field.value as? String) ?? "").contains(text), "the composer was not cleared after sending")
+    }
+}
