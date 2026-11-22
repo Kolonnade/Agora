@@ -419,7 +419,9 @@ echo '{"type":"result","is_error":false,"result":"Cropped.","session_id":"s"}'`)
 // TestRunnerFilesFolderRemoved checks the files folder is deleted however
 // the run ends.
 func TestRunnerFilesFolderRemoved(t *testing.T) {
-	record := `printf '%s' "$AGORA_FILES_DIR" > "$(dirname "$0")/files-dir"
+	// Written to a temporary name and renamed, so files-dir never exists
+	// empty: the tests wait for it to appear, then read it.
+	record := `printf '%s' "$AGORA_FILES_DIR" > "$(dirname "$0")/files-dir.tmp" && mv "$(dirname "$0")/files-dir.tmp" "$(dirname "$0")/files-dir"
 `
 	check := func(t *testing.T, s *setup) {
 		t.Helper()
