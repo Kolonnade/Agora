@@ -38,6 +38,7 @@ type taskFolder struct {
 	TaskID   string     `json:"task_id"`
 	AgentID  string     `json:"agent_id"`
 	RoomID   string     `json:"room_id"`
+	TeamID   string     `json:"team_id,omitempty"`
 	LastUsed time.Time  `json:"last_used"`
 	Files    []taskFile `json:"files,omitempty"`
 }
@@ -95,22 +96,30 @@ func (ix *taskIndex) update(fn func(m map[string]*taskFolder) error) error {
 	return os.Rename(tmp.Name(), ix.Path)
 }
 
-// get returns a copy of a folder's entry.
-func (ix *taskIndex) get(dir string) (taskFolder, bool) {
-	var tf taskFolder
-	var ok bool
-	_ = ix.update(func(m map[string]*taskFolder) error {
-		if e := m[dir]; e != nil {
-			tf, ok = *e, true
-		}
-		return nil
-	})
-	return tf, ok
+// read returns the index under the same lock as update, without writing
+// it back.
+func (ix *taskIndex) read() map[string]*taskFolder {
+	m := map[string]*taskFolder{}
+	unlock, err := lockFile(ix.Path + ".lock")
+	if err != nil {
+		return m
+	}
+	defer unlock()
+	if b, err := os.ReadFile(ix.Path); err == nil {
+		_ = json.Unmarshal(b, &m)
+	}
+	if m == nil {
+		m = map[string]*taskFolder{}
+	}
+	return m
 }
 
-// taskFolderPath is where a task's folder is in scratch.
-func taskFolderPath(scratch, taskID string) string {
-	return filepath.Join(scratch, taskDirPrefix+idPrefix(taskID))
+// get returns a copy of a folder's entry.
+func (ix *taskIndex) get(dir string) (taskFolder, bool) {
+	if e := ix.read()[dir]; e != nil {
+		return *e, true
+	}
+	return taskFolder{}, false
 }
 
 // newTaskFiles opens (or makes) a task's files folder, <scratch>/task-<id8>/
@@ -163,6 +172,13 @@ func newTaskFiles(scratch string, ix *taskIndex, task, agent, room string, c *cl
 		}
 		root, unlock = r, u
 		e := m[key]
+		if e != nil && e.TaskID != task {
+			// Another task with the same id prefix had this folder: its
+			// files are not this task's.
+			for _, n := range dirNames(r) {
+				_ = r.RemoveAll(n)
+			}
+		}
 		if e == nil || e.TaskID != task {
 			e = &taskFolder{TaskID: task}
 			m[key] = e
@@ -303,8 +319,11 @@ func (f *runFiles) forget(names ...string) {
 }
 
 // list names what is in the folder.
-func (f *runFiles) list() []string {
-	d, err := f.root.Open(".")
+func (f *runFiles) list() []string { return dirNames(f.root) }
+
+// dirNames names what is in a root's top folder, sorted.
+func dirNames(root *os.Root) []string {
+	d, err := root.Open(".")
 	if err != nil {
 		return nil
 	}
@@ -347,6 +366,9 @@ func (f *runFiles) Existing() []KeptFile {
 			continue
 		}
 		k := KeptFile{Path: filepath.Join(f.Dir, n), Size: fi.Size()}
+		if fi.IsDir() {
+			k.Size = f.dirSize(n)
+		}
 		for _, tf := range e.Files {
 			if tf.Name == n {
 				k.AssetID = tf.AssetID
@@ -414,6 +436,7 @@ type remoteTask struct {
 	ID     string `json:"id"`
 	Status string `json:"status"`
 	RoomID string `json:"room_id"`
+	TeamID string `json:"team_id"`
 }
 
 // taskStates asks Agora where tasks stand (POST /api/v1/runner/tasks/state).
@@ -450,6 +473,8 @@ func taskFolderStale(e taskFolder, ts map[string]remoteTask) string {
 		return "the task is " + t.Status
 	case e.RoomID != "" && t.RoomID != "" && t.RoomID != e.RoomID:
 		return "the task moved to another room"
+	case e.TeamID != "" && t.TeamID != "" && t.TeamID != e.TeamID:
+		return "the task moved to another team"
 	}
 	return ""
 }
@@ -460,8 +485,13 @@ func (r *Runner) taskIdx() *taskIndex {
 }
 
 // afterTaskRun removes a task's folder when the run left the task done,
-// cancelled or moved (the agent often finishes it in its last run).
+// cancelled or moved (the agent often finishes it in its last run). It is
+// called once the run is finished in Agora, so it also sees what the server
+// did when the run ended (0060).
 func (r *Runner) afterTaskRun(ctx context.Context, run *Run, key string) {
+	if key == "" {
+		return
+	}
 	ix := r.taskIdx()
 	e, ok := ix.get(key)
 	if !ok {
@@ -486,13 +516,10 @@ func (r *Runner) sweepTaskFiles(ctx context.Context) {
 	ix := r.taskIdx()
 	var keys []string
 	var es []taskFolder
-	_ = ix.update(func(m map[string]*taskFolder) error {
-		for k, e := range m {
-			keys = append(keys, k)
-			es = append(es, *e)
-		}
-		return nil
-	})
+	for k, e := range ix.read() {
+		keys = append(keys, k)
+		es = append(es, *e)
+	}
 	if len(keys) == 0 {
 		return
 	}
@@ -546,6 +573,15 @@ func (r *Runner) filesFor(run *Run, work string) (*runFiles, error) {
 	if run.TaskID != "" && run.Agent.ID != "" {
 		f, err := newTaskFiles(work, r.taskIdx(), run.TaskID, run.Agent.ID, run.Room.ID, c, r.FileLimit, r.FilesLimit, r.TaskFilesLimit)
 		if err == nil {
+			if run.Task != nil && run.Task.TeamID != "" {
+				// Its team now, so a later move to another team is seen.
+				_ = f.task.ix.update(func(m map[string]*taskFolder) error {
+					if e := m[f.task.key]; e != nil {
+						e.TeamID = run.Task.TeamID
+					}
+					return nil
+				})
+			}
 			return f, nil
 		}
 		r.logf("run %s: the task's files folder: %v; using one for this run", short(run.ID), err)

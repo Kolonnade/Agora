@@ -3,7 +3,6 @@ package api
 import (
 	"errors"
 	"net/http"
-	"regexp"
 
 	"github.com/Kolonnade/Agora/internal/store"
 )
@@ -38,7 +37,7 @@ func (a *API) runnerTaskState(w http.ResponseWriter, r *http.Request) {
 	own := map[string]bool{}
 	out := []state{}
 	for _, t := range in.Tasks {
-		if !idRE.MatchString(t.ID) || !idRE.MatchString(t.Agent) {
+		if !uuidRE.MatchString(t.ID) || !uuidRE.MatchString(t.Agent) {
 			continue
 		}
 		mine, seen := own[t.Agent]
@@ -70,6 +69,3 @@ func (a *API) runnerTaskState(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tasks": out})
 }
-
-// idRE is a UUID, as tasks and members have.
-var idRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)

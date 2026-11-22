@@ -233,7 +233,7 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 		for _, x := range ts {
 			id, _ := x.(map[string]any)["id"].(string)
 			if st, ok := known[id]; ok {
-				out = append(out, map[string]any{"id": id, "status": st["status"], "room_id": st["room_id"]})
+				out = append(out, map[string]any{"id": id, "status": st["status"], "room_id": st["room_id"], "team_id": st["team_id"]})
 			}
 		}
 		f.mu.Unlock()

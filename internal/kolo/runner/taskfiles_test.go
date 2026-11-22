@@ -399,6 +399,7 @@ func TestRunnerTaskFilesCleanup(t *testing.T) {
 	for name, st := range map[string]map[string]any{
 		"cancelled": {"status": "cancelled", "room_id": "r1"},
 		"moved":     {"status": "claimed", "room_id": "r9"},
+		"new team":  {"status": "claimed", "room_id": "r1", "team_id": "team-2"},
 		"gone":      nil,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -409,11 +410,29 @@ func TestRunnerTaskFilesCleanup(t *testing.T) {
 			}
 			r := sampleRun()
 			r.TaskID = taskA
-			r.Task = &TaskInfo{ID: taskA, Title: "T", Status: "claimed"}
+			r.Task = &TaskInfo{ID: taskA, Title: "T", Status: "claimed", TeamID: "team-1"}
 			s.runOne(t, r)
 			d := filepath.Join(s.dir, "elliot", "studio", "task-1a2b3c4d")
 			waitFor(t, "the folder to go", func() bool { _, err := os.Stat(d); return errors.Is(err, os.ErrNotExist) })
 		})
+	}
+	// A task still in progress in the same room and team keeps its folder,
+	// and the index remembers the task's team.
+	{
+		s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
+		s.f.taskState = map[string]map[string]any{taskA: {"status": "claimed", "room_id": "r1", "team_id": "team-1"}}
+		r := sampleRun()
+		r.TaskID = taskA
+		r.Task = &TaskInfo{ID: taskA, Title: "T", Status: "claimed", TeamID: "team-1"}
+		s.runOne(t, r)
+		d := filepath.Join(s.dir, "elliot", "studio", "task-1a2b3c4d")
+		if _, err := os.Stat(filepath.Join(d, "files")); err != nil {
+			t.Errorf("an active task's folder was removed: %v", err)
+		}
+		real, _ := filepath.EvalSymlinks(d)
+		if e, ok := s.r.taskIdx().get(real); !ok || e.TeamID != "team-1" {
+			t.Errorf("index entry %+v %v", e, ok)
+		}
 	}
 	// An older Agora (no tasks/state): the folder stays for the idle sweep.
 	s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
@@ -423,6 +442,35 @@ func TestRunnerTaskFilesCleanup(t *testing.T) {
 	s.runOne(t, r)
 	if _, err := os.Stat(filepath.Join(s.dir, "elliot", "studio", "task-1a2b3c4d", "files")); err != nil {
 		t.Errorf("removed without Agora's answer: %v", err)
+	}
+}
+
+// TestTaskFilesPrefixCollision: a task whose id starts like another's gets
+// the same folder name, but never the other task's files.
+func TestTaskFilesPrefixCollision(t *testing.T) {
+	_, c := filesFake(t)
+	scratch, _ := filepath.EvalSymlinks(t.TempDir())
+	ix := &taskIndex{Path: filepath.Join(t.TempDir(), "task-files.json")}
+	a, err := newTaskFiles(scratch, ix, taskA, "ag1", "r1", c, 0, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(a.Dir, "a.txt"), []byte("a"), 0o600)
+	a.Close()
+	twin := "1a2b3c4d-ffff-4000-8000-00000000000f"
+	b, err := newTaskFiles(scratch, ix, twin, "ag1", "r1", c, 0, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if b.Dir != a.Dir {
+		t.Fatalf("dirs %s %s", a.Dir, b.Dir)
+	}
+	if ents, _ := os.ReadDir(b.Dir); len(ents) != 0 {
+		t.Errorf("the other task's files: %v", ents)
+	}
+	if e, _ := ix.get(filepath.Dir(b.Dir)); e.TaskID != twin {
+		t.Errorf("index %+v", e)
 	}
 }
 

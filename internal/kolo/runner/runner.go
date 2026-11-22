@@ -975,6 +975,9 @@ func (r *Runner) Handle(ctx context.Context, run *Run) {
 	}
 	out, err := r.Execute(rctx, run)
 	lock.Unlock()
+	// Once the run is finished in Agora: a task's files folder goes when the
+	// task is done, cancelled or moved (0053).
+	defer r.afterTaskRun(ctx, run, run.taskFolder)
 	cancelledByAgora := errors.Is(context.Cause(rctx), errCancelled)
 	cancel(nil)
 	<-hbDone
@@ -1160,8 +1163,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		return nil, fmt.Errorf("making the run's files folder: %w", err)
 	}
 	if files.task != nil {
-		key := files.task.key
-		defer r.afterTaskRun(ctx, run, key)
+		run.taskFolder = files.task.key
 		if !resumed {
 			files.Clear()
 		}
