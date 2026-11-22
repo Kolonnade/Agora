@@ -77,6 +77,9 @@ type fake struct {
 	// hbProgress is added to run heartbeat answers: the run's last
 	// report_progress, as Agora returns it (0064).
 	hbProgress map[string]any
+	// taskState is what POST /api/v1/runner/tasks/state answers (0053), by
+	// task id; nil answers 404, as an Agora from before 0053 does.
+	taskState map[string]map[string]any
 }
 
 // fakeFile is an asset the fake serves: its metadata, its bytes, and an
@@ -222,6 +225,23 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 		f.finished <- body
 		writeJSON(w, 200, map[string]any{})
+	case r.Method == "POST" && p == "/api/v1/runner/tasks/state":
+		f.mu.Lock()
+		known := f.taskState
+		out := []map[string]any{}
+		ts, _ := body["tasks"].([]any)
+		for _, x := range ts {
+			id, _ := x.(map[string]any)["id"].(string)
+			if st, ok := known[id]; ok {
+				out = append(out, map[string]any{"id": id, "status": st["status"], "room_id": st["room_id"]})
+			}
+		}
+		f.mu.Unlock()
+		if known == nil {
+			writeJSON(w, 404, map[string]any{"error": map[string]string{"code": "not_found", "message": p}})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"tasks": out})
 	case r.Method == "GET" && p == "/api/v1/me":
 		writeJSON(w, 200, map[string]any{"member": map[string]any{"handle": "elliot"},
 			"key": map[string]any{"label": "run", "scopes": []string{"rooms:read", "messages:write", "assets:read", "assets:write", "tasks:write"}}})

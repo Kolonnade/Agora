@@ -118,6 +118,11 @@ func taskFolderPath(scratch, taskID string) string {
 // through a handle on scratch, so a name the agent swapped for a symlink
 // can't lead it out of scratch, and writes in it only through root.
 func newTaskFiles(scratch string, ix *taskIndex, task, agent, room string, c *client.Client, fileMax, totalMax, taskMax int64) (*runFiles, error) {
+	// One name per folder in the index, however scratch was spelled
+	// (/var/folders and /private/var/folders on macOS).
+	if real, err := filepath.EvalSymlinks(scratch); err == nil {
+		scratch = real
+	}
 	sr, err := os.OpenRoot(scratch)
 	if err != nil {
 		return nil, err
@@ -125,33 +130,38 @@ func newTaskFiles(scratch string, ix *taskIndex, task, agent, room string, c *cl
 	defer sr.Close()
 	parent := taskDirPrefix + idPrefix(task)
 	sub := parent + "/files"
-	for _, p := range []string{parent, sub} {
-		if fi, err := sr.Lstat(p); err == nil && !fi.IsDir() {
-			// Not ours (an agent's file or symlink): remove the name only.
-			_ = sr.Remove(p)
-		}
-		if err := sr.Mkdir(p, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-			return nil, err
-		}
-		if err := sr.Chmod(p, 0o700); err != nil {
-			return nil, err
-		}
-	}
 	dir := filepath.Join(scratch, parent, "files")
-	unlock, ok, err := tryLockDir(dir)
-	if err != nil || !ok {
-		if err == nil {
-			err = errors.New("the task's files folder is in use by another run")
-		}
-		return nil, err
-	}
-	root, err := sr.OpenRoot(sub)
-	if err != nil {
-		unlock()
-		return nil, err
-	}
 	key := filepath.Join(scratch, parent)
-	if err := ix.update(func(m map[string]*taskFolder) error {
+	var root *os.Root
+	var unlock func()
+	// Under the index's lock, so a sweep (this worker's or the other's,
+	// 0040) can't remove the folder between making and locking it.
+	err = ix.update(func(m map[string]*taskFolder) error {
+		for _, p := range []string{parent, sub} {
+			if fi, err := sr.Lstat(p); err == nil && !fi.IsDir() {
+				// Not ours (an agent's file or symlink): remove the name only.
+				_ = sr.Remove(p)
+			}
+			if err := sr.Mkdir(p, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+				return err
+			}
+			if err := sr.Chmod(p, 0o700); err != nil {
+				return err
+			}
+		}
+		u, ok, err := tryLockDir(dir)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errors.New("the task's files folder is in use by another run")
+		}
+		r, err := sr.OpenRoot(sub)
+		if err != nil {
+			u()
+			return err
+		}
+		root, unlock = r, u
 		e := m[key]
 		if e == nil || e.TaskID != task {
 			e = &taskFolder{TaskID: task}
@@ -159,9 +169,12 @@ func newTaskFiles(scratch string, ix *taskIndex, task, agent, room string, c *cl
 		}
 		e.AgentID, e.RoomID, e.LastUsed = agent, room, time.Now().UTC()
 		return nil
-	}); err != nil {
-		root.Close()
-		unlock()
+	})
+	if err != nil {
+		if root != nil {
+			root.Close()
+			unlock()
+		}
 		return nil, err
 	}
 	if fileMax <= 0 {
@@ -373,27 +386,30 @@ func (f *runFiles) Clear() {
 // removeTaskFolder deletes a task's folder unless a run holds it, and
 // drops it from the index. It reports whether the folder is gone.
 func removeTaskFolder(ix *taskIndex, key string) bool {
-	files := filepath.Join(key, "files")
-	if fi, err := os.Lstat(files); err == nil && fi.IsDir() {
-		unlock, ok, err := tryLockDir(files)
-		if err != nil || !ok {
-			return false
-		}
-		defer unlock()
-	}
-	// RemoveAll never follows symlinks: if the agent put one where the
-	// folder was, only the link goes.
-	if err := os.RemoveAll(key); err != nil {
-		return false
-	}
+	gone := false
+	// Under the index's lock, like newTaskFiles.
 	_ = ix.update(func(m map[string]*taskFolder) error {
+		files := filepath.Join(key, "files")
+		if fi, err := os.Lstat(files); err == nil && fi.IsDir() {
+			unlock, ok, err := tryLockDir(files)
+			if err != nil || !ok {
+				return nil
+			}
+			defer unlock()
+		}
+		// RemoveAll never follows symlinks: if the agent put one where the
+		// folder was, only the link goes.
+		if err := os.RemoveAll(key); err != nil {
+			return nil
+		}
 		delete(m, key)
+		gone = true
 		return nil
 	})
-	return true
+	return gone
 }
 
-// taskState is a task as Agora reports it to the runner.
+// remoteTask is a task as Agora reports it to the runner.
 type remoteTask struct {
 	ID     string `json:"id"`
 	Status string `json:"status"`
