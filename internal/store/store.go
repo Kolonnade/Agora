@@ -29,6 +29,10 @@ type Store struct {
 	// Clock, when set, replaces time.Now for presence and notifications
 	// (tests move time with it).
 	Clock func() time.Time
+	// PushDelay and PushCooldown time Web Push (0028): a push goes out
+	// PushDelay after the first item, then at most once per PushCooldown.
+	// Zero means DefaultPushDelay and DefaultPushCooldown.
+	PushDelay, PushCooldown time.Duration
 }
 
 // New returns a Store over pool.

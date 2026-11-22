@@ -321,6 +321,10 @@ func agentNotice(r *http.Request) *notice {
 		return &notice{Kind: "success", Title: "Theme saved.", Text: "Your other open pages switch to it too."}
 	case "notify":
 		return &notice{Kind: "success", Title: "Saved.", Text: "New messages notify you at this level while you're away."}
+	case "push-removed":
+		return &notice{Kind: "success", Title: "Device removed.", Text: "It gets no more push notifications from Agora."}
+	case "push-on":
+		return &notice{Kind: "success", Title: "Notifications are on for this device.", Text: "While you're away, new messages arrive here as one notification."}
 	case "avatar-removed":
 		return &notice{Kind: "success", Title: "Avatar removed.", Text: "Initials show in its place."}
 	case "room-added":
@@ -971,6 +975,20 @@ type profileData struct {
 	Pending []pendingRow
 	Notify  store.NotifySettings
 	Hours   []int
+	// Web Push (0028): whether the server has VAPID keys, its public key,
+	// and the viewer's devices.
+	PushOn      bool
+	PushKey     string
+	PushDevices []pushDevice
+}
+
+// pushDevice is one browser with push on, on the profile page.
+type pushDevice struct {
+	ID       int64
+	Device   string
+	Endpoint string
+	Added    string
+	LastPush string
 }
 
 // themeChoice is one theme on the profile page, with its light and dark
@@ -1025,6 +1043,19 @@ func (u *UI) renderProfile(w http.ResponseWriter, r *http.Request, v *viewer, st
 		u.serverError(w, r, err)
 		return
 	}
+	d.PushOn, d.PushKey = u.cfg.PushKey != "", u.cfg.PushKey
+	subs, err := u.st.PushSubscriptions(r.Context(), v.M.ID)
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	for _, s := range subs {
+		pd := pushDevice{ID: s.ID, Device: s.Device, Endpoint: s.Endpoint, Added: s.CreatedAt.In(v.Loc).Format("2 Jan 2006")}
+		if s.LastSuccessAt != nil {
+			pd.LastPush = s.LastSuccessAt.In(v.Loc).Format("2 Jan 2006, 15:04")
+		}
+		d.PushDevices = append(d.PushDevices, pd)
+	}
 	p := &page{Title: "Profile · Agora", Me: &v.M, Side: side, Heading: "Settings", Data: d}
 	if status == http.StatusOK {
 		p.Notice = agentNotice(r)
@@ -1057,22 +1088,36 @@ func (u *UI) profilePrefs(w http.ResponseWriter, r *http.Request, v *viewer) {
 	http.Redirect(w, r, "/settings/profile?done=prefs#p-sending", http.StatusSeeOther)
 }
 
-// profileNotifications saves the away-notification settings. Push and email
-// aren't sent yet (0028, 0029), so only the level, previews, hour and time
-// zone are on the form; the others keep their stored values.
+// profileNotifications saves the away-notification settings. Email isn't
+// sent yet (0029), so its switch isn't on the form and keeps its stored
+// value; push is, when the server has it (0028).
 func (u *UI) profileNotifications(w http.ResponseWriter, r *http.Request, v *viewer) {
 	hour, err := strconv.Atoi(r.PostFormValue("email_hour"))
 	if err != nil {
 		hour = -1 // the API refuses it with a clear message
 	}
-	res := u.apiCall(r, "PATCH", "/api/v1/me/notifications", map[string]any{
+	body := map[string]any{
 		"notify_level": r.PostFormValue("notify_level"), "hide_previews": r.PostFormValue("hide_previews") == "1",
-		"email_hour": hour, "timezone": strings.TrimSpace(r.PostFormValue("timezone"))})
+		"email_hour": hour, "timezone": strings.TrimSpace(r.PostFormValue("timezone"))}
+	if r.PostFormValue("push_form") == "1" {
+		body["push_enabled"] = r.PostFormValue("push_enabled") == "1"
+	}
+	res := u.apiCall(r, "PATCH", "/api/v1/me/notifications", body)
 	if !res.OK() {
 		u.apiFailure(w, r, res)
 		return
 	}
 	http.Redirect(w, r, "/settings/profile?done=notify#p-notify", http.StatusSeeOther)
+}
+
+// profilePushRemove turns push off for one of the viewer's devices.
+func (u *UI) profilePushRemove(w http.ResponseWriter, r *http.Request, v *viewer) {
+	res := u.apiCall(r, "DELETE", "/api/v1/push/subscriptions/"+url.PathEscape(r.PathValue("id")), nil)
+	if !res.OK() {
+		u.apiFailure(w, r, res)
+		return
+	}
+	http.Redirect(w, r, "/settings/profile?done=push-removed#p-push", http.StatusSeeOther)
 }
 
 func (u *UI) profileAvatar(w http.ResponseWriter, r *http.Request, v *viewer) {

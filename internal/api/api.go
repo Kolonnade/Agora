@@ -79,6 +79,16 @@ type Config struct {
 	ContextDays int
 	// Invites bounds who may create sign-up invites.
 	Invites InviteSettings
+	// PushKey is the VAPID public key when Web Push is configured (0028);
+	// empty turns the push subscription endpoints off.
+	PushKey string
+	// PushHosts are the push services a subscription endpoint may name
+	// (host suffixes); nil means DefaultPushHosts.
+	PushHosts []string
+	// OnCleared, if set, is told when Clear cleared items that had been
+	// pushed, so Web Push can close the notification on the person's
+	// devices. It must not block.
+	OnCleared func(memberID string)
 }
 
 // API is the REST handler.

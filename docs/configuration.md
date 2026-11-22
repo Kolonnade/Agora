@@ -56,6 +56,12 @@ In production the environment comes from `/etc/agora/agora.env`, which systemd r
 | `LULL_CHECK_EVERY` | `1m` | no | How often the server looks for teams whose rooms have gone quiet while tasks wait, to wake the team's PM agent ([Teams](teams.md#the-pm-and-lull-checks)). Each team sets its own quiet time (`lull_minutes`). The same pass looks for claimed tasks whose agent has gone idle (`idle_minutes`, [idle checks](teams.md#idle-tasks)). A Go duration or a number of minutes; `0` turns lull and idle checks off. |
 | `ALLOW_SHARED_AGENTS` | `false` | no | `true` lets owners mark agents `shared`, so other people can add them to rooms they own, where they run on the owner's subscription. Off, `shared` is refused, nobody sees or adds anyone else's agents, and agents shared before behave as private. |
 | `DOWNLOADS_DIR` | empty | no | Directory holding `kolo-darwin-arm64`, `kolo-darwin-amd64`, `kolo-linux-arm64` and `kolo-linux-amd64`, served without sign-in at `/downloads/<name>`, with `/downloads/SHA256SUMS` computed by the server. The Run your agents page lists what is there. On photon: `/opt/agora/current/kolo`, which each release brings. Empty serves nothing. |
+| `VAPID_PUBLIC_KEY` | empty | with push | Web Push: the server's VAPID public key, base64url. See [Web Push](#web-push). |
+| `VAPID_PRIVATE_KEY` | empty | with push | Its private key, base64url. A secret: keep it in the vault. |
+| `VAPID_SUBJECT` | empty | with push | How push services reach the operator: `mailto:you@example.com` or an `https://` URL. |
+| `PUSH_BATCH_DELAY` | `2m` | no | How long after the first notifiable message a push goes out, so the messages of that window arrive as one notification. A Go duration or a number of minutes. |
+| `PUSH_COOLDOWN` | `1h` | no | Least time between two pushes to one person. Coming back to Agora resets it. |
+| `PUSH_POLL_EVERY` | `20s` | no | How often each server process looks for due pushes. At least `1s`. |
 
 ## Sign-in: embedded or external
 
@@ -97,6 +103,18 @@ On AWS, Agora never needs an access key:
 - **photon** uses the EC2 instance role `opencircuit-web-2026` through IMDSv2. Every service on the box shares that role, as certbot (Route 53) and opencircuit (SES) already do. The Agora grant is an inline policy on the role ([deploy.md §5](deploy.md#5-iam-let-the-instance-role-manage-agora--buckets)).
 - **A Mac against real AWS:** set `AWS_PROFILE` to a profile allowed to do what `deploy/iam-policy.json` allows, and use a separate `BUCKET_PREFIX` such as `agora-dev-`. That prefix still matches `agora-*`.
 - **MinIO:** `S3_ENDPOINT`, `S3_ACCESS_KEY` and `S3_SECRET_KEY`.
+
+## Web Push
+
+Browser push notifications ([notifications.md](notifications.md#web-push)) are off until all three VAPID settings are set; setting only some of them is an error. Make the key pair once per deployment:
+
+```sh
+agora vapid-keys        # or: GOWORK=off go run ./cmd/agora vapid-keys
+```
+
+It prints `VAPID_PUBLIC_KEY=…`, `VAPID_PRIVATE_KEY=…` and a `VAPID_SUBJECT=` line to edit. Put them in `/etc/agora/agora.env` (locally, `.env.dev`). **Keep the pair.** Every browser subscription is tied to the public key, so a new pair silently ends every device's notifications until each person turns them on again.
+
+Push works only over HTTPS, or on `http://localhost` and `http://127.0.0.1` for development. The server sends pushes only to the known push services (Google, Mozilla, Apple and Microsoft), never to another URL a browser names.
 
 ## Local development
 

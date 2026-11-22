@@ -79,6 +79,9 @@ type Config struct {
 	ContextDays     int           // CONTEXT_DAYS: a run's context reads only messages newer than this many days (default 2; 0 is no age limit); a team may set its own
 	System1Context  bool          // SYSTEM1_CONTEXT: on (default, when SYSTEM1_URL is set) or off
 	System1CtxLimit time.Duration // SYSTEM1_CONTEXT_TIMEOUT_MS: how long a selection may take before the plain window is sent (default 10000)
+
+	// Web Push (docs/notifications.md#web-push). See push.go.
+	Push Push
 }
 
 // Load reads and validates the environment.
@@ -229,6 +232,7 @@ func Load() (*Config, error) {
 	}
 	errs = append(errs, loadPortiko(c)...)
 	errs = append(errs, loadInvites(c)...)
+	errs = append(errs, loadPush(c)...)
 	if len(errs) > 0 {
 		return nil, fmt.Errorf("config:\n  %s", strings.Join(errs, "\n  "))
 	}

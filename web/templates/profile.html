@@ -112,12 +112,13 @@
           </fieldset>
           <label class="choice"><input type="checkbox" name="hide_previews" value="1"{{if .Notify.HidePreviews}} checked{{end}}>
             <span class="choice-body"><span class="choice-title">Hide message previews</span><span class="choice-desc">Notifications say who wrote and where, not what.</span></span></label>
-          <fieldset class="field" disabled>
-            <legend class="label">Browser push <span class="tag">coming soon</span></legend>
-            <label class="choice"><input type="checkbox"{{if .Notify.PushEnabled}} checked{{end}}>
-              <span class="choice-body"><span class="choice-title">Send push notifications</span><span class="choice-desc">Available once browser push is added.</span></span></label>
+          {{if .PushOn}}<fieldset class="field">
+            <legend class="label">Browser push</legend>
+            <input type="hidden" name="push_form" value="1">
+            <label class="choice"><input type="checkbox" name="push_enabled" value="1"{{if .Notify.PushEnabled}} checked{{end}}>
+              <span class="choice-body"><span class="choice-title">Send push notifications</span><span class="choice-desc">To the devices listed under Push notifications: one notification a couple of minutes after the first message while you're away, then at most one an hour.</span></span></label>
           </fieldset>
-          <fieldset class="field">
+          {{end}}          <fieldset class="field">
             <legend class="label">Evening email <span class="tag">coming soon</span></legend>
             <label class="choice"><input type="checkbox" disabled{{if .Notify.EmailEnabled}} checked{{end}}>
               <span class="choice-body"><span class="choice-title">Email me a summary of what I missed</span><span class="choice-desc">Available once the email summary is added.</span></span></label>
@@ -133,6 +134,34 @@
           </div>
           <div><button class="btn btn-primary" type="submit">Save</button></div>
         </form>
+      </section>
+
+      <section class="card" aria-labelledby="p-push-title" id="p-push" data-push="{{if .PushOn}}1{{end}}" data-push-key="{{.PushKey}}">
+        <div class="card-head"><h2 class="card-title" id="p-push-title">Push notifications</h2></div>
+        <div class="card-body stack">
+          {{if .PushOn}}<p class="measure">Turn them on in each browser where you want them. Agora asks the browser for permission only when you press the button.</p>
+          <p class="text-faint" data-push-nojs>Turning notifications on needs JavaScript.</p>
+          <p data-push-status role="status" hidden></p>
+          <div class="notice notice-warning" data-push-ios hidden>
+            {{icon "alert"}}
+            <div class="notice-body stack">
+              <p class="notice-title">Add Agora to your Home Screen to get notifications</p>
+              <p>On iPhone and iPad, notifications work only in the Home Screen app. In Safari, tap Share, then Add to Home Screen. Open Agora from the new icon and turn notifications on there.</p>
+            </div>
+          </div>
+          <div class="row" data-push-buttons hidden>
+            <button class="btn btn-primary" type="button" data-push-subscribe hidden>Turn on notifications</button>
+            <button class="btn" type="button" data-push-unsubscribe hidden>Turn off on this device</button>
+          </div>
+          {{if .PushDevices}}<div class="stack">
+            {{range .PushDevices}}<div class="row spread" data-push-endpoint="{{.Endpoint}}">
+              <p><strong>{{.Device}}</strong> <span class="text-faint" data-push-this hidden>(this device)</span><br>
+                <span class="text-faint">Added {{.Added}}{{if .LastPush}} · last push {{.LastPush}}{{end}}</span></p>
+              <form method="post" action="/settings/profile/push/{{.ID}}/remove"><button class="btn" type="submit">Remove</button></form>
+            </div>{{end}}
+          </div>{{else}}<p class="text-faint">No devices have notifications on yet.</p>{{end}}
+          {{else}}<p class="measure text-faint">Browser push isn't set up on this server yet. Its admin turns it on with a VAPID key pair (<code>agora vapid-keys</code>).</p>{{end}}
+        </div>
       </section>
       {{end}}
     </div>

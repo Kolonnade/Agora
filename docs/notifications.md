@@ -1,6 +1,6 @@
 # Away notifications
 
-How Agora implements [`chat-notifications-spec.md`](chat-notifications-spec.md). Issue 0027 built the foundation: presence, notification items, Clear, muted rooms, the settings and the in-tab badge. Web Push (0028) and the evening email digest (0029) read what is described here.
+How Agora implements [`chat-notifications-spec.md`](chat-notifications-spec.md). Issue 0027 built the foundation: presence, notification items, Clear, muted rooms, the settings and the in-tab badge. Issue 0028 added [Web Push](#web-push). The evening email digest (0029) reads what is described here.
 
 ## How the spec maps to Agora
 
@@ -40,7 +40,8 @@ How Agora implements [`chat-notifications-spec.md`](chat-notifications-spec.md).
   - sets `cleared_at` on every pending item;
   - clears `push_due_at` and `last_push_at`, which cancels a scheduled push and resets the cooldown;
   - records `last_cleared_at`;
-  - emits `notifications.cleared` to the person, so their other pages and devices reset their counts. 0028's service worker will close shown notifications on it.
+  - emits `notifications.cleared` to the person, so their other pages and devices reset their counts and close the push notifications they show;
+  - when any cleared item had been pushed, sends a silent "clear" push to the person's devices ([Web Push](#web-push)).
 - **Tonight's digest:** it needs no extra step, because 0029 only selects uncleared items.
 - **Time zone:** the page sends `Intl.DateTimeFormat().resolvedOptions().timeZone`. It's stored only if it's a valid IANA name. A bogus value is ignored, not an error.
 
@@ -51,7 +52,7 @@ How Agora implements [`chat-notifications-spec.md`](chat-notifications-spec.md).
 | Setting | Default | Notes |
 |---|---|---|
 | `notify_level` | `mentions_and_dms` | `all`, `mentions_and_dms` or `none` |
-| `push_enabled` | true | used once 0028 lands |
+| `push_enabled` | true | push to the person's devices ([Web Push](#web-push)) |
 | `hide_previews` | false | |
 | `email_enabled` | true | used once 0029 lands |
 | `email_hour` | 18 | 0–23, in the person's local time |
@@ -62,12 +63,78 @@ The same row holds 0028's and 0029's scheduling state: `push_due_at`, `last_push
 - **REST:** `GET /api/v1/me/notifications` and `PATCH /api/v1/me/notifications`, which changes only the fields given.
   - A person's key can read them with any scope, and needs `prefs:write` to change them.
   - Bad values give a `400`.
-- **Web:** the **Notifications** card on `/settings/profile`. The push and email controls are shown but disabled ("coming soon") until 0028 and 0029.
+- **Web:** the **Notifications** card on `/settings/profile`. The push switch is shown when the server has VAPID keys; the email controls are shown but disabled ("coming soon") until 0029.
 - **Mute:** `PUT /api/v1/rooms/{room}/mute {muted}` (needs `prefs:write`) and `GET` (needs `rooms:read`). In the web app it's the **Notifications** card on the room's Settings tab. The room has no header menu, so the Settings tab is where room actions live.
 
 ## In-tab badge
 
 While the tab is hidden, the title shows `(N)` and the favicon gets a red dot. `N` counts messages from others in the person's rooms, plus inbox items for the room on screen. The badge icon is the site's own SVG with a circle added, as a `data:` URL, which the CSP allows. It resets when the tab becomes visible, or on `notifications.cleared`.
+
+## Web Push
+
+Issue 0028. Off unless the server has a VAPID key pair ([configuration](configuration.md#web-push)).
+
+### Subscriptions
+
+`push_subscriptions (member_id, endpoint unique, p256dh, auth, user_agent, created_at, last_success_at)`, one row per browser.
+
+- **Turning it on:** the **Push notifications** card on `/settings/profile` has a **Turn on notifications** button. Permission is asked only from that click, never on page load. The click registers the service worker (`/sw.js`), subscribes with the server's public key (`data-push-key`), and posts the subscription to `POST /api/v1/push/subscriptions`.
+- **The API:** `GET`, `POST` and `DELETE /api/v1/push/subscriptions` (`?endpoint=`) and `DELETE /api/v1/push/subscriptions/{id}` are browser-session only. A key, even the person's own, gets `403 session_required`, because a key is never a browser that shows notifications. Without VAPID keys, `POST` gives `503 push_off`.
+- **Endpoints are checked:** the server POSTs to the endpoint, so it must be `https://` on a known push service: `*.googleapis.com` and `*.google.com` (Chrome and Chromium browsers; Chrome for Testing gave `jmt17.google.com`), `*.push.services.mozilla.com`, `*.push.apple.com` and `*.notify.windows.com`. Keys must be a P-256 point and a 16-byte secret.
+- **The same browser** posting again replaces its row, and another person signing in on it takes the subscription over. A person may have 20 devices.
+- **The settings list** names each device from its User-Agent ("Chrome on Mac", "Safari on iPhone") with a **Remove** button, and the script marks "(this device)". **Turn off on this device** unsubscribes the browser and deletes its row.
+- **iOS:** web push works only in the Home Screen app (iOS 16.4+). On iPhone or iPad outside it (`navigator.standalone` and `display-mode: standalone` both false) the card shows "Add Agora to your Home Screen" with the Share → Add to Home Screen steps instead of the button. The web app manifest (`/manifest.webmanifest`: `name`, `icons`, `start_url`, `display: standalone`) and an `apple-touch-icon` make that install work.
+
+### Scheduling
+
+`push_due_at` and `last_push_at` live on `member_notification_state`. `PUSH_BATCH_DELAY` (2m) and `PUSH_COOLDOWN` (1h) are config; tests set `Store.PushDelay` and `Store.PushCooldown` and move `Store.Clock`.
+
+- **A new item** (`store.schedulePush`, in the message's transaction, for each person who got an item and has push on and a subscription):
+  - if a push is already due, nothing changes: it will carry the new item;
+  - otherwise it is due at now + 2m, or at `last_push_at` + 1h while that cooldown runs.
+- **The poller** (`push.Service.Run`, every `PUSH_POLL_EVERY` in every server process) claims due rows with `SELECT … FOR UPDATE SKIP LOCKED` (`store.ClaimDuePushes`), so two processes never take the same person, and a restart loses nothing: the schedule is rows, not timers. For each claimed person, in one transaction:
+  - `push_due_at` is cleared;
+  - an Active person is skipped (they're back, and Clear does the rest);
+  - their uncleared items with `pushed_at IS NULL`, outside rooms pending deletion, get `pushed_at = now`, and `last_push_at = now`. No such items means no push.
+- **Sending** happens after that commit, one push per device. A message that arrives meanwhile isn't in this batch; it schedules the next one, after the cooldown. A crash between the commit and the send loses that one push (at most once), never repeats it.
+- **Clear** resets `push_due_at` and `last_push_at`, so a push in its 2 minute window is never sent, and the next time away starts fresh with the 2 minute delay.
+
+### Sending
+
+`internal/push` uses [`webpush-go`](https://github.com/SherClockHolmes/webpush-go) (VAPID, `aes128gcm`), with `TTL` 24 h and `Topic: agora-unread`, so a push service holding an undelivered push for an offline device replaces it with the newer one.
+
+- `201`/`2xx` sets `last_success_at`.
+- `404` or `410` deletes the subscription.
+- `429`, `5xx` and network errors are retried up to 4 attempts, with backoff from 1 s doubling, or `Retry-After` when longer (up to a minute).
+
+### Payload
+
+One notification per send, in the Declarative Web Push format, which Safari 18.4+ (iOS Home Screen apps) and 18.5+ (macOS) show without running the service worker:
+
+```json
+{"web_push": 8030,
+ "notification": {"title": "Alex in #general", "body": "…", "navigate": "https://agora.example/r/general?at=<id>#m-<id>",
+                  "tag": "unread-<member_id>", "lang": "en", "data": {"url": "…"}},
+ "app_badge": 1}
+```
+
+- **Title:** `"<sender> in #<room>"` for one message, `"<N> new messages"` for several.
+- **Body:** about 120 characters of the message on one line, or `"Alex, Sam and 2 others in #general, #hardware"`. With `hide_previews` a single message reads "New message".
+- **Link:** the message in its room (or thread); the room when several messages share it; home when several rooms are involved (the sidebar shows which are unread).
+- **Tag:** `unread-<member_id>`, so each push replaces the last on the device.
+
+### Service worker
+
+`/sw.js` (from `web/static/sw.js`) is served from the root with `Cache-Control: no-cache` and `Service-Worker-Allowed: /`, so its scope is the whole site. It has no `fetch` handler: pages always come from the network.
+
+- `push` always calls `showNotification` with `payload.notification`, except for `{"type": "clear", tag}`, which closes the notifications with that tag and clears the app badge.
+- `notificationclick` focuses an open Agora tab and navigates it to `data.url` (a tab the worker doesn't control is asked by `postMessage`, and `agora.js` moves it), or opens a new window. Links outside Agora's origin are replaced by its home page.
+- **Clear pushes skip Safari** (`*.push.apple.com` endpoints), which must show a notification for every push; there the next push replaces the old one by its tag, and the page closes it on return. Clear pushes are sent only when a cleared item had been pushed, because Chrome limits silent pushes.
+- **On return** (load or visible) and on `notifications.cleared`, the page closes the notifications its registration shows and calls `navigator.clearAppBadge()`. It never registers the worker itself; only the button does.
+
+### Content Security Policy
+
+Nothing new is needed: the worker and the manifest are same-origin, so `default-src 'self'` (and `script-src 'self'`, which `worker-src` falls back to) covers both, and the pages stay free of inline code (`TestPagesHaveNoInlineCode`, `TestPushProfileCard`).
 
 ## Choices and limits
 
@@ -77,4 +144,6 @@ While the tab is hidden, the title shows `(N)` and the favicon gets a red dot. `
 - Tests use an injectable clock (`store.Store.Clock`):
   - `internal/stream/presence_test.go` covers visible, hidden, several tabs, a missed heartbeat, a closed tab, and keys not counting;
   - `internal/api/notifications_integration_test.go` covers levels, away vs active, muted plus mentions, assignment, deletion, Clear, settings and agents;
-  - `internal/web/web_test.go` (`TestNotificationSettingsWeb`) covers the profile card and the room mute.
+  - `internal/web/web_test.go` (`TestNotificationSettingsWeb`) covers the profile card and the room mute;
+  - `internal/push/push_test.go` covers the push schedule (first push at +2m with everything in the window, the cooldown, no repeat push, returning in the window, returning resetting the cooldown, a message during a send, two pollers) and the sender against a mock push service that decrypts each push (`410`/`404` cleanup, retries and `Retry-After`, clear pushes skipping Safari);
+  - `internal/api/push_integration_test.go` and `internal/web/push_test.go` cover the subscription endpoints, the profile card, `/sw.js` and the manifest.

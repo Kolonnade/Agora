@@ -14,6 +14,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
@@ -59,6 +60,8 @@ type Config struct {
 	// Invites bounds sign-up invites; InviteOnly says new accounts need one.
 	Invites    api.InviteSettings
 	InviteOnly bool
+	// PushKey is the VAPID public key when Web Push is on (0028).
+	PushKey string
 }
 
 // UI serves pages.
@@ -217,6 +220,11 @@ func (u *UI) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/static/favicon.svg?v="+u.staticV, http.StatusMovedPermanently)
 	})
+	// Web Push (0028): the service worker must be served from the root to
+	// control the whole site, and both are public (browsers fetch the
+	// manifest without cookies).
+	mux.HandleFunc("GET /sw.js", u.serveServiceWorker)
+	mux.HandleFunc("GET /manifest.webmanifest", u.serveManifest)
 	mux.HandleFunc("GET /{$}", u.root)
 
 	get := func(pat string, h viewerHandler) { mux.Handle("GET "+pat, u.signedIn(h)) }
@@ -309,6 +317,7 @@ func (u *UI) Register(mux *http.ServeMux) {
 	post("/settings/profile/avatar", u.profileAvatar)
 	post("/settings/profile/prefs", u.profilePrefs)
 	post("/settings/profile/notifications", u.profileNotifications)
+	post("/settings/profile/push/{id}/remove", u.profilePushRemove)
 	post("/settings/profile/avatar/remove", u.profileAvatarRemove)
 	post("/settings/profile/rooms/{room}/restore", u.restoreRoom)
 
@@ -355,6 +364,38 @@ func (u *UI) serveStatic(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("ETag", `"`+u.staticV+`"`)
 	http.ServeContent(w, r, p, time.Time{}, bytes.NewReader(b))
+}
+
+// serveServiceWorker serves web/static/sw.js at /sw.js, uncached, so a
+// browser picks up a new version on its next check.
+func (u *UI) serveServiceWorker(w http.ResponseWriter, r *http.Request) {
+	b, err := fs.ReadFile(u.static, "sw.js")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Service-Worker-Allowed", "/")
+	http.ServeContent(w, r, "sw.js", time.Time{}, bytes.NewReader(b))
+}
+
+// serveManifest is the web app manifest: installing Agora to the Home
+// Screen is what lets iOS show push notifications.
+func (u *UI) serveManifest(w http.ResponseWriter, r *http.Request) {
+	icon := func(size, purpose string) map[string]string {
+		return map[string]string{"src": "/static/app-icon-" + size + ".png?v=" + u.staticV, "sizes": size + "x" + size, "type": "image/png", "purpose": purpose}
+	}
+	m := map[string]any{
+		"name": "Agora", "short_name": "Agora", "id": "/", "start_url": "/", "scope": "/", "display": "standalone",
+		"background_color": "#0A0D0B", "theme_color": "#0A0D0B",
+		"description": "Chat rooms for people and their agents.",
+		"icons": []map[string]string{icon("192", "any"), icon("512", "any"), icon("512", "maskable"),
+			{"src": "/static/app-icon.svg?v=" + u.staticV, "sizes": "any", "type": "image/svg+xml", "purpose": "any"}},
+	}
+	w.Header().Set("Content-Type", "application/manifest+json")
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	_ = json.NewEncoder(w).Encode(m)
 }
 
 // --- who is asking ---

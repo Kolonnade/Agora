@@ -34,6 +34,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/discovery"
 	"github.com/Kolonnade/Agora/internal/idp"
 	"github.com/Kolonnade/Agora/internal/mcp"
+	"github.com/Kolonnade/Agora/internal/push"
 	"github.com/Kolonnade/Agora/internal/store"
 	"github.com/Kolonnade/Agora/internal/stream"
 	"github.com/Kolonnade/Agora/internal/system1"
@@ -64,6 +65,8 @@ type Server struct {
 	// Archives builds rooms' zip archives and deletes them when they
 	// expire (0033).
 	Archives *archive.Builder
+	// Push sends Web Push notifications; nil when VAPID keys are unset.
+	Push *push.Service
 
 	wake        chan struct{}
 	archiveWake chan struct{}
@@ -98,6 +101,7 @@ func Provider(ctx context.Context, c *config.Config) (pstore.Provider, error) {
 // New wires everything. pool must already be migrated.
 func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Logger) (*Server, error) {
 	st := store.New(pool)
+	st.PushDelay, st.PushCooldown = c.Push.BatchDelay, c.Push.Cooldown
 	prov, err := Provider(ctx, c)
 	if err != nil {
 		return nil, err
@@ -192,6 +196,20 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 		s.Lulls.Ask, s.Lulls.Guard = s.System1.Router.Ask, s.System1.GuardPost
 	}
 
+	var onCleared func(string)
+	if c.Push.On() {
+		s.Push = &push.Service{Store: st, Log: log, BaseURL: c.BaseURL,
+			VAPIDPublicKey: c.Push.PublicKey, VAPIDPrivateKey: c.Push.PrivateKey, Subject: c.Push.Subject}
+		onCleared = func(memberID string) {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+				defer cancel()
+				s.Push.Cleared(ctx, memberID)
+			}()
+		}
+		log.Info("web push on", "batch_delay", c.Push.BatchDelay, "cooldown", c.Push.Cooldown)
+	}
+
 	s.API = api.New(api.Config{
 		Store: st, Assets: as, Log: log, BaseURL: c.BaseURL,
 		MaxFileBytes: c.MaxFileBytes, RoomBudget: c.RoomBudget, DailyUpload: c.DailyUpload,
@@ -209,6 +227,8 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 
 		AllowSharedAgents: c.AllowSharedAgents,
 		Invites:           s.inviteSettings(),
+		PushKey:           c.Push.PublicKey,
+		OnCleared:         onCleared,
 	})
 	s.API.SetStream(hub.Handler())
 
@@ -224,7 +244,7 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 
 	ui, err := web.New(web.Config{Store: st, API: s.API, RP: rpc, BaseURL: c.BaseURL, Log: log, Version: Version, Insecure: c.Insecure,
 		AllowSharedAgents: c.AllowSharedAgents, DownloadsDir: c.DownloadsDir, RunQueueTTL: c.RunQueueTTL, ArchiveKeep: c.RoomArchiveKeep,
-		Invites: s.inviteSettings(), InviteOnly: c.InviteOnly()})
+		Invites: s.inviteSettings(), InviteOnly: c.InviteOnly(), PushKey: c.Push.PublicKey})
 	if err != nil {
 		return nil, err
 	}
@@ -362,6 +382,9 @@ func (s *Server) Run(ctx context.Context) {
 	}
 	if s.Lulls != nil && s.Cfg != nil && s.Cfg.LullEvery > 0 {
 		go s.Lulls.Run(ctx, s.Cfg.LullEvery)
+	}
+	if s.Push != nil {
+		go s.Push.Run(ctx, s.Cfg.Push.PollEvery)
 	}
 }
 

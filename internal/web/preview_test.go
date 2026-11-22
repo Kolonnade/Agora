@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	webpush "github.com/SherClockHolmes/webpush-go"
+
 	"github.com/Kolonnade/Agora/internal/api"
 	"github.com/Kolonnade/Agora/internal/authz"
 	"github.com/Kolonnade/Agora/internal/keys"
@@ -30,6 +32,7 @@ import (
 //
 // Then open http://127.0.0.1:8095/?as=alex (or mina, jonas). The ?as= choice
 // is remembered in a cookie. It uses the run's test database.
+// WEB_PREVIEW_PUSH=1 also turns on the Web Push controls.
 func TestPreviewServer(t *testing.T) {
 	addr := os.Getenv("WEB_PREVIEW")
 	if addr == "" {
@@ -45,8 +48,19 @@ func TestPreviewServer(t *testing.T) {
 	hub := stream.New(e.st, e.ui.log)
 	hub.Origins = []string{addr}
 	go hub.Run(ctx)
+	// WEB_PREVIEW_PUSH=1 shows the Web Push controls (0028) with a fresh
+	// VAPID key. Nothing is ever sent: the preview runs no push poller.
+	pushKey := ""
+	if os.Getenv("WEB_PREVIEW_PUSH") != "" {
+		_, pub, err := webpush.GenerateVAPIDKeys()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pushKey = pub
+		e.ui.cfg.PushKey = pub
+	}
 	a := api.New(api.Config{Store: e.st, Assets: e.ui.cfg.API.Config().Assets, Log: e.ui.log, BaseURL: base,
-		Sessions: e.ui.cfg.API.Config().Sessions, Wait: hub.Wait})
+		Sessions: e.ui.cfg.API.Config().Sessions, Wait: hub.Wait, PushKey: pushKey})
 	a.SetStream(hub.Handler())
 	e.ui.cfg.API = a
 	mux := http.NewServeMux()

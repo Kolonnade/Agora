@@ -2,6 +2,7 @@
 //
 //	agora serve     run the server (migrates first)
 //	agora migrate   apply database migrations and exit
+//	agora vapid-keys  print a new VAPID key pair for Web Push
 //	agora version   print the version
 package main
 
@@ -16,6 +17,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	webpush "github.com/SherClockHolmes/webpush-go"
 
 	"github.com/Kolonnade/Agora/internal/config"
 	"github.com/Kolonnade/Agora/internal/db"
@@ -33,10 +36,12 @@ func main() {
 		err = serve()
 	case "migrate":
 		err = migrate()
+	case "vapid-keys":
+		err = vapidKeys()
 	case "version", "-v", "--version":
 		fmt.Println("agora", server.Version)
 	default:
-		fmt.Fprintln(os.Stderr, "usage: agora [serve|migrate|version]")
+		fmt.Fprintln(os.Stderr, "usage: agora [serve|migrate|vapid-keys|version]")
 		os.Exit(2)
 	}
 	if err != nil {
@@ -117,4 +122,21 @@ func serve() error {
 	shut, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	return hs.Shutdown(shut)
+}
+
+// vapidKeys prints a new VAPID key pair for Web Push, as env lines. Make it
+// once per deployment and keep it: changing it invalidates every browser's
+// subscription (docs/configuration.md#web-push).
+func vapidKeys() error {
+	priv, pub, err := webpush.GenerateVAPIDKeys()
+	if err != nil {
+		return err
+	}
+	if msg := config.CheckVAPID(pub, priv); msg != "" {
+		return errors.New(msg)
+	}
+	fmt.Println("VAPID_PUBLIC_KEY=" + pub)
+	fmt.Println("VAPID_PRIVATE_KEY=" + priv)
+	fmt.Println("VAPID_SUBJECT=mailto:you@example.com")
+	return nil
 }

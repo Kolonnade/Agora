@@ -75,6 +75,7 @@ type env struct {
 type envOpts struct {
 	AllowShared  bool
 	DownloadsDir string
+	PushKey      string // VAPID public key: Web Push on (0028)
 }
 
 func newEnv(t *testing.T) *env { return newEnvWith(t, envOpts{}) }
@@ -105,9 +106,9 @@ func newEnvWith(t *testing.T, o envOpts) *env {
 		}
 		return &authz.Principal{MemberID: m.ID, Handle: m.Handle, Name: m.Name, IsAdmin: m.IsAdmin}
 	}
-	a := api.New(api.Config{Store: st, Assets: as, Log: log, BaseURL: testBase, Sessions: principal, AllowSharedAgents: o.AllowShared})
+	a := api.New(api.Config{Store: st, Assets: as, Log: log, BaseURL: testBase, Sessions: principal, AllowSharedAgents: o.AllowShared, PushKey: o.PushKey})
 	ui, err := New(Config{Store: st, API: a, BaseURL: testBase, Log: log, AllowSharedAgents: o.AllowShared, DownloadsDir: o.DownloadsDir,
-		RunQueueTTL: 15 * time.Minute})
+		RunQueueTTL: 15 * time.Minute, PushKey: o.PushKey})
 	if err != nil {
 		t.Fatal(err)
 	}

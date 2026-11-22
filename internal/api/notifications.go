@@ -40,10 +40,14 @@ func (a *API) clearNotifications(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, err)
 		return
 	}
-	n, err := a.st.ClearNotifications(r.Context(), p.MemberID)
+	n, pushed, err := a.st.ClearNotifications(r.Context(), p.MemberID)
 	if err != nil {
 		a.fail(w, r, err)
 		return
+	}
+	if pushed > 0 && a.cfg.OnCleared != nil {
+		// A push is on their devices: close it there too (0028).
+		a.cfg.OnCleared(p.MemberID)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"cleared": n})
 }

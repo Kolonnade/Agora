@@ -70,7 +70,7 @@ func (s *Store) notifyAway(ctx context.Context, tx pgx.Tx, msgID, roomID, author
 		ids = append(ids, id)
 		reasons = append(reasons, why)
 	}
-	_, err := tx.Exec(ctx, `
+	rows, err := tx.Query(ctx, `
 		WITH addressed AS (SELECT * FROM unnest($4::uuid[], $5::text[]) AS a(member_id, reason))
 		INSERT INTO notification_items (member_id, message_id, room_id, created_at)
 		SELECT rm.member_id, $1, $2, $6
@@ -83,9 +83,17 @@ func (s *Store) notifyAway(ctx context.Context, tx pgx.Tx, msgID, roomID, author
 		  AND (a.member_id IS NOT NULL OR COALESCE(n.notify_level, 'mentions_and_dms') = 'all')
 		  AND (NOT rm.muted OR a.reason = 'mention')
 		  AND NOT EXISTS (SELECT 1 FROM presence pr WHERE pr.member_id = rm.member_id AND pr.visible AND pr.last_seen > $7)
-		ON CONFLICT (member_id, message_id) DO NOTHING`,
+		ON CONFLICT (member_id, message_id) DO NOTHING
+		RETURNING member_id::text`,
 		msgID, roomID, authorID, ids, reasons, s.now(), s.now().Add(-PresenceTTL))
-	return err
+	if err != nil {
+		return err
+	}
+	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	return s.schedulePush(ctx, tx, got)
 }
 
 // notifyAwayFromInbox runs notifyAway for a message whose inbox rows are
@@ -118,24 +126,26 @@ func (s *Store) notifyAwayFromInbox(ctx context.Context, tx pgx.Tx, msgID, roomI
 // cleared, a scheduled push is cancelled and the push cooldown reset (so
 // tonight's email skips them too). Their other pages and devices hear
 // notifications.cleared and drop what they show.
-func (s *Store) ClearNotifications(ctx context.Context, memberID string) (int64, error) {
-	var n int64
-	err := s.tx(ctx, func(tx pgx.Tx) error {
+//
+// It returns how many items it cleared, and how many of those had been
+// pushed: only then is there a notification on a device for Web Push to
+// close (0028).
+func (s *Store) ClearNotifications(ctx context.Context, memberID string) (n, pushed int64, err error) {
+	err = s.tx(ctx, func(tx pgx.Tx) error {
 		now := s.now()
-		tag, err := tx.Exec(ctx, `UPDATE notification_items SET cleared_at = $2 WHERE member_id = $1 AND cleared_at IS NULL`, memberID, now)
-		if err != nil {
+		if err := tx.QueryRow(ctx, `WITH c AS (UPDATE notification_items SET cleared_at = $2 WHERE member_id = $1 AND cleared_at IS NULL RETURNING pushed_at)
+			SELECT count(*), count(pushed_at) FROM c`, memberID, now).Scan(&n, &pushed); err != nil {
 			return err
 		}
-		n = tag.RowsAffected()
 		if _, err := tx.Exec(ctx, `INSERT INTO member_notification_state (member_id, last_cleared_at) VALUES ($1, $2)
 			ON CONFLICT (member_id) DO UPDATE SET push_due_at = NULL, last_push_at = NULL, last_cleared_at = EXCLUDED.last_cleared_at`,
 			memberID, now); err != nil {
 			return err
 		}
-		_, err = emit(ctx, tx, "", memberID, "notifications.cleared", map[string]any{"cleared": n})
+		_, err := emit(ctx, tx, "", memberID, "notifications.cleared", map[string]any{"cleared": n})
 		return err
 	})
-	return n, err
+	return n, pushed, err
 }
 
 // NotificationItem is one pending (uncleared) item.

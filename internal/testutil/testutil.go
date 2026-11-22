@@ -180,6 +180,10 @@ type Options struct {
 	// ContextDays: the server's default age limit on a run's context (0:
 	// none).
 	ContextDays int
+	// PushKey turns the Web Push subscription endpoints on (0028);
+	// OnCleared hears Clear of pushed items.
+	PushKey   string
+	OnCleared func(memberID string)
 }
 
 // Env is one wired-up Agora API over a fresh database.
@@ -241,6 +245,8 @@ func NewEnv(t testing.TB, o Options) *Env {
 		ContextDays:   o.ContextDays,
 
 		AllowSharedAgents: o.AllowSharedAgents,
+		PushKey:           o.PushKey,
+		OnCleared:         o.OnCleared,
 	})
 	e.API.SetStream(e.Hub.Handler())
 	mux := http.NewServeMux()
