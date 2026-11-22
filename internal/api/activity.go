@@ -13,7 +13,7 @@ import (
 // busy or idle.
 func (a *API) agentActivity(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
-	as, err := a.st.ListAgents(r.Context(), p.Person(), false)
+	as, err := a.st.ListAgents(r.Context(), p.Person(), false, false)
 	if err != nil {
 		a.fail(w, r, err)
 		return

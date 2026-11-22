@@ -29,24 +29,25 @@ type apiRef struct {
 }
 
 type apiAgent struct {
-	ID            string   `json:"id"`
-	Handle        string   `json:"handle"`
-	Name          string   `json:"name"`
-	Avatar        string   `json:"avatar"`
-	Status        string   `json:"status"`
-	Owner         apiRef   `json:"owner"`
-	Runtime       string   `json:"runtime"`
-	Model         string   `json:"model"`
-	Role          string   `json:"role"`
-	Effort        string   `json:"effort"`
-	Instructions  string   `json:"instructions"`
-	Scopes        []string `json:"scopes"`
-	Access        string   `json:"access"`
-	MentionPolicy string   `json:"mention_policy"`
-	Shared        bool     `json:"shared"`
-	MaxRunsPerDay int      `json:"max_runs_per_day"`
-	RunsToday     int      `json:"runs_today"`
-	Rooms         []apiRef `json:"rooms"`
+	ID            string     `json:"id"`
+	Handle        string     `json:"handle"`
+	Name          string     `json:"name"`
+	Avatar        string     `json:"avatar"`
+	Status        string     `json:"status"`
+	DeletedAt     *time.Time `json:"deleted_at"`
+	Owner         apiRef     `json:"owner"`
+	Runtime       string     `json:"runtime"`
+	Model         string     `json:"model"`
+	Role          string     `json:"role"`
+	Effort        string     `json:"effort"`
+	Instructions  string     `json:"instructions"`
+	Scopes        []string   `json:"scopes"`
+	Access        string     `json:"access"`
+	MentionPolicy string     `json:"mention_policy"`
+	Shared        bool       `json:"shared"`
+	MaxRunsPerDay int        `json:"max_runs_per_day"`
+	RunsToday     int        `json:"runs_today"`
+	Rooms         []apiRef   `json:"rooms"`
 	Runner        *struct {
 		Online bool       `json:"online"`
 		Name   string     `json:"name"`
@@ -180,7 +181,11 @@ func (u *UI) runtimesAndRunners(r *http.Request) ([]runtimeInfo, []apiRunner) {
 
 // listAgents returns the agents the viewer can see.
 func (u *UI) listAgents(r *http.Request) ([]apiAgent, apiResult) {
-	res := u.apiCall(r, "GET", "/api/v1/agents", nil)
+	return u.listAgentsAt(r, "/api/v1/agents")
+}
+
+func (u *UI) listAgentsAt(r *http.Request, path string) ([]apiAgent, apiResult) {
+	res := u.apiCall(r, "GET", path, nil)
 	if !res.OK() {
 		return nil, res
 	}
@@ -215,6 +220,7 @@ type agentRow struct {
 	Role                              string
 	Status                            string
 	Disabled                          bool
+	Deleted                           string // when it was deleted (0081), or ""
 	Online                            bool
 	RunnerName                        string
 	Rooms                             []apiRef
@@ -243,6 +249,10 @@ func agentRowOf(a apiAgent, meID string) agentRow {
 		MaxRunsPerDay: a.MaxRunsPerDay, RunsToday: a.RunsToday}
 	if row.Name == "" {
 		row.Name = "@" + a.Handle
+	}
+	if a.DeletedAt != nil {
+		row.Status = "deleted"
+		row.Deleted = a.DeletedAt.Format("Jan 2, 2006")
 	}
 	row.RunnerText = "runner offline"
 	if a.Runner != nil {
@@ -310,7 +320,9 @@ func orDefault(s string) string {
 
 type agentsData struct {
 	Mine, Shared []agentRow
-	Error        string
+	// Deleted are the viewer's deleted agents (0081), listed apart.
+	Deleted []agentRow
+	Error   string
 	// Offline is set when one of the viewer's active agents has no runner
 	// online, to point at the runners page.
 	Offline bool
@@ -339,7 +351,7 @@ func (u *UI) agentsPage(w http.ResponseWriter, r *http.Request, v *viewer) {
 		return
 	}
 	d := &agentsData{View: view}
-	agents, res := u.listAgents(r)
+	agents, res := u.listAgentsAt(r, "/api/v1/agents?deleted=1")
 	if !res.OK() {
 		d.Error = "Agora could not list agents: " + res.Message()
 	}
@@ -350,6 +362,13 @@ func (u *UI) agentsPage(w http.ResponseWriter, r *http.Request, v *viewer) {
 	for _, a := range agents {
 		row := agentRowOf(a, v.M.ID)
 		row.Busy = busy[a.Handle]
+		if a.DeletedAt != nil {
+			// Deleted agents (0081) wait out of the way, restorable.
+			if row.Mine {
+				d.Deleted = append(d.Deleted, row)
+			}
+			continue
+		}
 		if row.Mine {
 			if !row.Online && !row.Disabled {
 				d.Offline = true
@@ -375,7 +394,7 @@ func agentNotice(r *http.Request) *notice {
 	case "active":
 		return &notice{Kind: "success", Title: "Agent enabled.", Text: "Mentions in its rooms wake it again."}
 	case "deleted":
-		return &notice{Kind: "success", Title: "Agent deleted.", Text: "It was disabled and removed from every room. Its messages stay."}
+		return &notice{Kind: "success", Title: "Agent deleted.", Text: "It was disabled and removed from every room, and is listed under Deleted at the bottom of this page. Its messages stay."}
 	case "avatar":
 		return &notice{Kind: "success", Title: "Avatar updated."}
 	case "prefs":

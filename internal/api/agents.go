@@ -182,7 +182,8 @@ func (a *API) view(ag store.Agent) store.Agent {
 func (a *API) listAgents(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
 	all := r.URL.Query().Get("all") != "" && p.IsAdmin && !p.IsKey()
-	as, err := a.st.ListAgents(r.Context(), p.Person(), all)
+	// ?deleted=1 includes deleted agents (0081).
+	as, err := a.st.ListAgents(r.Context(), p.Person(), all, r.URL.Query().Get("deleted") != "")
 	if err != nil {
 		a.fail(w, r, err)
 		return
@@ -952,7 +953,7 @@ func (a *API) runnerHeartbeat(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, err)
 		return
 	}
-	as, err := a.st.ListAgents(r.Context(), p.MemberID, false)
+	as, err := a.st.ListAgents(r.Context(), p.MemberID, false, false)
 	if err != nil {
 		a.fail(w, r, err)
 		return

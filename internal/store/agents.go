@@ -37,6 +37,9 @@ type Agent struct {
 	Runner        AgentRunner `json:"runner"`
 	CreatedAt     time.Time   `json:"created_at"`
 	UpdatedAt     time.Time   `json:"updated_at"`
+	// DeletedAt is when the agent was deleted (0081): it is disabled, in no
+	// room, and left out of lists unless asked for.
+	DeletedAt *time.Time `json:"deleted_at,omitempty"`
 	// Runtime, Model and Effort above are the active profile's (0037).
 	// ActiveProfile names it; Profiles are all of them, oldest first.
 	ActiveProfile   string         `json:"active_profile"`
@@ -112,7 +115,7 @@ func underLimitSQL(g string) string {
 
 var agentCols = `m.id, m.handle, m.name, ` + avatarExpr("m") + `, m.status, m.kind, o.id, o.handle, o.name,
 	g.runtime, g.model, g.effort, COALESCE(g.active_profile_id::text, ''), g.role, g.instructions, g.scopes, g.access, g.mention_policy, g.shared, g.max_runs_per_day, g.created_at, g.updated_at,
-	COALESCE(g.runner_key_id::text, '')`
+	COALESCE(g.runner_key_id::text, ''), m.deleted_at`
 
 const agentFrom = ` FROM agents g JOIN members m ON m.id = g.member_id JOIN members o ON o.id = m.owner_id`
 
@@ -120,7 +123,7 @@ func scanAgent(r pgx.Row) (Agent, error) {
 	var a Agent
 	err := r.Scan(&a.ID, &a.Handle, &a.Name, &a.Avatar, &a.Status, &a.Kind, &a.Owner.ID, &a.Owner.Handle, &a.Owner.Name,
 		&a.Runtime, &a.Model, &a.Effort, &a.ActiveProfileID, &a.Role, &a.Instructions, &a.Scopes, &a.Access, &a.MentionPolicy, &a.Shared, &a.MaxRunsPerDay, &a.CreatedAt, &a.UpdatedAt,
-		&a.PinKeyID)
+		&a.PinKeyID, &a.DeletedAt)
 	a.Rooms = []AgentRoom{}
 	a.Profiles = []AgentProfile{}
 	return a, notFound(err)
@@ -272,11 +275,12 @@ func (s *Store) AgentByRef(ctx context.Context, ref string) (Agent, error) {
 }
 
 // ListAgents lists the agents a person owns, then shared ones, or every
-// agent when all is set (admin).
-func (s *Store) ListAgents(ctx context.Context, personID string, all bool) ([]Agent, error) {
+// agent when all is set (admin). Deleted agents are left out unless
+// withDeleted (0081).
+func (s *Store) ListAgents(ctx context.Context, personID string, all, withDeleted bool) ([]Agent, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT `+agentCols+agentFrom+`
-		WHERE ($2 OR o.id = $1 OR (g.shared AND m.status = 'active'))
-		ORDER BY o.id <> $1, m.status, lower(m.name)`, personID, all)
+		WHERE ($2 OR o.id = $1 OR (g.shared AND m.status = 'active')) AND ($3 OR m.deleted_at IS NULL)
+		ORDER BY o.id <> $1, m.status, lower(m.name)`, personID, all, withDeleted)
 	if err != nil {
 		return nil, err
 	}
@@ -320,7 +324,9 @@ func (s *Store) UpdateAgent(ctx context.Context, id string, p AgentPatch) (Agent
 			}
 		}
 		_, err := tx.Exec(ctx, `UPDATE members SET name = COALESCE($2, name), handle = COALESCE($3, handle),
-			status = COALESCE($4, status), updated_at = now() WHERE id = $1 AND kind = 'agent'`, id, p.Name, p.Handle, p.Status)
+			status = COALESCE($4, status),
+			deleted_at = CASE WHEN $4 = 'active' THEN NULL ELSE deleted_at END,
+			updated_at = now() WHERE id = $1 AND kind = 'agent'`, id, p.Name, p.Handle, p.Status)
 		if isUnique(err) {
 			return ErrConflict
 		}
@@ -371,7 +377,7 @@ func (s *Store) UpdateAgent(ctx context.Context, id string, p AgentPatch) (Agent
 // open runs. Its messages stay.
 func (s *Store) RetireAgent(ctx context.Context, id string) error {
 	return s.tx(ctx, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `UPDATE members SET status = 'disabled', updated_at = now() WHERE id = $1 AND kind = 'agent'`, id)
+		tag, err := tx.Exec(ctx, `UPDATE members SET status = 'disabled', deleted_at = now(), updated_at = now() WHERE id = $1 AND kind = 'agent'`, id)
 		if err != nil {
 			return err
 		}

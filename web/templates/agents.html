@@ -44,6 +44,12 @@
         <ul class="agent-grid">{{range .Shared}}{{template "agent-card" .}}{{end}}</ul>
       </section>{{end}}
       </div>
+
+      {{if .Deleted}}<details class="card agents-deleted" data-agents-deleted>
+        <summary class="card-head"><h2 class="card-title">Deleted · {{len .Deleted}}</h2></summary>
+        <div class="card-body"><p class="text-muted">Deleted agents are in no room and can't run. Their messages keep their name. Open one to restore it.</p></div>
+        <ul class="rows agents-list agents-list-plain">{{range .Deleted}}{{template "agent-row" .}}{{end}}</ul>
+      </details>{{end}}
       {{end}}
     </div>
   </div>

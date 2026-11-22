@@ -32,7 +32,7 @@
           <p class="hint">What the runner reported about its computer. Each run is told this, with its working directory and sandbox.</p>
         </div>
       </section>{{end}}
-      {{if .Agent.Disabled}}<section class="notice notice-warning" role="status">{{icon "alert"}}<div class="notice-body"><h2 class="notice-title">This agent is disabled.</h2><p>Mentions do not wake it.{{if .CanManage}} Enable it at the bottom of this page.{{end}}</p></div></section>{{end}}
+      {{if .Agent.Deleted}}<section class="notice notice-warning" role="status">{{icon "alert"}}<div class="notice-body"><h2 class="notice-title">This agent was deleted on {{.Agent.Deleted}}.</h2><p>It is in no room and can't run.{{if .CanManage}} Restore it at the bottom of this page, then add it to rooms again.{{end}}</p></div></section>{{else if .Agent.Disabled}}<section class="notice notice-warning" role="status">{{icon "alert"}}<div class="notice-body"><h2 class="notice-title">This agent is disabled.</h2><p>Mentions do not wake it.{{if .CanManage}} Enable it at the bottom of this page.{{end}}</p></div></section>{{end}}
       {{end}}
 
       {{if .CanManage}}{{$f := .Form}}<section class="card" aria-labelledby="a-settings">
@@ -285,14 +285,14 @@
         <div class="card-head"><h2 class="card-title" id="a-danger">Danger zone</h2></div>
         <div class="card-body stack">
           <div class="row spread">
-            <div class="grow measure">{{if .Agent.Disabled}}<h3>Enable this agent</h3><p class="text-muted">Mentions in its rooms wake it again.</p>{{else}}<h3>Disable this agent</h3><p class="text-muted">Mentions stop waking it and its run tokens stop working at once. Its settings and rooms stay.</p>{{end}}</div>
+            <div class="grow measure">{{if .Agent.Deleted}}<h3>Restore this agent</h3><p class="text-muted">It becomes active again, in no room until you add it to some.</p>{{else if .Agent.Disabled}}<h3>Enable this agent</h3><p class="text-muted">Mentions in its rooms wake it again.</p>{{else}}<h3>Disable this agent</h3><p class="text-muted">Mentions stop waking it and its run tokens stop working at once. Its settings and rooms stay.</p>{{end}}</div>
             <form method="post" action="/agents/{{pathEscape .Agent.Handle}}/status">
-              {{if .Agent.Disabled}}<input type="hidden" name="status" value="active"><button class="btn" type="submit">Enable agent</button>{{else}}<input type="hidden" name="status" value="disabled"><button class="btn btn-danger" type="submit">Disable agent</button>{{end}}
+              {{if .Agent.Disabled}}<input type="hidden" name="status" value="active"><button class="btn" type="submit">{{if .Agent.Deleted}}Restore agent{{else}}Enable agent{{end}}</button>{{else}}<input type="hidden" name="status" value="disabled"><button class="btn btn-danger" type="submit">Disable agent</button>{{end}}
             </form>
           </div>
-          <hr class="divider">
+          {{if not .Agent.Deleted}}<hr class="divider">
           <div class="row spread">
-            <div class="grow measure"><h3>Delete this agent</h3><p class="text-muted">Disables it and removes it from every room. Its messages stay.</p></div>
+            <div class="grow measure"><h3>Delete this agent</h3><p class="text-muted">Disables it, removes it from every room, and moves it to Deleted on the Agents page, where it can be restored. Its messages stay.</p></div>
             <details class="confirm">
               <summary class="btn btn-danger">{{icon "trash"}}Delete agent</summary>
               <form class="confirm-body" method="post" action="/agents/{{pathEscape .Agent.Handle}}/delete">
@@ -300,7 +300,7 @@
                 <button class="btn btn-sm btn-danger-solid" type="submit">Delete agent</button>
               </form>
             </details>
-          </div>
+          </div>{{end}}
         </div>
       </section>{{end}}
       {{end}}
