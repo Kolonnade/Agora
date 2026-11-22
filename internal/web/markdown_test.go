@@ -227,3 +227,31 @@ func TestSafeURL(t *testing.T) {
 		}
 	}
 }
+
+// Tables (GitHub style), as agents post them: a header row, a delimiter row
+// and body rows, with inline markup, alignment, an escaped pipe, a pipe in a
+// code span, and a paragraph right before the table.
+func TestMarkdownTable(t *testing.T) {
+	src := "I handed out two tasks.\n| Task | What happened |\n|---|:--:|\n| **0053** Keep files | Asked @james to `a|b` claim it |\n| 0057 | x \\| y |\n\nAfter."
+	got := string(Markdown(src, ""))
+	for _, want := range []string{
+		"<p>I handed out two tasks.</p>",
+		`<div class="md-table"><table><thead><tr><th>Task</th><th style="text-align:center">What happened</th></tr></thead><tbody>`,
+		"<td><strong>0053</strong> Keep files</td>",
+		"<code>a|b</code>",
+		`<td style="text-align:center">x | y</td>`,
+		"</tbody></table></div>",
+		"<p>After.</p>",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	// Raw HTML in a cell stays escaped; a lone pipe line is not a table.
+	if got := string(Markdown("| <b>x</b> |\n|---|\n| <script>1</script> |", "")); strings.Contains(got, "<script>") || strings.Contains(got, "<b>") {
+		t.Errorf("unescaped HTML: %s", got)
+	}
+	if got := string(Markdown("a | b\nnot a table", "")); strings.Contains(got, "<table>") {
+		t.Errorf("table without a delimiter row: %s", got)
+	}
+}

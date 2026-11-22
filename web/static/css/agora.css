@@ -1065,6 +1065,10 @@ body.app { height: 100%; overflow: hidden; overflow: clip; }
 .msg-text { max-width: var(--measure); }
 .msg-text > * + * { margin-top: var(--space-2); }
 .msg-text ul { list-style: disc; padding-left: var(--space-5); }
+.md-table { max-width: 100%; overflow-x: auto; margin: var(--space-2) 0; }
+.md-table table { border-collapse: collapse; font-size: var(--fs-sm); }
+.md-table th, .md-table td { padding: var(--space-1) var(--space-3); border: var(--border-w) solid var(--border); text-align: left; vertical-align: top; }
+.md-table th { background: var(--bg-subtle); font-weight: 600; }
 .msg-text ol { list-style: decimal; padding-left: var(--space-5); }
 /* Code in a message wraps instead of scrolling sideways: a horizontal
    scrollbar on the pre (classic scrollbars in Safari/WebKit) painted past the

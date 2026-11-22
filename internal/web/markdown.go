@@ -11,8 +11,9 @@ import (
 //
 // Everything is escaped first; only a small, fixed set of constructs becomes
 // markup: paragraphs and line breaks, **bold**, *emphasis*, `code`, fenced
-// code blocks, bullet and numbered lists, block quotes, links (http and https
-// only), bare URLs, and @mentions. Headings render as bold paragraphs. Raw
+// code blocks, bullet and numbered lists, block quotes, tables (GitHub
+// style: a header row, a |---| delimiter row, then body rows), links (http
+// and https only), bare URLs, and @mentions. Headings render as bold paragraphs. Raw
 // HTML is never passed through, in any position.
 //
 // me is the reader's handle; a mention of it is highlighted as theirs.
@@ -36,13 +37,14 @@ type mdRenderer struct {
 }
 
 var (
-	reFence   = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})\\s*([^`]*)$")
-	reBullet  = regexp.MustCompile(`^ {0,3}[-*+][ \t]+(.*)$`)
-	reOrdered = regexp.MustCompile(`^ {0,3}(\d{1,9})[.)][ \t]+(.*)$`)
-	reHeading = regexp.MustCompile(`^ {0,3}#{1,6}[ \t]+(.*?)[ \t#]*$`)
-	reQuote   = regexp.MustCompile(`^ {0,3}>[ ]?(.*)$`)
-	reLang    = regexp.MustCompile(`^[A-Za-z0-9_+#.-]{1,24}$`)
-	reMention = regexp.MustCompile(`^@([A-Za-z0-9][A-Za-z0-9_-]{0,30}[A-Za-z0-9_]|[A-Za-z0-9])(?:/([A-Za-z0-9][A-Za-z0-9-]{0,30}[A-Za-z0-9]|[A-Za-z0-9]))?`)
+	reFence    = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})\\s*([^`]*)$")
+	reBullet   = regexp.MustCompile(`^ {0,3}[-*+][ \t]+(.*)$`)
+	reOrdered  = regexp.MustCompile(`^ {0,3}(\d{1,9})[.)][ \t]+(.*)$`)
+	reHeading  = regexp.MustCompile(`^ {0,3}#{1,6}[ \t]+(.*?)[ \t#]*$`)
+	reQuote    = regexp.MustCompile(`^ {0,3}>[ ]?(.*)$`)
+	reLang     = regexp.MustCompile(`^[A-Za-z0-9_+#.-]{1,24}$`)
+	reTableSep = regexp.MustCompile(`^ {0,3}\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$`)
+	reMention  = regexp.MustCompile(`^@([A-Za-z0-9][A-Za-z0-9_-]{0,30}[A-Za-z0-9_]|[A-Za-z0-9])(?:/([A-Za-z0-9][A-Za-z0-9-]{0,30}[A-Za-z0-9]|[A-Za-z0-9]))?`)
 )
 
 const maxQuoteDepth = 4
@@ -117,12 +119,15 @@ func (md *mdRenderer) blocks(b *strings.Builder, lines []string, depth int) {
 			md.blocks(b, inner, depth+1)
 			b.WriteString("</blockquote>\n")
 
+		case isTableStart(lines, i):
+			i = md.table(b, lines, i)
+
 		case reBullet.MatchString(line), reOrdered.MatchString(line):
 			i = md.list(b, lines, i)
 
 		default:
 			var para []string
-			for i < len(lines) && !blank(lines[i]) && (len(para) == 0 || !startsBlock(lines[i])) {
+			for i < len(lines) && !blank(lines[i]) && (len(para) == 0 || !startsBlock(lines[i])) && !isTableStart(lines, i) {
 				para = append(para, strings.TrimSpace(lines[i]))
 				i++
 			}
@@ -519,3 +524,99 @@ func isWordByte(c byte) bool {
 
 // isMentionPrefix mirrors package mention: a mention cannot follow these.
 func isMentionPrefix(c byte) bool { return isWordByte(c) || c == '.' || c == '@' || c == '/' }
+
+// isTableStart: lines[i] is a header row (it has a |) and lines[i+1] is a
+// delimiter row with the same number of cells.
+func isTableStart(lines []string, i int) bool {
+	if i+1 >= len(lines) || !strings.Contains(lines[i], "|") || !reTableSep.MatchString(lines[i+1]) {
+		return false
+	}
+	return len(tableCells(lines[i])) == len(tableCells(lines[i+1]))
+}
+
+// tableCells splits a table row on | outside code spans; \| is a literal |.
+func tableCells(line string) []string {
+	t := strings.TrimSpace(line)
+	t = strings.TrimPrefix(t, "|")
+	if strings.HasSuffix(t, "|") && !strings.HasSuffix(t, "\\|") {
+		t = t[:len(t)-1]
+	}
+	var cells []string
+	var cur strings.Builder
+	ticks := 0
+	for j := 0; j < len(t); j++ {
+		c := t[j]
+		switch {
+		case c == '\\' && j+1 < len(t) && t[j+1] == '|':
+			cur.WriteByte('|')
+			j++
+		case c == '`':
+			n := 1
+			for j+n < len(t) && t[j+n] == '`' {
+				n++
+			}
+			if ticks == 0 {
+				ticks = n
+			} else if ticks == n {
+				ticks = 0
+			}
+			cur.WriteString(t[j : j+n])
+			j += n - 1
+		case c == '|' && ticks == 0:
+			cells = append(cells, strings.TrimSpace(cur.String()))
+			cur.Reset()
+		default:
+			cur.WriteByte(c)
+		}
+	}
+	return append(cells, strings.TrimSpace(cur.String()))
+}
+
+// table renders a table starting at lines[i] and returns the index after it.
+// Body rows run until a blank line or a line without a |; short rows are
+// padded and long ones cut to the header's width.
+func (md *mdRenderer) table(b *strings.Builder, lines []string, i int) int {
+	head := tableCells(lines[i])
+	var align []string
+	for _, d := range tableCells(lines[i+1]) {
+		l, r := strings.HasPrefix(d, ":"), strings.HasSuffix(d, ":")
+		switch {
+		case l && r:
+			align = append(align, "center")
+		case r:
+			align = append(align, "right")
+		default:
+			align = append(align, "")
+		}
+	}
+	cell := func(tag, text string, k int) {
+		b.WriteString("<" + tag)
+		if align[k] != "" {
+			b.WriteString(` style="text-align:` + align[k] + `"`)
+		}
+		b.WriteString(">")
+		b.WriteString(md.inline(text, true))
+		b.WriteString("</" + tag + ">")
+	}
+	b.WriteString(`<div class="md-table"><table><thead><tr>`)
+	for k, h := range head {
+		cell("th", h, k)
+	}
+	b.WriteString("</tr></thead><tbody>")
+	i += 2
+	for i < len(lines) && !blank(lines[i]) && strings.Contains(lines[i], "|") {
+		row := tableCells(lines[i])
+		b.WriteString("<tr>")
+		for k := range head {
+			v := ""
+			if k < len(row) {
+				v = row[k]
+			}
+			cell("td", v, k)
+		}
+		b.WriteString("</tr>")
+		i++
+	}
+	b.WriteString("</tbody></table></div>\n")
+	return i
+}
