@@ -28,7 +28,8 @@ const helpRunner = `usage: kolo runner [--profile name] [--name NAME] [--concurr
                    [--pass-env NAME ...] [--no-full-from-others=false] [--unsandboxed-shell]
                    [--workspace DIR] [--workspace-for HANDLE=DIR ...] [--workspace-deny GLOB ...] [--workspace-allow GLOB ...]
                    [--codex-network] [--allow-host HOST ...] [--outer-sandbox=false]
-                   [--sandbox-read PATH ...] [--sandbox-write PATH ...]
+                   [--sandbox-read PATH ...] [--sandbox-write PATH ...] [--tool-preset NAME ...]
+                   [--broker] [--broker-command JSON ...] [--broker-max-calls 30]
                    [--print-launchd | --print-systemd]
        kolo runner reload [--profile name] [--no-wait]
        kolo runner status [--profile name] [--json]
@@ -112,6 +113,26 @@ to the CLIs' own sandboxes (Codex can then read your home folder). Linux
 has no network filtering. --sandbox-read and --sandbox-write open more home
 paths.
 
+Tools. --tool-preset npm,pip,go,cargo,gem,brew (or all) makes those tools
+work inside the sandbox for agents with a shell: their caches and install
+prefixes move into the agent's scratch directory, their registries join the
+proxy's allow list, and the shared caches in your home folder become read
+only. Homebrew's prefix becomes read only too (brew install changes the
+machine). No preset passes a credential.
+
+Broker (off by default). --broker runs the commands you allow outside the
+sandbox for your own agents, through two MCP tools (list_authorized,
+run_authorized), so credentialed CLIs such as aws or gh work without the
+agent ever seeing ~/.aws or a token. Allow commands with --broker-command
+JSON (argv fixed, whole-argument {placeholders} each checked against a
+pattern, values never starting with "-"; env, pass_env, agents, timeout,
+cwd), saved with kolo config set --runner-broker-command, and approve a
+repository's .agora/config.json scripts with kolo broker allow. No shell,
+a small environment, a timeout, capped and redacted output; only runs the
+owner or the owner's agents started; at most --broker-max-calls (30) a
+run. Every call, refused ones too, goes to <dir>/.broker/audit.jsonl
+(kolo broker log). See docs/broker.md.
+
 --no-full-from-others (on by default) runs an agent with full access at
 workspace access when someone other than its owner, or the owner's own
 agents, woke it; --no-full-from-others=false keeps full access and logs a
@@ -144,11 +165,16 @@ type runnerOpts struct {
 	rts, envs, passEnv, agentEnv, agentSecret   list
 	wsFor, wsDeny, wsAllow                      list
 	allowHosts, sbRead, sbWrite                 list
+	broker                                      *bool
+	brokerMax                                   *int
+	brokerCmds, toolPresets                     list
 
 	// Checked and derived values (check).
 	to, drainTo time.Duration
 	only        []string
 	agentEnvMap map[string][]string
+	brokerCmd   []runner.BrokerCommand
+	presets     []string
 }
 
 func newRunnerFlags() (*flags, *runnerOpts) {
@@ -180,6 +206,10 @@ func newRunnerFlags() (*flags, *runnerOpts) {
 	f.Var(&o.sbRead, "sandbox-read", "another home path the outer sandbox lets CLIs read (repeatable)")
 	f.Var(&o.sbWrite, "sandbox-write", "another home path the outer sandbox lets CLIs read and write (repeatable)")
 	o.gitStatus = f.Bool("git-status", true, "report the git status of agents' checkouts of their room's repository (see kolo config set --repo-path)")
+	o.broker = f.Bool("broker", false, "run the commands you allow (--broker-command, approved .agora/config.json scripts) outside the sandbox for your agents")
+	f.Var(&o.brokerCmds, "broker-command", `a command agents may run through the broker, as JSON: {"name":"aws_whoami","argv":["aws","sts","get-caller-identity"]} (repeatable)`)
+	o.brokerMax = f.Int("broker-max-calls", runner.DefaultBrokerMaxCalls, "most broker calls in one run")
+	f.Var(&o.toolPresets, "tool-preset", "make a tool work inside the sandbox: npm, pip, go, cargo, gem, brew or all (repeatable or comma-separated)")
 	o.launchd = f.Bool("print-launchd", false, "print a launchd LaunchAgent plist")
 	o.systemd = f.Bool("print-systemd", false, "print a systemd user unit")
 	return f, o
@@ -281,6 +311,26 @@ func (o *runnerOpts) check() error {
 		if err := runner.CheckWorkspaceAllow(g); err != nil {
 			return usagef("--workspace-allow: %v", err)
 		}
+	}
+	o.brokerCmd = nil
+	seen := map[string]bool{}
+	for _, v := range o.brokerCmds {
+		c, err := runner.ParseBrokerCommand(v)
+		if err != nil {
+			return usagef("--broker-command: %v", err)
+		}
+		if seen[c.Name] {
+			return usagef("--broker-command: %s is given twice", c.Name)
+		}
+		seen[c.Name] = true
+		o.brokerCmd = append(o.brokerCmd, *c)
+	}
+	if *o.brokerMax < 1 {
+		return usagef("--broker-max-calls must be at least 1")
+	}
+	var err2 error
+	if o.presets, err2 = runner.ParseToolPresets(o.toolPresets); err2 != nil {
+		return usagef("--tool-preset: %v", err2)
 	}
 	return nil
 }
@@ -461,6 +511,7 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 		Outer:          mech,
 		SandboxRead:    expand(o.sbRead),
 		SandboxWrite:   expand(o.sbWrite),
+		ToolPresets:    o.presets,
 		Home:           home,
 		Logf:           func(format string, args ...any) { logger.Printf(format, args...) },
 		UpdateAvailable: func(ctx context.Context) (bool, error) {
@@ -474,6 +525,13 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 	if o.to == 0 {
 		r.Timeout = 24 * time.Hour
 	}
+	if *o.broker || len(o.brokerCmd) > 0 {
+		approvals, err := brokerApprovalsPath(a)
+		if err != nil {
+			return err
+		}
+		r.Broker = &runner.Broker{Enabled: *o.broker, Commands: o.brokerCmd, Approvals: approvals, MaxCalls: *o.brokerMax}
+	}
 	logger.Printf("%s as profile %q at %s", n, res.Name, res.URL)
 	if w := plainHTTPWarning(res.URL); w != "" {
 		logger.Printf("%s", w)
@@ -486,6 +544,20 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 	}
 	if len(o.passEnv) > 0 {
 		logger.Printf("passing %s to agents with full access", strings.Join(o.passEnv, ", "))
+	}
+	if len(o.presets) > 0 {
+		logger.Printf("tool presets: %s (caches in each agent's scratch directory, registries allowed)", strings.Join(o.presets, ", "))
+	}
+	switch {
+	case r.Broker != nil && r.Broker.Enabled:
+		var names []string
+		for _, c := range o.brokerCmd {
+			names = append(names, c.Name)
+		}
+		logger.Printf("broker: on; commands: %s; repository scripts approved with kolo broker allow (%s); audit log %s",
+			orNone(names), r.Broker.Approvals, runner.AuditPath(orDefaultDir(d)))
+	case r.Broker != nil:
+		logger.Printf("broker: off (--broker-command given without --broker): no command runs")
 	}
 	if saved != nil && len(saved.Flags) > 0 {
 		logger.Printf("saved settings: %s", savedFlagsString(saved.Flags))

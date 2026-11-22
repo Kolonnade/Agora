@@ -212,6 +212,7 @@ func init() {
 		"runner":   {cmdRunner, helpRunner},
 		"agents":   {cmdAgents, helpAgents},
 		"git":      {cmdGit, helpGit},
+		"broker":   {cmdBroker, helpBroker},
 	}
 }
 
@@ -271,6 +272,7 @@ Agents
   mcp                              stdio MCP server with Agora's tools and Claude Code channel push
   daemon                           run each profile's configured command for every inbox item; mirror tasks
   runner                           run hosted agents (Claude Code, Codex, OpenCode) for Agora
+  broker allow|list|log            approve a repository's .agora/config.json scripts for the runner's broker
   agents activity                  what your hosted agents are doing now: running, queued, idle
   agents profiles|use <agent>      an agent's profiles; switch its active one (use <agent> <profile>)
 

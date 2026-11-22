@@ -75,6 +75,14 @@ type Jail struct {
 	// Allow are absolute globs inside the workspace that Deny and NoWrite
 	// do not cover (--workspace-allow).
 	Allow []string
+	// ReadOnly are absolute paths (files or directories) never writable,
+	// whatever else allows them: a repository's .agora folder and approved
+	// scripts, Homebrew's prefix under the brew preset (0022).
+	ReadOnly []string
+	// Hide are absolute paths never readable or writable, wherever they
+	// are: the broker's audit log and script copies, and the approvals
+	// file (0022).
+	Hide []string
 	// ProxyPort, when set, limits network traffic to this machine: the CLI
 	// reaches the internet only through the runner's proxy on this port.
 	ProxyPort int
@@ -121,6 +129,12 @@ func (j *Jail) Seatbelt() string {
 	for _, f := range withCanonical(j.ROFiles) {
 		w(fmt.Sprintf(`(allow file-read* (literal "%s"))`, sbQuote(f)))
 	}
+	for _, p := range withCanonical(j.ReadOnly) {
+		w(fmt.Sprintf(`(deny file-write* (subpath "%s"))`, sbQuote(p)))
+	}
+	for _, p := range withCanonical(j.Hide) {
+		w(fmt.Sprintf(`(deny file-read* file-write* (subpath "%s"))`, sbQuote(p)))
+	}
 	if j.ProxyPort > 0 {
 		w("(deny network-outbound)")
 		w(`(allow network-outbound (remote ip "localhost:*"))`)
@@ -150,6 +164,21 @@ func (j *Jail) Bwrap(existingDenied []string) []string {
 		}
 	}
 	for _, p := range existingDenied {
+		if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+			a = append(a, "--tmpfs", p)
+		} else if err == nil {
+			a = append(a, "--ro-bind", "/dev/null", p)
+		}
+	}
+	for _, p := range j.ReadOnly {
+		if exists(p) {
+			a = append(a, "--ro-bind", p, p)
+		}
+	}
+	for _, p := range j.Hide {
+		if within(p, j.Home) && !slices.ContainsFunc(append(slices.Clone(j.RW), j.RO...), func(b string) bool { return within(p, b) }) {
+			continue // the home folder is an empty tmpfs: already hidden
+		}
 		if fi, err := os.Stat(p); err == nil && fi.IsDir() {
 			a = append(a, "--tmpfs", p)
 		} else if err == nil {

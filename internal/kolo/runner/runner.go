@@ -68,6 +68,11 @@ type Runner struct {
 	// its files directory: per file, and in all (defaults DefaultFileLimit
 	// and DefaultFilesLimit).
 	FileLimit, FilesLimit int64
+	// Broker runs the commands the owner allowed outside the sandbox
+	// (0022, broker.go); nil or not Enabled offers none.
+	Broker *Broker
+	// ToolPresets are the in-sandbox tool presets (presets.go), e.g. npm.
+	ToolPresets []string
 
 	// Workspace is the directory agents work in (the owner's repositories,
 	// e.g. ~/Developer); "" keeps each agent in its private work
@@ -1018,6 +1023,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	r.noteURL(run)
 	agentNames, agentSet := r.agentEnvFor(run)
 	env := setEnv(CleanEnv(r.Environ, EnvOptions{Runtime: rt, Extra: r.ExtraEnv, Pass: r.PassEnv, Full: run.access() == AccessFull, Agent: agentNames}), agentSet)
+	env = setEnv(env, r.presetEnv(run, work))
 	codexHome := codexHome(r.Detector.home(), env)
 	codexEnvHome := codexHome
 	if rt == Codex {
@@ -1577,7 +1583,7 @@ func (r *Runner) netHosts(run *Run, rt string) []string {
 	if access == AccessWorkspace && rt != Codex {
 		hosts = append(hosts, gitHosts...)
 	}
-	return append(hosts, r.AllowHosts...)
+	return append(append(hosts, r.AllowHosts...), r.presetHosts(run)...)
 }
 
 // confine wraps an invocation in the outer sandbox and starts the run's
@@ -1596,6 +1602,8 @@ func (r *Runner) confine(run *Run, rt string, inv *Invocation, ws *Workspace, st
 	if run.access() == AccessFull || !ws.Shared {
 		j.NoWrite = nil
 	}
+	r.presetJail(run, j, ws.Scratch)
+	r.brokerJail(j, ws)
 	cleanup := func() {}
 	hosts := r.netHosts(run, rt)
 	if r.Outer == "seatbelt" && !slices.Contains(hosts, "*") {

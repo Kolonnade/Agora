@@ -55,6 +55,9 @@ func (r *Runner) serveMCP(ctx context.Context, run *Run, files *runFiles) (*loca
 	if files != nil && slices.Contains(scopes, "assets:read") {
 		addFetchFile(srv, c, files)
 	}
+	if br := r.brokerFor(run); br != nil {
+		addBrokerTools(srv, br)
+	}
 	return startLocalMCP(srv, run.Token)
 }
 
