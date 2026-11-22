@@ -1365,6 +1365,54 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .activity-row .row-title .pill { margin-left: var(--space-1); }
 .activity-row .row-sub + .row-sub { margin-top: 2px; }
 .activity-row .row-side { flex-wrap: wrap; justify-content: flex-end; }
+/* Agents list or grid (0039). Both views are rendered; data-view on the
+   wrapper picks one, so the toggle switches in place. */
+.tabs-bar { display: flex; align-items: flex-end; border-bottom: var(--border-w) solid var(--border); }
+.tabs-bar > .tabs-page { flex: 1 1 auto; min-width: 0; border-bottom: 0; }
+.view-toggle { display: flex; flex: none; margin-bottom: var(--space-1); margin-left: var(--space-3); }
+.view-toggle > * + * { margin-left: var(--space-1); }
+.view-toggle .icon-btn[aria-current="true"] { border-color: var(--border-strong); background: var(--bg-panel); color: var(--text); }
+.agents-views[data-view="grid"] .agents-list,
+.agents-views:not([data-view="grid"]) .agent-grid { display: none; }
+.agent-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  grid-gap: var(--space-3); gap: var(--space-3);
+  padding: var(--space-4);
+}
+.agent-grid > li { display: flex; min-width: 0; }
+.agent-card {
+  display: flex; flex-direction: column; align-items: center; flex: 1 1 auto; min-width: 0;
+  padding: var(--space-4) var(--space-3);
+  border: var(--border-w) solid var(--border); border-radius: var(--radius-lg);
+  background: var(--bg-panel); color: var(--text); text-align: center; text-decoration: none;
+  transition: border-color var(--dur) var(--ease), background-color var(--dur) var(--ease);
+}
+.agent-card:hover { border-color: var(--border-strong); background: var(--bg-page); }
+.agent-card:focus { outline: 2px solid var(--accent); outline-offset: 2px; text-decoration: none; }
+.agent-card > * + * { margin-top: var(--space-1); }
+.agent-card > .avatar { margin-bottom: var(--space-2); }
+.agent-card > .avatar-agent > img { border-radius: var(--radius-lg); }
+.agent-card > .avatar { border-radius: var(--radius-lg); }
+.agent-card > .avatar-xl { font-size: var(--fs-2xl); }
+.agent-card > .pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.agent-card-name { max-width: 100%; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-card-handle { max-width: 100%; color: var(--text-muted); font-family: var(--font-mono); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-card-role {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  max-width: 100%; color: var(--text-muted); font-size: var(--fs-sm); line-height: var(--lh);
+}
+.agent-card-meta { display: flex; flex-direction: column; align-items: center; margin-top: var(--space-2); }
+.agent-card-meta > * + * { margin-top: var(--space-1); }
+.agent-card.is-disabled .agent-card-name { color: var(--text-muted); }
+@media (min-width: 1101px) {
+  .agent-grid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+  .agent-card > .avatar-xl { width: 120px; height: 120px; }
+}
+@media (max-width: 800px) {
+  .agent-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: var(--space-3); }
+  .agent-card { padding: var(--space-3) var(--space-2); }
+}
+@media (prefers-reduced-motion: reduce) { .agent-card { transition: none; } }
 .busy-badge { margin-left: var(--space-1); text-decoration: none; }
 .busy-badge:hover { text-decoration: underline; }
 @media (max-width: 800px) {

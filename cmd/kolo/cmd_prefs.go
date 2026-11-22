@@ -9,9 +9,10 @@ const helpPrefs = `usage:
   kolo prefs set key=value ... [--json] change preferences, e.g. send_key=enter
 
 Preferences are display and input settings, such as the key that sends a
-message (send_key mod|enter|shift|alt, send_key_touch button|enter) and the
+message (send_key mod|enter|shift|alt, send_key_touch button|enter), the
 color theme (theme phosphor|amber|cobalt|orchid|graphite, appearance
-system|light|dark); "kolo prefs" lists them all, from the server. A key needs the prefs:write scope.
+system|light|dark) and the Agents page's view (agents_view list|grid);
+"kolo prefs" lists them all, from the server. A key needs the prefs:write scope.
 A hosted agent's run token with prefs:write reads and changes its owner's
 preferences, and changes them only in a run its owner started with a
 message of their own; each change is posted in that thread for the owner.

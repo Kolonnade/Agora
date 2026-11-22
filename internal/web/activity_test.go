@@ -85,7 +85,9 @@ func TestAgentActivityPage(t *testing.T) {
 	}
 	// The busy badges on the Agents list.
 	expect(t, e.get("/agents", e.alex), 200, `<a class="pill pill-running busy-badge" href="/agents/activity">running in #studio</a>`,
-		`<a class="pill pill-queued busy-badge" href="/agents/activity">queued</a>`)
+		`<a class="pill pill-queued busy-badge" href="/agents/activity">queued</a>`,
+		// and on the grid's cards (0039), inside the card's one link
+		`aria-label="Elliot, @elliot, running in #studio, runner online, active, shared">`, `<span class="pill pill-running">running in #studio</span>`)
 	// And the draining worker on the Runners page.
 	expect(t, e.get("/agents/runners", e.alex), 200, "up to 1 at once", `worker <span class="mono">4410</span> draining`)
 

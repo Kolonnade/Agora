@@ -550,6 +550,9 @@ The whole box takes the focus ring. The hint is hidden at phone width and inside
 
 - `.card` with optional `.card-head` (holding a `.card-title` in mono caps), `.card-body`, `.card-foot`. `.card.card-danger` is the danger zone.
 - `.rows`: a list of rows inside a card (members, invitations, the mockup index). Each `li` has an optional `.avatar`, a `.row-main` with `.row-title` and `.row-sub`, and a `.row-side` for tags and actions.
+- `.agent-grid` of `.agent-card`s: the Agents page's grid view (0039). The grid is `auto-fill` with cards at least 180px wide (200px over 1100px), and two columns at phone width. Each card is one link with an `aria-label` that names the agent and its state. Inside: an `.avatar-xl` (96px, 120px on wide screens, from the stored 256px image), `.agent-card-name`, `.agent-card-handle`, `.agent-card-role` (cut off at two lines with `-webkit-line-clamp`, which Safari 12 has), a busy pill when there is one, and `.agent-card-meta` (runner and status). Both views are rendered, and `data-view="list|grid"` on the `.agents-views` wrapper hides one, so the `.view-toggle` (two `.icon-btn` links, the chosen one `aria-current="true"`) switches in place with script and saves the `agents_view` pref through `?view=` without it.
+- `.tabs.tabs-page`: the tab row under a page head (Agents, Activity, Runners). `.tabs-bar` puts controls such as the `.view-toggle` at its right.
+- State pills on the agents activity page (0038): `.pill-running` and `.pill-busy` (info), `.pill-queued` and `.pill-draining` (warning), `.pill-idle` (accent), `.pill-offline` and `.pill-disabled` (muted). The word is the API value.
 - `.facts`: a `dl` of label and value pairs (storage details).
 - `.table` inside `.table-wrap`. Add `.table-stack` and a `data-label` on every `td` to turn rows into labelled blocks at phone width. `tr.is-revoked` mutes a row. `.cell-action` right-aligns the last cell.
 - `.notice` with `.notice-success`, `.notice-warning`, `.notice-danger`: an icon, then `.notice-body` with a `.notice-title` and text. Use `role="status"` for confirmations and `role="alert"` for errors. Notices sit at the top of `.page-inner`; they are part of the page, not floating toasts.
@@ -602,7 +605,7 @@ Icons live in `web/static/icons/*.svg`: 16×16 view box, 1.5px stroke, round cap
 
 Do not use an external `<use href>` sprite; old Safari handles it poorly. Icons are always decorative (`aria-hidden`); the control's name comes from its text or `aria-label`.
 
-Set: `agent` (a chip, for anything done with a key), `alert`, `arrow-left`, `check`, `clock`, `copy`, `download`, `file`, `hash` (room), `image`, `key`, `lock`, `menu`, `paperclip`, `plus`, `reply` (thread), `send`, `settings`, `sign-out`, `task`, `trash`, `users`, `x`. Draw new ones on the same grid and stroke.
+Set: `agent` (a chip, for anything done with a key), `alert`, `arrow-left`, `check`, `clock`, `copy`, `download`, `file`, `grid` (grid view), `hash` (room), `image`, `key`, `list` (list view), `lock`, `menu`, `paperclip`, `plus`, `reply` (thread), `send`, `settings`, `sign-out`, `task`, `trash`, `users`, `x`. Draw new ones on the same grid and stroke.
 
 ## 6. Voice and microcopy
 

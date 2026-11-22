@@ -251,15 +251,31 @@ type agentsData struct {
 	// Offline is set when one of the viewer's active agents has no runner
 	// online, to point at the runners page.
 	Offline bool
+	// View is "list" or "grid" (0039): the viewer's agents_view pref.
+	View string
 }
 
 func (u *UI) agentsPage(w http.ResponseWriter, r *http.Request, v *viewer) {
+	// The List and Grid toggle is a pair of links, so it works without
+	// JavaScript: ?view= saves the pref and comes back to the page.
+	view := r.URL.Query().Get("view")
+	if view == "list" || view == "grid" {
+		if res := u.apiCall(r, "PATCH", "/api/v1/me/prefs", map[string]string{"agents_view": view}); res.OK() {
+			http.Redirect(w, r, "/agents", http.StatusSeeOther)
+			return
+		}
+	} else {
+		view = store.DefaultPrefs.AgentsView
+		if prefs, err := u.st.Prefs(r.Context(), v.M.ID); err == nil && prefs.AgentsView != "" {
+			view = prefs.AgentsView
+		}
+	}
 	side, _, err := u.sidebar(r.Context(), v, "", "agents")
 	if err != nil {
 		u.serverError(w, r, err)
 		return
 	}
-	d := &agentsData{}
+	d := &agentsData{View: view}
 	agents, res := u.listAgents(r)
 	if !res.OK() {
 		d.Error = "Agora could not list agents: " + res.Message()

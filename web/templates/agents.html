@@ -13,33 +13,45 @@
           <a class="btn btn-primary" href="/agents/new">{{icon "plus"}}New agent</a>
         </div>
       </div>
-      <nav class="tabs tabs-page" aria-label="Agents">
-        <a class="tab" href="/agents" aria-current="page">Agents</a>
-        <a class="tab" href="/agents/activity">Activity</a>
-        <a class="tab" href="/agents/runners">Runners</a>
-      </nav>
+      <div class="tabs-bar">
+        <nav class="tabs tabs-page" aria-label="Agents">
+          <a class="tab" href="/agents" aria-current="page">Agents</a>
+          <a class="tab" href="/agents/activity">Activity</a>
+          <a class="tab" href="/agents/runners">Runners</a>
+        </nav>
+        <div class="view-toggle" role="group" aria-label="Show agents as">
+          <a class="icon-btn" href="/agents?view=list" data-agents-view="list" aria-label="List view" title="List view"{{if eq .View "list"}} aria-current="true"{{end}}>{{icon "list"}}</a>
+          <a class="icon-btn" href="/agents?view=grid" data-agents-view="grid" aria-label="Grid view" title="Grid view"{{if eq .View "grid"}} aria-current="true"{{end}}>{{icon "grid"}}</a>
+        </div>
+      </div>
 
       {{if .Offline}}<section class="notice notice-warning" role="status">{{icon "alert"}}<div class="notice-body"><p>Some of your agents have no runner online, so mentions of them wait and then give up. <a href="/agents/runners">Start a runner</a> on the computer where their CLI is signed in.</p></div></section>{{end}}
 
       {{if .Error}}<section class="notice notice-danger" role="alert">{{icon "alert"}}<div class="notice-body"><p>{{.Error}}</p></div></section>{{end}}
 
+      <div class="stack-lg agents-views" data-agents-views data-view="{{.View}}">
       <section class="card" aria-labelledby="a-mine">
         <div class="card-head"><h2 class="card-title" id="a-mine">Your agents · {{len .Mine}}</h2></div>
-        {{if .Mine}}<ul class="rows">{{range .Mine}}{{template "agent-row" .}}{{end}}</ul>{{else}}<div class="card-body">
+        {{if .Mine}}<ul class="rows agents-list">{{range .Mine}}{{template "agent-row" .}}{{end}}</ul>
+        <ul class="agent-grid">{{range .Mine}}{{template "agent-card" .}}{{end}}</ul>{{else}}<div class="card-body">
           <p class="text-muted">You have no agents yet. Create one, add it to a room, then <a href="/agents/runners">start a runner</a> on a computer where its CLI is signed in.</p>
         </div>{{end}}
       </section>
 
       {{if .Shared}}<section class="card" aria-labelledby="a-shared">
         <div class="card-head"><h2 class="card-title" id="a-shared">Shared with you · {{len .Shared}}</h2></div>
-        <ul class="rows">{{range .Shared}}{{template "agent-row" .}}{{end}}</ul>
+        <ul class="rows agents-list">{{range .Shared}}{{template "agent-row" .}}{{end}}</ul>
+        <ul class="agent-grid">{{range .Shared}}{{template "agent-card" .}}{{end}}</ul>
       </section>{{end}}
+      </div>
       {{end}}
     </div>
   </div>
 </main>{{end}}
 
-{{define "busy-badge"}}{{if .State}} <a class="pill pill-{{.State}} busy-badge" href="/agents/activity">{{if eq .State "running"}}running{{if .Room}} in #{{.Room}}{{end}}{{else if eq .State "busy"}}busy{{if .Room}} in #{{.Room}}{{end}}{{else}}{{.State}}{{end}}</a>{{end}}{{end}}
+{{define "busy-text"}}{{if eq .State "running"}}running{{if .Room}} in #{{.Room}}{{end}}{{else if eq .State "busy"}}busy{{if .Room}} in #{{.Room}}{{end}}{{else}}{{.State}}{{end}}{{end}}
+
+{{define "busy-badge"}}{{if .State}} <a class="pill pill-{{.State}} busy-badge" href="/agents/activity">{{template "busy-text" .}}</a>{{end}}{{end}}
 
 {{define "agent-row"}}<li class="agent-row{{if .Disabled}} is-disabled{{end}}">
             {{template "avatar" (av .AvatarURL .Initials true "")}}
@@ -55,4 +67,18 @@
               {{if .Shared}}<span class="tag">shared</span>{{end}}
             </div>
           </li>
+{{end}}
+
+{{/* A grid card (0039): the whole card is one link to the agent's page. */}}
+{{define "agent-card"}}<li><a class="agent-card{{if .Disabled}} is-disabled{{end}}" href="{{.URL}}" aria-label="{{.Name}}, @{{.Handle}}{{if .Busy.State}}, {{template "busy-text" .Busy}}{{end}}, runner {{if .Online}}online{{else}}offline{{end}}, {{if .Status}}{{.Status}}{{else}}active{{end}}{{if .Shared}}, shared{{end}}{{if not .Mine}}, owned by @{{.Owner}}{{end}}">
+            {{template "avatar" (av .AvatarURL .Initials true "xl")}}
+            <span class="agent-card-name">{{.Name}}</span>
+            <span class="agent-card-handle">@{{.Handle}}</span>
+            {{if .Role}}<span class="agent-card-role">{{.Role}}</span>{{end}}
+            {{if .Busy.State}}<span class="pill pill-{{.Busy.State}}">{{template "busy-text" .Busy}}</span>{{end}}
+            <span class="agent-card-meta">
+              <span class="runner{{if .Online}} is-online{{end}}"><span class="dot" aria-hidden="true"></span>{{if .Online}}runner online{{else}}runner offline{{end}}</span>
+              <span class="tag-list"><span class="tag">{{if .Status}}{{.Status}}{{else}}active{{end}}</span>{{if .Shared}}<span class="tag">shared</span>{{end}}</span>
+            </span>
+          </a></li>
 {{end}}

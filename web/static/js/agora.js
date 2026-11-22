@@ -1316,6 +1316,30 @@
     window.setInterval(function () { if (!d.hidden) { refreshActivity(0); } }, 30000);
   }
 
+  // ── agents list or grid (0039) ─────────────────────────────────────────
+  // The toggle is a pair of links (/agents?view=grid saves the pref without
+  // script); with fetch, the view switches in place and the pref is saved
+  // in the background.
+  var agentsViews = $('[data-agents-views]');
+  function applyAgentsView(v) {
+    if (!agentsViews || (v !== 'list' && v !== 'grid')) { return; }
+    agentsViews.setAttribute('data-view', v);
+    each($$('[data-agents-view]'), function (a) {
+      if (attr(a, 'data-agents-view') === v) { a.setAttribute('aria-current', 'true'); } else { a.removeAttribute('aria-current'); }
+    });
+  }
+  if (agentsViews && hasFetch) {
+    each($$('[data-agents-view]'), function (a) {
+      on(a, 'click', function (e) {
+        var v = attr(a, 'data-agents-view');
+        e.preventDefault();
+        if (attr(agentsViews, 'data-view') === v) { return; }
+        applyAgentsView(v);
+        api('PATCH', '/api/v1/me/prefs', { agents_view: v }, function () {});
+      });
+    });
+  }
+
   // ── tasks ──────────────────────────────────────────────────────────────
   function updateTask(t) {
     each($$('[data-task-id="' + t.id + '"]'), function (el) {
@@ -1638,6 +1662,7 @@
           });
           each(sendKeyWatchers, function (fn) { fn(); });
           applyTheme(data.prefs.theme, data.prefs.appearance);
+          applyAgentsView(data.prefs.agents_view);
         }
         break;
       case 'inbox.item':

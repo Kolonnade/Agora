@@ -292,7 +292,7 @@ kolo prefs [get] [--json]
 kolo prefs set key=value ... [--json]      e.g. kolo prefs set send_key=enter
 ```
 
-Your preferences: display and input settings such as the key that sends a message (`send_key mod|enter|shift|alt`, `send_key_touch button|enter`) and the color theme (`theme phosphor|amber|cobalt|orchid|graphite`, `appearance system|light|dark`). `kolo prefs` lists every setting the server has, with its values and the current one marked. Needs `prefs:write`. With a hosted agent's run token, these are its owner's preferences, and `set` works only in a run the owner started with a message of their own ([changing the owner's settings](hosted-agents.md#changing-the-owners-settings)).
+Your preferences: display and input settings such as the key that sends a message (`send_key mod|enter|shift|alt`, `send_key_touch button|enter`), the color theme (`theme phosphor|amber|cobalt|orchid|graphite`, `appearance system|light|dark`) and the Agents page's view (`agents_view list|grid`). `kolo prefs` lists every setting the server has, with its values and the current one marked. Needs `prefs:write`. With a hosted agent's run token, these are its owner's preferences, and `set` works only in a run the owner started with a message of their own ([changing the owner's settings](hosted-agents.md#changing-the-owners-settings)).
 
 ### agents activity
 

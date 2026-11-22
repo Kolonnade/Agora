@@ -24,10 +24,13 @@ type Prefs struct {
 	// Appearance picks the theme's light or dark version: "system" (follow
 	// the device, the default), "light" or "dark".
 	Appearance string `json:"appearance"`
+	// AgentsView is how the Agents page shows agents: "list" (the
+	// default) or "grid", cards with large avatars (0039).
+	AgentsView string `json:"agents_view"`
 }
 
 // DefaultPrefs apply until a person changes them.
-var DefaultPrefs = Prefs{SendKey: "mod", SendKeyTouch: "button", Theme: "phosphor", Appearance: "system"}
+var DefaultPrefs = Prefs{SendKey: "mod", SendKeyTouch: "button", Theme: "phosphor", Appearance: "system", AgentsView: "list"}
 
 // PrefValue is one value a setting may take.
 type PrefValue struct {
@@ -87,6 +90,14 @@ var PrefSettings = []PrefSetting{
 			{"dark", "Always dark"},
 		},
 		field: func(p *Prefs) *string { return &p.Appearance },
+	},
+	{
+		Key: "agents_view", Description: "How the Agents page shows agents", Default: DefaultPrefs.AgentsView,
+		Values: []PrefValue{
+			{"list", "A list with each agent's model, rooms and runner"},
+			{"grid", "A grid of cards with large avatars"},
+		},
+		field: func(p *Prefs) *string { return &p.AgentsView },
 	},
 }
 
@@ -170,8 +181,8 @@ func ValidSendKey(k string, touch bool) bool {
 // Prefs returns a member's preferences, or the defaults.
 func (s *Store) Prefs(ctx context.Context, memberID string) (Prefs, error) {
 	p := DefaultPrefs
-	err := s.Pool.QueryRow(ctx, `SELECT send_key, send_key_touch, theme, appearance FROM member_prefs WHERE member_id = $1`, memberID).
-		Scan(&p.SendKey, &p.SendKeyTouch, &p.Theme, &p.Appearance)
+	err := s.Pool.QueryRow(ctx, `SELECT send_key, send_key_touch, theme, appearance, agents_view FROM member_prefs WHERE member_id = $1`, memberID).
+		Scan(&p.SendKey, &p.SendKeyTouch, &p.Theme, &p.Appearance, &p.AgentsView)
 	if err == pgx.ErrNoRows {
 		return DefaultPrefs, nil
 	}
@@ -182,10 +193,13 @@ func (s *Store) Prefs(ctx context.Context, memberID string) (Prefs, error) {
 // update their composers and colors without a reload.
 func (s *Store) SetPrefs(ctx context.Context, memberID string, p Prefs) (Prefs, error) {
 	err := s.tx(ctx, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `INSERT INTO member_prefs (member_id, send_key, send_key_touch, theme, appearance) VALUES ($1, $2, $3, $4, $5)
+		if p.AgentsView == "" {
+			p.AgentsView = DefaultPrefs.AgentsView
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO member_prefs (member_id, send_key, send_key_touch, theme, appearance, agents_view) VALUES ($1, $2, $3, $4, $5, $6)
 			ON CONFLICT (member_id) DO UPDATE SET send_key = EXCLUDED.send_key, send_key_touch = EXCLUDED.send_key_touch,
-				theme = EXCLUDED.theme, appearance = EXCLUDED.appearance, updated_at = now()`,
-			memberID, p.SendKey, p.SendKeyTouch, p.Theme, p.Appearance)
+				theme = EXCLUDED.theme, appearance = EXCLUDED.appearance, agents_view = EXCLUDED.agents_view, updated_at = now()`,
+			memberID, p.SendKey, p.SendKeyTouch, p.Theme, p.Appearance, p.AgentsView)
 		if err != nil {
 			return err
 		}
