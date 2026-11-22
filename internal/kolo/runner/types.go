@@ -87,12 +87,15 @@ type Run struct {
 	MCPURL string    `json:"mcp_url"`
 
 	// Set by the runner's policy (see policy.go), not by Agora.
-	effAccess string          // the access the CLI really gets
-	ownAgents map[string]bool // ids of the owner's agents (from the heartbeat)
-	ws        *Workspace      // where the CLI works (nil: the private work directory)
-	baseSeq   int64           // the room's last seq when the CLI started
-	tasksDir  string          // where the room's team's tasks are mirrored ("" for none)
-	seen      map[string]bool // messages the resumed CLI session already has (nil: use lastSeq)
+	effAccess string            // the access the CLI really gets
+	ownAgents map[string]bool   // ids of the owner's agents (from the heartbeat)
+	ws        *Workspace        // where the CLI works (nil: the private work directory)
+	baseSeq   int64             // the room's last seq when the CLI started
+	tasksDir  string            // where the room's team's tasks are mirrored ("" for none)
+	seen      map[string]bool   // messages the resumed CLI session already has (nil: use lastSeq)
+	filesDir  string            // the run's files folder ("" for none)
+	fetched   map[string]string // trigger attachment id → local path, or why it was not downloaded
+	noFetch   bool              // fetch_file cannot save files (no local MCP)
 }
 
 // Selection is how a run's context was chosen.

@@ -285,6 +285,17 @@ func TestMCPTools(t *testing.T) {
 	if res := call(t, cs, "get_asset", map[string]any{"asset_id": zip.Asset.ID}); len(res.Content) != 1 {
 		t.Fatalf("zip get_asset returned %d parts", len(res.Content))
 	}
+	// fetch_file over the remote endpoint cannot write to the caller's disk:
+	// it checks access and says where to download the file (0041).
+	if s := ok(t, call(t, cs, "fetch_file", map[string]any{"asset_id": zip.Asset.ID})); !strings.Contains(s, `"download_path": "/api/v1/assets/`+zip.Asset.ID+`/content"`) ||
+		!strings.Contains(s, `"saved": false`) || !strings.Contains(s, "kolo download "+zip.Asset.ID) {
+		t.Fatalf("fetch_file %s", s)
+	}
+	elsewhere := e.Room(blake, "Elsewhere")
+	hidden := e.As(blake).Upload(elsewhere.Slug, "plans.txt", "text/plain", []byte("private"))
+	if res := call(t, cs, "fetch_file", map[string]any{"asset_id": hidden.ID}); !res.IsError {
+		t.Fatalf("fetch_file outside the key's rooms: %s", text(res, 0))
+	}
 	// Attach the uploaded file to a message.
 	ok(t, call(t, cs, "post_message", map[string]any{"room": rm.Slug, "body": "see file", "attachments": []string{up.Asset.ID}}))
 

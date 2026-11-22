@@ -546,7 +546,7 @@ func init() {
 		AssetID string `json:"asset_id"`
 		Variant string `json:"variant,omitempty" jsonschema:"for images: thumb or display (default: display for images, the original for other files)"`
 	}
-	def("get_asset", "Fetch a file: text files (and JSON) come back inline, images as an image, anything else as metadata and a download path.", "assets:read",
+	def("get_asset", "Look at a file: its metadata, with text files (and JSON) up to 1 MB inline and images as an image (the display variant unless you ask for thumb). To get the file itself onto disk, to edit, convert, unpack or re-attach it, use fetch_file.", "assets:read",
 		func(k call, in getAsset) (*sdk.CallToolResult, error) {
 			raw, err := k.do("GET", "/api/v1/assets/"+esc(in.AssetID), nil)
 			if err != nil {
@@ -589,6 +589,40 @@ func init() {
 			return res, nil
 		})
 
+	type fetchFile struct {
+		AssetID string `json:"asset_id"`
+		Variant string `json:"variant,omitempty" jsonschema:"for images only: thumb or display; leave empty for the original file"`
+	}
+	// A hosted agent's runner (kolo runner) serves this tool itself and saves
+	// the file into the run's files folder. Here, with no disk of the
+	// caller's to write to, it checks access and says how to download it.
+	def("fetch_file", "Save a room's file onto disk as its original bytes and get its local path. In runs of kolo runner (hosted agents) the runner saves it into the run's files folder. Through Agora's remote MCP endpoint there is no local disk: you get the file's metadata and its download path, to GET with your API key (or `kolo download <asset_id>`).", "assets:read",
+		func(k call, in fetchFile) (*sdk.CallToolResult, error) {
+			if err := need("asset_id", in.AssetID); err != nil {
+				return nil, err
+			}
+			raw, err := k.do("GET", "/api/v1/assets/"+esc(in.AssetID), nil)
+			if err != nil {
+				return nil, err
+			}
+			var meta struct {
+				Asset map[string]any `json:"asset"`
+			}
+			if err := json.Unmarshal(raw, &meta); err != nil {
+				return nil, err
+			}
+			p := "/api/v1/assets/" + esc(in.AssetID) + "/content"
+			if v := strings.TrimSpace(in.Variant); v != "" && v != "original" {
+				p += "/" + esc(v)
+			}
+			return jsonResult(mustJSON(map[string]any{
+				"asset":         meta.Asset,
+				"saved":         false,
+				"download_path": p,
+				"note":          "This MCP endpoint cannot write to your disk. Download the file with GET " + p + " and your API key (Authorization: Bearer ...), or run `kolo download " + in.AssetID + "`. Hosted agents run by kolo runner get a fetch_file that saves the file locally.",
+			})), nil
+		})
+
 	type delAsset struct {
 		AssetID string `json:"asset_id"`
 	}
@@ -623,4 +657,9 @@ func init() {
 			}
 			return "GET", "/api/v1/search" + q, nil, nil
 		})
+}
+
+func mustJSON(v any) json.RawMessage {
+	b, _ := json.Marshal(v)
+	return b
 }

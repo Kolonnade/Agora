@@ -137,6 +137,7 @@ the runner running.
 type runnerOpts struct {
 	name, timeout, drainTimeout, dir, workspace *string
 	concurrency, sessTurns, sessChars           *int
+	fileLimit, filesLimit                       *int
 	noFullFromOthers, unsandboxed, codexNet     *bool
 	outer, launchd, systemd                     *bool
 	rts, envs, passEnv, agentEnv, agentSecret   list
@@ -158,6 +159,8 @@ func newRunnerFlags() (*flags, *runnerOpts) {
 	o.drainTimeout = f.String("drain-timeout", "", "on reload, stop the old worker's runs still going after this long (default: --timeout)")
 	o.sessTurns = f.Int("session-turns", runner.DefaultSessionTurns, "start a fresh CLI session for an agent in a room after this many turns (0: never)")
 	o.sessChars = f.Int("session-chars", runner.DefaultSessionChars, "start a fresh CLI session once the prompts and replies of one have reached this many characters (0: never)")
+	o.fileLimit = f.Int("file-limit", runner.DefaultFileLimit>>20, "download room files up to this many MB into a run's files folder")
+	o.filesLimit = f.Int("files-limit", runner.DefaultFilesLimit>>20, "download at most this many MB of room files per run")
 	o.dir = f.String("dir", "", "runner directory (default ~/.local/share/agora-runner)")
 	f.Var(&o.rts, "runtime", "offer only these runtimes (repeatable or comma-separated)")
 	f.Var(&o.envs, "env", "pass this non-secret environment variable to the CLIs (repeatable)")
@@ -217,6 +220,9 @@ func (o *runnerOpts) check() error {
 	}
 	if *o.sessTurns < 0 || *o.sessChars < 0 {
 		return usagef("--session-turns and --session-chars can't be negative")
+	}
+	if *o.fileLimit < 1 || *o.filesLimit < 1 {
+		return usagef("--file-limit and --files-limit must be at least 1 (MB)")
 	}
 	for _, n := range o.envs {
 		if runner.SecretName(n) {
@@ -428,6 +434,8 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 		DrainTimeout:   o.drainTo,
 		SessionTurns:   *o.sessTurns,
 		SessionChars:   *o.sessChars,
+		FileLimit:      int64(*o.fileLimit) << 20,
+		FilesLimit:     int64(*o.filesLimit) << 20,
 		Dir:            d,
 		Detector:       &runner.Detector{Only: o.only},
 		ExtraEnv:       o.envs,

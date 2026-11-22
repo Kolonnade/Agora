@@ -66,6 +66,28 @@ type fake struct {
 	// legacy refuses the heartbeat's concurrency and workers, as an Agora
 	// from before 0038 does.
 	legacy bool
+	// files are the assets the run token may download (0041), by id.
+	files map[string]fakeFile
+}
+
+// fakeFile is an asset the fake serves: its metadata, its bytes, and an
+// image's display variant.
+type fakeFile struct {
+	Asset   client.Asset
+	Data    []byte
+	Display []byte
+}
+
+func (f *fake) addFile(a client.Asset, data []byte, display []byte) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.files == nil {
+		f.files = map[string]fakeFile{}
+	}
+	if a.Size == 0 {
+		a.Size = int64(len(data))
+	}
+	f.files[a.ID] = fakeFile{Asset: a, Data: data, Display: display}
 }
 
 func newFake(t *testing.T) *fake {
@@ -167,6 +189,32 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 		f.finished <- body
 		writeJSON(w, 200, map[string]any{})
+	case r.Method == "GET" && p == "/api/v1/me":
+		writeJSON(w, 200, map[string]any{"member": map[string]any{"handle": "elliot"},
+			"key": map[string]any{"label": "run", "scopes": []string{"rooms:read", "messages:write", "assets:read", "assets:write", "tasks:write"}}})
+	case r.Method == "GET" && strings.HasPrefix(p, "/api/v1/assets/"):
+		rest := strings.TrimPrefix(p, "/api/v1/assets/")
+		id, sub, _ := strings.Cut(rest, "/")
+		f.mu.Lock()
+		ff, found := f.files[id]
+		f.mu.Unlock()
+		if !found {
+			writeJSON(w, 404, map[string]any{"error": map[string]string{"code": "not_found", "message": "no such file in your rooms"}})
+			return
+		}
+		switch sub {
+		case "":
+			writeJSON(w, 200, map[string]any{"asset": ff.Asset})
+		case "content":
+			w.Header().Set("Content-Type", ff.Asset.ContentType)
+			w.Header().Set("Content-Disposition", `attachment; filename="`+ff.Asset.Filename+`"`)
+			_, _ = w.Write(ff.Data)
+		case "content/display":
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write(ff.Display)
+		default:
+			writeJSON(w, 404, map[string]any{"error": map[string]string{"code": "not_found", "message": "no such variant"}})
+		}
 	case r.Method == "POST" && strings.HasSuffix(p, "/assets"):
 		writeJSON(w, 201, map[string]any{"asset": map[string]any{"id": "as-" + fmt.Sprint(body["filename"]), "filename": body["filename"], "content_type": body["content_type"], "size": body["size"]}})
 	case r.Method == "PUT" && strings.HasSuffix(p, "/content"):
@@ -475,8 +523,17 @@ echo '{"type":"result","is_error":false,"result":"Back.","session_id":"s"}'`)
 	}
 	args, _ := os.ReadFile(s.argsF)
 	mcp, _ := os.ReadFile(filepath.Join(s.bin, "mcp.json"))
-	if strings.Contains(string(args), "agora.example") || strings.Contains(string(mcp), "agora.example") || !strings.Contains(string(mcp), s.f.URL+"/mcp") {
-		t.Errorf("MCP URL not the configured one:\n%s\n%s", args, mcp)
+	// kolo serves MCP to the CLI locally (0041) and calls the server it was
+	// configured with.
+	if strings.Contains(string(args), "agora.example") || strings.Contains(string(mcp), "agora.example") || !strings.Contains(string(mcp), `"url":"http://127.0.0.1:`) {
+		t.Errorf("MCP URL not the local one:\n%s\n%s", args, mcp)
+	}
+	me := false
+	for _, r := range s.f.requests() {
+		me = me || r.Path == "/api/v1/me" && r.Auth == "Bearer "+run.Token
+	}
+	if !me {
+		t.Error("the local MCP server did not ask the configured server for the run token's scopes")
 	}
 	if strings.Contains(string(args), run.Token) {
 		t.Error("the token is on the command line")

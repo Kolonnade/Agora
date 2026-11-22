@@ -64,6 +64,10 @@ type Runner struct {
 	AgentEnv map[string][]string
 	// Policy is what the runner allows beyond the agents' settings.
 	Policy Policy
+	// FileLimit and FilesLimit bound the room files a run downloads into
+	// its files directory: per file, and in all (defaults DefaultFileLimit
+	// and DefaultFilesLimit).
+	FileLimit, FilesLimit int64
 
 	// Workspace is the directory agents work in (the owner's repositories,
 	// e.g. ~/Developer); "" keeps each agent in its private work
@@ -207,6 +211,8 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 	// Work directories hold agents' files and sessions: only this user.
 	_ = os.Chmod(r.Dir, 0o700)
+	// Files folders of runs that crashed (a live run's is locked).
+	sweepFiles(r.Dir, r.logf)
 	if r.Home == "" {
 		r.Home, _ = os.UserHomeDir()
 	}
@@ -914,6 +920,18 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	ws := r.workspace(run, work, outbox)
 	run.ws = ws
 	run.tasksDir = r.syncTasks(ctx, run, work)
+
+	// The run's files folder (0041): the trigger's attachments, and what
+	// fetch_file saves. Deleted when Execute returns, however the run ends.
+	files, err := newRunFiles(work, r.runClient(run), r.FileLimit, r.FilesLimit)
+	if err != nil {
+		return nil, fmt.Errorf("making the run's files folder: %w", err)
+	}
+	defer files.Close()
+	run.filesDir = files.Dir
+	run.fetched = files.Prefetch(ctx, run.Trigger.Attachments, func(f string, a ...any) {
+		r.logf("run %s: "+f, append([]any{short(run.ID)}, a...)...)
+	})
 	if rt == Codex && r.Outer == "" && ws.Shared {
 		r.mu.Lock()
 		first := !r.codexReadsNoted
@@ -929,6 +947,15 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	// from here (a different name inside a network, a proxy in front), and a
 	// run must not be able to send its token somewhere else.
 	mcpURL := r.Client.BaseURL + "/mcp"
+	// kolo serves the tools itself, so fetch_file can write here; if it
+	// cannot start, the CLI uses the server's endpoint (without it).
+	if lm, err := r.serveMCP(ctx, run, files); err != nil {
+		r.logf("run %s: serving MCP locally: %v; using %s (fetch_file cannot save files)", short(run.ID), err, mcpURL)
+		run.noFetch = true
+	} else {
+		defer lm.Close()
+		mcpURL = lm.URL
+	}
 	r.noteURL(run)
 	agentNames, agentSet := r.agentEnvFor(run)
 	env := setEnv(CleanEnv(r.Environ, EnvOptions{Runtime: rt, Extra: r.ExtraEnv, Pass: r.PassEnv, Full: run.access() == AccessFull, Agent: agentNames}), agentSet)
@@ -1161,6 +1188,9 @@ func (r *Runner) runCLI(ctx context.Context, inv *Invocation, env []string, run 
 		"AGORA_ROOM="+run.roomRef(),
 		"NO_COLOR=1",
 	)
+	if run.filesDir != "" {
+		cmd.Env = append(cmd.Env, "AGORA_FILES_DIR="+run.filesDir)
+	}
 	var out bytes.Buffer
 	errTail := &tail{n: 8 << 10}
 	cmd.Stdout = &limitWriter{w: &out, n: 64 << 20}

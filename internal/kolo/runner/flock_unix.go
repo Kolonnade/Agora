@@ -53,6 +53,34 @@ func lockHeld(path string) (bool, error) {
 	return false, err
 }
 
+// tryLockDir takes an exclusive lock on a directory without waiting. ok is
+// false when another process (or another run) holds it. A symlink is
+// refused, not followed.
+func tryLockDir(path string) (unlock func(), ok bool, err error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, false, err
+	}
+	for {
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err != syscall.EINTR {
+			break
+		}
+	}
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		f.Close()
+		return nil, false, nil
+	}
+	if err != nil {
+		f.Close()
+		return nil, false, err
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		f.Close()
+	}, true, nil
+}
+
 // ReloadSupported is true where kolo runner is a parent with workers.
 const ReloadSupported = true
 
