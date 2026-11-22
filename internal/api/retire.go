@@ -56,6 +56,13 @@ func (a *API) retireRoom(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "already_retired", retiredMessage(rm))
 		return
 	}
+	// {"archive": true} also asks for a zip archive of the room (0033).
+	var in struct {
+		Archive bool `json:"archive"`
+	}
+	if !decodeOptional(w, r, &in) {
+		return
+	}
 	if !a.mayRetire(w, r, rm) {
 		return
 	}
@@ -76,7 +83,15 @@ func (a *API) retireRoom(w http.ResponseWriter, r *http.Request) {
 		a.st.Audit(r.Context(), rm.OwnerID, "", "", "room.retire", rm.ID, "by @"+p.Handle+": "+rm.Slug)
 	}
 	out.Role, out.LastReadSeq = rm.Role, rm.LastReadSeq
-	writeJSON(w, http.StatusOK, map[string]any{"room": out})
+	res := map[string]any{"room": out}
+	if in.Archive {
+		x, _, ok := a.requestArchive(w, r, rm)
+		if !ok {
+			return
+		}
+		res["archive"] = x
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 // unretireRoom: POST /api/v1/rooms/{room}/unretire (owner only).

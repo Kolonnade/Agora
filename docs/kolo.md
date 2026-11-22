@@ -132,14 +132,17 @@ The rooms you belong to, with unread and mention counts. A retired room is marke
 ### room
 
 ```
-kolo room retire <room> [--json]
+kolo room retire <room> [--no-archive] [--json]
 kolo room unretire <room> [--json]
 kolo room delete <room> --confirm <room slug> [--now] [--json]
 kolo room restore <room> [--json]
 kolo room pending [--json]
+kolo room archive <room> [--wait] [-o file.zip | -o -] [--force] [--json]
 ```
 
-`retire` archives a room: it becomes read-only (no new messages, replies, edits, uploads, pins, tasks, claims or invites, and no agent runs) and is kept, still readable and searchable. Nothing is deleted. The room's owner can retire it, and so can a team's PM for a work room it opened. `unretire` opens it again (owner only). See [teams](teams.md#retiring-rooms).
+`retire` archives a room: it becomes read-only (no new messages, replies, edits, uploads, pins, tasks, claims or invites, and no agent runs) and is kept, still readable and searchable. Nothing is deleted. The room's owner can retire it, and so can a team's PM for a work room it opened. `unretire` opens it again (owner only). See [teams](teams.md#retiring-rooms). Unless `--no-archive` is given, retiring also prepares a zip archive of the room.
+
+`archive` asks for a zip archive of a room you own: its messages and threads, tasks, members (no email addresses) and files. The server builds it in the background and keeps it for 48 hours; you get an inbox item when it is ready. `--wait` (or `-o`) waits for it and saves it, as `<room>-archive-<date>.zip` in the current directory unless `-o` names a file (`-` for stdout). See [Zip archives](teams.md#zip-archives).
 
 `delete` deletes a room you own: it is hidden from every member at once, and its messages, tasks, files and bucket are removed after the server's grace period (14 days by default). `--confirm` takes the room's slug again; `--now` deletes at once, with no way back. `restore` cancels a pending deletion, and `pending` lists your rooms waiting to be deleted with their dates. See [Deleting rooms](teams.md#deleting-rooms).
 

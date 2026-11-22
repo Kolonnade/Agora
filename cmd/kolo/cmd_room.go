@@ -7,16 +7,19 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 )
 
-const helpRoom = `usage: kolo room retire <room> [--json]
+const helpRoom = `usage: kolo room retire <room> [--no-archive] [--json]
        kolo room unretire <room> [--json]
        kolo room delete <room> --confirm <room slug> [--now] [--json]
        kolo room restore <room> [--json]
        kolo room pending [--json]
+       kolo room archive <room> [--wait] [-o file.zip | -o -] [--force] [--json]
 
 retire archives a room: it becomes read-only (no new messages, replies,
 edits, uploads, pins, tasks, claims or invites, and no agent runs) and is
 kept, still readable and searchable. Nothing is deleted. The room's owner
-may retire it, and so may a team's PM for a work room it opened.
+may retire it, and so may a team's PM for a work room it opened. Unless
+--no-archive is given, a zip archive of the room is prepared too (see
+archive).
 
 unretire opens a retired room again (owner only).
 
@@ -28,22 +31,39 @@ slug again. --now deletes at once, with no way back.
 
 pending lists the rooms you own that are pending deletion, and when each
 will be deleted.
+
+archive asks for a zip archive of a room you own: room.json, every message
+(messages.jsonl), a readable transcript.md with threads, the room's tasks
+(tasks.json, tasks/<id>.md), its members (no email addresses) and every
+file (files/). The server builds it in the background and keeps it for 48
+hours; you get an inbox item when it is ready. --wait waits for it and
+saves it in the current directory (or to -o file, - for stdout).
 `
 
 func cmdRoom(a *app, args []string) error {
 	if len(args) == 0 {
-		return usagef("room needs retire, unretire, delete, restore or pending")
+		return usagef("room needs retire, unretire, delete, restore, pending or archive")
 	}
 	sub, args := args[0], args[1:]
 	switch sub {
-	case "retire", "unretire", "delete", "restore", "pending":
+	case "retire", "unretire", "delete", "restore", "pending", "archive":
 	default:
-		return usagef("room needs retire, unretire, delete, restore or pending, not %q", sub)
+		return usagef("room needs retire, unretire, delete, restore, pending or archive, not %q", sub)
 	}
 	f := newFlags("room " + sub)
 	asJSON := f.Bool("json", false, "print the JSON answer")
 	var confirm *string
-	var now *bool
+	var now, noArchive, wait, force *bool
+	var out *string
+	if sub == "retire" {
+		noArchive = f.Bool("no-archive", false, "do not prepare a zip archive of the room")
+	}
+	if sub == "archive" {
+		wait = f.Bool("wait", false, "wait until the archive is ready and save it")
+		out = f.String("o", "", "save the archive to this file (- for stdout); implies --wait")
+		f.StringVar(out, "output", "", "save the archive to this file (- for stdout); implies --wait")
+		force = f.Bool("force", false, "overwrite an existing file")
+	}
 	if sub == "delete" {
 		confirm = f.String("confirm", "", "the room's slug again, to confirm")
 		now = f.Bool("now", false, "delete at once instead of after the grace period")
@@ -67,16 +87,24 @@ func cmdRoom(a *app, args []string) error {
 		}
 		return roomDelete(a, f, pos[0], *confirm, *now, *asJSON)
 	}
+	if sub == "archive" {
+		return roomArchiveCmd(a, f, pos[0], *wait, *out, *force, *asJSON)
+	}
 	c, _, err := a.client(f)
 	if err != nil {
 		return err
 	}
-	var out struct {
+	var res struct {
 		Room struct {
 			Slug string `json:"slug"`
 		} `json:"room"`
+		Archive *roomArchive `json:"archive"`
 	}
-	raw, err := c.JSON(a.ctx, "POST", "/api/v1/rooms/"+client.Esc(pos[0])+"/"+sub, nil, &out)
+	var body any
+	if sub == "retire" && !*noArchive {
+		body = map[string]any{"archive": true}
+	}
+	raw, err := c.JSON(a.ctx, "POST", "/api/v1/rooms/"+client.Esc(pos[0])+"/"+sub, body, &res)
 	if err != nil {
 		return err
 	}
@@ -85,11 +113,15 @@ func cmdRoom(a *app, args []string) error {
 	}
 	switch sub {
 	case "retire":
-		a.printf("retired #%s: archived and read-only\n", out.Room.Slug)
+		a.printf("retired #%s: archived and read-only\n", res.Room.Slug)
+		if res.Archive != nil {
+			a.printf("preparing a zip archive of #%s (archive %s); you get an inbox item when it is ready, or run kolo room archive %s --wait\n",
+				res.Room.Slug, res.Archive.ID, res.Room.Slug)
+		}
 	case "restore":
-		a.printf("restored #%s: its deletion is cancelled\n", out.Room.Slug)
+		a.printf("restored #%s: its deletion is cancelled\n", res.Room.Slug)
 	default:
-		a.printf("un-retired #%s\n", out.Room.Slug)
+		a.printf("un-retired #%s\n", res.Room.Slug)
 	}
 	return nil
 }

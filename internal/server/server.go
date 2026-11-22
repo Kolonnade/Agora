@@ -27,6 +27,7 @@ import (
 	"github.com/Kolonnade/Portiko/rp/session/pgstore"
 
 	"github.com/Kolonnade/Agora/internal/api"
+	"github.com/Kolonnade/Agora/internal/archive"
 	"github.com/Kolonnade/Agora/internal/assets"
 	"github.com/Kolonnade/Agora/internal/authz"
 	"github.com/Kolonnade/Agora/internal/config"
@@ -60,8 +61,12 @@ type Server struct {
 	// Lulls wakes teams' PM agents when their rooms go quiet with tasks
 	// waiting (System 1 decides when it is on).
 	Lulls *system1.Lulls
+	// Archives builds rooms' zip archives and deletes them when they
+	// expire (0033).
+	Archives *archive.Builder
 
-	wake chan struct{}
+	wake        chan struct{}
+	archiveWake chan struct{}
 }
 
 // Provider builds the storage provider from config: the filesystem store for
@@ -109,7 +114,9 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 		return nil, fmt.Errorf("session store: %w", err)
 	}
 
-	s := &Server{Cfg: c, Log: log, Store: st, Assets: as, wake: make(chan struct{}, 1)}
+	s := &Server{Cfg: c, Log: log, Store: st, Assets: as, wake: make(chan struct{}, 1), archiveWake: make(chan struct{}, 1)}
+	s.Archives = &archive.Builder{Store: st, Assets: as, Log: log, BaseURL: c.BaseURL,
+		Retention: c.RoomArchiveKeep, MaxBytes: c.RoomArchiveMaxBytes, TempDir: os.TempDir()}
 
 	// An embedded provider is reached in-process, so sign-in works before (and
 	// without) the public URL routing back to this process.
@@ -190,6 +197,7 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 		MaxFileBytes: c.MaxFileBytes, RoomBudget: c.RoomBudget, DailyUpload: c.DailyUpload,
 		Sessions:        s.sessionPrincipal,
 		OnRoomDeleted:   s.Wake,
+		OnArchive:       s.WakeArchives,
 		RoomDeleteAfter: c.RoomDeleteAfter,
 		Wait:            hub.Wait,
 		Posted:          s.System1.Posted,
@@ -215,7 +223,7 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 	}
 
 	ui, err := web.New(web.Config{Store: st, API: s.API, RP: rpc, BaseURL: c.BaseURL, Log: log, Version: Version, Insecure: c.Insecure,
-		AllowSharedAgents: c.AllowSharedAgents, DownloadsDir: c.DownloadsDir, RunQueueTTL: c.RunQueueTTL,
+		AllowSharedAgents: c.AllowSharedAgents, DownloadsDir: c.DownloadsDir, RunQueueTTL: c.RunQueueTTL, ArchiveKeep: c.RoomArchiveKeep,
 		Invites: s.inviteSettings(), InviteOnly: c.InviteOnly()})
 	if err != nil {
 		return nil, err
@@ -315,10 +323,37 @@ func (s *Server) Wake() {
 	}
 }
 
+// WakeArchives nudges the room archive builder.
+func (s *Server) WakeArchives() {
+	select {
+	case s.archiveWake <- struct{}{}:
+	default:
+	}
+}
+
+// archiveWorker builds room archives as they are asked for (and any left
+// part way by a restart), checking every minute too.
+func (s *Server) archiveWorker(ctx context.Context) {
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	for {
+		s.Archives.BuildPending(ctx, time.Now)
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		case <-s.archiveWake:
+		}
+	}
+}
+
 // Run starts the stream listener and the workers, until ctx ends.
 func (s *Server) Run(ctx context.Context) {
 	go s.Hub.Run(ctx)
 	go s.deletionWorker(ctx)
+	if s.Archives != nil {
+		go s.archiveWorker(ctx)
+	}
 	if s.IdP != nil {
 		go s.IdP.Sweep(ctx)
 	}
@@ -364,7 +399,8 @@ func (s *Server) ExpireRuns(ctx context.Context, ttl time.Duration) {
 // restart resumes where it left off. Each pass also retires finished work
 // rooms (RetireRooms), reminds owners a day before their rooms are deleted
 // (RemindDeletions) and begins the deletion of rooms past their delete_at
-// (BeginDueDeletions, 0032).
+// (BeginDueDeletions, 0032), and deletes room archives that have expired
+// (0033).
 func (s *Server) deletionWorker(ctx context.Context) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
@@ -373,6 +409,9 @@ func (s *Server) deletionWorker(ctx context.Context) {
 		s.RemindDeletions(ctx, time.Now())
 		s.BeginDueDeletions(ctx, time.Now())
 		s.DeleteRooms(ctx)
+		if s.Archives != nil {
+			s.Archives.Expire(ctx, time.Now())
+		}
 		s.sweepPending(ctx)
 		select {
 		case <-ctx.Done():

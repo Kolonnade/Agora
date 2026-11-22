@@ -429,6 +429,8 @@ func flashNotice(r *http.Request) *notice {
 		return &notice{Kind: "warning", Title: "Someone else claimed that task first.", Text: "Its status below is current."}
 	case "saved":
 		return &notice{Kind: "success", Title: "Changes saved."}
+	case "archiving":
+		return archivingNotice
 	case "added":
 		return &notice{Kind: "success", Title: "Member added.", Text: "They can open the room now."}
 	case "removed":
@@ -509,6 +511,10 @@ type settingsData struct {
 	// Muted: the viewer muted this room's away notifications (0027).
 	Muted     bool
 	TeamError string
+	// The room's zip archives (0033), for the owner, and how long the
+	// server keeps one.
+	Archives    []archiveRow
+	ArchiveKeep string
 }
 
 type memberRow struct {
@@ -620,6 +626,13 @@ func (u *UI) renderSettings(w http.ResponseWriter, r *http.Request, v *viewer, s
 	if d.Muted, err = u.st.RoomMuted(ctx, rc.Room.ID, v.M.ID); err != nil {
 		u.serverError(w, r, err)
 		return
+	}
+	d.ArchiveKeep = u.archiveKeep()
+	if rc.View.IsOwner {
+		if d.Archives, err = u.archiveRows(ctx, v, rc.Room.ID); err != nil {
+			u.serverError(w, r, err)
+			return
+		}
 	}
 	p := &page{Title: "Settings · " + rc.Room.Slug + " · Agora", Me: &v.M, Room: rc.View, Tab: "settings", Data: d}
 	if p.Side, _, err = u.sidebar(ctx, v, rc.Room.Slug, ""); err != nil {

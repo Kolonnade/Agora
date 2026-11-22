@@ -48,6 +48,9 @@ type Config struct {
 	Insecure bool
 	// AllowSharedAgents shows the "shared" setting on the agent form.
 	AllowSharedAgents bool
+	// ArchiveKeep is how long a room's zip archive is kept (0033;
+	// ROOM_ARCHIVE_HOURS), for the settings page's text.
+	ArchiveKeep time.Duration
 	// DownloadsDir holds the kolo binaries served at /downloads/.
 	DownloadsDir string
 	// RunQueueTTL is how long a run waits for an offline runner, for the
@@ -267,6 +270,7 @@ func (u *UI) Register(mux *http.ServeMux) {
 	post("/r/{room}/delete", u.deleteRoom)
 	post("/r/{room}/retire", u.retireRoom)
 	post("/r/{room}/unretire", u.unretireRoom)
+	post("/r/{room}/archive", u.createArchive)
 
 	u.registerInvites(mux) // GET /invite/{token}, /join/{code}, invites pages
 	post("/invite/{token}", u.acceptInvite)

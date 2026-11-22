@@ -24,6 +24,8 @@ func TestRoomRetire(t *testing.T) {
 		got = append(got, req{r.Method, r.URL.Path, body})
 		w.Header().Set("Content-Type", "application/json")
 		switch {
+		case r.Method == "POST" && r.URL.Path == "/api/v1/rooms/batch/retire" && body["archive"] == true:
+			w.Write([]byte(`{"room":{"slug":"batch","name":"Batch","retired_at":"2026-11-21T10:00:00Z","retired_by":"brennan"},"archive":{"id":"ar1","room":"batch","status":"preparing"}}`))
 		case r.Method == "POST" && r.URL.Path == "/api/v1/rooms/batch/retire":
 			w.Write([]byte(`{"room":{"slug":"batch","name":"Batch","retired_at":"2026-11-21T10:00:00Z","retired_by":"brennan"}}`))
 		case r.Method == "POST" && r.URL.Path == "/api/v1/rooms/batch/unretire":
@@ -44,11 +46,20 @@ func TestRoomRetire(t *testing.T) {
 		t.Fatalf("config set: %d %s", code, ta.errb)
 	}
 
-	if code := ta.do("room", "retire", "#batch"); code != 0 || !strings.Contains(ta.out.String(), "retired #batch: archived and read-only") {
+	// A zip archive is asked for unless --no-archive (0033).
+	if code := ta.do("room", "retire", "#batch"); code != 0 || !strings.Contains(ta.out.String(), "retired #batch: archived and read-only") ||
+		!strings.Contains(ta.out.String(), "preparing a zip archive of #batch (archive ar1)") {
 		t.Fatalf("retire: %d %s %s", code, ta.out, ta.errb)
 	}
-	if last := got[len(got)-1]; last.Method != "POST" || last.Path != "/api/v1/rooms/batch/retire" || len(last.Body) != 0 {
+	if last := got[len(got)-1]; last.Method != "POST" || last.Path != "/api/v1/rooms/batch/retire" || last.Body["archive"] != true {
 		t.Fatalf("retire request %+v", last)
+	}
+	ta.out.Reset()
+	if code := ta.do("room", "retire", "batch", "--no-archive"); code != 0 || strings.Contains(ta.out.String(), "zip archive") {
+		t.Fatalf("retire --no-archive: %d %s %s", code, ta.out, ta.errb)
+	}
+	if last := got[len(got)-1]; last.Path != "/api/v1/rooms/batch/retire" || len(last.Body) != 0 {
+		t.Fatalf("retire --no-archive request %+v", last)
 	}
 	if code := ta.do("room", "unretire", "batch"); code != 0 || !strings.Contains(ta.out.String(), "un-retired #batch") {
 		t.Fatalf("unretire: %d %s %s", code, ta.out, ta.errb)
@@ -60,7 +71,7 @@ func TestRoomRetire(t *testing.T) {
 		t.Fatalf("rooms: %d %s", code, ta.out)
 	}
 	n := len(got)
-	for _, args := range [][]string{{"room"}, {"room", "archive", "batch"}, {"room", "retire"}, {"room", "unretire", "a", "b"}, {"room", "retire", "a", "--after", "1d"}} {
+	for _, args := range [][]string{{"room"}, {"room", "export", "batch"}, {"room", "archive"}, {"room", "archive", "a", "b"}, {"room", "retire"}, {"room", "unretire", "a", "b"}, {"room", "retire", "a", "--after", "1d"}} {
 		if code := ta.do(args...); code != exitUsage {
 			t.Errorf("%q: exit %d, want 2 (%s)", args, code, ta.errb)
 		}

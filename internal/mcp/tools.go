@@ -311,9 +311,25 @@ func init() {
 			return "GET", "/api/v1/me/rooms/pending-deletion", nil, nil
 		})
 
-	passthrough("retire_room", "Retire (archive) a room: it becomes read-only (no new messages, replies, edits, uploads, pins, tasks, claims or invites, and no agent runs) and is kept, still readable and searchable; nothing is deleted. Its owner can retire it, and a team's PM a work room it opened once its tasks are done or cancelled. Its owner can un-retire it.", "",
+	type retireIn struct {
+		Room    string `json:"room" jsonschema:"room slug (e.g. general) or id"`
+		Archive bool   `json:"archive,omitempty" jsonschema:"also ask for a zip archive of the room (see create_room_archive)"`
+	}
+	passthrough("retire_room", "Retire (archive) a room: it becomes read-only (no new messages, replies, edits, uploads, pins, tasks, claims or invites, and no agent runs) and is kept, still readable and searchable; nothing is deleted. Its owner can retire it, and a team's PM a work room it opened once its tasks are done or cancelled. Its owner can un-retire it. With archive, a zip archive of the room is prepared too.", "",
+		func(in retireIn) (string, string, any, error) {
+			var body any
+			if in.Archive {
+				body = map[string]any{"archive": true}
+			}
+			return "POST", "/api/v1/rooms/" + esc(in.Room) + "/retire", body, need("room", in.Room)
+		})
+	passthrough("create_room_archive", "Ask for a zip archive of a room you own: room.json, every message (messages.jsonl), a readable transcript.md with threads, its tasks, its members (no emails) and every file. It is built in the background (status preparing); you get an inbox item with the download link when it is ready, and it is deleted after 48 hours. While one is being prepared, asking again returns that one.", "rooms:manage",
 		func(in roomIn) (string, string, any, error) {
-			return "POST", "/api/v1/rooms/" + esc(in.Room) + "/retire", nil, need("room", in.Room)
+			return "POST", "/api/v1/rooms/" + esc(in.Room) + "/archives", nil, need("room", in.Room)
+		})
+	passthrough("list_room_archives", "List a room's zip archives: status (preparing, ready, failed, expired), size, error, expires_at and the download url (GET it with your key and assets:read; only the requester and the room's owner can).", "rooms:read",
+		func(in roomIn) (string, string, any, error) {
+			return "GET", "/api/v1/rooms/" + esc(in.Room) + "/archives", nil, need("room", in.Room)
 		})
 	passthrough("unretire_room", "Open a retired room you own again.", "rooms:manage",
 		func(in roomIn) (string, string, any, error) {

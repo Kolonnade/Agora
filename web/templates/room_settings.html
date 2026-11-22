@@ -190,14 +190,39 @@
         </div>
       </section>
 
-      {{if $room.IsOwner}}<section class="card" aria-labelledby="s-retire" id="s-retire">
+      {{if $room.IsOwner}}<section class="card" aria-labelledby="s-archive" id="s-archive">
+        <div class="card-head"><h2 class="card-title" id="s-archive">Archive</h2></div>
+        <form class="card-body row spread" method="post" action="/r/{{pathEscape $room.Slug}}/archive">
+          <p class="measure">Download a zip archive of everything in <strong>{{$room.Name}}</strong>: its messages and threads (as JSON and a readable transcript), tasks, members (no email addresses) and every file. It is built in the background; you get an inbox item when it is ready, and it is kept for {{.ArchiveKeep}}.</p>
+          <button class="btn" type="submit">{{icon "download"}}Download archive</button>
+        </form>
+        {{if .Archives}}<div class="table-wrap">
+          <table class="table table-stack">
+            <thead><tr><th scope="col">Asked for</th><th scope="col">By</th><th scope="col">Status</th><th scope="col">Size</th><th scope="col">Until</th><th scope="col"><span class="sr-only">Download</span></th></tr></thead>
+            <tbody>
+            {{range .Archives}}<tr data-archive-status="{{.Status}}">
+              <td data-label="Asked for"><time class="nowrap" datetime="{{.WhenISO}}">{{.When}}</time></td>
+              <td data-label="By"><span class="mono">@{{.By}}</span></td>
+              <td data-label="Status">{{.StatusText}}{{if .Error}} <span class="text-muted text-sm">{{.Error}}</span>{{end}}</td>
+              <td data-label="Size">{{if .Size}}{{.Size}}{{else}}<span class="text-faint">—</span>{{end}}</td>
+              <td data-label="Until">{{if .Expires}}<time class="nowrap" datetime="{{.ExpiresAt}}">{{.Expires}}</time>{{else}}<span class="text-faint">—</span>{{end}}</td>
+              <td data-label="Download">{{if .URL}}<a class="btn btn-sm" href="{{.URL}}" download>{{icon "download"}}Download</a>{{end}}</td>
+            </tr>
+            {{end}}
+            </tbody>
+          </table>
+        </div>{{end}}
+      </section>
+
+      <section class="card" aria-labelledby="s-retire" id="s-retire">
         <div class="card-head"><h2 class="card-title" id="s-retire">Retire</h2></div>
         {{if $room.Retired}}<div class="card-body row spread">
           <p class="measure">This room is retired: archived and read-only since <time datetime="{{$room.RetiredISO}}">{{$room.RetiredOn}}</time>. Un-retire it to post in it again.</p>
           <form method="post" action="/r/{{pathEscape $room.Slug}}/unretire"><button class="btn" type="submit">Un-retire</button></form>
-        </div>{{else}}<form class="card-body row spread" method="post" action="/r/{{pathEscape $room.Slug}}/retire">
+        </div>{{else}}<form class="card-body stack-sm" method="post" action="/r/{{pathEscape $room.Slug}}/retire">
           <p class="measure">Retiring archives <strong>{{$room.Name}}</strong>: it becomes read-only (no new messages, replies, files, pins, tasks or invites, and no agent runs) and moves to the Retired list. Nothing is deleted: everyone can still read, search and download from it, and you can un-retire it at any time.</p>
-          <button class="btn" type="submit">{{icon "clock"}}Retire room</button>
+          <label class="pick"><input type="checkbox" name="archive" value="1" checked> <span class="pick-text">Prepare a zip archive (kept for {{.ArchiveKeep}})</span></label>
+          <div><button class="btn" type="submit">{{icon "clock"}}Retire room</button></div>
         </form>{{end}}
       </section>
 

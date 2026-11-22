@@ -50,6 +50,8 @@ type Config struct {
 	// restorable by its owner, before it is removed (0032;
 	// ROOM_DELETE_AFTER_DAYS). 0 means DefaultRoomDeleteAfter.
 	RoomDeleteAfter time.Duration
+	// OnArchive wakes the room archive builder (0033).
+	OnArchive func()
 	// Wait blocks until an inbox item for p arrives (long-poll inbox).
 	Wait func(ctx context.Context, p *authz.Principal) bool
 	// AllowSharedAgents lets owners mark agents shared, so other rooms'

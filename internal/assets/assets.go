@@ -64,6 +64,16 @@ func (s *Service) BucketName(roomID string) (string, error) {
 	return bucket.Name(s.Prefix, BucketKind, roomID)
 }
 
+// ExportsKind is the Poikile bucket kind of a room's exports bucket, which
+// holds its zip archives (0033). It is not the room's own bucket, so a room
+// deletion that completes leaves archives until they expire.
+const ExportsKind = "ex"
+
+// ExportsBucket names a room's exports bucket.
+func (s *Service) ExportsBucket(roomID string) (string, error) {
+	return bucket.Name(s.Prefix, ExportsKind, roomID)
+}
+
 // EnsureBucket creates a room's bucket with Poikile's baseline.
 func (s *Service) EnsureBucket(ctx context.Context, name string) error {
 	return s.Provider.EnsureBucket(ctx, name, s.Template)

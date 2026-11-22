@@ -21,9 +21,20 @@ func (u *UI) retireCall(w http.ResponseWriter, r *http.Request, v *viewer, actio
 		u.serverError(w, r, err)
 		return
 	}
-	res := u.apiCall(r, "POST", "/api/v1/rooms/"+url.PathEscape(rm.ID)+"/"+action, nil)
+	// The retire form's Prepare a zip archive checkbox (0033).
+	var body any
+	archive := action == "retire" && r.PostFormValue("archive") == "1"
+	if archive {
+		body = map[string]any{"archive": true}
+	}
+	res := u.apiCall(r, "POST", "/api/v1/rooms/"+url.PathEscape(rm.ID)+"/"+action, body)
 	if !res.OK() {
 		u.apiFailure(w, r, res)
+		return
+	}
+	if archive {
+		// The settings page shows the notice and lists the archive.
+		http.Redirect(w, r, "/r/"+url.PathEscape(rm.Slug)+"/settings?done=archiving#s-archive", http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, roomURL(rm.Slug), http.StatusSeeOther)
