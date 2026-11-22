@@ -498,7 +498,7 @@ const helpTask = `usage:
   kolo task workroom --team t <name ...> [--member h,h] [--task id,id] [--topic text] [--json]
   kolo task teams [--json]
   kolo task sync [DIR] [--team t] [--watch]
-  kolo task issues --team t [REPO] [--dry-run]
+  kolo task issues --team t [REPO] [--dry-run] [--ref REF] [--fetch] [--watch [--every 1m]]
 
 Tasks belong to teams; you see the tasks of the teams you are on. A room
 linked to a team shares its tasks: --room lists that team's tasks, and a
@@ -514,7 +514,11 @@ issues keeps a team's tasks in step with a repository's issues/ folder
 to an issue's title and description reach its task, and an issue set
 wontfix, closed or open again in its file moves its task. The task's
 status flows back into the file only through the pipeline's merge, which
-marks the issue resolved. Run it after pulling, or from cron.
+marks the issue resolved. --ref REF (main, origin/main) reads issues/ from
+that git ref instead of the working copy; --fetch runs git fetch origin
+first. --watch keeps syncing every minute (--every) until stopped; to have
+it run on its own, give it to kolo daemon: kolo config set --issues
+TEAM=REPO [--issues-ref origin/main --issues-fetch] (kolo help daemon).
 
 Statuses: open, claimed, blocked, needs_review, done, cancelled, and for
 teams with the pipeline (kolo help team) needs_build, in_review,

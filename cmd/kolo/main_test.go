@@ -373,7 +373,7 @@ func TestConfigSetTasksFolder(t *testing.T) {
 		t.Error("a tasks folder with no parent was accepted")
 	}
 	// Turning the copy off leaves nothing for the daemon to do.
-	if code := ta.do("config", "set", "--tasks", ""); code == 0 || !strings.Contains(ta.errb.String(), "--run or --tasks") {
+	if code := ta.do("config", "set", "--tasks", ""); code == 0 || !strings.Contains(ta.errb.String(), "--run, --tasks or --issues") {
 		t.Errorf("emptied daemon accepted: %d %s", code, ta.errb)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/kolo/issuesync"
@@ -247,12 +248,24 @@ func cmdTaskIssues(a *app, f *flags, args []string) error {
 	team := f.String("team", "", "the team whose tasks mirror the issues (required)")
 	dry := f.Bool("dry-run", false, "say what would change, change nothing")
 	state := f.String("state", "", "the sync's state file (default <repo>/.git/agora-issue-sync-<team>.json)")
+	ref := f.String("ref", "", "read issues/ from this git ref (main, origin/main) instead of the working copy")
+	fetch := f.Bool("fetch", false, "git fetch origin first")
+	watch := f.Bool("watch", false, "keep syncing until stopped (as kolo daemon does with --issues)")
+	every := f.Duration("every", issuesync.DefaultEvery, "with --watch: how often to look")
 	pos, err := f.parse(args)
 	if err != nil {
 		return err
 	}
 	if *team == "" || len(pos) > 1 {
 		return usagef("task issues needs --team and at most one repository folder")
+	}
+	if *ref != "" {
+		if err := issuesync.CheckRef(*ref); err != nil {
+			return usagef("--ref: %v", err)
+		}
+	}
+	if *watch && (*dry || *every < 10*time.Second) {
+		return usagef("--watch can't be a --dry-run, and --every is at least 10s")
 	}
 	repo := "."
 	if len(pos) == 1 {
@@ -261,14 +274,25 @@ func cmdTaskIssues(a *app, f *flags, args []string) error {
 	if repo, err = filepath.Abs(repo); err != nil {
 		return err
 	}
-	if fi, err := os.Stat(filepath.Join(repo, "issues")); err != nil || !fi.IsDir() {
+	if fi, err := os.Stat(filepath.Join(repo, "issues")); *ref == "" && (err != nil || !fi.IsDir()) {
 		return fmt.Errorf("%s has no issues/ folder", repo)
 	}
 	c, _, err := a.client(f)
 	if err != nil {
 		return err
 	}
-	y := &issuesync.Syncer{Client: c, Team: *team, Repo: repo, State: *state, DryRun: *dry}
+	y := &issuesync.Syncer{Client: c, Team: *team, Repo: repo, Ref: *ref, State: *state, DryRun: *dry}
+	if *watch {
+		w := &issuesync.Watcher{Syncer: y, Every: *every, Fetch: *fetch, Logf: func(format string, args ...any) {
+			a.printf(time.Now().Format("15:04:05 ")+format+"\n", args...)
+		}}
+		return w.Run(a.ctx)
+	}
+	if *fetch {
+		if _, err := issuesync.Git(a.ctx, repo, "fetch", "--quiet", "--no-tags", "origin"); err != nil {
+			return err
+		}
+	}
 	rep, err := y.Sync(a.ctx)
 	if err != nil {
 		return err

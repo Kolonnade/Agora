@@ -233,7 +233,7 @@ The build/test runner is kolo, not an agent: the coder's own runner, started wit
 
 ### Issues and tasks
 
-`kolo task issues --team core [REPO]` keeps a team's tasks in step with the repository's `issues/` folder (`issues/NNNN.md`, the Issues skill's format), one task per issue (the task's `issue` field; `POST /api/v1/tasks` and `PATCH` take `{issue}`; one task per issue per team, else `409 issue_taken`). Run it after pulling, or from cron.
+`kolo task issues --team core [REPO]` keeps a team's tasks in step with the repository's `issues/` folder (`issues/NNNN.md`, the Issues skill's format), one task per issue (the task's `issue` field; `POST /api/v1/tasks` and `PATCH` take `{issue}`; one task per issue per team, else `409 issue_taken`). Run it by hand after pulling, or let it run on its own: `kolo daemon` with `kolo config set --issues core=REPO [--issues-ref origin/main --issues-fetch]` syncs every minute when `issues/` changed (0051; [kolo.md](kolo.md#issue-sync-from-the-daemon)), so a new issue gets its task within a minute or two and the PM's free check hands it out. `--ref` reads `issues/` from a git ref instead of the working copy.
 
 - **Source of truth.** The issue file for the title and description (the task's body is everything after the issue's metadata table); the task for status, assignee and claim. Status goes back into the file only through the pipeline's merge commit (resolved, never closed).
 - **New open issues** (`open`, `in-progress`) get a task. Closed or resolved issues don't.

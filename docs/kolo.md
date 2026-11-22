@@ -251,7 +251,7 @@ kolo task move --from a --team b [--status s] [--room r] [--json]
 kolo task workroom --team t <name ...> [--member h,h] [--task id,id] [--topic text] [--json]
 kolo task teams [--json]
 kolo task sync [DIR] [--team t] [--watch]
-kolo task issues --team t [REPO] [--dry-run] [--state FILE]
+kolo task issues --team t [REPO] [--dry-run] [--state FILE] [--ref REF] [--fetch] [--watch [--every 1m]]
 kolo team create <name ...> [--room r] [--roster [--prefix p] [--coders n] [--no-planner] [--runtime role=runtime[:model]]]
 kolo team roster <team> [--prefix p] [--coders n] [--no-planner] [--runtime role=runtime[:model]]
 kolo team pipeline <team> [--on | --off] [--duty handle=coder|planner|reviewer|none ...]
@@ -612,6 +612,16 @@ The daemon opens a second stream connection for this (the room firehose, which k
 - on `task.deleted`, removes the file; on `room.updated`, `room.deleted` and `member.removed`, does a full sync (a room linked to another team, deleted with its tasks, or left).
 
 Task events go to the room a task is announced in. A key on a team but not in that room gets no event, so such a task's file changes at the next full sync, within 5 minutes.
+
+### Issue sync from the daemon
+
+`kolo config set --profile pm --issues core=~/src/app [--issues-ref origin/main --issues-fetch] [--issues-every 1m]` makes the daemon do what [`kolo task issues`](teams.md#issues-and-tasks) does, on its own (0051): keep team `core`'s tasks in step with the checkout's `issues/` folder, one task per issue. Each minute it looks at `issues/` and syncs when anything there changed (and every 15 minutes anyway, to notice edits made on the tasks), so a new issue gets its task within a minute or two, and the team's PM is then woken by its free check to hand it out. A merge by the pipeline that marks an issue resolved is noticed on the next pass.
+
+- Without `--issues-ref` it reads the working copy, as `kolo task issues` does. With `--issues-ref main` it reads what is committed on `main` (half-edited files don't count); with `--issues-ref origin/main --issues-fetch` it runs `git fetch origin` first and reads what was pushed, so issues filed from another machine count too. Its git runs with hooks and `core.fsmonitor` off and never changes your working copy or branches (a fetch only moves `origin/*`).
+- Give one `--issues TEAM=DIR` per team (a second one for the same team replaces it; `--issues-ref` and `--issues-fetch` apply to the `--issues` given with them); `--no-issues TEAM` stops one. In `config.json` they are `"issues": [{"team", "repo", "ref", "fetch"}]` and `"issues_every"` under `daemon`. A profile may have issue syncs and nothing else.
+- The profile's key creates and updates the team's tasks, which posts their announcements: it needs `tasks:write` and `messages:write` on the team (the `agent` preset, or your own key). A runner key (`agents:run`) can't.
+- The sync's memory is the same file as `kolo task issues`' (`<repo>/.git/agora-issue-sync-<team>.json`); don't run both on the same checkout and team at once.
+- `kolo task issues --watch [--every 1m] [--ref REF] [--fetch]` does the same in the foreground.
 
 Run it in the foreground to try it: `kolo daemon` (all profiles) or `kolo daemon --profile fizz`. It logs each item and each command's exit status to stderr; the command's own output goes there too.
 

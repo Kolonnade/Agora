@@ -1,7 +1,8 @@
 // Package daemon is `kolo daemon`: for each profile with a daemon command,
 // hold the event stream and run the owner's command for every inbox item,
-// one at a time per profile; and for each profile with a tasks folder, keep
-// a Markdown copy of the key's tasks there (see taskfiles). The command
+// one at a time per profile; for each profile with a tasks folder, keep a
+// Markdown copy of the key's tasks there (see taskfiles); and keep teams'
+// tasks in step with checkouts' issues/ folders (see issuesync). The command
 // comes only from the local configuration, never from a message; the item
 // is passed as data (stdin and $AGORA_ITEM).
 package daemon
@@ -21,6 +22,7 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/kolo/config"
+	"github.com/Kolonnade/Agora/internal/kolo/issuesync"
 	"github.com/Kolonnade/Agora/internal/kolo/taskfiles"
 )
 
@@ -41,32 +43,53 @@ func (a *Agent) logf(format string, args ...any) {
 	}
 }
 
-// Run serves the agent until ctx ends: the inbox command (daemon.run) and
-// the task mirror (daemon.tasks), whichever are configured.
+// Run serves the agent until ctx ends: the inbox command (daemon.run), the
+// task mirror (daemon.tasks) and the issue syncs (daemon.issues), whichever
+// are configured. The first of those configured, in that order, is the
+// main one: when it returns, the others are stopped and its error is Run's.
 func (a *Agent) Run(ctx context.Context) error {
 	if !a.Config.Serves() {
-		return fmt.Errorf("profile %s: daemon.run and daemon.tasks are empty", a.Profile)
+		return fmt.Errorf("profile %s: daemon.run, daemon.tasks and daemon.issues are empty", a.Profile)
 	}
-	if a.Config.Tasks == "" {
-		return a.runInbox(ctx)
+	type part struct {
+		name string
+		run  func(context.Context) error
 	}
-	w := &taskfiles.Watcher{Client: a.Client, Mirror: &taskfiles.Mirror{Root: a.Config.Tasks}, Team: a.Config.TasksTeam, Logf: a.logf}
-	if len(a.Config.Run) == 0 {
-		return w.Run(ctx)
+	var parts []part
+	if len(a.Config.Run) > 0 {
+		parts = append(parts, part{"inbox", a.runInbox})
+	}
+	if a.Config.Tasks != "" {
+		w := &taskfiles.Watcher{Client: a.Client, Mirror: &taskfiles.Mirror{Root: a.Config.Tasks}, Team: a.Config.TasksTeam, Logf: a.logf}
+		parts = append(parts, part{"task mirror", w.Run})
+	}
+	every := issuesync.DefaultEvery
+	if d, err := time.ParseDuration(a.Config.IssuesEvery); err == nil && d > 0 {
+		every = d
+	}
+	for _, is := range a.Config.Issues {
+		w := &issuesync.Watcher{Syncer: &issuesync.Syncer{Client: a.Client, Team: is.Team, Repo: is.Repo, Ref: is.Ref},
+			Every: every, Fetch: is.Fetch, Logf: a.logf}
+		parts = append(parts, part{"issue sync for team " + is.Team, w.Run})
+	}
+	if len(parts) == 1 {
+		return parts[0].run(ctx)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	werr := make(chan error, 1)
-	go func() {
-		err := w.Run(ctx)
-		if err != nil {
-			a.logf("task mirror stopped: %v", err)
-		}
-		werr <- err
-	}()
-	err := a.runInbox(ctx)
+	var wg sync.WaitGroup
+	for _, p := range parts[1:] {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := p.run(ctx); err != nil && ctx.Err() == nil {
+				a.logf("%s stopped: %v", p.name, err)
+			}
+		}()
+	}
+	err := parts[0].run(ctx)
 	cancel()
-	<-werr
+	wg.Wait()
 	return err
 }
 

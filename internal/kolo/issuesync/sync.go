@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -104,7 +103,10 @@ type Syncer struct {
 	Client *client.Client
 	Team   string
 	// Repo is the checkout; issues are Repo/issues/NNNN.md.
-	Repo  string
+	Repo string
+	// Ref, if set, is the git ref issues/ is read from (main,
+	// origin/main) instead of the working copy (0051).
+	Ref   string
 	State string // state file (default DefaultStatePath)
 	// DryRun reports what would change without changing anything.
 	DryRun bool
@@ -136,12 +138,26 @@ func statusFor(file, task string) string {
 	return ""
 }
 
+// Fingerprint changes whenever an issue file does: what a watcher
+// compares to skip a sync when nothing in issues/ changed.
+func (y *Syncer) Fingerprint(ctx context.Context) (string, error) {
+	src, err := y.source()
+	if err != nil {
+		return "", err
+	}
+	return src.fingerprint(ctx)
+}
+
 // Sync runs once.
 func (y *Syncer) Sync(ctx context.Context) (Report, error) {
 	var rep Report
 	statePath := y.State
 	if statePath == "" {
 		statePath = DefaultStatePath(y.Repo, y.Team)
+	}
+	src, err := y.source()
+	if err != nil {
+		return rep, err
 	}
 	st, err := LoadState(statePath, y.Team)
 	if err != nil {
@@ -159,26 +175,16 @@ func (y *Syncer) Sync(ctx context.Context) (Report, error) {
 			byIssue[*t.Issue] = t
 		}
 	}
-	dir := filepath.Join(y.Repo, "issues")
-	ents, err := os.ReadDir(dir)
+	names, err := src.names(ctx)
 	if err != nil {
 		return rep, err
 	}
-	var names []string
-	for _, e := range ents {
-		if e.Type().IsRegular() && NumberOf(e.Name()) != "" {
-			names = append(names, e.Name())
-		}
-	}
-	sort.Strings(names)
 	for _, name := range names {
 		n := NumberOf(name)
-		path := filepath.Join(dir, name)
-		b, err := os.ReadFile(path)
+		b, err := src.read(ctx, name)
 		if err != nil {
 			return rep, err
 		}
-		fi, _ := os.Stat(path)
 		is, err := Parse(n, b)
 		if err != nil {
 			rep.Notes = append(rep.Notes, err.Error()+"; skipped")
@@ -215,7 +221,9 @@ func (y *Syncer) Sync(ctx context.Context) (Report, error) {
 		// kept: the task's own value of a field is kept against the file;
 		// its base is left as it was, so it stays "changed on the task".
 		kept := map[string]bool{}
-		fileNewer := fi != nil && fi.ModTime().After(t.UpdatedAt)
+		// Whether the file changed after the task: asked only when both
+		// sides changed (on a ref it is a git log per file).
+		fileNewer := func() bool { return src.modTime(ctx, name).After(t.UpdatedAt) }
 		field := func(key, fileVal, fileBase, taskVal, taskBase string, cmp func(string) string) {
 			if cmp(fileVal) == cmp(taskVal) {
 				return
@@ -223,7 +231,7 @@ func (y *Syncer) Sync(ctx context.Context) (Report, error) {
 			fileChanged := !had || cmp(fileVal) != fileBase
 			taskChanged := had && cmp(taskVal) != taskBase
 			switch {
-			case fileChanged && taskChanged && !fileNewer:
+			case fileChanged && taskChanged && !fileNewer():
 				notes = append(notes, fmt.Sprintf("The %s was changed both on the task and in issues/%s; the task's change is newer and is kept. Edit the issue file to change it there.", key, name))
 				kept[key] = true
 			case fileChanged && taskChanged:
@@ -244,7 +252,7 @@ func (y *Syncer) Sync(ctx context.Context) (Report, error) {
 		taskStatus := t.Status
 		if had && is.Status != base.FileStatus {
 			if want := statusFor(is.Status, t.Status); want != "" && want != t.Status {
-				if t.Status != base.TaskStatus && !fileNewer {
+				if t.Status != base.TaskStatus && !fileNewer() {
 					notes = append(notes, fmt.Sprintf("issues/%s was set %s, but the task's status (%s) changed later and is kept.", name, is.Status, t.Status))
 				} else {
 					patch["status"] = want

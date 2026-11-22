@@ -13,6 +13,7 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/kolo/config"
+	"github.com/Kolonnade/Agora/internal/kolo/issuesync"
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
 )
 
@@ -34,6 +35,7 @@ const helpConfig = `usage:
   kolo config set [--profile name] [--url URL] [--key KEY | --key -] [--default]
                   [--run CMD] [--dir DIR] [--ack-on-success[=false]] [--timeout 30m] [--no-daemon]
                   [--tasks DIR] [--tasks-team TEAM]
+                  [--issues TEAM=DIR ...] [--issues-ref REF] [--issues-fetch] [--issues-every 1m] [--no-issues TEAM ...]
                   [--workspace DIR] [--workspace-for HANDLE=DIR ...] [--workspace-deny GLOB ...] [--workspace-allow GLOB ...]
                   [--codex-network[=false]] [--no-workspace]
                   [--runner-NAME VALUE ...] [--runner-unset NAME ...]
@@ -53,7 +55,13 @@ with GET /api/v1/me unless --no-verify.
 profile: --run is a shell command run (via /bin/sh -c) for each inbox item,
 with the item JSON on stdin and in $AGORA_ITEM. --tasks makes the daemon
 keep a Markdown copy of the profile's tasks in DIR (--tasks-team: one team
-only; --tasks "" stops it). --no-daemon removes all daemon settings.
+only; --tasks "" stops it). --issues TEAM=DIR makes the daemon keep team
+TEAM's tasks in step with the checkout DIR's issues/ folder, as kolo task
+issues does (replacing an earlier --issues for TEAM); --issues-ref REF
+(e.g. origin/main) reads issues/ from that git ref instead of the working
+copy, and --issues-fetch runs git fetch origin first, for the --issues given
+with them; --issues-every sets how often (default 1m); --no-issues TEAM
+stops one. --no-daemon removes all daemon settings.
 
 --workspace, --workspace-for, --workspace-deny and --codex-network configure
 kolo runner for the profile (see kolo help runner): the directory agents
@@ -121,6 +129,12 @@ func configSet(a *app, args []string) error {
 	noDaemon := f.Bool("no-daemon", false, "remove the daemon settings")
 	tasks := f.String("tasks", "", "daemon: folder to keep a Markdown copy of the tasks in")
 	tasksTeam := f.String("tasks-team", "", "daemon: mirror only this team's tasks")
+	var issues, noIssues list
+	f.Var(&issues, "issues", "daemon: TEAM=DIR, keep the team's tasks in step with the checkout's issues/ folder (repeatable)")
+	f.Var(&noIssues, "no-issues", "daemon: TEAM, stop its issue sync (repeatable)")
+	issuesRef := f.String("issues-ref", "", "daemon: read issues/ from this git ref (with --issues)")
+	issuesFetch := f.Bool("issues-fetch", false, "daemon: git fetch origin before each issue sync (with --issues)")
+	issuesEvery := f.String("issues-every", "", "daemon: how often the issue sync looks (default 1m)")
 	workspace := f.String("workspace", "", "kolo runner: the directory agents work in")
 	var wsFor, wsDeny, wsAllow list
 	f.Var(&wsFor, "workspace-for", "kolo runner: HANDLE=DIR workspace for one agent (repeatable)")
@@ -202,7 +216,8 @@ func configSet(a *app, args []string) error {
 	}
 	if *noDaemon {
 		p.Daemon = nil
-	} else if set["run"] || set["dir"] || set["ack-on-success"] || set["timeout"] || set["tasks"] || set["tasks-team"] {
+	} else if set["run"] || set["dir"] || set["ack-on-success"] || set["timeout"] || set["tasks"] || set["tasks-team"] ||
+		set["issues"] || set["no-issues"] || set["issues-ref"] || set["issues-fetch"] || set["issues-every"] {
 		d := p.Daemon
 		if d == nil {
 			d = &config.Daemon{}
@@ -266,8 +281,19 @@ func configSet(a *app, args []string) error {
 		if set["tasks-team"] {
 			d.TasksTeam = strings.TrimSpace(*tasksTeam)
 		}
+		if err := setIssueSyncs(d, issues, noIssues, *issuesRef, *issuesFetch, set); err != nil {
+			return err
+		}
+		if set["issues-every"] {
+			if e := strings.TrimSpace(*issuesEvery); e != "" {
+				if dur, err := time.ParseDuration(e); err != nil || dur < 10*time.Second {
+					return usagef("--issues-every: a duration of at least 10s, like 1m")
+				}
+			}
+			d.IssuesEvery = strings.TrimSpace(*issuesEvery)
+		}
 		if !d.Serves() {
-			return usagef("the daemon needs --run or --tasks")
+			return usagef("the daemon needs --run, --tasks or --issues")
 		}
 		p.Daemon = d
 	}
@@ -454,6 +480,16 @@ func configShow(a *app, args []string) error {
 				}
 				a.printf("\n")
 			}
+			for _, is := range d.Issues {
+				a.printf("    daemon: team %s's tasks synced with %s/issues", is.Team, is.Repo)
+				if is.Ref != "" {
+					a.printf(" at %s", is.Ref)
+				}
+				if is.Fetch {
+					a.printf(" (fetched first)")
+				}
+				a.printf(", every %s\n", orDefault(d.IssuesEvery, "1m"))
+			}
 		}
 		if p != nil && p.Runner != nil {
 			rs := p.Runner
@@ -578,5 +614,51 @@ func configDelete(a *app, args []string) error {
 		return err
 	}
 	a.printf("deleted profile %q\n", name)
+	return nil
+}
+
+// setIssueSyncs applies --issues TEAM=DIR (with --issues-ref and
+// --issues-fetch) and --no-issues TEAM to the daemon's issue syncs (0051).
+func setIssueSyncs(d *config.Daemon, issues, noIssues []string, ref string, fetch bool, set map[string]bool) error {
+	if (set["issues-ref"] || set["issues-fetch"]) && len(issues) == 0 {
+		return usagef("--issues-ref and --issues-fetch go with --issues TEAM=DIR")
+	}
+	ref = strings.TrimSpace(ref)
+	if ref != "" {
+		if err := issuesync.CheckRef(ref); err != nil {
+			return usagef("--issues-ref: %v", err)
+		}
+	}
+	for _, t := range noIssues {
+		t = strings.TrimSpace(t)
+		d.Issues = slices.DeleteFunc(d.Issues, func(is config.IssueSync) bool { return is.Team == t })
+	}
+	for _, kv := range issues {
+		team, dir, ok := strings.Cut(kv, "=")
+		team, dir = strings.TrimSpace(team), strings.TrimSpace(dir)
+		if !ok || team == "" || dir == "" {
+			return usagef("--issues %q: write it TEAM=DIR", kv)
+		}
+		if strings.HasPrefix(dir, "~/") {
+			if h, err := os.UserHomeDir(); err == nil {
+				dir = filepath.Join(h, dir[2:])
+			}
+		}
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return err
+		}
+		if fi, err := os.Stat(filepath.Join(abs, ".git")); err != nil || fi == nil {
+			return fmt.Errorf("--issues %s: %s is not a git checkout", team, abs)
+		}
+		if ref == "" {
+			if fi, err := os.Stat(filepath.Join(abs, "issues")); err != nil || !fi.IsDir() {
+				return fmt.Errorf("--issues %s: %s has no issues/ folder", team, abs)
+			}
+		}
+		is := config.IssueSync{Team: team, Repo: abs, Ref: ref, Fetch: fetch}
+		d.Issues = slices.DeleteFunc(d.Issues, func(x config.IssueSync) bool { return x.Team == team })
+		d.Issues = append(d.Issues, is)
+	}
 	return nil
 }

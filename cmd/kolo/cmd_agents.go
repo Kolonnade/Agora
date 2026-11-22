@@ -179,6 +179,16 @@ changed, cancelled or deleted; a profile may have a tasks folder and no
 command. The copy is one-way: Agora is the source of truth and local edits
 are overwritten. See kolo help task (sync).
 
+With an issue sync (kolo config set --issues TEAM=DIR [--issues-ref REF]
+[--issues-fetch]), the daemon also does what kolo task issues does, on its
+own: every minute (--issues-every) it keeps team TEAM's tasks in step with
+the checkout DIR's issues/ folder, so a new issue gets its task, and a
+merge that resolves one is noticed. It syncs when issues/ changed, and
+every 15 minutes anyway. With --issues-ref it reads issues/ from that ref
+(main, origin/main) instead of the working copy; --issues-fetch runs git
+fetch origin first. The profile's key needs tasks:write and messages:write
+on the team (a runner key can't). See kolo help task (issues).
+
 --profile serves just that profile. --print-launchd and --print-systemd
 print a LaunchAgent plist or a systemd user unit that keeps the daemon
 running.
@@ -231,9 +241,9 @@ func cmdDaemon(a *app, args []string) error {
 	slices.Sort(names)
 	if len(names) == 0 {
 		if only != "" {
-			return fmt.Errorf("profile %q has no daemon command or tasks folder; set one with: kolo config set --profile %s --run '...' (or --tasks DIR)", only, only)
+			return fmt.Errorf("profile %q has no daemon command, tasks folder or issue sync; set one with: kolo config set --profile %s --run '...' (or --tasks DIR, or --issues TEAM=DIR)", only, only)
 		}
-		return errors.New("no profile has a daemon command or tasks folder; set one with: kolo config set --run '...' [--dir DIR] [--ack-on-success], or --tasks DIR")
+		return errors.New("no profile has a daemon command, tasks folder or issue sync; set one with: kolo config set --run '...' [--dir DIR] [--ack-on-success], --tasks DIR, or --issues TEAM=DIR")
 	}
 	logger := log.New(a.stderr, "kolo daemon: ", log.LstdFlags)
 	logf := func(format string, args ...any) { logger.Printf(format, args...) }

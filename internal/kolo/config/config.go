@@ -100,10 +100,28 @@ type Daemon struct {
 	// TasksTeam limits it to one team. A daemon may have Tasks and no Run.
 	Tasks     string `json:"tasks,omitempty"`
 	TasksTeam string `json:"tasks_team,omitempty"`
+	// Issues are the checkouts whose issues/ folder the daemon keeps a
+	// team's tasks in step with, as kolo task issues does (0051), every
+	// IssuesEvery (a Go duration, default 1m).
+	Issues      []IssueSync `json:"issues,omitempty"`
+	IssuesEvery string      `json:"issues_every,omitempty"`
+}
+
+// IssueSync is one team's issue sync in kolo daemon.
+type IssueSync struct {
+	Team string `json:"team"`
+	// Repo is the checkout (absolute).
+	Repo string `json:"repo"`
+	// Ref, if set, is the git ref issues/ is read from (main, origin/main)
+	// instead of the working copy; Fetch runs git fetch origin first.
+	Ref   string `json:"ref,omitempty"`
+	Fetch bool   `json:"fetch,omitempty"`
 }
 
 // Serves reports whether kolo daemon has anything to do for the profile.
-func (d *Daemon) Serves() bool { return d != nil && (len(d.Run) > 0 || d.Tasks != "") }
+func (d *Daemon) Serves() bool {
+	return d != nil && (len(d.Run) > 0 || d.Tasks != "" || len(d.Issues) > 0)
+}
 
 // Command is an argv, written in JSON as a list or as a shell string.
 type Command []string
