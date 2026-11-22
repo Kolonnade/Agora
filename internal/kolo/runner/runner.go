@@ -35,6 +35,15 @@ type Runner struct {
 	Name     string
 	Hostname string
 	Version  string
+	// Notes are the owner's notes for this computer (--notes, kolo
+	// config set --runner-notes; at most MaxNotes characters), reported
+	// to Agora and given to every run (0067).
+	Notes string
+	// EnvProbe works out what the computer has (environment.go); nil
+	// probes the real one. It runs once per worker.
+	EnvProbe *EnvProbe
+	envOnce  sync.Once
+	env      Environment
 	// Concurrency is the most runs at once (default 3). An agent runs at
 	// most one at a time.
 	Concurrency int
@@ -169,6 +178,7 @@ type Runner struct {
 	repoMu            map[string]*sync.Mutex
 	legacyClaim       bool // the server refused the kinds field
 	legacyKinds       bool // the server refused the heartbeat's kinds (before 0050)
+	legacyEnv         bool // the server refused the heartbeat's environment and notes (before 0067)
 	// pinnedNote is the last report of work waiting for another runner
 	// that holds its task's worktree (0055), for logging changes.
 	pinnedNote string
@@ -695,13 +705,22 @@ func (r *Runner) heartbeat(ctx context.Context) error {
 			Handle string `json:"handle"`
 		} `json:"agents"`
 		// PinnedElsewhere is queued work this runner doesn't take: its
-		// task's worktree is on another of the owner's runners (0055).
+		// task's worktree is on another of the owner's runners (0055),
+		// or its agent is pinned to another runner (0067).
 		PinnedElsewhere []PinnedWork `json:"pinned_elsewhere"`
+		// OwnerAgents are the ids of all the owner's agents, those pinned
+		// to other runners included (0067): Agents leaves those out.
+		OwnerAgents []string `json:"owner_agents"`
 	}
 	body := map[string]any{"name": r.Name, "hostname": r.Hostname, "version": r.Version, "runtimes": rts}
 	r.mu.Lock()
-	legacy, legacyKinds := r.legacyBeat, r.legacyKinds
+	legacy, legacyKinds, legacyEnv := r.legacyBeat, r.legacyKinds, r.legacyEnv
 	r.mu.Unlock()
+	if !legacyEnv {
+		// What the computer has, and the owner's notes for it (0067).
+		body["environment"] = r.environment()
+		body["notes"] = r.Notes
+	}
 	if !legacy {
 		body["concurrency"] = r.Concurrency
 		body["workers"] = r.heartbeatWorkers()
@@ -714,6 +733,16 @@ func (r *Runner) heartbeat(ctx context.Context) error {
 	_, err := r.Client.JSON(ctx, "POST", "/api/v1/runner/heartbeat", body, &out)
 	unknown := func(err error) bool {
 		return err != nil && client.IsStatus(err, http.StatusBadRequest) && strings.Contains(err.Error(), "unknown field")
+	}
+	if _, ok := body["environment"]; ok && unknown(err) && (strings.Contains(err.Error(), `"environment"`) || strings.Contains(err.Error(), `"notes"`)) {
+		// An Agora from before 0067 refuses the environment and notes:
+		// report without them from now on.
+		r.mu.Lock()
+		r.legacyEnv = true
+		r.mu.Unlock()
+		delete(body, "environment")
+		delete(body, "notes")
+		_, err = r.Client.JSON(ctx, "POST", "/api/v1/runner/heartbeat", body, &out)
 	}
 	if _, ok := body["kinds"]; ok && unknown(err) && strings.Contains(err.Error(), `"kinds"`) {
 		// An Agora from before 0050 refuses the kinds: report without
@@ -733,6 +762,8 @@ func (r *Runner) heartbeat(ctx context.Context) error {
 		delete(body, "concurrency")
 		delete(body, "workers")
 		delete(body, "kinds")
+		delete(body, "environment")
+		delete(body, "notes")
 		_, err = r.Client.JSON(ctx, "POST", "/api/v1/runner/heartbeat", body, &out)
 	}
 	if err != nil {
@@ -745,6 +776,9 @@ func (r *Runner) heartbeat(ctx context.Context) error {
 		if a.ID != "" {
 			own[a.ID] = true
 		}
+	}
+	for _, id := range out.OwnerAgents {
+		own[id] = true
 	}
 	r.mu.Lock()
 	r.ownAgents = own
@@ -1078,6 +1112,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	}
 	run.ws = ws
 	run.tasksDir = r.syncTasks(ctx, run, work)
+	run.envNote = r.environmentNote(ctx, run, rt)
 
 	// The run's files folder (0041): the trigger's attachments, and what
 	// fetch_file saves. Deleted when Execute returns, however the run ends.

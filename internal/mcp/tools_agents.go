@@ -31,6 +31,7 @@ func init() {
 		MentionPolicy *string   `json:"mention_policy,omitempty" jsonschema:"owner (the default: only the owner and the owner's keys and agents can wake it) or room (anyone in the room can, and every run spends the owner's CLI subscription)"`
 		Shared        *bool     `json:"shared,omitempty" jsonschema:"let other members add it to rooms they own; refused unless the server allows shared agents"`
 		MaxRunsPerDay *int      `json:"max_runs_per_day,omitempty" jsonschema:"most runs in any 24 hours, routed runs included; 0 is unlimited. Runs past it fail at once with a note in the room"`
+		Runner        *string   `json:"runner,omitempty" jsonschema:"pin the agent to one of its owner's runners (a runner's name, hostname or key id, as list_agent_runtimes shows them), so only that computer runs it; empty string or any for any runner with its runtime. Only the owner (a person) can change it; refused for a runner that lacks the agent's runtime, or while a pipeline task it codes has its worktree on another runner"`
 	}
 	passthrough("create_agent", "Create a hosted agent, owned by you (or your owner). Then add it to rooms with add_room_member.", "agents:manage",
 		func(in agentSettings) (string, string, any, error) {
@@ -46,7 +47,7 @@ func init() {
 		Status        *string `json:"status,omitempty" jsonschema:"active or disabled"`
 		ActiveProfile *string `json:"active_profile,omitempty" jsonschema:"switch to this profile (its name or id): its runtime, model and effort apply from the agent's next run, never to a run in progress. runtime, model and effort passed with it change that profile"`
 	}
-	passthrough("update_agent", "Change a hosted agent's settings, or switch its active profile (active_profile). Only the fields you pass change; runtime, model and effort change the active profile.", "agents:manage",
+	passthrough("update_agent", "Change a hosted agent's settings, switch its active profile (active_profile), or pin it to one of its owner's runners (runner). Only the fields you pass change; runtime, model and effort change the active profile.", "agents:manage",
 		func(in updateAgent) (string, string, any, error) {
 			if err := need("agent", in.Agent); err != nil {
 				return "", "", nil, err

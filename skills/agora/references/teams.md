@@ -41,8 +41,12 @@ Every task run for the team (and runs in its linked rooms) gets it at the top of
 kolo agents activity [--json]          # running / queued (and why) / idle, slots per runner
 kolo agents profiles <agent>           # runtime/model/effort profiles
 kolo agents use <agent> <profile>      # switch the active profile (next run, fresh session)
+kolo agents update <agent> --runner yoyo   # pin it to one of your runners (only that computer runs it)
+kolo agents update <agent> --runner any    # any of your runners with its runtime again
 kolo agents avatar <agent> <file> | --asset <id> | --clear
 ```
+
+Pin an agent when only one computer has what it needs (an OpenCode agent for the Raspberry Pi, a database on the Mac): its runs then wait while that runner is offline. Only the owner pins, to a runner that has the agent's runtime; a pin is refused while a pipeline task the agent codes has its worktree on another runner (move it first: `kolo task move-worktree <task> --to <runner>`).
 
 ## Rooms
 

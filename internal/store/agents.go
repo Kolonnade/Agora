@@ -42,6 +42,9 @@ type Agent struct {
 	ActiveProfile   string         `json:"active_profile"`
 	ActiveProfileID string         `json:"active_profile_id"`
 	Profiles        []AgentProfile `json:"profiles"`
+	// PinKeyID is the runner the agent is pinned to (0067), "" for any of
+	// its owner's runners; Runner describes it.
+	PinKeyID string `json:"-"`
 }
 
 // AgentOwner is the person an agent belongs to.
@@ -59,22 +62,36 @@ type AgentRoom struct {
 }
 
 // AgentRunner says whether a runner that can run the agent has reported in.
+// For an agent pinned to a runner (0067) it is that runner: Online only
+// when it is online and reports the agent's runtime.
 type AgentRunner struct {
 	Online bool       `json:"online"`
 	Name   string     `json:"name,omitempty"`
 	SeenAt *time.Time `json:"seen_at,omitempty"`
+	// Pinned: the agent runs only on this runner, whose key is KeyID.
+	// MissingRuntime: it does not report the agent's runtime, so the
+	// agent's runs wait until it does.
+	Pinned         bool   `json:"pinned,omitempty"`
+	KeyID          string `json:"key_id,omitempty"`
+	MissingRuntime bool   `json:"missing_runtime,omitempty"`
+	// Environment and Notes are what the pinned runner reported about its
+	// computer and its owner's notes for it (shown to the owner only).
+	Environment *RunnerEnvironment `json:"environment,omitempty"`
+	Notes       string             `json:"notes,omitempty"`
 }
 
 // RunnerFresh is how recently a runner must have reported to count as online.
 const RunnerFresh = 90 * time.Second
 
 // runnerOnlineSQL is an SQL condition: the member owner has a runner whose key
-// is live and which reported the runtime within RunnerFresh. Both arguments
-// are SQL expressions.
-func runnerOnlineSQL(owner, runtime string) string {
+// is live and which reported the runtime within RunnerFresh, and which is
+// the runner pin when pin is not NULL (an agent pinned to a runner, 0067).
+// All three arguments are SQL expressions.
+func runnerOnlineSQL(owner, runtime, pin string) string {
 	return `EXISTS (SELECT 1 FROM runners u JOIN api_keys k ON k.id = u.key_id AND k.revoked_at IS NULL
 		AND (k.expires_at IS NULL OR k.expires_at > now())
 		WHERE u.member_id = ` + owner + ` AND u.runtimes ? ` + runtime + `
+		  AND (` + pin + ` IS NULL OR u.key_id = ` + pin + `)
 		  AND u.seen_at > now() - interval '` + strconv.Itoa(int(RunnerFresh.Seconds())) + ` seconds')`
 }
 
@@ -94,14 +111,16 @@ func underLimitSQL(g string) string {
 }
 
 var agentCols = `m.id, m.handle, m.name, ` + avatarExpr("m") + `, m.status, m.kind, o.id, o.handle, o.name,
-	g.runtime, g.model, g.effort, COALESCE(g.active_profile_id::text, ''), g.role, g.instructions, g.scopes, g.access, g.mention_policy, g.shared, g.max_runs_per_day, g.created_at, g.updated_at`
+	g.runtime, g.model, g.effort, COALESCE(g.active_profile_id::text, ''), g.role, g.instructions, g.scopes, g.access, g.mention_policy, g.shared, g.max_runs_per_day, g.created_at, g.updated_at,
+	COALESCE(g.runner_key_id::text, '')`
 
 const agentFrom = ` FROM agents g JOIN members m ON m.id = g.member_id JOIN members o ON o.id = m.owner_id`
 
 func scanAgent(r pgx.Row) (Agent, error) {
 	var a Agent
 	err := r.Scan(&a.ID, &a.Handle, &a.Name, &a.Avatar, &a.Status, &a.Kind, &a.Owner.ID, &a.Owner.Handle, &a.Owner.Name,
-		&a.Runtime, &a.Model, &a.Effort, &a.ActiveProfileID, &a.Role, &a.Instructions, &a.Scopes, &a.Access, &a.MentionPolicy, &a.Shared, &a.MaxRunsPerDay, &a.CreatedAt, &a.UpdatedAt)
+		&a.Runtime, &a.Model, &a.Effort, &a.ActiveProfileID, &a.Role, &a.Instructions, &a.Scopes, &a.Access, &a.MentionPolicy, &a.Shared, &a.MaxRunsPerDay, &a.CreatedAt, &a.UpdatedAt,
+		&a.PinKeyID)
 	a.Rooms = []AgentRoom{}
 	a.Profiles = []AgentProfile{}
 	return a, notFound(err)
@@ -159,6 +178,12 @@ func (s *Store) fillAgents(ctx context.Context, as []Agent) error {
 		return err
 	}
 	for i := range as {
+		if as[i].PinKeyID != "" {
+			if err := s.fillPinnedRunner(ctx, &as[i]); err != nil {
+				return err
+			}
+			continue
+		}
 		var name string
 		var seen time.Time
 		err := s.Pool.QueryRow(ctx, `SELECT CASE WHEN u.name <> '' THEN u.name ELSE u.hostname END, u.seen_at FROM runners u
@@ -190,6 +215,8 @@ type NewAgent struct {
 	MentionPolicy string
 	Shared        bool
 	MaxRunsPerDay int
+	// RunnerKeyID pins it to one of the owner's runners (0067); "" for any.
+	RunnerKeyID string
 }
 
 // CreateAgent creates an agent member and its settings. A taken handle, or
@@ -211,8 +238,8 @@ func (s *Store) CreateAgent(ctx context.Context, n NewAgent) (Agent, error) {
 		if n.MentionPolicy == "" {
 			n.MentionPolicy = "owner"
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO agents (member_id, runtime, model, effort, instructions, scopes, access, mention_policy, shared, role, max_runs_per_day)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`, id, n.Runtime, n.Model, n.Effort, n.Instructions, n.Scopes, n.Access, n.MentionPolicy, n.Shared, n.Role, n.MaxRunsPerDay)
+		_, err = tx.Exec(ctx, `INSERT INTO agents (member_id, runtime, model, effort, instructions, scopes, access, mention_policy, shared, role, max_runs_per_day, runner_key_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, '')::uuid)`, id, n.Runtime, n.Model, n.Effort, n.Instructions, n.Scopes, n.Access, n.MentionPolicy, n.Shared, n.Role, n.MaxRunsPerDay, n.RunnerKeyID)
 		if err != nil {
 			return err
 		}
@@ -279,6 +306,9 @@ type AgentPatch struct {
 	// active one (0037). Runtime, Model and Effort then change that
 	// profile; without it, the profile active now.
 	ActiveProfile *string
+	// Runner pins the agent to the runner with this key (0067); "" unpins
+	// it (any of the owner's runners).
+	Runner *string
 }
 
 // UpdateAgent applies p.
@@ -309,8 +339,10 @@ func (s *Store) UpdateAgent(ctx context.Context, id string, p AgentPatch) (Agent
 		tag, err := tx.Exec(ctx, `UPDATE agents SET runtime = COALESCE($2, runtime), model = COALESCE($3, model), effort = COALESCE($4, effort),
 			instructions = COALESCE($5, instructions), scopes = COALESCE($6::text[], scopes), access = COALESCE($7, access),
 			mention_policy = COALESCE($8, mention_policy), shared = COALESCE($9, shared), role = COALESCE($10, role),
-			max_runs_per_day = COALESCE($11, max_runs_per_day), updated_at = now() WHERE member_id = $1`,
-			id, p.Runtime, p.Model, p.Effort, p.Instructions, scopes, p.Access, p.MentionPolicy, p.Shared, p.Role, p.MaxRunsPerDay)
+			max_runs_per_day = COALESCE($11, max_runs_per_day),
+			runner_key_id = CASE WHEN $12::text IS NULL THEN runner_key_id ELSE NULLIF($12::text, '')::uuid END,
+			updated_at = now() WHERE member_id = $1`,
+			id, p.Runtime, p.Model, p.Effort, p.Instructions, scopes, p.Access, p.MentionPolicy, p.Shared, p.Role, p.MaxRunsPerDay, p.Runner)
 		if err != nil {
 			return err
 		}
@@ -452,6 +484,12 @@ type Runner struct {
 	// Tasks are the active pipeline tasks whose worktree is on this
 	// runner (their home runner, 0055).
 	Tasks []RunnerTask `json:"tasks"`
+	// Environment is what it reported about its computer (nil from a kolo
+	// before 0067), Notes its owner's notes for it, and Agents the handles
+	// of the agents pinned to it (0067).
+	Environment *RunnerEnvironment `json:"environment"`
+	Notes       string             `json:"notes"`
+	Agents      []string           `json:"agents"`
 }
 
 // RunnerWorker is one worker process of a runner (0040): the active one,
@@ -472,6 +510,10 @@ type RunnerLoad struct {
 	Workers     []RunnerWorker
 	// Kinds are the claim kinds the runner takes (0050); nil for none.
 	Kinds []string
+	// Environment is what the runner says about its computer, and Notes
+	// its owner's notes for it (0067); nil and "" from an older kolo.
+	Environment *RunnerEnvironment
+	Notes       string
 }
 
 // RunnerHeartbeat records that a runner is alive and what it can run.
@@ -494,11 +536,18 @@ func (s *Store) RunnerReport(ctx context.Context, keyID, memberID, name, hostnam
 	if load.Kinds == nil {
 		load.Kinds = []string{}
 	}
-	_, err = s.Pool.Exec(ctx, `INSERT INTO runners (key_id, member_id, name, hostname, runtimes, version, concurrency, workers, kinds, seen_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
+	env := []byte(`{}`)
+	if load.Environment != nil {
+		if env, err = json.Marshal(load.Environment); err != nil {
+			return err
+		}
+	}
+	_, err = s.Pool.Exec(ctx, `INSERT INTO runners (key_id, member_id, name, hostname, runtimes, version, concurrency, workers, kinds, environment, notes, seen_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now())
 		ON CONFLICT (key_id) DO UPDATE SET name = EXCLUDED.name, hostname = EXCLUDED.hostname, runtimes = EXCLUDED.runtimes,
-			version = EXCLUDED.version, concurrency = EXCLUDED.concurrency, workers = EXCLUDED.workers, kinds = EXCLUDED.kinds, seen_at = now()`,
-		keyID, memberID, name, hostname, runtimes, version, load.Concurrency, workers, load.Kinds)
+			version = EXCLUDED.version, concurrency = EXCLUDED.concurrency, workers = EXCLUDED.workers, kinds = EXCLUDED.kinds,
+			environment = EXCLUDED.environment, notes = EXCLUDED.notes, seen_at = now()`,
+		keyID, memberID, name, hostname, runtimes, version, load.Concurrency, workers, load.Kinds, env, load.Notes)
 	return err
 }
 
@@ -506,7 +555,10 @@ func (s *Store) RunnerReport(ctx context.Context, keyID, memberID, name, hostnam
 // first.
 func (s *Store) Runners(ctx context.Context, memberID string) ([]Runner, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT u.key_id, u.member_id, u.name, u.hostname, u.runtimes, u.version, k.label, u.seen_at,
-		u.concurrency, u.workers, u.kinds FROM runners u
+		u.concurrency, u.workers, u.kinds, u.environment, u.notes,
+		COALESCE((SELECT array_agg(am.handle ORDER BY am.handle) FROM agents ag JOIN members am ON am.id = ag.member_id
+			WHERE ag.runner_key_id = u.key_id AND am.status = 'active'), '{}')
+		FROM runners u
 		JOIN api_keys k ON k.id = u.key_id AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())
 		WHERE u.member_id = $1 ORDER BY u.seen_at DESC`, memberID)
 	if err != nil {
@@ -514,8 +566,9 @@ func (s *Store) Runners(ctx context.Context, memberID string) ([]Runner, error) 
 	}
 	us, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Runner, error) {
 		var u Runner
-		var workers []byte
-		err := r.Scan(&u.KeyID, &u.MemberID, &u.Name, &u.Hostname, &u.Runtimes, &u.Version, &u.KeyLabel, &u.SeenAt, &u.Concurrency, &workers, &u.Kinds)
+		var workers, env []byte
+		err := r.Scan(&u.KeyID, &u.MemberID, &u.Name, &u.Hostname, &u.Runtimes, &u.Version, &u.KeyLabel, &u.SeenAt, &u.Concurrency, &workers, &u.Kinds,
+			&env, &u.Notes, &u.Agents)
 		u.Online = time.Since(u.SeenAt) < RunnerFresh
 		if err == nil && json.Unmarshal(workers, &u.Workers) != nil {
 			u.Workers = nil
@@ -523,6 +576,7 @@ func (s *Store) Runners(ctx context.Context, memberID string) ([]Runner, error) 
 		if u.Workers == nil {
 			u.Workers = []RunnerWorker{}
 		}
+		u.Environment = decodeEnvironment(env)
 		return u, err
 	})
 	if err != nil || len(us) == 0 {
@@ -655,7 +709,7 @@ func emitRun(ctx context.Context, q querier, runID string) error {
 		online                                                                        bool
 	)
 	err := q.QueryRow(ctx, `SELECT x.room_id, r.slug, x.status, x.error, x.thread_id, x.message_id, x.reason, m.id, m.handle, m.name, `+avatarExpr("m")+`, m.owner_id::text,
-		`+runnerOnlineSQL("m.owner_id", "g.runtime")+`
+		`+runnerOnlineSQL("m.owner_id", "g.runtime", "g.runner_key_id")+`
 		FROM agent_runs x JOIN rooms r ON r.id = x.room_id JOIN members m ON m.id = x.agent_id JOIN agents g ON g.member_id = m.id
 		WHERE x.id = $1`, runID).
 		Scan(&roomID, &slug, &status, &errText, &thread, &msg, &reason, &agentID, &handle, &name, &avatar, &ownerID, &online)
@@ -682,13 +736,15 @@ func (s *Store) ExpireQueuedRuns(ctx context.Context, ttl time.Duration) (int, e
 	var n int
 	err := s.tx(ctx, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `WITH stale AS (
-			SELECT x.id, m.handle, `+runnerOnlineSQL("m.owner_id", "g.runtime")+` AS online,
+			SELECT x.id, m.handle, `+runnerOnlineSQL("m.owner_id", "g.runtime", "g.runner_key_id")+` AS online,
+				(SELECT `+runnerNameSQL("pu")+` FROM runners pu WHERE pu.key_id = g.runner_key_id) AS pin,
 				(m.status = 'active' AND r.status = 'active' AND r.retired_at IS NULL AND EXISTS (SELECT 1 FROM room_members rm WHERE rm.room_id = x.room_id AND rm.member_id = x.agent_id)) AS can_run
 			FROM agent_runs x JOIN members m ON m.id = x.agent_id JOIN agents g ON g.member_id = m.id JOIN rooms r ON r.id = x.room_id
 			WHERE x.status = 'queued' AND x.created_at < now() - make_interval(secs => $1)
 			FOR UPDATE OF x SKIP LOCKED)
 			UPDATE agent_runs x SET status = 'failed', finished_at = now(), lease_until = NULL,
 				error = CASE WHEN NOT stale.can_run THEN '@' || stale.handle || ' can no longer run in this room'
+					WHEN stale.pin IS NOT NULL THEN '@' || stale.handle || ' is pinned to runner ' || stale.pin || ', which was offline'
 					ELSE 'no runner was online for @' || stale.handle END
 			FROM stale WHERE x.id = stale.id AND (NOT stale.online OR NOT stale.can_run)
 			RETURNING x.id`, ttl.Seconds())
@@ -713,7 +769,7 @@ func (s *Store) ExpireQueuedRuns(ctx context.Context, ttl time.Duration) (int, e
 // RunnerOnline reports whether ownerID has a runner online for runtime.
 func (s *Store) RunnerOnline(ctx context.Context, ownerID, runtime string) (bool, error) {
 	var ok bool
-	err := s.Pool.QueryRow(ctx, `SELECT `+runnerOnlineSQL("$1::uuid", "$2::text"), ownerID, runtime).Scan(&ok)
+	err := s.Pool.QueryRow(ctx, `SELECT `+runnerOnlineSQL("$1::uuid", "$2::text", "NULL::uuid"), ownerID, runtime).Scan(&ok)
 	return ok, err
 }
 
@@ -735,7 +791,8 @@ type ClaimedRun struct {
 const LeaseFor = 2 * time.Minute
 
 // ClaimRun hands the oldest queued run of ownerID's agents, for one of the
-// given runtimes, to a runner. An agent runs one thing at a time. A coder's
+// given runtimes, to a runner. An agent runs one thing at a time. An agent
+// pinned to a runner (0067) is run only by that runner. A coder's
 // run for a pipeline task whose worktree is on another of the owner's
 // runners is left for that runner (0055). Runs whose
 // runner stopped heartbeating are requeued once, then failed. tok is the
@@ -784,6 +841,7 @@ func (s *Store) ClaimRun(ctx context.Context, runnerKeyID, ownerID string, runti
 			JOIN rooms r ON r.id = x.room_id AND r.status = 'active' AND r.retired_at IS NULL
 			JOIN room_members rm ON rm.room_id = x.room_id AND rm.member_id = x.agent_id
 			WHERE x.status = 'queued' AND m.owner_id = $1 AND g.runtime = ANY($2)
+			  AND (g.runner_key_id IS NULL OR g.runner_key_id = $3::uuid)
 			  AND NOT EXISTS (SELECT 1 FROM agent_runs y WHERE y.agent_id = x.agent_id AND y.status = 'running')
 			  AND NOT EXISTS (SELECT 1 FROM tasks pt WHERE pt.id = `+runTaskSQL+` AND `+pinnedAwaySQL("x.agent_id", "$1", "$3::uuid")+`)
 			ORDER BY x.created_at LIMIT 1 FOR UPDATE OF x SKIP LOCKED`, ownerID, runtimes, runnerKeyID).

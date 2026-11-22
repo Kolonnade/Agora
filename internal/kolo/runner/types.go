@@ -126,6 +126,7 @@ type Run struct {
 	wtStart   string            // how a moved task's worktree was made here, for the coder ("" when not moved)
 	live      *liveness         // when the run last showed progress (0064)
 	budget    time.Duration     // the time the agent is told it has (0064)
+	envNote   string            // the "Your environment" section (0067; "" for none)
 }
 
 // Selection is how a run's context was chosen.

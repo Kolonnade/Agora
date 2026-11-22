@@ -10,6 +10,8 @@ const helpAgents = `usage:
   kolo agents activity [--json]             what your agents are doing now
   kolo agents profiles <agent> [--json]     an agent's profiles (* active)
   kolo agents use <agent> <profile>         switch the agent's active profile
+  kolo agents update <agent> --runner NAME  run the agent only on that runner of yours
+  kolo agents update <agent> --runner any   ... or on any of them again
   kolo agents avatar <agent> <file>         set an agent's avatar from a local image
   kolo agents avatar <agent> --asset <id>   ... or from an image already in a room
   kolo agents avatar <agent> --clear        remove an agent's avatar
@@ -32,6 +34,16 @@ or id): it applies from the agent's next run, never to a run in progress,
 and the next run starts a fresh CLI session. Same as PATCH
 /api/v1/agents/<agent> {"active_profile"} and the MCP tool update_agent.
 (Not kolo's own --profile, which picks a server and key.)
+
+"update --runner" pins an agent to one of your runners (its name, as kolo
+agents activity and the Runners page show it, its hostname or its key
+id): only that computer runs it, and while it is offline the agent's runs
+wait. --runner any lets any of your runners with the agent's runtime run
+it again. Only the agent's owner can pin it, to a runner that reports
+the agent's runtime, and not while a pipeline task it codes has its
+worktree on another runner (move that first: kolo task move-worktree).
+Same as PATCH /api/v1/agents/<agent> {"runner"} and the MCP tool
+update_agent.
 
 "avatar" sets an agent's picture from a PNG, JPEG, GIF or WebP file (up to
 8 MB; Agora crops it square and scales it to 256px), or from an image file
@@ -105,8 +117,11 @@ func cmdAgents(a *app, args []string) error {
 	if sub == "avatar" {
 		return cmdAgentAvatar(a, args)
 	}
+	if sub == "update" {
+		return cmdAgentUpdate(a, args)
+	}
 	if sub != "activity" {
-		return usagef("unknown agents subcommand %q (activity, profiles, use, avatar)", sub)
+		return usagef("unknown agents subcommand %q (activity, profiles, use, update, avatar)", sub)
 	}
 	f := newFlags("agents activity")
 	asJSON := f.Bool("json", false, "print the JSON answer")

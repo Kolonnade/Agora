@@ -51,6 +51,12 @@ type apiAgent struct {
 		Online bool       `json:"online"`
 		Name   string     `json:"name"`
 		SeenAt *time.Time `json:"seen_at"`
+		// The runner the agent is pinned to (0067).
+		Pinned         bool                     `json:"pinned"`
+		KeyID          string                   `json:"key_id"`
+		MissingRuntime bool                     `json:"missing_runtime"`
+		Environment    *store.RunnerEnvironment `json:"environment"`
+		Notes          string                   `json:"notes"`
 	} `json:"runner"`
 	// The active profile and all of them (0037).
 	ActiveProfile string       `json:"active_profile"`
@@ -152,13 +158,24 @@ func decodeRuntimes(body []byte) []runtimeInfo {
 }
 
 func (u *UI) runtimes(r *http.Request) []runtimeInfo {
+	rs, _ := u.runtimesAndRunners(r)
+	return rs
+}
+
+// runtimesAndRunners returns the runtimes and the viewer's runners.
+func (u *UI) runtimesAndRunners(r *http.Request) ([]runtimeInfo, []apiRunner) {
 	res := u.apiCall(r, "GET", "/api/v1/agents/runtimes", nil)
-	if res.OK() {
-		if rs := decodeRuntimes(res.Body); len(rs) > 0 {
-			return rs
-		}
+	if !res.OK() {
+		return fallbackRuntimes, nil
 	}
-	return fallbackRuntimes
+	var out struct {
+		Runners []apiRunner `json:"runners"`
+	}
+	_ = json.Unmarshal(res.Body, &out)
+	if rs := decodeRuntimes(res.Body); len(rs) > 0 {
+		return rs, out.Runners
+	}
+	return fallbackRuntimes, out.Runners
 }
 
 // listAgents returns the agents the viewer can see.
@@ -210,6 +227,13 @@ type agentRow struct {
 	Busy agentBusy
 	// Profile names the active profile when the agent has several (0037).
 	Profile string
+	// Pinned names the runner the agent is pinned to (0067), and
+	// RunnerText says how its runner is: "runner online", "pinned to
+	// yoyo, offline". PinWarning is set when the pinned runner lacks its
+	// runtime; EnvSummary and Notes describe the pinned runner's computer
+	// (the owner's view only).
+	Pinned, RunnerText, PinWarning string
+	EnvSummary, Notes              string
 }
 
 func agentRowOf(a apiAgent, meID string) agentRow {
@@ -220,14 +244,45 @@ func agentRowOf(a apiAgent, meID string) agentRow {
 	if row.Name == "" {
 		row.Name = "@" + a.Handle
 	}
+	row.RunnerText = "runner offline"
 	if a.Runner != nil {
 		row.Online = a.Runner.Online
 		row.RunnerName = a.Runner.Name
+		if row.Online {
+			row.RunnerText = "runner online"
+		}
+		if a.Runner.Pinned {
+			row.Pinned = orStr(a.Runner.Name, "a runner that is gone")
+			row.RunnerText = pinText(row.Pinned, a.Runner.Online, a.Runner.MissingRuntime, a.Runtime)
+			if a.Runner.MissingRuntime {
+				row.PinWarning = row.Pinned + " doesn't report " + a.Runtime + ", the agent's runtime, so its runs wait. Install and sign in to " + a.Runtime + " there, switch to a profile it has, or run it on another runner."
+			}
+			row.EnvSummary = a.Runner.Environment.Summary()
+			row.Notes = a.Runner.Notes
+		}
 	}
 	if len(a.Profiles) > 1 {
 		row.Profile = a.ActiveProfile
 	}
 	return row
+}
+
+// pinText is a pinned agent's runner state: "pinned to yoyo, online".
+func pinText(name string, online, missing bool, runtime string) string {
+	switch {
+	case missing:
+		return "pinned to " + name + ", which lacks " + runtime
+	case online:
+		return "pinned to " + name + ", online"
+	}
+	return "pinned to " + name + ", offline"
+}
+
+func orStr(s, d string) string {
+	if s == "" {
+		return d
+	}
+	return s
 }
 
 // sentence capitalizes s and ends it with a period.
@@ -382,6 +437,48 @@ type agentForm struct {
 	Current     runtimeOption
 	ModelGroups []modelGroup // the chosen runtime's models, with the saved one selected
 	CustomModel string       // a saved model the list does not know
+
+	// Runner is the key id of the runner it is pinned to, "" for any
+	// (0067). ShowRunner: the viewer is its owner, so the form offers
+	// Runners, theirs.
+	Runner     string
+	ShowRunner bool
+	Runners    []runnerOption
+	// RunnerWarning says the chosen runner lacks the agent's runtime.
+	RunnerWarning string
+}
+
+// runnerOption is one of the owner's runners in the form's "Run on" list.
+type runnerOption struct {
+	KeyID, Name string
+	Online      bool
+	// Has: it reports the agent's runtime; Runtimes lists those it reports.
+	Has      bool
+	Runtimes string
+	Selected bool
+}
+
+// fillRunners lists the owner's runners for the "Run on" choice, marking
+// those with the form's runtime.
+func (f *agentForm) fillRunners(rs []apiRunner, runtime string) {
+	f.Runners = nil
+	f.RunnerWarning = ""
+	for _, rn := range rs {
+		var m map[string]json.RawMessage
+		_ = json.Unmarshal(rn.Runtimes, &m)
+		var names []string
+		for k := range m {
+			names = append(names, k)
+		}
+		slices.Sort(names)
+		_, has := m[runtime]
+		o := runnerOption{KeyID: rn.KeyID, Name: orStr(rn.Name, rn.Hostname), Online: rn.Online, Has: has,
+			Runtimes: strings.Join(names, ", "), Selected: rn.KeyID == f.Runner}
+		if o.Selected && !has {
+			f.RunnerWarning = o.Name + " doesn't report " + runtime + ", the agent's runtime: its runs wait until it does."
+		}
+		f.Runners = append(f.Runners, o)
+	}
 }
 
 // modelGroup is an <optgroup> of models from one provider, or the ungrouped
@@ -493,6 +590,9 @@ func (f *agentForm) fill(rs []runtimeInfo) {
 func formOfAgent(a apiAgent) agentForm {
 	f := agentForm{Handle: a.Handle, Name: a.Name, NewHandle: a.Handle, Role: a.Role, Runtime: a.Runtime, Model: a.Model, Effort: a.Effort,
 		Instructions: a.Instructions, Access: a.Access, MentionPolicy: a.MentionPolicy, Shared: a.Shared, Scopes: map[string]bool{}}
+	if a.Runner != nil && a.Runner.Pinned {
+		f.Runner = a.Runner.KeyID
+	}
 	if a.MaxRunsPerDay > 0 {
 		f.MaxRunsPerDay = strconv.Itoa(a.MaxRunsPerDay)
 	}
@@ -517,7 +617,9 @@ func readAgentForm(r *http.Request) agentForm {
 		Shared:        r.PostFormValue("shared") != "",
 		MaxRunsPerDay: strings.TrimSpace(r.PostFormValue("max_runs_per_day")),
 		Scopes:        map[string]bool{},
+		Runner:        strings.TrimSpace(r.PostFormValue("runner")),
 	}
+	_, f.ShowRunner = r.PostForm["runner"]
 	for _, s := range r.PostForm["scopes"] {
 		f.Scopes[s] = true
 	}
@@ -558,6 +660,11 @@ func (f agentForm) body() map[string]any {
 	if f.AllowShared {
 		b["shared"] = f.Shared
 	}
+	// The runner it runs on (0067): only the owner's form has it, so an
+	// admin saving someone else's agent never changes it.
+	if f.ShowRunner {
+		b["runner"] = f.Runner
+	}
 	return b
 }
 
@@ -579,6 +686,9 @@ func fieldOf(msg string) string {
 	m := strings.ToLower(msg)
 	if strings.Contains(m, "max_runs_per_day") {
 		return "max_runs"
+	}
+	if strings.HasPrefix(m, "runner:") || strings.Contains(m, "only the agent's owner can choose which runner") {
+		return "runner"
 	}
 	for _, f := range []string{"role", "handle", "runtime", "model", "effort", "instructions", "access", "scope", "mention", "name"} {
 		if strings.Contains(m, f) {
@@ -648,7 +758,10 @@ func (u *UI) renderAgentNew(w http.ResponseWriter, r *http.Request, v *viewer, s
 	}
 	f.New = true
 	f.AllowShared = u.cfg.AllowSharedAgents
-	f.fill(u.runtimes(r))
+	rts, runners := u.runtimesAndRunners(r)
+	f.fill(rts)
+	f.ShowRunner = true
+	f.fillRunners(runners, f.Runtime)
 	d := &agentPageData{CanManage: true, Form: f}
 	u.render(w, r, status, "agent", &page{Title: "New agent · Agora", Me: &v.M, Side: side, Heading: "Settings", Data: d})
 }
@@ -723,8 +836,13 @@ func (u *UI) renderAgentWith(w http.ResponseWriter, r *http.Request, v *viewer, 
 	}
 	d.Form.Handle = a.Handle
 	d.Form.AllowShared = u.cfg.AllowSharedAgents
-	rts := u.runtimes(r)
+	rts, runners := u.runtimesAndRunners(r)
 	d.Form.fill(rts)
+	// Only the owner chooses its runner, from their own runners (0067).
+	d.Form.ShowRunner = a.Owner.ID == v.M.ID
+	if d.Form.ShowRunner {
+		d.Form.fillRunners(runners, a.Runtime)
+	}
 	if d.CanManage {
 		d.Profiles = profilesOf(a, rts, o.Profile, o.ProfileErr)
 	}

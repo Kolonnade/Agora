@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Kolonnade/Agora/internal/kolo/config"
 	"github.com/Kolonnade/Agora/internal/kolo/daemon"
@@ -22,7 +23,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/update"
 )
 
-const helpRunner = `usage: kolo runner [--profile name] [--name NAME] [--concurrency 3]
+const helpRunner = `usage: kolo runner [--profile name] [--name NAME] [--notes TEXT] [--concurrency 3]
                    [--budget 60m] [--agent-budget HANDLE=DURATION ...] [--stall 15m] [--timeout 3h]
                    [--drain-timeout DURATION] [--dir DIR]
                    [--runtime claude,codex,opencode]
@@ -206,6 +207,18 @@ folders, sessions and task worktrees (default ~/.local/share/agora-runner).
 --runtime limits which CLIs are offered. --print-launchd and
 --print-systemd print a service definition that keeps the runner running.
 
+Your environment. Each worker works out once what this computer has (OS
+and version, architecture, CPUs and memory, which of git, go, node,
+python3, docker and psql it finds, whether anything answers on
+localhost:5432, and a browser that can run headless) and reports it with
+the runner's heartbeat; the Runners page shows it. Every run's prompt
+gets a short "Your environment" section with that, the runner's name,
+the run's runtime, working directory and sandbox, and --notes: your own
+notes on the computer, up to 500 characters (save them with kolo config
+set --runner-notes "Raspberry Pi 5, 8 GB; no Postgres"). Never put
+secrets in the notes. To keep an agent on one computer, pin it to its
+runner: kolo agents update <agent> --runner NAME.
+
 Ask the owner first. --outer-sandbox=false, --unsandboxed-shell,
 --sandbox-write, --allow-host, --tool-preset, --codex-network,
 --pass-env, --agent-secret-env, --no-full-from-others=false, --broker,
@@ -216,6 +229,7 @@ can do on this computer.
 // runnerOpts are kolo runner's flags.
 type runnerOpts struct {
 	name, timeout, drainTimeout, dir, workspace *string
+	notes                                       *string
 	budget, stall                               *string
 	agentBudget                                 list
 	concurrency, sessTurns, sessChars           *int
@@ -246,6 +260,7 @@ func newRunnerFlags() (*flags, *runnerOpts) {
 	f := newFlags("runner")
 	o := &runnerOpts{}
 	o.name = f.String("name", "", "runner name shown in Agora (default: host name)")
+	o.notes = f.String("notes", "", "your notes on this computer for agents and the Runners page, up to 500 characters (e.g. \"Raspberry Pi 5, 8 GB; no Postgres\")")
 	o.concurrency = f.Int("concurrency", 3, "most runs at once")
 	o.timeout = f.String("timeout", "3h", "a cost backstop: stop any run after this long, even one making progress")
 	o.budget = f.String("budget", "60m", "the time agents are told they have for a run; reaching it stops nothing, report_progress asks them to wrap up")
@@ -320,6 +335,9 @@ func applySaved(f *flags, saved map[string][]string) error {
 func (o *runnerOpts) check() error {
 	if *o.concurrency < 1 {
 		return usagef("--concurrency must be at least 1")
+	}
+	if n := utf8.RuneCountInString(strings.TrimSpace(*o.notes)); n > runner.MaxNotes {
+		return usagef("--notes is %d characters; at most %d", n, runner.MaxNotes)
 	}
 	if *o.sessTurns < 0 || *o.sessChars < 0 {
 		return usagef("--session-turns and --session-chars can't be negative")
@@ -574,6 +592,7 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 		GitOff:         !*o.gitStatus,
 		Client:         c,
 		Name:           n,
+		Notes:          strings.TrimSpace(*o.notes),
 		Hostname:       host,
 		Version:        versionString(),
 		Concurrency:    *o.concurrency,

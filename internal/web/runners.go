@@ -178,6 +178,10 @@ type runnerRow struct {
 	Pipeline bool
 	// Tasks are the pipeline tasks whose worktree is on it (0055).
 	Tasks []runnerTaskRow
+	// Env is its computer in one line, Notes the owner's notes for it,
+	// and Pinned the handles of the agents pinned to it (0067).
+	Env, Notes string
+	Pinned     []string
 }
 
 // runnerTaskRow is a pipeline task pinned to a runner, linked to its thread.
@@ -202,6 +206,11 @@ type apiRunner struct {
 	Workers     []store.RunnerWorker `json:"workers"`
 	Kinds       []string             `json:"kinds"`
 	Tasks       []store.RunnerTask   `json:"tasks"`
+	// What its computer has, the owner's notes, and the agents pinned to
+	// it (0067).
+	Environment *store.RunnerEnvironment `json:"environment"`
+	Notes       string                   `json:"notes"`
+	Agents      []string                 `json:"agents"`
 }
 
 // runtimeList turns a runner's report into "claude 2.1.3" items.
@@ -268,7 +277,7 @@ func (u *UI) renderRunners(w http.ResponseWriter, r *http.Request, v *viewer, st
 			row := runnerRow{Name: rn.Name, Host: rn.Hostname, Label: rn.KeyLabel, Version: rn.Version, Online: rn.Online,
 				Runtimes: runtimeList(rn.Runtimes), Seen: ago(rn.SeenAt.In(v.Loc), now), SeenISO: rn.SeenAt.UTC().Format(time.RFC3339),
 				Action: "/agents/runners/" + url.PathEscape(rn.KeyID) + "/revoke", Concurrency: rn.Concurrency,
-				Pipeline: slices.Contains(rn.Kinds, store.KindTaskJob)}
+				Pipeline: slices.Contains(rn.Kinds, store.KindTaskJob), Env: rn.Environment.Summary(), Notes: rn.Notes, Pinned: rn.Agents}
 			for _, t := range rn.Tasks {
 				row.Tasks = append(row.Tasks, runnerTaskRow{Title: t.Title, Status: t.Status, Short: shortTaskID(t.ID),
 					URL: roomURL(t.Room) + "/t/" + url.PathEscape(t.MessageID)})

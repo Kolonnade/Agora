@@ -53,6 +53,7 @@ type activityRunView struct {
 	Runner          string
 	Worker          string // "draining worker 4410"
 	Waiting         string
+	WaitCode        string
 	Result          string
 	CancelAction    string
 	CancelQuestion  string
@@ -139,6 +140,10 @@ type agentActivityRow struct {
 	Last                                   *activityRunView
 	BusyIn, BusyInURL                      string
 	RunnerName                             string
+	// Pinned names the runner the agent is pinned to (0067);
+	// MissingRuntime: it lacks the agent's runtime.
+	Pinned         string
+	MissingRuntime bool
 	// Held is work a team instruction's pause holds back (0048).
 	Held []heldView
 }
@@ -186,7 +191,7 @@ func span(d time.Duration) string {
 
 func runView(x store.ActivityRun, now time.Time) activityRunView {
 	v := activityRunView{ID: x.ID, Room: x.Room.Slug, RoomURL: "/r/" + url.PathEscape(x.Room.Slug), Trigger: x.Reason,
-		Runner: x.Runner, Waiting: waitText(x.Waiting), Result: x.Result, ResultIsFailure: x.Result == "failed",
+		Runner: x.Runner, Waiting: waitText(x.Waiting), WaitCode: x.Waiting, Result: x.Result, ResultIsFailure: x.Result == "failed",
 		Next: x.NextStep, Decision: decisionText(x), Progress: progressViewOf(x.Progress, now)}
 	switch {
 	case x.ThreadID != nil:
@@ -254,6 +259,10 @@ func activityOf(act store.Activity, now time.Time) *agentActivityData {
 		}
 		if a.Runner != nil {
 			row.RunnerName = a.Runner.Name
+			if a.Runner.Pinned {
+				row.Pinned = orStr(a.Runner.Name, "a runner that is gone")
+				row.MissingRuntime = a.Runner.MissingRuntime
+			}
 		}
 		if a.Running != nil {
 			v := runView(*a.Running, now)

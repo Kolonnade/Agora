@@ -47,6 +47,10 @@ func BuildPrompt(r *Run, lastSeq int64) Prompt {
 	sys.WriteString("\n\n")
 	sys.WriteString(budgetNote(r))
 	sys.WriteString("\n\n")
+	if r.envNote != "" {
+		sys.WriteString(r.envNote)
+		sys.WriteString("\n\n")
+	}
 	sys.WriteString(security)
 	sys.WriteString("\n")
 	sys.WriteString(accessNote(r.access()))

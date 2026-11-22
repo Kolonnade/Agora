@@ -59,7 +59,7 @@ func (s *Store) RoutingContext(ctx context.Context, msg Message) (RouteContext, 
 		JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $1
 		WHERE m.status = 'active' AND o.status = 'active' AND m.id <> $2
 		  AND (COALESCE(rm.wake_policy, g.mention_policy) = 'room' OR m.owner_id = (SELECT COALESCE(owner_id, id) FROM members WHERE id = $2))
-		  AND `+runnerOnlineSQL("m.owner_id", "g.runtime")+` AND `+underLimitSQL("g")+`
+		  AND `+runnerOnlineSQL("m.owner_id", "g.runtime", "g.runner_key_id")+` AND `+underLimitSQL("g")+`
 		ORDER BY lower(m.name)`, msg.RoomID, msg.Author.ID)
 	if err != nil {
 		return rc, err
@@ -163,7 +163,7 @@ func (s *Store) RouteRuns(ctx context.Context, msg Message, agentIDs []string, l
 				JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $2
 				WHERE m.id = $1 AND m.id <> $3 AND m.status = 'active' AND o.status = 'active'
 				  AND (COALESCE(rm.wake_policy, g.mention_policy) = 'room' OR m.owner_id::text = $4)
-				  AND `+runnerOnlineSQL("m.owner_id", "g.runtime")+`)`, id, msg.RoomID, msg.Author.ID, authorOwner).Scan(&ok)
+				  AND `+runnerOnlineSQL("m.owner_id", "g.runtime", "g.runner_key_id")+`)`, id, msg.RoomID, msg.Author.ID, authorOwner).Scan(&ok)
 			if err != nil {
 				return err
 			}

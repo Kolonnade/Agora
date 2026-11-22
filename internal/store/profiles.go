@@ -46,8 +46,8 @@ func (s *Store) fillProfiles(ctx context.Context, as []Agent, idx map[string]int
 	for i, a := range as {
 		ids[i] = a.ID
 	}
-	rows, err := s.Pool.Query(ctx, `SELECT p.agent_id::text, p.id::text, p.name, p.runtime, p.model, p.effort, `+runnerOnlineSQL("m.owner_id", "p.runtime")+`
-		FROM agent_profiles p JOIN members m ON m.id = p.agent_id
+	rows, err := s.Pool.Query(ctx, `SELECT p.agent_id::text, p.id::text, p.name, p.runtime, p.model, p.effort, `+runnerOnlineSQL("m.owner_id", "p.runtime", "pg.runner_key_id")+`
+		FROM agent_profiles p JOIN members m ON m.id = p.agent_id JOIN agents pg ON pg.member_id = p.agent_id
 		WHERE p.agent_id = ANY($1::uuid[]) ORDER BY p.created_at, lower(p.name)`, ids)
 	if err != nil {
 		return err

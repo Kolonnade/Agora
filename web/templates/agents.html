@@ -62,7 +62,7 @@
               <div class="row-sub">{{if .Rooms}}{{range $i, $r := .Rooms}}{{if $i}}, {{end}}<a class="mono" href="/r/{{pathEscape $r.Slug}}">{{$r.Slug}}</a>{{end}}{{else}}Not in any rooms{{end}}</div>
             </div>
             <div class="row-side">
-              <span class="runner{{if .Online}} is-online{{end}}"{{if .RunnerName}} title="{{.RunnerName}}"{{end}}><span class="dot" aria-hidden="true"></span>{{if .Online}}runner online{{else}}runner offline{{end}}</span>
+              <span class="runner{{if .Online}} is-online{{end}}"{{if .RunnerName}} title="{{.RunnerName}}"{{end}}><span class="dot" aria-hidden="true"></span>{{.RunnerText}}</span>
               <span class="tag">{{if .Status}}{{.Status}}{{else}}active{{end}}</span>
               {{if .Shared}}<span class="tag">shared</span>{{end}}
             </div>
@@ -70,14 +70,14 @@
 {{end}}
 
 {{/* A grid card (0039): the whole card is one link to the agent's page. */}}
-{{define "agent-card"}}<li><a class="agent-card{{if .Disabled}} is-disabled{{end}}" href="{{.URL}}" aria-label="{{.Name}}, @{{.Handle}}{{if .Busy.State}}, {{template "busy-text" .Busy}}{{end}}, runner {{if .Online}}online{{else}}offline{{end}}, {{if .Status}}{{.Status}}{{else}}active{{end}}{{if .Shared}}, shared{{end}}{{if not .Mine}}, owned by @{{.Owner}}{{end}}">
+{{define "agent-card"}}<li><a class="agent-card{{if .Disabled}} is-disabled{{end}}" href="{{.URL}}" aria-label="{{.Name}}, @{{.Handle}}{{if .Busy.State}}, {{template "busy-text" .Busy}}{{end}}, {{.RunnerText}}, {{if .Status}}{{.Status}}{{else}}active{{end}}{{if .Shared}}, shared{{end}}{{if not .Mine}}, owned by @{{.Owner}}{{end}}">
             {{template "avatar" (av .AvatarURL .Initials true "xl")}}
             <span class="agent-card-name">{{.Name}}</span>
             <span class="agent-card-handle">@{{.Handle}}</span>
             {{if .Role}}<span class="agent-card-role">{{.Role}}</span>{{end}}
             {{if .Busy.State}}<span class="pill pill-{{.Busy.State}}">{{template "busy-text" .Busy}}</span>{{end}}
             <span class="agent-card-meta">
-              <span class="runner{{if .Online}} is-online{{end}}"><span class="dot" aria-hidden="true"></span>{{if .Online}}runner online{{else}}runner offline{{end}}</span>
+              <span class="runner{{if .Online}} is-online{{end}}"><span class="dot" aria-hidden="true"></span>{{.RunnerText}}</span>
               <span class="tag-list"><span class="tag">{{if .Status}}{{.Status}}{{else}}active{{end}}</span>{{if .Shared}}<span class="tag">shared</span>{{end}}</span>
             </span>
           </a></li>

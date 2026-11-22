@@ -153,7 +153,7 @@ type GitSnapshot struct {
 // in it, most recently reported first.
 func (s *Store) GitSnapshots(ctx context.Context, roomID, remote string) ([]GitSnapshot, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT m.id, m.handle, m.name, `+avatarExpr("m")+`, m.kind, x.checkout, x.source, x.summary, x.prev,
-			x.reported_at, x.changed_at, CASE WHEN g.member_id IS NULL THEN NULL ELSE `+runnerOnlineSQL("m.owner_id", "g.runtime")+` END
+			x.reported_at, x.changed_at, CASE WHEN g.member_id IS NULL THEN NULL ELSE `+runnerOnlineSQL("m.owner_id", "g.runtime", "g.runner_key_id")+` END
 		FROM room_git_snapshots x
 		JOIN members m ON m.id = x.member_id
 		JOIN room_members rm ON rm.room_id = x.room_id AND rm.member_id = x.member_id

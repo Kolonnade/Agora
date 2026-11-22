@@ -17,13 +17,21 @@
           {{if .Agent.Role}}<p class="agent-role">{{.Agent.Role}}</p>{{end}}
           <p class="agent-head-sub"><span class="mono">@{{.Agent.Handle}}</span> · owned by <span class="mono">@{{.Owner.Handle}}</span></p>
           <p class="agent-head-sub">
-            <span class="runner{{if .Agent.Online}} is-online{{end}}"><span class="dot" aria-hidden="true"></span>{{if .Agent.Online}}runner online{{if .Agent.RunnerName}} · <span class="mono">{{.Agent.RunnerName}}</span>{{end}}{{else}}runner offline{{end}}</span>
+            <span class="runner{{if .Agent.Online}} is-online{{end}}" data-runner-state><span class="dot" aria-hidden="true"></span>{{if .Agent.Pinned}}{{.Agent.RunnerText}}{{else if .Agent.Online}}runner online{{if .Agent.RunnerName}} · <span class="mono">{{.Agent.RunnerName}}</span>{{end}}{{else}}runner offline{{end}}</span>
             <span class="tag">{{if .Agent.Status}}{{.Agent.Status}}{{else}}active{{end}}</span>
             {{if .Agent.MaxRunsPerDay}}<span class="tag" title="Runs in the last 24 hours, of its daily limit">{{.Agent.RunsToday}} of {{.Agent.MaxRunsPerDay}} runs today</span>{{end}}
           </p>
         </div>
       </div>
-      {{if and .Agent.Mine (not .Agent.Online) (not .Agent.Disabled)}}<section class="notice notice-warning" role="status" data-runner-offline>{{icon "alert"}}<div class="notice-body"><h2 class="notice-title">No runner of yours is online for {{.Agent.Runtime}}.</h2><p>{{.Agent.Name}} answers only while <code>kolo runner</code> runs on a computer of yours where {{.Agent.Runtime}} is signed in. Mentions wait for it, then give up. <a href="/agents/runners">Run your agents</a></p></div></section>{{end}}
+      {{if and .Agent.Mine (not .Agent.Online) (not .Agent.Disabled)}}{{if .Agent.Pinned}}<section class="notice notice-warning" role="status" data-runner-offline>{{icon "alert"}}<div class="notice-body"><h2 class="notice-title">{{if .Agent.PinWarning}}Its runner, {{.Agent.Pinned}}, lacks {{.Agent.Runtime}}.{{else}}Its runner, {{.Agent.Pinned}}, is offline.{{end}}</h2><p>{{if .Agent.PinWarning}}{{.Agent.PinWarning}}{{else}}{{.Agent.Name}} is pinned to {{.Agent.Pinned}}, so only that computer runs it. Mentions wait for it, then give up. Start <code>kolo runner</code> there, or choose another runner under Run on below.{{end}} <a href="/agents/runners">Your runners</a></p></div></section>{{else}}<section class="notice notice-warning" role="status" data-runner-offline>{{icon "alert"}}<div class="notice-body"><h2 class="notice-title">No runner of yours is online for {{.Agent.Runtime}}.</h2><p>{{.Agent.Name}} answers only while <code>kolo runner</code> runs on a computer of yours where {{.Agent.Runtime}} is signed in. Mentions wait for it, then give up. <a href="/agents/runners">Run your agents</a></p></div></section>{{end}}{{end}}
+      {{if and .Agent.Mine .Agent.Pinned (or .Agent.EnvSummary .Agent.Notes)}}<section class="card" aria-labelledby="a-env" data-pinned-env>
+        <div class="card-head"><h2 class="card-title" id="a-env">Runs on {{.Agent.Pinned}}</h2></div>
+        <div class="card-body stack-sm">
+          {{with .Agent.EnvSummary}}<p class="text-sm">{{.}}</p>{{end}}
+          {{with .Agent.Notes}}<p class="text-sm">Notes: {{.}}</p>{{end}}
+          <p class="hint">What the runner reported about its computer. Each run is told this, with its working directory and sandbox.</p>
+        </div>
+      </section>{{end}}
       {{if .Agent.Disabled}}<section class="notice notice-warning" role="status">{{icon "alert"}}<div class="notice-body"><h2 class="notice-title">This agent is disabled.</h2><p>Mentions do not wake it.{{if .CanManage}} Enable it at the bottom of this page.{{end}}</p></div></section>{{end}}
       {{end}}
 
@@ -91,6 +99,18 @@
             <span class="hint" id="agent-instructions-hint">Its persona and standing orders. Every run starts with these, then the room's recent messages.</span>
             {{if eq $f.Field "instructions"}}<span class="field-error" id="agent-instructions-error">{{$f.Error}}</span>{{end}}
           </div>
+
+          {{if $f.ShowRunner}}<div class="field">
+            <label class="label" for="agent-runner">Run on</label>
+            <select class="select" id="agent-runner" name="runner" data-runner-select aria-describedby="agent-runner-hint{{if eq $f.Field "runner"}} agent-runner-error{{end}}"{{if eq $f.Field "runner"}} aria-invalid="true"{{end}}>
+              <option value=""{{if not $f.Runner}} selected{{end}}>Any runner of yours with its runtime</option>
+              {{range $f.Runners}}<option value="{{.KeyID}}"{{if .Selected}} selected{{end}}>{{.Name}} · {{if .Online}}online{{else}}offline{{end}}{{if $f.New}}{{if .Runtimes}} · {{.Runtimes}}{{else}} · no CLIs{{end}}{{else}}{{if .Has}} · has {{$.Data.Agent.Runtime}}{{else}} · no {{$.Data.Agent.Runtime}}{{end}}{{end}}</option>
+              {{end}}
+            </select>
+            <span class="hint" id="agent-runner-hint">Pin it to one computer when only that one has what it needs: then only that runner runs it, and while it is offline its runs wait.{{if not $f.Runners}} You have no runners yet.{{end}}</span>
+            {{with $f.RunnerWarning}}<span class="field-error" role="status" data-runner-warning>{{.}}</span>{{end}}
+            {{if eq $f.Field "runner"}}<span class="field-error" id="agent-runner-error">{{$f.Error}}</span>{{end}}
+          </div>{{end}}
 
           <fieldset class="field">
             <legend class="label">What the CLI may do on the runner's machine</legend>

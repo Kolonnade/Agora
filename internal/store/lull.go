@@ -188,7 +188,7 @@ func (s *Store) checkRooms(ctx context.Context, teamID, pmID, ownerID string, st
 // pmReady reports whether the PM's owner has a runner online for its
 // runtime, and whether it has runs left today.
 func (s *Store) pmReady(ctx context.Context, pmID string) (online, runsLeft bool, err error) {
-	err = s.Pool.QueryRow(ctx, `SELECT `+runnerOnlineSQL("p.owner_id", "g.runtime")+`, `+underLimitSQL("g")+`
+	err = s.Pool.QueryRow(ctx, `SELECT `+runnerOnlineSQL("p.owner_id", "g.runtime", "g.runner_key_id")+`, `+underLimitSQL("g")+`
 		FROM members p JOIN agents g ON g.member_id = p.id WHERE p.id = $1`, pmID).Scan(&online, &runsLeft)
 	return online, runsLeft, notFound(err)
 }

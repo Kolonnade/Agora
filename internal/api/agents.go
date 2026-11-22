@@ -85,6 +85,9 @@ type agentInput struct {
 	// ActiveProfile switches to one of the agent's profiles, by name or id
 	// (0037; PATCH only).
 	ActiveProfile *string `json:"active_profile"`
+	// Runner pins the agent to one of its owner's runners, by name,
+	// hostname or key id; "" or "any" for any of them (0067).
+	Runner *string `json:"runner"`
 }
 
 // MaxRunsPerDay is the highest daily run limit an agent may have.
@@ -189,7 +192,7 @@ func (a *API) listAgents(w http.ResponseWriter, r *http.Request) {
 		if !all && !a.cfg.AllowSharedAgents && ag.Owner.ID != p.Person() {
 			continue // someone else's shared agent, with sharing off
 		}
-		out = append(out, a.view(ag))
+		out = append(out, ownerView(p, a.view(ag)))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"agents": out})
 }
@@ -226,6 +229,17 @@ func (a *API) createAgent(w http.ResponseWriter, r *http.Request) {
 	if p.IsAgent() && !a.agentMayCreate(w, r, &in) {
 		return
 	}
+	pin := ""
+	if in.Runner != nil && !pinAny(*in.Runner) {
+		if !mayPin(w, p, p.Person()) {
+			return
+		}
+		u, ok := a.pinTarget(w, r, p.Person(), *in.Runner, *in.Runtime)
+		if !ok {
+			return
+		}
+		pin = u.KeyID
+	}
 	name := str(in.Name, "")
 	if name == "" {
 		name = strings.ToUpper((*in.Handle)[:1]) + (*in.Handle)[1:]
@@ -243,7 +257,7 @@ func (a *API) createAgent(w http.ResponseWriter, r *http.Request) {
 		OwnerID: p.Person(), Handle: *in.Handle, Name: name, Runtime: *in.Runtime,
 		Model: str(in.Model, ""), Effort: str(in.Effort, ""), Role: str(in.Role, ""), Instructions: str(in.Instructions, ""),
 		Scopes: scopes, Access: str(in.Access, "workspace"), MentionPolicy: str(in.MentionPolicy, "owner"), Shared: shared,
-		MaxRunsPerDay: intOr(in.MaxRunsPerDay, 0),
+		MaxRunsPerDay: intOr(in.MaxRunsPerDay, 0), RunnerKeyID: pin,
 	})
 	if errors.Is(err, store.ErrConflict) {
 		writeErr(w, http.StatusConflict, "conflict", "the handle @"+*in.Handle+" is taken")
@@ -481,7 +495,7 @@ func (a *API) agent(w http.ResponseWriter, r *http.Request) (store.Agent, bool) 
 		return ag, false
 	}
 	if ag.Owner.ID == p.Person() || ag.ID == p.MemberID || (a.cfg.AllowSharedAgents && ag.Shared && ag.Status == "active") || (p.IsAdmin && !p.IsKey()) {
-		return a.view(ag), true
+		return ownerView(p, a.view(ag)), true
 	}
 	notFound(w)
 	return ag, false
@@ -550,6 +564,42 @@ func (a *API) updateAgent(w http.ResponseWriter, r *http.Request) {
 	if principal(r).IsAgent() && !a.agentMayUpdate(w, r, ag, &in) {
 		return
 	}
+	// The runner it runs on (0067): checked against the runtime it will
+	// have after this change.
+	var pin *string
+	if in.Runner != nil {
+		want := ""
+		if !pinAny(*in.Runner) {
+			want = strings.TrimSpace(*in.Runner)
+		}
+		runtime := ag.Runtime
+		if in.Runtime != nil {
+			runtime = *in.Runtime
+		}
+		switch {
+		case want == "" && ag.PinKeyID == "":
+			// No change.
+		case want == "":
+			if !mayPin(w, principal(r), ag.Owner.ID) {
+				return
+			}
+			pin = &want
+		default:
+			if !mayPin(w, principal(r), ag.Owner.ID) {
+				return
+			}
+			u, ok := a.pinTarget(w, r, ag.Owner.ID, want, runtime)
+			if !ok {
+				return
+			}
+			if u.KeyID != ag.PinKeyID {
+				if a.pinConflict(w, r, ag, u.KeyID, runnerName(u)) {
+					return
+				}
+				pin = &u.KeyID
+			}
+		}
+	}
 	// A runtime change clears settings that belonged to the old runtime,
 	// unless new ones came with it.
 	if in.Runtime != nil && *in.Runtime != ag.Runtime {
@@ -563,7 +613,7 @@ func (a *API) updateAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	patch := store.AgentPatch{Name: in.Name, Handle: in.Handle, Runtime: in.Runtime, Model: in.Model, Effort: in.Effort, Role: in.Role,
 		Instructions: in.Instructions, Access: in.Access, MentionPolicy: in.MentionPolicy, Shared: in.Shared, MaxRunsPerDay: in.MaxRunsPerDay,
-		Status: in.Status}
+		Status: in.Status, Runner: pin}
 	if switchTo != nil {
 		patch.ActiveProfile = &switchTo.ID
 	}
@@ -580,6 +630,13 @@ func (a *API) updateAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.audit(r, "agent.update", "", out.Handle)
+	if pin != nil {
+		to := "any runner"
+		if *pin != "" {
+			to = out.Runner.Name
+		}
+		a.audit(r, "agent.runner", "", out.Handle+" → "+to)
+	}
 	if switchTo != nil {
 		from := ag.ActiveProfile
 		if from == "" {
@@ -587,7 +644,7 @@ func (a *API) updateAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		a.auditProfile(r, out, "agent.profile.switch", from+" → "+profileDesc(out.ActiveProfile, out.Runtime, out.Model, out.Effort))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"agent": a.view(out)})
+	writeJSON(w, http.StatusOK, map[string]any{"agent": ownerView(principal(r), a.view(out))})
 }
 
 func (a *API) deleteAgent(w http.ResponseWriter, r *http.Request) {
@@ -855,8 +912,21 @@ func (a *API) runnerHeartbeat(w http.ResponseWriter, r *http.Request) {
 		// (git_status, task_job), so the pipeline knows who can run its
 		// jobs (0050). Kinds this server doesn't know are dropped.
 		Kinds []string `json:"kinds"`
+		// Environment is what the runner says about its computer, and
+		// Notes its owner's notes for it (0067).
+		Environment *store.RunnerEnvironment `json:"environment"`
+		Notes       string                   `json:"notes"`
 	}
 	if !decode(w, r, &in) {
+		return
+	}
+	in.Notes = strings.TrimSpace(in.Notes)
+	if utf8.RuneCountInString(in.Notes) > store.MaxRunnerNotes {
+		bad(w, "notes are limited to "+strconv.Itoa(store.MaxRunnerNotes)+" characters")
+		return
+	}
+	if msg := checkEnvironment(in.Environment); msg != "" {
+		bad(w, msg)
 		return
 	}
 	if len(in.Kinds) > 16 {
@@ -885,7 +955,7 @@ func (a *API) runnerHeartbeat(w http.ResponseWriter, r *http.Request) {
 	for i := range in.Workers {
 		in.Workers[i].Version = trunc(in.Workers[i].Version, 80)
 	}
-	load := store.RunnerLoad{Concurrency: in.Concurrency, Workers: in.Workers, Kinds: kinds}
+	load := store.RunnerLoad{Concurrency: in.Concurrency, Workers: in.Workers, Kinds: kinds, Environment: in.Environment, Notes: in.Notes}
 	if err := a.st.RunnerReport(r.Context(), p.KeyID, p.MemberID, trunc(in.Name, 80), trunc(in.Hostname, 120), trunc(in.Version, 80), in.Runtimes, load); err != nil {
 		a.fail(w, r, err)
 		return
@@ -895,10 +965,17 @@ func (a *API) runnerHeartbeat(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, err)
 		return
 	}
+	// The agents it serves: the owner's, except those pinned to another
+	// runner (0067). owner_agents are all of the owner's, so the runner
+	// still knows a request from any of them comes from its owner.
 	mine := []store.Agent{}
+	owned := []string{}
 	for _, ag := range as {
 		if ag.Owner.ID == p.MemberID && ag.Status == "active" {
-			mine = append(mine, a.view(ag))
+			owned = append(owned, ag.ID)
+			if ag.PinKeyID == "" || ag.PinKeyID == p.KeyID {
+				mine = append(mine, a.view(ag))
+			}
 		}
 	}
 	// Queued work that waits for another of the owner's runners, because
@@ -911,7 +988,26 @@ func (a *API) runnerHeartbeat(w http.ResponseWriter, r *http.Request) {
 	if pinned == nil {
 		pinned = []store.PinnedWork{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"agents": mine, "lease_seconds": int(store.LeaseFor.Seconds()), "pinned_elsewhere": pinned})
+	writeJSON(w, http.StatusOK, map[string]any{"agents": mine, "owner_agents": owned, "lease_seconds": int(store.LeaseFor.Seconds()), "pinned_elsewhere": pinned})
+}
+
+// checkEnvironment checks a runner's report of its computer (0067).
+func checkEnvironment(e *store.RunnerEnvironment) string {
+	if e == nil {
+		return ""
+	}
+	if e.CPUs < 0 || e.CPUs > 100000 || e.MemoryMB < 0 || e.MemoryMB > 1<<31-1 {
+		return "environment: cpus and memory_mb must be sensible counts"
+	}
+	if len(e.Tools) > 32 {
+		return "environment: at most 32 tools"
+	}
+	e.OS, e.OSVersion, e.Arch, e.Hardware = trunc(e.OS, 40), trunc(e.OSVersion, 120), trunc(e.Arch, 40), trunc(e.Hardware, 120)
+	e.Sandbox, e.Network, e.Browser = trunc(e.Sandbox, 40), trunc(e.Network, 80), trunc(e.Browser, 80)
+	for i := range e.Tools {
+		e.Tools[i] = trunc(e.Tools[i], 40)
+	}
+	return ""
 }
 
 // checkWorkers checks a runner's report of its cap and workers.

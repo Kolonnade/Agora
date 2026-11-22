@@ -37,6 +37,16 @@ Common settings (all are `kolo runner` flags; `kolo help runner` lists them):
 | `broker`, `broker-command JSON` | run approved commands outside the sandbox | **yes** |
 | `allow-host HOST`, `sandbox-write PATH`, `outer-sandbox=false`, `unsandboxed-shell` | loosen the sandbox | **yes** |
 
+## Your notes and the environment agents see
+
+Each run's prompt has a "Your environment" section: runner and host, OS/arch/hardware, CPUs and memory, the runtime, the working directory, the sandbox and its network rule, which of git/go/node/python3/docker/psql exist, whether anything answers on localhost:5432, a headless browser, and the owner's notes. It is worked out once per worker and also shown on the Runners page.
+
+```
+kolo config set --runner-notes "Raspberry Pi 5, 8 GB; no Postgres; OpenRouter models only"   # up to 500 characters, no secrets
+kolo runner reload
+kolo agents update <agent> --runner <name>     # pin an agent to this computer's runner (--runner any to undo)
+```
+
 Workspace settings have their own `kolo config set` flags: `--workspace DIR`, `--workspace-for HANDLE=DIR`, `--workspace-deny GLOB`, `--workspace-allow GLOB`, `--no-workspace`. Repo locations: `--repo-path REMOTE=DIR`, `--repo-path-for HANDLE:REMOTE=DIR`.
 
 ## Update kolo

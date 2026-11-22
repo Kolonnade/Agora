@@ -316,6 +316,11 @@ func (r *Runner) logPinned(ws []PinnedWork) {
 		if w.Online {
 			state = "online"
 		}
+		if w.Kind == "agent" {
+			lines = append(lines, fmt.Sprintf("@%s's runs: it is pinned to runner %s (%s); to run it here instead: kolo agents update %s --runner %s",
+				w.Agent, w.Runner, state, w.Agent, orStr(r.Name, r.Hostname)))
+			continue
+		}
 		what := w.Kind
 		if what == "run" {
 			what = "@" + w.Agent + "'s run"

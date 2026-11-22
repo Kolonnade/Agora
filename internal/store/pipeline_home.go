@@ -170,9 +170,19 @@ type PinnedWork struct {
 }
 
 // PinnedElsewhere lists ownerID's queued jobs and coder runs that are
-// pinned to a runner of theirs other than keyID, so that runner can say why
-// it does not take them.
+// pinned to a runner of theirs other than keyID, and their agents pinned to
+// another runner that have queued runs (kind "agent", 0067), so that runner
+// can say why it does not take them.
 func (s *Store) PinnedElsewhere(ctx context.Context, ownerID, keyID string) ([]PinnedWork, error) {
+	ws, err := s.pinnedTaskWork(ctx, ownerID, keyID)
+	if err != nil {
+		return nil, err
+	}
+	as, err := s.pinnedAgentRuns(ctx, ownerID, keyID)
+	return append(ws, as...), err
+}
+
+func (s *Store) pinnedTaskWork(ctx context.Context, ownerID, keyID string) ([]PinnedWork, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT pt.id::text, pt.title, j.kind, am.handle, `+runnerNameSQL("hr")+`, hr.seen_at,
 			(hk.revoked_at IS NULL AND (hk.expires_at IS NULL OR hk.expires_at > now()))
 		FROM task_jobs j JOIN tasks pt ON pt.id = j.task_id JOIN members am ON am.id = j.agent_id

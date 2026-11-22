@@ -347,6 +347,9 @@ func waitReason(a Agent, busy bool, runners []RunnerActivity) string {
 		if !u.Online || !u.runtimes[a.Runtime] {
 			continue
 		}
+		if a.PinKeyID != "" && u.KeyID != a.PinKeyID {
+			continue // pinned to another runner (0067)
+		}
 		found = true
 		if !u.Full() {
 			return WaitClaiming

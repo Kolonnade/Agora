@@ -63,7 +63,7 @@ func init() {
 		{args: []string{"runner", "status"}, help: helpRunnerStatus, state: true},
 		inv(false, "broker", "allow"), inv(false, "broker", "revoke"), inv(true, "broker", "list"), inv(true, "broker", "log"),
 		inv(true, "pipeline", "check"),
-		inv(true, "agents", "activity"), inv(true, "agents", "profiles"), inv(false, "agents", "use"), inv(false, "agents", "avatar"),
+		inv(true, "agents", "activity"), inv(true, "agents", "profiles"), inv(false, "agents", "use"), inv(false, "agents", "update"), inv(false, "agents", "avatar"),
 		inv(true, "skill", "status"), inv(false, "skill", "install"), inv(false, "skill", "update"),
 	}
 }
