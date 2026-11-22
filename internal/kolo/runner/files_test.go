@@ -452,12 +452,17 @@ func TestRunnerFilesFolderRemoved(t *testing.T) {
 	})
 	t.Run("cancel", func(t *testing.T) {
 		s := newSetup(t, Claude, record+`sleep 30`)
-		s.f.cancelRun = true
 		s.f.queue(sampleRun())
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
 		go func() { done <- s.r.Run(ctx) }()
 		waitFor(t, "the CLI to start", func() bool { _, err := os.Stat(filepath.Join(s.bin, "files-dir")); return err == nil })
+		// Cancel only once the CLI is running: cancelling earlier (a busy
+		// machine) stops the run before the CLI starts, which is a
+		// different case.
+		s.f.mu.Lock()
+		s.f.cancelRun = true
+		s.f.mu.Unlock()
 		waitFor(t, "the run to be stopped", func() bool {
 			b, _ := os.ReadFile(filepath.Join(s.bin, "files-dir"))
 			_, err := os.Stat(string(b))
