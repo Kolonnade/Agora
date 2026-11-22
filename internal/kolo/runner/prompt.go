@@ -400,6 +400,9 @@ func writePipeline(u *strings.Builder, r *Run) {
 				"When the change and its tests are committed, set the task to needs_build with a status note of what you did "+
 				"(update_task status needs_build, status_note). Only committed work is built. If it comes back as changes_requested, "+
 				"read why in the thread, fix it here, commit, and set needs_build again.\n", r.worktree, p.Branch, base, p.Branch)
+			if r.wtStart != "" {
+				u.WriteString(r.wtStart + "\n")
+			}
 		} else {
 			fmt.Fprintf(u, "You are this task's coder, but the runner could not give you the task's worktree (%s). "+
 				"Do not start coding: set the task to blocked with that reason in its status note.\n", oneLine(r.wtNote))

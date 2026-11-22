@@ -173,31 +173,34 @@ func (s *Store) TeamRepo(ctx context.Context, teamID, roomID string) (*RoomRepo,
 
 // TaskJob is a build or merge job for a kolo runner.
 type TaskJob struct {
-	ID         string     `json:"id"`
-	TaskID     string     `json:"task_id"`
-	TeamID     string     `json:"team_id"`
-	Kind       string     `json:"kind"`
-	AgentID    string     `json:"agent_id"`
-	Agent      string     `json:"agent"`
-	OwnerID    string     `json:"owner_id"`
-	Status     string     `json:"status"`
-	Attempt    int        `json:"attempt"`
-	Output     string     `json:"output"`
-	Diff       string     `json:"diff"`
-	Commit     string     `json:"commit"`
+	ID      string `json:"id"`
+	TaskID  string `json:"task_id"`
+	TeamID  string `json:"team_id"`
+	Kind    string `json:"kind"`
+	AgentID string `json:"agent_id"`
+	Agent   string `json:"agent"`
+	OwnerID string `json:"owner_id"`
+	Status  string `json:"status"`
+	Attempt int    `json:"attempt"`
+	Output  string `json:"output"`
+	Diff    string `json:"diff"`
+	Commit  string `json:"commit"`
+	// Runner is the name of the runner that claimed it ("" before).
+	Runner     string     `json:"runner"`
 	CreatedAt  time.Time  `json:"created_at"`
 	ClaimedAt  *time.Time `json:"claimed_at"`
 	FinishedAt *time.Time `json:"finished_at"`
 }
 
-const jobSelect = `SELECT j.id, j.task_id, j.team_id, j.kind, j.agent_id, m.handle, j.owner_id, j.status, j.attempt, j.output, j.diff,
-	j.commit_sha, j.created_at, j.claimed_at, j.finished_at FROM task_jobs j JOIN members m ON m.id = j.agent_id`
+var jobSelect = `SELECT j.id, j.task_id, j.team_id, j.kind, j.agent_id, m.handle, j.owner_id, j.status, j.attempt, j.output, j.diff,
+	j.commit_sha, COALESCE(` + runnerNameSQL("ru") + `, ''), j.created_at, j.claimed_at, j.finished_at
+	FROM task_jobs j JOIN members m ON m.id = j.agent_id LEFT JOIN runners ru ON ru.key_id = j.runner_id`
 
 func scanJobs(rows pgx.Rows) ([]TaskJob, error) {
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (TaskJob, error) {
 		var j TaskJob
 		err := r.Scan(&j.ID, &j.TaskID, &j.TeamID, &j.Kind, &j.AgentID, &j.Agent, &j.OwnerID, &j.Status, &j.Attempt, &j.Output, &j.Diff,
-			&j.Commit, &j.CreatedAt, &j.ClaimedAt, &j.FinishedAt)
+			&j.Commit, &j.Runner, &j.CreatedAt, &j.ClaimedAt, &j.FinishedAt)
 		return j, err
 	})
 }
@@ -253,22 +256,25 @@ func (s *Store) TaskJobs(ctx context.Context, taskID string) ([]TaskJob, error) 
 	return scanJobs(rows)
 }
 
-// ClaimTaskJob hands ownerID's runner its oldest job: queued, or running
-// past JobLease (the runner that had it died). A merge is handed out only
-// while no other merge of the same team is running, so merges into the
-// team's main branch happen one at a time. A job past MaxJobAttempts is
-// marked error instead and returned with that status, for the caller to
-// route.
-func (s *Store) ClaimTaskJob(ctx context.Context, ownerID string) (*TaskJob, error) {
+// ClaimTaskJob hands runner keyID of ownerID its oldest job: queued, or
+// running past JobLease (the runner that had it died). A job of a task
+// whose worktree is on another of the owner's runners (its home runner,
+// 0055) is left for that one. A merge is handed out only while no other
+// merge of the same team is running, so merges into the team's main branch
+// happen one at a time. A job past MaxJobAttempts is marked error instead
+// and returned with that status, for the caller to route.
+func (s *Store) ClaimTaskJob(ctx context.Context, ownerID, keyID string) (*TaskJob, error) {
 	var id string
-	err := s.Pool.QueryRow(ctx, `UPDATE task_jobs SET status = 'running', claimed_at = now(), attempt = attempt + 1
+	err := s.Pool.QueryRow(ctx, `UPDATE task_jobs SET status = 'running', claimed_at = now(), attempt = attempt + 1, runner_id = NULLIF($3, '')::uuid
 		WHERE id = (SELECT j.id FROM task_jobs j JOIN tasks t ON t.id = j.task_id JOIN rooms r ON r.id = t.room_id AND r.status = 'active'
 			WHERE j.owner_id = $1
+			  AND (t.pipeline_runner_id IS NULL OR t.pipeline_runner_id = NULLIF($3, '')::uuid
+				OR NOT EXISTS (SELECT 1 FROM runners hr WHERE hr.key_id = t.pipeline_runner_id AND hr.member_id = j.owner_id))
 			  AND (j.status = 'queued' OR (j.status = 'running' AND j.claimed_at < now() - make_interval(secs => $2)))
 			  AND (j.kind <> 'merge' OR NOT EXISTS (SELECT 1 FROM task_jobs x WHERE x.team_id = j.team_id AND x.kind = 'merge'
 				AND x.id <> j.id AND x.status = 'running' AND x.claimed_at >= now() - make_interval(secs => $2)))
 			ORDER BY j.created_at LIMIT 1 FOR UPDATE OF j SKIP LOCKED)
-		RETURNING id`, ownerID, JobLease.Seconds()).Scan(&id)
+		RETURNING id`, ownerID, JobLease.Seconds(), keyID).Scan(&id)
 	if err == pgx.ErrNoRows {
 		return nil, nil
 	}
@@ -307,6 +313,14 @@ func (s *Store) FinishTaskJob(ctx context.Context, id, ownerID, status, output, 
 			return TaskJob{}, ErrNotFound
 		}
 		return j, ErrJobDone
+	}
+	if status != JobError {
+		// The runner had the worktree: a task from before home runners
+		// (0055) gets it as its home runner.
+		if _, err := s.Pool.Exec(ctx, `UPDATE tasks t SET pipeline_runner_id = j.runner_id FROM task_jobs j
+			WHERE j.id::text = $1 AND t.id = j.task_id AND t.pipeline_runner_id IS NULL AND j.runner_id IS NOT NULL`, id); err != nil {
+			return TaskJob{}, err
+		}
 	}
 	return s.TaskJob(ctx, id)
 }

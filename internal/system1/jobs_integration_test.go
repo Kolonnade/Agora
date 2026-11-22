@@ -138,6 +138,10 @@ func TestJobWhy(t *testing.T) {
 	j := func(status, kind string, online, pipeline bool) store.WaitingJob {
 		return store.WaitingJob{TaskJob: store.TaskJob{Status: status, Kind: kind, Attempt: 2}, Owner: "mina", Online: online, Pipeline: pipeline}
 	}
+	home := func(w store.WaitingJob, online, pipeline bool) store.WaitingJob {
+		w.Home = &store.HomeRunner{Name: "studio", Online: online, Pipeline: pipeline}
+		return w
+	}
 	for _, c := range []struct {
 		j    store.WaitingJob
 		want string
@@ -147,6 +151,10 @@ func TestJobWhy(t *testing.T) {
 		{j("queued", "build", true, true), "mina's runner takes pipeline jobs but has not taken it (busy)"},
 		{j("queued", "merge", true, true), "mina's runner takes pipeline jobs but has not taken it (busy, or another merge of the team is running)"},
 		{j("running", "merge", true, true), "the runner that took it stopped reporting it (attempt 2)"},
+		// The task's home runner (0055), when the owner has others.
+		{home(j("queued", "build", true, true), false, false), "waiting for studio, which holds the task's worktree (offline; or move the task: kolo task move-worktree)"},
+		{home(j("queued", "merge", true, true), true, false), "waiting for studio, which holds the task's worktree (not started with --pipeline)"},
+		{home(j("queued", "build", true, true), true, true), "mina's runner takes pipeline jobs but has not taken it (busy)"},
 	} {
 		if got := system1.JobWhy(c.j); got != c.want {
 			t.Errorf("%+v: %q, want %q", c.j, got, c.want)

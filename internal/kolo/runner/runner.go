@@ -159,6 +159,9 @@ type Runner struct {
 	repoMu            map[string]*sync.Mutex
 	legacyClaim       bool // the server refused the kinds field
 	legacyKinds       bool // the server refused the heartbeat's kinds (before 0050)
+	// pinnedNote is the last report of work waiting for another runner
+	// that holds its task's worktree (0055), for logging changes.
+	pinnedNote string
 
 	state      *State
 	legacyBeat bool // the server refused the concurrency and workers fields
@@ -681,6 +684,9 @@ func (r *Runner) heartbeat(ctx context.Context) error {
 			ID     string `json:"id"`
 			Handle string `json:"handle"`
 		} `json:"agents"`
+		// PinnedElsewhere is queued work this runner doesn't take: its
+		// task's worktree is on another of the owner's runners (0055).
+		PinnedElsewhere []PinnedWork `json:"pinned_elsewhere"`
 	}
 	body := map[string]any{"name": r.Name, "hostname": r.Hostname, "version": r.Version, "runtimes": rts}
 	r.mu.Lock()
@@ -733,6 +739,7 @@ func (r *Runner) heartbeat(ctx context.Context) error {
 	r.mu.Lock()
 	r.ownAgents = own
 	r.mu.Unlock()
+	r.logPinned(out.PinnedElsewhere)
 	sort.Strings(hs)
 	s := strings.Join(hs, " ")
 	r.mu.Lock()

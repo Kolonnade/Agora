@@ -130,7 +130,9 @@ each task a coder of yours works gets a worktree under <dir>/worktrees
 script from its .agora/config.json (approved with kolo broker allow) is run
 on needs_build inside the sandbox, and approved tasks are rebased and
 fast-forwarded into the main branch one at a time, then the worktree is
-removed. --pipeline-push also pushes main to origin after each merge.
+removed. --pipeline-push also pushes main to origin after each merge, and
+each built task branch (agora/<task>), so a task can move to another
+computer (kolo task move-worktree; kolo help task).
 
 Broker (off by default). --broker runs the commands you allow outside the
 sandbox for your own agents, through two MCP tools (list_authorized,
@@ -225,7 +227,7 @@ func newRunnerFlags() (*flags, *runnerOpts) {
 	o.brokerMax = f.Int("broker-max-calls", runner.DefaultBrokerMaxCalls, "most broker calls in one run")
 	f.Var(&o.toolPresets, "tool-preset", "make a tool work inside the sandbox: npm, pip, go, cargo, gem, brew or all (repeatable or comma-separated)")
 	o.pipeline = f.Bool("pipeline", false, "build, test and merge your agents' pipeline tasks (task worktrees, the repository's approved verify script; see docs/teams.md)")
-	o.pipelinePush = f.Bool("pipeline-push", false, "after a pipeline merge, push the main branch to origin (off: merges stay local)")
+	o.pipelinePush = f.Bool("pipeline-push", false, "after a pipeline merge, push the main branch to origin, and each built task branch (off: merges stay local)")
 	o.verifyTimeout = f.String("verify-timeout", "", "stop a pipeline verify script after this long when it names no timeout (default 15m)")
 	o.launchd = f.Bool("print-launchd", false, "print a launchd LaunchAgent plist")
 	o.systemd = f.Bool("print-systemd", false, "print a systemd user unit")

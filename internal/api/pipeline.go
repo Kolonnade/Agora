@@ -135,6 +135,14 @@ func (a *API) route(ctx context.Context, tp store.TeamPipeline, t store.Task, wh
 		} else {
 			body += " The reason is in the note above."
 		}
+		// A build or merge still queued for the step the task has left
+		// would only run stale work (on the home runner once it is back).
+		if err := a.st.CancelTaskJobs(ctx, t.ID); err != nil {
+			return err
+		}
+		if wait := a.coderWaits(ctx, t, coder); wait != "" {
+			body += "\n\n" + wait
+		}
 		return handoff(&coder, body)
 	case "done", "cancelled", "open", "blocked", "claimed":
 		return a.st.CancelTaskJobs(ctx, t.ID)
@@ -242,8 +250,9 @@ func (a *API) runPipeline(ctx context.Context, t *store.Task, agentID string) ma
 // next build or merge job, as a claim that starts no model. A job given up
 // after too many attempts is routed as an error and the next is looked for.
 func (a *API) claimTaskJob(w http.ResponseWriter, r *http.Request, ownerID string) bool {
+	keyID := principal(r).KeyID
 	for range 5 {
-		j, err := a.st.ClaimTaskJob(r.Context(), ownerID)
+		j, err := a.st.ClaimTaskJob(r.Context(), ownerID, keyID)
 		if err != nil {
 			a.log.Warn("task job", "err", err)
 			return false
@@ -281,6 +290,9 @@ func (a *API) claimTaskJob(w http.ResponseWriter, r *http.Request, ownerID strin
 				"agent":  map[string]string{"id": j.AgentID, "handle": j.Agent},
 				"task":   map[string]any{"id": t.ID, "title": t.Title, "issue": issue, "team": t.Team},
 				"branch": pipelineBranch(t.ID), "base": base, "repo": repo,
+				// A move to this runner it has not made the worktree for
+				// yet (0055): it fetches the branch first.
+				"move": a.jobMove(r.Context(), t.ID, keyID),
 			},
 		}})
 		return true

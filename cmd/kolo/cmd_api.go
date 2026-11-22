@@ -495,6 +495,7 @@ const helpTask = `usage:
   kolo task move <task-id> --team t [--room r] [--json]
   kolo task move <task-id> --room r [--json]
   kolo task move --from a --team b [--status s] [--room r] [--json]
+  kolo task move-worktree <task-id> --to RUNNER [--remote NAME | --from-main] [--json]
   kolo task workroom --team t <name ...> [--member h,h] [--task id,id] [--topic text] [--json]
   kolo task teams [--json]
   kolo task sync [DIR] [--team t] [--watch]
@@ -541,6 +542,16 @@ the task moves to another room of its own team (a work room): the team's
 owner or PM, or the task's creator, may; it is announced again there and
 keeps its claim.
 
+move-worktree moves a pipeline task to another of your runners (kolo help
+team). With several computers, each task lives on one: the runner that
+first ran its coder holds its worktree, and its builds, merges and coder
+runs go only there. --to names the runner (name, hostname or key id). The
+new runner fetches branch agora/<task> from --remote (default origin) of the
+coder's checkout when it next works the task: kolo runner --pipeline-push
+pushes it there after each build. With --from-main, or when the branch
+can't be fetched, the task starts again from main there, and its thread
+says so. The task id may be its first 8 characters.
+
 workroom opens a work room for a batch of a team's tasks (the team's PM or
 owner, with the rooms:create scope): a room linked to the team, owned by
 the team's owner, with the PM and the --member handles (only the team's
@@ -558,7 +569,7 @@ the source of truth, and edits to the files are overwritten.
 
 func cmdTask(a *app, args []string) error {
 	if len(args) == 0 {
-		return usagef("task needs a subcommand: list, create, claim, update, delete, move, workroom, teams, sync or issues")
+		return usagef("task needs a subcommand: list, create, claim, update, delete, move, move-worktree, workroom, teams, sync or issues")
 	}
 	sub, args := args[0], args[1:]
 	f := newFlags("task " + sub)
@@ -738,6 +749,57 @@ func cmdTask(a *app, args []string) error {
 			return usagef("task delete needs one task id")
 		}
 		return a.taskCall(f, *asJSON, "DELETE", "/api/v1/tasks/"+client.Esc(pos[0]), nil, "deleted")
+	case "move-worktree":
+		to := f.String("to", "", "the runner to move it to: its name, hostname or key id")
+		remote := f.String("remote", "", "the git remote of the coder's checkout to fetch the task's branch from (default origin)")
+		fromMain := f.Bool("from-main", false, "start the task again from the main branch there, without fetching")
+		pos, err := f.parse(args)
+		if err != nil {
+			return err
+		}
+		if len(pos) != 1 || *to == "" {
+			return usagef("task move-worktree needs one task id and --to RUNNER")
+		}
+		if *remote != "" && *fromMain {
+			return usagef("--remote and --from-main don't go together")
+		}
+		c, _, err := a.client(f)
+		if err != nil {
+			return err
+		}
+		id, err := a.fullTaskID(c, pos[0])
+		if err != nil {
+			return err
+		}
+		var out struct {
+			Task struct {
+				task
+				PipelineRunner *struct {
+					Name string `json:"name"`
+				} `json:"pipeline_runner"`
+			} `json:"task"`
+		}
+		raw, err := c.JSON(a.ctx, "POST", "/api/v1/tasks/"+client.Esc(id)+"/move-worktree",
+			map[string]any{"runner": *to, "remote": *remote, "from_main": *fromMain}, &out)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return a.printJSON(raw)
+		}
+		where := *to
+		if out.Task.PipelineRunner != nil && out.Task.PipelineRunner.Name != "" {
+			where = out.Task.PipelineRunner.Name
+		}
+		a.printf("moved to %s: %s\n", where, out.Task.line())
+		switch {
+		case *fromMain:
+			a.printf("It starts again from main there.\n")
+		default:
+			a.printf("%s fetches branch agora/%s from %s when it next works the task; if it can't, the task starts again from main (the task's thread says which).\n",
+				where, shortID(id), orDefault(*remote, "origin"))
+		}
+		return nil
 	case "move", "mv":
 		team := f.String("team", "", "the team to move to")
 		room := f.String("room", "", "a room of that team to announce in again, if needed")
@@ -949,6 +1011,34 @@ func (a *app) taskCall(f *flags, asJSON bool, method, path string, in any, verb 
 	}
 	a.printf("%s: %s\n", verb, out.Task.line())
 	return nil
+}
+
+// fullTaskID turns the start of a task's id (as notices show it, 8 hex
+// digits) into the whole id: the one task of yours whose id starts so.
+func (a *app) fullTaskID(c *client.Client, ref string) (string, error) {
+	ref = strings.ToLower(strings.TrimSpace(ref))
+	if len(ref) == 36 {
+		return ref, nil
+	}
+	var out struct {
+		Tasks []task `json:"tasks"`
+	}
+	if _, err := c.JSON(a.ctx, "GET", "/api/v1/tasks"+client.Query("q", ref), nil, &out); err != nil {
+		return "", err
+	}
+	var ids []string
+	for _, t := range out.Tasks {
+		if strings.HasPrefix(t.ID, ref) {
+			ids = append(ids, t.ID)
+		}
+	}
+	switch len(ids) {
+	case 0:
+		return "", fmt.Errorf("no task of yours has an id starting with %s", ref)
+	case 1:
+		return ids[0], nil
+	}
+	return "", fmt.Errorf("%d tasks have ids starting with %s: give more of the id", len(ids), ref)
 }
 
 const helpSearch = `usage: kolo search <query ...> [--room r] [--json]

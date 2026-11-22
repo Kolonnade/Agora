@@ -63,3 +63,44 @@ func TestTaskMove(t *testing.T) {
 		t.Errorf("usage errors sent requests: %+v", got[n:])
 	}
 }
+
+// TestTaskMoveWorktree: kolo task move-worktree finds the task by the start
+// of its id and sends {runner, remote, from_main} (0055).
+func TestTaskMoveWorktree(t *testing.T) {
+	const id = "1a2b3c4d-0000-4000-8000-000000000001"
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/api/v1/tasks":
+			w.Write([]byte(`{"tasks":[{"id":"` + id + `","title":"Fix it"},{"id":"9a2b3c4d-0000-4000-8000-000000000002","title":"Other 1a2b3c4d"}]}`))
+		case r.Method == "POST" && r.URL.Path == "/api/v1/tasks/"+id+"/move-worktree":
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			w.Write([]byte(`{"task":{"id":"` + id + `","team":"core","room":"dev","title":"Fix it","status":"claimed","pipeline_runner":{"name":"mini","moving":true}}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	ta := newTestApp(t)
+	ta.stdin = strings.NewReader(kolotest.Key + "\n")
+	if code := ta.do("config", "set", "--url", srv.URL, "--key", "-"); code != 0 {
+		t.Fatalf("config set: %d %s", code, ta.errb)
+	}
+	if code := ta.do("task", "move-worktree", "1a2b3c4d", "--to", "mini", "--remote", "shared"); code != 0 ||
+		!strings.Contains(ta.out.String(), "moved to mini: "+id) || !strings.Contains(ta.out.String(), "fetches branch agora/1a2b3c4d from shared") {
+		t.Fatalf("move-worktree: %d %s %s", code, ta.out, ta.errb)
+	}
+	if body["runner"] != "mini" || body["remote"] != "shared" || body["from_main"] != false {
+		t.Fatalf("request %+v", body)
+	}
+	for _, args := range [][]string{{"task", "move-worktree", "1a2b3c4d"}, {"task", "move-worktree", "--to", "mini"},
+		{"task", "move-worktree", "1a2b3c4d", "--to", "mini", "--remote", "x", "--from-main"}} {
+		if code := ta.do(args...); code != exitUsage {
+			t.Errorf("%q: exit %d, want 2 (%s)", args, code, ta.errb)
+		}
+	}
+	if code := ta.do("task", "move-worktree", "ffff", "--to", "mini"); code == 0 || !strings.Contains(ta.errb.String(), "no task of yours has an id starting with ffff") {
+		t.Errorf("unknown task: %d %s", code, ta.errb)
+	}
+}

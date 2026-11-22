@@ -449,6 +449,9 @@ type Runner struct {
 	// Kinds are the claim kinds it takes besides agent runs (git_status,
 	// task_job: kolo runner --pipeline), as of its last report (0050).
 	Kinds []string `json:"kinds"`
+	// Tasks are the active pipeline tasks whose worktree is on this
+	// runner (their home runner, 0055).
+	Tasks []RunnerTask `json:"tasks"`
 }
 
 // RunnerWorker is one worker process of a runner (0040): the active one,
@@ -509,7 +512,7 @@ func (s *Store) Runners(ctx context.Context, memberID string) ([]Runner, error) 
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Runner, error) {
+	us, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Runner, error) {
 		var u Runner
 		var workers []byte
 		err := r.Scan(&u.KeyID, &u.MemberID, &u.Name, &u.Hostname, &u.Runtimes, &u.Version, &u.KeyLabel, &u.SeenAt, &u.Concurrency, &workers, &u.Kinds)
@@ -522,6 +525,20 @@ func (s *Store) Runners(ctx context.Context, memberID string) ([]Runner, error) 
 		}
 		return u, err
 	})
+	if err != nil || len(us) == 0 {
+		return us, err
+	}
+	pinned, err := s.runnerTasks(ctx, memberID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range us {
+		us[i].Tasks = pinned[us[i].KeyID]
+		if us[i].Tasks == nil {
+			us[i].Tasks = []RunnerTask{}
+		}
+	}
+	return us, nil
 }
 
 // Run is one piece of work for an agent.
@@ -711,7 +728,9 @@ type ClaimedRun struct {
 const LeaseFor = 2 * time.Minute
 
 // ClaimRun hands the oldest queued run of ownerID's agents, for one of the
-// given runtimes, to a runner. An agent runs one thing at a time. Runs whose
+// given runtimes, to a runner. An agent runs one thing at a time. A coder's
+// run for a pipeline task whose worktree is on another of the owner's
+// runners is left for that runner (0055). Runs whose
 // runner stopped heartbeating are requeued once, then failed. tok is the
 // run token to mint for the agent.
 func (s *Store) ClaimRun(ctx context.Context, runnerKeyID, ownerID string, runtimes []string, tok RunToken) (*ClaimedRun, error) {
@@ -759,7 +778,8 @@ func (s *Store) ClaimRun(ctx context.Context, runnerKeyID, ownerID string, runti
 			JOIN room_members rm ON rm.room_id = x.room_id AND rm.member_id = x.agent_id
 			WHERE x.status = 'queued' AND m.owner_id = $1 AND g.runtime = ANY($2)
 			  AND NOT EXISTS (SELECT 1 FROM agent_runs y WHERE y.agent_id = x.agent_id AND y.status = 'running')
-			ORDER BY x.created_at LIMIT 1 FOR UPDATE OF x SKIP LOCKED`, ownerID, runtimes).
+			  AND NOT EXISTS (SELECT 1 FROM tasks pt WHERE pt.id = `+runTaskSQL+` AND `+pinnedAwaySQL("x.agent_id", "$1", "$3::uuid")+`)
+			ORDER BY x.created_at LIMIT 1 FOR UPDATE OF x SKIP LOCKED`, ownerID, runtimes, runnerKeyID).
 			Scan(&runID, &agentID, &attempts, &snap.Runtime, &snap.Model, &snap.Effort, &snap.ActiveProfileID)
 		if err == pgx.ErrNoRows {
 			return nil

@@ -49,6 +49,66 @@ type threadData struct {
 	// Jobs are the pipeline's build and merge jobs of the root's task
 	// (0050), oldest first.
 	Jobs []jobView
+	// Home is where the root's pipeline task has its worktree (0055).
+	Home *homeView
+}
+
+// homeView is a pipeline task's home runner in its thread, with the move
+// form for the coder's owner.
+type homeView struct {
+	Name           string // "" before a runner has run its coder
+	Online, Moving bool
+	// Action and Runners: the move form (the coder's owner, who has
+	// other runners), and the runners it can move to.
+	Action  string
+	Runners []homeTarget
+	// Next is the thread, where the form comes back to.
+	Next string
+}
+
+type homeTarget struct{ ID, Name string }
+
+// taskHome is the thread's view of a pipeline task's home runner, or nil
+// when the task's team has no pipeline.
+func (u *UI) taskHome(ctx context.Context, v *viewer, roomURL, taskID string) *homeView {
+	t, err := u.st.Task(ctx, taskID)
+	if err != nil || t.Status == "done" || t.Status == "cancelled" {
+		return nil
+	}
+	if tp, err := u.st.TeamPipelineOf(ctx, t.TeamID); err != nil || !tp.On {
+		return nil
+	}
+	h := &homeView{}
+	if p := t.PipelineRunner; p != nil {
+		h.Name, h.Online, h.Moving = p.Name, p.Online, p.Moving
+	}
+	owner := ""
+	if c, ok, err := u.st.TaskClaimant(ctx, t.ID); err == nil && ok {
+		owner = c.OwnerID
+	} else if hr, err := u.st.TaskHome(ctx, t.ID); err == nil && hr != nil {
+		owner = hr.MemberID
+	}
+	if owner == v.M.ID {
+		if rs, err := u.st.Runners(ctx, v.M.ID); err == nil {
+			for _, r := range rs {
+				if t.PipelineRunner != nil && r.KeyID == t.PipelineRunner.ID && !t.PipelineRunner.Moving {
+					continue
+				}
+				name := r.Name
+				if name == "" {
+					name = r.Hostname
+				}
+				h.Runners = append(h.Runners, homeTarget{ID: r.KeyID, Name: name})
+			}
+		}
+		if len(h.Runners) > 0 {
+			h.Action, h.Next = roomURL+"/tasks/"+t.ID+"/worktree", roomURL+"/t/"+t.MessageID
+		}
+	}
+	if h.Name == "" && h.Action == "" {
+		return nil
+	}
+	return h
 }
 
 // jobView is a pipeline job in a task's thread.
@@ -304,6 +364,7 @@ func (u *UI) thread(r *http.Request, v *viewer, rc *roomContext, id string) (*th
 	}
 	if td.Root.Task != nil {
 		td.Jobs = u.taskJobs(r.Context(), v, td.Root.Task.ID)
+		td.Home = u.taskHome(r.Context(), v, base, td.Root.Task.ID)
 	}
 	if hasEarlier {
 		td.EarlierBefore = replies[0].Seq

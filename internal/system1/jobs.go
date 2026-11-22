@@ -99,6 +99,10 @@ func JobWhy(j store.WaitingJob) string {
 	switch {
 	case j.Status == "running":
 		return "the runner that took it stopped reporting it (attempt " + fmt.Sprint(j.Attempt) + ")"
+	case j.Home != nil && !j.Home.Online:
+		return "waiting for " + inert(j.Home.Name) + ", which holds the task's worktree (offline; or move the task: kolo task move-worktree)"
+	case j.Home != nil && !j.Home.Pipeline:
+		return "waiting for " + inert(j.Home.Name) + ", which holds the task's worktree (not started with --pipeline)"
 	case !j.Online:
 		return "no runner of " + owner + " is online"
 	case !j.Pipeline:

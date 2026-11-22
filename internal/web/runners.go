@@ -176,7 +176,12 @@ type runnerRow struct {
 	// Pipeline: it takes the pipeline's build and merge jobs (kolo
 	// runner --pipeline, 0050).
 	Pipeline bool
+	// Tasks are the pipeline tasks whose worktree is on it (0055).
+	Tasks []runnerTaskRow
 }
+
+// runnerTaskRow is a pipeline task pinned to a runner, linked to its thread.
+type runnerTaskRow struct{ Title, Status, URL, Short string }
 
 type createdRunner struct {
 	Label, Secret string
@@ -196,6 +201,7 @@ type apiRunner struct {
 	Concurrency int                  `json:"concurrency"`
 	Workers     []store.RunnerWorker `json:"workers"`
 	Kinds       []string             `json:"kinds"`
+	Tasks       []store.RunnerTask   `json:"tasks"`
 }
 
 // runtimeList turns a runner's report into "claude 2.1.3" items.
@@ -263,6 +269,10 @@ func (u *UI) renderRunners(w http.ResponseWriter, r *http.Request, v *viewer, st
 				Runtimes: runtimeList(rn.Runtimes), Seen: ago(rn.SeenAt.In(v.Loc), now), SeenISO: rn.SeenAt.UTC().Format(time.RFC3339),
 				Action: "/agents/runners/" + url.PathEscape(rn.KeyID) + "/revoke", Concurrency: rn.Concurrency,
 				Pipeline: slices.Contains(rn.Kinds, store.KindTaskJob)}
+			for _, t := range rn.Tasks {
+				row.Tasks = append(row.Tasks, runnerTaskRow{Title: t.Title, Status: t.Status, Short: shortTaskID(t.ID),
+					URL: roomURL(t.Room) + "/t/" + url.PathEscape(t.MessageID)})
+			}
 			for _, w := range rn.Workers {
 				if rn.Online && w.State == "draining" {
 					row.Draining = append(row.Draining, w.Pid)
@@ -329,4 +339,11 @@ func (u *UI) revokeRunner(w http.ResponseWriter, r *http.Request, v *viewer) {
 		return
 	}
 	http.Redirect(w, r, "/agents/runners?done=revoked", http.StatusSeeOther)
+}
+
+func shortTaskID(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
 }

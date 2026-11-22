@@ -23,6 +23,10 @@ func waitingNote(what string) string { return "Pipeline: " + what + " waiting" }
 // runner, saying so at once when no runner of the owner online takes
 // pipeline jobs.
 func (a *API) jobQueued(ctx context.Context, tp store.TeamPipeline, t store.Task, coder store.PipelineAgent, what, body string) error {
+	// A task pinned to a runner (0055) waits for that one.
+	if done, err := a.jobWaitsForHome(ctx, tp, t, coder, what, body); done || err != nil {
+		return err
+	}
 	online, pipeline, err := a.st.PipelineRunners(ctx, coder.OwnerID)
 	if err != nil {
 		return err

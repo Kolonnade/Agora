@@ -58,6 +58,9 @@ type WaitingJob struct {
 	// Online and Pipeline say whether the owner has a runner online, and
 	// one that takes pipeline jobs.
 	Online, Pipeline bool
+	// Home is the task's home runner (0055), when the owner has others:
+	// the job waits for that one.
+	Home *HomeRunner
 }
 
 // JobTeam is a pipeline team with jobs waiting past the limit: its PM is
@@ -143,6 +146,15 @@ func (s *Store) JobTeams(ctx context.Context, wait time.Duration) ([]JobTeam, er
 				owners[j.OwnerID] = st
 			}
 			w.Online, w.Pipeline = st[0], st[1]
+			if h, err := s.TaskHome(ctx, j.TaskID); err != nil {
+				return nil, err
+			} else if h != nil && h.MemberID == j.OwnerID {
+				if more, err := s.HasOtherRunners(ctx, j.OwnerID, h.KeyID); err != nil {
+					return nil, err
+				} else if more {
+					w.Home = h
+				}
+			}
 			t.Jobs = append(t.Jobs, w)
 			h.Write([]byte(j.ID + ":" + j.Status + ":" + strconv.Itoa(j.Attempt) + "\n"))
 		}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -60,6 +61,29 @@ type RunPipeline struct {
 	Branch string   `json:"branch"`
 	Base   string   `json:"base"`
 	Repo   *RunRepo `json:"repo"`
+	// Move is set when the task's worktree was moved to this runner and
+	// is not made here yet (0055).
+	Move *WorktreeMove `json:"move"`
+}
+
+// WorktreeMove is a move of a task's worktree to this runner (0055): fetch
+// the task's branch from Remote of the coder's checkout ("" for origin),
+// or with Main start again from the main branch.
+type WorktreeMove struct {
+	From   string `json:"from"`
+	Remote string `json:"remote"`
+	Main   bool   `json:"main"`
+}
+
+// PinnedWork is queued work of the owner's that another of their runners
+// holds the task's worktree for (0055), as the heartbeat lists it.
+type PinnedWork struct {
+	TaskID string `json:"task_id"`
+	Title  string `json:"title"`
+	Kind   string `json:"kind"` // build, merge, or run (the coder's run)
+	Agent  string `json:"agent"`
+	Runner string `json:"runner"`
+	Online bool   `json:"online"`
 }
 
 // TaskJob is a pipeline job, as a task_job claim carries it.
@@ -77,6 +101,9 @@ type TaskJob struct {
 	Branch string   `json:"branch"`
 	Base   string   `json:"base"`
 	Repo   *RunRepo `json:"repo"`
+	// Move: the task was moved to this runner, which has no worktree for
+	// it yet (0055).
+	Move *WorktreeMove `json:"move"`
 }
 
 // JobResult is a job's outcome, as the runner reports it.
@@ -164,31 +191,153 @@ func (r *Runner) taskWorktree(ctx context.Context, run *Run) (wt, checkout strin
 	r.worktreeMu.Lock()
 	defer r.worktreeMu.Unlock()
 	if fi, err := os.Lstat(filepath.Join(wt, ".git")); err == nil && fi.IsDir() {
+		if p.Move != nil {
+			r.reportWorktree(ctx, run.TaskID, worktreeReport{Base: "existing"})
+		}
 		return wt, checkout, nil
 	}
-	if err := os.MkdirAll(filepath.Dir(wt), 0o700); err != nil {
+	base := orStr(p.Base, "main")
+	rep, err := r.makeWorktree(ctx, wt, checkout, run.TaskID, p.Branch, base, p.Move, orStr(run.Agent.Name, run.Agent.Handle), run.Agent.Handle, false)
+	if err != nil {
 		return "", "", err
+	}
+	if p.Move != nil && rep.Base == "main" {
+		run.wtStart = "This task's worktree was moved to this computer and starts again from " + base + ": the earlier commits were not carried over"
+		if rep.Error != "" {
+			run.wtStart += " (branch " + p.Branch + " could not be fetched: " + oneLine(rep.Error) + ")"
+		}
+		run.wtStart += ". Read the task's thread for what was done before, and redo what is still needed."
+	}
+	r.reportWorktree(ctx, run.TaskID, rep)
+	return wt, checkout, nil
+}
+
+// worktreeReport is how a task's worktree was made, as the runner reports
+// it (POST /api/v1/runner/tasks/{id}/worktree, 0055).
+type worktreeReport struct {
+	Base   string `json:"base"` // branch (fetched), existing, or main
+	Remote string `json:"remote,omitempty"`
+	Commit string `json:"commit,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+// makeWorktree clones checkout into wt (sharing its objects) on branch,
+// from the main branch base, or for a move, from the branch fetched from
+// the move's remote. mustFetch makes a failed fetch an error instead of a
+// start from base.
+func (r *Runner) makeWorktree(ctx context.Context, wt, checkout, taskID, branch, base string, mv *WorktreeMove, name, handle string, mustFetch bool) (worktreeReport, error) {
+	rep := worktreeReport{Base: "main"}
+	if err := os.MkdirAll(filepath.Dir(wt), 0o700); err != nil {
+		return rep, err
 	}
 	_ = os.RemoveAll(wt) // a half-made one
-	base := orStr(p.Base, "main")
+	start := "origin/" + base
+	if mv != nil && !mv.Main {
+		rep.Remote = orStr(mv.Remote, "origin")
+		sha, err := r.fetchMoved(ctx, checkout, rep.Remote, branch, taskID)
+		if err != nil {
+			rep.Error = err.Error()
+			r.logf("task %s: moved here, but branch %s could not be fetched from %s: %v", short(taskID), branch, rep.Remote, err)
+			if mustFetch {
+				return rep, err
+			}
+		} else {
+			start, rep.Base, rep.Commit = sha, "branch", sha
+		}
+	}
 	if _, err := r.gitRun(ctx, filepath.Dir(wt), "clone", "--quiet", "--shared", "--no-checkout", "--origin", "origin", checkout, wt); err != nil {
-		return "", "", err
+		return rep, err
 	}
 	steps := [][]string{
-		{"checkout", "--quiet", "-b", p.Branch, "origin/" + base},
-		{"config", "user.name", orStr(run.Agent.Name, run.Agent.Handle) + " (Agora)"},
-		{"config", "user.email", safeName(run.Agent.Handle, "agent") + "@agents.agora.invalid"},
+		{"checkout", "--quiet", "-b", branch, start},
+		{"config", "user.name", name + " (Agora)"},
+		{"config", "user.email", safeName(handle, "agent") + "@agents.agora.invalid"},
 		// The clone's origin is the owner's checkout: never push to it.
 		{"config", "remote.origin.pushurl", "/dev/null/no-push"},
 	}
 	for _, s := range steps {
 		if _, err := r.gitRun(ctx, wt, s...); err != nil {
 			os.RemoveAll(wt)
-			return "", "", err
+			return rep, err
 		}
 	}
-	r.logf("task %s: worktree %s (branch %s from %s of %s)", short(run.TaskID), wt, p.Branch, base, checkout)
-	return wt, checkout, nil
+	from := base
+	if rep.Base == "branch" {
+		from = rep.Remote + "/" + branch + " (" + short(rep.Commit) + ")"
+	}
+	r.logf("task %s: worktree %s (branch %s from %s of %s)", short(taskID), wt, branch, from, checkout)
+	return rep, nil
+}
+
+// remoteNameRE is a git remote's name as the server passes it.
+var remoteNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+// fetchMoved fetches a moved task's branch from remote into the checkout
+// as refs/agora/<task> and returns its commit: the branch itself (pushed
+// with --pipeline-push), else the build ref of another computer's checkout
+// (a remote that points at it).
+func (r *Runner) fetchMoved(ctx context.Context, checkout, remote, branch, taskID string) (string, error) {
+	if !remoteNameRE.MatchString(remote) {
+		return "", fmt.Errorf("%q is not a git remote's name", remote)
+	}
+	ref := "refs/agora/" + safeName(short(taskID), "task")
+	var first error
+	for _, src := range []string{"refs/heads/" + branch, ref} {
+		if _, err := r.gitRun(ctx, checkout, "fetch", "--quiet", "--no-tags", "--force", remote, "+"+src+":"+ref); err != nil {
+			if first == nil {
+				first = err
+			}
+			continue
+		}
+		return r.gitRun(ctx, checkout, "rev-parse", "--verify", ref+"^{commit}")
+	}
+	return "", first
+}
+
+// reportWorktree tells the server how a task's worktree was made here, so
+// it becomes the task's home runner and a pending move ends with a notice.
+// An Agora from before 0055 has no such route; that is not an error.
+func (r *Runner) reportWorktree(ctx context.Context, taskID string, rep worktreeReport) {
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	_, err := r.Client.JSON(rctx, "POST", "/api/v1/runner/tasks/"+client.Esc(taskID)+"/worktree", rep, nil)
+	if err != nil && !client.IsStatus(err, http.StatusNotFound) {
+		r.logf("task %s: reporting its worktree: %v", short(taskID), err)
+	}
+}
+
+// logPinned logs, when it changes, the owner's queued work this runner
+// does not take because another of their runners holds the task's
+// worktree (0055): the server hands it only to that one.
+func (r *Runner) logPinned(ws []PinnedWork) {
+	var lines []string
+	for _, w := range ws {
+		state := "offline"
+		if w.Online {
+			state = "online"
+		}
+		what := w.Kind
+		if what == "run" {
+			what = "@" + w.Agent + "'s run"
+		}
+		lines = append(lines, fmt.Sprintf("task %s (%s): %s waits for runner %s (%s), which holds the task's worktree; to work it here instead: kolo task move-worktree %s --to %s",
+			short(w.TaskID), oneLine(w.Title), what, w.Runner, state, short(w.TaskID), orStr(r.Name, r.Hostname)))
+	}
+	s := strings.Join(lines, "\n")
+	r.mu.Lock()
+	changed := s != r.pinnedNote
+	r.pinnedNote = s
+	r.mu.Unlock()
+	if !changed {
+		return
+	}
+	if len(lines) == 0 {
+		r.logf("no work waits for another runner any more")
+		return
+	}
+	for _, l := range lines {
+		r.logf("not taking %s", l)
+	}
 }
 
 // repoLock serializes merges into one repository (and the builds that
@@ -253,8 +402,10 @@ func jobErr(format string, a ...any) JobResult {
 	return JobResult{Status: "error", Output: fmt.Sprintf(format, a...)}
 }
 
-// jobCheckout finds the coder's checkout and the task's worktree.
-func (r *Runner) jobCheckout(j *TaskJob) (checkout, wt string, res *JobResult) {
+// jobCheckout finds the coder's checkout and the task's worktree. A task
+// moved to this runner (0055) that has no worktree here yet gets one, from
+// its branch fetched from the move's remote.
+func (r *Runner) jobCheckout(ctx context.Context, j *TaskJob) (checkout, wt string, res *JobResult) {
 	if j.Repo == nil || j.Repo.Remote == "" {
 		x := jobErr("the team has no room linked to a repository")
 		return "", "", &x
@@ -268,10 +419,27 @@ func (r *Runner) jobCheckout(j *TaskJob) (checkout, wt string, res *JobResult) {
 		checkout = c
 	}
 	wt = r.WorktreePath(j.Repo.Remote, j.Task.ID)
-	if fi, err := os.Lstat(filepath.Join(wt, ".git")); err != nil || !fi.IsDir() {
+	if fi, err := os.Lstat(filepath.Join(wt, ".git")); err == nil && fi.IsDir() {
+		if j.Move != nil {
+			r.reportWorktree(ctx, j.Task.ID, worktreeReport{Base: "existing"})
+		}
+		return checkout, wt, nil
+	}
+	if j.Move == nil || j.Move.Main {
 		x := jobErr("task %s has no worktree on runner %s (%s): the coder has not worked it here", short(j.Task.ID), r.Name, wt)
 		return "", "", &x
 	}
+	r.worktreeMu.Lock()
+	rep, err := r.makeWorktree(ctx, wt, checkout, j.Task.ID, j.Branch, orStr(j.Base, "main"), j.Move, orStr(j.Agent.Name, j.Agent.Handle), j.Agent.Handle, true)
+	r.worktreeMu.Unlock()
+	if err != nil {
+		x := jobErr("task %s was moved to runner %s, which has no worktree for it, and its branch %s could not be fetched from %s: %v\n\n"+
+			"Push the branch there from the computer that has it (kolo runner --pipeline-push pushes it after each build), "+
+			"or move the task again (kolo task move-worktree --from-main starts it again from main).",
+			short(j.Task.ID), r.Name, j.Branch, orStr(rep.Remote, "origin"), err)
+		return "", "", &x
+	}
+	r.reportWorktree(ctx, j.Task.ID, rep)
 	return checkout, wt, nil
 }
 
@@ -310,7 +478,7 @@ func (r *Runner) scratchTree(ctx context.Context, checkout string, j *TaskJob, c
 }
 
 func (r *Runner) buildJob(ctx context.Context, j *TaskJob) JobResult {
-	checkout, wt, bad := r.jobCheckout(j)
+	checkout, wt, bad := r.jobCheckout(ctx, j)
 	if bad != nil {
 		return *bad
 	}
@@ -342,11 +510,19 @@ func (r *Runner) buildJob(ctx context.Context, j *TaskJob) JobResult {
 	}
 	stat, _ := r.gitRun(ctx, checkout, "diff", "--stat", base+"..."+sha)
 	diff, _ := r.gitRun(ctx, checkout, "diff", base+"..."+sha)
+	if r.PipelinePush {
+		// The built branch on origin, so the task can move to another
+		// computer without losing its work (0055).
+		ref := "refs/agora/" + safeName(short(j.Task.ID), "task")
+		if po, err := r.gitRun(ctx, checkout, "push", "--quiet", "--force", "origin", ref+":refs/heads/"+j.Branch); err != nil {
+			out += "\nBuilt; pushing branch " + j.Branch + " to origin failed: " + err.Error() + po
+		}
+	}
 	return JobResult{Status: "passed", Output: out, Diff: strings.TrimSpace(stat + "\n\n" + diff), Commit: sha}
 }
 
 func (r *Runner) mergeJob(ctx context.Context, j *TaskJob) JobResult {
-	checkout, wt, bad := r.jobCheckout(j)
+	checkout, wt, bad := r.jobCheckout(ctx, j)
 	if bad != nil {
 		return *bad
 	}
@@ -405,6 +581,9 @@ func (r *Runner) mergeJob(ctx context.Context, j *TaskJob) JobResult {
 	if r.PipelinePush {
 		if out, err := r.gitRun(ctx, checkout, "push", "--quiet", "origin", "refs/heads/"+base+":refs/heads/"+base); err != nil {
 			verifyOut += "\nMerged locally; pushing failed: " + err.Error() + out
+		} else {
+			// The task branch pushed after its builds is merged now.
+			_, _ = r.gitRun(ctx, checkout, "push", "--quiet", "origin", ":refs/heads/"+j.Branch)
 		}
 	}
 	// The work is in main: remove the worktree and the branch.

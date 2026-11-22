@@ -901,7 +901,17 @@ func (a *API) runnerHeartbeat(w http.ResponseWriter, r *http.Request) {
 			mine = append(mine, a.view(ag))
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"agents": mine, "lease_seconds": int(store.LeaseFor.Seconds())})
+	// Queued work that waits for another of the owner's runners, because
+	// that one holds the task's worktree (0055), so this runner can say
+	// why it does not take it.
+	pinned, err := a.st.PinnedElsewhere(r.Context(), p.MemberID, p.KeyID)
+	if err != nil {
+		a.log.Warn("pinned elsewhere", "err", err)
+	}
+	if pinned == nil {
+		pinned = []store.PinnedWork{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"agents": mine, "lease_seconds": int(store.LeaseFor.Seconds()), "pinned_elsewhere": pinned})
 }
 
 // checkWorkers checks a runner's report of its cap and workers.
@@ -1045,12 +1055,19 @@ func (a *API) writeClaim(w http.ResponseWriter, r *http.Request, c *store.Claime
 	if err != nil || pins == nil {
 		pins = []store.Pin{}
 	}
+	// A coder's run pins the task to this runner, where the worktree is
+	// made (0055).
+	pl := a.runPipeline(ctx, task, c.Agent.ID)
+	if pl != nil {
+		p := principal(r)
+		a.pinCoderRun(ctx, task, pl, p.KeyID, p.MemberID)
+	}
 	base := strings.TrimSuffix(a.cfg.BaseURL, "/")
 	writeJSON(w, http.StatusOK, map[string]any{"run": map[string]any{
 		"kind": "agent", "repo": repo,
 		"id": c.Run.ID, "attempt": c.Attempt, "lease_seconds": int(store.LeaseFor.Seconds()),
 		"agent": a.view(c.Agent), "room": room, "trigger": trigger, "reason": c.Run.Reason, "thread_id": threadID,
-		"task_id": taskID, "task": task, "pipeline": a.runPipeline(ctx, task, c.Agent.ID),
+		"task_id": taskID, "task": task, "pipeline": pl,
 		"context": sel.Messages, "context_selection": sel.Info, "pins": pins, "tasks": sel.Tasks,
 		"team_instruction": a.runTeamInstruction(ctx, c.Run.RoomID, task),
 		"token":            token, "api_url": base, "mcp_url": base + "/mcp",

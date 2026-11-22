@@ -51,7 +51,7 @@ func TestPipelineDutiesAndJobs(t *testing.T) {
 	if _, err := e.st.EnqueueTaskJob(ctx, task, store.JobBuild, agent); err != nil {
 		t.Fatal(err)
 	}
-	j, err := e.st.ClaimTaskJob(ctx, e.alex.ID)
+	j, err := e.st.ClaimTaskJob(ctx, e.alex.ID, "")
 	if err != nil || j == nil {
 		t.Fatalf("claim %v %v", j, err)
 	}
@@ -63,6 +63,59 @@ func TestPipelineDutiesAndJobs(t *testing.T) {
 	}
 	expect(t, e.get("/r/"+core+"/t/"+task.MessageID, e.alex), 200, "Pipeline jobs · 2", `<span class="pill pill-blocked">failed</span> <strong>build</strong>`,
 		`<span class="pill pill-queued">queued</span>`, "for @acme-coder-1", "--- FAIL: TestLogin &lt;b&gt;", "&#43;return 200", "<summary>Output</summary>", "<summary>Diff</summary>")
+}
+
+// A pipeline task's thread says which runner holds its worktree, and its
+// owner, who has another runner, can move it there; the Runners page lists
+// each runner's tasks (0055).
+func TestPipelineHomeRunnerOnThread(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	core := e.createRoom(e.alex, "core")
+	if w := e.post("/r/"+core+"/team", e.alex, url.Values{"action": {"create"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("team: %d %s", w.Code, clip(w.Body.String()))
+	}
+	if w := e.post("/teams/"+core+"/roster", e.alex, url.Values{"prefix": {"acme"}, "coders": {"1"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("roster: %d %s", w.Code, clip(w.Body.String()))
+	}
+	var keys []string
+	for i, name := range []string{"studio-mac", "mini"} {
+		k, err := e.st.CreateKey(ctx, store.NewKey{MemberID: e.alex.ID, Label: name, Hash: []byte("h-" + name + "-0123456789abcdef0123456789"),
+			Hint: "agora_" + string(rune('a'+i)), Scopes: []string{"agents:run"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := e.st.RunnerReport(ctx, k.ID, e.alex.ID, name, name+".lan", "kolo v1", []byte(`{"claude":{"version":"2"}}`),
+			store.RunnerLoad{Kinds: []string{store.KindTaskJob}}); err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, k.ID)
+	}
+	var out struct {
+		Task store.Task `json:"task"`
+	}
+	if c := e.apiJSON("POST", "/api/v1/tasks", e.alex, map[string]any{"room": core, "title": "Fix the login bug"}, &out); c != http.StatusCreated {
+		t.Fatalf("task: %d", c)
+	}
+	task := out.Task
+	thread := "/r/" + core + "/t/" + task.MessageID
+	// No worktree yet, and no coder: nothing to show.
+	if body := expect(t, e.get(thread, e.alex), 200); contains(body, "Worktree on") {
+		t.Fatal("a task without a home runner shows one")
+	}
+	if ok, err := e.st.PinTaskRunner(ctx, task.ID, keys[0], e.alex.ID); err != nil || !ok {
+		t.Fatalf("pin %v %v", ok, err)
+	}
+	expect(t, e.get(thread, e.alex), 200, "Worktree on <strong>studio-mac</strong> (online)", "Move to another runner",
+		`action="/r/`+core+`/tasks/`+task.ID+`/worktree"`, `<option value="`+keys[1]+`">mini</option>`)
+	expect(t, e.get("/agents/runners", e.alex), 200, "Worktrees of 1 pipeline task", `href="/r/`+core+`/t/`+task.MessageID+`">Fix the login bug</a>`)
+
+	w := e.post("/r/"+core+"/tasks/"+task.ID+"/worktree", e.alex, url.Values{"runner": {keys[1]}, "next": {thread}})
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != thread {
+		t.Fatalf("move: %d %s %s", w.Code, w.Header().Get("Location"), clip(w.Body.String()))
+	}
+	expect(t, e.get(thread, e.alex), 200, "Worktree on <strong>mini</strong> (online; moving there)", "Worktree moved</strong> from studio-mac to <strong>mini</strong> by")
+	expect(t, e.post("/r/"+core+"/tasks/"+task.ID+"/worktree", e.alex, url.Values{"runner": {"nope"}}), 404)
 }
 
 // The team page's Pipeline card: "Create this team" makes the roster and

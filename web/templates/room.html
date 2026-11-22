@@ -40,6 +40,19 @@
         {{if .Diff}}<details class="task-job-more"><summary>Diff</summary><pre class="task-job-pre"><code>{{.Diff}}</code></pre></details>{{end}}
       </li>{{end}}</ol>
     </details></li>{{end}}
+    {{with .Home}}<li class="thread-jobs thread-home"><p class="text-sm text-muted">{{if .Name}}Worktree on <strong>{{.Name}}</strong> ({{if .Online}}online{{else}}offline{{end}}{{if .Moving}}; moving there{{end}}): its builds, merges and coder runs go only there.{{else}}No worktree yet: the runner that first runs its coder will hold it.{{end}}</p>
+      {{if .Action}}<details class="task-jobs"><summary>Move to another runner</summary>
+        <form class="stack" method="post" action="{{.Action}}">
+          <input type="hidden" name="next" value="{{.Next}}">
+          <div class="field"><label class="label" for="home-runner">Runner</label>
+            <select class="select" id="home-runner" name="runner">{{range .Runners}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></div>
+          <div class="field"><label class="label" for="home-remote">Fetch the branch from git remote</label>
+            <input class="input" id="home-remote" name="remote" type="text" placeholder="origin" maxlength="64" autocomplete="off"></div>
+          <label class="text-sm"><input type="checkbox" name="from_main" value="1"> Start again from main instead (the commits here are not carried over)</label>
+          <div><button class="btn" type="submit">Move</button></div>
+        </form>
+      </details>{{end}}
+    </li>{{end}}
     <li class="day" role="separator" data-reply-count>{{.Count}}</li>
     {{if .Earlier}}{{template "earlier" .}}{{end}}
     {{range .Replies}}{{template "msg-item" .}}{{end}}

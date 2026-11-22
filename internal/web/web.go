@@ -263,6 +263,7 @@ func (u *UI) Register(mux *http.ServeMux) {
 	post("/r/{room}/tasks", u.createTask)
 	post("/r/{room}/tasks/{id}/claim", u.claimTask)
 	post("/r/{room}/tasks/{id}/status", u.setTaskStatus)
+	post("/r/{room}/tasks/{id}/worktree", u.moveTaskWorktree)
 
 	get("/r/{room}/pins", u.pinsPage)
 	post("/r/{room}/pins", u.createPin)

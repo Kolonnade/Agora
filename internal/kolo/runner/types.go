@@ -123,6 +123,7 @@ type Run struct {
 	repoDir   string            // the agent's checkout of Repo ("" when none was found)
 	worktree  string            // the task's worktree, for a pipeline coder ("" otherwise)
 	wtNote    string            // why a pipeline coder has no worktree ("" when it has one)
+	wtStart   string            // how a moved task's worktree was made here, for the coder ("" when not moved)
 }
 
 // Selection is how a run's context was chosen.

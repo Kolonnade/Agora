@@ -417,6 +417,20 @@ func (u *UI) setTaskStatus(w http.ResponseWriter, r *http.Request, v *viewer) {
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
+// moveTaskWorktree is the thread's form that moves a pipeline task to
+// another of the owner's runners (0055): POST
+// /api/v1/tasks/{id}/move-worktree.
+func (u *UI) moveTaskWorktree(w http.ResponseWriter, r *http.Request, v *viewer) {
+	in := map[string]any{"runner": r.PostFormValue("runner"), "remote": strings.TrimSpace(r.PostFormValue("remote")),
+		"from_main": r.PostFormValue("from_main") != ""}
+	res := u.apiCall(r, "POST", "/api/v1/tasks/"+url.PathEscape(r.PathValue("id"))+"/move-worktree", in)
+	if !res.OK() {
+		u.apiFailure(w, r, res)
+		return
+	}
+	http.Redirect(w, r, localNext(r.PostFormValue("next"), tasksHome(r)), http.StatusSeeOther)
+}
+
 // apiFailure shows an API refusal that has no form to go back to.
 func (u *UI) apiFailure(w http.ResponseWriter, r *http.Request, res apiResult) {
 	switch res.Status {

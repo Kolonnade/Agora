@@ -55,14 +55,31 @@ type Task struct {
 	ReviewRounds  int    `json:"review_rounds"`
 	BuildFailures int    `json:"build_failures"`
 	MergeCommit   string `json:"merge_commit"`
+	// PipelineRunner is the task's home runner (0055): the computer that
+	// holds its worktree, where its build, merge and coder runs go. Nil
+	// until a runner first runs its coder.
+	PipelineRunner *TaskRunner `json:"pipeline_runner"`
+}
+
+// TaskRunner is a task's home runner as the task shows it.
+type TaskRunner struct {
+	ID     string `json:"id"` // the runner's key id
+	Name   string `json:"name"`
+	Online bool   `json:"online"`
+	// Moving: a move to this runner is pending (it has not made the
+	// worktree yet).
+	Moving bool `json:"moving,omitempty"`
 }
 
 const taskSelect = `SELECT t.id, t.team_id, tm.slug, t.room_id, r.slug, t.message_id, t.title, t.body, t.status,
 	CASE WHEN ak.id IS NOT NULL THEN am.handle || '/' || ak.label WHEN am.id IS NOT NULL THEN am.handle END,
 	CASE WHEN ck.id IS NOT NULL THEN cm.handle || '/' || ck.label WHEN cm.id IS NOT NULL THEN cm.handle END,
 	cb.handle, t.due_at, t.created_at, t.updated_at, t.claimed_at, wr.since, t.status_note, t.status_note_at, nb.handle,
-	t.issue, t.review_rounds, t.build_failures, t.merge_commit
+	t.issue, t.review_rounds, t.build_failures, t.merge_commit,
+	pr.key_id::text, CASE WHEN pr.name <> '' THEN pr.name ELSE pr.hostname END, pr.seen_at,
+	(prk.id IS NOT NULL AND prk.revoked_at IS NULL AND (prk.expires_at IS NULL OR prk.expires_at > now())), t.pipeline_move IS NOT NULL
 	FROM tasks t JOIN teams tm ON tm.id = t.team_id JOIN rooms r ON r.id = t.room_id JOIN members cb ON cb.id = t.created_by
+	LEFT JOIN runners pr ON pr.key_id = t.pipeline_runner_id LEFT JOIN api_keys prk ON prk.id = pr.key_id
 	LEFT JOIN members am ON am.id = t.assignee_member_id LEFT JOIN api_keys ak ON ak.id = t.assignee_key_id
 	LEFT JOIN members cm ON cm.id = t.claimed_member_id LEFT JOIN api_keys ck ON ck.id = t.claimed_key_id
 	LEFT JOIN members nb ON nb.id = t.status_note_by
@@ -76,9 +93,18 @@ func (s *Store) tasksWhere(ctx context.Context, q querier, where string, args ..
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Task, error) {
 		var t Task
+		var hid, hname *string
+		var hseen *time.Time
+		var hlive, moving bool
 		err := r.Scan(&t.ID, &t.TeamID, &t.Team, &t.RoomID, &t.Room, &t.MessageID, &t.Title, &t.Body, &t.Status, &t.Assignee, &t.ClaimedBy, &t.CreatedBy, &t.DueAt, &t.CreatedAt, &t.UpdatedAt,
 			&t.ClaimedAt, &t.WorkingSince, &t.StatusNote, &t.StatusNoteAt, &t.StatusNoteBy,
-			&t.Issue, &t.ReviewRounds, &t.BuildFailures, &t.MergeCommit)
+			&t.Issue, &t.ReviewRounds, &t.BuildFailures, &t.MergeCommit, &hid, &hname, &hseen, &hlive, &moving)
+		if hid != nil {
+			t.PipelineRunner = &TaskRunner{ID: *hid, Online: hlive && hseen != nil && time.Since(*hseen) < RunnerFresh, Moving: moving}
+			if hname != nil {
+				t.PipelineRunner.Name = *hname
+			}
+		}
 		return t, err
 	})
 }
