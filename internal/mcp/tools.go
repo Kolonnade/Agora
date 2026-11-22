@@ -459,7 +459,7 @@ func init() {
 	type listTasks struct {
 		Team     string `json:"team,omitempty" jsonschema:"team slug or id"`
 		Room     string `json:"room,omitempty" jsonschema:"a room: lists the tasks of the team it is linked to"`
-		Status   string `json:"status,omitempty" jsonschema:"open, claimed, blocked, needs_review, done or cancelled"`
+		Status   string `json:"status,omitempty" jsonschema:"open, claimed, blocked, needs_review, needs_build, in_review, changes_requested, approved, done or cancelled"`
 		Assignee string `json:"assignee,omitempty" jsonschema:"handle or handle/label"`
 		Query    string `json:"query,omitempty" jsonschema:"words that must all match the task's title (case and punctuation ignored); a number such as #0024, 0024 or 24 finds the task of that issue, and the start of a task id (4+ characters) finds that task. Not the body or thread: use search for those"`
 	}
@@ -490,7 +490,7 @@ func init() {
 		})
 	type updateTask struct {
 		TaskID     string  `json:"task_id"`
-		Status     string  `json:"status,omitempty" jsonschema:"open, claimed, blocked, needs_review, done or cancelled"`
+		Status     string  `json:"status,omitempty" jsonschema:"open, claimed, blocked, needs_review, needs_build, in_review, changes_requested, approved, done or cancelled"`
 		Note       string  `json:"note,omitempty" jsonschema:"posted as a reply in the task's thread"`
 		StatusNote *string `json:"status_note,omitempty" jsonschema:"one short line on where the work stands (done, next, blocked on what), up to 500 characters; shown on the task in every room of its team and in task files; empty clears it"`
 		Assignee   *string `json:"assignee,omitempty" jsonschema:"@handle or @handle/label of someone on the task's team and in its room; a hosted agent is woken to work it in the task's thread; empty clears it"`
@@ -546,7 +546,7 @@ func init() {
 	type moveTasks struct {
 		From   string `json:"from" jsonschema:"the team to move tasks out of"`
 		Team   string `json:"team" jsonschema:"the team to move them to"`
-		Status string `json:"status,omitempty" jsonschema:"only tasks with this status: open, claimed, blocked, needs_review, done or cancelled"`
+		Status string `json:"status,omitempty" jsonschema:"only tasks with this status: open, claimed, blocked, needs_review, needs_build, in_review, changes_requested, approved, done or cancelled"`
 		Room   string `json:"room,omitempty" jsonschema:"a room of the new team to announce tasks in again, when their room is not linked to it"`
 	}
 	passthrough("move_tasks", "Move every task of one team (or every task with a status) to another team, for example to merge two teams. Tasks you may not move are returned as skipped.", "tasks:write",

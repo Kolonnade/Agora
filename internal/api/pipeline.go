@@ -1,0 +1,473 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/Kolonnade/Agora/internal/store"
+)
+
+// The status-driven pipeline (0018). With a team's pipeline on, each
+// status change of one of its tasks is routed here, deterministically:
+//
+//	claimed            the coder works in its task worktree (kolo)
+//	needs_build        → a build job for the coder's runner
+//	                     passed → in_review, failed → changes_requested
+//	in_review          → a reviewer (duty reviewer, not the coder), woken
+//	                     with the build's diff in the task's thread
+//	changes_requested  → the coder, woken with why (build output, the
+//	                     reviewer's note, the merge conflict)
+//	approved           → a merge job for the coder's runner, one merge per
+//	                     team at a time; merged → done, conflict →
+//	                     changes_requested
+//	done, cancelled,
+//	open, blocked      → the task's queued jobs are cancelled
+//
+// Everything that is not a status change (handing open tasks to free
+// coders, stalls, exceptions) is the PM's: lull, idle and free checks wake
+// it (internal/system1). routeTask is the one place that decides a step,
+// so a team-wide pause (0048) can gate it here.
+
+// pipelineBranch is the git branch a task's work is on.
+func pipelineBranch(taskID string) string { return "agora/" + shortTask(taskID) }
+
+func shortTask(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}
+
+// maxDiffInThread bounds the diff the reviewer is handed in the thread.
+const maxDiffInThread = 20000
+
+// routeTask routes a task whose status changed from prev to cur. why says
+// what sent it back to the coder (changes_requested), if the caller knows;
+// diff is the build's diff for a reviewer. It never fails the request that
+// made the change: problems are logged, and a step that can't be taken
+// leaves the task where it is for the PM's checks to find.
+func (a *API) routeTask(ctx context.Context, prev, cur store.Task, why, diff string) {
+	if prev.Status == cur.Status {
+		return
+	}
+	tp, err := a.st.TeamPipelineOf(ctx, cur.TeamID)
+	if err != nil || !tp.On {
+		return
+	}
+	if err := a.route(ctx, tp, cur, why, diff); err != nil {
+		a.log.Warn("pipeline", "task", cur.ID, "status", cur.Status, "err", err)
+	}
+}
+
+func (a *API) route(ctx context.Context, tp store.TeamPipeline, t store.Task, why, diff string) error {
+	handoff := func(to *store.PipelineAgent, body string) error {
+		_, err := a.st.PipelineHandoff(ctx, store.Handoff{Task: t, To: to, Body: body, OwnerID: tp.OwnerID, Guard: a.cfg.Guard}, a.cfg.Limits)
+		return err
+	}
+	switch t.Status {
+	case "needs_build", "approved":
+		kind, what := store.JobBuild, "Build"
+		if t.Status == "approved" {
+			kind, what = store.JobMerge, "Merge"
+		}
+		coder, ok, err := a.st.TaskClaimant(ctx, t.ID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return a.pipelineBlocked(ctx, tp, t, what+" can't start: no hosted agent has claimed this task, so there is no worktree to "+strings.ToLower(what)+".")
+		}
+		if _, err := a.st.EnqueueTaskJob(ctx, t, kind, coder); err != nil {
+			return err
+		}
+		return handoff(nil, fmt.Sprintf("**%s queued** for @%s's runner (branch `%s`).", what, coder.Handle, pipelineBranch(t.ID)))
+	case "in_review":
+		coder, _, err := a.st.TaskClaimant(ctx, t.ID)
+		if err != nil {
+			return err
+		}
+		rv, ok, err := a.st.PickReviewer(ctx, t.TeamID, t.RoomID, coder.ID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return a.pipelineBlocked(ctx, tp, t, "No reviewer: the team has no agent with the reviewer duty in this room other than the coder.")
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "**Ready for review** (branch `%s`", pipelineBranch(t.ID))
+		if coder.Handle != "" {
+			fmt.Fprintf(&b, " by %s", coder.Handle)
+		}
+		fmt.Fprintf(&b, "). @%s please review the change: set the task to **approved**, or to **changes_requested** with a note saying what to change (update_task).", rv.Handle)
+		if strings.TrimSpace(diff) != "" {
+			d := diff
+			if utf8.RuneCountInString(d) > maxDiffInThread {
+				d = string([]rune(d)[:maxDiffInThread]) + "\n… (diff cut here)"
+			}
+			b.WriteString("\n\n```diff\n" + strings.ReplaceAll(d, "```", "`​``") + "\n```")
+		}
+		return handoff(&rv, b.String())
+	case "changes_requested":
+		coder, ok, err := a.st.TaskClaimant(ctx, t.ID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return a.pipelineBlocked(ctx, tp, t, "Changes were requested, but no hosted agent has claimed this task to make them.")
+		}
+		body := fmt.Sprintf("**Back to the coder** (round %d). @%s please make the changes in your task worktree, commit, and set the task to **needs_build** again.", t.ReviewRounds, coder.Handle)
+		if w := strings.TrimSpace(why); w != "" {
+			body += "\n\n" + w
+		} else {
+			body += " The reason is in the note above."
+		}
+		return handoff(&coder, body)
+	case "done", "cancelled", "open", "blocked", "claimed":
+		return a.st.CancelTaskJobs(ctx, t.ID)
+	}
+	return nil
+}
+
+// pipelineBlocked sets a task blocked with a status note saying why the
+// pipeline can't move it, and says so in its thread. Blocked tasks are
+// waiting tasks, so the next lull check wakes the PM about it.
+func (a *API) pipelineBlocked(ctx context.Context, tp store.TeamPipeline, t store.Task, why string) error {
+	st, note := "blocked", "Pipeline: "+firstLine(why, 200)
+	cur, err := a.st.UpdateTask(ctx, t.ID, store.TaskUpdate{Status: &st, StatusNote: &note})
+	if err != nil {
+		return err
+	}
+	if err := a.st.CancelTaskJobs(ctx, t.ID); err != nil {
+		return err
+	}
+	_, err = a.st.PipelineHandoff(ctx, store.Handoff{Task: cur, Body: "**Blocked:** " + why, OwnerID: tp.OwnerID}, a.cfg.Limits)
+	return err
+}
+
+func firstLine(s string, n int) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	if utf8.RuneCountInString(s) > n {
+		s = string([]rune(s)[:n]) + "…"
+	}
+	return s
+}
+
+// checkPipelineStatus refuses a status change the pipeline can't take for
+// a task of a team with pipeline on: needs_build needs a claim by a hosted
+// agent (whose worktree is built), approved must come from review and not
+// from the coder itself. It reports false after writing the error.
+func (a *API) checkPipelineStatus(w http.ResponseWriter, r *http.Request, t store.Task, status string) bool {
+	if status == t.Status || (status != "needs_build" && status != "approved") {
+		return true
+	}
+	tp, err := a.st.TeamPipelineOf(r.Context(), t.TeamID)
+	if err != nil {
+		a.fail(w, r, err)
+		return false
+	}
+	if !tp.On {
+		return true
+	}
+	coder, ok, err := a.st.TaskClaimant(r.Context(), t.ID)
+	if err != nil {
+		a.fail(w, r, err)
+		return false
+	}
+	switch {
+	case !ok:
+		writeErr(w, http.StatusConflict, "no_coder", "team "+t.Team+"'s pipeline builds the worktree of the hosted agent that claimed the task, and none has; claim it first")
+		return false
+	case status == "approved" && t.Status != "in_review" && t.Status != "needs_review":
+		writeErr(w, http.StatusConflict, "not_in_review", "approve a task in review (in_review); it is "+t.Status)
+		return false
+	case status == "approved" && principal(r).MemberID == coder.ID:
+		writeErr(w, http.StatusForbidden, "own_work", "the task's coder can't approve its own work; a reviewer does")
+		return false
+	}
+	return true
+}
+
+// runPipeline is what a task run's claim says about the pipeline (0018),
+// or nil: the agent's role on the task (coder: it claimed it, or is
+// assigned it with the coder duty, and the runner gives it the task's
+// worktree; reviewer, planner), the task's branch and base, and the repo.
+func (a *API) runPipeline(ctx context.Context, t *store.Task, agentID string) map[string]any {
+	if t == nil {
+		return nil
+	}
+	tp, err := a.st.TeamPipelineOf(ctx, t.TeamID)
+	if err != nil || !tp.On {
+		return nil
+	}
+	repo, err := a.st.TeamRepo(ctx, t.TeamID, t.RoomID)
+	if err != nil || repo == nil {
+		return nil
+	}
+	duty, err := a.st.MemberDuty(ctx, t.TeamID, agentID)
+	if err != nil {
+		return nil
+	}
+	role := duty
+	if coder, ok, _ := a.st.TaskClaimant(ctx, t.ID); ok && coder.ID == agentID {
+		role = "coder"
+	} else if ok && duty == "coder" {
+		role = "" // another coder's task
+	}
+	if role == "" {
+		return nil
+	}
+	return map[string]any{"role": role, "branch": pipelineBranch(t.ID), "base": repo.Branch, "repo": repo}
+}
+
+// --- jobs for kolo runners ---
+
+// claimTaskJob hands a runner that understands task_job claims its owner's
+// next build or merge job, as a claim that starts no model. A job given up
+// after too many attempts is routed as an error and the next is looked for.
+func (a *API) claimTaskJob(w http.ResponseWriter, r *http.Request, ownerID string) bool {
+	for range 5 {
+		j, err := a.st.ClaimTaskJob(r.Context(), ownerID)
+		if err != nil {
+			a.log.Warn("task job", "err", err)
+			return false
+		}
+		if j == nil {
+			return false
+		}
+		if j.Status == store.JobError {
+			a.jobFinished(r.Context(), *j)
+			continue
+		}
+		t, err := a.st.Task(r.Context(), j.TaskID)
+		if err != nil {
+			continue
+		}
+		repo, err := a.st.TeamRepo(r.Context(), t.TeamID, t.RoomID)
+		if err != nil {
+			a.log.Warn("task job repo", "err", err)
+		}
+		base := "main"
+		if repo != nil && repo.Branch != "" {
+			base = repo.Branch
+		}
+		issue := ""
+		if t.Issue != nil {
+			issue = *t.Issue
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"run": map[string]any{
+			"id": "job-" + j.ID, "kind": "task_job",
+			"room": map[string]any{"id": t.RoomID, "slug": t.Room},
+			"repo": repo,
+			"job": map[string]any{
+				"id": j.ID, "kind": j.Kind, "attempt": j.Attempt,
+				"agent":  map[string]string{"id": j.AgentID, "handle": j.Agent},
+				"task":   map[string]any{"id": t.ID, "title": t.Title, "issue": issue, "team": t.Team},
+				"branch": pipelineBranch(t.ID), "base": base, "repo": repo,
+			},
+		}})
+		return true
+	}
+	return false
+}
+
+// runnerFinishJob records a job's outcome from the runner and moves the
+// task on: POST /api/v1/runner/jobs/{id}/finish {status, output, diff, commit}.
+func (a *API) runnerFinishJob(w http.ResponseWriter, r *http.Request) {
+	p := principal(r)
+	var in struct {
+		Status string `json:"status"`
+		Output string `json:"output"`
+		Diff   string `json:"diff"`
+		Commit string `json:"commit"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if !slices.Contains([]string{store.JobPassed, store.JobFailed, store.JobConflict, store.JobError}, in.Status) {
+		bad(w, "status must be passed, failed, conflict or error")
+		return
+	}
+	if in.Commit != "" && !commitRE.MatchString(in.Commit) {
+		bad(w, "commit must be a hex commit id")
+		return
+	}
+	in.Output = clip(in.Output, 64<<10)
+	in.Diff = clip(in.Diff, 256<<10)
+	j, err := a.st.FinishTaskJob(r.Context(), strings.TrimPrefix(r.PathValue("id"), "job-"), p.MemberID, in.Status, in.Output, in.Diff, in.Commit)
+	if errors.Is(err, store.ErrJobDone) {
+		writeErr(w, http.StatusConflict, "not_running", "this job is not running any more (finished, cancelled, or superseded)")
+		return
+	}
+	if err != nil {
+		notFound(w)
+		return
+	}
+	a.jobFinished(r.Context(), j)
+	writeJSON(w, http.StatusOK, map[string]any{"job": j})
+}
+
+var commitRE = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+
+// issueRE is an issue number, as in issues/NNNN.md.
+var issueRE = regexp.MustCompile(`^[0-9]{1,6}$`)
+
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	s = s[len(s)-n:] // the end of a build log says what failed
+	for !utf8.ValidString(s) && len(s) > 0 {
+		s = s[1:]
+	}
+	return "…\n" + s
+}
+
+// jobFinished moves the task on from a finished job, if the task is still
+// at the step the job was for (a job overtaken by a person's change is
+// only recorded).
+func (a *API) jobFinished(ctx context.Context, j store.TaskJob) {
+	t, err := a.st.Task(ctx, j.TaskID)
+	if err != nil {
+		return
+	}
+	want := "needs_build"
+	if j.Kind == store.JobMerge {
+		want = "approved"
+	}
+	if t.Status != want {
+		return
+	}
+	tp, err := a.st.TeamPipelineOf(ctx, t.TeamID)
+	if err != nil {
+		return
+	}
+	set := func(status, note string, merge *string) (store.Task, bool) {
+		cur, err := a.st.UpdateTask(ctx, t.ID, store.TaskUpdate{Status: &status, StatusNote: &note, MergeCommit: merge})
+		if err != nil {
+			a.log.Warn("pipeline job", "task", t.ID, "err", err)
+			return cur, false
+		}
+		return cur, true
+	}
+	out := strings.TrimSpace(j.Output)
+	quoted := ""
+	if out != "" {
+		quoted = "```\n" + strings.ReplaceAll(clip(out, 8000), "```", "`​``") + "\n```"
+	}
+	switch {
+	case j.Status == store.JobPassed && j.Kind == store.JobBuild:
+		if cur, ok := set("in_review", "Build passed; waiting for review.", nil); ok {
+			a.routeTask(ctx, t, cur, "", j.Diff)
+		}
+	case j.Status == store.JobPassed && j.Kind == store.JobMerge:
+		c := j.Commit
+		if cur, ok := set("done", "Merged as "+shortTask(c)+".", &c); ok {
+			body := fmt.Sprintf("**Merged** into the main branch as `%s`; the worktree and branch `%s` are removed.", shortTask(c), pipelineBranch(t.ID))
+			if t.Issue != nil {
+				body += fmt.Sprintf(" Issue %s is marked resolved in the same merge.", *t.Issue)
+			}
+			if _, err := a.st.PipelineHandoff(ctx, store.Handoff{Task: cur, Body: body, OwnerID: tp.OwnerID}, a.cfg.Limits); err != nil {
+				a.log.Warn("pipeline merged notice", "task", t.ID, "err", err)
+			}
+			a.routeTask(ctx, t, cur, "", "")
+		}
+	case j.Status == store.JobFailed || j.Status == store.JobConflict:
+		what := "**The build failed.**"
+		note := "Build failed; back to the coder."
+		switch {
+		case j.Kind == store.JobMerge && j.Status == store.JobConflict:
+			what, note = "**The merge conflicts** with the main branch: rebase your branch on it and resolve the conflicts.", "Merge conflict; back to the coder."
+		case j.Kind == store.JobMerge:
+			what, note = "**The build failed after rebasing on the main branch**, so it was not merged.", "Failed after rebase; back to the coder."
+		}
+		if cur, ok := set("changes_requested", note, nil); ok {
+			a.routeTask(ctx, t, cur, strings.TrimSpace(what+"\n\n"+quoted), "")
+		}
+	default: // error: the runner could not do the job at all
+		if err := a.pipelineBlocked(ctx, tp, t, fmt.Sprintf("the %s job failed on the runner: %s\n\n%s", j.Kind, firstLine(out, 300), quoted)); err != nil {
+			a.log.Warn("pipeline job error", "task", t.ID, "err", err)
+		}
+	}
+}
+
+// --- team settings ---
+
+// setTeamPipeline applies PATCH /api/v1/teams/{team} {pipeline, duties}.
+// duties maps a member's handle to planner, coder, reviewer or "".
+func (a *API) setTeamPipeline(w http.ResponseWriter, r *http.Request, t store.Team, on *bool, duties map[string]string) bool {
+	for h, d := range duties {
+		if d != "" && !slices.Contains(store.Duties, d) {
+			bad(w, "a duty is planner, coder, reviewer or \"\" (for @"+h+")")
+			return false
+		}
+	}
+	if len(duties) > 0 {
+		ms, err := a.st.TeamMembers(r.Context(), t.ID)
+		if err != nil {
+			a.fail(w, r, err)
+			return false
+		}
+		for h, d := range duties {
+			h = strings.TrimPrefix(strings.TrimSpace(h), "@")
+			id := ""
+			for _, m := range ms {
+				if m.Handle == h {
+					id = m.ID
+				}
+			}
+			if id == "" {
+				bad(w, "@"+h+" is not on team "+t.Slug)
+				return false
+			}
+			if err := a.st.SetMemberDuty(r.Context(), t.ID, id, d); errors.Is(err, store.ErrDutyNotAgent) {
+				bad(w, "@"+h+" is not a hosted agent; pipeline duties are for hosted agents")
+				return false
+			} else if err != nil {
+				a.fail(w, r, err)
+				return false
+			}
+		}
+	}
+	if on != nil {
+		if err := a.st.SetTeamPipeline(r.Context(), t.ID, *on); err != nil {
+			a.fail(w, r, err)
+			return false
+		}
+	}
+	return true
+}
+
+// teamPipelineView is the team's pipeline as GET /teams/{team} shows it.
+func (a *API) teamDuties(ctx context.Context, teamID string) map[string]string {
+	d, err := a.st.TeamDuties(ctx, teamID)
+	if err != nil || d == nil {
+		return map[string]string{}
+	}
+	return d
+}
+
+// taskJobs lists a task's pipeline jobs: GET /api/v1/tasks/{id}/jobs.
+func (a *API) taskJobs(w http.ResponseWriter, r *http.Request) {
+	t, ok := a.task(w, r)
+	if !ok {
+		return
+	}
+	js, err := a.st.TaskJobs(r.Context(), t.ID)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	if js == nil {
+		js = []store.TaskJob{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"jobs": js})
+}

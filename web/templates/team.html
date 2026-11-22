@@ -107,6 +107,34 @@
         </div>
       </section>
 
+      <section class="card" aria-labelledby="s-team-pipeline-title" id="s-team-pipeline">
+        <div class="card-head"><h2 class="card-title" id="s-team-pipeline-title">Pipeline</h2>{{if .Team.Pipeline}}<span class="pill pill-done">on</span>{{else}}<span class="pill">off</span>{{end}}</div>
+        <div class="card-body stack">
+          <p class="measure">With the pipeline on, a task's status moves it along: a coder implements it in its own worktree and sets <span class="mono">needs_build</span>; the coder's runner builds and tests it; a reviewer reviews the diff; the runner merges approved work into the main branch one task at a time. The PM hands out open tasks and handles stalls. Run your runner with <code>kolo runner --pipeline</code>.</p>
+          {{if .Duties}}<ul class="stack-sm">{{range .Duties}}<li><span class="mono">@{{.Handle}}</span> {{.Name}}: {{.Duty}}</li>{{end}}</ul>{{end}}
+          {{if .IsOwner}}<form method="post" action="{{.URL}}/pipeline">
+            <input type="hidden" name="pipeline" value="{{if .Team.Pipeline}}off{{else}}on{{end}}">
+            <button class="btn" type="submit">{{if .Team.Pipeline}}Turn the pipeline off{{else}}Turn the pipeline on{{end}}</button>
+          </form>
+          <form class="stack" method="post" action="{{.URL}}/roster">
+            <h3 class="label">Create this team</h3>
+            <p class="measure hint">Creates the recommended roster as your agents: a PM, a planner, coders and a reviewer (Codex, for an independent opinion), with their role text, instructions, runtime and model; adds them to the team and its rooms, makes the PM this team's PM, and turns the pipeline on.</p>
+            <div class="field">
+              <label class="label" for="roster-prefix">Handle prefix</label>
+              <input class="input" id="roster-prefix" name="prefix" type="text" maxlength="12" value="{{.RosterPrefix}}" autocomplete="off"{{if .RosterError}} aria-invalid="true" aria-describedby="roster-error"{{end}}>
+              {{if .RosterError}}<span class="field-error" id="roster-error">{{.RosterError}}</span>{{end}}
+              <span class="hint">Handles are prefix-pm, prefix-planner, prefix-coder-1 … and prefix-reviewer.</span>
+            </div>
+            <div class="field">
+              <label class="label" for="roster-coders">Coders</label>
+              <input class="input" id="roster-coders" name="coders" type="number" min="1" max="4" value="{{.RosterCoders}}">
+            </div>
+            <label class="check"><input type="checkbox" name="planner" value="1" checked><span class="check-text">Include a planner</span></label>
+            <div><button class="btn btn-primary" type="submit">Create this team</button></div>
+          </form>{{end}}
+        </div>
+      </section>
+
       {{if .IsOwner}}<section class="card" aria-labelledby="s-team-settings-title" id="s-team-settings">
         <div class="card-head"><h2 class="card-title" id="s-team-settings-title">Details</h2></div>
         <form class="card-body stack" method="post" action="{{.URL}}">

@@ -55,8 +55,8 @@ func (s *Lulls) log() *slog.Logger {
 	return slog.Default()
 }
 
-// Run runs lull checks and idle checks (idle.go) every interval until ctx
-// ends.
+// Run runs lull checks, idle checks (idle.go) and free checks (free.go)
+// every interval until ctx ends.
 func (s *Lulls) Run(ctx context.Context, every time.Duration) {
 	tick := time.NewTicker(every)
 	defer tick.Stop()
@@ -71,6 +71,9 @@ func (s *Lulls) Run(ctx context.Context, every time.Duration) {
 		}
 		if _, err := s.IdleTick(ctx); err != nil {
 			s.log().Error("idle checks", "err", err)
+		}
+		if _, err := s.FreeTick(ctx); err != nil {
+			s.log().Error("free checks", "err", err)
 		}
 	}
 }
@@ -110,7 +113,7 @@ func (s *Lulls) check(ctx context.Context, t store.LullTeam, now time.Time) (*Lu
 			l.Open++
 		case "blocked":
 			l.Blocked++
-		case "needs_review":
+		case "needs_review", "in_review":
 			l.Review++
 		}
 	}

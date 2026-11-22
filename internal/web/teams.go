@@ -97,7 +97,14 @@ type teamData struct {
 	PMError          string
 	// Moving every task (or those with a status) to another team.
 	MoveError string
+	// The pipeline card (0018): members' duties, and the roster form.
+	Duties                    []dutyRow
+	RosterPrefix, RosterError string
+	RosterCoders              int
 }
+
+// dutyRow is a member's pipeline duty on the team page.
+type dutyRow struct{ Handle, Name, Duty string }
 
 func (u *UI) teamPage(w http.ResponseWriter, r *http.Request, v *viewer) {
 	u.renderTeam(w, r, v, http.StatusOK, &teamData{}, taskForm{})
@@ -177,6 +184,22 @@ func (u *UI) renderTeam(w http.ResponseWriter, r *http.Request, v *viewer, statu
 			d.CtxMsgs = strconv.Itoa(*t.ContextMessages)
 		}
 	}
+	if duties, err := u.st.TeamDuties(ctx, t.ID); err == nil {
+		for _, m := range d.Members {
+			if x := duties[m.Handle]; x != "" {
+				d.Duties = append(d.Duties, dutyRow{Handle: m.Handle, Name: m.Name, Duty: x})
+			}
+		}
+	}
+	if d.RosterPrefix == "" {
+		d.RosterPrefix = t.Slug
+		if len(d.RosterPrefix) > 12 {
+			d.RosterPrefix = strings.Trim(d.RosterPrefix[:12], "-")
+		}
+	}
+	if d.RosterCoders == 0 {
+		d.RosterCoders = 2
+	}
 	board := u.taskBoard(r, v, rc, t.ID, tasks, d.URL, form)
 	// A task is announced in one of the team's rooms; offer those the
 	// viewer is in.
@@ -210,6 +233,38 @@ func (u *UI) renderTeam(w http.ResponseWriter, r *http.Request, v *viewer, statu
 	cursor, _ := u.st.LatestEventID(ctx)
 	p.Live = &liveData{Cursor: cursor, MeID: v.M.ID, Me: v.M.Handle, Page: "team"}
 	u.render(w, r, status, "team", p)
+}
+
+// createRoster is the pipeline card's "Create this team" form: the
+// recommended roster as the viewer's agents, the PM and duties set, and
+// the pipeline on (0018).
+func (u *UI) createRoster(w http.ResponseWriter, r *http.Request, v *viewer) {
+	prefix := strings.TrimSpace(r.PostFormValue("prefix"))
+	coders, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue("coders")))
+	if err != nil {
+		coders = 0
+	}
+	body := map[string]any{"prefix": prefix, "coders": coders, "planner": r.PostFormValue("planner") != ""}
+	res := u.apiCall(r, "POST", u.teamPath(r)+"/roster", body)
+	if !res.OK() {
+		if res.Status == http.StatusNotFound || res.Status == http.StatusForbidden {
+			u.apiFailure(w, r, res)
+			return
+		}
+		u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{RosterPrefix: prefix, RosterCoders: coders, RosterError: res.Message()}, taskForm{})
+		return
+	}
+	http.Redirect(w, r, teamURL(r.PathValue("team"))+"?done=saved#s-team-pipeline", http.StatusSeeOther)
+}
+
+// updatePipeline turns the team's pipeline on or off.
+func (u *UI) updatePipeline(w http.ResponseWriter, r *http.Request, v *viewer) {
+	res := u.apiCall(r, "PATCH", u.teamPath(r), map[string]any{"pipeline": r.PostFormValue("pipeline") == "on"})
+	if !res.OK() {
+		u.apiFailure(w, r, res)
+		return
+	}
+	http.Redirect(w, r, teamURL(r.PathValue("team"))+"?done=saved#s-team-pipeline", http.StatusSeeOther)
 }
 
 func (u *UI) teamPath(r *http.Request) string {

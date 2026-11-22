@@ -120,6 +120,15 @@ proxy's allow list, and the shared caches in your home folder become read
 only. Homebrew's prefix becomes read only too (brew install changes the
 machine). No preset passes a credential.
 
+Pipeline (off by default, 0018). --pipeline makes this runner do the build,
+test and merge steps of your agents' tasks in teams with the pipeline on:
+each task a coder of yours works gets a worktree under <dir>/worktrees
+(the coder's CLI works there, and only there), the repository's "verify"
+script from its .agora/config.json (approved with kolo broker allow) is run
+on needs_build inside the sandbox, and approved tasks are rebased and
+fast-forwarded into the main branch one at a time, then the worktree is
+removed. --pipeline-push also pushes main to origin after each merge.
+
 Broker (off by default). --broker runs the commands you allow outside the
 sandbox for your own agents, through two MCP tools (list_authorized,
 run_authorized), so credentialed CLIs such as aws or gh work without the
@@ -167,6 +176,8 @@ type runnerOpts struct {
 	allowHosts, sbRead, sbWrite                 list
 	broker                                      *bool
 	brokerMax                                   *int
+	pipeline, pipelinePush                      *bool
+	verifyTimeout                               *string
 	brokerCmds, toolPresets                     list
 
 	// Checked and derived values (check).
@@ -210,6 +221,9 @@ func newRunnerFlags() (*flags, *runnerOpts) {
 	f.Var(&o.brokerCmds, "broker-command", `a command agents may run through the broker, as JSON: {"name":"aws_whoami","argv":["aws","sts","get-caller-identity"]} (repeatable)`)
 	o.brokerMax = f.Int("broker-max-calls", runner.DefaultBrokerMaxCalls, "most broker calls in one run")
 	f.Var(&o.toolPresets, "tool-preset", "make a tool work inside the sandbox: npm, pip, go, cargo, gem, brew or all (repeatable or comma-separated)")
+	o.pipeline = f.Bool("pipeline", false, "build, test and merge your agents' pipeline tasks (task worktrees, the repository's approved verify script; see docs/teams.md)")
+	o.pipelinePush = f.Bool("pipeline-push", false, "after a pipeline merge, push the main branch to origin (off: merges stay local)")
+	o.verifyTimeout = f.String("verify-timeout", "", "stop a pipeline verify script after this long when it names no timeout (default 15m)")
 	o.launchd = f.Bool("print-launchd", false, "print a launchd LaunchAgent plist")
 	o.systemd = f.Bool("print-systemd", false, "print a systemd user unit")
 	return f, o
@@ -531,6 +545,26 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 			return err
 		}
 		r.Broker = &runner.Broker{Enabled: *o.broker, Commands: o.brokerCmd, Approvals: approvals, MaxCalls: *o.brokerMax}
+	}
+	if *o.pipeline {
+		approvals, err := brokerApprovalsPath(a)
+		if err != nil {
+			return err
+		}
+		r.Pipeline, r.PipelinePush, r.PipelineApprovals = true, *o.pipelinePush, approvals
+		if *o.verifyTimeout != "" {
+			d, err := time.ParseDuration(*o.verifyTimeout)
+			if err != nil || d <= 0 {
+				return usagef("--verify-timeout %q: a duration such as 10m", *o.verifyTimeout)
+			}
+			r.VerifyTimeout = d
+		}
+		push := "merges stay local"
+		if *o.pipelinePush {
+			push = "merges are pushed to origin"
+		}
+		logger.Printf("pipeline: on; task worktrees in %s; verify scripts approved with kolo broker allow (%s); %s",
+			filepath.Join(orDefaultDir(d), "worktrees"), approvals, push)
 	}
 	logger.Printf("%s as profile %q at %s", n, res.Name, res.URL)
 	if w := plainHTTPWarning(res.URL); w != "" {

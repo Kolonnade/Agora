@@ -1,0 +1,115 @@
+package system1
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/Kolonnade/Agora/internal/store"
+)
+
+// Free checks (0018). In a team with the pipeline on, a coder that is
+// free (no run queued or running, no task of its own being worked, no open
+// task assigned to it) while open tasks wait unassigned is idle capacity:
+// the server wakes the PM to hand the tasks out. Like idle checks it is a
+// fact, not a judgment, so the model is not asked. The PM is woken once
+// per state (which coders are free, which tasks are open): its own
+// messages and the checks don't change that, so a PM that answers NO_REPLY
+// is not woken again until a coder frees up or a task opens or is taken.
+
+// FreeResult is one team's free check.
+type FreeResult struct {
+	Team string
+	Free []string
+	Open int
+	// Why the PM was not woken ("" when it was).
+	Why     string
+	Message *store.Message
+	Runs    []store.Run
+}
+
+// FreeTick runs one pass of free checks.
+func (s *Lulls) FreeTick(ctx context.Context) ([]FreeResult, error) {
+	teams, err := s.Store.FreeTeams(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []FreeResult
+	for _, t := range teams {
+		r, err := s.free(ctx, t)
+		if err != nil {
+			s.log().Warn("free check", "team", t.Slug, "err", err)
+			continue
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+func (s *Lulls) free(ctx context.Context, t store.FreeTeam) (FreeResult, error) {
+	res := FreeResult{Team: t.Slug, Free: t.Free, Open: len(t.Open)}
+	switch {
+	case len(t.Rooms) == 0:
+		res.Why = "no room of the team where the team's owner can wake the PM"
+	case !t.RunnerOnline:
+		res.Why = "the PM's runner is offline"
+	case !t.RunsLeft:
+		res.Why = "the PM has used its runs for today"
+	}
+	if res.Why != "" {
+		// Not recorded: tried again on a later pass.
+		return res, nil
+	}
+	if ok, err := s.Store.ClaimFreeCheck(ctx, t.ID, t.Before, t.State); err != nil || !ok {
+		if err == nil {
+			res.Why = "another server is checking this team"
+		}
+		return res, err
+	}
+	rm := t.Rooms[0]
+	p := store.Post{RoomID: rm.ID, AuthorID: t.OwnerID, KeyLabel: store.FreeLabel, Check: true, Body: FreeBody(t)}
+	if s.Guard != nil {
+		p = s.Guard(ctx, p)
+	}
+	lim := s.Limits
+	if lim == (store.Limits{}) {
+		lim = store.DefaultLimits
+	}
+	msg, err := s.Store.PostMessage(ctx, p, lim)
+	if err != nil {
+		if uerr := s.Store.UnclaimFreeCheck(ctx, t.ID, t.Before, t.State); uerr != nil {
+			s.log().Warn("free check: unclaim", "team", t.Slug, "err", uerr)
+		}
+		return res, err
+	}
+	res.Message = &msg
+	if res.Runs, err = s.Store.RunsForMessage(ctx, msg.ID); err != nil {
+		return res, err
+	}
+	s.log().Info("system1 free", "team", t.Slug, "pm", t.PM.Handle, "free", t.Free, "open", len(t.Open), "runs", len(res.Runs), "held", msg.NeedsHuman)
+	return res, nil
+}
+
+// FreeBody is the check's message: it wakes the PM, names the free coders
+// (without an @, so only the PM wakes) and the open tasks.
+func FreeBody(t store.FreeTeam) string {
+	var b strings.Builder
+	who := "coder " + t.Free[0] + " is"
+	if len(t.Free) > 1 {
+		who = "coders " + strings.Join(t.Free, ", ") + " are"
+	}
+	fmt.Fprintf(&b, "@%s %s free and team %s has %s nobody is assigned:\n", t.PM.Handle, inert(who), t.Slug, count(len(t.Open), "open task", "open tasks"))
+	for i, k := range t.Open {
+		if i == 10 {
+			fmt.Fprintf(&b, "\n- … and %d more", len(t.Open)-10)
+			break
+		}
+		fmt.Fprintf(&b, "\n- **%s** (`%s`, [thread](/r/%s/t/%s))", inert(oneLineTitle(k.Title)), shortID(k.ID), k.Room, k.MessageID)
+		if k.Issue != nil {
+			fmt.Fprintf(&b, ", issue %s", *k.Issue)
+		}
+	}
+	b.WriteString("\n\nAs the team's PM, please give each free coder one task: update_task with the task's id and assignee " +
+		"(that wakes the coder in the task's thread). Reply NO_REPLY if nothing should start now.")
+	return b.String()
+}

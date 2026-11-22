@@ -10,7 +10,12 @@ import (
 )
 
 // TaskStatuses are the states a task moves through.
-var TaskStatuses = []string{"open", "claimed", "blocked", "needs_review", "done", "cancelled"}
+var TaskStatuses = []string{"open", "claimed", "blocked", "needs_review", "needs_build", "in_review", "changes_requested", "approved", "done", "cancelled"}
+
+// WorkingStatuses are the statuses in which the task's claimant (its
+// coder, in a pipeline) is the one working it: claimed, and
+// changes_requested (sent back by a build, a review or a merge, 0018).
+var WorkingStatuses = []string{"claimed", "changes_requested"}
 
 // Task is a unit of work. It belongs to a team, whose members see and work
 // it, and is announced as a message in a room (RoomID, Room), whose thread
@@ -41,18 +46,28 @@ type Task struct {
 	StatusNote   string     `json:"status_note"`
 	StatusNoteAt *time.Time `json:"status_note_at"`
 	StatusNoteBy *string    `json:"status_note_by"`
+	// Issue is the repository issue (issues/NNNN.md) the task resolves,
+	// one task per issue per team (0018), or nil.
+	Issue *string `json:"issue"`
+	// ReviewRounds counts the times the task went back for changes;
+	// BuildFailures the failed builds among them; MergeCommit is the
+	// commit the pipeline merged (0018).
+	ReviewRounds  int    `json:"review_rounds"`
+	BuildFailures int    `json:"build_failures"`
+	MergeCommit   string `json:"merge_commit"`
 }
 
 const taskSelect = `SELECT t.id, t.team_id, tm.slug, t.room_id, r.slug, t.message_id, t.title, t.body, t.status,
 	CASE WHEN ak.id IS NOT NULL THEN am.handle || '/' || ak.label WHEN am.id IS NOT NULL THEN am.handle END,
 	CASE WHEN ck.id IS NOT NULL THEN cm.handle || '/' || ck.label WHEN cm.id IS NOT NULL THEN cm.handle END,
-	cb.handle, t.due_at, t.created_at, t.updated_at, t.claimed_at, wr.since, t.status_note, t.status_note_at, nb.handle
+	cb.handle, t.due_at, t.created_at, t.updated_at, t.claimed_at, wr.since, t.status_note, t.status_note_at, nb.handle,
+	t.issue, t.review_rounds, t.build_failures, t.merge_commit
 	FROM tasks t JOIN teams tm ON tm.id = t.team_id JOIN rooms r ON r.id = t.room_id JOIN members cb ON cb.id = t.created_by
 	LEFT JOIN members am ON am.id = t.assignee_member_id LEFT JOIN api_keys ak ON ak.id = t.assignee_key_id
 	LEFT JOIN members cm ON cm.id = t.claimed_member_id LEFT JOIN api_keys ck ON ck.id = t.claimed_key_id
 	LEFT JOIN members nb ON nb.id = t.status_note_by
 	LEFT JOIN LATERAL (SELECT min(COALESCE(x.started_at, x.created_at)) AS since FROM agent_runs x
-		WHERE t.status = 'claimed' AND x.agent_id = t.claimed_member_id AND x.status IN ('queued', 'running')) wr ON true`
+		WHERE t.status IN ('claimed', 'changes_requested') AND x.agent_id = t.claimed_member_id AND x.status IN ('queued', 'running')) wr ON true`
 
 func (s *Store) tasksWhere(ctx context.Context, q querier, where string, args ...any) ([]Task, error) {
 	rows, err := q.Query(ctx, taskSelect+` WHERE `+where+` ORDER BY t.created_at DESC`, args...)
@@ -62,7 +77,8 @@ func (s *Store) tasksWhere(ctx context.Context, q querier, where string, args ..
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Task, error) {
 		var t Task
 		err := r.Scan(&t.ID, &t.TeamID, &t.Team, &t.RoomID, &t.Room, &t.MessageID, &t.Title, &t.Body, &t.Status, &t.Assignee, &t.ClaimedBy, &t.CreatedBy, &t.DueAt, &t.CreatedAt, &t.UpdatedAt,
-			&t.ClaimedAt, &t.WorkingSince, &t.StatusNote, &t.StatusNoteAt, &t.StatusNoteBy)
+			&t.ClaimedAt, &t.WorkingSince, &t.StatusNote, &t.StatusNoteAt, &t.StatusNoteBy,
+			&t.Issue, &t.ReviewRounds, &t.BuildFailures, &t.MergeCommit)
 		return t, err
 	})
 }
@@ -123,10 +139,15 @@ type NewTask struct {
 	Body     string
 	Assignee string // "", "handle" or "handle/label"
 	DueAt    *time.Time
+	// Issue is the repository issue number the task resolves ("" none).
+	Issue string
 	// Guard, if set, checks the announcement before it is stored and may
 	// hold its agent wakes, the assignee's among them (System 1's guard).
 	Guard func(context.Context, Post) Post
 }
+
+// ErrIssueTaken is returned when the team already has a task for the issue.
+var ErrIssueTaken = fmt.Errorf("store: the team already has a task for this issue")
 
 // ErrUnknownAssignee is returned when the assignee is not both on the
 // task's team and in the room it is announced in.
@@ -225,9 +246,12 @@ func (s *Store) CreateTask(ctx context.Context, n NewTask, lim Limits) (Task, Me
 			return err
 		}
 		var id string
-		err = tx.QueryRow(ctx, `INSERT INTO tasks (team_id, room_id, message_id, title, body, assignee_member_id, assignee_key_id, created_by, due_at)
-			VALUES ($9, $1, $2, $3, $4, NULLIF($5,'')::uuid, NULLIF($6,'')::uuid, $7, $8) RETURNING id`,
-			n.RoomID, msg.ID, n.Title, n.Body, a.member, a.key, n.AuthorID, n.DueAt, n.TeamID).Scan(&id)
+		err = tx.QueryRow(ctx, `INSERT INTO tasks (team_id, room_id, message_id, title, body, assignee_member_id, assignee_key_id, created_by, due_at, issue)
+			VALUES ($9, $1, $2, $3, $4, NULLIF($5,'')::uuid, NULLIF($6,'')::uuid, $7, $8, NULLIF($10, '')) RETURNING id`,
+			n.RoomID, msg.ID, n.Title, n.Body, a.member, a.key, n.AuthorID, n.DueAt, n.TeamID, n.Issue).Scan(&id)
+		if isUnique(err) {
+			return ErrIssueTaken
+		}
 		if err != nil {
 			return err
 		}
@@ -374,6 +398,10 @@ type TaskUpdate struct {
 	// by NoteBy.
 	StatusNote *string
 	NoteBy     string
+	// Issue links the task to a repository issue ("" unlinks it).
+	Issue *string
+	// MergeCommit records the commit the pipeline merged (0018).
+	MergeCommit *string
 }
 
 // MaxStatusNote is the longest status note, in characters.
@@ -387,8 +415,15 @@ func (s *Store) UpdateTask(ctx context.Context, id string, u TaskUpdate) (Task, 
 		var roomID string
 		// Sending a task back for changes (needs_review → open) is a review
 		// round; hand-offs in its thread are capped by those.
+		// So is any return to the coder in a pipeline (0018): a failed
+		// build (also counted in build_failures), a review asking for
+		// changes, a merge conflict.
 		err := tx.QueryRow(ctx, `UPDATE tasks SET status = COALESCE($2, status), title = COALESCE($3, title), body = COALESCE($4, body),
-				review_rounds = review_rounds + CASE WHEN $2 = 'open' AND status = 'needs_review' THEN 1 ELSE 0 END,
+				review_rounds = review_rounds + CASE WHEN ($2 = 'open' AND status = 'needs_review')
+					OR ($2 = 'changes_requested' AND status <> 'changes_requested') THEN 1 ELSE 0 END,
+				build_failures = build_failures + CASE WHEN $2 = 'changes_requested' AND status = 'needs_build' THEN 1 ELSE 0 END,
+				issue = CASE WHEN $7::text IS NULL THEN issue ELSE NULLIF($7, '') END,
+				merge_commit = COALESCE($8, merge_commit),
 				claimed_member_id = CASE WHEN $2 = 'open' THEN NULL ELSE claimed_member_id END,
 				claimed_key_id = CASE WHEN $2 = 'open' THEN NULL ELSE claimed_key_id END,
 				claimed_at = CASE WHEN $2 = 'open' THEN NULL WHEN $2 = 'claimed' THEN COALESCE(claimed_at, now()) ELSE claimed_at END,
@@ -396,7 +431,10 @@ func (s *Store) UpdateTask(ctx context.Context, id string, u TaskUpdate) (Task, 
 				status_note_at = CASE WHEN $5::text IS NULL THEN status_note_at WHEN $5 = '' THEN NULL ELSE now() END,
 				status_note_by = CASE WHEN $5::text IS NULL THEN status_note_by WHEN $5 = '' THEN NULL ELSE NULLIF($6, '')::uuid END,
 				updated_at = now()
-			WHERE id = $1 RETURNING room_id`, id, u.Status, u.Title, u.Body, u.StatusNote, u.NoteBy).Scan(&roomID)
+			WHERE id = $1 RETURNING room_id`, id, u.Status, u.Title, u.Body, u.StatusNote, u.NoteBy, u.Issue, u.MergeCommit).Scan(&roomID)
+		if isUnique(err) {
+			return ErrIssueTaken
+		}
 		if err != nil {
 			return notFound(err)
 		}

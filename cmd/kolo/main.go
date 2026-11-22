@@ -203,6 +203,7 @@ func init() {
 		"ack":      {cmdAck, helpAck},
 		"wait":     {cmdWait, helpWait},
 		"task":     {cmdTask, helpTask},
+		"team":     {cmdTeam, helpTeam},
 		"pin":      {cmdPin, helpPin},
 		"pins":     {cmdPin, helpPin},
 		"prefs":    {cmdPrefs, helpPrefs},

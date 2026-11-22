@@ -87,9 +87,15 @@ type Run struct {
 	// The CLI session is kept per agent and task, not per room.
 	TaskID string    `json:"task_id"`
 	Task   *TaskInfo `json:"task"`
-	Token  string    `json:"token"`
-	APIURL string    `json:"api_url"`
-	MCPURL string    `json:"mcp_url"`
+	// Pipeline is set for a task run of a team with the pipeline on
+	// (0018): the agent's role on the task, its branch and repository.
+	// A coder works in the task's worktree. Job is a task_job claim's
+	// build or merge.
+	Pipeline *RunPipeline `json:"pipeline"`
+	Job      *TaskJob     `json:"job"`
+	Token    string       `json:"token"`
+	APIURL   string       `json:"api_url"`
+	MCPURL   string       `json:"mcp_url"`
 
 	// Kind is "agent" (or "" from older servers) for a run of the agent,
 	// or KindGitStatus: report the git status of Agents' checkouts in
@@ -111,6 +117,8 @@ type Run struct {
 	fetched   map[string]string // trigger attachment id → local path, or why it was not downloaded
 	noFetch   bool              // fetch_file cannot save files (no local MCP)
 	repoDir   string            // the agent's checkout of Repo ("" when none was found)
+	worktree  string            // the task's worktree, for a pipeline coder ("" otherwise)
+	wtNote    string            // why a pipeline coder has no worktree ("" when it has one)
 }
 
 // Selection is how a run's context was chosen.

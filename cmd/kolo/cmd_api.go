@@ -498,6 +498,7 @@ const helpTask = `usage:
   kolo task workroom --team t <name ...> [--member h,h] [--task id,id] [--topic text] [--json]
   kolo task teams [--json]
   kolo task sync [DIR] [--team t] [--watch]
+  kolo task issues --team t [REPO] [--dry-run]
 
 Tasks belong to teams; you see the tasks of the teams you are on. A room
 linked to a team shares its tasks: --room lists that team's tasks, and a
@@ -508,7 +509,16 @@ punctuation ignored); a number such as #0024, 0024 or 24 finds the task of
 that issue, and the start of a task id finds that task. It does not search
 bodies or threads.
 
-Statuses: open, claimed, blocked, needs_review, done, cancelled. Claiming
+issues keeps a team's tasks in step with a repository's issues/ folder
+(issues/NNNN.md), one task per issue: a new open issue gets a task, edits
+to an issue's title and description reach its task, and an issue set
+wontfix, closed or open again in its file moves its task. The task's
+status flows back into the file only through the pipeline's merge, which
+marks the issue resolved. Run it after pulling, or from cron.
+
+Statuses: open, claimed, blocked, needs_review, done, cancelled, and for
+teams with the pipeline (kolo help team) needs_build, in_review,
+changes_requested and approved. Claiming
 fails (409) if someone already has the task. A note is posted in the
 task's thread. --status-note sets the task's status note: one short line
 on where the work stands (done, next, blocked on what), shown on the task
@@ -544,7 +554,7 @@ the source of truth, and edits to the files are overwritten.
 
 func cmdTask(a *app, args []string) error {
 	if len(args) == 0 {
-		return usagef("task needs a subcommand: list, create, claim, update, delete, move, workroom, teams or sync")
+		return usagef("task needs a subcommand: list, create, claim, update, delete, move, workroom, teams, sync or issues")
 	}
 	sub, args := args[0], args[1:]
 	f := newFlags("task " + sub)
@@ -839,6 +849,8 @@ func cmdTask(a *app, args []string) error {
 			a.printf("skipped: %s\n    %s\n", s.Task.line(), s.Message)
 		}
 		return nil
+	case "issues":
+		return cmdTaskIssues(a, f, args)
 	case "sync":
 		team := f.String("team", "", "only this team's tasks")
 		watch := f.Bool("watch", false, "keep the copy up to date until interrupted")

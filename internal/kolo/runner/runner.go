@@ -144,7 +144,20 @@ type Runner struct {
 	GitEvery     time.Duration
 	GitOff       bool
 	gitst        gitState
-	legacyClaim  bool // the server refused the kinds field
+
+	// Pipeline (0018): claim build and merge jobs (task_job) for the
+	// owner's agents' task worktrees. PipelinePush pushes the main branch
+	// to origin after a merge (off by default). PipelineApprovals is the
+	// approvals file the verify script is checked against (default the
+	// broker's). VerifyTimeout bounds the verify script when it names no
+	// timeout (default DefaultVerifyTimeout).
+	Pipeline          bool
+	PipelinePush      bool
+	PipelineApprovals string
+	VerifyTimeout     time.Duration
+	worktreeMu        sync.Mutex
+	repoMu            map[string]*sync.Mutex
+	legacyClaim       bool // the server refused the kinds field
 
 	state      *State
 	legacyBeat bool // the server refused the concurrency and workers fields
@@ -398,6 +411,15 @@ loop:
 				defer wg.Done()
 				defer func() { <-sem }()
 				r.answerGit(runCtx, run)
+			}()
+			continue
+		}
+		if run.Kind == KindTaskJob {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer func() { <-sem }()
+				r.runJob(runCtx, run)
 			}()
 			continue
 		}
@@ -748,8 +770,17 @@ func (r *Runner) claim(ctx context.Context, runtimes []string) (*Run, error) {
 	r.mu.Lock()
 	legacy := r.legacyClaim
 	r.mu.Unlock()
-	if !legacy && !r.GitOff {
-		body["kinds"] = []string{KindGitStatus}
+	if !legacy {
+		var kinds []string
+		if !r.GitOff {
+			kinds = append(kinds, KindGitStatus)
+		}
+		if r.Pipeline {
+			kinds = append(kinds, KindTaskJob)
+		}
+		if kinds != nil {
+			body["kinds"] = kinds
+		}
 	}
 	raw, err := r.Client.JSON(ctx, "POST", "/api/v1/runner/claim", body, nil)
 	if err != nil && body["kinds"] != nil && client.IsStatus(err, http.StatusBadRequest) && strings.Contains(err.Error(), "unknown field") {
@@ -982,6 +1013,18 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	}
 	defer os.RemoveAll(stateDir)
 	ws := r.workspace(run, work, outbox)
+	// A pipeline coder works in its task's worktree, and only there (0018).
+	if p := run.Pipeline; p != nil && p.Role == "coder" && run.access() != AccessChat {
+		if wt, _, err := r.taskWorktree(ctx, run); err != nil {
+			run.wtNote = err.Error()
+			r.logf("run %s: no task worktree: %v", short(run.ID), err)
+		} else {
+			run.worktree = wt
+			ws.Dir, ws.Shared = wt, true
+			ws.Deny = DenyPatterns(wt, r.Home, append(slices.Clone(DefaultWorkspaceDeny), r.WorkspaceDeny...))
+			ws.Allow = DenyPatterns(wt, r.Home, r.WorkspaceAllow)
+		}
+	}
 	run.ws = ws
 	run.tasksDir = r.syncTasks(ctx, run, work)
 
@@ -1604,6 +1647,12 @@ func (r *Runner) confine(run *Run, rt string, inv *Invocation, ws *Workspace, st
 	}
 	r.presetJail(run, j, ws.Scratch)
 	r.brokerJail(j, ws)
+	if run.worktree != "" {
+		// The worktree shares the checkout's objects (alternates).
+		if checkout := r.CheckoutFor(run.Agent.Handle, run.Pipeline.Repo.Remote); checkout != "" {
+			j.RO = append(j.RO, filepath.Join(checkout, ".git", "objects"))
+		}
+	}
 	cleanup := func() {}
 	hosts := r.netHosts(run, rt)
 	if r.Outer == "seatbelt" && !slices.Contains(hosts, "*") {

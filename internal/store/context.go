@@ -91,7 +91,7 @@ func (s *Store) ContextTasks(ctx context.Context, teamID, memberID string, notBe
 	if on, err := s.IsTeamMember(ctx, teamID, memberID); err != nil || !on {
 		return nil, err
 	}
-	ts, err := s.tasksWhere(ctx, s.Pool, `t.team_id = $1 AND r.status = 'active' AND (t.status IN ('open', 'claimed', 'blocked', 'needs_review')
+	ts, err := s.tasksWhere(ctx, s.Pool, `t.team_id = $1 AND r.status = 'active' AND (t.status NOT IN ('done', 'cancelled')
 		OR ($2::timestamptz IS NOT NULL AND t.updated_at >= $2::timestamptz))`, teamID, nullTime(notBefore))
 	if err != nil {
 		return nil, err
@@ -99,7 +99,7 @@ func (s *Store) ContextTasks(ctx context.Context, teamID, memberID string, notBe
 	// Work under way first (claimed, blocked, in review), then open
 	// tasks, then finished ones; newest first within each, as tasksWhere
 	// orders. Over MaxContextTasks the tail is cut.
-	rank := map[string]int{"claimed": 0, "blocked": 0, "needs_review": 0, "open": 1}
+	rank := map[string]int{"claimed": 0, "blocked": 0, "needs_review": 0, "needs_build": 0, "in_review": 0, "changes_requested": 0, "approved": 0, "open": 1}
 	all := slices.Clone(ts)
 	slices.SortStableFunc(all, func(a, b Task) int {
 		ra, ok := rank[a.Status]

@@ -77,6 +77,7 @@ func BuildPrompt(r *Run, lastSeq int64) Prompt {
 		u.WriteString("Your reply goes to the top level of the room.\n")
 	}
 	writeTask(&u, r.Task)
+	writePipeline(&u, r)
 	writePins(&u, r.Pins)
 	writeTasks(&u, r.Tasks)
 	var ctx, later []client.Message
@@ -328,6 +329,38 @@ func writeTask(u *strings.Builder, t *TaskInfo) {
 	}
 	u.WriteString("\n")
 	fmt.Fprintf(u, taskNotes, t.ID)
+}
+
+// writePipeline tells an agent its part in the team's pipeline (0018).
+func writePipeline(u *strings.Builder, r *Run) {
+	p := r.Pipeline
+	if p == nil || r.Task == nil {
+		return
+	}
+	base := orStr(p.Base, "main")
+	u.WriteString("## The team's pipeline\n\n")
+	u.WriteString("This team works tasks through a pipeline driven by the task's status: needs_build (the runner builds and tests the branch), " +
+		"in_review (a reviewer reviews the diff), changes_requested (back to the coder), approved (the runner merges into " + base + "), done.\n")
+	switch p.Role {
+	case "coder":
+		if r.worktree != "" {
+			fmt.Fprintf(u, "You are this task's coder. Your working directory is the task's worktree, %s, on branch %s (from %s). "+
+				"Work and commit there only: git add and git commit on %s; never push, merge or switch branches. "+
+				"When the change and its tests are committed, set the task to needs_build with a status note of what you did "+
+				"(update_task status needs_build, status_note). Only committed work is built. If it comes back as changes_requested, "+
+				"read why in the thread, fix it here, commit, and set needs_build again.\n", r.worktree, p.Branch, base, p.Branch)
+		} else {
+			fmt.Fprintf(u, "You are this task's coder, but the runner could not give you the task's worktree (%s). "+
+				"Do not start coding: set the task to blocked with that reason in its status note.\n", oneLine(r.wtNote))
+		}
+	case "reviewer":
+		u.WriteString("You are this task's reviewer. The diff is in the task's thread (its build passed). Review it; then set the task to approved, " +
+			"or to changes_requested with a note listing exactly what to change (update_task). Don't edit the code yourself.\n")
+	case "planner":
+		u.WriteString("You are the team's planner. Write a plan for this task in its thread (files, approach, tests, risks), set its status note " +
+			"to \"Planned: …\", then assign it to a free coder of the team (update_task assignee). Don't change code.\n")
+	}
+	u.WriteString("\n")
 }
 
 // Limits on the team's tasks quoted in a prompt.

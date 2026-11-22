@@ -952,8 +952,12 @@ func (a *API) runnerClaim(w http.ResponseWriter, r *http.Request) {
 	wait := time.Duration(min(max(in.Wait, 0), ClaimWait)) * time.Second
 	deadline := time.Now().Add(wait)
 	gitKind := slices.Contains(in.Kinds, "git_status")
+	jobKind := slices.Contains(in.Kinds, "task_job")
 	for {
 		if gitKind && a.claimGitRequest(w, r, p.MemberID) {
+			return
+		}
+		if jobKind && a.claimTaskJob(w, r, p.MemberID) {
 			return
 		}
 		secret, hash, hint, err := keys.New()
@@ -1032,7 +1036,7 @@ func (a *API) writeClaim(w http.ResponseWriter, r *http.Request, c *store.Claime
 		"kind": "agent", "repo": repo,
 		"id": c.Run.ID, "attempt": c.Attempt, "lease_seconds": int(store.LeaseFor.Seconds()),
 		"agent": a.view(c.Agent), "room": room, "trigger": trigger, "reason": c.Run.Reason, "thread_id": threadID,
-		"task_id": taskID, "task": task,
+		"task_id": taskID, "task": task, "pipeline": a.runPipeline(ctx, task, c.Agent.ID),
 		"context": sel.Messages, "context_selection": sel.Info, "pins": pins, "tasks": sel.Tasks,
 		"token": token, "api_url": base, "mcp_url": base + "/mcp",
 	}})

@@ -22,14 +22,23 @@ const LullLabel = "lull check"
 // posted on the team owner's behalf.
 const IdleLabel = "idle check"
 
+// FreeLabel is the via label of the check that wakes the PM when a coder
+// is free and the team has open tasks nobody is assigned (0018).
+const FreeLabel = "free check"
+
+// PipelineLabel is the via label of the pipeline's hand-offs (0018),
+// posted on the team owner's behalf in a task's thread.
+const PipelineLabel = "pipeline"
+
 // CheckLabels are the via labels of the server's checks. Their messages,
 // like the PM's own, are not news: they never count as a change.
-var CheckLabels = []string{LullLabel, IdleLabel}
+var CheckLabels = []string{LullLabel, IdleLabel, FreeLabel}
 
 // WaitingStatuses are the task statuses that wait for someone to pick
-// them up: open (nobody has it), blocked (someone must unblock it) and
-// needs_review (a reviewer must look at it).
-var WaitingStatuses = []string{"open", "blocked", "needs_review"}
+// them up: open (nobody has it), blocked (someone must unblock it), and
+// needs_review and in_review (a reviewer must look at it; in_review is the
+// pipeline's, 0018).
+var WaitingStatuses = []string{"open", "blocked", "needs_review", "in_review"}
 
 // LullTeam is a team due a lull check.
 type LullTeam struct {

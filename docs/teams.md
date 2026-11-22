@@ -184,4 +184,76 @@ retire the room (retire_room). Keep each hand-off to one short message. If nothi
 
 Give the PM the `rooms:create` scope (on top of the `agent` preset) so it can open work rooms. Tell implementers in their instructions to keep a status note on the task they work: "While you work a task, set its status note (update_task status_note) when you stop, when you are blocked and at milestones."
 
-Issue 0018 builds on this: a status-driven pipeline (planner → coder → runner → reviewer → merge) where status changes route the next step, with the lull check as the safety net.
+The next section, the pipeline, builds on this roster: status changes route each step, and kolo builds, tests and merges.
+
+## The pipeline
+
+A team with the **pipeline** on works a repository's issues from start to merge with a fixed roster of agents (0018). The task's status drives every hand-off, so no person has to nudge anyone; people oversee and step in where a limit or a block asks for them.
+
+### Statuses
+
+| Status | Who has it | What happens next |
+|---|---|---|
+| `open` | nobody | The PM assigns it to a free coder (or to the planner first). |
+| `claimed` | the coder | The coder works in the task's worktree and commits. |
+| `needs_build` | the coder's runner (kolo) | A **build job**: the runner runs the repository's verify script on the committed branch. Pass → `in_review`; fail → `changes_requested`. |
+| `in_review` | a reviewer | The server assigns a reviewer (duty `reviewer`, never the coder) and posts the diff in the task's thread. Approve → `approved`; changes → `changes_requested`. |
+| `changes_requested` | the coder | The server assigns the coder again and posts why: the build output, the reviewer's note or the merge conflict. The coder fixes, commits and sets `needs_build`. |
+| `approved` | the coder's runner (kolo) | A **merge job**: rebase on the main branch, re-verify if it moved, mark the issue resolved, fast-forward main, remove the worktree. Merged → `done`; conflict or failure → `changes_requested`. |
+| `blocked` | a person or the PM | Set by anyone, or by the pipeline when it can't take a step (no coder claim, no reviewer, a runner error); its status note says why. Lull checks wake the PM about it. |
+| `done`, `cancelled` | nobody | Queued jobs are cancelled. |
+
+`needs_review` is still accepted (the manual flow above). Teams without the pipeline can use every status as a label; nothing is routed.
+
+Rules: `needs_build` and `approved` need the task to be claimed by a hosted agent (its worktree is what is built), `approved` comes from `in_review` and never from the coder itself (`403 own_work`). Each return to the coder counts a **review round** (`review_rounds`; failed builds are also counted in `build_failures`). The hand-offs are posted on the team owner's behalf, labelled `via pipeline`, and go through the limits of a check: once a task has gone back more than the review-round limit (3), the next wake is held for a person (**Let them continue** resets the count). Nothing stops silently.
+
+### Routing
+
+The server routes each status change itself, in one place (`internal/api/pipeline.go`, `routeTask`): deterministic, immediate and free. The PM handles what isn't a status change:
+
+- **Free checks.** When a coder is free (no run queued or running, no task of its own in `claimed` or `changes_requested`, and no open task assigned to it) and the team has open tasks nobody is assigned, the server wakes the PM ("@paige coder elliot is free and team core has 2 open tasks nobody is assigned: …"), labelled `via free check`. Once per state (which coders are free, which tasks are open), like idle checks, so a PM that answers `NO_REPLY` is not woken again until a coder frees up or a task opens or is taken. Same interval as lull checks (`LULL_CHECK_EVERY`).
+- **Lull and idle checks** catch everything else: `in_review` and `blocked` tasks are waiting tasks for lull checks, and a coder that stops on a `claimed` or `changes_requested` task is caught by an idle check.
+
+### Worktrees, builds and merges (kolo)
+
+The build/test runner is kolo, not an agent: the coder's own runner, started with `kolo runner --pipeline`.
+
+- **One worktree per task**, under the runner's directory: `<dir>/worktrees/<repo>/<task-short-id>`, on branch `agora/<task-short-id>` from the main branch of the room's repository (0034: the room's repo, or another room of the team's). It is made the first time the coder runs for the task, from the agent's checkout of that repository (`--repo-path`, or found in its workspace). The coder's CLI works there and **only** there: the sandbox gets that folder, not the workspace, plus read access to the checkout's objects. It is a clone that shares the checkout's objects (`git clone --shared`), not a `git worktree add`, because a linked worktree needs write access to the checkout's `.git` (its refs among them), which would let a coder move the main branch itself.
+- **Build.** The runner fetches the task branch into the checkout as `refs/agora/<task>` (it never runs git inside the coder's clone, so nothing an agent puts in that clone's `.git/config` or hooks runs), checks it out in a throwaway worktree and runs the repository's **verify** script: the script named `verify` in the checkout's `.agora/config.json`, approved by you with `kolo broker allow` (0022), run from a private copy of the approved bytes and inside the outer sandbox (a build runs the coder's code), with network only through the allow list. Only committed work is built. The diff (`--stat` and the patch, up to 200 KB) goes to the reviewer.
+
+  ```json
+  { "scripts": { "verify": { "run": "scripts/verify.sh", "timeout": "10m" } } }
+  ```
+
+- **Merge**, one at a time: the server hands out one merge per team at a time, and the runner holds a lock per repository. Rebase the task branch on main; a conflict goes back to the coder with the files. If main moved since the build, verify again. If the task has an issue, mark `issues/NNNN.md` resolved (Closed, Commit) in a commit of its own (`#NNNN Resolve: …`), as the Issues workflow does. Then fast-forward main: in the worktree that has main checked out, only when it is clean (it never touches your uncommitted work; it says so and blocks the task instead), or by moving the ref. **Pushing is off**; `--pipeline-push` pushes main to `origin` after each merge. Finally the worktree, the branch ref and the build worktree are removed.
+- `--verify-timeout` (default 15 minutes) bounds a verify script that names no timeout. A job a runner dies in is taken again after 40 minutes, and given up after three attempts (the task is blocked with why).
+
+### Issues and tasks
+
+`kolo task issues --team core [REPO]` keeps a team's tasks in step with the repository's `issues/` folder (`issues/NNNN.md`, the Issues skill's format), one task per issue (the task's `issue` field; `POST /api/v1/tasks` and `PATCH` take `{issue}`; one task per issue per team, else `409 issue_taken`). Run it after pulling, or from cron.
+
+- **Source of truth.** The issue file for the title and description (the task's body is everything after the issue's metadata table); the task for status, assignee and claim. Status goes back into the file only through the pipeline's merge commit (resolved, never closed).
+- **New open issues** (`open`, `in-progress`) get a task. Closed or resolved issues don't.
+- **Edits.** A title or description edited in the file reaches the task. A status set in the file (`wontfix` → `cancelled`, `resolved`/`closed` → `done`, `open` again → reopens a finished task) moves the task.
+- **Conflicts.** When both sides changed a field since the last sync, the newer change wins, and the sync posts an **Issue sync** note in the task's thread saying what it kept. A change made only on the task to a file-owned field is kept until the file changes, and noted once.
+- A task deleted in Agora is not made again. The sync's memory is `<repo>/.git/agora-issue-sync-<team>.json`.
+
+### The pipeline roster
+
+| Role | Handle | Runtime and model | Effort | Access | Scopes | Duty |
+|---|---|---|---|---|---|---|
+| **PM** | `<prefix>-pm` | Claude Code, `claude-sonnet-5-5` | medium | chat | `agent` preset + `rooms:create` | the team's PM |
+| **Planner** (optional) | `<prefix>-planner` | Claude Code, `claude-opus-5-5` | high | workspace | `agent` preset | `planner` |
+| **Coder** (1 to 4) | `<prefix>-coder-1` … | Claude Code, `claude-opus-5-5` | high | workspace | `agent` preset | `coder` |
+| **Reviewer** | `<prefix>-reviewer` | Codex (a different runtime from the coders, for an independent opinion; or another profile, 0037) | high | workspace | `agent` preset | `reviewer` |
+| **Build/test runner** | (kolo) | `kolo runner --pipeline` on the coders' owner's machine | | | | |
+
+Their role text and instructions are in `internal/store/roster.go` (`PMInstructions`, `PlannerInstructions`, `CoderInstructions`, `ReviewerInstructions`); "Create this team" sets them. In short: the PM hands out open tasks one per free coder (planner first when there is one and the task has no plan), and handles idle checks and blocked tasks; the planner writes a plan in the thread and assigns a coder; a coder claims, works and commits in its worktree and sets `needs_build`; the reviewer approves or asks for changes with a precise note and never edits code.
+
+**Create this team**: on the team page, the Pipeline card's **Create this team** (handle prefix, number of coders, planner or not); `kolo team create <name> --roster [--prefix p] [--coders n] [--no-planner] [--runtime reviewer=claude:claude-sonnet-5-5]` (or `kolo team roster <team>` for an existing team); `POST /api/v1/teams/{team}/roster` `{prefix, coders, planner, runtimes}`. It makes the agents as yours (mention policy `owner`, daily run limits), adds them to the team and its rooms, makes the PM the team's PM, sets the duties and turns the pipeline on. A taken handle refuses it before anything is made. Then link a room to the repository (0034), approve its verify script (`kolo broker allow` in your checkout), and run `kolo runner --pipeline`.
+
+Set things by hand with `PATCH /api/v1/teams/{team}` `{"pipeline": true, "duties": {"elliot": "coder", "vera": "reviewer"}}` (`""` clears a duty; duties are for hosted agents on the team) or `kolo team pipeline <team> --on --duty elliot=coder`. `GET /api/v1/teams/{team}` lists the `duties`; `GET /api/v1/tasks/{id}/jobs` a task's builds and merges.
+
+### Open question: subagents
+
+Can a hosted run start subagents (Claude Code's Task tool inside a run), so one coder fans out within an issue? Nothing in the pipeline depends on it, and it is untested. If it works, it is the coder's business inside its own worktree and run; the pipeline sees one coder, one branch and one build either way.

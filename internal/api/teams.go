@@ -163,7 +163,7 @@ func (a *API) getTeam(w http.ResponseWriter, r *http.Request) {
 			ms[i].Email = ""
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"team": t, "members": ms})
+	writeJSON(w, http.StatusOK, map[string]any{"team": t, "members": ms, "duties": a.teamDuties(r.Context(), t.ID)})
 }
 
 func (a *API) updateTeam(w http.ResponseWriter, r *http.Request) {
@@ -183,6 +183,10 @@ func (a *API) updateTeam(w http.ResponseWriter, r *http.Request) {
 		// server's default, absent leaves it.
 		ContextDays     json.RawMessage `json:"context_days"`
 		ContextMessages json.RawMessage `json:"context_messages"`
+		// Pipeline turns the status-driven pipeline on or off; Duties
+		// sets members' pipeline duties by handle (0018).
+		Pipeline *bool             `json:"pipeline"`
+		Duties   map[string]string `json:"duties"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -256,9 +260,12 @@ func (a *API) updateTeam(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if (in.Pipeline != nil || len(in.Duties) > 0) && !a.setTeamPipeline(w, r, t, in.Pipeline, in.Duties) {
+		return
+	}
 	a.audit(r, "team.update", "", t.Slug)
 	t, _ = a.st.TeamFor(r.Context(), t.ID, principal(r).MemberID)
-	writeJSON(w, http.StatusOK, map[string]any{"team": t})
+	writeJSON(w, http.StatusOK, map[string]any{"team": t, "duties": a.teamDuties(r.Context(), t.ID)})
 }
 
 func (a *API) deleteTeam(w http.ResponseWriter, r *http.Request) {

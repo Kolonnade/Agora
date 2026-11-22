@@ -280,6 +280,8 @@ func (u *UI) Register(mux *http.ServeMux) {
 	post("/teams/{team}/tasks", u.createTeamTask)
 	post("/teams/{team}/move", u.moveTeamTasks)
 	post("/teams/{team}/pm", u.updateTeamPM)
+	post("/teams/{team}/roster", u.createRoster)
+	post("/teams/{team}/pipeline", u.updatePipeline)
 	post("/teams/{team}/members", u.addTeamMember)
 	post("/teams/{team}/members/{member}/remove", u.removeTeamMember)
 	post("/teams/{team}/delete", u.deleteTeam)

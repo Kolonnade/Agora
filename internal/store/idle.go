@@ -55,7 +55,7 @@ func (s *Store) IdleTeams(ctx context.Context, now time.Time) ([]IdleTeam, error
 		JOIN members p ON p.id = t.pm_id AND p.status = 'active'
 		JOIN agents g ON g.member_id = p.id
 		JOIN team_members tp ON tp.team_id = t.id AND tp.member_id = p.id
-		JOIN tasks k ON k.team_id = t.id AND k.status = 'claimed'
+		JOIN tasks k ON k.team_id = t.id AND k.status IN ('claimed', 'changes_requested')
 		JOIN rooms r ON r.id = k.room_id AND r.status = 'active' AND r.retired_at IS NULL
 		JOIN members a ON a.id = k.claimed_member_id
 		JOIN agents ag ON ag.member_id = a.id
@@ -110,7 +110,7 @@ func (s *Store) IdleTeams(ctx context.Context, now time.Time) ([]IdleTeam, error
 	}
 	for i := range out {
 		t := &out[i]
-		if t.Rooms, err = s.checkRooms(ctx, t.ID, t.PM.ID, t.OwnerID, []string{"claimed"}); err != nil {
+		if t.Rooms, err = s.checkRooms(ctx, t.ID, t.PM.ID, t.OwnerID, WorkingStatuses); err != nil {
 			return nil, err
 		}
 		if t.RunnerOnline, t.RunsLeft, err = s.pmReady(ctx, t.PM.ID); err != nil {

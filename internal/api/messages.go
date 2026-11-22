@@ -372,8 +372,14 @@ func (a *API) createTask(w http.ResponseWriter, r *http.Request) {
 		Assignee string     `json:"assignee"`
 		ThreadID string     `json:"thread_id"`
 		DueAt    *time.Time `json:"due_at"`
+		// Issue is the repository issue number the task resolves (0018).
+		Issue string `json:"issue"`
 	}
 	if !decode(w, r, &in) {
+		return
+	}
+	if in.Issue = strings.TrimSpace(in.Issue); in.Issue != "" && !issueRE.MatchString(in.Issue) {
+		bad(w, "issue is the issue's number, such as 0018")
 		return
 	}
 	p := principal(r)
@@ -449,9 +455,13 @@ func (a *API) createTask(w http.ResponseWriter, r *http.Request) {
 	t, msg, err := a.st.CreateTask(r.Context(), store.NewTask{
 		Post:   a.post(p, rm.ID, postIn{ThreadID: in.ThreadID}),
 		TeamID: tm.ID,
-		Title:  strings.TrimSpace(in.Title), Body: in.Body, Assignee: in.Assignee, DueAt: in.DueAt,
+		Title:  strings.TrimSpace(in.Title), Body: in.Body, Assignee: in.Assignee, DueAt: in.DueAt, Issue: in.Issue,
 		Guard: a.cfg.Guard,
 	}, a.cfg.Limits)
+	if err == store.ErrIssueTaken {
+		writeErr(w, http.StatusConflict, "issue_taken", "team "+tm.Slug+" already has a task for issue "+in.Issue)
+		return
+	}
 	if err == store.ErrUnknownAssignee {
 		bad(w, "assignee must be @handle or @handle/label of someone on team "+tm.Slug+" and in room "+rm.Slug)
 		return
@@ -551,6 +561,8 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 		// @handle/label of someone on its team and in its room ("" clears
 		// it). A hosted agent is woken in the task's thread (0045).
 		Assignee *string `json:"assignee"`
+		// Issue links the task to a repository issue ("" unlinks, 0018).
+		Issue *string `json:"issue"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -559,6 +571,16 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 		bad(w, "status must be one of "+strings.Join(store.TaskStatuses, ", "))
 		return
 	}
+	if in.Issue != nil {
+		if *in.Issue = strings.TrimSpace(*in.Issue); *in.Issue != "" && !issueRE.MatchString(*in.Issue) {
+			bad(w, "issue is the issue's number, such as 0018")
+			return
+		}
+	}
+	if in.Status != nil && !a.checkPipelineStatus(w, r, t, *in.Status) {
+		return
+	}
+	before := t
 	if in.Title != nil && !validName(*in.Title, 200) {
 		bad(w, "title is up to 200 characters, one line")
 		return
@@ -621,10 +643,14 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if in.Status != nil || in.Title != nil || in.Body != nil || in.StatusNote != nil {
+	if in.Status != nil || in.Title != nil || in.Body != nil || in.StatusNote != nil || in.Issue != nil {
 		var err error
 		if out, err = a.st.UpdateTask(r.Context(), t.ID, store.TaskUpdate{Status: in.Status, Title: in.Title, Body: in.Body,
-			StatusNote: in.StatusNote, NoteBy: p.MemberID}); err != nil {
+			StatusNote: in.StatusNote, NoteBy: p.MemberID, Issue: in.Issue}); err != nil {
+			if err == store.ErrIssueTaken {
+				writeErr(w, http.StatusConflict, "issue_taken", "team "+t.Team+" already has a task for issue "+*in.Issue)
+				return
+			}
 			a.fail(w, r, err)
 			return
 		}
@@ -667,6 +693,14 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	a.audit(r, "task.update", t.RoomID, t.ID)
+	// The pipeline takes the next step after the note is posted, so its
+	// hand-off comes after the note that explains it (0018).
+	if in.Status != nil {
+		a.routeTask(r.Context(), before, out, "", "")
+		if cur, err := a.st.Task(r.Context(), t.ID); err == nil {
+			out = cur
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"task": out})
 }
 
