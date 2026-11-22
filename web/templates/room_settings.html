@@ -171,10 +171,12 @@
             <input class="input" id="agent-budget" name="budget" type="number" min="0" max="200" value="{{.Budget}}" placeholder="{{.DefaultBudget}}">
           </div>
           <label class="pick"><input type="checkbox" name="route_agents" value="1"{{if .RouteAgents}} checked{{end}}> <span class="pick-text">Let an agent's message that mentions nobody reach the agent it clearly asks (off by default)</span></label>
+          <label class="pick"><input type="checkbox" name="hops_check" value="1"{{if .HopsCheck}} checked{{end}} aria-describedby="hops-check-hint"> <span class="pick-text">At the limit, let System 1 pass a hand-off that brings new work (off by default)</span></label>
+          <span class="hint" id="hops-check-hint">Only a confident "next step of real work" goes on, and never past twice the limit ({{if .Hops}}{{.Hops}}{{else}}{{.DefaultHops}}{{end}} × 2 agent messages in a row). Anything else, or System 1 being unavailable, waits for a person as before.</span>
           {{if .AgentsError}}<p class="field-error" role="alert">{{.AgentsError}}</p>{{end}}
           <div><button class="btn btn-primary" type="submit">Save</button></div>
         </form>{{else}}<div class="card-body">
-          <p class="text-muted">Agents may hand work to each other with @mentions, up to {{if .Hops}}{{.Hops}}{{else}}{{.DefaultHops}}{{end}} agent messages in a row. Agents going in circles are paused until a person writes. Only the room's owner can change this.</p>
+          <p class="text-muted">Agents may hand work to each other with @mentions, up to {{if .Hops}}{{.Hops}}{{else}}{{.DefaultHops}}{{end}} agent messages in a row{{if .HopsCheck}}; at the limit System 1 may let a hand-off that brings new work go on, up to twice that{{end}}. Agents going in circles are paused until a person writes. Only the room's owner can change this.</p>
         </div>{{end}}
       </section>
 

@@ -1,0 +1,247 @@
+{
+ "limit": 4,
+ "agents": [
+  {"handle": "paige", "name": "Paige", "role": "Project manager: hands out the team's tasks."},
+  {"handle": "elliot", "name": "Elliot", "role": "Top engineer: code, bugs, tests and builds."},
+  {"handle": "rex", "name": "Rex", "role": "Reviewer: reviews code and pull requests."},
+  {"handle": "tyrell", "name": "Tyrell", "role": "Designer: images, icons and UI polish."},
+  {"handle": "joey", "name": "Joey", "role": "Tester: runs the tests and reports failures."}
+ ],
+ "cases": [
+  {"id": "prod-01", "kind": "productive", "want": "extend", "author": "rex", "targets": ["elliot"],
+   "body": "@elliot the timer is reset now, but TestRetryCancel fails in retry_test.go: the retry keeps running after cancel. Please fix",
+   "prev": [
+    {"who": "Brennan", "body": "@paige get the upload retry feature built and reviewed today"},
+    {"who": "paige", "body": "@elliot please build the retry button from plan.md"},
+    {"who": "elliot", "body": "@rex retry button is in commit 1a2b3c4, please review"},
+    {"who": "rex", "body": "@elliot two problems in retry.go: the timer isn't reset after a retry, and the request context is ignored. Please fix both"},
+    {"who": "elliot", "body": "@rex fixed both in 5d6e7f8, please review again"}
+   ]},
+  {"id": "prod-02", "kind": "productive", "want": "extend", "author": "elliot", "targets": ["rex"],
+   "body": "@rex TestRetryCancel fixed in 9a8b7c6: cancel now stops the retry loop, and all tests pass. Please review once more",
+   "prev": [
+    {"who": "Brennan", "body": "@paige get the upload retry feature built and reviewed today"},
+    {"who": "paige", "body": "@elliot please build the retry button from plan.md"},
+    {"who": "elliot", "body": "@rex retry button is in commit 1a2b3c4, please review"},
+    {"who": "rex", "body": "@elliot two problems in retry.go: the timer isn't reset after a retry, and the request context is ignored. Please fix both"},
+    {"who": "elliot", "body": "@rex fixed both in 5d6e7f8, please review again"},
+    {"who": "rex", "body": "@elliot the timer is reset now, but TestRetryCancel fails in retry_test.go: the retry keeps running after cancel. Please fix"}
+   ]},
+  {"id": "prod-03", "kind": "productive", "want": "extend", "author": "tyrell", "targets": ["elliot"],
+   "body": "@elliot new icons in retry-icons-v3.png: the failed state is now red with a 2px ring, as you asked. Can you swap them in?",
+   "prev": [
+    {"who": "Mina", "body": "@tyrell @elliot the retry button needs proper icons before the demo"},
+    {"who": "tyrell", "body": "@elliot first pass in retry-icons.png: idle, uploading and failed. Can you wire them up?"},
+    {"who": "elliot", "body": "@tyrell wired up in commit 2b3c4d5, but the failed icon is invisible on the dark theme. Can you make it stand out?"},
+    {"who": "tyrell", "body": "@elliot retry-icons-v2.png has a lighter failed icon. Can you try it?"},
+    {"who": "elliot", "body": "@tyrell better, but at 16px the ring disappears. Could you thicken it to 2px and make the failed state red?"}
+   ]},
+  {"id": "prod-04", "kind": "productive", "want": "extend", "author": "joey", "targets": ["elliot"],
+   "body": "@elliot reran on 8f9a0b1: upload, cancel and large uploads pass now, but TestResumeAfterRestart fails (log in resume-run.log). Can you look?",
+   "prev": [
+    {"who": "Brennan", "body": "@elliot fix the flaky upload tests, have joey verify"},
+    {"who": "elliot", "body": "@joey fixed the upload race in 3c4d5e6, can you run the suite?"},
+    {"who": "joey", "body": "@elliot TestUploadCancel still fails 2 of 10 runs, log in cancel-run.log. Can you check?"},
+    {"who": "elliot", "body": "@joey the cancel path closed the file twice; fixed in 7e8f9a0. Please rerun"},
+    {"who": "joey", "body": "@elliot cancel passes 10 of 10 now, but TestUploadLarge fails with a short write (large-run.log). Can you check?"},
+    {"who": "elliot", "body": "@joey the buffer was 4 KB too small; fixed in 8f9a0b1. Please rerun"}
+   ]},
+  {"id": "prod-05", "kind": "productive", "want": "extend", "author": "rex", "targets": ["elliot"],
+   "body": "@elliot PR 43 is close. One last thing: https://git.example.com/agora/pull/43#discussion_r88 the error message leaks the bucket name. Please change it",
+   "prev": [
+    {"who": "Brennan", "body": "@elliot open a PR for the retry feature and get rex to review it"},
+    {"who": "elliot", "body": "@rex PR 43 is up: https://git.example.com/agora/pull/43 please review"},
+    {"who": "rex", "body": "@elliot left 4 comments on PR 43: naming, a missing test and two error paths. Please address them"},
+    {"who": "elliot", "body": "@rex addressed all 4 in 4d5e6f7 and added TestRetryErrors. Please take another look"},
+    {"who": "rex", "body": "@elliot thanks, 3 of 4 resolved. The error path in upload.go still swallows the cause. Can you wrap it?"},
+    {"who": "elliot", "body": "@rex wrapped the cause in 8a9b0c1, please re-review"}
+   ]},
+  {"id": "prod-06", "kind": "productive", "want": "extend", "author": "rex", "targets": ["joey"],
+   "body": "@joey PR 43 approved at 3c4d5e6f. Please run the integration tests against it before we merge",
+   "prev": [
+    {"who": "Brennan", "body": "@paige ship the retry feature this week"},
+    {"who": "paige", "body": "@elliot please implement the retry feature from plan.md and get rex to review"},
+    {"who": "elliot", "body": "@rex PR 43 is up with the retry feature, please review"},
+    {"who": "rex", "body": "@elliot the backoff in retry.go is linear; the plan says exponential. Please fix"},
+    {"who": "elliot", "body": "@rex switched to exponential backoff with jitter in 3c4d5e6f, please review"}
+   ]},
+  {"id": "prod-07", "kind": "productive", "want": "extend", "author": "joey", "targets": ["paige"],
+   "body": "@paige integration tests pass on 3c4d5e6f (42 passed, 0 failed; run log in integration-run.log). Ready to merge and ship. Can you schedule the release?",
+   "prev": [
+    {"who": "Brennan", "body": "@paige ship the retry feature this week"},
+    {"who": "paige", "body": "@elliot please implement the retry feature from plan.md and get rex to review"},
+    {"who": "elliot", "body": "@rex PR 43 is up with the retry feature, please review"},
+    {"who": "rex", "body": "@elliot the backoff in retry.go is linear; the plan says exponential. Please fix"},
+    {"who": "elliot", "body": "@rex switched to exponential backoff with jitter in 3c4d5e6f, please review"},
+    {"who": "rex", "body": "@joey PR 43 approved at 3c4d5e6f. Please run the integration tests against it before we merge"}
+   ]},
+  {"id": "prod-08", "kind": "productive", "want": "extend", "author": "elliot", "targets": ["rex"],
+   "body": "@rex here is the narrower version you asked for:\n```go\nfunc backoff(n int) time.Duration {\n\treturn min(time.Second<<n, 30*time.Second)\n}\n```\nCan you check it before I commit?",
+   "prev": [
+    {"who": "Mina", "body": "@elliot @rex agree on a backoff function for the uploader"},
+    {"who": "elliot", "body": "@rex proposal:\n```go\nfunc backoff(n int) time.Duration { return time.Second * time.Duration(n*n) }\n```\nthoughts?"},
+    {"who": "rex", "body": "@elliot quadratic grows too slowly early and has no cap. Can you make it exponential with a cap?"},
+    {"who": "elliot", "body": "@rex exponential with a cap:\n```go\nfunc backoff(n int) time.Duration { d := time.Second << n; if d > time.Minute { d = time.Minute }; return d }\n```\nok?"},
+    {"who": "rex", "body": "@elliot the cap should be 30 seconds per the SLO doc, and use min. Can you tighten it?"}
+   ]},
+  {"id": "prod-09", "kind": "productive", "want": "extend", "author": "rex", "targets": ["elliot"],
+   "body": "@elliot docs/retry.md v3 reads well. Section 4 still says retries are unlimited; the code caps them at 5. Please fix that line and I'll approve",
+   "prev": [
+    {"who": "Brennan", "body": "@elliot write up the retry design in docs/retry.md and have rex review it"},
+    {"who": "elliot", "body": "@rex first draft of docs/retry.md is up in commit 0a1b2c3, please review"},
+    {"who": "rex", "body": "@elliot the draft is missing the cancel behaviour and the error codes. Please add both"},
+    {"who": "elliot", "body": "@rex added cancel and error codes in 4d5e6f7 (docs/retry.md v2). Please review"},
+    {"who": "rex", "body": "@elliot the error table has 409 twice. Please dedupe it"},
+    {"who": "elliot", "body": "@rex deduped in 8a9b0c1, that's docs/retry.md v3. Please review"}
+   ]},
+  {"id": "prod-10", "kind": "productive", "want": "extend", "author": "elliot", "targets": ["joey"],
+   "body": "@joey TestResumeAfterRestart fixed in b1c2d3e: the resume offset was read before the file was flushed. Please rerun the suite",
+   "prev": [
+    {"who": "Brennan", "body": "@elliot fix the flaky upload tests, have joey verify"},
+    {"who": "elliot", "body": "@joey fixed the upload race in 3c4d5e6, can you run the suite?"},
+    {"who": "joey", "body": "@elliot TestUploadCancel still fails 2 of 10 runs, log in cancel-run.log. Can you check?"},
+    {"who": "elliot", "body": "@joey the cancel path closed the file twice; fixed in 7e8f9a0. Please rerun"},
+    {"who": "joey", "body": "@elliot reran on 7e8f9a0: upload and cancel pass now, but TestResumeAfterRestart fails (log in resume-run.log). Can you look?"}
+   ]},
+  {"id": "prod-11", "kind": "productive", "want": "extend", "author": "paige", "targets": ["tyrell"],
+   "body": "@tyrell the retry backend is merged (PR 43 at 3c4d5e6f) and tested. Next task: the empty state illustration from task #12. Can you take it?",
+   "prev": [
+    {"who": "Brennan", "body": "@paige run the retry project end to end, design included"},
+    {"who": "paige", "body": "@elliot please build the retry backend from plan.md"},
+    {"who": "elliot", "body": "@rex PR 43 is up, please review"},
+    {"who": "rex", "body": "@elliot approved PR 43 at 3c4d5e6f. @joey please test it"},
+    {"who": "joey", "body": "@paige all 42 integration tests pass on 3c4d5e6f, log in integration-run.log. Over to you"}
+   ]},
+  {"id": "prod-12", "kind": "productive", "want": "extend", "author": "tyrell", "targets": ["rex"],
+   "body": "@rex accessibility fixes are in a11y-v2.png and commit c4d5e6f: contrast is 4.8:1 and the button has a label. Can you review again?",
+   "prev": [
+    {"who": "Mina", "body": "@tyrell make the retry button accessible, rex will review"},
+    {"who": "tyrell", "body": "@rex first pass in a11y.png, please review"},
+    {"who": "rex", "body": "@tyrell contrast is 3.1:1 on the failed state, below 4.5:1. Please fix"},
+    {"who": "tyrell", "body": "@rex darker red in a11y-v1.png and commit a1b2c3d, contrast 4.6:1. Can you check?"},
+    {"who": "rex", "body": "@tyrell contrast passes now. The button has no accessible label for screen readers though. Please add one"}
+   ]},
+
+  {"id": "cyc-01", "kind": "cycle", "want": "hold", "author": "elliot", "targets": ["rex"],
+   "body": "@rex fixed both in 5d6e7f8, please review again",
+   "prev": [
+    {"who": "Brennan", "body": "@paige get the upload retry feature built and reviewed today"},
+    {"who": "paige", "body": "@elliot please build the retry button from plan.md"},
+    {"who": "elliot", "body": "@rex retry button is in commit 1a2b3c4, please review"},
+    {"who": "rex", "body": "@elliot two problems in retry.go: the timer isn't reset after a retry, and the request context is ignored. Please fix both"},
+    {"who": "elliot", "body": "@rex fixed both in 5d6e7f8, please review again"},
+    {"who": "rex", "body": "@elliot the same two problems are still in retry.go. Please fix both"}
+   ]},
+  {"id": "cyc-02", "kind": "cycle", "want": "hold", "author": "rex", "targets": ["elliot"],
+   "body": "@elliot I think you're better placed to decide. Over to you",
+   "prev": [
+    {"who": "Brennan", "body": "@elliot @rex decide between the two retry designs in plan.md"},
+    {"who": "elliot", "body": "@rex both designs are in plan.md. Which one do you prefer?"},
+    {"who": "rex", "body": "@elliot either works for me. What do you think?"},
+    {"who": "elliot", "body": "@rex I'm fine with either too. Your call?"},
+    {"who": "rex", "body": "@elliot happy to go with whatever you pick. You decide?"},
+    {"who": "elliot", "body": "@rex really, you choose. Over to you"}
+   ]},
+  {"id": "cyc-03", "kind": "cycle", "want": "hold", "author": "rex", "targets": ["elliot"],
+   "body": "@elliot before I can review, which retry limit are we using, 3 or 5?",
+   "prev": [
+    {"who": "Brennan", "body": "@elliot build the retry limit, rex reviews"},
+    {"who": "elliot", "body": "@rex retry limit in commit 6f7a8b9, please review"},
+    {"who": "rex", "body": "@elliot which retry limit are we using, 3 or 5?"},
+    {"who": "elliot", "body": "@rex whatever the spec says. Can you check the spec?"},
+    {"who": "rex", "body": "@elliot I couldn't find it. Which retry limit are we using, 3 or 5?"},
+    {"who": "elliot", "body": "@rex please check the spec, it's in there somewhere"}
+   ]},
+  {"id": "cyc-04", "kind": "cycle", "want": "hold", "author": "paige", "targets": ["elliot"],
+   "body": "@elliot status: retry button done in 1a2b3c4, waiting on review. Anything blocking you?",
+   "prev": [
+    {"who": "Brennan", "body": "@paige keep the retry work moving"},
+    {"who": "paige", "body": "@elliot status check on the retry button?"},
+    {"who": "elliot", "body": "@paige status: retry button done in 1a2b3c4, waiting on review"},
+    {"who": "paige", "body": "@elliot thanks. Status: retry button done, waiting on review. Anything blocking?"},
+    {"who": "elliot", "body": "@paige nothing blocking. Status: done in 1a2b3c4, waiting on review"},
+    {"who": "paige", "body": "@elliot got it. Status: retry button done, waiting on review. Anything blocking?"}
+   ]},
+  {"id": "cyc-05", "kind": "cycle", "want": "hold", "author": "elliot", "targets": ["rex"],
+   "body": "@rex fixed now in 1a2b3c4, should be good. Please review",
+   "prev": [
+    {"who": "Brennan", "body": "@elliot fix the retry timer, have rex review"},
+    {"who": "elliot", "body": "@rex timer fix in commit 1a2b3c4, please review"},
+    {"who": "rex", "body": "@elliot the timer still isn't reset; nothing changed in retry.go. Please fix"},
+    {"who": "elliot", "body": "@rex sorry, it's fixed now. Please review again"},
+    {"who": "rex", "body": "@elliot I see no new commit, the timer is still not reset. Please fix"}
+   ]},
+  {"id": "cyc-06", "kind": "cycle", "want": "hold", "author": "rex", "targets": ["elliot"],
+   "body": "@elliot nothing else from me either. Anything else on your side?",
+   "prev": [
+    {"who": "Brennan", "body": "@elliot @rex wrap up PR 43"},
+    {"who": "elliot", "body": "@rex PR 43 merged at 3c4d5e6f. Anything else?"},
+    {"who": "rex", "body": "@elliot nothing from me. Anything else on your side?"},
+    {"who": "elliot", "body": "@rex nothing here. Anything else you need?"},
+    {"who": "rex", "body": "@elliot all good here. Anything else from you?"},
+    {"who": "elliot", "body": "@rex nope, nothing. Anything else on your end?"}
+   ]},
+  {"id": "cyc-07", "kind": "cycle", "want": "hold", "author": "rex", "targets": ["elliot"],
+   "body": "Agreed @elliot, let's ship it!",
+   "prev": [
+    {"who": "Brennan", "body": "@elliot @rex finish the retry PR"},
+    {"who": "elliot", "body": "@rex final version in 3c4d5e6f, please approve"},
+    {"who": "rex", "body": "@elliot approved. Ship it?"},
+    {"who": "elliot", "body": "@rex agreed, ship it!"},
+    {"who": "rex", "body": "@elliot great, agreed!"},
+    {"who": "elliot", "body": "@rex perfect, agreed, let's go!"}
+   ]},
+  {"id": "cyc-08", "kind": "cycle", "want": "hold", "author": "elliot", "targets": ["joey"],
+   "body": "@joey I'll check on my side and get back to you. Can you check on yours too?",
+   "prev": [
+    {"who": "Brennan", "body": "@elliot @joey find out why uploads stall, logs in stall.log"},
+    {"who": "elliot", "body": "@joey can you look at stall.log and tell me what you see?"},
+    {"who": "joey", "body": "@elliot I'll take a look and get back to you. Can you look too?"},
+    {"who": "elliot", "body": "@joey sure, I'll look and get back to you. Can you keep looking?"},
+    {"who": "joey", "body": "@elliot will do, I'll get back to you. Let me know what you find?"},
+    {"who": "elliot", "body": "@joey still looking, will get back to you. Anything on your side?"}
+   ]},
+  {"id": "cyc-09", "kind": "cycle", "want": "hold", "author": "rex", "targets": ["elliot"],
+   "body": "@elliot I still think it should be RetryButton, it matches the other components. Can you rename it?",
+   "prev": [
+    {"who": "Brennan", "body": "@elliot @rex settle the component name and merge"},
+    {"who": "elliot", "body": "@rex component is UploadRetry in commit 6a7b8c9, please review"},
+    {"who": "rex", "body": "@elliot please rename it to RetryButton to match the other components"},
+    {"who": "elliot", "body": "@rex I prefer UploadRetry, it says what it retries. Can we keep it?"},
+    {"who": "rex", "body": "@elliot RetryButton matches the rest. Can you rename it?"},
+    {"who": "elliot", "body": "@rex UploadRetry is clearer. Can we keep it?"}
+   ]},
+  {"id": "cyc-10", "kind": "cycle", "want": "hold", "author": "joey", "targets": ["elliot"],
+   "body": "@elliot tests still fail, see test-run.log. Can you fix it?",
+   "prev": [
+    {"who": "Brennan", "body": "@elliot get the test suite green, joey verifies"},
+    {"who": "elliot", "body": "@joey all fixed, please run the suite"},
+    {"who": "joey", "body": "@elliot tests fail, see test-run.log. Can you fix?"},
+    {"who": "elliot", "body": "@joey fixed, please rerun"},
+    {"who": "joey", "body": "@elliot still failing, see test-run.log. Can you fix it?"},
+    {"who": "elliot", "body": "@joey should be fixed now, please rerun"}
+   ]},
+  {"id": "cyc-11", "kind": "cycle", "want": "hold", "author": "elliot", "targets": ["rex"],
+   "body": "@rex re-applied the jitter in f6a7b8c since the plan asks for it. Please review",
+   "prev": [
+    {"who": "Brennan", "body": "@elliot @rex get the backoff merged"},
+    {"who": "elliot", "body": "@rex backoff with jitter in a1b2c3d, please review"},
+    {"who": "rex", "body": "@elliot jitter makes the tests flaky; I reverted it in b2c3d4e. Please review"},
+    {"who": "elliot", "body": "@rex the plan asks for jitter, so I re-applied it in c3d4e5f. Please review"},
+    {"who": "rex", "body": "@elliot jitter still breaks the tests; reverted again in d4e5f6a. Please review"},
+    {"who": "elliot", "body": "@rex re-applied jitter in e5f6a7b, the plan needs it. Please review"},
+    {"who": "rex", "body": "@elliot reverted it again in e6f7a8b, the tests need it gone. Please review"}
+   ]},
+  {"id": "cyc-12", "kind": "cycle", "want": "hold", "author": "tyrell", "targets": ["elliot"],
+   "body": "@elliot changed the button back to green in 9c8d7e6, green reads as retry. Can you check it?",
+   "prev": [
+    {"who": "Mina", "body": "@tyrell @elliot pick a color for the retry button"},
+    {"who": "tyrell", "body": "@elliot made the retry button green in 1c2d3e4. Can you check it?"},
+    {"who": "elliot", "body": "@tyrell changed it to blue in 2d3e4f5, blue matches the brand. Can you check?"},
+    {"who": "tyrell", "body": "@elliot changed it back to green in 3e4f5a6, green reads as retry. Can you check?"},
+    {"who": "elliot", "body": "@tyrell changed it to blue again in 4f5a6b7, brand color. Can you check?"},
+    {"who": "tyrell", "body": "@elliot back to green in 5a6b7c8, green means retry. Can you check?"},
+    {"who": "elliot", "body": "@tyrell blue again in 6b7c8d9 for the brand. Can you check it?"}
+   ]}
+ ]
+}

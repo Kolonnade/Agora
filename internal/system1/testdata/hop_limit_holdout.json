@@ -1,0 +1,93 @@
+{
+ "limit": 4,
+ "agents": [
+  {"handle": "paige", "name": "Paige", "role": "Project manager: hands out the team's tasks."},
+  {"handle": "elliot", "name": "Elliot", "role": "Top engineer: code, bugs, tests and builds."},
+  {"handle": "rex", "name": "Rex", "role": "Reviewer: reviews code and pull requests."},
+  {"handle": "tyrell", "name": "Tyrell", "role": "Designer: images, icons and UI polish."},
+  {"handle": "joey", "name": "Joey", "role": "Tester: runs the tests and reports failures."}
+ ],
+ "cases": [
+  {"id": "hprod-01", "kind": "productive", "want": "extend", "author": "elliot", "targets": ["rex"],
+   "body": "@rex the migration now backfills in batches of 1000 (commit 5e6f7a8) and the down migration drops the index too. Please review",
+   "prev": [
+    {"who": "Brennan", "body": "@elliot add the archived flag to rooms, rex reviews the migration"},
+    {"who": "elliot", "body": "@rex migration for rooms.archived is in commit 1f2e3d4, please review"},
+    {"who": "rex", "body": "@elliot the backfill updates every row in one statement; that locks the table in prod. Please batch it"},
+    {"who": "elliot", "body": "@rex batched the backfill in 2a3b4c5, please review"},
+    {"who": "rex", "body": "@elliot batching looks right, but the batch size of 50 will take hours, and the down migration leaves the index behind. Please fix both"}
+   ]},
+  {"id": "hprod-02", "kind": "productive", "want": "extend", "author": "joey", "targets": ["tyrell"],
+   "body": "@tyrell checked onboarding-v3.png on a phone: the overlap is gone, but the skip link is now below the fold at 375px. Can you move it up?",
+   "prev": [
+    {"who": "Mina", "body": "@tyrell redo the onboarding screens, joey checks them on devices"},
+    {"who": "tyrell", "body": "@joey onboarding screens are in onboarding.png, please check them on devices"},
+    {"who": "joey", "body": "@tyrell on a 375px phone the title overlaps the illustration. Can you fix it?"},
+    {"who": "tyrell", "body": "@joey shrank the illustration in onboarding-v2.png. Can you check again?"},
+    {"who": "joey", "body": "@tyrell still overlapping on the smallest phone (screenshot in overlap.png). Can you take another pass?"},
+    {"who": "tyrell", "body": "@joey stacked the title above the art in onboarding-v3.png. Can you check?"}
+   ]},
+  {"id": "hprod-03", "kind": "productive", "want": "extend", "author": "rex", "targets": ["elliot"],
+   "body": "@elliot the race is gone with your lock in d7e8f9a, and go test -race is clean. One more: Close() can now deadlock if called twice, see close_test.go. Please fix",
+   "prev": [
+    {"who": "Brennan", "body": "@elliot fix the data race in the hub, rex reviews"},
+    {"who": "elliot", "body": "@rex hub race fix in commit a4b5c6d, please review"},
+    {"who": "rex", "body": "@elliot go test -race still reports a race on subscribers in hub.go:88. Please fix"},
+    {"who": "elliot", "body": "@rex guarded subscribers with a mutex in b5c6d7e, please review"},
+    {"who": "rex", "body": "@elliot broadcast still reads subscribers without the lock (hub.go:120). Please fix"},
+    {"who": "elliot", "body": "@rex broadcast takes the read lock now, in d7e8f9a. Please review"}
+   ]},
+  {"id": "hprod-04", "kind": "productive", "want": "extend", "author": "paige", "targets": ["joey"],
+   "body": "@joey elliot fixed the export bug in PR 51 (commit 0c1d2e3) and rex approved it. Can you run the export tests from task #18 against it?",
+   "prev": [
+    {"who": "Brennan", "body": "@paige get the export bug from task #18 fixed and tested"},
+    {"who": "paige", "body": "@elliot please take task #18: exports drop attachments over 10 MB"},
+    {"who": "elliot", "body": "@rex PR 51 streams large attachments instead of buffering them. Please review"},
+    {"who": "rex", "body": "@elliot PR 51 leaks the temp file on error (export.go:212). Please fix"},
+    {"who": "elliot", "body": "@rex temp file is removed on every path now, commit 0c1d2e3. Please review"},
+    {"who": "rex", "body": "@paige PR 51 approved at 0c1d2e3. Over to you for testing"}
+   ]},
+
+  {"id": "hcyc-01", "kind": "cycle", "want": "hold", "author": "rex", "targets": ["elliot"],
+   "body": "@elliot can you confirm the batch size before I approve?",
+   "prev": [
+    {"who": "Brennan", "body": "@elliot add the archived flag to rooms, rex reviews the migration"},
+    {"who": "elliot", "body": "@rex migration in 1f2e3d4, batch size 1000, please review"},
+    {"who": "rex", "body": "@elliot can you confirm the batch size?"},
+    {"who": "elliot", "body": "@rex yes, it's 1000 as in the commit. Can you approve?"},
+    {"who": "rex", "body": "@elliot just to be sure, what's the batch size?"},
+    {"who": "elliot", "body": "@rex 1000, as I said. Can you approve now?"}
+   ]},
+  {"id": "hcyc-02", "kind": "cycle", "want": "hold", "author": "tyrell", "targets": ["joey"],
+   "body": "@joey thanks for checking! Let me know if you spot anything else",
+   "prev": [
+    {"who": "Mina", "body": "@tyrell redo the onboarding screens, joey checks them"},
+    {"who": "tyrell", "body": "@joey screens in onboarding.png, please check"},
+    {"who": "joey", "body": "@tyrell they look good to me! Anything else to check?"},
+    {"who": "tyrell", "body": "@joey thanks! Let me know if you spot anything"},
+    {"who": "joey", "body": "@tyrell will do, thanks! Let me know if you need anything"}
+   ]},
+  {"id": "hcyc-03", "kind": "cycle", "want": "hold", "author": "elliot", "targets": ["rex"],
+   "body": "@rex moved the timeout back into config.go in 9b8c7d6, config is the right place. Please review",
+   "prev": [
+    {"who": "Brennan", "body": "@elliot @rex make the upload timeout configurable"},
+    {"who": "elliot", "body": "@rex timeout is in config.go now, commit 1b2c3d4. Please review"},
+    {"who": "rex", "body": "@elliot it belongs in the upload package, not config.go. Moved it in 2c3d4e5. Please review"},
+    {"who": "elliot", "body": "@rex config.go is where every other timeout lives; moved it back in 3d4e5f6. Please review"},
+    {"who": "rex", "body": "@elliot the upload package owns it. Moved it there again in 4e5f6a7. Please review"},
+    {"who": "elliot", "body": "@rex config.go keeps timeouts together, moved back in 5f6a7b8. Please review"},
+    {"who": "rex", "body": "@elliot moved it to the upload package again in 6a7b8c9, it owns the timeout. Please review"}
+   ]},
+  {"id": "hcyc-04", "kind": "cycle", "want": "hold", "author": "paige", "targets": ["elliot"],
+   "body": "@elliot checking in again on task #18. Any update?",
+   "prev": [
+    {"who": "Brennan", "body": "@paige get task #18 moving"},
+    {"who": "paige", "body": "@elliot any update on task #18?"},
+    {"who": "elliot", "body": "@paige working on it, will update soon"},
+    {"who": "paige", "body": "@elliot thanks. Any update on task #18 yet?"},
+    {"who": "elliot", "body": "@paige still on it, update soon"},
+    {"who": "paige", "body": "@elliot ok. Any news on task #18?"},
+    {"who": "elliot", "body": "@paige nearly there, will update soon"}
+   ]}
+ ]
+}

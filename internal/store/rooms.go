@@ -30,6 +30,9 @@ type Room struct {
 	AgentHops          *int `json:"agent_hops"`
 	AgentBudget        *int `json:"agent_budget"`
 	RouteAgentMessages bool `json:"route_agent_messages"`
+	// AgentHopsCheck: at the hop limit, System 1 judges each agent hand-off
+	// and may let a legitimate one through, up to twice the limit (0036).
+	AgentHopsCheck bool `json:"agent_hops_check"`
 	// The team the room is linked to, if any: its Tasks tab shows that
 	// team's tasks. TeamID and Team (the slug) are nil when unlinked.
 	TeamID *string `json:"team_id"`
@@ -47,14 +50,14 @@ type Room struct {
 func (r Room) Retired() bool { return r.RetiredAt != nil }
 
 const roomCols = `r.id, r.slug, r.name, r.topic, r.owner_id, r.bucket, r.status, r.last_seq, r.bytes_used, r.created_at, rm.role, rm.last_read_seq,
-	r.agent_hops, r.agent_budget, r.route_agent_messages, r.team_id, (SELECT slug FROM teams WHERE id = r.team_id),
+	r.agent_hops, r.agent_budget, r.route_agent_messages, r.agent_hops_check, r.team_id, (SELECT slug FROM teams WHERE id = r.team_id),
 	(SELECT handle FROM members WHERE id = r.opened_by),
 	r.retired_at, (SELECT handle FROM members WHERE id = r.retired_by)`
 
 func scanRoom(row pgx.Row) (Room, error) {
 	var r Room
 	err := row.Scan(&r.ID, &r.Slug, &r.Name, &r.Topic, &r.OwnerID, &r.Bucket, &r.Status, &r.LastSeq, &r.BytesUsed, &r.CreatedAt, &r.Role, &r.LastReadSeq,
-		&r.AgentHops, &r.AgentBudget, &r.RouteAgentMessages, &r.TeamID, &r.Team, &r.OpenedBy,
+		&r.AgentHops, &r.AgentBudget, &r.RouteAgentMessages, &r.AgentHopsCheck, &r.TeamID, &r.Team, &r.OpenedBy,
 		&r.RetiredAt, &r.RetiredBy)
 	if err == nil {
 		r.Unread = max(r.LastSeq-r.LastReadSeq, 0)
@@ -120,7 +123,7 @@ func (s *Store) RoomsFor(ctx context.Context, memberID string) ([]Room, error) {
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Room, error) {
 		var r Room
 		err := row.Scan(&r.ID, &r.Slug, &r.Name, &r.Topic, &r.OwnerID, &r.Bucket, &r.Status, &r.LastSeq, &r.BytesUsed, &r.CreatedAt, &r.Role, &r.LastReadSeq,
-			&r.AgentHops, &r.AgentBudget, &r.RouteAgentMessages, &r.TeamID, &r.Team, &r.OpenedBy,
+			&r.AgentHops, &r.AgentBudget, &r.RouteAgentMessages, &r.AgentHopsCheck, &r.TeamID, &r.Team, &r.OpenedBy,
 			&r.RetiredAt, &r.RetiredBy, &r.Mentions)
 		r.Unread = max(r.LastSeq-r.LastReadSeq, 0)
 		return r, err
@@ -185,6 +188,8 @@ type AgentSettings struct {
 	Hops   *int
 	Budget *int
 	Route  *bool
+	// HopsCheck turns System 1's judgment at the hop limit on or off.
+	HopsCheck *bool
 }
 
 // UpdateRoomAgents applies a.
@@ -209,6 +214,11 @@ func (s *Store) UpdateRoomAgents(ctx context.Context, roomID string, a AgentSett
 		}
 		if a.Route != nil {
 			if _, err := tx.Exec(ctx, `UPDATE rooms SET route_agent_messages = $2, updated_at = now() WHERE id = $1`, roomID, *a.Route); err != nil {
+				return err
+			}
+		}
+		if a.HopsCheck != nil {
+			if _, err := tx.Exec(ctx, `UPDATE rooms SET agent_hops_check = $2, updated_at = now() WHERE id = $1`, roomID, *a.HopsCheck); err != nil {
 				return err
 			}
 		}

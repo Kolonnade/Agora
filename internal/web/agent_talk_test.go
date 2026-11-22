@@ -41,9 +41,23 @@ func TestAgentWakeAndAgentTalkSettings(t *testing.T) {
 		t.Fatalf("limits: %d %s", w.Code, clip(w.Body.String()))
 	}
 	rm, err := e.st.RoomFor(context.Background(), slug, e.alex.ID)
-	if err != nil || rm.AgentHops == nil || *rm.AgentHops != 2 || rm.AgentBudget != nil || !rm.RouteAgentMessages {
+	if err != nil || rm.AgentHops == nil || *rm.AgentHops != 2 || rm.AgentBudget != nil || !rm.RouteAgentMessages || rm.AgentHopsCheck {
 		t.Fatalf("room %+v %v", rm, err)
 	}
+	// System 1 at the hop limit: off by default, the owner turns it on, and
+	// members who can't change it are told.
+	body = expect(t, e.get("/r/"+slug+"/settings", e.alex), 200, `name="hops_check"`, "never past twice the limit (2 × 2")
+	if strings.Contains(body, `name="hops_check" value="1" checked`) {
+		t.Error("the hop-limit check is on by default")
+	}
+	if w := e.post("/r/"+slug+"/settings", e.alex, url.Values{"section": {"agents"}, "hops": {"2"}, "hops_check": {"1"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("hops check: %d %s", w.Code, clip(w.Body.String()))
+	}
+	if rm, _ = e.st.RoomFor(context.Background(), slug, e.alex.ID); !rm.AgentHopsCheck || rm.RouteAgentMessages {
+		t.Fatalf("room %+v", rm)
+	}
+	expect(t, e.get("/r/"+slug+"/settings", e.alex), 200, `name="hops_check" value="1" checked`)
+	expect(t, e.get("/r/"+slug+"/settings", e.mina), 200, "at the limit System 1 may let a hand-off that brings new work go on, up to twice that")
 	expect(t, e.post("/r/"+slug+"/settings", e.alex, url.Values{"section": {"agents"}, "hops": {"99"}}), 422, "Agent messages in a row must be between 0 and 10.")
 	expect(t, e.post("/r/"+slug+"/settings", e.alex, url.Values{"section": {"agents"}, "hops": {"two"}}), 422, "whole numbers")
 	expect(t, e.post("/r/"+slug+"/settings", e.mina, url.Values{"section": {"agents"}, "hops": {"5"}}), 403)

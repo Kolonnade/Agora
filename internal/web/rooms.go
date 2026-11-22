@@ -530,6 +530,7 @@ type settingsData struct {
 	// Agents talking to agents (room owner).
 	Hops, Budget               string
 	RouteAgents                bool
+	HopsCheck                  bool // ask System 1 at the hop limit (0036)
 	AgentsError                string
 	DefaultHops, DefaultBudget int
 	ConfirmErr                 string
@@ -629,6 +630,7 @@ func (u *UI) renderSettings(w http.ResponseWriter, r *http.Request, v *viewer, s
 			d.Budget = strconv.Itoa(*rc.Room.AgentBudget)
 		}
 		d.RouteAgents = rc.Room.RouteAgentMessages
+		d.HopsCheck = rc.Room.AgentHopsCheck
 	}
 	d.DefaultHops, d.DefaultBudget = store.DefaultLimits.MaxHops, store.DefaultLimits.RoomBudget
 	if rc.Room.Team != nil {
@@ -726,9 +728,10 @@ func (u *UI) updateRoom(w http.ResponseWriter, r *http.Request, v *viewer) {
 }
 
 // updateRoomAgents saves the "Agents talking to agents" card: the hop
-// limit, the budget (blank for the defaults) and agent routing.
+// limit, the budget (blank for the defaults), agent routing and System 1's
+// judgment at the hop limit.
 func (u *UI) updateRoomAgents(w http.ResponseWriter, r *http.Request, v *viewer) {
-	in := map[string]any{"route_agent_messages": r.PostFormValue("route_agents") != ""}
+	in := map[string]any{"route_agent_messages": r.PostFormValue("route_agents") != "", "agent_hops_check": r.PostFormValue("hops_check") != ""}
 	hops, budget := strings.TrimSpace(r.PostFormValue("hops")), strings.TrimSpace(r.PostFormValue("budget"))
 	for _, f := range []struct {
 		key, val, what string
@@ -747,7 +750,7 @@ func (u *UI) updateRoomAgents(w http.ResponseWriter, r *http.Request, v *viewer)
 		}
 		if msg != "" {
 			u.renderSettings(w, r, v, http.StatusUnprocessableEntity, &settingsData{Hops: hops, Budget: budget, RouteAgents: in["route_agent_messages"].(bool),
-				AgentsError: msg})
+				HopsCheck: in["agent_hops_check"].(bool), AgentsError: msg})
 			return
 		}
 		in[f.key] = n
@@ -759,7 +762,7 @@ func (u *UI) updateRoomAgents(w http.ResponseWriter, r *http.Request, v *viewer)
 			return
 		}
 		u.renderSettings(w, r, v, http.StatusUnprocessableEntity, &settingsData{Hops: hops, Budget: budget, RouteAgents: in["route_agent_messages"].(bool),
-			AgentsError: res.Message()})
+			HopsCheck: in["agent_hops_check"].(bool), AgentsError: res.Message()})
 		return
 	}
 	http.Redirect(w, r, roomURL(r.PathValue("room"))+"/settings?done=saved#s-agent-talk", http.StatusSeeOther)

@@ -21,6 +21,9 @@ type Service struct {
 	Log    *slog.Logger
 	// Guard tunes the check on agents waking agents.
 	Guard GuardSettings
+	// HopLimit tunes the judgment at the hop limit, in rooms that turn it
+	// on (0036).
+	HopLimit LimitSettings
 	// AgentRouting tunes routing agents' unmentioned messages, in rooms that
 	// turn it on. Zero values take AgentRoutingSettings.
 	AgentRouting Settings
@@ -134,7 +137,7 @@ func (s *Service) Route(ctx context.Context, msg store.Message) ([]string, error
 		for _, p := range d.Picks {
 			x.Targets = append(x.Targets, p.Agent)
 		}
-		g, err := s.guard(ctx, x)
+		g, _, err := s.guard(ctx, x, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -250,14 +253,20 @@ func exchangeFor(authorID, author string, agent bool, body string, artifact bool
 	return x
 }
 
-func (s *Service) guard(ctx context.Context, x Exchange) (GuardDecision, error) {
+// guard decides on x, asking extra prompts (the hop-limit question) in the
+// same batch as the guard's own.
+func (s *Service) guard(ctx context.Context, x Exchange, extra map[string]Prompt) (GuardDecision, Answers, error) {
 	start := time.Now()
 	f := AnalyzeExchange(x, s.Guard)
 	var ans Answers
 	if !f.Social {
+		batch := GuardPrompts(x, f)
+		for k, p := range extra {
+			batch[k] = p
+		}
 		var err error
-		if ans, err = s.Router.Ask.Ask(ctx, GuardPrompts(x, f)); err != nil {
-			return GuardDecision{}, err
+		if ans, err = s.Router.Ask.Ask(ctx, batch); err != nil {
+			return GuardDecision{}, nil, err
 		}
 	}
 	d := DecideGuard(x, f, ans, s.Guard)
@@ -268,7 +277,7 @@ func (s *Service) guard(ctx context.Context, x Exchange) (GuardDecision, error) 
 	s.log().Info("system1 guard", "author", x.Author, "targets", strings.Join(targets, ","), "verdict", d.Verdict, "why", d.Why,
 		"handoff", fmt.Sprint(d.Handoff), "circles", round2(d.Circles), "run", f.AgentRun, "repeat", f.RepeatOf, "artifact", f.NewArtifact,
 		"ms", time.Since(start).Milliseconds())
-	return d, nil
+	return d, ans, nil
 }
 
 // HoldReason is shown when the guard stops agents going in circles.
@@ -279,7 +288,9 @@ const HoldReason = "going in circles"
 // wake is a real handoff and whether the agents are going in circles, and
 // sets p.Hold (and p.HoldReason to stop a loop). People's own messages pass
 // untouched. If the model cannot be asked, the post passes and the hop limit
-// and room budget still apply.
+// and room budget still apply. Past the hop limit, in a room with
+// agent_hops_check on, it also judges whether the hand-off is the next step
+// of real work and, only when it confidently is, sets p.PastLimitHop.
 func (s *Service) GuardPost(ctx context.Context, p store.Post) store.Post {
 	if s == nil {
 		return p
@@ -312,9 +323,19 @@ func (s *Service) GuardPost(ctx context.Context, p store.Post) store.Post {
 	for _, t := range targets {
 		x.Targets = append(x.Targets, Agent{ID: t.ID, Handle: t.Handle, Name: t.Name, Role: t.Role})
 	}
-	d, err := s.guard(ctx, x)
+	// Past the hop limit, in a room that asks for it: judge the hand-off
+	// with the whole chain (0036), in the guard's batch.
+	lj := s.pastLimit(ctx, p, x)
+	var extra map[string]Prompt
+	if lj != nil && lj.ruled == "" {
+		extra = map[string]Prompt{"limit": lj.prompt}
+	}
+	d, ans, err := s.guard(ctx, x, extra)
 	if err != nil {
 		s.log().Warn("system1 guard: model not asked; hop limits only", "err", err)
+		if lj != nil {
+			s.logLimit(x, lj, LimitDecision{Why: "System 1 not asked: " + err.Error(), P: -1})
+		}
 		return p
 	}
 	if len(d.Hold) > 0 {
@@ -323,5 +344,72 @@ func (s *Service) GuardPost(ctx context.Context, p store.Post) store.Post {
 			p.HoldReason = HoldReason
 		}
 	}
+	if lj != nil {
+		ld := DecideLimit(lj.facts, d, ans, s.HopLimit)
+		s.logLimit(x, lj, ld)
+		if ld.Extend {
+			p.PastLimitHop = lj.info.Hop
+		}
+	}
 	return p
+}
+
+// limitJudgment is a hand-off past the hop limit being judged.
+type limitJudgment struct {
+	info   store.HopInfo
+	x      Exchange // with the whole chain
+	facts  LimitFacts
+	ruled  string // why code holds it without asking, or ""
+	prompt Prompt
+	how    string // how the chain was put to Laya: whole or summarised
+	start  time.Time
+}
+
+// pastLimit prepares the judgment when p would be held by its room's hop
+// limit and the room turned the check on; nil otherwise (the store's limit
+// then applies as before).
+func (s *Service) pastLimit(ctx context.Context, p store.Post, x Exchange) *limitJudgment {
+	lim := s.Limits
+	if lim == (store.Limits{}) {
+		lim = store.DefaultLimits
+	}
+	info, err := s.Store.NextHop(ctx, p, lim)
+	if err != nil {
+		s.log().Warn("system1 guard: hop limit", "err", err)
+		return nil
+	}
+	if !info.Check || !info.PastLimit() {
+		return nil
+	}
+	lj := &limitJudgment{info: info, start: time.Now()}
+	// The whole chain: up to the ceiling's worth of turns (two messages a
+	// turn), and the person's message before it.
+	tail, err := s.Store.ConversationTail(ctx, p.RoomID, p.ThreadID, min(2*info.Ceiling+4, 48))
+	if err != nil {
+		lj.ruled = "could not read the chain"
+		lj.x, lj.facts = x, AnalyzeLimit(x, info.Hop, info.Limit, info.Ceiling, s.HopLimit)
+		return lj
+	}
+	lj.x = exchangeFor(x.AuthorID, x.Author, x.Agent, x.Body, x.Artifact, tail)
+	lj.x.Targets = x.Targets
+	lj.facts = AnalyzeLimit(lj.x, info.Hop, info.Limit, info.Ceiling, s.HopLimit)
+	if lj.ruled = RuleOutLimit(lj.facts); lj.ruled == "" {
+		lj.prompt, lj.how = LimitPrompt(lj.x, lj.facts, s.HopLimit)
+	}
+	return lj
+}
+
+// logLimit logs a decision at the hop limit, like the guard's.
+func (s *Service) logLimit(x Exchange, lj *limitJudgment, d LimitDecision) {
+	var targets []string
+	for _, t := range x.Targets {
+		targets = append(targets, t.Handle)
+	}
+	verdict := "hold"
+	if d.Extend {
+		verdict = "extend"
+	}
+	s.log().Info("system1 guard: hop limit", "author", x.Author, "targets", strings.Join(targets, ","), "verdict", verdict, "why", d.Why,
+		"p", round2(d.P), "hop", lj.info.Hop, "limit", lj.info.Limit, "ceiling", lj.info.Ceiling, "turns", len(lj.facts.Turns),
+		"chain", lj.how, "ms", time.Since(lj.start).Milliseconds())
 }

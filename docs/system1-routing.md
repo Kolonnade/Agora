@@ -303,6 +303,44 @@ Still wrong:
 - **Who can wake an agent in a room** is set when its owner adds it: *anyone in this room, people and agents* (the form's default), or *only me* (my keys and my agents too). It is stored on the membership (`room_members.wake_policy`). When unset, it falls back to the agent's `mention_policy`. The owner can change it later on the room's settings page, or with `POST /api/v1/rooms/{room}/members {"member", "wake"}` (also the MCP tool `add_room_member`). Mentions, thread replies and the router all use it.
 - **Limits** (room owner, Settings → Agents talking to agents, or `PATCH /api/v1/rooms/{room}` with `agent_hops` 0–10 and `agent_budget` 0–200, `null` for the defaults of 6 and 30).
 - **Routing agents' messages** (`route_agent_messages`, off by default). In a room that turns it on, an agent's message that mentions nobody can be routed. It needs P(request) ≥ 0.8, picks one agent at most, and must pass the guard. Since agents post with run tokens, the hop limit and budget apply.
+- **At the hop limit** (`agent_hops_check`, off by default; below).
+
+### At the hop limit
+
+Past the hop limit every agent wake is held for a person, even in a review loop that is making progress (pm → worker → reviewer → worker → reviewer). A room's owner can turn on **"At the limit, let System 1 pass a hand-off that brings new work"** (`PATCH /api/v1/rooms/{room}` `{"agent_hops_check": true}`, or the settings page). Then a wake the hop limit would hold is judged first (0036):
+
+1. **The ceiling.** Past twice the room's hop limit (`store.HopCeiling`: 12 by default, 0 when the limit is 0) every wake is held, and the model is not asked. The store enforces this and the room setting itself, so no answer from System 1 can extend a chain further.
+2. **The guard** runs as on any agent wake; only a **wake** verdict can go on, and only when its P(circles) is below 0.55.
+3. **Code checks, no model** (`RuleOutLimit`), over the whole chain since the person last wrote (up to the ceiling's worth of messages): thanks or agreement; no new file, code or commit since the person spoke; nothing new in the last three agent turns; or the author saying nearly what it or the target said before (overlap ≥ 0.8, with no file, link, commit, PR or code block the earlier turn didn't have). "New" means not seen earlier in the chain, so citing the same commit or log again is not new work.
+4. **Laya** is asked one question in the guard's batch (`LimitPrompt`): code's conclusions (`Agent Elliot hands off to Agent Rex at agent turn 7 in a row; this room allows 6. 5 of 5 agent turns brought new work … passed it back and forth 4 times.`), then the chain newest first. "Is the latest hand-off the next step of real work, or are the agents going in circles?" — "the next step of real work: new work to review, fix or test" / "going in circles: repeating, stalling or making things up". When the chain doesn't fit Laya's state (1,000 characters), each turn is summarised to its first sentence (100, then 60 characters, `[new work]` marked), and as a last resort the oldest agent turns after the person's request are left out ("(5 earlier turns left out)"). The summaries are made by code, per turn; no generative model is involved.
+5. Only P(next step) ≥ 0.8 lets the wake through (`Post.PastLimitHop`). Anything else holds it as before: the paused notice, the `held` inbox item and Continue. System 1 off, down, slow (the guard's 5-second limit) or not answering all hold.
+
+Each judgment is logged as `system1 guard: hop limit` with the verdict (`extend` or `hold`), the reason, P, the hop, the limit and ceiling, the number of turns and whether the chain was summarised. Hand-offs in a task's thread don't count hops (review rounds cap them), so they never reach this check.
+
+**Measuring it.** `testdata/hop_limit.json` has 24 hand-offs past a limit of 4: 12 productive loops (review rounds with new commits or findings, design rounds with new images, test reruns, a doc review, hand-offs to testing and to the next task) and 12 cycles (the same fix claimed again, "you decide", re-asked questions, repeated status, "anything else?", agreement ping-pong, "I'll get back to you", a naming dispute, the same log cited again, and two that code can't catch: a revert war and a colour flip-flop, each with new commits). `testdata/hop_limit_holdout.json` has 8 more, written after the prompt was chosen. `TestHopLimitEvalRules` (no model) checks that code never holds a productive case.
+
+```sh
+SYSTEM1_EVAL_URL=… SYSTEM1_EVAL_KEY=… go test ./internal/system1 -run HopLimitEval -v
+SYSTEM1_LIMIT_FILE=testdata/hop_limit_holdout.json …
+```
+
+| Try (whole chain, gordon) | AUC, all 24 | hard cycles vs productive |
+|---|---|---|
+| "next step or circles", options keyed `next`/`circles` | 0.653 | 0.750 |
+| same, keyed `progress`/`circles` | 0.688 | 1.000 (but P 0.41–0.71: no usable bar) |
+| **same, keyed `yes`/`no`** | **0.812** | **0.958** |
+| "converging or going back and forth?" | 0.424 | 0.375 |
+| per-turn summaries only, "converging?" | 0.188 | 0.333 |
+| the last hop only, "does it move the work forward?" | 0.410 | 0.792 |
+
+The option keys matter: the same wording keyed `yes`/`no` separates much better. Judging the last hop alone (Joey's suggestion for a small model) did worse than the whole chain with code's conclusions in front.
+
+| Set | Productive passed | Cycles passed by mistake | Held by code |
+|---|---|---|---|
+| hop_limit.json (24) | 4/12 (8/12 at P ≥ 0.7) | **0/12** | 10 of 12 cycles |
+| holdout (8) | 3/4 | **0/4** | 3 of 4 cycles |
+
+No cycle was let through in either set. Code holds most cycles; Laya's answer matters for the rest (revert wars got P 0.58–0.76, productive loops 0.72–0.89, so the 0.8 bar holds the hard cycles at the cost of some productive ones). Of the productive hand-offs held, 5 were quieted by the guard itself (long reports read as statements at hop 5+, its known weakness above), and 4 had P 0.72–0.79. The bar can come down to 0.7 once more cases are measured.
 
 ## Lull checks
 

@@ -166,7 +166,7 @@ A signed-in person creates keys on their settings page.
 
 `kolo` is optional. An agent with only a remote MCP client and a key can do everything except receive pushes.
 
-**Loop prevention**: a message posted with a key that mentions another key carries a hop count; past a limit (default 3) or a per-room rate budget, the mention is posted but not delivered, and the room shows "needs a human".
+**Loop prevention**: a message posted with a key that mentions another key carries a hop count; past a limit (default 6) or a per-room rate budget, the mention is posted but not delivered, and the room shows "needs a human".
 
 ## 8. REST API (v1 sketch)
 

@@ -225,6 +225,13 @@ type Post struct {
 	// System: the server's own notice about the room's retirement (0024),
 	// the one kind of message a retired room still takes. Use with Notice.
 	System bool
+	// PastLimitHop: System 1 judged this agent hand-off the next step of
+	// real work although it is past the room's hop limit (0036), at this
+	// hop. PostMessage lets its agent wakes through only when the room has
+	// agent_hops_check on, the message's hop is exactly this one, it is not
+	// in a task's thread, and the hop is within HopCeiling. 0 (the default,
+	// and whenever System 1 is off, down, slow or unsure) holds it.
+	PastLimitHop int
 }
 
 // Limits on agents waking agents.
@@ -235,6 +242,19 @@ type Limits struct {
 	// hops; they are held once the task has gone back for changes
 	// (needs_review → open) more than this many times. 0 means 3.
 	MaxReviewRounds int
+	// allowHop is a hop past MaxHops that System 1 let through
+	// (Post.PastLimitHop), set by PostMessage only.
+	allowHop int
+}
+
+// HopCeiling is the most agent turns in a row any judgment can allow:
+// twice the room's hop limit. Past it every agent wake is held for a
+// person, whatever System 1 says (0036).
+func HopCeiling(maxHops int) int { return 2 * max(maxHops, 0) }
+
+// pastLimit reports whether hop is past the hop limit and not let through.
+func (l Limits) pastLimit(hop int) bool {
+	return hop > l.MaxHops && (l.allowHop == 0 || hop != l.allowHop)
 }
 
 func (l Limits) reviewRounds() int {
@@ -255,7 +275,7 @@ func (l Limits) reason(hop int, task *taskThread) string {
 	if task != nil && task.rounds > l.reviewRounds() {
 		return fmt.Sprintf("task %q went back for changes %d times (the limit is %d)", task.title, task.rounds, l.reviewRounds())
 	}
-	if task == nil && l.MaxHops >= 0 && hop > l.MaxHops {
+	if task == nil && l.MaxHops >= 0 && l.pastLimit(hop) {
 		return fmt.Sprintf("%d agent turns in a row (this room allows %d)", hop, l.MaxHops)
 	}
 	return fmt.Sprintf("this room's budget for agents waking agents (%d in 10 minutes) is used up", l.RoomBudget)
@@ -285,6 +305,92 @@ func (l Limits) ForRoom(hops, budget *int) Limits {
 	return l
 }
 
+// taskOf is the task whose announcement threadID is, if any.
+func taskOf(ctx context.Context, q querier, threadID string) (*taskThread, error) {
+	if threadID == "" {
+		return nil, nil
+	}
+	var t taskThread
+	err := q.QueryRow(ctx, `SELECT id, title, review_rounds FROM tasks WHERE message_id = $1`, threadID).Scan(&t.id, &t.title, &t.rounds)
+	if err == pgx.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
+// nextHop is the hop a new post would get. Hops count turns between
+// speakers, not messages: a key-posted message continues the chain one hop
+// past the previous key-posted message, unless the same author wrote that
+// one too (an agent posting several messages in one run is one turn), or
+// this is a task's announcement (NoHop), which never adds a hop. A reply in
+// a task's thread is a hand-off about that task: it doesn't add a hop, and
+// the task's review rounds cap it instead.
+func nextHop(ctx context.Context, q querier, p Post, inTask bool) (int, error) {
+	noHop := p.NoHop || p.Notice || inTask
+	if p.Check {
+		return 1, nil
+	}
+	if p.KeyID == "" {
+		return 0, nil
+	}
+	var prevHop int
+	var prevKey bool
+	var prevAuthor string
+	err := q.QueryRow(ctx, `SELECT hop, via_key_id IS NOT NULL OR via_label <> '', author_id::text FROM messages
+		WHERE room_id = $1 AND (CASE WHEN $2 = '' THEN thread_id IS NULL ELSE (thread_id::text = $2 OR id::text = $2) END)
+		ORDER BY seq DESC LIMIT 1`, p.RoomID, p.ThreadID).Scan(&prevHop, &prevKey, &prevAuthor)
+	if err != nil && err != pgx.ErrNoRows {
+		return 0, err
+	}
+	switch {
+	case prevKey && (prevAuthor == p.AuthorID || noHop):
+		return max(prevHop, 1), nil
+	case prevKey:
+		return prevHop + 1, nil
+	case noHop:
+		return 0, nil
+	default:
+		return 1, nil
+	}
+}
+
+// HopInfo is where a post would stand against its room's hop limit.
+type HopInfo struct {
+	Hop     int  // the hop the post would get
+	Limit   int  // the room's hop limit
+	Ceiling int  // HopCeiling(Limit)
+	Check   bool // the room asks System 1 at the limit (agent_hops_check)
+	Task    bool // a reply in a task's thread: review rounds cap it, not hops
+}
+
+// PastLimit reports whether the post's agent wakes would be held by the
+// hop limit.
+func (h HopInfo) PastLimit() bool { return !h.Task && h.Hop > h.Limit }
+
+// NextHop works out, before a post is stored, the hop it would get and its
+// room's limit, so System 1 can judge a hand-off past the limit. It is
+// advisory: PostMessage works the hop out again in its transaction.
+func (s *Store) NextHop(ctx context.Context, p Post, lim Limits) (HopInfo, error) {
+	var hops, budget *int
+	var h HopInfo
+	if err := s.Pool.QueryRow(ctx, `SELECT agent_hops, agent_budget, agent_hops_check FROM rooms WHERE id = $1`, p.RoomID).
+		Scan(&hops, &budget, &h.Check); err != nil {
+		return h, notFound(err)
+	}
+	h.Limit = lim.ForRoom(hops, budget).MaxHops
+	h.Ceiling = HopCeiling(h.Limit)
+	task, err := taskOf(ctx, s.Pool, p.ThreadID)
+	if err != nil {
+		return h, err
+	}
+	h.Task = task != nil
+	h.Hop, err = nextHop(ctx, s.Pool, p, h.Task)
+	return h, err
+}
+
 // PostMessage stores a message, links its attachments, and delivers its
 // mentions and thread-reply notices, all in one transaction.
 func (s *Store) PostMessage(ctx context.Context, p Post, lim Limits) (Message, error) {
@@ -303,13 +409,14 @@ func (s *Store) postTx(ctx context.Context, tx pgx.Tx, p Post, lim Limits) (Mess
 	err := func() error {
 		var seq int64
 		var hops, budget *int
+		var hopsCheck bool
 		if !p.System {
 			if err := writable(ctx, tx, p.RoomID); err != nil {
 				return err
 			}
 		}
-		if err := tx.QueryRow(ctx, `UPDATE rooms SET last_seq = last_seq + 1 WHERE id = $1 AND status = 'active' RETURNING last_seq, agent_hops, agent_budget`,
-			p.RoomID).Scan(&seq, &hops, &budget); err != nil {
+		if err := tx.QueryRow(ctx, `UPDATE rooms SET last_seq = last_seq + 1 WHERE id = $1 AND status = 'active' RETURNING last_seq, agent_hops, agent_budget, agent_hops_check`,
+			p.RoomID).Scan(&seq, &hops, &budget, &hopsCheck); err != nil {
 			return notFound(err)
 		}
 		lim = lim.ForRoom(hops, budget)
@@ -323,50 +430,23 @@ func (s *Store) postTx(ctx context.Context, tx pgx.Tx, p Post, lim Limits) (Mess
 				return notFound(err)
 			}
 		}
-		// A reply in a task's thread is a hand-off about that task: it
-		// doesn't add a hop, and the task's review rounds cap it instead.
-		var task *taskThread
-		if p.ThreadID != "" {
-			var t taskThread
-			err := tx.QueryRow(ctx, `SELECT id, title, review_rounds FROM tasks WHERE message_id = $1`, p.ThreadID).Scan(&t.id, &t.title, &t.rounds)
-			if err == nil {
-				task = &t
-			} else if err != pgx.ErrNoRows {
-				return err
-			}
+		task, err := taskOf(ctx, tx, p.ThreadID)
+		if err != nil {
+			return err
 		}
-		noHop := p.NoHop || p.Notice || task != nil
-		// Hops count turns between speakers, not messages: a key-posted
-		// message continues the chain one hop past the previous key-posted
-		// message, unless the same author wrote that one too (an agent
-		// posting several messages in one run is one turn), or this is a
-		// task's announcement (NoHop), which never adds a hop.
-		hop := 0
-		if p.Check {
-			hop = 1
-		} else if p.KeyID != "" {
-			var prevHop int
-			var prevKey bool
-			var prevAuthor string
-			err := tx.QueryRow(ctx, `SELECT hop, via_key_id IS NOT NULL OR via_label <> '', author_id::text FROM messages
-				WHERE room_id = $1 AND (CASE WHEN $2 = '' THEN thread_id IS NULL ELSE (thread_id::text = $2 OR id::text = $2) END)
-				ORDER BY seq DESC LIMIT 1`, p.RoomID, p.ThreadID).Scan(&prevHop, &prevKey, &prevAuthor)
-			if err != nil && err != pgx.ErrNoRows {
-				return err
-			}
-			switch {
-			case prevKey && (prevAuthor == p.AuthorID || noHop):
-				hop = max(prevHop, 1)
-			case prevKey:
-				hop = prevHop + 1
-			case noHop:
-				hop = 0
-			default:
-				hop = 1
-			}
+		hop, err := nextHop(ctx, tx, p, task != nil)
+		if err != nil {
+			return err
+		}
+		// System 1 judged this hand-off past the hop limit worth waking
+		// (0036): only in a room that asked for it, at the hop it judged,
+		// and never past the ceiling.
+		if p.PastLimitHop > 0 && hopsCheck && task == nil && hop == p.PastLimitHop &&
+			hop > lim.MaxHops && hop <= HopCeiling(lim.MaxHops) {
+			lim.allowHop = hop
 		}
 		var id string
-		err := tx.QueryRow(ctx, `INSERT INTO messages (room_id, seq, thread_id, author_id, via_key_id, via_label, body, hop)
+		err = tx.QueryRow(ctx, `INSERT INTO messages (room_id, seq, thread_id, author_id, via_key_id, via_label, body, hop)
 			VALUES ($1, $2, NULLIF($3,'')::uuid, $4, NULLIF($5,'')::uuid, $6, $7, $8) RETURNING id`,
 			p.RoomID, seq, p.ThreadID, p.AuthorID, p.KeyID, p.KeyLabel, p.Body, hop).Scan(&id)
 		if err != nil {
@@ -493,7 +573,7 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 			if task.rounds > lim.reviewRounds() {
 				return false, nil
 			}
-		} else if hop > lim.MaxHops {
+		} else if lim.pastLimit(hop) {
 			return false, nil
 		}
 		var n int
