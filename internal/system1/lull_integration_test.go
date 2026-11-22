@@ -39,11 +39,29 @@ func TestTeamPMSettings(t *testing.T) {
 	b := e.As(brennan)
 	team := e.Team(brennan, rm)
 	path := "/api/v1/teams/" + team.Slug
+	var out struct {
+		Team      store.Team `json:"team"`
+		PMWarning string     `json:"pm_warning"`
+	}
+	b.Do("GET", path, nil).Expect(t, http.StatusOK).JSON(t, &out)
+	if out.PMWarning != store.PMWarnNoPM {
+		t.Fatalf("no PM: pm_warning %q", out.PMWarning)
+	}
+	// An agent without teams:manage and teams:instruct can't be the PM
+	// (0063); the error names the scopes and who grants them.
+	if r := b.Do("PATCH", path, map[string]any{"pm": "elliot"}); r.Status != http.StatusBadRequest || r.ErrCode() != "missing_scopes" ||
+		!strings.Contains(r.Map(t)["error"].(map[string]any)["message"].(string), "teams:manage and teams:instruct") {
+		t.Fatalf("missing scopes: %d %s", r.Status, r.ErrCode())
+	}
+	e.GrantPM("elliot")
 	// Not on the team yet; not an agent; another person's owner-only agent.
 	b.Do("PATCH", path, map[string]any{"pm": "elliot"}).Expect(t, http.StatusOK) // room members (agents too) joined with the room
 	b.Do("PATCH", path, map[string]any{"pm": "blake"}).Expect(t, http.StatusBadRequest)
 	e.As(blake).Do("POST", "/api/v1/agents", map[string]any{"handle": "bob", "runtime": "claude"}).Expect(t, http.StatusCreated)
-	b.Do("PATCH", path, map[string]any{"pm": "bob"}).Expect(t, http.StatusBadRequest)
+	e.GrantPM("bob")
+	if r := b.Do("PATCH", path, map[string]any{"pm": "bob"}); r.Status != http.StatusBadRequest || r.ErrCode() != "not_on_team" {
+		t.Fatalf("not on the team: %d %s", r.Status, r.ErrCode())
+	}
 	e.As(blake).Do("POST", path+"/members", map[string]string{"member": "bob"}).Expect(t, http.StatusOK)
 	if r := b.Do("PATCH", path, map[string]any{"pm": "bob"}); r.Status != http.StatusForbidden || r.ErrCode() != "cannot_wake" {
 		t.Fatalf("someone else's owner-only agent: %d %s", r.Status, r.ErrCode())
@@ -53,18 +71,25 @@ func TestTeamPMSettings(t *testing.T) {
 	// Only the owner; bad minutes.
 	e.As(blake).Do("PATCH", path, map[string]any{"pm": ""}).Expect(t, http.StatusForbidden)
 	b.Do("PATCH", path, map[string]any{"lull_minutes": 2000}).Expect(t, http.StatusBadRequest)
-	var out struct {
-		Team store.Team `json:"team"`
-	}
 	b.Do("PATCH", path, map[string]any{"pm": "@elliot", "lull_minutes": 45}).Expect(t, http.StatusOK).JSON(t, &out)
-	if out.Team.PM == nil || *out.Team.PM != "elliot" || out.Team.LullMinutes != 45 {
-		t.Fatalf("team %+v", out.Team)
+	if out.Team.PM == nil || *out.Team.PM != "elliot" || out.Team.LullMinutes != 45 || out.PMWarning != "" {
+		t.Fatalf("team %+v, pm_warning %q", out.Team, out.PMWarning)
+	}
+	// A PM that loses a scope is kept, with a warning, and saving the
+	// team's other settings with it still works.
+	if _, err := e.Pool.Exec(context.Background(), `UPDATE agents SET scopes = array_remove(scopes, 'teams:instruct')
+		WHERE member_id = (SELECT id FROM members WHERE handle = 'elliot')`); err != nil {
+		t.Fatal(err)
+	}
+	b.Do("PATCH", path, map[string]any{"pm": "elliot", "lull_minutes": 45}).Expect(t, http.StatusOK).JSON(t, &out)
+	if out.Team.PM == nil || *out.Team.PM != "elliot" || out.PMWarning != store.PMWarnMissingScopes {
+		t.Fatalf("PM without a scope: %+v, pm_warning %q", out.Team.PM, out.PMWarning)
 	}
 	// The PM leaving the team stops being its PM.
 	b.Do("DELETE", path+"/members/elliot", nil).Expect(t, http.StatusNoContent)
 	b.Do("GET", path, nil).Expect(t, http.StatusOK).JSON(t, &out)
-	if out.Team.PM != nil || out.Team.LullMinutes != 45 {
-		t.Fatalf("after leaving %+v", out.Team)
+	if out.Team.PM != nil || out.Team.LullMinutes != 45 || out.PMWarning != store.PMWarnNoPM {
+		t.Fatalf("after leaving %+v, pm_warning %q", out.Team, out.PMWarning)
 	}
 }
 
@@ -97,6 +122,7 @@ func TestLullWakesPM(t *testing.T) {
 	b.Do("POST", "/api/v1/agents", map[string]any{"handle": "paige", "runtime": "claude", "role": "Project manager: hands out tasks."}).Expect(t, http.StatusCreated)
 	b.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": "paige"}).Expect(t, http.StatusOK)
 	team := e.Team(brennan, rm)
+	e.GrantPM("paige")
 	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"pm": "paige", "lull_minutes": 30}).Expect(t, http.StatusOK)
 	for _, title := range []string{"Fix the upload retry", "Design the empty state"} {
 		b.Do("POST", "/api/v1/tasks", map[string]any{"room": rm.Slug, "title": title}).Expect(t, http.StatusCreated)

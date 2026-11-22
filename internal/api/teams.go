@@ -164,7 +164,7 @@ func (a *API) getTeam(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	a.teamInstruction(r.Context(), &t)
-	writeJSON(w, http.StatusOK, map[string]any{"team": t, "members": ms, "duties": a.teamDuties(r.Context(), t.ID)})
+	writeJSON(w, http.StatusOK, map[string]any{"team": t, "members": ms, "duties": a.teamDuties(r.Context(), t.ID), "pm_warning": a.pmWarning(r.Context(), t)})
 }
 
 func (a *API) updateTeam(w http.ResponseWriter, r *http.Request) {
@@ -306,7 +306,7 @@ func (a *API) updateTeam(w http.ResponseWriter, r *http.Request) {
 	a.audit(r, "team.update", "", t.Slug)
 	t, _ = a.st.TeamFor(r.Context(), t.ID, principal(r).MemberID)
 	a.teamInstruction(r.Context(), &t)
-	writeJSON(w, http.StatusOK, map[string]any{"team": t, "duties": a.teamDuties(r.Context(), t.ID)})
+	writeJSON(w, http.StatusOK, map[string]any{"team": t, "duties": a.teamDuties(r.Context(), t.ID), "pm_warning": a.pmWarning(r.Context(), t)})
 }
 
 func (a *API) deleteTeam(w http.ResponseWriter, r *http.Request) {
@@ -403,10 +403,13 @@ func (a *API) removeTeamMember(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// teamPM checks that ref can be team t's PM: an active agent on the team
-// that the team's owner can wake, because lull checks are posted on the
-// owner's behalf. The owner's own agents can; another person's only if
-// they let anyone in the room wake it (mention_policy room).
+// teamPM checks that ref can be team t's PM (0063): an active agent on the
+// team that the team's owner can wake, because the team's checks are
+// posted on the owner's behalf (the owner's own agents can; another
+// person's only if they let anyone in the room wake it), holding
+// teams:manage and teams:instruct. The team's current PM is kept as it is,
+// so saving other settings never fails over a PM set before the scopes
+// were required; GET and the team page warn about it instead.
 func (a *API) teamPM(w http.ResponseWriter, r *http.Request, t store.Team, ref string) (string, bool) {
 	m, err := a.st.MemberByHandleOrEmail(r.Context(), strings.TrimPrefix(ref, "@"))
 	if err != nil || m.Status != "active" {
@@ -424,6 +427,9 @@ func (a *API) teamPM(w http.ResponseWriter, r *http.Request, t store.Team, ref s
 		writeErr(w, http.StatusBadRequest, "not_on_team", "add @"+m.Handle+" to the team first")
 		return "", false
 	}
+	if t.PMID != nil && *t.PMID == m.ID {
+		return m.ID, true
+	}
 	ag, err := a.st.AgentByRef(r.Context(), m.ID)
 	if err != nil {
 		a.fail(w, r, err)
@@ -433,7 +439,26 @@ func (a *API) teamPM(w http.ResponseWriter, r *http.Request, t store.Team, ref s
 		writeErr(w, http.StatusForbidden, "cannot_wake", "@"+m.Handle+" answers only its owner, so the team's lull checks could not wake it; its owner can set its mention policy to room")
 		return "", false
 	}
+	if missing := store.MissingPMScopes(ag.Scopes); len(missing) > 0 {
+		who := "its owner"
+		if ag.Owner.Handle != "" {
+			who += " @" + ag.Owner.Handle
+		}
+		writeErr(w, http.StatusBadRequest, "missing_scopes", "@"+m.Handle+" can't be the PM without the "+strings.Join(missing, " and ")+
+			" scope; "+who+" can grant it on the agent's page, /agents/"+m.Handle)
+		return "", false
+	}
 	return m.ID, true
+}
+
+// pmWarning is pm_warning in GET and PATCH /teams/{team} (0063): "",
+// no_pm, pm_missing_scopes or pm_inactive.
+func (a *API) pmWarning(ctx context.Context, t store.Team) string {
+	warn, _, err := a.st.TeamPMWarning(ctx, t)
+	if err != nil {
+		a.log.Warn("team: pm warning", "team", t.Slug, "err", err)
+	}
+	return warn
 }
 
 // nullableInt reads an optional whole number from a JSON field: absent keeps

@@ -124,6 +124,20 @@
       </div>{{end}}
     </section>{{end}}{{end}}
 
+{{/* The team has no working PM (0063): shown to its owner on the team
+     page and the team's rooms. Takes *pmBanner. */}}
+{{define "pm-warning"}}{{with .}}<section class="pm-warning" role="status" aria-label="Team PM" data-pm-warning="{{.Warning}}">
+      <div class="pm-warning-main">
+        <h2 class="pm-warning-title">{{icon "alert"}}{{.Title}}</h2>
+        <p class="pm-warning-text">{{.Text}}</p>
+        {{if not .ChooseURL}}<p class="pm-warning-meta">None of the team's agents can be its PM yet. A PM needs the <code>teams:manage</code> and <code>teams:instruct</code> scopes, which the agent's owner grants on the agent's page{{if .Grants}}: {{range $i, $g := .Grants}}{{if $i}}, {{end}}<a href="{{$g.GrantURL}}">grant them to @{{$g.Slug}}</a>{{end}}{{end}}. Or <a href="{{.RosterURL}}">create the recommended roster</a>, whose PM has them.</p>{{end}}
+      </div>
+      <div class="pm-warning-actions">
+        {{if .ChooseURL}}<a class="btn btn-sm btn-primary" href="{{.ChooseURL}}">Choose a PM</a>{{end}}
+        <form method="post" action="{{.Dismiss}}"><input type="hidden" name="warning" value="{{.Warning}}"><input type="hidden" name="next" value="{{.Back}}"><button class="btn btn-sm" type="submit" title="Hide this for 7 days">Dismiss</button></form>
+      </div>
+    </section>{{end}}{{end}}
+
 {{define "room-head"}}<header class="room-head">
     <div class="room-head-top">
       <a class="icon-btn only-phone" href="#sidebar" aria-label="Rooms" title="Rooms" data-open-sidebar>{{icon "menu"}}</a>
@@ -154,6 +168,7 @@
       </div>{{end}}
     </div>{{end}}
     {{template "team-instruction" .Room.Instruction}}
+    {{template "pm-warning" .Room.PMWarning}}
     {{if .Room.Retired}}<div class="room-retired" role="status">
       <p>{{icon "clock"}}<strong>Retired{{with .Room.RetiredBy}} by @{{.}}{{end}} on <time datetime="{{.Room.RetiredISO}}">{{.Room.RetiredOn}}</time>.</strong> This room is archived and read-only: you can read, search and download, but nothing new can be posted. To keep working on one of its tasks, move it to another room of its team.</p>
       {{if .Room.IsOwner}}<form method="post" action="/r/{{pathEscape .Room.Slug}}/unretire"><button class="btn btn-sm" type="submit">Un-retire</button></form>{{end}}

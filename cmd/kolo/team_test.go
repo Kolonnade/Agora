@@ -28,6 +28,9 @@ func TestTeamRoster(t *testing.T) {
 			w.Write([]byte(`{"team":{"slug":"core","name":"Core"}}`))
 		case r.Method == "POST" && r.URL.Path == "/api/v1/teams/core/roster":
 			w.Write([]byte(`{"team":{"slug":"core","pipeline":true},"agents":[{"role":"pm","handle":"core-pm"},{"role":"coder","handle":"core-coder-1"},{"role":"reviewer","handle":"core-reviewer"}]}`))
+		case r.Method == "GET" && r.URL.Path == "/api/v1/teams/core":
+			w.Write([]byte(`{"team":{"slug":"core","name":"Core","pm":null,"rooms":[{"slug":"dev"}]},"members":[{"handle":"brennan","kind":"person","role":"owner"},` +
+				`{"handle":"elliot","kind":"agent","role":"member"}],"duties":{"elliot":"coder"},"pm_warning":"no_pm"}`))
 		case r.Method == "PATCH" && r.URL.Path == "/api/v1/teams/core":
 			w.Write([]byte(`{"team":{"slug":"core","pipeline":false},"duties":{"elliot":"coder"}}`))
 		default:
@@ -66,5 +69,15 @@ func TestTeamRoster(t *testing.T) {
 	}
 	if code := ta.do("team", "pipeline", "core", "--on", "--off"); code == 0 {
 		t.Fatal("--on and --off together")
+	}
+	// team show prints the PM warning (0063).
+	ta.out.Reset()
+	if code := ta.do("team", "show", "core"); code != 0 {
+		t.Fatalf("show: %d %s", code, ta.errb)
+	}
+	for _, want := range []string{"team core (Core)", "pm        none", "the team has no PM (no_pm)", "/teams/core#s-team-pm", "#dev", "@elliot (agent, coder)"} {
+		if !strings.Contains(ta.out.String(), want) {
+			t.Errorf("show: no %q in\n%s", want, ta.out)
+		}
 	}
 }

@@ -3,6 +3,7 @@ package api_test
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -41,6 +42,7 @@ func newPipeEnv(t *testing.T) *pipeEnv {
 		Team   store.Team        `json:"team"`
 		Duties map[string]string `json:"duties"`
 	}
+	e.GrantPM("paige")
 	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"pipeline": true, "pm": "paige",
 		"duties": map[string]string{"elliot": "coder", "@quinn": "coder", "vera": "reviewer"}}).Expect(t, http.StatusOK).JSON(t, &out)
 	if !out.Team.Pipeline || out.Duties["elliot"] != "coder" || out.Duties["quinn"] != "coder" || out.Duties["vera"] != "reviewer" || len(out.Duties) != 3 {
@@ -365,8 +367,17 @@ func TestRosterCreatesTheTeam(t *testing.T) {
 		t.Fatalf("reviewer %+v", ag.Agent)
 	}
 	b.Do("GET", "/api/v1/agents/acme-pm", nil).Expect(t, http.StatusOK).JSON(t, &ag)
-	if ag.Agent.Access != "chat" || ag.Agent.MaxRunsPerDay == 0 || !strings.Contains(strings.Join(ag.Agent.Scopes, " "), "rooms:create") {
+	if ag.Agent.Access != "chat" || ag.Agent.MaxRunsPerDay == 0 || !slices.Contains(ag.Agent.Scopes, "rooms:create") ||
+		len(store.MissingPMScopes(ag.Agent.Scopes)) > 0 {
 		t.Fatalf("pm %+v", ag.Agent)
+	}
+	// The roster's PM can be the PM (0063): the team has nothing to warn of.
+	var got struct {
+		PMWarning *string `json:"pm_warning"`
+	}
+	b.Do("GET", "/api/v1/teams/"+team.Slug, nil).Expect(t, http.StatusOK).JSON(t, &got)
+	if got.PMWarning == nil || *got.PMWarning != "" {
+		t.Fatalf("roster team pm_warning %v", got.PMWarning)
 	}
 	if in, _ := e.Store.IsRoomMember(context.Background(), core.ID, ag.Agent.ID); !in {
 		t.Fatal("the PM is not in the team's room")

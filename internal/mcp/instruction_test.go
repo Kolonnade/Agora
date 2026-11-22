@@ -22,6 +22,7 @@ func TestMCPTeamInstruction(t *testing.T) {
 		b.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": h}).Expect(t, http.StatusOK)
 	}
 	team := e.Team(brennan, rm)
+	e.GrantPM("paige")
 	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"pm": "paige"}).Expect(t, http.StatusOK)
 	_, rs := e.Key(brennan, api.KeyRequest{Label: "mac", Preset: "runner"})
 	runner := e.Bearer(rs)

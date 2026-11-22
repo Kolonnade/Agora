@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"unicode/utf8"
 
@@ -297,11 +298,18 @@ func (x *runEnd) review(ctx context.Context) {
 // wakePM wakes the team's PM in the task's thread about what happened
 // (a check, through the guard and the limits). With no PM, or one that
 // can't be woken, the agent's owner is told instead; person also tells
-// the owner (a blocked reason only a person can clear).
+// the owner (a blocked reason only a person can clear). With no PM the
+// notice, which is also the owner's inbox item, links to the team's PM
+// setting (0063).
 func (x *runEnd) wakePM(ctx context.Context, what string, person bool) {
 	a := x.a
 	if x.f.PMID == nil || *x.f.PMID == x.run.AgentID {
-		if msg := x.line(ctx, what+". The team has no PM to wake; told "+x.ownerName(ctx)+"."); msg != nil {
+		line := what + ". The team's PM can't be woken about its own run; told " + x.ownerName(ctx) + "."
+		if x.f.PMID == nil {
+			line = what + ". The team has no PM to wake, so " + x.ownerName(ctx) + " was told instead; " +
+				"[set one](" + pmSettingURL(x.f.TeamSlug) + ") so the PM handles this next time."
+		}
+		if msg := x.line(ctx, line); msg != nil {
 			x.attention(ctx, msg.ID)
 		}
 		x.record(ctx, system1.EndNotifyOwner, x.d.Why+" (no PM)", x.d.By)
@@ -349,6 +357,11 @@ func (x *runEnd) attention(ctx context.Context, msgID string) {
 	if err := x.a.st.AttentionInbox(ctx, x.f.AgentOwnerID, x.task.RoomID, msgID, x.task.ID); err != nil {
 		x.a.log.Warn("run end: inbox", "task", x.task.ID, "err", err)
 	}
+}
+
+// pmSettingURL is the team page's PM setting.
+func pmSettingURL(teamSlug string) string {
+	return "/teams/" + url.PathEscape(teamSlug) + "#s-team-pm"
 }
 
 // ownerName names the agent's owner without mentioning them.

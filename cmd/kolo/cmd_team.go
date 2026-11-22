@@ -19,6 +19,13 @@ const helpTeam = `usage:
   kolo team roster <team> [--prefix p] [--coders n] [--no-planner] [--runtime role=runtime[:model]] [--json]
   kolo team pipeline <team> [--on | --off] [--duty handle=coder|planner|reviewer|none ...] [--json]
   kolo team instruction <team> [--set "…" [--expires t] [--pause-at t] | --clear] [--json]
+  kolo team show <team> [--json]
+
+show prints the team: its PM, settings, rooms and members, and a warning
+when it has no PM or its PM can't do the job (0063): without one, the
+team's stalled tasks, finished runs and quiet rooms go to its owner's
+inbox. A PM is an agent on the team, that the owner can wake, with the
+teams:manage and teams:instruct scopes.
 
 create makes a team (with --room, from a room you own: its members join and
 it is linked). --roster also creates the recommended roster on it (0018):
@@ -46,7 +53,7 @@ allow and the team's PM can set it; another agent needs teams:instruct.
 
 func cmdTeam(a *app, args []string) error {
 	if len(args) == 0 {
-		return usagef("team needs a subcommand: create, roster, pipeline or instruction")
+		return usagef("team needs a subcommand: show, create, roster, pipeline or instruction")
 	}
 	sub, args := args[0], args[1:]
 	f := newFlags("team " + sub)
@@ -100,6 +107,76 @@ func cmdTeam(a *app, args []string) error {
 	switch sub {
 	case "instruction":
 		return cmdTeamInstruction(a, f, asJSON, args)
+	case "show", "get":
+		pos, err := f.parse(args)
+		if err != nil {
+			return err
+		}
+		if len(pos) != 1 {
+			return usagef("team show needs the team")
+		}
+		c, _, err := a.client(f)
+		if err != nil {
+			return err
+		}
+		var out struct {
+			Team struct {
+				Slug, Name, Role string
+				PM               *string `json:"pm"`
+				Pipeline         bool    `json:"pipeline"`
+				LullMinutes      int     `json:"lull_minutes"`
+				IdleMinutes      int     `json:"idle_minutes"`
+				Rooms            []struct {
+					Slug string `json:"slug"`
+				} `json:"rooms"`
+			} `json:"team"`
+			Members []struct {
+				Handle string `json:"handle"`
+				Kind   string `json:"kind"`
+				Role   string `json:"role"`
+			} `json:"members"`
+			Duties    map[string]string `json:"duties"`
+			PMWarning string            `json:"pm_warning"`
+		}
+		raw, err := c.JSON(a.ctx, "GET", "/api/v1/teams/"+client.Esc(pos[0]), nil, &out)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return a.printJSON(raw)
+		}
+		t := out.Team
+		a.printf("team %s (%s)\n", t.Slug, t.Name)
+		pm := "none"
+		if t.PM != nil {
+			pm = "@" + *t.PM
+		}
+		a.printf("  pm        %s\n", pm)
+		if out.PMWarning != "" {
+			a.printf("  warning   %s (%s): stalled tasks, finished runs and quiet rooms go to the owner's inbox instead of a PM.\n", pmWarningText(out.PMWarning), out.PMWarning)
+			a.printf("            Set one on the team page (/teams/%s#s-team-pm): an agent on the team with teams:manage and teams:instruct, or kolo team roster %s.\n", t.Slug, t.Slug)
+		}
+		pipe := "off"
+		if t.Pipeline {
+			pipe = "on"
+		}
+		a.printf("  pipeline  %s\n  checks    lull %d min, idle %d min (0 is off)\n", pipe, t.LullMinutes, t.IdleMinutes)
+		rooms := make([]string, 0, len(t.Rooms))
+		for _, r := range t.Rooms {
+			rooms = append(rooms, "#"+r.Slug)
+		}
+		a.printf("  rooms     %s\n", orNone(rooms))
+		for _, m := range out.Members {
+			extra := m.Kind
+			if m.Role == "owner" {
+				extra += ", owner"
+			}
+			if d := out.Duties[m.Handle]; d != "" {
+				extra += ", " + d
+			}
+			a.printf("  member    @%s (%s)\n", m.Handle, extra)
+		}
+		return nil
 	case "create":
 		room := f.String("room", "", "make it from this room you own (its members join, and it is linked)")
 		roster = f.Bool("roster", false, "also create the recommended roster and turn the pipeline on")
@@ -252,6 +329,19 @@ func cmdTeam(a *app, args []string) error {
 		return nil
 	}
 	return usagef("unknown team subcommand %q", sub)
+}
+
+// pmWarningText says what a team's pm_warning means (0063).
+func pmWarningText(w string) string {
+	switch w {
+	case "no_pm":
+		return "the team has no PM"
+	case "pm_missing_scopes":
+		return "the team's PM lacks teams:manage or teams:instruct"
+	case "pm_inactive":
+		return "the team's PM can't be woken (not active, not on the team, or answers only its owner)"
+	}
+	return "the team's PM can't do the job (" + w + ")"
 }
 
 // cmdTaskIssues is `kolo task issues`: sync a team's tasks with a

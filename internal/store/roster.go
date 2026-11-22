@@ -75,7 +75,7 @@ note listing exactly what to change; keep to what matters. You never edit the co
 // its opinion is independent.
 var Roster = []RosterRole{
 	{Key: "pm", Name: "PM", Runtime: "claude", Model: "claude-sonnet-5-5", Effort: "medium", Access: "chat",
-		Extra: []string{"rooms:create"}, MaxRunsPerDay: 60,
+		Extra: append([]string{"rooms:create"}, PMScopes...), MaxRunsPerDay: 60,
 		Role: "Project manager: hands the team's open tasks to free agents and catches stalls.", Instructions: PMInstructions},
 	{Key: "planner", Duty: "planner", Name: "Planner", Runtime: "claude", Model: "claude-opus-5-5", Effort: "high", Access: "workspace",
 		MaxRunsPerDay: 60, Role: "Planner: turns an issue into a plan a coder can follow.", Instructions: PlannerInstructions},

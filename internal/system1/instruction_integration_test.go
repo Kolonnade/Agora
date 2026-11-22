@@ -25,6 +25,7 @@ func TestPMChecksSeeTeamInstruction(t *testing.T) {
 	b.Do("POST", "/api/v1/agents", map[string]any{"handle": "paige", "runtime": "claude", "role": "Project manager: hands out tasks."}).Expect(t, http.StatusCreated)
 	b.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": "paige"}).Expect(t, http.StatusOK)
 	team := e.Team(brennan, rm)
+	e.GrantPM("paige")
 	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"pm": "paige", "lull_minutes": 30, "idle_minutes": 0}).Expect(t, http.StatusOK)
 	b.Do("POST", "/api/v1/tasks", map[string]any{"room": rm.Slug, "title": "Fix the upload retry"}).Expect(t, http.StatusCreated)
 	b.Post(rm.Slug, "One task on the board. That's all from me today.")

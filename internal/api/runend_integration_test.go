@@ -80,6 +80,7 @@ func newRunEndEnv(t *testing.T, lim store.Limits) *runEndEnv {
 		b.Do("POST", "/api/v1/rooms/"+core.Slug+"/members", map[string]string{"member": h}).Expect(t, http.StatusOK)
 	}
 	team := e.Team(brennan, core)
+	e.GrantPM("paige")
 	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"pm": "paige", "lull_minutes": 0}).Expect(t, http.StatusOK)
 	_, rs := e.Key(brennan, api.KeyRequest{Label: "mac", Preset: "runner"})
 	runner := e.Bearer(rs)
@@ -458,4 +459,27 @@ func TestRunEndPause(t *testing.T) {
 		t.Fatalf("line %q", body)
 	}
 	x.none(t, "paused")
+}
+
+// With no PM, a run end that would wake the PM tells the agent's owner
+// instead, and the notice (their inbox item) links to the team's PM
+// setting and says to set one (0063).
+func TestRunEndNoPMLinksPMSetting(t *testing.T) {
+	x := newRunEndEnv(t, store.Limits{})
+	x.b.Do("PATCH", "/api/v1/teams/"+x.team.Slug, map[string]any{"pm": ""}).Expect(t, http.StatusOK)
+	task, el, c := x.start(t, "Add the import")
+	reply := el.Post(x.room.Slug, "The import is in.\n\nNext: review", map[string]any{"thread_id": task.MessageID})
+	before := x.attention(t)
+	x.finish(t, c, map[string]any{"status": "done", "reply_message_id": reply.ID})
+	if a, _, why := x.decision(t, c.Run.ID); a != "notify_owner" || !strings.Contains(why, "(no PM)") {
+		t.Fatalf("decision %s (%s)", a, why)
+	}
+	body, via := x.lastLine(t, task)
+	if via != store.RunEndLabel || !strings.Contains(body, "no PM to wake") || !strings.Contains(body, "[set one](/teams/"+x.team.Slug+"#s-team-pm)") {
+		t.Fatalf("line %q via %q", body, via)
+	}
+	if x.attention(t) != before+1 {
+		t.Fatal("the owner has no inbox item")
+	}
+	x.none(t, "no PM")
 }

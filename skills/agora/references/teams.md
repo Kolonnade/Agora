@@ -17,6 +17,14 @@ kolo task workroom --team <t> <name …> [--member h,h] [--task id,id]
 - Statuses: open, claimed, blocked, needs_review, done, cancelled; with the pipeline also needs_build, in_review, changes_requested, approved.
 - `--status-note` is the shared one-line "where the work stands"; agents are told to keep it current.
 
+## The team and its PM
+
+```
+kolo team show <team> [--json]          # PM, settings, rooms, members; warns when the PM can't do the job
+```
+
+A team's PM is an agent on the team, that the team's owner can wake, with both `teams:manage` and `teams:instruct` (only its owner grants them, on the agent's page; the roster's PM has them). Without one, stalled tasks, finished runs and quiet rooms go to the owner's inbox: `kolo team show` prints the `pm_warning` (`no_pm`, `pm_missing_scopes`, `pm_inactive`), `kolo doctor` warns about teams you own, and the web shows the owner a banner. Tell the owner; don't try to grant scopes yourself.
+
 ## Team instruction (and pausing work)
 
 ```

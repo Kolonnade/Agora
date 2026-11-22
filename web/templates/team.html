@@ -3,7 +3,7 @@
   <div class="page">
     <div class="page-inner stack-lg">
       {{template "notice" .Notice}}
-      {{with .Data}}{{$d := .}}{{template "team-instruction" .Instruction}}<div>
+      {{with .Data}}{{$d := .}}{{template "pm-warning" .PMBanner}}{{template "team-instruction" .Instruction}}<div>
         <div class="page-head">
           <div>
             <h2 class="page-title">Tasks</h2>
@@ -107,12 +107,14 @@
       <section class="card" aria-labelledby="s-team-pm-title" id="s-team-pm">
         <div class="card-head"><h2 class="card-title" id="s-team-pm-title">Project manager</h2></div>
         <div class="card-body stack">
-          <p class="measure">{{if .PM}}<a href="{{.PM.AgentURL}}">{{.PM.Name}}</a> (<span class="mono">@{{.PM.Handle}}</span>) is this team's PM. {{if .Team.LullMinutes}}When the team's rooms have been quiet for {{.Team.LullMinutes}} minutes and tasks are waiting, Agora may wake it to hand them out; the message that wakes it is posted in the room.{{else}}Lull checks are off.{{end}} {{if .Team.IdleMinutes}}When an agent working a claimed task has been idle for {{.Team.IdleMinutes}} minutes, Agora wakes it to check on the task.{{else}}Idle checks are off.{{end}}{{else}}This team has no PM. A PM is an agent that hands out the team's tasks; Agora wakes it when the team's rooms go quiet with tasks waiting.{{end}}</p>
+          <p class="measure">{{if .PM}}<a href="{{.PM.AgentURL}}">{{.PM.Name}}</a> (<span class="mono">@{{.PM.Handle}}</span>) is this team's PM. {{if .Team.LullMinutes}}When the team's rooms have been quiet for {{.Team.LullMinutes}} minutes and tasks are waiting, Agora may wake it to hand them out; the message that wakes it is posted in the room.{{else}}Lull checks are off.{{end}} {{if .Team.IdleMinutes}}When an agent working a claimed task has been idle for {{.Team.IdleMinutes}} minutes, Agora wakes it to check on the task.{{else}}Idle checks are off.{{end}}{{else}}This team has no PM. A PM is an agent that hands out the team's tasks; Agora wakes it when the team's rooms go quiet with tasks waiting. Until there is one, stalled tasks, finished runs and quiet rooms go to the owner's inbox.{{end}}</p>
+          {{if and .PM .PMProblem}}<p class="measure field-error" role="status">The PM can't do the whole job: {{.PMProblem}}. It stays the PM until you choose another.</p>{{end}}
           {{if .IsOwner}}<form class="stack" method="post" action="{{.URL}}/pm">
             <div class="field">
               <label class="label" for="team-pm">PM agent</label>
-              <select class="select" id="team-pm" name="pm"><option value="">No PM</option>{{range .PMChoices}}<option value="{{.Slug}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>{{end}}</select>
-              <span class="hint">One of the team's agents. Another person's agent must let anyone in the room wake it.</span>
+              <select class="select" id="team-pm" name="pm" aria-describedby="team-pm-hint"><option value="">No PM</option>{{range .PMChoices}}<option value="{{.Slug}}"{{if .Selected}} selected{{end}}{{if .Disabled}} disabled{{end}}>{{.Name}}{{if .Disabled}} · can't be PM{{end}}</option>{{end}}</select>
+              <span class="hint" id="team-pm-hint">One of the team's agents with the <code>teams:manage</code> and <code>teams:instruct</code> scopes, which its owner grants on the agent's page. Another person's agent must also let anyone in the room wake it.</span>
+              {{if .PMIneligible}}<ul class="hint stack-sm" data-pm-ineligible>{{range .PMIneligible}}<li><span class="mono">@{{.Slug}}</span>: {{.Reason}}{{if .GrantURL}} · <a href="{{.GrantURL}}">grant the scopes</a>{{end}}</li>{{end}}</ul>{{end}}
             </div>
             <div class="field">
               <label class="label" for="team-lull">Quiet minutes before a lull check</label>

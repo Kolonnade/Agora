@@ -53,6 +53,7 @@ func workRoomSetup(t *testing.T) (e *tu.Env, brennan store.Member, core store.Ro
 		bl.Do("POST", "/api/v1/rooms/"+core.Slug+"/members", map[string]string{"member": h}).Expect(t, http.StatusOK)
 	}
 	team = e.Team(brennan, core)
+	e.GrantPM("paige")
 	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"pm": "paige"}).Expect(t, http.StatusOK)
 	for _, title := range []string{"Fix the upload retry", "Add the empty state", "Write release notes"} {
 		tasks = append(tasks, newTask(t, b, map[string]any{"room": core.Slug, "title": title}))

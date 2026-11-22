@@ -123,6 +123,7 @@ func TestTeamInstructionPermissions(t *testing.T) {
 		t.Fatalf("agent without the scope: %d", r.Status)
 	}
 	x.runner.Do("POST", "/api/v1/runner/runs/"+elliotRun+"/finish", map[string]any{"status": "done"}).Expect(t, http.StatusOK)
+	e.GrantPM("paige")
 	b.Do("PATCH", "/api/v1/teams/"+x.team.Slug, map[string]any{"pm": "paige"}).Expect(t, http.StatusOK)
 	paige, paigeRun := x.agentToken(t, "paige")
 	paige.Do("PUT", path, set).Expect(t, http.StatusOK)

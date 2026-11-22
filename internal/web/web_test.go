@@ -666,6 +666,18 @@ func TestTeams(t *testing.T) {
 	// The PM card: the owner picks one of the team's agents and the quiet
 	// minutes; members see who it is.
 	expect(t, e.get("/teams/firmware-crew", e.alex), 200, "This team has no PM.", `action="/teams/firmware-crew/pm"`)
+	// With no PM the owner is warned (0063) on the team page and in the
+	// team's rooms; with no agent that could be PM, the warning says how
+	// to get one. Members who aren't the owner aren't warned.
+	const noPM = `data-pm-warning="no_pm"`
+	expect(t, e.get("/teams/firmware-crew", e.alex), 200, noPM, "Firmware Crew has no PM", "go to your inbox instead of a PM", "create the recommended roster")
+	expect(t, e.get("/r/"+a, e.alex), 200, noPM)
+	expect(t, e.get("/r/"+b+"/tasks", e.alex), 200, noPM)
+	for _, p := range []string{"/teams/firmware-crew", "/r/" + a, "/r/" + a + "/tasks"} {
+		if strings.Contains(e.get(p, e.mina).Body.String(), "data-pm-warning") {
+			t.Errorf("%s: a member who is not the owner is warned", p)
+		}
+	}
 	if w := e.post("/agents", e.alex, url.Values{"name": {"Pam"}, "handle": {"pam"}, "runtime": {"opencode"}, "scopes": {"rooms:read", "messages:write", "tasks:write"}}); w.Code != http.StatusSeeOther {
 		t.Fatalf("agent: %d %s", w.Code, clip(w.Body.String()))
 	}
@@ -673,11 +685,43 @@ func TestTeams(t *testing.T) {
 	if w := e.post("/teams/firmware-crew/members", e.alex, url.Values{"member": {"@pam"}}); w.Code != http.StatusSeeOther {
 		t.Fatalf("add agent: %d", w.Code)
 	}
+	// Pam lacks the PM's scopes: listed but disabled, with why and where
+	// to grant them, and refused.
+	expect(t, e.get("/teams/firmware-crew", e.alex), 200, `<option value="pam" disabled>`, "missing teams:manage and teams:instruct",
+		`href="/agents/pam#a-scopes"`, "grant them to @pam")
+	expect(t, e.post("/teams/firmware-crew/pm", e.alex, url.Values{"pm": {"pam"}, "lull_minutes": {"30"}}), 422, "without the teams:manage and teams:instruct scope")
+	if _, err := e.st.Pool.Exec(context.Background(), `UPDATE agents SET scopes = scopes || '{teams:manage,teams:instruct}'
+		WHERE member_id = (SELECT id FROM members WHERE handle = 'pam')`); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, e.get("/teams/firmware-crew", e.alex), 200, `<option value="pam">`, noPM, `href="/teams/firmware-crew#s-team-pm">Choose a PM`)
+	// Dismissed, it stays hidden (a cookie, for 7 days).
+	w = e.post("/teams/firmware-crew/pm-warning/dismiss", e.alex, url.Values{"warning": {"no_pm"}, "next": {"/r/" + a}})
+	var dismiss *http.Cookie
+	for _, c := range w.Result().Cookies() {
+		if strings.HasPrefix(c.Name, "pmwarn-") {
+			dismiss = c
+		}
+	}
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/r/"+a || dismiss == nil || dismiss.Value != "no_pm" || dismiss.MaxAge != 7*24*3600 {
+		t.Fatalf("dismiss: %d %s %+v", w.Code, w.Header().Get("Location"), dismiss)
+	}
+	r := httptest.NewRequest(http.MethodGet, testBase+"/r/"+a, nil)
+	r.Header.Set("X-Test-Member", e.alex.ID)
+	r.AddCookie(dismiss)
+	w = httptest.NewRecorder()
+	e.h.ServeHTTP(w, r)
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "data-pm-warning") {
+		t.Fatalf("dismissed warning shown: %d", w.Code)
+	}
 	expect(t, e.post("/teams/firmware-crew/pm", e.alex, url.Values{"pm": {"pam"}, "lull_minutes": {"soon"}}), 422, "Enter the quiet time in minutes")
 	if w := e.post("/teams/firmware-crew/pm", e.alex, url.Values{"pm": {"pam"}, "lull_minutes": {"45"}}); w.Code != http.StatusSeeOther {
 		t.Fatalf("set PM: %d %s", w.Code, clip(w.Body.String()))
 	}
-	expect(t, e.get("/teams/firmware-crew", e.alex), 200, "is this team", "quiet for 45 minutes", `<option value="pam" selected>`)
+	body = expect(t, e.get("/teams/firmware-crew", e.alex), 200, "is this team", "quiet for 45 minutes", `<option value="pam" selected>`)
+	if strings.Contains(body, "data-pm-warning") || strings.Contains(e.get("/r/"+a, e.alex).Body.String(), "data-pm-warning") {
+		t.Error("warned with a PM that can do the job")
+	}
 	body = expect(t, e.get("/teams/firmware-crew", e.mina), 200, "quiet for 45 minutes")
 	if strings.Contains(body, `action="/teams/firmware-crew/pm"`) {
 		t.Error("a member who is not the owner sees the PM form")

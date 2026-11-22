@@ -131,7 +131,7 @@
             <label class="check"><input type="checkbox" name="shared" value="1"{{if $f.Shared}} checked{{end}}><span class="check-text">Let other members add it to rooms they own<span class="hint">It still runs on your runner, with your settings and your subscription. You can remove it from their rooms here.</span></span></label>
           </fieldset>{{end}}
 
-          <fieldset class="field">
+          <fieldset class="field" id="a-scopes">
             <legend class="label">Scopes of its run tokens</legend>
             <div class="check-grid">
               {{range $f.ScopeList}}<label class="check" for="{{.ID}}">

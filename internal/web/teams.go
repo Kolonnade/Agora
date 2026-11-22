@@ -86,13 +86,18 @@ type teamData struct {
 	AddValue, AddError string
 	ConfirmErr         string
 	TaskCount          string
-	// The PM card: the team's PM agent, the agents that could be, and the
-	// lull check minutes.
-	PM        *memberRow
-	PMChoices []roomChoice
-	Lull      int
-	Idle      int
-	Retire    int // quiet days before a finished work room is retired (0024)
+	// The PM card: the team's PM agent, the team's agents (those that
+	// can't be the PM disabled, with why: 0063), PMIneligible those, the
+	// current PM's problem (PMProblem) and the lull check minutes.
+	// PMBanner is the warning at the top of the page.
+	PM           *memberRow
+	PMChoices    []pmChoice
+	PMIneligible []pmChoice
+	PMProblem    string
+	PMBanner     *pmBanner
+	Lull         int
+	Idle         int
+	Retire       int // quiet days before a finished work room is retired (0024)
 	// The team's context limits as typed ("" for the server's default).
 	CtxDays, CtxMsgs string
 	PMError          string
@@ -181,9 +186,23 @@ func (u *UI) renderTeam(w http.ResponseWriter, r *http.Request, v *viewer, statu
 			pm := row
 			d.PM = &pm
 		}
-		if row.Agent {
-			d.PMChoices = append(d.PMChoices, roomChoice{Slug: m.Handle, Name: row.Name + " (@" + m.Handle + ")", Selected: t.PMID != nil && *t.PMID == m.ID})
+	}
+	if warn, cands, err := u.st.TeamPMWarning(ctx, t); err == nil {
+		d.PMChoices = pmChoices(t, cands, v)
+		for _, ch := range d.PMChoices {
+			if ch.Reason != "" {
+				d.PMIneligible = append(d.PMIneligible, ch)
+			}
+			if ch.Selected {
+				d.PMProblem = ch.Reason
+			}
 		}
+		if warn == store.PMWarnInactive && d.PMProblem == "" {
+			d.PMProblem = "not active or no longer on the team"
+		}
+		d.PMBanner = newPMBanner(v, t, warn, cands, d.URL)
+	} else {
+		u.log.Warn("web: pm choices", "team", t.Slug, "err", err)
 	}
 	if d.Lull == 0 && d.PMError == "" {
 		d.Lull = t.LullMinutes

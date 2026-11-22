@@ -23,6 +23,7 @@ func TestFreeCoderWakesPM(t *testing.T) {
 	b.Do("POST", "/api/v1/agents", map[string]any{"handle": "paige", "runtime": "claude", "role": "Project manager: hands out tasks."}).Expect(t, http.StatusCreated)
 	b.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": "paige"}).Expect(t, http.StatusOK)
 	team := e.Team(brennan, rm)
+	e.GrantPM("paige")
 	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"pm": "paige", "lull_minutes": 0, "idle_minutes": 0,
 		"duties": map[string]string{"elliot": "coder"}}).Expect(t, http.StatusOK)
 	lulls := &system1.Lulls{Store: e.Store, Guard: svc.GuardPost}
