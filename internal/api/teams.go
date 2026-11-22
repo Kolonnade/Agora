@@ -163,6 +163,7 @@ func (a *API) getTeam(w http.ResponseWriter, r *http.Request) {
 			ms[i].Email = ""
 		}
 	}
+	a.teamInstruction(r.Context(), &t)
 	writeJSON(w, http.StatusOK, map[string]any{"team": t, "members": ms, "duties": a.teamDuties(r.Context(), t.ID)})
 }
 
@@ -187,6 +188,9 @@ func (a *API) updateTeam(w http.ResponseWriter, r *http.Request) {
 		// sets members' pipeline duties by handle (0018).
 		Pipeline *bool             `json:"pipeline"`
 		Duties   map[string]string `json:"duties"`
+		// Instructors allows (true) or disallows (false) people on the
+		// team to set its instruction, by handle (0048).
+		Instructors map[string]bool `json:"instructors"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -263,8 +267,26 @@ func (a *API) updateTeam(w http.ResponseWriter, r *http.Request) {
 	if (in.Pipeline != nil || len(in.Duties) > 0) && !a.setTeamPipeline(w, r, t, in.Pipeline, in.Duties) {
 		return
 	}
+	if len(in.Instructors) > 0 {
+		allow := map[string]bool{}
+		for h, ok := range in.Instructors {
+			allow[strings.TrimPrefix(strings.TrimSpace(h), "@")] = ok
+		}
+		if err := a.st.SetTeamInstructors(r.Context(), t.ID, allow); err != nil {
+			switch {
+			case errors.Is(err, store.ErrNotFound):
+				bad(w, "instructors must be handles of people on team "+t.Slug)
+			case errors.Is(err, store.ErrConflict):
+				bad(w, "instructors are people; an agent sets the instruction as the team's PM, or with the teams:instruct scope from its owner")
+			default:
+				a.fail(w, r, err)
+			}
+			return
+		}
+	}
 	a.audit(r, "team.update", "", t.Slug)
 	t, _ = a.st.TeamFor(r.Context(), t.ID, principal(r).MemberID)
+	a.teamInstruction(r.Context(), &t)
 	writeJSON(w, http.StatusOK, map[string]any{"team": t, "duties": a.teamDuties(r.Context(), t.ID)})
 }
 
@@ -410,4 +432,12 @@ func nullableInt(raw json.RawMessage, cur *int, lo, hi int) (*int, bool) {
 		return cur, false
 	}
 	return &n, true
+}
+
+// teamInstruction puts the team's instruction in force by the API's clock
+// on t (TeamFor uses the database's).
+func (a *API) teamInstruction(ctx context.Context, t *store.Team) {
+	if i, err := a.st.ActiveInstruction(ctx, t.ID, a.now()); err == nil {
+		t.Instruction = i
+	}
 }

@@ -111,6 +111,18 @@
     </div>{{end}}
 
 {{/* Room header with tabs. */}}
+{{define "team-instruction"}}{{with .}}<section class="team-instruction{{if .Paused}} is-paused{{end}}" aria-label="Team instruction">
+      <div class="team-instruction-main">
+        <h2 class="team-instruction-label">{{icon "alert"}}Team instruction{{if .Paused}} <span class="pill pill-paused">new work paused</span>{{end}}</h2>
+        <p class="team-instruction-text">{{.Text}}</p>
+        <p class="team-instruction-meta">Set by <span class="mono">@{{.By}}</span> <time datetime="{{.SetISO}}">{{.SetAt}}</time> for team <a class="mono" href="{{.TeamURL}}">{{.Team}}</a>{{if .Pause}} · {{if .Paused}}new work paused since{{else}}pauses new work at{{end}} <time datetime="{{.PauseISO}}">{{.Pause}}</time>{{end}}{{if .Expires}} · expires <time datetime="{{.ExpiresISO}}">{{.Expires}}</time>{{end}}. Every agent working the team's tasks sees it.</p>
+      </div>
+      {{if .CanEdit}}<div class="team-instruction-actions">
+        <a class="btn btn-sm" href="{{.TeamURL}}#s-team-instruction">Edit</a>
+        <form method="post" action="{{.TeamURL}}/instruction/clear"><input type="hidden" name="back" value="{{.Back}}"><button class="btn btn-sm" type="submit">Clear</button></form>
+      </div>{{end}}
+    </section>{{end}}{{end}}
+
 {{define "room-head"}}<header class="room-head">
     <div class="room-head-top">
       <a class="icon-btn only-phone" href="#sidebar" aria-label="Rooms" title="Rooms" data-open-sidebar>{{icon "menu"}}</a>
@@ -140,6 +152,7 @@
         <form method="post" action="{{.Deny}}"><button class="btn btn-sm btn-ghost" type="submit">Deny</button></form>
       </div>{{end}}
     </div>{{end}}
+    {{template "team-instruction" .Room.Instruction}}
     {{if .Room.Retired}}<div class="room-retired" role="status">
       <p>{{icon "clock"}}<strong>Retired{{with .Room.RetiredBy}} by @{{.}}{{end}} on <time datetime="{{.Room.RetiredISO}}">{{.Room.RetiredOn}}</time>.</strong> This room is archived and read-only: you can read, search and download, but nothing new can be posted. To keep working on one of its tasks, move it to another room of its team.</p>
       {{if .Room.IsOwner}}<form method="post" action="/r/{{pathEscape .Room.Slug}}/unretire"><button class="btn btn-sm" type="submit">Un-retire</button></form>{{end}}

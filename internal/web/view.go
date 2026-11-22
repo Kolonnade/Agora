@@ -90,6 +90,9 @@ type roomView struct {
 	// viewer's own sessions' requests awaiting their approval here.
 	Sessions, AllSessions []sessionChip
 	Approvals             []approvalRow
+	// Instruction is the room's team's instruction (0048), shown as a
+	// banner on every room page.
+	Instruction *instructionView
 }
 
 // roomContext is what every room page loads: the room, its members and tasks.
@@ -198,6 +201,7 @@ func (u *UI) loadRoom(ctx context.Context, v *viewer, ref string) (*roomContext,
 	}
 	if rc.Team != nil {
 		rc.View.TeamName = rc.Team.Name
+		rc.View.Instruction = newInstructionView(rc.Team.Instruction, v, rc.Team.Role == "owner" || rc.Team.CanInstruct, "/r/"+url.PathEscape(rm.Slug))
 	}
 	if err := u.loadSessions(ctx, rc, v); err != nil {
 		return nil, err

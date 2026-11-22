@@ -387,6 +387,9 @@ type FreeTeam struct {
 	State, Before          string
 	Rooms                  []LullRoom
 	RunnerOnline, RunsLeft bool
+	// Instruction is the team's instruction in force (0048), set by the
+	// check before it writes its message.
+	Instruction *TeamInstruction
 }
 
 // FreeTeams lists the teams with pipeline on and a PM where at least one

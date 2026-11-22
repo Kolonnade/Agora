@@ -464,6 +464,10 @@ func flashNotice(r *http.Request) *notice {
 		return &notice{Kind: "warning", Title: "Someone else claimed that task first.", Text: "Its status below is current."}
 	case "saved":
 		return &notice{Kind: "success", Title: "Changes saved."}
+	case "instruction-set":
+		return &notice{Kind: "success", Title: "Team instruction set.", Text: "Every agent working the team's tasks sees it at the top of its prompt. A notice was posted in the team's rooms."}
+	case "instruction-cleared":
+		return &notice{Kind: "success", Title: "Team instruction cleared.", Text: "Any pause it set is lifted, and work it held goes on."}
 	case "archiving":
 		return archivingNotice
 	case "added":

@@ -56,6 +56,18 @@ func (s *Lulls) free(ctx context.Context, t store.FreeTeam) (FreeResult, error) 
 	case !t.RunsLeft:
 		res.Why = "the PM has used its runs for today"
 	}
+	if res.Why == "" {
+		// A pause by the team's instruction holds hand-outs (0048).
+		now := s.now()
+		in, err := s.Store.ActiveInstruction(ctx, t.ID, now)
+		if err != nil {
+			return res, err
+		}
+		if in.PausedAt(now) {
+			res.Why = "new work is paused by the team instruction"
+		}
+		t.Instruction = in
+	}
 	if res.Why != "" {
 		// Not recorded: tried again on a later pass.
 		return res, nil
@@ -111,5 +123,8 @@ func FreeBody(t store.FreeTeam) string {
 	}
 	b.WriteString("\n\nAs the team's PM, please give each free coder one task: update_task with the task's id and assignee " +
 		"(that wakes the coder in the task's thread). Reply NO_REPLY if nothing should start now.")
+	if in := t.Instruction; in != nil {
+		b.WriteString(instructionLine(in.Text, in.Who()))
+	}
 	return b.String()
 }

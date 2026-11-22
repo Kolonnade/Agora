@@ -40,6 +40,9 @@ type IdleTeam struct {
 	// first; RunnerOnline and RunsLeft are the PM's.
 	Rooms                  []LullRoom
 	RunnerOnline, RunsLeft bool
+	// Instruction is the team's instruction in force (0048), set by the
+	// check before it writes its message.
+	Instruction *TeamInstruction
 }
 
 // IdleTeams lists the teams with claimed tasks that have gone idle at now

@@ -861,6 +861,8 @@ func TestPagesHaveNoInlineCode(t *testing.T) {
 	w := e.post("/r/"+slug+"/messages", e.alex, url.Values{"body": {"hello"}})
 	mid := strings.TrimPrefix(w.Header().Get("Location"), "/r/"+slug+"#m-")
 	e.post("/r/"+slug+"/team", e.alex, url.Values{"action": {"create"}})
+	// The team instruction's banner (0048) is on the room and team pages.
+	e.post("/teams/"+slug+"/instruction", e.alex, url.Values{"text": {"Pause by 19:00."}, "pause_new_work_at": {"2026-01-01T19:00"}})
 	pages := []string{"/r/" + slug, "/r/" + slug + "/t/" + mid, "/r/" + slug + "/tasks", "/r/" + slug + "/pins", "/r/" + slug + "/settings", "/teams", "/teams/" + slug,
 		"/settings/keys", "/settings/activity", "/admin/members", "/rooms/new", "/agents", "/agents/activity", "/agents/runners", "/agents/new", "/settings/profile", "/notifications"}
 	bad := regexp.MustCompile(`(?i)<script>|<script [^>]*>[^<]|\son[a-z]+=|\sstyle=|javascript:`)

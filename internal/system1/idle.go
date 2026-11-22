@@ -67,6 +67,13 @@ func (s *Lulls) idle(ctx context.Context, t store.IdleTeam, now time.Time) (Idle
 	case !t.RunsLeft:
 		res.Why = "the PM has used its runs for today"
 	}
+	if res.Why == "" {
+		in, err := s.Store.ActiveInstruction(ctx, t.ID, now)
+		if err != nil {
+			return res, err
+		}
+		t.Instruction = in
+	}
 	if res.Why != "" {
 		s.log().Debug("system1 idle", "team", t.Slug, "pm", t.PM.Handle, "wake", false, "why", res.Why, "tasks", ids)
 		return res, nil
@@ -151,6 +158,9 @@ func IdleBody(t store.IdleTeam, now time.Time) string {
 	b.WriteString("\n\nAs the team's PM, please check on each: read its status note and thread, then ask the agent in the task's thread " +
 		"(mentioning it wakes it again), release the claim (update_task with status open) or hand the task to another agent, " +
 		"or mention a person if it needs one. Reply NO_REPLY if nothing is needed.")
+	if in := t.Instruction; in != nil {
+		b.WriteString(instructionLine(in.Text, in.Who()))
+	}
 	return b.String()
 }
 

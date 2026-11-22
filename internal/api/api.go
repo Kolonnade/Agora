@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/assets"
@@ -108,6 +109,26 @@ type API struct {
 	// pub serves the public API (0019); pubRate limits it per address.
 	pub     *http.ServeMux
 	pubRate *limiter
+	// clock is the time team instructions are judged by (0048); nil is
+	// time.Now. Tests move it with SetNow.
+	clock atomic.Pointer[func() time.Time]
+}
+
+// SetNow replaces the clock team instructions and their pause are judged
+// by (expiry, pause times); nil puts back time.Now. For tests.
+func (a *API) SetNow(now func() time.Time) {
+	if now == nil {
+		a.clock.Store(nil)
+		return
+	}
+	a.clock.Store(&now)
+}
+
+func (a *API) now() time.Time {
+	if f := a.clock.Load(); f != nil {
+		return (*f)()
+	}
+	return time.Now()
 }
 
 // New returns the API. Mount Handler() at /api/v1/.

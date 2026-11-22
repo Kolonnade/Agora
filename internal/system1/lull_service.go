@@ -113,6 +113,13 @@ func (s *Lulls) check(ctx context.Context, t store.LullTeam, now time.Time) (*Lu
 	}
 	l := Lull{Team: t.Name, PM: Agent{ID: t.PM.ID, Handle: t.PM.Handle, Name: orHandle(t.PM.Name, t.PM.Handle), Role: t.PM.Role},
 		Minutes: t.Minutes, Quiet: now.Sub(t.LastAt), Working: lc.Working, Woke: t.WokeAt != nil, Changed: lc.State != t.State, At: now}
+	// The team's instruction (0048): a pause rules the check out, and its
+	// text is weighed like a request to wait and quoted in the wake.
+	if in, err := s.Store.ActiveInstruction(ctx, t.ID, now); err != nil {
+		return nil, err
+	} else if in != nil {
+		l.Instruction, l.InstructionBy, l.Paused = in.Text, in.Who(), in.PausedAt(now)
+	}
 	for _, k := range lc.Waiting {
 		switch k.Status {
 		case "open":
@@ -205,7 +212,20 @@ func LullBody(l Lull, team string) string {
 	}
 	return fmt.Sprintf("@%s the team's rooms have been quiet for %s and team %s has %s waiting (%s). "+
 		"As the team's PM, please hand them out: list_tasks with team %q, then @mention the right agent in each task's thread.",
-		l.PM.Handle, minutes(l.Quiet), team, count(l.Open+l.Blocked+l.Review, "task", "tasks"), strings.Join(parts, ", "), team)
+		l.PM.Handle, minutes(l.Quiet), team, count(l.Open+l.Blocked+l.Review, "task", "tasks"), strings.Join(parts, ", "), team) +
+		instructionLine(l.Instruction, l.InstructionBy)
+}
+
+// instructionLine quotes the team's instruction (0048) in a check's
+// message, so the PM weighs it before handing out work. It is made inert:
+// the check is posted as the team's owner, and the instruction's text was
+// written by someone else.
+func instructionLine(text, by string) string {
+	if strings.TrimSpace(text) == "" {
+		return ""
+	}
+	return "\n\nThe team instruction (set by " + inert(by) + ") is in force; follow it before handing out or starting work:\n\n> " +
+		strings.ReplaceAll(inert(text), "\n", "\n> ")
 }
 
 func orHandle(name, handle string) string {

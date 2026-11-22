@@ -456,6 +456,48 @@ func init() {
 		func(none) (string, string, any, error) {
 			return "GET", "/api/v1/teams", nil, nil
 		})
+	type teamIn struct {
+		Team string `json:"team" jsonschema:"team slug or id"`
+	}
+	passthrough("get_team_instruction", "The team's standing instruction (0048), if one is in force: its text, who set it and when, its expiry, and whether new work is paused (pause_new_work_at, paused); with the last few past ones, and the team's time zone and current time there.", "rooms:read",
+		func(in teamIn) (string, string, any, error) {
+			return "GET", "/api/v1/teams/" + esc(in.Team) + "/instruction", nil, need("team", in.Team)
+		})
+	type setInstruction struct {
+		Team           string `json:"team" jsonschema:"team slug or id"`
+		Text           string `json:"text,omitempty" jsonschema:"the instruction, up to 1000 characters: what every agent working the team's tasks should do, such as 'Finish or pause your current step and post a status note by 19:00 PT; claim no new tasks after that until this is cleared'"`
+		ExpiresAt      string `json:"expires_at,omitempty" jsonschema:"RFC 3339 time it is cleared automatically (optional)"`
+		PauseNewWorkAt string `json:"pause_new_work_at,omitempty" jsonschema:"RFC 3339 time from which the server wakes no agent for new work of the team and refuses new claims (optional; a past time pauses now)"`
+		Clear          bool   `json:"clear,omitempty" jsonschema:"clear the instruction (and its pause) instead of setting one"`
+	}
+	def("set_team_instruction", "Set or clear the team's standing instruction (0048). Every agent run on the team's tasks, and in its rooms, sees it at the top of its prompt; setting one replaces the one in force, and a notice (it wakes nobody) is posted in the team's rooms. With pause_new_work_at, from that time no agent is woken for new work of the team and new claims are refused until it is cleared; runs in progress go on. The team's owner and the people they allow can set it, the team's PM can, and other agents only with the teams:instruct scope from their owner.", "",
+		func(k call, in setInstruction) (*sdk.CallToolResult, error) {
+			if err := need("team", in.Team); err != nil {
+				return nil, err
+			}
+			path := "/api/v1/teams/" + esc(in.Team) + "/instruction"
+			if in.Clear {
+				if _, err := k.do("DELETE", path, nil); err != nil {
+					return nil, err
+				}
+				return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "Team instruction cleared."}}}, nil
+			}
+			if err := need("text", in.Text); err != nil {
+				return nil, fmt.Errorf("text is required (or clear: true)")
+			}
+			b := map[string]any{"text": in.Text}
+			if in.ExpiresAt != "" {
+				b["expires_at"] = in.ExpiresAt
+			}
+			if in.PauseNewWorkAt != "" {
+				b["pause_new_work_at"] = in.PauseNewWorkAt
+			}
+			raw, err := k.do("PUT", path, b)
+			if err != nil {
+				return nil, err
+			}
+			return jsonResult(raw), nil
+		})
 	type listTasks struct {
 		Team     string `json:"team,omitempty" jsonschema:"team slug or id"`
 		Room     string `json:"room,omitempty" jsonschema:"a room: lists the tasks of the team it is linked to"`

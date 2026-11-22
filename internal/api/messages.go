@@ -452,11 +452,12 @@ func (a *API) createTask(w http.ResponseWriter, r *http.Request) {
 		bad(w, "body is longer than 40000 characters")
 		return
 	}
+	paused := a.teamPaused(r.Context(), tm.ID)
 	t, msg, err := a.st.CreateTask(r.Context(), store.NewTask{
 		Post:   a.post(p, rm.ID, postIn{ThreadID: in.ThreadID}),
 		TeamID: tm.ID,
 		Title:  strings.TrimSpace(in.Title), Body: in.Body, Assignee: in.Assignee, DueAt: in.DueAt, Issue: in.Issue,
-		Guard: a.cfg.Guard,
+		Guard: a.cfg.Guard, NoAssignWake: paused != nil,
 	}, a.cfg.Limits)
 	if err == store.ErrIssueTaken {
 		writeErr(w, http.StatusConflict, "issue_taken", "team "+tm.Slug+" already has a task for issue "+in.Issue)
@@ -471,7 +472,13 @@ func (a *API) createTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.audit(r, "task.create", rm.ID, t.ID)
-	writeJSON(w, http.StatusCreated, map[string]any{"task": t, "message": msg})
+	res := map[string]any{"task": t, "message": msg}
+	if paused != nil && t.Assignee != nil {
+		if held := a.holdAssign(r.Context(), p, t, paused); held != "" {
+			res["held"] = held
+		}
+	}
+	writeJSON(w, http.StatusCreated, res)
 }
 
 // taskRoomRetired refuses (409 room_retired) work on a task announced in a
@@ -522,6 +529,10 @@ func (a *API) getTask(w http.ResponseWriter, r *http.Request) {
 func (a *API) claimTask(w http.ResponseWriter, r *http.Request) {
 	t, ok := a.task(w, r)
 	if !ok || a.taskRoomRetired(w, r, t, "claimed") {
+		return
+	}
+	// A pause by the team's instruction refuses new claims (0048).
+	if t.Status == "open" && a.refusePaused(w, r, t) {
 		return
 	}
 	p := principal(r)
@@ -580,6 +591,9 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 	if in.Status != nil && !a.checkPipelineStatus(w, r, t, *in.Status) {
 		return
 	}
+	if in.Status != nil && *in.Status == "claimed" && t.Status == "open" && a.refusePaused(w, r, t) {
+		return
+	}
 	before := t
 	if in.Title != nil && !validName(*in.Title, 200) {
 		bad(w, "title is up to 200 characters, one line")
@@ -624,6 +638,7 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 		t = out
 	}
 	p := principal(r)
+	held := ""
 	if in.Assignee != nil {
 		// Only someone who may post in the task's room wakes a hosted
 		// agent there, with a notice in its thread.
@@ -631,9 +646,12 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 		if wake {
 			wake, _ = a.st.IsRoomMember(r.Context(), t.RoomID, p.MemberID)
 		}
+		// A pause by the team's instruction holds the wake (0048).
+		paused := a.teamPaused(r.Context(), t.TeamID)
 		var err error
-		out, _, err = a.st.AssignTask(r.Context(), t.ID, store.TaskAssign{Assignee: strings.TrimSpace(*in.Assignee),
-			By: a.post(p, t.RoomID, postIn{}), Wake: wake, Guard: a.cfg.Guard}, a.cfg.Limits)
+		var changed bool
+		out, changed, err = a.st.AssignTask(r.Context(), t.ID, store.TaskAssign{Assignee: strings.TrimSpace(*in.Assignee),
+			By: a.post(p, t.RoomID, postIn{}), Wake: wake && paused == nil, Guard: a.cfg.Guard}, a.cfg.Limits)
 		if err == store.ErrUnknownAssignee {
 			bad(w, "assignee must be @handle or @handle/label of someone on team "+t.Team+" and in room "+t.Room)
 			return
@@ -641,6 +659,9 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			a.fail(w, r, err)
 			return
+		}
+		if wake && paused != nil && changed {
+			held = a.holdAssign(r.Context(), p, out, paused)
 		}
 	}
 	if in.Status != nil || in.Title != nil || in.Body != nil || in.StatusNote != nil || in.Issue != nil {
@@ -701,7 +722,11 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 			out = cur
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"task": out})
+	res := map[string]any{"task": out}
+	if held != "" {
+		res["held"] = held
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 // deleteTask deletes a task: its creator or the team's owner may. The

@@ -58,7 +58,8 @@
               {{else if eq .State "disabled"}}<div class="row-sub">Disabled: mentions don't wake it.</div>
               {{else if .Last}}{{with .Last}}<div class="row-sub">last run ended <time datetime="{{.AtISO}}">{{.At}}</time> ({{.For}}) in <a class="mono" href="{{.RoomURL}}">#{{.Room}}</a>: <code{{if .ResultIsFailure}} class="text-danger"{{end}}>{{.Result}}</code></div>{{end}}
               {{else}}<div class="row-sub">No runs yet.</div>{{end}}
-              {{if .Mine}}{{if and .Running .Queued}}<div class="row-sub">{{plural (int64 (len .Queued)) "more run" "more runs"}} queued behind it</div>{{else if gt (len .Queued) 1}}<div class="row-sub">{{plural (int64 (len .Queued)) "run" "runs"}} queued</div>{{end}}{{end}}
+              {{if .Mine}}{{if and .Running .Queued}}<div class="row-sub">{{plural (int64 (len .Queued)) "more run" "more runs"}} queued behind it</div>{{else if gt (len .Queued) 1}}<div class="row-sub">{{plural (int64 (len .Queued)) "run" "runs"}} queued</div>{{end}}
+              {{range .Held}}<div class="row-sub"><span class="pill pill-paused">paused by team instruction</span> {{.What}} for <a href="{{.URL}}">{{.Title}}</a> in <a class="mono" href="{{.RoomURL}}">#{{.Room}}</a> (team <span class="mono">{{.Team}}</span>): it starts when the pause is lifted</div>{{end}}{{end}}
             </div>
             {{if .Mine}}<div class="row-side">
               {{with .Running}}<a class="btn btn-sm" href="{{if .LinkURL}}{{.LinkURL}}{{else}}{{.RoomURL}}{{end}}">Open</a>{{template "cancel-run" .}}{{else}}{{with .Queued}}{{with index . 0}}<a class="btn btn-sm" href="{{if .LinkURL}}{{.LinkURL}}{{else}}{{.RoomURL}}{{end}}">Open</a>{{template "cancel-run" .}}{{end}}{{end}}{{end}}

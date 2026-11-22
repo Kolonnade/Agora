@@ -18,6 +18,7 @@ const helpTeam = `usage:
                    [--runtime role=runtime[:model]]] [--json]
   kolo team roster <team> [--prefix p] [--coders n] [--no-planner] [--runtime role=runtime[:model]] [--json]
   kolo team pipeline <team> [--on | --off] [--duty handle=coder|planner|reviewer|none ...] [--json]
+  kolo team instruction <team> [--set "…" [--expires t] [--pause-at t] | --clear] [--json]
 
 create makes a team (with --room, from a room you own: its members join and
 it is linked). --roster also creates the recommended roster on it (0018):
@@ -32,11 +33,20 @@ role's runtime with --runtime reviewer=claude:claude-sonnet-5-5.
 roster does the same on an existing team. pipeline turns the pipeline on or
 off and sets members' duties. Run a runner with --pipeline to build, test
 and merge (see kolo help runner and docs/teams.md).
+
+instruction shows the team's standing instruction (0048), which every
+agent working the team's tasks sees at the top of its prompt. --set
+replaces it; --pause-at makes the server stop waking agents for new work
+of the team, and refuse new claims, from that time (runs in progress
+finish); --expires clears it then; --clear clears it now and lifts the
+pause. Times: now, a duration (2h), 19:00 (local; tomorrow if past),
+"2026-11-21 19:00" (local) or RFC 3339. The team's owner, the people they
+allow and the team's PM can set it; another agent needs teams:instruct.
 `
 
 func cmdTeam(a *app, args []string) error {
 	if len(args) == 0 {
-		return usagef("team needs a subcommand: create, roster or pipeline")
+		return usagef("team needs a subcommand: create, roster, pipeline or instruction")
 	}
 	sub, args := args[0], args[1:]
 	f := newFlags("team " + sub)
@@ -88,6 +98,8 @@ func cmdTeam(a *app, args []string) error {
 		return nil
 	}
 	switch sub {
+	case "instruction":
+		return cmdTeamInstruction(a, f, asJSON, args)
 	case "create":
 		room := f.String("room", "", "make it from this room you own (its members join, and it is linked)")
 		roster = f.Bool("roster", false, "also create the recommended roster and turn the pipeline on")

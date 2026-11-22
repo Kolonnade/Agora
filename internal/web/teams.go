@@ -107,6 +107,16 @@ type teamData struct {
 	DutyChoices []dutyRow
 	DutyNames   []string
 	DutyError   string
+	// The team instruction (0048): the one in force, whether the viewer
+	// may set it, the form as typed, past ones, and the people the owner
+	// may allow to set it.
+	Instruction                          *instructionView
+	CanInstruct                          bool
+	InstructionText, InstructionError    string
+	InstructionExpires, InstructionPause string
+	InstructionHistory                   []instructionView
+	Instructors                          []instructorRow
+	InstructionTimeZone                  string
 }
 
 // dutyRow is a member's pipeline duty on the team page. Runner says, for
@@ -215,6 +225,26 @@ func (u *UI) renderTeam(w http.ResponseWriter, r *http.Request, v *viewer, statu
 			}
 		}
 		d.DutyNames = store.Duties
+	}
+	d.CanInstruct = d.IsOwner || t.CanInstruct
+	d.Instruction = newInstructionView(t.Instruction, v, d.CanInstruct, d.URL)
+	d.InstructionTimeZone = v.Loc.String()
+	if d.InstructionError == "" && t.Instruction != nil {
+		d.InstructionText = t.Instruction.Text
+		d.InstructionExpires = localInput(t.Instruction.ExpiresAt, v)
+		d.InstructionPause = localInput(t.Instruction.PauseNewWorkAt, v)
+	}
+	if hist, err := u.st.InstructionHistory(ctx, t.ID, 5, v.Now); err == nil {
+		for i := range hist {
+			d.InstructionHistory = append(d.InstructionHistory, *newInstructionView(&hist[i], v, false, ""))
+		}
+	}
+	if d.IsOwner {
+		for _, m := range ms {
+			if m.Kind == "person" && m.Role != "owner" {
+				d.Instructors = append(d.Instructors, instructorRow{Handle: m.Handle, Name: nameOr(m.Name, m.Handle), Checked: m.CanInstruct})
+			}
+		}
 	}
 	if d.RosterPrefix == "" {
 		d.RosterPrefix = t.Slug

@@ -46,6 +46,11 @@ type Team struct {
 	// Pipeline: status changes of the team's tasks are routed to the role
 	// that picks them up next, and kolo runners build and merge (0018).
 	Pipeline bool `json:"pipeline"`
+	// Instruction is the team's instruction in force (0048), or nil;
+	// CanInstruct says whether the asking member is a person the owner
+	// allowed to set it.
+	Instruction *TeamInstruction `json:"instruction"`
+	CanInstruct bool             `json:"can_instruct"`
 }
 
 // TeamRoom is a room linked to a team.
@@ -67,12 +72,15 @@ type TeamMember struct {
 	// Duty is the member's job on the team's pipeline: planner, coder,
 	// reviewer or "" (0018).
 	Duty string `json:"duty"`
+	// CanInstruct: a person the owner allowed to set the team's
+	// instruction (0048).
+	CanInstruct bool `json:"can_instruct"`
 }
 
 const teamSelect = `SELECT t.id, t.slug, t.name, t.owner_id, t.created_at, tm.role,
 	(SELECT count(*) FROM team_members x WHERE x.team_id = t.id),
 	(SELECT count(*) FROM tasks k WHERE k.team_id = t.id AND k.status NOT IN ('done', 'cancelled')),
-	t.pm_id, pm.handle, t.lull_minutes, t.lull_woke_at, t.idle_minutes, t.retire_after_days, t.context_days, t.context_messages, t.pipeline
+	t.pm_id, pm.handle, t.lull_minutes, t.lull_woke_at, t.idle_minutes, t.retire_after_days, t.context_days, t.context_messages, t.pipeline, tm.can_instruct
 	FROM teams t JOIN team_members tm ON tm.team_id = t.id AND tm.member_id = $1
 	LEFT JOIN members pm ON pm.id = t.pm_id`
 
@@ -84,7 +92,7 @@ func (s *Store) teamsWhere(ctx context.Context, q querier, where string, args ..
 	teams, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Team, error) {
 		var t Team
 		err := r.Scan(&t.ID, &t.Slug, &t.Name, &t.OwnerID, &t.CreatedAt, &t.Role, &t.MemberCount, &t.OpenTasks,
-			&t.PMID, &t.PM, &t.LullMinutes, &t.LullWokeAt, &t.IdleMinutes, &t.RetireAfterDays, &t.ContextDays, &t.ContextMessages, &t.Pipeline)
+			&t.PMID, &t.PM, &t.LullMinutes, &t.LullWokeAt, &t.IdleMinutes, &t.RetireAfterDays, &t.ContextDays, &t.ContextMessages, &t.Pipeline, &t.CanInstruct)
 		t.Rooms = []TeamRoom{}
 		return t, err
 	})
@@ -112,7 +120,17 @@ func (s *Store) teamsWhere(ctx context.Context, q querier, where string, args ..
 		t := &teams[idx[teamID]]
 		t.Rooms = append(t.Rooms, r)
 	}
-	return teams, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	ins, err := s.ActiveInstructions(ctx, ids, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	for id, i := range ins {
+		teams[idx[id]].Instruction = i
+	}
+	return teams, nil
 }
 
 // TeamsFor lists the teams memberID belongs to.
@@ -167,7 +185,7 @@ func (s *Store) IsTeamMember(ctx context.Context, teamID, memberID string) (bool
 
 // TeamMembers lists a team's members, the owner first.
 func (s *Store) TeamMembers(ctx context.Context, teamID string) ([]TeamMember, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT `+memberColsFor("m")+`, tm.role, tm.joined_at, tm.duty
+	rows, err := s.Pool.Query(ctx, `SELECT `+memberColsFor("m")+`, tm.role, tm.joined_at, tm.duty, tm.can_instruct
 		FROM team_members tm JOIN members m ON m.id = tm.member_id WHERE tm.team_id = $1
 		ORDER BY tm.role DESC, lower(m.name)`, teamID)
 	if err != nil {
@@ -175,7 +193,7 @@ func (s *Store) TeamMembers(ctx context.Context, teamID string) ([]TeamMember, e
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (TeamMember, error) {
 		var m TeamMember
-		err := r.Scan(&m.ID, &m.Subject, &m.Email, &m.Name, &m.Avatar, &m.Handle, &m.Status, &m.IsAdmin, &m.CreatedAt, &m.Kind, &m.OwnerID, &m.Role, &m.JoinedAt, &m.Duty)
+		err := r.Scan(&m.ID, &m.Subject, &m.Email, &m.Name, &m.Avatar, &m.Handle, &m.Status, &m.IsAdmin, &m.CreatedAt, &m.Kind, &m.OwnerID, &m.Role, &m.JoinedAt, &m.Duty, &m.CanInstruct)
 		return m, err
 	})
 }

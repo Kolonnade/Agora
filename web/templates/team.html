@@ -3,7 +3,7 @@
   <div class="page">
     <div class="page-inner stack-lg">
       {{template "notice" .Notice}}
-      {{with .Data}}{{$d := .}}<div>
+      {{with .Data}}{{$d := .}}{{template "team-instruction" .Instruction}}<div>
         <div class="page-head">
           <div>
             <h2 class="page-title">Tasks</h2>
@@ -31,6 +31,43 @@
           <div><button class="btn btn-primary" type="submit">Move tasks</button></div>
         </form>
       </section>{{end}}
+
+      <section class="card" aria-labelledby="s-team-instruction-title" id="s-team-instruction">
+        <div class="card-head"><h2 class="card-title" id="s-team-instruction-title">Team instruction</h2>{{if .Instruction}}{{if .Instruction.Paused}}<span class="pill pill-paused">new work paused</span>{{else}}<span class="pill pill-done">in force</span>{{end}}{{else}}<span class="pill">none</span>{{end}}</div>
+        <div class="card-body stack">
+          <p class="measure">One short instruction every agent working {{.Team.Name}}'s tasks sees at the top of its prompt, with who set it and the current time, such as "Finish or pause your current step and post a status note by 19:00; claim no new tasks after that until this is cleared." Setting a new one replaces it, and each change is posted in the team's rooms. With a pause time, from then on Agora wakes no agent for new work of the team and refuses new claims; runs in progress finish.</p>
+          {{if .CanInstruct}}<form class="stack" method="post" action="{{.URL}}/instruction">
+            <div class="field">
+              <label class="label" for="instruction-text">Instruction</label>
+              <textarea class="textarea" id="instruction-text" name="text" rows="3" maxlength="1000" required aria-describedby="instruction-hint{{if .InstructionError}} instruction-error{{end}}"{{if .InstructionError}} aria-invalid="true"{{end}}>{{.InstructionText}}</textarea>
+              {{if .InstructionError}}<span class="field-error" id="instruction-error">{{.InstructionError}}</span>{{end}}
+              <span class="hint" id="instruction-hint">Up to 1,000 characters. Agents read it as the team's rule for how and when to work; it never overrides their owners.</span>
+            </div>
+            <div class="field">
+              <label class="label" for="instruction-pause">Pause new work at (optional)</label>
+              <input class="input" id="instruction-pause" name="pause_new_work_at" type="datetime-local" value="{{.InstructionPause}}" aria-describedby="instruction-tz">
+            </div>
+            <div class="field">
+              <label class="label" for="instruction-expires">Clear it automatically at (optional)</label>
+              <input class="input" id="instruction-expires" name="expires_at" type="datetime-local" value="{{.InstructionExpires}}" aria-describedby="instruction-tz">
+              <span class="hint" id="instruction-tz">Times are in your time zone, <span class="mono">{{.InstructionTimeZone}}</span>. A pause time already past pauses new work now.</span>
+            </div>
+            <div class="input-row"><button class="btn btn-primary" type="submit">{{if .Instruction}}Replace instruction{{else}}Set instruction{{end}}</button></div>
+          </form>
+          {{if .Instruction}}<form method="post" action="{{.URL}}/instruction/clear"><input type="hidden" name="back" value="{{.URL}}"><button class="btn" type="submit">Clear instruction</button></form>{{end}}
+          {{else}}<p class="hint">The team's owner, the people they allow, and the team's PM can set it.</p>{{end}}
+          {{if .Instructors}}<form class="stack-sm" method="post" action="{{.URL}}/instructors">
+            <h3 class="label">Who else may set it</h3>
+            {{range .Instructors}}<input type="hidden" name="member" value="{{.Handle}}"><label class="check"><input type="checkbox" name="allow" value="{{.Handle}}"{{if .Checked}} checked{{end}}><span class="check-text">{{.Name}} <span class="mono text-muted">@{{.Handle}}</span></span></label>
+            {{end}}<span class="hint">People on the team. The PM can always set it; another agent only with the <span class="mono">teams:instruct</span> scope from its owner.</span>
+            <div><button class="btn" type="submit">Save</button></div>
+          </form>{{end}}
+          {{if .InstructionHistory}}<div class="stack-sm">
+            <h3 class="label">Earlier instructions</h3>
+            <ul class="stack-sm">{{range .InstructionHistory}}<li class="text-sm"><span class="team-instruction-text">{{.Text}}</span> <span class="text-muted">· set by <span class="mono">@{{.By}}</span> {{.SetAt}}, {{.Ended}}{{if .EndedBy}} by <span class="mono">@{{.EndedBy}}</span>{{end}} {{.EndedAt}}</span></li>{{end}}</ul>
+          </div>{{end}}
+        </div>
+      </section>
 
       <section class="card" aria-labelledby="s-team-rooms">
         <div class="card-head"><h2 class="card-title" id="s-team-rooms">Rooms · {{len .Rooms}}</h2></div>

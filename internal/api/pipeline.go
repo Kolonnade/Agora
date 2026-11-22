@@ -60,6 +60,14 @@ func (a *API) routeTask(ctx context.Context, prev, cur store.Task, why, diff str
 	if err != nil || !tp.On {
 		return
 	}
+	// A pause by the team's instruction holds steps that start new work
+	// (0048); lifting it takes them up (resumeHeld).
+	if _, step := pausedSteps[cur.Status]; step {
+		if i := a.teamPaused(ctx, cur.TeamID); i != nil {
+			a.holdRoute(ctx, tp, cur, why, diff, i)
+			return
+		}
+	}
 	if err := a.route(ctx, tp, cur, why, diff); err != nil {
 		a.log.Warn("pipeline", "task", cur.ID, "status", cur.Status, "err", err)
 	}

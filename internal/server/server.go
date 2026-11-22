@@ -462,8 +462,8 @@ func (s *Server) ExpireRuns(ctx context.Context, ttl time.Duration) {
 // restart resumes where it left off. Each pass also retires finished work
 // rooms (RetireRooms), reminds owners a day before their rooms are deleted
 // (RemindDeletions) and begins the deletion of rooms past their delete_at
-// (BeginDueDeletions, 0032), and deletes room archives that have expired
-// (0033).
+// (BeginDueDeletions, 0032), deletes room archives that have expired
+// (0033), and clears team instructions past their expiry (0048).
 func (s *Server) deletionWorker(ctx context.Context) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
@@ -476,6 +476,10 @@ func (s *Server) deletionWorker(ctx context.Context) {
 			s.Archives.Expire(ctx, time.Now())
 		}
 		s.sweepPending(ctx)
+		if s.API != nil {
+			// Team instructions past their expiry (0048).
+			s.API.ExpireTeamInstructions(ctx)
+		}
 		select {
 		case <-ctx.Done():
 			return

@@ -987,6 +987,18 @@ body.app { height: 100%; overflow: hidden; }
 .room-head-top { display: flex; align-items: center; min-height: 52px; padding: var(--space-2) var(--space-4); }
 .room-head-top > .icon-btn { margin-left: calc(var(--space-2) * -1); margin-right: var(--space-1); }
 /* A retired room (0024): archived and read-only. */
+.team-instruction { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-2) var(--space-3); padding: var(--space-2) var(--space-4); background: var(--accent-subtle); color: var(--text); border-top: var(--border-w) solid var(--border); border-left: 3px solid var(--accent); }
+.team-instruction.is-paused { background: var(--warning-subtle); border-left-color: var(--warning); }
+.page-inner > .team-instruction { border: var(--border-w) solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--radius); }
+.page-inner > .team-instruction.is-paused { border-left-color: var(--warning); }
+.team-instruction-main { flex: 1 1 20rem; min-width: 0; }
+.team-instruction-label { margin: 0; font-family: var(--font-mono); font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text); }
+.team-instruction-label .icon { margin-right: var(--space-1); vertical-align: -2px; }
+.team-instruction-label .pill { margin-left: var(--space-1); text-transform: none; letter-spacing: 0; }
+.team-instruction-text { margin: var(--space-1) 0 0; max-width: var(--measure); white-space: pre-line; overflow-wrap: anywhere; }
+.team-instruction-meta { margin: var(--space-1) 0 0; color: var(--text-muted); font-size: var(--fs-sm); }
+.team-instruction-actions { display: flex; flex: none; gap: var(--space-2); align-items: center; }
+.team-instruction-actions form { margin: 0; }
 .room-retired { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) var(--space-4); background: var(--warning-subtle); color: var(--text); border-top: var(--border-w) solid var(--border); }
 .room-retired p { margin: 0; flex: 1 1 20rem; }
 .room-retired .icon { color: var(--warning); margin-right: var(--space-1); vertical-align: -2px; }
@@ -1366,7 +1378,7 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
    reinforces it) and the runner list. running and busy are info; queued, full
    and draining warning; idle accent. */
 .pill-running, .pill-busy { color: var(--info); background: var(--info-subtle); border-color: var(--info); }
-.pill-queued, .pill-draining { color: var(--warning); background: var(--warning-subtle); border-color: var(--warning); }
+.pill-queued, .pill-draining, .pill-paused { color: var(--warning); background: var(--warning-subtle); border-color: var(--warning); }
 .pill-idle { color: var(--accent); background: var(--accent-subtle); border-color: var(--accent); }
 .pill-offline, .pill-disabled { color: var(--text-muted); background: var(--bg-subtle); border-color: var(--border); }
 .tabs.tabs-page { padding: 0; border-bottom: var(--border-w) solid var(--border); }

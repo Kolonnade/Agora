@@ -88,6 +88,9 @@ type AgentActivity struct {
 	Running *ActivityRun  `json:"running,omitempty"`
 	Queued  []ActivityRun `json:"queued,omitempty"`
 	Last    *ActivityRun  `json:"last,omitempty"`
+	// Held are the wakes a team instruction's pause holds back for the
+	// agent (0048): they start when it is lifted.
+	Held []HeldActivity `json:"held,omitempty"`
 	// BusyIn is, for someone else's busy agent, the room it is busy in when
 	// the caller is a member there.
 	BusyIn *ActivityRoom `json:"busy_in,omitempty"`
@@ -221,6 +224,10 @@ func (s *Store) AgentActivity(ctx context.Context, viewerID string, agents []Age
 	if err != nil {
 		return out, err
 	}
+	held, err := s.heldByAgent(ctx, ids)
+	if err != nil {
+		return out, err
+	}
 	openBy := map[string][]ActivityRun{}
 	for _, x := range open {
 		openBy[x.agentID] = append(openBy[x.agentID], x)
@@ -281,7 +288,7 @@ func (s *Store) AgentActivity(ctx context.Context, viewerID string, agents []Age
 		for i := range queued {
 			queued[i].Waiting = waitReason(a, running != nil, out.Runners)
 		}
-		aa.Running, aa.Queued = running, queued
+		aa.Running, aa.Queued, aa.Held = running, queued, held[a.ID]
 		if l, ok := lastBy[a.ID]; ok {
 			aa.Last = &l
 		}

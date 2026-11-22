@@ -93,9 +93,13 @@ type Run struct {
 	// build or merge.
 	Pipeline *RunPipeline `json:"pipeline"`
 	Job      *TaskJob     `json:"job"`
-	Token    string       `json:"token"`
-	APIURL   string       `json:"api_url"`
-	MCPURL   string       `json:"mcp_url"`
+	// TeamInstruction is the standing instruction of the team the run's
+	// task (or room) belongs to (0048), or nil. It is not a message, so
+	// context selection never drops it.
+	TeamInstruction *TeamInstruction `json:"team_instruction"`
+	Token           string           `json:"token"`
+	APIURL          string           `json:"api_url"`
+	MCPURL          string           `json:"mcp_url"`
 
 	// Kind is "agent" (or "" from older servers) for a run of the agent,
 	// or KindGitStatus: report the git status of Agents' checkouts in
@@ -152,6 +156,21 @@ type ContextTask struct {
 	StatusNoteAt *time.Time       `json:"status_note_at"`
 	StatusNoteBy *string          `json:"status_note_by"`
 	Replies      []client.Message `json:"replies"`
+}
+
+// TeamInstruction is a team's standing instruction, as a run is given it
+// (0048). The *Local times and Now are in the team's time zone.
+type TeamInstruction struct {
+	Team         string `json:"team"`
+	Text         string `json:"text"`
+	SetBy        string `json:"set_by"`
+	SetByName    string `json:"set_by_name"`
+	Paused       bool   `json:"paused"`
+	TimeZone     string `json:"time_zone"`
+	Now          string `json:"now"`
+	SetAtLocal   string `json:"set_at_local"`
+	ExpiresLocal string `json:"expires_local"`
+	PauseLocal   string `json:"pause_local"`
 }
 
 // TaskInfo is the task a task run belongs to.

@@ -43,6 +43,11 @@ type Lull struct {
 	CantWake string
 	// At is when the check runs.
 	At time.Time
+	// Instruction is the team's instruction in force (0048), by
+	// InstructionBy (@handle); Paused: it pauses new work now, so the PM
+	// is not woken to hand out tasks.
+	Instruction, InstructionBy string
+	Paused                     bool
 }
 
 // LullFacts are what code works out about a lull.
@@ -55,6 +60,9 @@ type LullFacts struct {
 	// and code), so its writer is waiting for an answer. Asker wrote it.
 	Asks  bool
 	Asker string
+	// InstructionHold: the team's instruction asks everyone to wait or
+	// hold off (0048).
+	InstructionHold bool
 }
 
 // LullSettings tune DecideLull. Zero values take the defaults.
@@ -87,7 +95,7 @@ var holdRE = regexp.MustCompile(`(?i)\b(hold off|hold on|stand by|standby|don'?t
 
 // AnalyzeLull works out the facts code can be sure of.
 func AnalyzeLull(l Lull) LullFacts {
-	f := LullFacts{Waiting: l.Open + l.Blocked + l.Review}
+	f := LullFacts{Waiting: l.Open + l.Blocked + l.Review, InstructionHold: holdRE.MatchString(l.Instruction)}
 	for i := len(l.Prev) - 1; i >= 0; i-- {
 		if !l.Prev[i].Agent {
 			if holdRE.MatchString(l.Prev[i].Body) {
@@ -124,6 +132,8 @@ func RuleOutLull(l Lull, f LullFacts) string {
 	switch {
 	case f.Waiting == 0:
 		return "no tasks waiting"
+	case l.Paused:
+		return "new work is paused by the team instruction"
 	case l.Quiet < time.Duration(l.Minutes)*time.Minute:
 		return fmt.Sprintf("quiet for %s, less than %d minutes", minutes(l.Quiet), l.Minutes)
 	case l.Working > 0:
@@ -132,6 +142,8 @@ func RuleOutLull(l Lull, f LullFacts) string {
 		return "nothing changed since the PM was last woken"
 	case l.CantWake != "":
 		return l.CantWake
+	case f.InstructionHold:
+		return "the team instruction asks to hold off"
 	case f.Hold:
 		return firstName(f.HoldBy) + " asked to wait"
 	case f.Asks && !Stalled(l):

@@ -144,6 +144,9 @@ type NewTask struct {
 	// Guard, if set, checks the announcement before it is stored and may
 	// hold its agent wakes, the assignee's among them (System 1's guard).
 	Guard func(context.Context, Post) Post
+	// NoAssignWake records a hosted agent assignee without waking it: the
+	// team's instruction paused new work (0048).
+	NoAssignWake bool
 }
 
 // ErrIssueTaken is returned when the team already has a task for the issue.
@@ -232,7 +235,7 @@ func (s *Store) CreateTask(ctx context.Context, n NewTask, lim Limits) (Task, Me
 	// Announcing a task is bookkeeping, not a turn in an agent chain.
 	n.Post.NoHop = true
 	n.Post.Announce = true
-	if a.agent {
+	if a.agent && !n.NoAssignWake {
 		n.Post.Assign = a.member
 	}
 	if n.Guard != nil {

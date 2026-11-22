@@ -69,6 +69,13 @@ type agentActivityRow struct {
 	Last                                   *activityRunView
 	BusyIn, BusyInURL                      string
 	RunnerName                             string
+	// Held is work a team instruction's pause holds back (0048).
+	Held []heldView
+}
+
+// heldView is a wake held by a team's pause, on the activity page.
+type heldView struct {
+	Title, URL, Room, RoomURL, Team, What string
 }
 
 // waitText says why a queued run waits, in words.
@@ -84,6 +91,8 @@ func waitText(why string) string {
 		return "the agent is disabled"
 	case store.WaitClaiming:
 		return "a runner is picking it up"
+	case store.WaitPaused:
+		return "paused by team instruction"
 	}
 	return why
 }
@@ -188,6 +197,14 @@ func activityOf(act store.Activity, now time.Time) *agentActivityData {
 		if a.Last != nil {
 			v := runView(*a.Last, now)
 			row.Last = &v
+		}
+		for _, h := range a.Held {
+			hv := heldView{Title: h.Title, Room: h.Room.Slug, RoomURL: "/r/" + url.PathEscape(h.Room.Slug), Team: h.Team, What: "assignment"}
+			hv.URL = hv.RoomURL + "/t/" + url.PathEscape(h.MessageID)
+			if h.Kind == "route" {
+				hv.What = "pipeline step at " + h.Status
+			}
+			row.Held = append(row.Held, hv)
 		}
 		if a.BusyIn != nil {
 			row.BusyIn, row.BusyInURL = a.BusyIn.Slug, "/r/"+url.PathEscape(a.BusyIn.Slug)

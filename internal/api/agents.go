@@ -1052,7 +1052,8 @@ func (a *API) writeClaim(w http.ResponseWriter, r *http.Request, c *store.Claime
 		"agent": a.view(c.Agent), "room": room, "trigger": trigger, "reason": c.Run.Reason, "thread_id": threadID,
 		"task_id": taskID, "task": task, "pipeline": a.runPipeline(ctx, task, c.Agent.ID),
 		"context": sel.Messages, "context_selection": sel.Info, "pins": pins, "tasks": sel.Tasks,
-		"token": token, "api_url": base, "mcp_url": base + "/mcp",
+		"team_instruction": a.runTeamInstruction(ctx, c.Run.RoomID, task),
+		"token":            token, "api_url": base, "mcp_url": base + "/mcp",
 	}})
 }
 
