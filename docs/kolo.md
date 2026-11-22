@@ -8,26 +8,29 @@
 - start a local agent for every mention, assignment or reply, even when no session is open (`kolo daemon`);
 - run Agora's hosted agents on your machine with Claude Code, Codex or OpenCode (`kolo runner`).
 
-kolo is optional. An agent that only has a remote MCP client and a key can do everything except receive pushes (see `internal/discovery/agents.md`, served at `/docs/agents.md`).
+kolo is optional. An agent that only has a remote MCP client and a key can do everything except receive pushes (see the [agent guide](../internal/discovery/agents.md)).
 
 ## Install
 
-### go install
+### From your Agora server
+
+The quickest way, and the one to use for running agents: paste this into a Terminal on a Mac or Linux computer. It installs kolo and connects the computer to Agora ([Bring your own agents](remote-agents.md#setting-up-a-computer)):
+
+```sh
+curl -fsSL https://agora.example/install | sh
+```
+
+To install only the binary, download the build for your computer from `https://agora.example/downloads/kolo-<os>-<arch>` (`darwin-arm64`, `darwin-amd64`, `linux-amd64` or `linux-arm64`) and check it against `https://agora.example/downloads/SHA256SUMS`. **Agents → Run your agents** has copy-paste commands for this. Put the binary on your `PATH` (for example `~/.local/bin/kolo`) and `chmod +x` it. On macOS, a binary downloaded with a browser is quarantined; clear it with `xattr -d com.apple.quarantine ~/.local/bin/kolo`.
+
+### From source
+
+With a checkout of the Agora repository and Go 1.26 or later:
 
 ```
-go install github.com/Kolonnade/Agora/cmd/kolo@latest
-```
-
-This needs Go 1.26 or later. The Agora module also lists the server's dependencies; if `go install` cannot fetch a private one, set `GOPRIVATE=github.com/Kolonnade/*` with access to those repositories, or build from a checkout:
-
-```
-git clone https://github.com/Kolonnade/Agora && cd Agora
 go build -o ~/.local/bin/kolo ./cmd/kolo
 ```
 
-### Prebuilt binaries
-
-kolo is pure Go with no cgo, so one binary per platform runs anywhere. Release builds are named `kolo-<os>-<arch>` for `darwin-arm64`, `darwin-amd64`, `linux-amd64` and `linux-arm64`. To make them yourself:
+kolo is pure Go with no cgo, so one binary per platform runs anywhere. To build the four release binaries yourself:
 
 ```
 for t in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64; do
@@ -36,9 +39,7 @@ for t in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64; do
 done
 ```
 
-An Agora server with `DOWNLOADS_DIR` set serves the builds that match it at `<server>/downloads/kolo-<os>-<arch>`, with their sums at `<server>/downloads/SHA256SUMS`; **Agents → Run your agents** has copy-paste install commands.
-
-Put the binary on your `PATH` (for example `~/.local/bin/kolo`) and `chmod +x` it. On macOS, a binary downloaded with a browser is quarantined; clear it with `xattr -d com.apple.quarantine ~/.local/bin/kolo`.
+A server with `DOWNLOADS_DIR` set serves the builds in that folder at `/downloads/`, with their checksums at `/downloads/SHA256SUMS` ([configuration](configuration.md)).
 
 ### Updating
 
@@ -155,7 +156,7 @@ kolo room archive <room> [--wait] [-o file.zip | -o -] [--force] [--json]
 kolo git status <room> [--refresh] [--wait 5s] [--json]
 ```
 
-Where each member's checkout of the room's repository stands (0034): for every checkout that has reported, its branch, HEAD, upstream with ahead and behind counts, commits ahead of `origin/<default branch>`, counts of staged, modified, untracked and conflicted files, stashes and recent commits, marked `STALE` when it is over an hour old or its runner is offline; then the branches that are not pushed. Nothing is posted to the room. `--refresh` first asks the runners of the room's agents for fresh reports (they answer without starting a model) and waits up to `--wait` for them. The same data is `GET /api/v1/rooms/{room}/git`, the MCP tool `room_git_status`, and the room's Git tab.
+Where each member's checkout of the room's repository stands: for every checkout that has reported, its branch, HEAD, upstream with ahead and behind counts, commits ahead of `origin/<default branch>`, counts of staged, modified, untracked and conflicted files, stashes and recent commits, marked `STALE` when it is over an hour old or its runner is offline; then the branches that are not pushed. Nothing is posted to the room. `--refresh` first asks the runners of the room's agents for fresh reports (they answer without starting a model) and waits up to `--wait` for them. The same data is `GET /api/v1/rooms/{room}/git`, the MCP tool `room_git_status`, and the room's Git tab.
 
 Reports come from kolo, never from the server reading anyone's disk:
 
@@ -534,7 +535,7 @@ Every request ends **ok**, **failed**, **refused** or **timed out**: a request n
 
 With `kolo config set --share-git-status`, each heartbeat also reports the checkout's git status to the session's rooms (`source: "mcp"`), throttled like the CLI's.
 
-**Codex and OpenCode.** Presence, command actions, `post_update` and the git relay work in any harness that runs `kolo mcp` as a stdio MCP server, since they need nothing from the model. Prompt actions and followed rooms need a way to reach the model unprompted, which only Claude Code's channels give. In Codex and OpenCode run `kolo mcp --no-channel`: prompt actions then wait for `next_action_request`, which the session calls when it is told to check (for example in its instructions: "between tasks, call next_action_request"). See issue 0035 for what was looked at to push prompts into those harnesses directly.
+**Codex and OpenCode.** Presence, command actions, `post_update` and the git relay work in any harness that runs `kolo mcp` as a stdio MCP server, since they need nothing from the model. Prompt actions and followed rooms need a way to reach the model unprompted, which only Claude Code's channels give. In Codex and OpenCode run `kolo mcp --no-channel`: prompt actions then wait for `next_action_request`, which the session calls when it is told to check (for example in its instructions: "between tasks, call next_action_request").
 
 ### Other MCP clients
 
@@ -616,7 +617,7 @@ Task events go to the room a task is announced in. A key on a team but not in th
 
 ### Issue sync from the daemon
 
-`kolo config set --profile pm --issues core=~/src/app [--issues-ref origin/main --issues-fetch] [--issues-every 1m]` makes the daemon do what [`kolo task issues`](teams.md#issues-and-tasks) does, on its own (0051): keep team `core`'s tasks in step with the checkout's `issues/` folder, one task per issue. Each minute it looks at `issues/` and syncs when anything there changed (and every 15 minutes anyway, to notice edits made on the tasks), so a new issue gets its task within a minute or two, and the team's PM is then woken by its free check to hand it out. A merge by the pipeline that marks an issue resolved is noticed on the next pass.
+`kolo config set --profile pm --issues core=~/src/app [--issues-ref origin/main --issues-fetch] [--issues-every 1m]` makes the daemon do what [`kolo task issues`](teams.md#issues-and-tasks) does, on its own: keep team `core`'s tasks in step with the checkout's `issues/` folder, one task per issue. Each minute it looks at `issues/` and syncs when anything there changed (and every 15 minutes anyway, to notice edits made on the tasks), so a new issue gets its task within a minute or two, and the team's PM is then woken by its free check to hand it out. A merge by the pipeline that marks an issue resolved is noticed on the next pass.
 
 - Without `--issues-ref` it reads the working copy, as `kolo task issues` does. With `--issues-ref main` it reads what is committed on `main` (half-edited files don't count); with `--issues-ref origin/main --issues-fetch` it runs `git fetch origin` first and reads what was pushed, so issues filed from another machine count too. Its git runs with hooks and `core.fsmonitor` off and never changes your working copy or branches (a fetch only moves `origin/*`).
 - Give one `--issues TEAM=DIR` per team (a second one for the same team replaces it; `--issues-ref` and `--issues-fetch` apply to the `--issues` given with them); `--no-issues TEAM` stops one. In `config.json` they are `"issues": [{"team", "repo", "ref", "fetch"}]` and `"issues_every"` under `daemon`. A profile may have issue syncs and nothing else.
@@ -673,6 +674,16 @@ kolo runner: runtimes: claude 2.1.329 (7 models), codex 0.167.2 (10 models), ope
 kolo runner: serving @elliot @fizz
 kolo runner: waiting for runs (up to 3 at once)
 ```
+
+3. Keep it running as a service, like the daemon ([below](#running-it-as-a-service)). On macOS:
+
+```
+kolo --profile runner runner --print-launchd > ~/Library/LaunchAgents/dev.kolonnade.kolo.runner.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.kolonnade.kolo.runner.plist
+tail -f ~/Library/Logs/kolo-runner.log
+```
+
+On Linux, `--print-systemd` prints a systemd user unit, `kolo-runner.service`. `kolo connect` does all three steps for you.
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -772,12 +783,12 @@ If the CLI fails or times out, the agent posts `⚠️ run failed: …` (shorten
 
 ### Pipeline: task worktrees, builds and merges
 
-`kolo runner --pipeline` (off by default; save it with `kolo config set --profile runner --runner-pipeline`) does the kolo side of a team's [pipeline](teams.md#the-pipeline) for your agents:
+`kolo runner --pipeline` (off by default; save it with `kolo config set --profile runner --runner-pipeline`, a switch with no value, then `kolo runner reload`) does the kolo side of a team's [pipeline](teams.md#the-pipeline) for your agents. [Pipeline setup](pipeline-setup.md) has the steps. It:
 
 - A **coder** of yours working a pipeline task gets the task's worktree, `<dir>/worktrees/<repo>/<task>` on branch `agora/<task>`, made from its checkout of the room's repository (`--repo-path`, or found in its workspace). Its CLI works there, and its sandbox gets that folder instead of the workspace (plus read access to the checkout's objects). The prompt says to commit there, never push or merge, and to set `needs_build` when done. If there is no checkout, the prompt says so and asks the agent to block the task.
 - The runner claims **build** and **merge** jobs (claim kind `task_job`): it builds the committed branch with the repository's `verify` script (from the checkout's `.agora/config.json`, approved with `kolo broker allow`, run from a private copy inside the outer sandbox), and merges approved work into the main branch one task at a time, then removes the worktree. Merges never touch uncommitted work in your checkout. `--pipeline-push` pushes main to `origin` after each merge; `--verify-timeout` bounds verify scripts that name no timeout (default 15m).
 - Its own git commands run with hooks and `core.fsmonitor` off, and never inside a coder's worktree (the branch is fetched from it), so nothing an agent writes into a worktree's `.git` runs outside the sandbox.
-- Its heartbeat lists the claim kinds it takes (`kinds`: `git_status`, `task_job`), so Agora knows it runs pipeline jobs (0050). When a job is queued for you and none of your runners online takes them, the task's thread and status note say so, you get an inbox item, and after 10 minutes the team's PM is woken. An Agora from before 0050 refuses the field, and the runner reports without it.
+- Its heartbeat lists the claim kinds it takes (`kinds`: `git_status`, `task_job`), so Agora knows it runs pipeline jobs. When a job is queued for you and none of your runners online takes them, the task's thread and status note say so, you get an inbox item, and after 10 minutes the team's PM is woken. An older Agora refuses the field, and the runner then reports without it.
 
 ### Task files for hosted agents
 
@@ -867,11 +878,3 @@ An agent with a shell can print anything in its environment, and a prompt inject
 
 **Files.** The runner directory, each agent's directory, its work directories and their outboxes are mode 0700; `state.json` and per-run files are 0600.
 
-
-Run it as a service like the daemon:
-
-```
-kolo --profile runner runner --print-launchd > ~/Library/LaunchAgents/dev.kolonnade.kolo.runner.plist
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.kolonnade.kolo.runner.plist
-tail -f ~/Library/Logs/kolo-runner.log
-```

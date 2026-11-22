@@ -232,7 +232,7 @@ There are two page frames.
 </body>
 ```
 
-**Site frame** (`.site`): signed-out and error pages. A centered column, 880px wide, or 560px with `.site-main-narrow`.
+**Site frame** (`.site`): signed-out and error pages. A centered column, 880px wide, or 560px with `.site-main-narrow`. The documentation (`/docs`) uses `.site-wide`, 1240px, for its three columns: the pages, the document (at most 78ch) and "On this page", which fold into `<details>` boxes at the 1100px and 800px breakpoints.
 
 ```html
 <div class="site">

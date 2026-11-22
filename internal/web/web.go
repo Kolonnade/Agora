@@ -34,6 +34,7 @@ import (
 	"github.com/Kolonnade/Portiko/rp/session"
 
 	"github.com/Kolonnade/Agora/internal/api"
+	"github.com/Kolonnade/Agora/internal/docsite"
 	"github.com/Kolonnade/Agora/internal/store"
 	webroot "github.com/Kolonnade/Agora/web"
 )
@@ -81,13 +82,15 @@ type UI struct {
 
 	sums sumCache // SHA-256 of the kolo downloads
 
+	docs *docsite.Site // the documentation, rendered at start (docs.go)
+
 	// member overrides the Portiko session lookup; tests set it.
 	member func(r *http.Request) (store.Member, bool)
 }
 
 // pageFiles are the templates under web/templates that are full pages. Each
 // is parsed together with layout.html.
-var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "pins", "git", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agents_activity", "agent", "runners", "profile", "join", "invites", "connect", "teams", "team", "search", "unsubscribe", "notifications", "welcome"}
+var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "pins", "git", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agents_activity", "agent", "runners", "profile", "join", "invites", "connect", "teams", "team", "search", "unsubscribe", "notifications", "welcome", "docs"}
 
 // New parses the templates and fingerprints the static files.
 func New(cfg Config) (*UI, error) {
@@ -109,6 +112,9 @@ func New(cfg Config) (*UI, error) {
 		return nil, err
 	}
 	if u.staticV, err = fingerprint(static); err != nil {
+		return nil, err
+	}
+	if u.docs, err = docsite.Build(cfg.BaseURL); err != nil {
 		return nil, err
 	}
 
@@ -304,6 +310,7 @@ func (u *UI) Register(mux *http.ServeMux) {
 	post("/r/{room}/unretire", u.unretireRoom)
 	post("/r/{room}/archive", u.createArchive)
 
+	u.registerDocs(mux)    // /docs, /docs/{page}, /help (docs.go)
 	u.registerInvites(mux) // GET /invite/{token}, /join/{code}, invites pages
 	post("/invite/{token}", u.acceptInvite)
 
@@ -589,6 +596,7 @@ type page struct {
 	Title  string
 	Frame  string // "app" or "site"
 	Narrow bool   // site frame: the 560px column
+	Wide   bool   // site frame: the documentation's wide layout
 	Host   string
 
 	// Theme and Appearance are the viewer's color prefs, rendered on <html>

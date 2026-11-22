@@ -43,7 +43,7 @@ func TestPipelineJobWithoutRunner(t *testing.T) {
 	m := x.lastInThread(t, task)
 	if !strings.Contains(m.Body, "**Build queued** for @elliot's runner") ||
 		!strings.Contains(m.Body, "**No runner can take it:** @brennan's runner is online but was not started with `--pipeline`") ||
-		!strings.Contains(m.Body, "kolo runner --pipeline") {
+		!strings.Contains(m.Body, "kolo runner --pipeline") || !strings.Contains(m.Body, "/docs/pipeline-setup#5-let-the-runner-take-pipeline-jobs") {
 		t.Fatalf("thread: %q", m.Body)
 	}
 	got := x.task(t, task.ID)

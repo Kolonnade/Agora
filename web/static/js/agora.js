@@ -1535,6 +1535,43 @@
     });
   }
 
+  // The documentation index's filter (/docs?q=) as you type, with the
+  // server's rule (internal/web/docs.go, keep the two in step): a page is
+  // shown when its words include every word of the query, and its sections
+  // when the page's title or summary matches, or the section's own title.
+  var docsForm = $('[data-docs-filter-form]');
+  var docsQ = $('[data-docs-filter]');
+  function hasAll(s, words) {
+    for (var i = 0; i < words.length; i++) { if (s.indexOf(words[i]) < 0) { return false; } }
+    return true;
+  }
+  function filterDocs() {
+    var q = docsQ.value.replace(/^\s+|\s+$/g, '');
+    var words = splitWords(q, /\s+/);
+    var shown = 0;
+    each($$('[data-docs-row]'), function (row) {
+      row.hidden = !hasAll(attr(row, 'data-docs-words'), words);
+      if (!row.hidden) { shown++; }
+      var pageHit = hasAll(attr(row, 'data-docs-page'), words);
+      each($$('[data-docs-section]', row), function (li) {
+        li.hidden = !pageHit && !hasAll(attr(li, 'data-docs-section'), words);
+      });
+    });
+    var none = $('[data-docs-none]');
+    if (none) { none.hidden = shown > 0; }
+    text($('[data-docs-none-q]'), q);
+    text($('[data-docs-filter-count]'), q ? plural(shown, 'page', 'pages') + ' shown' : '');
+    if (window.history && window.history.replaceState) {
+      try { window.history.replaceState(window.history.state, '', '/docs' + (q ? '?q=' + enc(q).replace(/%20/g, '+') : '')); } catch (err) { /* ignore */ }
+    }
+  }
+  if (docsForm && docsQ) {
+    remove($('[data-docs-filter-submit]', docsForm));
+    on(docsQ, 'input', filterDocs);
+    on(docsQ, 'search', filterDocs);
+    on(docsForm, 'submit', function (e) { e.preventDefault(); filterDocs(); });
+  }
+
   // ── agents at work ─────────────────────────────────────────────────────
   // agent.run events say when an agent is queued, working, done or failed.
   var mainWork = $('[data-agent-work]');

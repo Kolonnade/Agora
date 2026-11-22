@@ -1222,6 +1222,74 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .swatch-chip { height: 40px; border-bottom: var(--border-w) solid var(--border); }
 .swatch-name { padding: var(--space-1) var(--space-2); }
 
+/* Documentation (/docs, issue 0054): the site frame made wide, with the
+   pages on the left, the document, and "On this page" on the right. Below
+   1101px "On this page" folds into the document; below 801px the pages do
+   too. The document's HTML comes from docs/*.md (internal/docsite). */
+.site-wide .site-header, .site-wide .site-main, .site-wide .site-footer { max-width: 1240px; }
+.docs { display: grid; grid-template-columns: 200px minmax(0, 1fr) 200px; grid-gap: var(--space-6); gap: var(--space-6); align-items: start; }
+.docs:not(.has-onpage) { grid-template-columns: 200px minmax(0, 1fr); }
+.docs-nav, .docs-onpage { position: -webkit-sticky; position: sticky; top: var(--space-4); max-height: calc(100vh - 2 * var(--space-4)); overflow-y: auto; font-size: var(--fs-sm); }
+.docs-nav-label { margin: 0 0 var(--space-2); color: var(--text-muted); font-family: var(--font-mono); font-size: var(--fs-xs); font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; }
+.docs-pages + .docs-nav-label { margin-top: var(--space-5); }
+.docs-pages a, .docs-onpage-list a { display: block; padding: 5px var(--space-2); border-left: 2px solid transparent; color: var(--text-muted); text-decoration: none; }
+.docs-pages a:hover, .docs-onpage-list a:hover { color: var(--text); background: var(--bg-subtle); }
+.docs-pages a[aria-current] { border-left-color: var(--accent); color: var(--text); font-weight: 600; }
+.docs-onpage-3 a { padding-left: var(--space-5); }
+.docs-menu, .docs-onpage-inline { display: none; max-width: 78ch; margin-bottom: var(--space-4); border: var(--border-w) solid var(--border); border-radius: var(--radius); background: var(--bg-panel); font-size: var(--fs-sm); }
+.docs-menu > summary, .docs-onpage-inline > summary { padding: var(--space-2) var(--space-3); min-height: 40px; cursor: pointer; font-weight: 600; list-style: revert; }
+.docs-menu > nav, .docs-onpage-inline > nav { padding: 0 var(--space-3) var(--space-3); }
+.docs-source { margin-top: var(--space-6); padding-top: var(--space-3); border-top: var(--border-w) solid var(--border); color: var(--text-muted); font-size: var(--fs-sm); }
+.docs-lede { color: var(--text-muted); font-size: var(--fs-md); }
+.docs-find { display: flex; align-items: center; max-width: 420px; margin: var(--space-5) 0 var(--space-4); }
+.docs-find > .btn { flex: none; margin-left: var(--space-2); }
+.docs-index > li + li { margin-top: var(--space-3); }
+.docs-index-row { padding: var(--space-4); }
+.docs-index-title { font-size: var(--fs-md); margin-bottom: var(--space-1); }
+.docs-index-sections { display: flex; flex-wrap: wrap; margin: var(--space-2) calc(var(--space-3) / -2) 0; font-size: var(--fs-sm); }
+.docs-index-sections > li { margin: 2px calc(var(--space-3) / 2); }
+
+/* The document itself: prose at a readable measure, Markdown's blocks. */
+.doc { min-width: 0; max-width: 78ch; }
+.doc > * + * { margin-top: var(--space-3); }
+.doc h1 { font-size: var(--fs-xl); margin-bottom: var(--space-4); }
+.doc h2 { margin-top: var(--space-6); padding-top: var(--space-2); font-size: var(--fs-lg); }
+.doc h3 { margin-top: var(--space-5); font-size: var(--fs-md); }
+.doc h4 { margin-top: var(--space-4); font-size: var(--fs-base); }
+.doc h2, .doc h3, .doc h4 { scroll-margin-top: var(--space-4); }
+.doc-anchor { margin-left: var(--space-2); color: var(--text-faint); font-weight: 400; text-decoration: none; opacity: 0; }
+.doc h2:hover .doc-anchor, .doc h3:hover .doc-anchor, .doc h4:hover .doc-anchor, .doc-anchor:focus { opacity: 1; }
+.doc p, .doc li { line-height: 1.6; }
+.doc ul { list-style: disc; padding-left: var(--space-5); }
+.doc ol { list-style: decimal; padding-left: var(--space-5); }
+.doc li + li, .doc li > ul, .doc li > ol, .doc li > p + * { margin-top: var(--space-1); }
+.doc li > pre, .doc li > .doc-table { margin-top: var(--space-2); }
+.doc pre { font-size: var(--fs-sm); }
+.doc code { overflow-wrap: break-word; word-wrap: break-word; }
+.doc pre code { overflow-wrap: normal; word-wrap: normal; }
+.doc blockquote { padding-left: var(--space-3); border-left: 3px solid var(--border-strong); color: var(--text-muted); }
+.doc img { display: block; height: auto; border: var(--border-w) solid var(--border); border-radius: var(--radius); }
+.doc hr { height: var(--border-w); border: 0; background: var(--border); margin: var(--space-5) 0; }
+.doc-table { overflow-x: auto; -webkit-overflow-scrolling: touch; border: var(--border-w) solid var(--border); border-radius: var(--radius); }
+.doc table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.doc th { padding: var(--space-2); text-align: left; background: var(--bg-header); border-bottom: var(--border-w) solid var(--border); color: var(--text-muted); font-weight: 700; vertical-align: bottom; }
+.doc td { padding: var(--space-2); border-bottom: var(--border-w) solid var(--border); vertical-align: top; line-height: 1.5; }
+.doc tr:last-child td { border-bottom: 0; }
+
+@media (max-width: 1100px) {
+  .docs, .docs:not(.has-onpage) { grid-template-columns: 180px minmax(0, 1fr); grid-gap: var(--space-5); gap: var(--space-5); }
+  .docs-onpage { display: none; }
+  .docs-onpage-inline { display: block; }
+}
+@media (max-width: 800px) {
+  .docs, .docs:not(.has-onpage) { display: block; }
+  .docs-menu { display: block; }
+  .docs-pages a, .docs-onpage-list a { min-height: 40px; padding-top: 10px; padding-bottom: 10px; }
+  .doc h1 { font-size: var(--fs-lg); }
+  .doc-anchor { opacity: 1; }
+  .docs-find { max-width: none; }
+}
+
 /* ── 16. Responsive ────────────────────────────────────────────────────── */
 /* Mid widths: an open thread floats over the room instead of squeezing it. */
 @media (max-width: 1100px) {

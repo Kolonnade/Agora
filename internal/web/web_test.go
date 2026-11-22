@@ -875,9 +875,13 @@ func TestPagesHaveNoInlineCode(t *testing.T) {
 			t.Errorf("%s lacks the app frame landmarks", p)
 		}
 	}
-	body := expect(t, e.get("/", store.Member{}), 200)
-	if m := bad.FindString(body); m != "" {
-		t.Errorf("landing contains %q", m)
+	// Signed-out pages: the landing page and the documentation (0054; every
+	// page of it in TestDocsPagesHaveNoInlineCode).
+	for _, p := range []string{"/", "/docs", "/docs/getting-started", "/docs/pipeline-setup"} {
+		body := expect(t, e.get(p, store.Member{}), 200)
+		if m := bad.FindString(body); m != "" {
+			t.Errorf("%s contains %q", p, m)
+		}
 	}
 }
 

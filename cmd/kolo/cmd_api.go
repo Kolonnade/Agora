@@ -498,7 +498,7 @@ const helpTask = `usage:
   kolo task workroom --team t <name ...> [--member h,h] [--task id,id] [--topic text] [--json]
   kolo task teams [--json]
   kolo task sync [DIR] [--team t] [--watch]
-  kolo task issues --team t [REPO] [--dry-run] [--ref REF] [--fetch] [--watch [--every 1m]]
+  kolo task issues --team t [REPO] [--dry-run] [--state FILE] [--ref REF] [--fetch] [--watch [--every 1m]]
 
 Tasks belong to teams; you see the tasks of the teams you are on. A room
 linked to a team shares its tasks: --room lists that team's tasks, and a

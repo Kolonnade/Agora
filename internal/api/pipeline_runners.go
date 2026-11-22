@@ -44,7 +44,8 @@ func (a *API) jobQueued(ctx context.Context, tp store.TeamPipeline, t store.Task
 	}
 	h.Body += "\n\n**No runner can take it:** " + why + " " + owner + " needs to run `kolo runner --pipeline` " +
 		"(or save it with `kolo config set --runner-pipeline` and run `kolo runner reload`). " +
-		"The job stays queued and starts as soon as such a runner is online."
+		"The job stays queued and starts as soon as such a runner is online. " +
+		"Setup: " + strings.TrimSuffix(a.cfg.BaseURL, "/") + "/docs/pipeline-setup#5-let-the-runner-take-pipeline-jobs"
 	note := waitingNote(what) + ": " + short + "."
 	cur, err := a.st.UpdateTask(ctx, t.ID, store.TaskUpdate{StatusNote: &note})
 	if err != nil {

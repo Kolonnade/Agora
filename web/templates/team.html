@@ -147,7 +147,8 @@
       <section class="card" aria-labelledby="s-team-pipeline-title" id="s-team-pipeline">
         <div class="card-head"><h2 class="card-title" id="s-team-pipeline-title">Pipeline</h2>{{if .Team.Pipeline}}<span class="pill pill-done">on</span>{{else}}<span class="pill">off</span>{{end}}</div>
         <div class="card-body stack">
-          <p class="measure">With the pipeline on, a task's status moves it along: a coder implements it in its own worktree and sets <span class="mono">needs_build</span>; the coder's runner builds and tests it; a reviewer reviews the diff; the runner merges approved work into the main branch one task at a time. The PM hands out open tasks and handles stalls. Run your runner with <code>kolo runner --pipeline</code>.</p>
+          <p class="measure">With the pipeline on, a task's status moves it along: a coder implements it in its own worktree and sets <span class="mono">needs_build</span>; the coder's runner builds and tests it; a reviewer reviews the diff; the runner merges approved work into the main branch one task at a time. The PM hands out open tasks and handles stalls. The coders' owner's runner must take pipeline jobs: <code>kolo config set --runner-pipeline</code>, then <code>kolo runner reload</code>.</p>
+          <p class="measure"><a href="/docs/pipeline-setup">Pipeline setup</a> walks through it: the verify script and its approval, linking a repository, the roster, the runner and creating tasks from issues.</p>
           {{if .Duties}}<ul class="stack-sm">{{range .Duties}}<li><span class="mono">@{{.Handle}}</span> {{.Name}}: {{.Duty}}{{if .Runner}} <span class="text-muted">· {{.Runner}}</span>{{end}}</li>{{end}}</ul>{{end}}
           {{if and .IsOwner .DutyChoices}}<form class="stack" method="post" action="{{.URL}}/duties" id="team-duties">
             <h3 class="label">Duties</h3>

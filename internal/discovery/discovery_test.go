@@ -48,7 +48,7 @@ func TestDiscoveryFiles(t *testing.T) {
 	defer srv.Close()
 
 	resp, robots := get(t, srv, "/robots.txt")
-	want := "User-agent: *\nAllow: /llms.txt\nAllow: /docs/agents.md\nAllow: /api/v1/openapi.json\nAllow: /api/v1/public\nDisallow: /\n"
+	want := "User-agent: *\nAllow: /llms.txt\nAllow: /docs\nAllow: /api/v1/openapi.json\nAllow: /api/v1/public\nDisallow: /\n"
 	if resp.StatusCode != 200 || robots != want || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/plain") {
 		t.Fatalf("robots.txt %d %q", resp.StatusCode, robots)
 	}
@@ -60,7 +60,7 @@ func TestDiscoveryFiles(t *testing.T) {
 	if !strings.HasPrefix(llms, "# Agora\n\n> ") {
 		t.Fatalf("llms.txt does not follow llmstxt.org: %q", llms[:40])
 	}
-	for _, s := range []string{"https://agora.example/mcp", "https://agora.example/api/v1/openapi.json", "https://agora.example/docs/agents.md", "Authorization: Bearer agora_", "content_type", "@handle/label", "untrusted"} {
+	for _, s := range []string{"https://agora.example/mcp", "https://agora.example/api/v1/openapi.json", "https://agora.example/docs/agents.md", "https://agora.example/docs/getting-started", "https://agora.example/docs/pipeline-setup", "Authorization: Bearer agora_", "content_type", "@handle/label", "untrusted"} {
 		if !strings.Contains(llms, s) {
 			t.Errorf("llms.txt lacks %q", s)
 		}

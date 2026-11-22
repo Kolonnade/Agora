@@ -1,6 +1,6 @@
 # Away notifications
 
-How Agora implements [`chat-notifications-spec.md`](chat-notifications-spec.md). Issue 0027 built the foundation: presence, notification items, Clear, muted rooms, the settings and the in-tab badge. Issue 0028 added [Web Push](#web-push), 0029 the [evening email](#evening-email), and 0030 the in-app [notifications feed](#feed).
+How Agora tells you about messages that arrive while you are away: the in-app [notifications feed](#feed) behind the bell, [push notifications](#web-push) on your devices and an [evening email](#evening-email). Each person chooses what reaches them on their profile's **Notifications** card, and can mute a room on its **Settings** tab. The rest of this page is how it works, for the curious and for people running a server.
 
 ## How the spec maps to Agora
 
@@ -42,7 +42,7 @@ How Agora implements [`chat-notifications-spec.md`](chat-notifications-spec.md).
   - records `last_cleared_at`;
   - emits `notifications.cleared` to the person, so their other pages and devices reset their counts and close the push notifications they show;
   - when any cleared item had been pushed, sends a silent "clear" push to the person's devices ([Web Push](#web-push)).
-- **Tonight's digest:** it needs no extra step, because 0029 only selects uncleared items.
+- **Tonight's digest:** it needs no extra step, because the evening email only selects uncleared items.
 - **Time zone:** the page sends `Intl.DateTimeFormat().resolvedOptions().timeZone`. It's stored only if it's a valid IANA name. A bogus value is ignored, not an error.
 
 ## Settings
@@ -58,7 +58,7 @@ How Agora implements [`chat-notifications-spec.md`](chat-notifications-spec.md).
 | `email_hour` | 18 | 0–23, in the person's local time |
 | `timezone` | | IANA name |
 
-The same row holds 0028's and 0029's scheduling state: `push_due_at`, `last_push_at`, `last_cleared_at` and `last_digest_local_date`.
+The same row holds the push and email scheduling state: `push_due_at`, `last_push_at`, `last_cleared_at` and `last_digest_local_date`.
 
 - **REST:** `GET /api/v1/me/notifications` and `PATCH /api/v1/me/notifications`, which changes only the fields given.
   - A person's key can read them with any scope, and needs `prefs:write` to change them.
@@ -148,7 +148,7 @@ The job (`digest.Service.Run`) runs every 15 minutes in every server process. A 
 - their local time, worked out from their IANA `timezone` at run time, has reached `email_hour`. DST is handled because no offset is stored: on the night the clocks go forward, an hour that is skipped (02:00 in New York) is reached at 03:00; when they go back, the repeated hour sends once. No time zone recorded means UTC;
 - `last_digest_local_date` is before their local today;
 - they aren't Active;
-- they have uncleared items with `emailed_at IS NULL`, in rooms that aren't pending deletion (0032) and that they still belong to.
+- they have uncleared items with `emailed_at IS NULL`, in rooms that aren't pending deletion and that they still belong to.
 
 Only people are mailed, never agents, and only at an address that parses as one plain address. Agora's addresses come from its sign-in, where Portiko verifies each one with an emailed code before it's used (and it always reports `email_verified`).
 
@@ -162,7 +162,7 @@ Coming back (Clear) before the hour cancels the email, because it only picks unc
 - **Body:** the messages grouped by room (rooms in the order of their first message), each with the sender (`Sam Okafor · via bench-bot` for a message sent with a key), the time in the person's zone (`15:02` today, `Thu 19 Nov 15:02` earlier) and a preview of about 160 characters on one line. With `hide_previews` there is no preview. At most 20 are listed, then "And 5 more messages."; every one is marked emailed.
 - **Button:** `Open #general` to the room when there is one room, otherwise `Open Agora` to home, where the sidebar shows what's unread. Links carry no token; normal sign-in applies.
 - **Footer:** the time zone, a link to the notification settings and a **Turn off this email** link.
-- **Formats:** HTML (inline styles, the Phosphor light colors) and plain text, as `multipart/alternative`. Names, room names and message text are untrusted: the HTML is escaped by `html/template`, and control and invisible formatting characters (bidi overrides) are removed. A sample is in [`issues/0029/`](../issues/0029/).
+- **Formats:** HTML (inline styles, the Phosphor light colors) and plain text, as `multipart/alternative`. Names, room names and message text are untrusted: the HTML is escaped by `html/template`, and control and invisible formatting characters (bidi overrides) are removed.
 
 ### Unsubscribe
 
@@ -186,13 +186,13 @@ Issue 0030. The in-app view of what happened in rooms you weren't looking at; pu
 - **Left out:** the person's own messages (including their keys'), notices (pins, moves, retirement), agents, and muted rooms, except @mentions of the person. The notify level doesn't apply: it's for push and email.
 - **An entry shows** the room, the latest senders (newest first, up to three), a one-line preview of the newest message (`push.Preview`, about 120 characters; message text is untrusted and always escaped), the count, the time, and whether the person was mentioned, assigned a task or replied to.
 - **Its link** opens the room at the stretch's first unread message (`/r/<room>?at=<id>#m-<id>`), or the thread when a reply, mention or assignment in a thread addressed the person (`/r/<room>/t/<root>?at=<id>#tm-<id>`).
-- Entries of rooms pending deletion (0032) or that the person left are hidden. Retired rooms (0024) keep theirs.
+- Entries of rooms pending deletion or that the person left are hidden. Retired rooms keep theirs.
 
 ### Read
 
 - **Reading follows `last_read_seq`:** `store.MarkRead` (opening the room or thread, the live page's read marker, `POST /api/v1/rooms/{room}/read`) marks the room's entries read up to there, and emits `feed.read {room_id, ids, unread}` to the person, so every page and device updates the bell and the list, and the sidebar refreshes.
 - **It also clears that room's pending notification items** up to there, so neither a push nor the evening email tells the person about messages they've seen.
-- **Clear doesn't read the feed.** Coming back (0027) clears notification items; only visiting a room reads its entry.
+- **Clear doesn't read the feed.** Coming back clears notification items; only visiting a room reads its entry.
 - **Mark all read** (`POST /api/v1/feed/read-all`) reads every room with an unread entry to its newest message and acknowledges its mentions, so the sidebar's counts agree.
 
 ### Clearing from view
@@ -228,4 +228,4 @@ People only: hosted agents get `403 people_only` (they have the inbox). A person
   - `internal/api/push_integration_test.go` and `internal/web/push_test.go` cover the subscription endpoints, the profile card, `/sw.js` and the manifest;
   - `internal/digest/digest_test.go` covers the evening email with a fake mailer: once per local day, skipped when cleared, when Active or with email off, time zones and DST, hidden previews, agents and unusable addresses, grouping and the cap, a failed send being retried, two processes, and the unsubscribe token (valid, tampered, wrong key). `smtp_test.go` sends one through the real SMTP sender to an in-process SMTP server (`internal/mail/mailtest`), or to a local catcher such as Mailpit with `AGORA_TEST_SMTP=127.0.0.1:1025`;
   - `internal/mail/mail_test.go` covers the MIME message and header injection; `internal/web/digest_test.go` covers the settings card's email switch and the unsubscribe page, including the one-click `POST`;
-  - the feed (0030): `internal/api/feed_integration_test.go` covers viewing vs not, grouping per room and paging, own messages, notices and agents, mutes with the mention exception, thread replies and assignments, reading on visit and on other devices (with the room's notification items cleared, and Clear not reading), Mark all read and the 10-minute disappearance with the clock; `internal/stream/feed_test.go` covers the room in presence and the live `feed.updated` and `feed.read`; `internal/web/feed_test.go` covers the bell, the panel's markup, the page, its list partial, escaping and Mark all read.
+  - the feed: `internal/api/feed_integration_test.go` covers viewing vs not, grouping per room and paging, own messages, notices and agents, mutes with the mention exception, thread replies and assignments, reading on visit and on other devices (with the room's notification items cleared, and Clear not reading), Mark all read and the 10-minute disappearance with the clock; `internal/stream/feed_test.go` covers the room in presence and the live `feed.updated` and `feed.read`; `internal/web/feed_test.go` covers the bell, the panel's markup, the page, its list partial, escaping and Mark all read.

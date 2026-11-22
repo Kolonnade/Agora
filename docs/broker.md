@@ -1,6 +1,6 @@
 # Tools for sandboxed agents: presets and the command broker
 
-Hosted agents run inside the runner's outer sandbox (see [kolo.md](kolo.md#outer-sandbox)). It keeps `~/.aws`, `~/.config/gh` and other credentials closed, drops `AWS_*`, `GITHUB_*` and similar variables, and lets the network reach only an allow list. Agents still need everyday tools. kolo handles them in two ways (issue 0022):
+Hosted agents run inside the runner's outer sandbox (see [kolo.md](kolo.md#outer-sandbox)). It keeps `~/.aws`, `~/.config/gh` and other credentials closed, drops `AWS_*`, `GITHUB_*` and similar variables, and lets the network reach only an allow list. Agents still need everyday tools. kolo handles them in two ways:
 
 1. **Tool presets** make package managers and toolchains work *inside* the sandbox: `npm`/`npx`, `pip`/`uv`, `go`, `cargo`, `gem` and the read-only parts of `brew`.
 2. **The command broker** runs a few commands the owner has allowed *outside* the sandbox on the agent's behalf: credentialed CLIs such as `aws` or `gh`, and scripts a repository lists in `.agora/config.json`. The agent never gets the credentials.
@@ -27,13 +27,13 @@ Caches are per agent and room, not shared between rooms: a run that someone else
 ## The command broker
 
 ```
-kolo config set --profile runner --runner-broker true \
+kolo config set --profile runner --runner-broker \
   --runner-broker-command '{"name":"aws_whoami","argv":["aws","sts","get-caller-identity"],"env":{"AWS_PROFILE":"readonly"}}' \
   --runner-broker-command '{"name":"aws_s3_ls","argv":["aws","s3","ls","{path}"],"args":{"path":"s3://my-bucket(/[A-Za-z0-9._/-]*)?"},"env":{"AWS_PROFILE":"readonly"},"agents":["deployer"]}'
 kolo runner reload
 ```
 
-With `--broker` on, every run's local MCP server (the one kolo serves on `127.0.0.1` with the run token, 0041) has two more tools:
+With `--broker` on, every run's local MCP server (the one kolo serves on `127.0.0.1` with the run token) has two more tools:
 
 - **`list_authorized`** lists the commands this agent may run in this run, with each argument's pattern, and any repositories whose scripts are switched off because they changed.
 - **`run_authorized {command, args}`** runs one command and returns `exit_code`, `stdout`, `stderr` (redacted, 64 KB each at most), `duration_ms`, `timed_out` and `truncated`.
@@ -68,7 +68,7 @@ What a call can and can't do:
 
 ### Who may call
 
-- **The owner's runs only.** The broker refuses runs that someone other than the agent's owner (or the owner's own agents) woke, the same rule as `--agent-env` (0004). It also refuses chat-access runs.
+- **The owner's runs only.** The broker refuses runs that someone other than the agent's owner (or the owner's own agents) woke, the same rule as `--agent-env`. It also refuses chat-access runs.
 - **Only the agents a command lists**, when it lists any.
 - **Refused calls are refused before anything runs, and are audited like the rest.**
 
@@ -129,13 +129,13 @@ For a refused call it also records the arguments the agent asked for (redacted a
 
 ## Decisions
 
-These settle the questions in issue 0022:
+The design choices, and why:
 
 - **In-process or a separate broker process?** In-process in `kolo runner`. The runner already holds the credentials that matter (it runs as you, with your home folder), already serves the run's MCP on `127.0.0.1` behind the run token, and already decides who woke a run. A separate `kolo broker` running as another OS user would be stronger isolation, but it's a setup burden every owner would pay. The design keeps that door open: the broker's state is its own files, and its interface is two MCP tools.
-- **Transport:** the run's existing local MCP server (0041), not a new socket. It is outside the sandbox and answers only the run's token. Seatbelt already allows `localhost`, and bwrap shares the network namespace, so the sandbox profiles need no change.
+- **Transport:** the run's existing local MCP server, not a new socket. It is outside the sandbox and answers only the run's token. Seatbelt already allows `localhost`, and bwrap shares the network namespace, so the sandbox profiles need no change.
 - **Fixed templates or subcommand prefixes?** Fixed templates only, with whole-argument placeholders checked against patterns, and values that never start with `-`. That is what stops `--endpoint-url`, `--profile`, `--output` and `file://` inputs without a per-CLI flag parser. A command that needs a flag gets it fixed in its template.
 - **Credentials:** per command, from the runner's own `~/.aws` and environment (`env` names a profile; `pass_env` passes keys). The runner doesn't assume a role for each agent (`sts assume-role`): an owner who wants that configures a narrow profile and names it in `env`.
-- **Short-lived credentials passed into the sandbox?** That remains `--agent-secret-env` (0004). It's quicker to set up, but the agent holds usable credentials for the whole run. The broker exists so it doesn't have to.
+- **Short-lived credentials passed into the sandbox?** That remains `--agent-secret-env`. It's quicker to set up, but the agent holds usable credentials for the whole run. The broker exists so it doesn't have to.
 - **AWS-first or general?** General: any CLI with fixed argument templates (`aws`, `gh`, `kubectl`, `gcloud`, `psql`, `brew install <formula>`). Nothing in the broker is AWS-specific except the extra redaction of `~/.aws/credentials` values.
 - **Approve mode:** not built yet. Every allowed command runs when called, so allow only commands that are safe to run whenever one of your agents asks. `"mode": "approve"` is refused at configuration time rather than silently treated as `auto`. Posting each request in the room or inbox and waiting for the owner needs server support (a request type, an approve/deny action, the wait); it's the next step.
 - **Where it lives in Agora's model:** per runner, so the machine's owner decides. The `agents` field narrows a command to particular agents. There's nothing per team yet.

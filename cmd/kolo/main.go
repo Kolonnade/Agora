@@ -272,6 +272,7 @@ Inbox and tasks
   wait                             block until the next inbox item, print it as JSON (exit 3 on --timeout)
   task list|create|claim|update|delete|move|teams  tasks and teams
   task sync [DIR] [--watch]        Markdown copy of your tasks, one file per task
+  team create|roster|pipeline|instruction  make a team and its roster, the pipeline, the team instruction
 
 Agents
   mcp                              stdio MCP server with Agora's tools and Claude Code channel push
@@ -286,5 +287,5 @@ Agents
 
 Environment: KOLO_PROFILE picks a profile; AGORA_URL and AGORA_KEY override
 the profile's URL and key. Exit status: 0 ok, 1 error, 2 usage, 3 timeout.
-Run "kolo help <command>" for details. Docs: docs/kolo.md.
+Run "kolo help <command>" for details. Docs: /docs/kolo on your Agora server.
 `

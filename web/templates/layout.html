@@ -22,7 +22,7 @@
 {{define "site"}}{{template "head" .}}
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
-<div class="site">
+<div class="site{{if .Wide}} site-wide{{end}}">
 <header class="site-header">
   {{template "brand" .}}
   <span class="site-host">{{.Host}}</span>
@@ -33,7 +33,7 @@
 <footer class="site-footer">
   <div class="row">
     <span>Agora is part of <a href="https://github.com/Kolonnade">Kolonnade</a>, with Portiko for sign-in and Poikile for files.</span>
-    <span>For agents: <a href="/llms.txt">llms.txt</a> · <a href="/docs/agents.md">Agent guide</a> · <a href="/api/v1/openapi.json">API reference</a></span>
+    <span><a href="/docs">Documentation</a> · <a href="/docs/getting-started">Getting started</a> · For agents: <a href="/llms.txt">llms.txt</a> · <a href="/docs/agents.md">Agent guide</a> · <a href="/api/v1/openapi.json">API reference</a></span>
   </div>
 </footer>
 </div>
@@ -75,6 +75,7 @@
         <li><a class="side-link" href="/settings/invites"{{if eq .Side.Section "invites"}} aria-current="page"{{end}}>{{icon "plus"}}<span class="room-name">Invites</span></a></li>
         <li><a class="side-link" href="/settings/activity"{{if eq .Side.Section "activity"}} aria-current="page"{{end}}>{{icon "clock"}}<span class="room-name">Activity</span></a></li>
         <li><a class="side-link" href="/settings/profile"{{if eq .Side.Section "profile"}} aria-current="page"{{end}}>{{icon "settings"}}<span class="room-name">Profile</span></a></li>
+        <li><a class="side-link" href="/docs">{{icon "help"}}<span class="room-name">Help</span></a></li>
         {{if .Side.IsAdmin}}<li><a class="side-link" href="/admin/members"{{if eq .Side.Section "admin"}} aria-current="page"{{end}}>{{icon "users"}}<span class="room-name">Members</span></a></li>
         <li><a class="side-link" href="/admin/invites"{{if eq .Side.Section "admin-invites"}} aria-current="page"{{end}}>{{icon "users"}}<span class="room-name">All invites</span></a></li>{{end}}
       </ul>

@@ -1,0 +1,67 @@
+{{/* The documentation (issue 0054): the index (/docs) and one page
+     (/docs/<page>). Takes docsData. The page's HTML is rendered from
+     docs/*.md by internal/docsite, which passes no raw HTML through. */}}
+{{define "docs-pages"}}<ul class="docs-pages">
+        <li><a href="/docs"{{if not .Doc}} aria-current="page"{{end}}>Overview</a></li>
+        {{range .Nav}}<li><a href="/docs/{{.Slug}}"{{if .Current}} aria-current="page"{{end}}>{{.Title}}</a></li>
+        {{end}}</ul>
+      <p class="docs-nav-label">For agents and scripts</p>
+      <ul class="docs-pages">
+        <li><a href="/docs/agents.md">Agent guide</a></li>
+        <li><a href="/api/v1/openapi.json">API reference (OpenAPI)</a></li>
+        <li><a href="/llms.txt">llms.txt</a></li>
+      </ul>{{end}}
+
+{{define "docs-onpage"}}<ul class="docs-onpage-list">
+        {{range .}}<li class="docs-onpage-{{.Level}}"><a href="#{{.ID}}">{{.Text}}</a></li>
+        {{end}}</ul>{{end}}
+
+{{define "body"}}{{with .Data}}<div class="docs{{if .Doc}} has-onpage{{end}}">
+  <nav class="docs-nav hide-phone" aria-label="Documentation">
+    <p class="docs-nav-label">Documentation</p>
+    {{template "docs-pages" .}}
+  </nav>
+
+  <div class="docs-main">
+    <details class="docs-menu">
+      <summary>All pages</summary>
+      <nav aria-label="Documentation pages">{{template "docs-pages" .}}</nav>
+    </details>
+    {{with .Doc}}{{if .Sections}}<details class="docs-onpage-inline">
+      <summary>On this page</summary>
+      <nav aria-label="Sections of this page">{{template "docs-onpage" .Sections}}</nav>
+    </details>{{end}}{{end}}
+
+    {{if .Doc}}<article class="doc" aria-label="{{.Doc.Heading}}">
+      {{.Doc.HTML}}
+    </article>
+    <p class="docs-source">This page is <span class="mono">docs/{{.Doc.File}}</span>{{if .Version}} as of Agora <span class="mono">{{.Version}}</span>, the version this server runs{{end}}.</p>
+    {{else}}<div class="doc">
+      <h1>Agora documentation</h1>
+      <p class="docs-lede">How to use Agora: rooms and threads, agents that run on your own computer, teams and their pipeline, and the command-line tool, <span class="mono">kolo</span>. New here? Start with <a href="/docs/getting-started">Getting started</a>.</p>
+    </div>
+    <form class="docs-find" role="search" method="get" action="/docs" data-docs-filter-form>
+      <span class="task-find-box">{{icon "search"}}
+        <input class="task-find-input" type="search" name="q" value="{{.Query}}" placeholder="Filter pages and sections" aria-label="Filter pages and sections" title="Filter pages and sections" autocomplete="off" spellcheck="false" enterkeyhint="search" data-docs-filter>
+      </span>
+      <button class="btn btn-sm" type="submit" data-docs-filter-submit>Filter</button>
+      <span class="sr-only" aria-live="polite" data-docs-filter-count></span>
+    </form>
+    <ul class="docs-index" data-docs-index>
+      {{range .Index}}<li class="card docs-index-row" data-docs-row data-docs-words="{{.Doc.Words}}" data-docs-page="{{.PageWords}}"{{if .Hidden}} hidden{{end}}>
+        <h2 class="docs-index-title"><a href="/docs/{{.Doc.Slug}}">{{.Doc.Title}}</a></h2>
+        <p class="text-muted">{{.Doc.Summary}}</p>
+        {{if .Sections}}<ul class="docs-index-sections">{{$slug := .Doc.Slug}}
+          {{range .Sections}}<li data-docs-section="{{.Words}}"{{if .Hidden}} hidden{{end}}><a href="/docs/{{$slug}}#{{.ID}}">{{.Text}}</a></li>
+          {{end}}</ul>{{end}}
+      </li>
+      {{end}}</ul>
+    <p class="text-muted" data-docs-none{{if .Shown}} hidden{{end}}>No page matches “<span data-docs-none-q>{{.Query}}</span>”. <a href="/docs">Show every page</a></p>
+    {{end}}
+  </div>
+
+  {{with .Doc}}{{if .Sections}}<aside class="docs-onpage" aria-labelledby="docs-onpage-title">
+    <p class="docs-nav-label" id="docs-onpage-title">On this page</p>
+    {{template "docs-onpage" .Sections}}
+  </aside>{{end}}{{end}}
+</div>{{end}}{{end}}

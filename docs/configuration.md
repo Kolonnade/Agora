@@ -2,16 +2,16 @@
 
 Agora reads all of its settings from the environment when it starts. `internal/config/config.go` is the source of truth. `agora serve` checks everything and lists every problem it finds before it exits, so one restart shows you all of them. `agora migrate` reads only `DATABASE_URL`.
 
-In production the environment comes from `/etc/agora/agora.env`, which systemd reads (see [deploy.md](deploy.md) and `deploy/agora.env.example`). Locally it comes from `.env.dev`, written by `scripts/dev-env.sh`.
+In production the environment usually comes from a file that systemd reads, such as `/etc/agora/agora.env` (the repository has an example, `deploy/agora.env.example`). Locally it comes from `.env.dev`, written by `scripts/dev-env.sh`.
 
 ## Every setting
 
 | Variable | Default | Required | Meaning |
 |---|---|---|---|
-| `PORT` | `8090` | no | TCP port to listen on. On photon the port registry sets it (`/etc/photon/ports.d/agora.env`), so never set it in the env file. |
+| `PORT` | `8090` | no | TCP port to listen on. |
 | `LISTEN_HOST` | `127.0.0.1` | no | Address to bind. Read by `cmd/agora`, not by `config.Load`. Leave it unset behind a reverse proxy. |
 | `BASE_URL` | none | **yes** | Public origin: `https://host`, with no path and no trailing slash. `http://` is accepted only with `INSECURE=1`. The OIDC redirect (`BASE_URL/auth/callback`), the WebSocket Origin check, the CORS origin on each room's bucket and `llms.txt` are all built from it. |
-| `DATABASE_URL` | none | **yes** | PostgreSQL connection URL (pgx syntax). On photon it uses peer auth over the socket, with no password: `postgres://agora@/agora?host=/run/postgresql&sslmode=disable`. Agora's tables and its browser-session table (`rp/session/pgstore`) both live here, and so do the embedded identity provider's, in the `portiko` schema. |
+| `DATABASE_URL` | none | **yes** | PostgreSQL connection URL (pgx syntax). With peer authentication over the local socket it needs no password: `postgres://agora@/agora?host=/run/postgresql&sslmode=disable`. Agora's tables and its browser-session table (`rp/session/pgstore`) both live here, and so do the embedded identity provider's, in the `portiko` schema. |
 | `PORTIKO_EMBEDDED` | off | no | `1` makes Agora its own identity provider: see [Sign-in](#sign-in-embedded-or-external) below. Off, Agora signs in with the external Portiko named by `PORTIKO_ISSUER`. |
 | `PORTIKO_ISSUER` | none | without `PORTIKO_EMBEDDED` | OIDC issuer URL of an external Portiko, exactly as its discovery document gives it. Agora fetches discovery from it at startup, so the provider must be reachable. Must be unset (or equal `BASE_URL/id`) when embedded. |
 | `PORTIKO_CLIENT_ID` | `agora` when embedded | without `PORTIKO_EMBEDDED` | The client ID registered with `portiko register-client`. |
@@ -22,7 +22,7 @@ In production the environment comes from `/etc/agora/agora.env`, which systemd r
 | `S3_ENDPOINT` | empty | no | URL of an S3-compatible server such as MinIO. Leave it empty for AWS. When set, Poikile skips any bucket-baseline steps the server does not implement (public access block, encryption, CORS, logging). Versioning and lifecycle are always applied. |
 | `S3_ACCESS_KEY` | empty | with `S3_ENDPOINT` | Static access key for `S3_ENDPOINT`. Never used against AWS. |
 | `S3_SECRET_KEY` | empty | with `S3_ENDPOINT` | Static secret key for `S3_ENDPOINT`. |
-| `AWS_PROFILE` | empty | no | Named profile in a shared AWS config file. When empty, Agora uses the default credential chain: environment, then shared config, then the EC2 instance role. On photon it stays empty, and the instance role supplies the credentials. |
+| `AWS_PROFILE` | empty | no | Named profile in a shared AWS config file. When empty, Agora uses the default credential chain: environment, then shared config, then the EC2 instance role. On an EC2 instance, leave it empty and the instance role supplies the credentials. |
 | `BUCKET_PREFIX` | `agora-` | no | Every room's bucket is named `<prefix><kind>-<uuid>`. The IAM policy (`deploy/iam-policy.json`) is scoped to `arn:aws:s3:::agora-*`, so if you change the prefix, change the policy too. |
 | `STORAGE_DIR` | empty | no | Development only. Uses Poikile's filesystem store in this directory instead of S3. It takes precedence over every S3 setting. |
 | `S3_LOG_BUCKET` | empty | no | Existing bucket that receives S3 server access logs for every room bucket, under the prefix `<bucket>/`. Its name must not start with `BUCKET_PREFIX`, so that the runtime role cannot delete it. Its bucket policy must also allow `logging.s3.amazonaws.com`. |
@@ -55,7 +55,7 @@ In production the environment comes from `/etc/agora/agora.env`, which systemd r
 | `RUN_QUEUE_TTL` | `15m` | no | How long a hosted agent's run may wait for its owner's runner. A run still queued after this, with no runner online for it (or no longer able to run in its room), fails with "no runner was online for @agent". A Go duration (`15m`, `90s`) or a number of minutes; `0` keeps runs queued forever. See [Bring your own agents](remote-agents.md#when-your-runner-is-offline). |
 | `LULL_CHECK_EVERY` | `1m` | no | How often the server looks for teams whose rooms have gone quiet while tasks wait, to wake the team's PM agent ([Teams](teams.md#the-pm-and-lull-checks)). Each team sets its own quiet time (`lull_minutes`). The same pass looks for claimed tasks whose agent has gone idle (`idle_minutes`, [idle checks](teams.md#idle-tasks)). A Go duration or a number of minutes; `0` turns lull and idle checks off. |
 | `ALLOW_SHARED_AGENTS` | `false` | no | `true` lets owners mark agents `shared`, so other people can add them to rooms they own, where they run on the owner's subscription. Off, `shared` is refused, nobody sees or adds anyone else's agents, and agents shared before behave as private. |
-| `DOWNLOADS_DIR` | empty | no | Directory holding `kolo-darwin-arm64`, `kolo-darwin-amd64`, `kolo-linux-arm64` and `kolo-linux-amd64`, served without sign-in at `/downloads/<name>`, with `/downloads/SHA256SUMS` computed by the server. The Run your agents page lists what is there. On photon: `/opt/agora/current/kolo`, which each release brings. Empty serves nothing. |
+| `DOWNLOADS_DIR` | empty | no | Directory holding `kolo-darwin-arm64`, `kolo-darwin-amd64`, `kolo-linux-arm64` and `kolo-linux-amd64`, served without sign-in at `/downloads/<name>`, with `/downloads/SHA256SUMS` computed by the server. The Run your agents page lists what is there. Empty serves nothing. |
 | `VAPID_PUBLIC_KEY` | empty | with push | Web Push: the server's VAPID public key, base64url. See [Web Push](#web-push). |
 | `VAPID_PRIVATE_KEY` | empty | with push | Its private key, base64url. A secret: keep it in the vault. |
 | `VAPID_SUBJECT` | empty | with push | How push services reach the operator: `mailto:you@example.com` or an `https://` URL. |
@@ -66,7 +66,7 @@ In production the environment comes from `/etc/agora/agora.env`, which systemd r
 
 ## Sign-in: embedded or external
 
-**Embedded (`PORTIKO_EMBEDDED=1`), the production setup.** Agora runs Portiko's identity provider in its own process and serves it at `BASE_URL/id`, which is the issuer (`https://agora.sstools.co/id`). At every start it creates the `portiko` schema if needed, runs Portiko's migrations, starts the provider and registers itself as the provider's first-party client (`agora`, redirect `BASE_URL/auth/callback`, back-channel logout, events, post-logout `BASE_URL/`, scopes `openid profile email offline_access`) with a secret derived from `COOKIE_KEY`. Agora's sign-in client talks to the provider in-process, so startup does not depend on the public URL. The WebAuthn relying party is `BASE_URL`'s host, and its origin is `BASE_URL`. [deploy.md §3](deploy.md#3-the-issuer-agoras-own-at-agorasstoolscoid) has the details and the trade-offs.
+**Embedded (`PORTIKO_EMBEDDED=1`), the production setup.** Agora runs Portiko's identity provider in its own process and serves it at `BASE_URL/id`, which is the issuer (`https://agora.sstools.co/id`). At every start it creates the `portiko` schema if needed, runs Portiko's migrations, starts the provider and registers itself as the provider's first-party client (`agora`, redirect `BASE_URL/auth/callback`, back-channel logout, events, post-logout `BASE_URL/`, scopes `openid profile email offline_access`) with a secret derived from `COOKIE_KEY`. Agora's sign-in client talks to the provider in-process, so startup does not depend on the public URL. The WebAuthn relying party is `BASE_URL`'s host, and its origin is `BASE_URL`.
 
 | Variable | Default | Required | Meaning |
 |---|---|---|---|
@@ -83,7 +83,7 @@ In production the environment comes from `/etc/agora/agora.env`, which systemd r
 | `PORTIKO_EMAIL_FROM` | none | with SMTP | From address of sign-in codes and security notices, e.g. `Agora <noreply@sstools.co>`. |
 | `PORTIKO_SMTP_HOST` | none | **yes**, unless `INSECURE=1` | SMTP server, e.g. `email-smtp.us-east-1.amazonaws.com` for SES. Without it (development only) codes are printed to the log. Agora also sends the [evening email](notifications.md#evening-email) through it, and has none without it. |
 | `PORTIKO_SMTP_PORT` | `587` | no | STARTTLS port. |
-| `PORTIKO_SMTP_USERNAME` | none | with SES | SMTP user name: on photon, the SES SMTP credential minted for Agora. |
+| `PORTIKO_SMTP_USERNAME` | none | with SES | SMTP user name, such as an SES SMTP credential made for Agora. |
 | `PORTIKO_SMTP_PASSWORD` | none | with SES | Its password. |
 | `PORTIKO_TRUSTED_PROXIES` | `127.0.0.1,::1` | no | Addresses or CIDRs whose `X-Forwarded-For` the provider's per-IP rate limits believe. The default fits Agora behind Apache on the same host. |
 | `PORTIKO_MAX_EMAILS` | `3` | no | Verified addresses one account may hold (1–10). |
@@ -101,7 +101,7 @@ The build stamps the version (`-X github.com/Kolonnade/Agora/internal/server.Ver
 
 On AWS, Agora never needs an access key:
 
-- **photon** uses the EC2 instance role `opencircuit-web-2026` through IMDSv2. Every service on the box shares that role, as certbot (Route 53) and opencircuit (SES) already do. The Agora grant is an inline policy on the role ([deploy.md §5](deploy.md#5-iam-let-the-instance-role-manage-agora--buckets)).
+- **On EC2**, use the instance role through IMDSv2, with the permissions in `deploy/iam-policy.json` as a policy on the role.
 - **A Mac against real AWS:** set `AWS_PROFILE` to a profile allowed to do what `deploy/iam-policy.json` allows, and use a separate `BUCKET_PREFIX` such as `agora-dev-`. That prefix still matches `agora-*`.
 - **MinIO:** `S3_ENDPOINT`, `S3_ACCESS_KEY` and `S3_SECRET_KEY`.
 
