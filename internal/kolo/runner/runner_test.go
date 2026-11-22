@@ -276,9 +276,25 @@ env > "`+s.argsF+`.env"
 		Timeout:        10 * time.Second,
 		HeartbeatEvery: 50 * time.Millisecond,
 		ClaimWait:      1,
-		Logf:           t.Logf,
+		Logf:           testLogf(t),
 	}
 	return s
+}
+
+// testLogf is t.Logf until the test ends, then silent: a heartbeat or
+// claim goroutine that logs a moment after the test has finished would
+// otherwise panic ("Log in goroutine after … has completed").
+func testLogf(t *testing.T) func(string, ...any) {
+	var mu sync.Mutex
+	done := false
+	t.Cleanup(func() { mu.Lock(); done = true; mu.Unlock() })
+	return func(format string, args ...any) {
+		mu.Lock()
+		defer mu.Unlock()
+		if !done {
+			t.Logf(format, args...)
+		}
+	}
 }
 
 // runOne queues run, serves until it finishes, and returns the finish body.
