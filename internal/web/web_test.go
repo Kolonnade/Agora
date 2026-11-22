@@ -111,7 +111,7 @@ func newEnvWith(t *testing.T, o envOpts) *env {
 		return &authz.Principal{MemberID: m.ID, Handle: m.Handle, Name: m.Name, IsAdmin: m.IsAdmin}
 	}
 	a := api.New(api.Config{Store: st, Assets: as, Log: log, BaseURL: testBase, Sessions: principal, AllowSharedAgents: o.AllowShared, PushKey: o.PushKey})
-	ui, err := New(Config{Store: st, API: a, BaseURL: testBase, Log: log, AllowSharedAgents: o.AllowShared, DownloadsDir: o.DownloadsDir,
+	ui, err := New(Config{Store: st, API: a, BaseURL: testBase, Log: log, Version: "test-build", AllowSharedAgents: o.AllowShared, DownloadsDir: o.DownloadsDir,
 		RunQueueTTL: 15 * time.Minute, PushKey: o.PushKey, EmailOn: o.EmailOn, DigestKey: testDigestKey})
 	if err != nil {
 		t.Fatal(err)

@@ -34,7 +34,7 @@ mkdir -p "$OUT"
 say()  { printf '==> %s\n' "$*"; }
 fail() { printf '!! %s\n' "$*" >&2; exit 1; }
 
-AGORA_PID="" FWD_PID="" TART_PID="" LEASE_ID="" VM_UP=0 DB_MADE=0
+FWD_PID="" TART_PID="" LEASE_ID="" VM_UP=0 DB_MADE=0
 cleanup() {
     local rc=$?
     trap - EXIT INT TERM
@@ -44,8 +44,8 @@ cleanup() {
         tart delete "$CLONE" >/dev/null 2>&1 || true
     fi
     [[ -n "$TART_PID" ]] && { kill "$TART_PID" 2>/dev/null || true; }
-    [[ -n "$FWD_PID" ]] && { kill "$FWD_PID" 2>/dev/null || true; }
-    [[ -n "$AGORA_PID" ]] && { kill "$AGORA_PID" 2>/dev/null || true; wait "$AGORA_PID" 2>/dev/null || true; }
+    [[ -n "$FWD_PID" ]] && { kill "$FWD_PID" 2>/dev/null || true; wait "$FWD_PID" 2>/dev/null || true; }
+    [[ -f "$WORK/agora.pid" ]] && { kill "$(cat "$WORK/agora.pid")" 2>/dev/null || true; sleep 0.3; }
     (( DB_MADE )) && { dropdb --if-exists "$DB" >/dev/null 2>&1 || true; }
     cp "$WORK/agora.log" "$OUT/agora.log" 2>/dev/null || true
     rm -rf "$WORK"
@@ -92,7 +92,10 @@ fi
 PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 BASE="http://localhost:$PORT"
 say "Agora from the working tree on $BASE (database $DB)"
-( cd "$ROOT" && go build -o "$WORK/agora" ./cmd/agora )
+# Real versions (not "dev"), so the stale-tab check (0080) is on; the
+# "-next" build is what scripts/ui/redeploy.sh switches to mid-test.
+( cd "$ROOT" && go build -ldflags "-X github.com/Kolonnade/Agora/internal/server.Version=ui-$RUN" -o "$WORK/agora" ./cmd/agora )
+( cd "$ROOT" && go build -ldflags "-X github.com/Kolonnade/Agora/internal/server.Version=ui-$RUN-next" -o "$WORK/agora-next" ./cmd/agora )
 createdb "$DB"; DB_MADE=1
 mkdir -p "$WORK/storage"
 cat > "$WORK/env" <<EOF
@@ -111,7 +114,7 @@ STORAGE_DIR=$WORK/storage
 SIGNUP=open
 EOF
 ( set -a; . "$WORK/env"; set +a; exec "$WORK/agora" serve ) > "$WORK/agora.log" 2>&1 &
-AGORA_PID=$!
+echo $! > "$WORK/agora.pid"
 for _ in $(seq 1 100); do curl -fs "$BASE/healthz" >/dev/null 2>&1 && break; sleep 0.1; done
 curl -fs "$BASE/healthz" >/dev/null || { tail -20 "$WORK/agora.log" >&2; fail "Agora did not start"; }
 
@@ -125,7 +128,7 @@ FAILED=0
 # ---- Chromium ---------------------------------------------------------------
 
 say "Chromium: desktop and phone ($CHROME_BIN)"
-if node "$ROOT/scripts/ui/chromium.mjs" "$CHROME_BIN" "$BASE" "$WORK/seed.json" "$OUT/chromium"; then
+if AGORA_REDEPLOY="$ROOT/scripts/ui/redeploy.sh $WORK $BASE" node "$ROOT/scripts/ui/chromium.mjs" "$CHROME_BIN" "$BASE" "$WORK/seed.json" "$OUT/chromium"; then
     RESULTS+=("chromium passed")
 else
     RESULTS+=("chromium FAILED"); FAILED=1

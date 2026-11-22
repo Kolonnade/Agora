@@ -120,6 +120,9 @@ func New(cfg Config) (*UI, error) {
 
 	funcs := template.FuncMap{
 		"icon":   u.icon,
+		// build is the running version, on every page as
+		// <meta name="agora-build">, for the stale-tab check (0080).
+		"build": func() string { return u.cfg.Version },
 		"asset":  func(p string) string { return "/static/" + p + "?v=" + u.staticV },
 		"plural": plural,
 		"size":   humanSize,

@@ -86,3 +86,14 @@ func TestMessageAndThreadLinks(t *testing.T) {
 		}
 	}
 }
+
+// Every page names the build that rendered it, for the stale-tab check
+// (0080).
+func TestPagesNameTheirBuild(t *testing.T) {
+	e := newEnv(t)
+	for _, path := range []string{"/search", "/r/" + e.createRoom(e.alex, "core")} {
+		if body := e.get(path, e.alex).Body.String(); !strings.Contains(body, `<meta name="agora-build" content="test-build">`) {
+			t.Fatalf("%s has no build meta: %s", path, clip(body))
+		}
+	}
+}

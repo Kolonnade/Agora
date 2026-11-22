@@ -2425,6 +2425,122 @@
     });
   }
 
+  // ── stale tab after a deploy (0080) ────────────────────────────────────
+  // The page says which build rendered it (<meta name="agora-build">); the
+  // live stream's hello says which build is serving now. A deploy restarts
+  // the server, the stream reconnects, and a different build means this
+  // tab runs old code. Hidden or idle: reload. Busy (text being typed,
+  // unsaved changes, files attached): show a bar, and reload the next time
+  // the tab comes back idle. Never under someone typing. Other tabs learn
+  // the new build through localStorage; tabs without a stream ask /healthz
+  // at most once an hour when they become visible.
+  var BUILD_KEY = 'agora.build.seen';
+  var BUILD_CHECKED_KEY = 'agora.build.checked';
+  var BUILD_TRIED_KEY = 'agora.build.reloaded';
+  var buildLoadedAt = Date.now();
+  var staleBuild = null;
+  var buildReloading = false;
+  function runningBuild() {
+    var m = $('meta[name="agora-build"]');
+    var v = m ? attr(m, 'content') : '';
+    return v && v !== 'dev' ? v : '';
+  }
+  function keep(area, k, v) { try { window[area].setItem(k, v); } catch (e) {} }
+  function recall(area, k) { try { return window[area].getItem(k); } catch (e) { return null; } }
+  function unsaved() {
+    // Focus alone isn't busy (a room focuses its composer on load); a
+    // focused field with text in it is.
+    var a = d.activeElement;
+    if (a && a.isContentEditable && a.textContent) { return true; }
+    if (a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && !/^(button|submit|reset|checkbox|radio|file|hidden|image|range|color)$/.test(a.type))) && a.value) { return true; }
+    var files = $('[data-files]');
+    if (files && !files.hidden && files.children.length) { return true; }
+    var els = $$('textarea, input, select');
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (el.type === 'hidden' || el.type === 'submit' || el.type === 'button') { continue; }
+      if (el.type === 'file') { if (el.files && el.files.length) { return true; } continue; }
+      if (el.type === 'checkbox' || el.type === 'radio') { if (el.checked !== el.defaultChecked) { return true; } continue; }
+      if (el.tagName === 'SELECT') {
+        for (var j = 0; j < el.options.length; j++) { if (el.options[j].selected !== el.options[j].defaultSelected) { return true; } }
+        continue;
+      }
+      if (el.value !== el.defaultValue) { return true; }
+    }
+    return false;
+  }
+  function reloadForBuild() {
+    if (buildReloading) { return; }
+    // Once per build per tab: if the page still says the old build after a
+    // reload (a cache in the way), show the bar rather than loop.
+    if (recall('sessionStorage', BUILD_TRIED_KEY) === staleBuild) { showBuildBar(); return; }
+    keep('sessionStorage', BUILD_TRIED_KEY, staleBuild);
+    buildReloading = true;
+    window.location.reload();
+  }
+  function showBuildBar() {
+    if ($('#update-bar')) { return; }
+    var bar = d.createElement('div');
+    bar.id = 'update-bar';
+    bar.className = 'update-bar';
+    bar.setAttribute('role', 'status');
+    var msg = d.createElement('span');
+    msg.textContent = 'Agora was updated.';
+    var btn = d.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-sm';
+    btn.textContent = 'Reload';
+    on(btn, 'click', function () {
+      keep('sessionStorage', BUILD_TRIED_KEY, '');
+      buildReloading = true;
+      window.location.reload();
+    });
+    bar.appendChild(msg);
+    bar.appendChild(btn);
+    d.body.appendChild(bar);
+  }
+  function actOnStale() {
+    if (!staleBuild) { return; }
+    if (d.hidden || !unsaved()) { reloadForBuild(); } else { showBuildBar(); }
+  }
+  // noticeBuild takes a build the server reported (fromServer) or another
+  // tab saw.
+  function noticeBuild(build, fromServer) {
+    var running = runningBuild();
+    if (!running || !build || build === 'dev') { return; }
+    if (fromServer) { keep('localStorage', BUILD_KEY, JSON.stringify({ build: build, at: Date.now() })); }
+    if (build === running) { return; }
+    staleBuild = build;
+    actOnStale();
+  }
+  function checkBuild() {
+    if (!runningBuild() || typeof window.fetch !== 'function') { return; }
+    var last = parseInt(recall('localStorage', BUILD_CHECKED_KEY), 10) || 0;
+    var now = Date.now();
+    if (last && last <= now && now - last < 3600000) { return; }
+    keep('localStorage', BUILD_CHECKED_KEY, String(now));
+    window.fetch('/healthz', { cache: 'no-store', credentials: 'same-origin' }).then(function (r) {
+      return r.ok ? r.text() : '';
+    }).then(function (t) {
+      var m = /^ok (\S+)/.exec(t || '');
+      if (m) { noticeBuild(m[1], true); }
+    }, function () {});
+  }
+  function seenElsewhere() {
+    var seen = null;
+    try { seen = JSON.parse(recall('localStorage', BUILD_KEY) || 'null'); } catch (err) {}
+    if (seen && seen.at > buildLoadedAt) { noticeBuild(seen.build, false); }
+  }
+  on(window, 'storage', function (e) {
+    if (e.key === BUILD_KEY && e.newValue) { seenElsewhere(); }
+  });
+  on(d, 'visibilitychange', function () {
+    if (staleBuild) { actOnStale(); return; }
+    if (d.hidden) { return; }
+    seenElsewhere();
+    if (!staleBuild) { checkBuild(); }
+  });
+
   // ── the live stream ────────────────────────────────────────────────────
   function handle(ev) {
     var data = ev.data || {};
@@ -2605,7 +2721,7 @@
       try { ev = JSON.parse(msg.data); } catch (e) { return; }
       if (!ev) { return; }
       if (typeof ev.cursor === 'number' && ev.cursor > cursor) { cursor = ev.cursor; }
-      if (ev.type === 'hello') { retry = 0; showStatus(false); loadActiveRuns(); sendPresence(); return; }
+      if (ev.type === 'hello') { retry = 0; showStatus(false); loadActiveRuns(); sendPresence(); noticeBuild(ev.build, true); return; }
       try { handle(ev); } catch (e) {}
     };
     sock.onclose = function () {

@@ -35,6 +35,9 @@ type Hub struct {
 	RecheckEvery time.Duration
 	// Origins allowed for browser WebSocket connections.
 	Origins []string
+	// Build is the running server's version, sent in every hello so an open
+	// tab that reconnects after a deploy learns it is stale (0080).
+	Build string
 }
 
 // New returns a hub. Call Run to start listening.
@@ -266,7 +269,7 @@ func (h *Hub) serve(ctx context.Context, c *websocket.Conn, f *filter, since int
 	if since <= 0 {
 		last = head
 	}
-	if !send(map[string]any{"type": "hello", "cursor": last, "member": f.p.Handle, "key": f.p.KeyLabel}) {
+	if !send(map[string]any{"type": "hello", "cursor": last, "member": f.p.Handle, "key": f.p.KeyLabel, "build": h.Build}) {
 		return
 	}
 	// Replay anything after the client's cursor. Live events that arrive

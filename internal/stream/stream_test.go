@@ -23,6 +23,7 @@ type event struct {
 	Type   string          `json:"type"`
 	Room   string          `json:"room"`
 	Data   json.RawMessage `json:"data"`
+	Build  string          `json:"build"`
 }
 
 // conn pumps frames into a channel: a websocket Read whose context expires
@@ -127,6 +128,19 @@ func types(evs []event) []string {
 		out = append(out, e.Type)
 	}
 	return out
+}
+
+// The hello names the running build, so an open tab that reconnects after a
+// deploy learns it runs old code (0080).
+func TestStreamHelloNamesTheBuild(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	e.Hub.Build = "abc1234"
+	alex := e.Member("alex")
+	_, secret := e.AgentKey(alex, "fizz")
+	_, hello := dial(t, e, e.Bearer(secret), "")
+	if hello.Build != "abc1234" {
+		t.Fatalf("hello build %q, want abc1234", hello.Build)
+	}
 }
 
 func TestStreamKeyInboxByDefaultAndFirehose(t *testing.T) {

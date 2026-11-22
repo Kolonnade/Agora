@@ -159,6 +159,7 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 	hub := stream.New(st, log)
 	hub.Origins = []string{hostOf(c.BaseURL)}
 	hub.Recheck = s.recheck
+	hub.Build = Version
 	s.Hub = hub
 
 	if c.System1URL != "" {

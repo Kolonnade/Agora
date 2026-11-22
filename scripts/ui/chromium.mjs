@@ -16,7 +16,7 @@
 // Run through scripts/ui-test.sh, which starts Agora and seeds it:
 //   node scripts/ui/chromium.mjs <chrome> <agora base URL> <seed.json> <screenshot dir>
 // Node 22 or later (built-in WebSocket and fetch). No other dependencies.
-import { spawn } from 'node:child_process';
+import { execSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -36,6 +36,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const done = code => { try { chrome.kill(); } catch {} setTimeout(() => { try { rmSync(profile, { recursive: true, force: true }); } catch {} process.exit(code); }, 300); };
 
 let ws, seq = 0;
+const listeners = []; // DevTools events (method, params)
 const pending = new Map();
 let failures = 0;
 const check = (ok, what, got) => {
@@ -162,7 +163,12 @@ async function connect() {
 try {
   ws = new WebSocket(await connect());
   await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
-  ws.onmessage = m => { const j = JSON.parse(m.data); const p = j.id && pending.get(j.id); if (p) { pending.delete(j.id); p.res(j); } };
+  ws.onmessage = m => {
+    const j = JSON.parse(m.data);
+    const p = j.id && pending.get(j.id);
+    if (p) { pending.delete(j.id); p.res(j); return; }
+    if (j.method) for (const f of [...listeners]) f(j);
+  };
   await send('Page.enable'); await send('Runtime.enable'); await send('Network.enable');
   await send('Page.addScriptToEvaluateOnNewDocument', { source: fakeViewport });
   for (const c of seed.cookies) await send('Network.setCookie', { name: c.name, value: c.value, url: BASE });
@@ -203,6 +209,40 @@ try {
   check(await atPath(`/r/${BUSY.slug}`), `the sidebar opens #${BUSY.slug}`, await ev('location.pathname'));
   check(await listHas('Message 40.'), 'the busy room shows its newest message', null);
   await shot('desktop-room');
+
+  // ---- a stale tab after a deploy (0080) ---------------------------------
+  console.log('desktop: an open tab moves to a new build');
+  const build = await ev(`document.querySelector('meta[name="agora-build"]').content`);
+  check(!!build && build !== 'dev', 'the page names its build', build);
+  // A deploy while the tab is open and idle: the server restarts on the
+  // next build, the stream reconnects, and the tab moves onto it by itself.
+  if (process.env.AGORA_REDEPLOY) {
+    await go(`/r/${QUIET.slug}`);
+    await ev('(() => { window.__beforeDeploy = 1; return true; })()');
+    execSync(process.env.AGORA_REDEPLOY, { stdio: 'inherit' });
+    const next = (await (await fetch(`${BASE}/healthz`)).text()).replace(/^ok /, '').trim();
+    check(next === build + '-next', 'the server now runs the next build', next);
+    check(await waitFor(`window.__beforeDeploy === undefined && document.querySelector('meta[name="agora-build"]').content === ${JSON.stringify(next)}`, 30000),
+      'an idle open tab reloads onto the new build by itself', await ev(`document.querySelector('meta[name="agora-build"]').content`));
+  } else {
+    console.log('  skip  redeploy (no AGORA_REDEPLOY)');
+  }
+  // Busy: text in the composer. Another tab has seen a newer build; this
+  // one offers a reload and keeps the text.
+  await waitFor(`document.readyState === 'complete'`);
+  await press('form.composer textarea');
+  await send('Input.insertText', { text: 'half-typed thought' });
+  await ev(`(() => { window.__notReloaded = 1;
+    localStorage.setItem('agora.build.seen', JSON.stringify({ build: 'next-build', at: Date.now() }));
+    window.dispatchEvent(new StorageEvent('storage', { key: 'agora.build.seen', newValue: localStorage.getItem('agora.build.seen') }));
+    return true; })()`);
+  check(await waitFor(`!!document.querySelector('#update-bar') && !document.querySelector('#update-bar').hidden`, 3000), 'a busy tab shows "Agora was updated" instead of reloading', null);
+  check(await ev(`window.__notReloaded === 1 && document.querySelector('form.composer textarea').value === 'half-typed thought'`), 'the typed text is still there', null);
+  await shot('desktop-update-bar');
+  await ev(`(() => { const t = document.querySelector('form.composer textarea'); t.value = ''; t.dispatchEvent(new Event('input', { bubbles: true })); t.blur(); return true; })()`);
+  await press('#update-bar button');
+  check(await waitFor(`window.__notReloaded === undefined && document.readyState === 'complete'`, 10000), 'Reload reloads the tab', null);
+  check(await ev(`!document.querySelector('#update-bar')`), 'the fresh tab shows no bar', null);
 
   // ---- phone -------------------------------------------------------------
   console.log('phone: open a room from the menu, type and send');
