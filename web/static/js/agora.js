@@ -150,16 +150,14 @@
   });
 
   // ── search shortcut ────────────────────────────────────────────────────
-  // "/" (outside a text field) or Cmd/Ctrl+K focuses the search box: the
-  // search page's own field, else the sidebar's; on a phone, where the
-  // sidebar is hidden, it opens the search page.
+  // "/" (outside a text field) focuses the search box: the search page's
+  // own field, else the sidebar's; on a phone, where the sidebar is hidden,
+  // it opens the search page. Cmd/Ctrl+K is the quick switcher's (0052).
   on(d, 'keydown', function (e) {
     var k = e.key || '';
-    var slash = k === '/' && !e.metaKey && !e.ctrlKey && !e.altKey;
-    var cmdK = (k === 'k' || k === 'K') && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey;
-    if (!slash && !cmdK) { return; }
+    if (k !== '/' || e.metaKey || e.ctrlKey || e.altKey) { return; }
     var t = e.target;
-    if (slash && t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) { return; }
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) { return; }
     var box = $('[data-search-page-input]') || $('[data-search-input]');
     e.preventDefault();
     if (!box || box.offsetParent === null) {
@@ -169,6 +167,291 @@
     box.focus();
     if (box.select) { box.select(); }
   });
+
+  // ── quick switcher (0052) ──────────────────────────────────────────────
+  // Cmd+K (Apple) or Ctrl+K (elsewhere), or the sidebar's "Jump to…"
+  // button, opens a dialog listing the viewer's rooms from the sidebar
+  // already on the page (no request; the stream keeps that list current).
+  // Typing narrows it with the ranking of rankRooms in internal/web/jump.go:
+  // keep the two in step. Recently visited rooms are kept in localStorage.
+  // Without script the button is a link to /jump?q=.
+  var apple = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || '');
+  var jumpKeyLabel = apple ? '⌘K' : 'Ctrl+K';
+  var RECENT_KEY = 'agora.jump.recent';
+  each($$('[data-jump-open]'), function (btn) {
+    btn.setAttribute('title', 'Jump to… (' + jumpKeyLabel + ')');
+    btn.setAttribute('aria-keyshortcuts', apple ? 'Meta+K' : 'Control+K');
+  });
+
+  function jumpStore() { try { return window.localStorage || null; } catch (e) { return null; } }
+  function jumpRecent() {
+    var ls = jumpStore(), list = [];
+    try { list = JSON.parse((ls && ls.getItem(RECENT_KEY)) || '[]') || []; } catch (e) { list = []; }
+    return Object.prototype.toString.call(list) === '[object Array]' ? list : [];
+  }
+  (function recordVisit() {
+    var cur = attr($('#shell'), 'data-room');
+    var ls = jumpStore();
+    if (!cur || !ls) { return; }
+    var list = jumpRecent(), out = [cur];
+    for (var i = 0; i < list.length && out.length < 20; i++) {
+      if (list[i] !== cur && typeof list[i] === 'string') { out.push(list[i]); }
+    }
+    try { ls.setItem(RECENT_KEY, JSON.stringify(out)); } catch (e) {}
+  })();
+
+  function jumpFold(s) {
+    s = String(s || '');
+    if (s.normalize) { s = s.normalize('NFD').replace(/[̀-ͯ]/g, ''); }
+    return s.toLowerCase();
+  }
+  // Match tiers, best first, as in jump.go: prefix, word start, substring,
+  // fuzzy (letters in order); 4 is no match.
+  function jumpTier(s, q) {
+    if (!q || s.indexOf(q) === 0) { return 0; }
+    var i = s.indexOf(q);
+    if (i >= 0) {
+      for (; i >= 0; i = s.indexOf(q, i + 1)) {
+        if (i > 0 && /[ \-_.\/:#(\[]/.test(s.charAt(i - 1))) { return 1; }
+      }
+      return 2;
+    }
+    var j = 0;
+    for (var k = 0; k < s.length && j < q.length; k++) { if (s.charAt(k) === q.charAt(j)) { j++; } }
+    return j === q.length ? 3 : 4;
+  }
+  function jumpRooms() {
+    var out = [];
+    each($$('#room-list-wrap a.room-link'), function (a) {
+      out.push({
+        slug: attr(a, 'data-slug'), name: roomNameOf(a), team: attr(a, 'data-team'),
+        retired: attr(a, 'data-retired') === '1', href: attr(a, 'href'),
+        unread: parseInt(attr(a, 'data-unread'), 10) || 0, mentions: parseInt(attr(a, 'data-mentions'), 10) || 0,
+        current: attr(a, 'aria-current') === 'page'
+      });
+    });
+    return out;
+  }
+  function roomNameOf(a) { var n = $('.room-name', a); return n ? n.textContent : ''; }
+  function jumpRank(rooms, q, recent) {
+    q = jumpFold(String(q).replace(/^\s*#?/, '').replace(/^\s+|\s+$/g, ''));
+    var pos = {}, out = [];
+    for (var i = 0; i < recent.length; i++) { if (!(recent[i] in pos)) { pos[recent[i]] = i; } }
+    each(rooms, function (r) {
+      r.tier = Math.min(jumpTier(jumpFold(r.name), q), jumpTier(jumpFold(r.slug), q));
+      if (r.tier === 4) { return; }
+      // The room you're in isn't somewhere to jump to "recently".
+      r.recent = (r.slug in pos && !r.current) ? pos[r.slug] : -1;
+      r.key = jumpFold(r.name);
+      out.push(r);
+    });
+    out.sort(function (a, b) {
+      if (a.tier !== b.tier) { return a.tier - b.tier; }
+      if ((a.recent >= 0) !== (b.recent >= 0)) { return a.recent >= 0 ? -1 : 1; }
+      if (a.recent !== b.recent) { return a.recent - b.recent; }
+      if (a.retired !== b.retired) { return a.retired ? 1 : -1; }
+      if ((a.mentions > 0) !== (b.mentions > 0)) { return a.mentions > 0 ? -1 : 1; }
+      if ((a.unread > 0) !== (b.unread > 0)) { return a.unread > 0 ? -1 : 1; }
+      if (a.current !== b.current) { return a.current ? 1 : -1; }
+      return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+    });
+    return out.slice(0, 50);
+  }
+
+  var jump = null; // the dialog's elements, built on first open
+  function jumpBuild() {
+    var back = d.createElement('div');
+    back.className = 'jump-backdrop';
+    back.hidden = true;
+    var box = d.createElement('div');
+    box.className = 'jump';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    box.setAttribute('aria-label', 'Jump to a room');
+    var input = d.createElement('input');
+    input.className = 'jump-input';
+    input.type = 'text';
+    input.id = 'jump-input';
+    input.setAttribute('role', 'combobox');
+    input.setAttribute('aria-autocomplete', 'list');
+    input.setAttribute('aria-expanded', 'true');
+    input.setAttribute('aria-controls', 'jump-list');
+    input.setAttribute('aria-label', 'Jump to a room');
+    input.setAttribute('autocomplete', 'off');
+    input.setAttribute('autocapitalize', 'off');
+    input.setAttribute('spellcheck', 'false');
+    input.placeholder = 'Jump to…';
+    var head = d.createElement('div');
+    head.className = 'jump-head';
+    var kbd = d.createElement('kbd');
+    kbd.className = 'jump-key hide-phone';
+    kbd.textContent = 'esc';
+    kbd.setAttribute('aria-hidden', 'true');
+    var close = d.createElement('button');
+    close.type = 'button';
+    close.className = 'btn btn-sm only-phone';
+    close.textContent = 'Cancel';
+    head.appendChild(input);
+    head.appendChild(kbd);
+    head.appendChild(close);
+    var list = d.createElement('ul');
+    list.className = 'jump-list';
+    list.id = 'jump-list';
+    list.setAttribute('role', 'listbox');
+    list.setAttribute('aria-label', 'Rooms');
+    var foot = d.createElement('p');
+    foot.className = 'jump-foot text-faint text-sm hide-phone';
+    foot.textContent = '↑↓ to move, Enter to open, ' + (apple ? '⌘' : 'Ctrl+') + 'Enter for a new tab';
+    box.appendChild(head);
+    box.appendChild(list);
+    box.appendChild(foot);
+    back.appendChild(box);
+    d.body.appendChild(back);
+    jump = { back: back, box: box, input: input, list: list, rows: [], sel: 0, prev: null };
+    on(input, 'input', jumpRender);
+    on(input, 'keydown', jumpKey);
+    on(close, 'click', jumpClose);
+    on(back, 'mousedown', function (e) { if (e.target === back) { e.preventDefault(); jumpClose(); } });
+    on(list, 'mousemove', function (e) {
+      var li = jumpRowOf(e.target);
+      if (li && li.jumpIndex !== jump.sel) { jumpSelect(li.jumpIndex, false); }
+    });
+    on(list, 'mousedown', function (e) { e.preventDefault(); }); // keep focus in the field
+    on(list, 'click', function (e) {
+      var li = jumpRowOf(e.target);
+      if (li) { jumpGo(li.jumpIndex, e.metaKey || e.ctrlKey); }
+    });
+  }
+  function jumpRowOf(el) {
+    while (el && el !== jump.list) { if (el.jumpIndex !== undefined) { return el; } el = el.parentNode; }
+    return null;
+  }
+  function jumpRender() {
+    var q = jump.input.value;
+    var rows = jumpRank(jumpRooms(), q, jumpRecent());
+    var trimmed = q.replace(/^\s+|\s+$/g, '');
+    if (trimmed) { rows.push({ search: true, href: '/search?q=' + enc(trimmed), q: trimmed }); }
+    jump.rows = rows;
+    while (jump.list.firstChild) { jump.list.removeChild(jump.list.firstChild); }
+    if (!rows.length) {
+      var none = d.createElement('li');
+      none.className = 'jump-empty text-muted';
+      none.textContent = 'No rooms yet.';
+      jump.list.appendChild(none);
+    }
+    each(rows, function (r, i) {
+      var li = d.createElement('li');
+      li.id = 'jump-opt-' + i;
+      li.className = 'jump-row' + (r.search ? ' jump-row-search' : '') + (r.retired ? ' is-retired' : '');
+      li.setAttribute('role', 'option');
+      li.jumpIndex = i;
+      var name = d.createElement('span');
+      name.className = 'jump-name';
+      if (r.search) {
+        name.textContent = 'Search messages for “' + r.q + '”';
+        li.appendChild(name);
+      } else {
+        name.textContent = '# ' + r.name;
+        li.appendChild(name);
+        if (r.team) { var t = d.createElement('span'); t.className = 'jump-team'; t.textContent = r.team; li.appendChild(t); }
+        if (r.retired) { var tag = d.createElement('span'); tag.className = 'tag'; tag.textContent = 'Retired'; li.appendChild(tag); }
+        if (r.mentions || r.unread) {
+          var c = d.createElement('span');
+          var sr = d.createElement('span');
+          sr.className = 'sr-only';
+          c.className = r.mentions ? 'count count-mention' : 'count';
+          c.appendChild(d.createTextNode(r.mentions ? '@' + r.mentions : String(r.unread)));
+          sr.textContent = r.mentions ? ' mentions' : ' unread';
+          c.appendChild(sr);
+          li.appendChild(c);
+        }
+      }
+      jump.list.appendChild(li);
+    });
+    jumpSelect(0, true);
+  }
+  function jumpSelect(i, scroll) {
+    var n = jump.rows.length;
+    if (!n) { jump.input.removeAttribute('aria-activedescendant'); return; }
+    jump.sel = (i + n) % n;
+    each($$('.jump-row', jump.list), function (li) {
+      var on_ = li.jumpIndex === jump.sel;
+      li.setAttribute('aria-selected', on_ ? 'true' : 'false');
+      li.className = li.className.replace(/\s*is-selected/g, '') + (on_ ? ' is-selected' : '');
+      if (on_ && scroll && li.scrollIntoView) {
+        var lt = li.offsetTop, lb = lt + li.offsetHeight, st = jump.list.scrollTop, sb = st + jump.list.clientHeight;
+        if (lt < st) { jump.list.scrollTop = lt; } else if (lb > sb) { jump.list.scrollTop = lb - jump.list.clientHeight; }
+      }
+    });
+    jump.input.setAttribute('aria-activedescendant', 'jump-opt-' + jump.sel);
+  }
+  function jumpGo(i, newTab) {
+    var r = jump.rows[i];
+    if (!r) { return; }
+    if (newTab) {
+      window.open(r.href, '_blank');
+      jumpClose();
+      return;
+    }
+    window.location.href = r.href;
+  }
+  function jumpKey(e) {
+    var k = e.key || '';
+    var ctrlOnly = e.ctrlKey && !e.metaKey && !e.altKey;
+    if (k === 'ArrowDown' || k === 'Down' || (ctrlOnly && (k === 'n' || k === 'N'))) {
+      e.preventDefault(); jumpSelect(jump.sel + 1, true);
+    } else if (k === 'ArrowUp' || k === 'Up' || (ctrlOnly && (k === 'p' || k === 'P'))) {
+      e.preventDefault(); jumpSelect(jump.sel - 1, true);
+    } else if (k === 'Enter' || e.keyCode === 13) {
+      if (e.isComposing) { return; }
+      e.preventDefault(); jumpGo(jump.sel, e.metaKey || e.ctrlKey);
+    } else if (k === 'Escape' || k === 'Esc' || e.keyCode === 27) {
+      e.preventDefault(); e.stopPropagation(); jumpClose();
+    } else if (k === 'Tab') {
+      e.preventDefault(); // the field is the dialog's only stop
+    }
+  }
+  function jumpIsOpen() { return !!(jump && !jump.back.hidden); }
+  function jumpOpen() {
+    if (!jump) { jumpBuild(); }
+    if (jumpIsOpen()) { jump.input.focus(); jump.input.select(); return; }
+    jump.prev = d.activeElement;
+    closeSidebar();
+    jump.input.value = '';
+    jumpRender();
+    jump.back.hidden = false;
+    d.documentElement.className += ' jump-open';
+    jump.input.focus();
+  }
+  function jumpClose() {
+    if (!jumpIsOpen()) { return; }
+    jump.back.hidden = true;
+    d.documentElement.className = d.documentElement.className.replace(/\s*jump-open/g, '');
+    var p = jump.prev;
+    jump.prev = null;
+    if (p && p.focus && p !== d.body) { try { p.focus(); } catch (e) {} }
+  }
+  // Capture phase, so it works while the composer (or anything else) has
+  // focus and overrides the browser's own Ctrl+K.
+  d.addEventListener('keydown', function (e) {
+    var k = e.key || '';
+    if ((k !== 'k' && k !== 'K' && e.keyCode !== 75) || e.altKey || e.shiftKey) { return; }
+    if (apple ? !(e.metaKey && !e.ctrlKey) : !(e.ctrlKey && !e.metaKey)) { return; }
+    if (!$('#room-list-wrap')) { return; } // not a signed-in page
+    e.preventDefault();
+    e.stopPropagation();
+    jumpOpen();
+  }, true);
+  each($$('[data-jump-open]'), function (btn) {
+    on(btn, 'click', function (e) {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) { return; }
+      e.preventDefault();
+      jumpOpen();
+    });
+  });
+  // Rooms added or removed over the stream swap the sidebar's list; an
+  // open dialog follows it.
+  function jumpRefresh() { if (jumpIsOpen()) { jumpRender(); } }
 
   // ── copy buttons ───────────────────────────────────────────────────────
   each($$('[data-copy]'), function (btn) {
@@ -1322,6 +1605,7 @@
         var fresh = $('#room-list-wrap', tmp);
         var cur = $('#room-list-wrap');
         if (fresh && cur) { cur.parentNode.replaceChild(fresh, cur); }
+        jumpRefresh();
       });
     }, 300);
   }
