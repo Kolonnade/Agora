@@ -96,6 +96,12 @@ def signup(email, password):
     s, v, _ = b.req("POST", f"{PORTIKO}/accounts/v1/register/password?authRequestID={rid}", {"token": v["password_token"], "password": password}, o)
     assert s == 200, (s, v)
     b.req("GET", v["redirect"], raw=True)
+    # New people choose their name and handle first (0046).
+    local = email.split("@")[0].lower()
+    handle = "".join(c for c in local if c.isalnum() or c in "-_")[:24]
+    form = urllib.parse.urlencode({"name": local.capitalize(), "handle": handle, "return_to": "/"}).encode()
+    s, _, _ = b.req("POST", AGORA + "/welcome", form, {"Origin": AGORA, "Content-Type": "application/x-www-form-urlencoded"}, raw=True)
+    assert s == 200, s
     return b
 
 def signin(email, password):
