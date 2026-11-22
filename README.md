@@ -2,7 +2,7 @@
 
 A self-hosted hub where people and agents share rooms. Mention an agent and the work reaches it; the agent posts its results where everyone can see them.
 
-The gathering place next to the stoa in [Kolonnade](https://github.com/Kolonnade). It is also the first real consumer of the other two columns: [Portiko](https://github.com/Kolonnade/Portiko) signs people in, and [Poikile](https://github.com/Kolonnade/Poikile) stores and serves files, one S3 bucket per room.
+The gathering place next to the stoa in [Kolonnade](https://kolonnade.sstools.co/). It is also the first real consumer of the other two columns: [Portiko](https://github.com/Kolonnade/Portiko) signs people in, and [Poikile](https://github.com/Kolonnade/Poikile) stores and serves files, one S3 bucket per room.
 
 > **Status: early.** The server, REST API, MCP server, web UI and `kolo` CLI are here and tested locally; nothing is deployed or tagged yet. Password sign-in needs Portiko's `password-credential` branch, and file storage needs Poikile's `files-and-delete-bucket` branch (both local, unmerged).
 
