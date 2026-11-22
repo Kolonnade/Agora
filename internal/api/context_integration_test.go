@@ -255,3 +255,32 @@ func TestRunContextTasksOrder(t *testing.T) {
 		t.Fatalf("%d tasks, first %q", len(c.Run.Tasks), c.Run.Tasks[0].Title)
 	}
 }
+
+// A room of the team pending deletion (0032) is hidden, its tasks too: they
+// leave the run's context, as they leave list_tasks.
+func TestRunContextTasksPendingRoom(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	brennan := e.Member("brennan")
+	core := e.Room(brennan, "Core")
+	side := e.Room(brennan, "Side")
+	b := e.As(brennan)
+	createAgent(t, b, map[string]any{"handle": "elliot", "runtime": "claude"})
+	b.Do("POST", "/api/v1/rooms/"+core.Slug+"/members", map[string]string{"member": "elliot"}).Expect(t, http.StatusOK)
+	team := e.Team(brennan, core)
+	b.Do("PATCH", "/api/v1/rooms/"+side.Slug, map[string]any{"team": team.Slug}).Expect(t, http.StatusOK)
+	newTask(t, b, map[string]any{"room": core.Slug, "title": "In core"})
+	newTask(t, b, map[string]any{"room": side.Slug, "title": "In side"})
+	_, rs := e.Key(brennan, api.KeyRequest{Label: "mac", Preset: "runner"})
+	runner := e.Bearer(rs)
+	b.Post(core.Slug, "@elliot status?")
+	c := claimRecent(t, runner)
+	if len(c.Run.Tasks) != 2 {
+		t.Fatalf("before: %d tasks", len(c.Run.Tasks))
+	}
+	runner.Do("POST", "/api/v1/runner/runs/"+c.Run.ID+"/finish", map[string]any{"status": "done"}).Expect(t, http.StatusOK)
+	b.Do("DELETE", "/api/v1/rooms/"+side.Slug+"?confirm="+side.Slug, nil).Expect(t, http.StatusAccepted)
+	b.Post(core.Slug, "@elliot and now?")
+	if c := claimRecent(t, runner); len(c.Run.Tasks) != 1 || c.Run.Tasks[0].Title != "In core" {
+		t.Fatalf("after: %+v", c.Run.Tasks)
+	}
+}

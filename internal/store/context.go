@@ -85,12 +85,13 @@ const (
 // before notBefore are left out. Replies are read only from rooms memberID
 // (the agent the run is for) belongs to: a task announced in a work room it
 // is not in shows its status and note, not its thread. An agent that is
-// not on the team gets none, as list_tasks shows it none.
+// not on the team gets none, as list_tasks shows it none. Tasks of a room
+// pending deletion (0032) are hidden, as everywhere.
 func (s *Store) ContextTasks(ctx context.Context, teamID, memberID string, notBefore time.Time) ([]ContextTask, error) {
 	if on, err := s.IsTeamMember(ctx, teamID, memberID); err != nil || !on {
 		return nil, err
 	}
-	ts, err := s.tasksWhere(ctx, s.Pool, `t.team_id = $1 AND (t.status IN ('open', 'claimed', 'blocked', 'needs_review')
+	ts, err := s.tasksWhere(ctx, s.Pool, `t.team_id = $1 AND r.status = 'active' AND (t.status IN ('open', 'claimed', 'blocked', 'needs_review')
 		OR ($2::timestamptz IS NOT NULL AND t.updated_at >= $2::timestamptz))`, teamID, nullTime(notBefore))
 	if err != nil {
 		return nil, err
