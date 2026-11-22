@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -295,6 +296,13 @@ type taskView struct {
 	Working            string
 	StatusNote, NoteBy string
 	NoteMeta           string
+	// ShortID is the id's first 8 characters, as kolo shows it. Words and
+	// Issues are the title as the filter compares it and the issue numbers
+	// it names (store.TaskQuery), for the filter in agora.js; Hidden says
+	// the board's status filter or query leaves the task out (0044).
+	ShortID       string
+	Words, Issues string
+	Hidden        bool
 }
 
 type whoLine struct {
@@ -582,7 +590,15 @@ func (b *msgBuilder) attachment(mv *msgView, a store.Asset) {
 func (u *UI) taskView(v *viewer, rc *roomContext, t store.Task, _ bool) taskView {
 	now := v.Now.In(v.Loc)
 	tv := taskView{ID: t.ID, Title: t.Title, Status: t.Status, URL: roomURL(t.Room) + "/t/" + t.MessageID, StatusAction: "/tasks/" + t.ID + "/status",
-		Closed: t.Status == "done" || t.Status == "cancelled", Room: t.Room, Editable: rc.MyTeams[t.TeamID]}
+		Closed: t.Status == "done" || t.Status == "cancelled", Room: t.Room, Editable: rc.MyTeams[t.TeamID],
+		ShortID: t.ID, Words: store.TaskTitleWords(t.Title)}
+	if len(t.ID) > 8 {
+		tv.ShortID = strings.ToLower(t.ID[:8])
+	}
+	for _, n := range store.TaskIssueNumbers(t.Title) {
+		tv.Issues += " " + strconv.Itoa(n)
+	}
+	tv.Issues = strings.TrimSpace(tv.Issues)
 	switch {
 	case t.ClaimedBy != nil:
 		tv.Who = append(tv.Who, whoLine{Prefix: "Claimed by", whoView: rc.who(*t.ClaimedBy)})

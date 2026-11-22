@@ -388,10 +388,11 @@ func init() {
 		Room     string `json:"room,omitempty" jsonschema:"a room: lists the tasks of the team it is linked to"`
 		Status   string `json:"status,omitempty" jsonschema:"open, claimed, blocked, needs_review, done or cancelled"`
 		Assignee string `json:"assignee,omitempty" jsonschema:"handle or handle/label"`
+		Query    string `json:"query,omitempty" jsonschema:"words that must all match the task's title (case and punctuation ignored); a number such as #0024, 0024 or 24 finds the task of that issue, and the start of a task id (4+ characters) finds that task. Not the body or thread: use search for those"`
 	}
-	passthrough("list_tasks", "List the tasks of your teams, optionally by team, room (its team's tasks), status or assignee.", "rooms:read",
+	passthrough("list_tasks", "List the tasks of your teams, optionally by team, room (its team's tasks), status, assignee or a quick filter on title and number (query).", "rooms:read",
 		func(in listTasks) (string, string, any, error) {
-			return "GET", "/api/v1/tasks" + query("team", in.Team, "room", in.Room, "status", in.Status, "assignee", in.Assignee), nil, nil
+			return "GET", "/api/v1/tasks" + query("team", in.Team, "room", in.Room, "status", in.Status, "assignee", in.Assignee, "q", in.Query), nil, nil
 		})
 	type createTask struct {
 		Team     string `json:"team,omitempty" jsonschema:"team slug or id; optional when room is given"`

@@ -83,6 +83,14 @@ type tasksData struct {
 	Status   string
 	Form     taskForm
 	Empty    string
+	// Query is the title and number filter (?q=, 0044). Rows holds every
+	// task of the team, those the status and query leave out hidden, so
+	// the filter can change as you type; Shown counts the rest. Base is
+	// the board's URL, ClearHref the board with the query cleared.
+	Query     string
+	Shown     int
+	Base      string
+	ClearHref string
 	// Action is where the new-task form posts. Rooms, when set, are the
 	// rooms the task may be announced in (the team page asks).
 	Action   string
@@ -109,8 +117,24 @@ type noTasks struct {
 
 type filterView struct {
 	Label, Href string
+	Status      string // "" for All
 	Count       int
 	Current     bool
+}
+
+// boardURL is a task board's URL with its status filter and query.
+func boardURL(base, status, q string) string {
+	v := url.Values{}
+	if status != "" {
+		v.Set("status", status)
+	}
+	if q != "" {
+		v.Set("q", q)
+	}
+	if len(v) == 0 {
+		return base
+	}
+	return base + "?" + v.Encode()
 }
 
 type taskForm struct {
@@ -135,7 +159,13 @@ func (u *UI) taskBoard(r *http.Request, v *viewer, rc *roomContext, teamID strin
 	if !validTaskStatus(sel) {
 		sel = ""
 	}
-	d := &tasksData{Status: sel, Form: form, Statuses: store.TaskStatuses, MeHandle: v.M.Handle, TeamID: teamID}
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	if len(tasks) == 0 {
+		q = "" // nothing to filter
+	}
+	query := store.ParseTaskQuery(q)
+	d := &tasksData{Status: sel, Form: form, Statuses: store.TaskStatuses, MeHandle: v.M.Handle, TeamID: teamID,
+		Query: q, Base: base, ClearHref: boardURL(base, sel, "")}
 	// A task moves to another of the viewer's teams if they own its team
 	// or created it; the API decides, this only offers it.
 	owner := false
@@ -148,25 +178,29 @@ func (u *UI) taskBoard(r *http.Request, v *viewer, rc *roomContext, teamID strin
 			}
 		}
 	}
+	// The status counts are of the tasks the query matches.
 	counts := map[string]int{}
-	for _, t := range tasks {
-		counts[t.Status]++
+	all := 0
+	matched := make([]bool, len(tasks))
+	for i, t := range tasks {
+		if matched[i] = query.Match(t.ID, t.Title); matched[i] {
+			counts[t.Status]++
+			all++
+		}
 	}
-	d.Filters = append(d.Filters, filterView{Label: "All", Href: base, Count: len(tasks), Current: sel == ""})
+	d.Filters = append(d.Filters, filterView{Label: "All", Href: boardURL(base, "", q), Count: all, Current: sel == ""})
 	for _, s := range store.TaskStatuses {
-		d.Filters = append(d.Filters, filterView{Label: s, Href: base + "?status=" + s, Count: counts[s], Current: sel == s})
+		d.Filters = append(d.Filters, filterView{Label: s, Status: s, Href: boardURL(base, s, q), Count: counts[s], Current: sel == s})
 	}
-	next := base
-	if sel != "" {
-		next += "?status=" + sel
-	}
+	next := boardURL(base, sel, q)
 	// Open work first, then the rest, newest first within each.
 	var open, closed []taskView
-	for _, t := range tasks {
-		if sel != "" && t.Status != sel {
-			continue
-		}
+	for i, t := range tasks {
 		tv := u.taskView(v, rc, t, false)
+		tv.Hidden = (sel != "" && t.Status != sel) || !matched[i]
+		if !tv.Hidden {
+			d.Shown++
+		}
 		tv.Next = next
 		if tv.Editable && len(d.MoveTo) > 0 && (owner || t.CreatedBy == v.M.Handle) {
 			tv.MoveAction = "/tasks/" + t.ID + "/move"
@@ -178,7 +212,8 @@ func (u *UI) taskBoard(r *http.Request, v *viewer, rc *roomContext, teamID strin
 		}
 	}
 	d.Rows = append(open, closed...)
-	if len(d.Rows) == 0 && sel != "" {
+	if sel != "" {
+		// Shown when no task has the status (and no query is typed).
 		d.Empty = "No tasks are " + sel + "."
 	}
 	return d

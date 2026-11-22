@@ -507,6 +507,8 @@ Message markdown is rendered on the server from escaped source into `p`, `ul`, `
 
 Filters are plain links, so they work without script and can be bookmarked. The filter row scrolls sideways inside itself on a phone. A task title links to its thread, where the results are.
 
+Beside the status filters (above them on a phone) is the title and number filter (0044): a `<form class="task-find" role="search" method="get">` whose `.task-find-box` holds the search icon, an `<input class="task-find-input" type="search" name="q">` with an `aria-label` and `title`, and a clear `.icon-btn` link. Without script it submits `?q=` (kept with `?status=`); with script it filters as you type, Esc or the clear button empties it, and the status counts show the matches. Every task is in the list, and those the filters leave out carry `hidden`. When nothing matches, the empty card says “No tasks match “…”.” with a Clear the filter button. It matches the title and number only (`store.TaskQuery`); full search is `/search`.
+
 ### Composer
 
 ```html

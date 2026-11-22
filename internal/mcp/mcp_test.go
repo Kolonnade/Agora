@@ -340,6 +340,13 @@ func TestMCPTools(t *testing.T) {
 	if s := ok(t, call(t, cs, "list_tasks", map[string]any{"team": *rm.Team})); !strings.Contains(s, task.Task.ID) {
 		t.Fatalf("list_tasks by team %s", s)
 	}
+	// The quick filter on title and number (0044).
+	if s := ok(t, call(t, cs, "list_tasks", map[string]any{"query": task.Task.ID[:8]})); !strings.Contains(s, task.Task.ID) {
+		t.Fatalf("list_tasks by query %s", s)
+	}
+	if s := ok(t, call(t, cs, "list_tasks", map[string]any{"query": "no-such-title-words"})); strings.Contains(s, task.Task.ID) {
+		t.Fatalf("list_tasks query matched %s", s)
+	}
 	if s := ok(t, call(t, cs, "create_task", map[string]any{"team": *rm.Team, "title": "By team"})); !strings.Contains(s, `"team": "`+*rm.Team+`"`) {
 		t.Fatalf("create_task by team %s", s)
 	}

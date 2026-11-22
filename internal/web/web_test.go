@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"html"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -13,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -497,6 +499,104 @@ func TestTasks(t *testing.T) {
 	expect(t, e.get("/r/"+slug+"/tasks", e.jonas), 200, "belong to team work, and you are not on it")
 	expect(t, e.post("/tasks/"+id+"/status", e.jonas, url.Values{"status": {"open"}}), 404)
 	expect(t, e.get("/teams/work", e.jonas), 404)
+}
+
+// taskRowRe finds a task board's rows: their attributes and title.
+var taskRowRe = regexp.MustCompile(`(?s)<li class="task-row[^"]*"([^>]*)>.*?<div class="task-row-title"><a href="[^"]*">([^<]*)</a>`)
+
+// shownTasks lists the titles of the board's rows the filters leave shown.
+func shownTasks(body string) []string {
+	var out []string
+	for _, m := range taskRowRe.FindAllStringSubmatch(body, -1) {
+		if !strings.HasSuffix(m[1], " hidden") {
+			out = append(out, html.UnescapeString(m[2]))
+		}
+	}
+	return out
+}
+
+// TestTaskFilterWeb: the Tasks tab's title and number filter works as
+// ?q= without script (0044): the rows it leaves out are hidden, it keeps
+// the status filter, the counts are of the matches, and nothing matching
+// says so with a way to clear it.
+func TestTaskFilterWeb(t *testing.T) {
+	e := newEnv(t)
+	slug := e.createRoom(e.alex, "issues")
+	e.post("/r/"+slug+"/team", e.alex, url.Values{"action": {"create"}})
+	for _, title := range []string{"#0024 — The board scrolls", "0124 — Upload retries", "#2400 — Old logs", "Bisect LED Flicker"} {
+		body := "details"
+		if strings.HasPrefix(title, "#0024") {
+			body = "the flicker is not here"
+		}
+		if w := e.post("/r/"+slug+"/tasks", e.alex, url.Values{"title": {title}, "body": {body}}); w.Code != http.StatusSeeOther {
+			t.Fatalf("create %q: %d %s", title, w.Code, clip(w.Body.String()))
+		}
+	}
+	base := "/r/" + slug + "/tasks"
+	check := func(path string, want ...string) string {
+		t.Helper()
+		body := expect(t, e.get(path, e.alex), 200)
+		got := shownTasks(body)
+		sort.Strings(got)
+		sort.Strings(want)
+		if strings.Join(got, "|") != strings.Join(want, "|") {
+			t.Errorf("%s shows %q, want %q", path, got, want)
+		}
+		return body
+	}
+	// No query: every task, and the labelled field.
+	body := check(base, "#0024 — The board scrolls", "0124 — Upload retries", "#2400 — Old logs", "Bisect LED Flicker")
+	for _, s := range []string{`role="search"`, `name="q"`, `aria-label="Filter tasks by title or number"`, `title="Filter tasks by title or number"`, `data-task-filter`} {
+		if !strings.Contains(body, s) {
+			t.Errorf("board lacks %s", s)
+		}
+	}
+	// Each form of the issue number finds #0024, and not 0124 or 2400.
+	for _, q := range []string{"%230024", "0024", "24"} {
+		body = check(base+"?q="+q, "#0024 — The board scrolls")
+	}
+	// The counts are of the matches, and the status links keep the query.
+	expect(t, e.get(base+"?q=24", e.alex), 200, `data-filter-status="" aria-current="true">All<span class="count">1</span>`,
+		`href="`+base+`?q=24&amp;status=open"`, `value="24"`)
+	check(base+"?q=BOARD+Scrolls", "#0024 — The board scrolls")
+	check(base+"?q=led-flicker", "Bisect LED Flicker") // the body of #0024 says flicker
+	check(base + "?q=upload+24")                       // every word must match
+	// The short id.
+	var id string
+	for _, m := range taskRowRe.FindAllStringSubmatch(body, -1) {
+		if strings.Contains(m[2], "Old logs") {
+			id = regexp.MustCompile(`data-task-id="([0-9a-f-]+)"`).FindStringSubmatch(m[1])[1]
+		}
+	}
+	if id == "" {
+		t.Fatal("no task id for Old logs")
+	}
+	if !strings.Contains(body, `<span class="mono" title="Task id">`+id[:8]+`</span>`) {
+		t.Error("the row does not show the short id")
+	}
+	check(base+"?q="+id[:8], "#2400 — Old logs")
+	// With the status filter: claim one, then filter by both.
+	if w := e.post("/tasks/"+id+"/claim", e.alex, url.Values{"next": {base + "?q=logs"}}); w.Code != http.StatusSeeOther || w.Header().Get("Location") != base+"?q=logs" {
+		t.Fatalf("claim: %d %s", w.Code, w.Header().Get("Location"))
+	}
+	body = check(base+"?status=claimed&q=logs", "#2400 — Old logs")
+	if !strings.Contains(body, `name="status" value="claimed"`) || !strings.Contains(body, `data-filter-status="claimed" aria-current="true">claimed<span class="count">1</span>`) {
+		t.Errorf("status and query board:\n%s", clip(body))
+	}
+	check(base + "?status=open&q=logs")
+	// Nothing matches: say so, and offer to clear the filter (keeping the
+	// status).
+	body = check(base+"?status=open&q=nothing+like+it", []string{}...)
+	for _, s := range []string{`No tasks match “<span data-task-nomatch-q>nothing like it</span>”.`, `href="` + base + `?status=open" data-task-filter-clear>Clear the filter</a>`} {
+		if !strings.Contains(body, s) {
+			t.Errorf("no-match board lacks %s\n%s", s, clip(body))
+		}
+	}
+	if regexp.MustCompile(`<div class="card card-body stack-sm" data-task-empty hidden>`).MatchString(body) {
+		t.Error("the no-match message is hidden")
+	}
+	// The team page's board filters the same way.
+	check("/teams/"+slug+"?q=0024", "#0024 — The board scrolls")
 }
 
 func TestTeams(t *testing.T) {

@@ -217,3 +217,64 @@ func TestTaskClaimIsAtomic(t *testing.T) {
 		t.Fatalf("stored claim %v, winner %s", one.Task.ClaimedBy, winner)
 	}
 }
+
+// TestTaskListQuery: ?q= keeps the tasks whose title or number match
+// (0044), by team or room, with the status filter, never by body.
+func TestTaskListQuery(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	alex := e.Member("alex")
+	rm := e.TeamRoom(alex, "General")
+	a := e.As(alex)
+	ids := map[string]string{}
+	for _, in := range []map[string]any{
+		{"title": "#0024 — The board scrolls", "body": "the flicker is elsewhere"},
+		{"title": "#0124 — Upload retries"},
+		{"title": "2400 — Old logs"},
+		{"title": "Bisect LED Flicker"},
+	} {
+		in["room"] = rm.Slug
+		var out taskOut
+		a.Do("POST", "/api/v1/tasks", in).Expect(t, http.StatusCreated).JSON(t, &out)
+		ids[out.Task.Title] = out.Task.ID
+	}
+	list := func(qs string) []string {
+		t.Helper()
+		var out struct {
+			Tasks []store.Task `json:"tasks"`
+		}
+		a.Do("GET", "/api/v1/tasks?"+qs, nil).Expect(t, http.StatusOK).JSON(t, &out)
+		var titles []string
+		for _, tk := range out.Tasks {
+			titles = append(titles, tk.Title)
+		}
+		return titles
+	}
+	one := func(qs, want string) {
+		t.Helper()
+		if got := list(qs); len(got) != 1 || got[0] != want {
+			t.Errorf("%s: %q, want only %q", qs, got, want)
+		}
+	}
+	for _, q := range []string{"%230024", "0024", "24", "board", "BOARD+scrolls"} {
+		one("q="+q, "#0024 — The board scrolls")
+	}
+	one("q=led-flicker", "Bisect LED Flicker") // not the body of #0024
+	one("q="+ids["#0124 — Upload retries"][:8], "#0124 — Upload retries")
+	one("team="+*rm.Team+"&q=24", "#0024 — The board scrolls")
+	one("room="+rm.Slug+"&q=24", "#0024 — The board scrolls")
+	if got := list("q=24+upload"); len(got) != 0 {
+		t.Errorf("every word must match: %q", got)
+	}
+	if got := list("q=nothing"); len(got) != 0 {
+		t.Errorf("no match: %q", got)
+	}
+	if got := list("q="); len(got) != 4 {
+		t.Errorf("empty query: %q", got)
+	}
+	// With the status filter.
+	a.Do("PATCH", "/api/v1/tasks/"+ids["#0024 — The board scrolls"], map[string]any{"status": "done"}).Expect(t, http.StatusOK)
+	one("status=done&q=24", "#0024 — The board scrolls")
+	if got := list("status=open&q=24"); len(got) != 0 {
+		t.Errorf("status and query: %q", got)
+	}
+}

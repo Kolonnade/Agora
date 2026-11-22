@@ -125,18 +125,31 @@
     </nav>
   </header>{{end}}
 
-{{/* A task list with status filters and the new-task form, for a room's
-     Tasks tab and a team's page. Takes *tasksData. */}}
-{{define "task-board"}}{{$b := .}}<nav class="filters" aria-label="Filter by status" data-task-board="{{.TeamID}}">
-        {{range .Filters}}<a class="filter" href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}{{if .Count}}<span class="count">{{.Count}}</span>{{end}}</a>
+{{/* A task list with status filters, the title and number filter (0044)
+     and the new-task form, for a room's Tasks tab and a team's page. Takes
+     *tasksData. Every task is listed; those the filters leave out are
+     hidden, so agora.js can filter as you type. */}}
+{{define "task-board"}}{{$b := .}}<div class="task-tools">
+      {{if .Rows}}<form class="task-find" role="search" method="get" action="{{.Base}}" data-task-filter-form>
+        {{if .Status}}<input type="hidden" name="status" value="{{.Status}}">{{end}}
+        <span class="task-find-box">{{icon "search"}}
+          <input class="task-find-input" id="task-q" type="search" name="q" value="{{.Query}}" placeholder="Filter by title or #number" aria-label="Filter tasks by title or number" title="Filter tasks by title or number" autocomplete="off" spellcheck="false" enterkeyhint="search" data-task-filter>
+          <a class="icon-btn icon-btn-sm" href="{{.ClearHref}}" aria-label="Clear the filter" title="Clear the filter" data-task-filter-clear{{if not .Query}} hidden{{end}}>{{icon "x"}}</a>
+        </span>
+        <button class="btn btn-sm" type="submit" data-task-filter-submit>Filter</button>
+        <span class="sr-only" aria-live="polite" data-task-filter-count></span>
+      </form>{{end}}
+      <nav class="filters" aria-label="Filter by status" data-task-board="{{.TeamID}}">
+        {{range .Filters}}<a class="filter" href="{{.Href}}" data-filter-status="{{.Status}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}<span class="count"{{if not .Count}} hidden{{end}}>{{.Count}}</span></a>
         {{end}}
       </nav>
-      {{if .Rows}}<ul class="card" data-task-list>
-        {{range .Rows}}<li class="task-row{{if .Closed}} is-closed{{end}}" data-task-id="{{.ID}}">
+      </div>
+      {{if .Rows}}<ul class="card task-list" data-task-list{{if not .Shown}} hidden{{end}}>
+        {{range .Rows}}<li class="task-row{{if .Closed}} is-closed{{end}}" data-task-id="{{.ID}}" data-task-words="{{.Words}}" data-task-issues="{{.Issues}}"{{if .Hidden}} hidden{{end}}>
           <div class="task-row-status"><span class="pill pill-{{.Status}}">{{.Status}}</span></div>
           <div class="task-row-main">
             <div class="task-row-title"><a href="{{.URL}}">{{.Title}}</a></div>
-            <div class="task-meta">{{if .Who}}{{range .Who}}<span>{{.Name}}{{if .Agent}} <span class="via">{{icon "agent"}}agent</span>{{else if .Via}} <span class="via">{{icon "agent"}}via {{.Via}}</span>{{end}}</span>{{end}}{{else}}<span>Unassigned</span>{{end}}{{if .Due}}<span>{{.Due}}</span>{{end}}<span>{{if eq .Status "open"}}{{.Created}}{{else}}{{.Updated}}{{end}}</span><span class="mono">#{{.Room}}</span>{{if .Working}}<span>{{.Working}}</span>{{end}}</div>
+            <div class="task-meta">{{if .Who}}{{range .Who}}<span>{{.Name}}{{if .Agent}} <span class="via">{{icon "agent"}}agent</span>{{else if .Via}} <span class="via">{{icon "agent"}}via {{.Via}}</span>{{end}}</span>{{end}}{{else}}<span>Unassigned</span>{{end}}{{if .Due}}<span>{{.Due}}</span>{{end}}<span>{{if eq .Status "open"}}{{.Created}}{{else}}{{.Updated}}{{end}}</span><span class="mono">#{{.Room}}</span><span class="mono" title="Task id">{{.ShortID}}</span>{{if .Working}}<span>{{.Working}}</span>{{end}}</div>
             <p class="task-note" data-task-note{{if not .StatusNote}} hidden{{end}}>{{if .StatusNote}}<span class="task-note-label">Status:</span> {{.StatusNote}}{{if .NoteMeta}} <span class="text-muted">· {{if .NoteBy}}{{.NoteBy}}, {{end}}{{.NoteMeta}}</span>{{end}}{{end}}</p>
           </div>
           <div class="task-row-side">
@@ -160,7 +173,12 @@
           </div>
         </li>
         {{end}}
-      </ul>{{else}}<div class="card card-body"><p class="text-muted">{{.Empty}}</p></div>{{end}}
+      </ul>{{end}}
+      <div class="card card-body stack-sm" data-task-empty{{if .Shown}} hidden{{end}}>
+        <p class="text-muted" data-task-empty-plain{{if .Query}} hidden{{end}}>{{.Empty}}</p>
+        {{if .Rows}}<p class="text-muted" data-task-nomatch{{if not .Query}} hidden{{end}}>No tasks match “<span data-task-nomatch-q>{{.Query}}</span>”.</p>
+        <div data-task-nomatch{{if not .Query}} hidden{{end}}><a class="btn btn-sm" href="{{.ClearHref}}" data-task-filter-clear>Clear the filter</a></div>{{end}}
+      </div>
 
       {{if .Action}}{{with .Form}}<section class="card new-task" aria-labelledby="t-new" id="new">
         <div class="card-head"><h2 class="card-title" id="t-new">New task</h2></div>

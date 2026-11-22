@@ -1550,3 +1550,32 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
   .search-rooms > ul { display: flex; overflow-x: auto; -webkit-overflow-scrolling: touch; }
   .search-rooms li { flex: none; margin-right: var(--space-2); }
 }
+
+/* ── Task filter (0044) ───────────────────────────────────────────────────
+   The title and number filter beside a task board's status filters. It is
+   a GET form (?q=), so it works without script; agora.js filters as you
+   type and hides the Filter button. */
+.task-tools { display: flex; align-items: center; margin-bottom: var(--space-4); }
+.task-tools > .filters { flex: 1 1 0; min-width: 0; margin-bottom: 0; }
+.task-find { display: flex; align-items: center; flex: 0 1 300px; min-width: 0; margin-right: var(--space-3); }
+.task-find > .btn { flex: none; margin-left: var(--space-2); }
+.task-find-box { display: flex; align-items: center; flex: 1 1 0; min-width: 0; min-height: 30px; padding: 0 0 0 var(--space-2); border: var(--border-w) solid var(--border-strong); border-radius: var(--radius); background: var(--bg-panel); color: var(--text-muted); }
+.task-find-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.task-find-box > .icon { flex: none; margin-right: var(--space-2); }
+.task-find-box > .icon-btn { margin-left: var(--space-1); }
+.task-find-input { flex: 1 1 0; min-width: 0; height: 28px; padding: 0; border: 0; background: transparent; color: var(--text); font-family: var(--font); font-size: var(--fs-sm); -webkit-appearance: none; appearance: none; }
+.task-find-input:focus { outline: none; }
+.task-find-input::-webkit-input-placeholder { color: var(--text-faint); opacity: 1; }
+.task-find-input::placeholder { color: var(--text-faint); opacity: 1; }
+.task-find-input::-webkit-search-cancel-button, .task-find-input::-webkit-search-decoration { -webkit-appearance: none; }
+/* Rows the filters hide stay in the list, so separators go between the
+   visible ones. */
+.task-list > .task-row { border-bottom: 0; }
+.task-list > .task-row:not([hidden]) ~ .task-row:not([hidden]) { border-top: var(--border-w) solid var(--border); }
+@media (max-width: 800px) {
+  .task-tools { display: block; }
+  .task-find { margin: 0 0 var(--space-3); }
+  .task-find-box { min-height: 40px; }
+  .task-find-input { height: 38px; font-size: 16px; }
+  .task-find > .btn { min-height: 40px; }
+}

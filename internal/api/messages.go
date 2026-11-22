@@ -346,7 +346,7 @@ func (a *API) listTasks(w http.ResponseWriter, r *http.Request) {
 	}
 	ts := []store.Task{}
 	if len(ids) > 0 {
-		if ts, err = a.st.ListTasks(r.Context(), store.TaskFilter{TeamIDs: ids, Status: q.Get("status"), Assignee: q.Get("assignee")}); err != nil {
+		if ts, err = a.st.ListTasks(r.Context(), store.TaskFilter{TeamIDs: ids, Status: q.Get("status"), Assignee: q.Get("assignee"), Query: q.Get("q")}); err != nil {
 			a.fail(w, r, err)
 			return
 		}

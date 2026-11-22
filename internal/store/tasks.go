@@ -84,6 +84,8 @@ type TaskFilter struct {
 	TeamIDs  []string
 	Status   string
 	Assignee string // handle or handle/label
+	// Query keeps only the tasks whose title or id match it (TaskQuery).
+	Query string
 }
 
 // ListTasks lists the tasks of the given teams.
@@ -98,7 +100,18 @@ func (s *Store) ListTasks(ctx context.Context, f TaskFilter) ([]Task, error) {
 		args = append(args, strings.TrimPrefix(f.Assignee, "@"))
 		where = append(where, fmt.Sprintf(`(CASE WHEN ak.id IS NOT NULL THEN am.handle || '/' || ak.label ELSE am.handle END) = $%d`, len(args)))
 	}
-	return s.tasksWhere(ctx, s.Pool, strings.Join(where, " AND "), args...)
+	ts, err := s.tasksWhere(ctx, s.Pool, strings.Join(where, " AND "), args...)
+	if err != nil || f.Query == "" {
+		return ts, err
+	}
+	q := ParseTaskQuery(f.Query)
+	keep := ts[:0]
+	for _, t := range ts {
+		if q.Match(t.ID, t.Title) {
+			keep = append(keep, t)
+		}
+	}
+	return keep, nil
 }
 
 // NewTask is a task to create, with the message that announces it. Post's

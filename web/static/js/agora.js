@@ -1389,12 +1389,122 @@
     }
     if (rows.length) {
       updateTask(t);
+      filterTasks(); // its status may have left the status filter
       return;
     }
     var a = d.activeElement;
     var busy = (a && a.form) || $$('details.confirm[open]').length > 0;
     var title = $('#task-title');
     if (!busy && !(title && title.value)) { window.location.reload(); }
+  }
+
+  // ── task filter (0044) ─────────────────────────────────────────────────
+  // The board's title and number filter is a GET form (?q=); this filters
+  // the rows as you type, with the rules of store.TaskQuery (keep the two
+  // in step): every word must match; a word matches a substring of the
+  // title (the server renders it lower-cased with punctuation dropped, in
+  // data-task-words), a number matches the issue a title names
+  // (data-task-issues) or a title word that is that number, and 4+
+  // characters (6+ if all digits) that begin the task's id find it. Every
+  // task is in the page, hidden when the filters leave it out.
+  var taskForm = $('[data-task-filter-form]');
+  var taskQ = $('[data-task-filter]');
+  // Runs of anything that is not a letter or digit (ASCII punctuation,
+  // Latin-1 symbols, general and CJK punctuation).
+  var taskSep = /[\s!-\/:-@\[-`{-~\u00a0-\u00bf\u00d7\u00f7\u2000-\u206f\u2190-\u2bff\u2e00-\u2e7f\u3000-\u303f\uff01-\uff0f]+/;
+  function splitWords(s, re) {
+    var out = [];
+    each(s.toLowerCase().split(re), function (w) { if (w) { out.push(w); } });
+    return out;
+  }
+  function isDigits(s) { return /^[0-9]+$/.test(s); }
+  function taskMatches(row, words) {
+    var id = attr(row, 'data-task-id').toLowerCase();
+    var norm = attr(row, 'data-task-words');
+    var tokens = ' ' + norm + ' ';
+    var issues = ' ' + attr(row, 'data-task-issues') + ' ';
+    for (var i = 0; i < words.length; i++) {
+      var w = words[i].replace(/^#+/, '');
+      if (w.length >= 4 && id.indexOf(w) === 0 && (!isDigits(w) || w.length >= 6)) { continue; }
+      var parts = splitWords(words[i], taskSep);
+      for (var j = 0; j < parts.length; j++) {
+        var p = parts[j];
+        if (isDigits(p)) {
+          if (tokens.indexOf(' ' + p + ' ') < 0 && issues.indexOf(' ' + parseInt(p, 10) + ' ') < 0) { return false; }
+        } else if (norm.indexOf(p) < 0) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+  function boardHref(status, q) {
+    var qs = [];
+    if (status) { qs.push('status=' + enc(status)); }
+    if (q) { qs.push('q=' + enc(q).replace(/%20/g, '+')); }
+    return attr(taskForm, 'action') + (qs.length ? '?' + qs.join('&') : '');
+  }
+  function filterTasks() {
+    if (!taskForm || !taskQ) { return; }
+    var q = taskQ.value.replace(/^\s+|\s+$/g, '');
+    var words = splitWords(q, /\s+/);
+    var sel = $('input[name="status"]', taskForm);
+    sel = sel ? sel.value : '';
+    var counts = {};
+    var all = 0;
+    var shown = 0;
+    each($$('[data-task-list] > .task-row'), function (row) {
+      var st = $('.task-row-status .pill', row);
+      st = st ? st.textContent : '';
+      var ok = taskMatches(row, words);
+      if (ok) { counts[st] = (counts[st] || 0) + 1; all++; }
+      row.hidden = !ok || (sel !== '' && st !== sel);
+      if (!row.hidden) { shown++; }
+    });
+    each($$('[data-filter-status]'), function (a) {
+      var s = attr(a, 'data-filter-status');
+      var n = s ? (counts[s] || 0) : all;
+      var c = $('.count', a);
+      if (c) { text(c, String(n)); c.hidden = !n; }
+      a.setAttribute('href', boardHref(s, q));
+    });
+    each($$('[data-task-list] input[name="next"]'), function (inp) { inp.value = boardHref(sel, q); });
+    each($$('[data-task-filter-clear]'), function (a) { a.setAttribute('href', boardHref(sel, '')); });
+    var x = $('.task-find-box [data-task-filter-clear]');
+    if (x) { x.hidden = !q; }
+    var list = $('[data-task-list]');
+    if (list) { list.hidden = !shown; }
+    var empty = $('[data-task-empty]');
+    if (empty) { empty.hidden = shown > 0; }
+    var plain = $('[data-task-empty-plain]');
+    if (plain) { plain.hidden = !!q || !plain.textContent; }
+    each($$('[data-task-nomatch]'), function (el) { el.hidden = !q; });
+    text($('[data-task-nomatch-q]'), q);
+    text($('[data-task-filter-count]'), q ? plural(shown, 'task', 'tasks') + ' shown' : '');
+    if (window.history && window.history.replaceState) {
+      try { window.history.replaceState(window.history.state, '', boardHref(sel, q) + window.location.hash); } catch (err) { /* ignore */ }
+    }
+  }
+  if (taskForm && taskQ) {
+    remove($('[data-task-filter-submit]', taskForm));
+    on(taskQ, 'input', filterTasks);
+    on(taskQ, 'search', filterTasks); // the field's own clear button
+    on(taskQ, 'keydown', function (e) {
+      if (!(e.key === 'Escape' || e.key === 'Esc' || e.keyCode === 27) || !taskQ.value) { return; }
+      e.preventDefault();
+      e.stopPropagation();
+      taskQ.value = '';
+      filterTasks();
+    });
+    on(taskForm, 'submit', function (e) { e.preventDefault(); filterTasks(); });
+    each($$('[data-task-filter-clear]'), function (a) {
+      on(a, 'click', function (e) {
+        e.preventDefault();
+        taskQ.value = '';
+        filterTasks();
+        taskQ.focus();
+      });
+    });
   }
 
   // ── agents at work ─────────────────────────────────────────────────────
@@ -1592,6 +1702,7 @@
       case 'task.deleted':
         if (here) {
           each($$('.task-row[data-task-id="' + data.id + '"]'), remove);
+          filterTasks();
           if (data.message_id) { refreshMessage(data.message_id); }
         }
         break;

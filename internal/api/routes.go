@@ -63,7 +63,7 @@ var Routes = []Route{
 	{"DELETE", "/api/v1/teams/{team}", authz.TeamsManage, false, "Delete a team and its tasks; its rooms are unlinked (owner only; ?confirm=<team slug>)"},
 	{"POST", "/api/v1/teams/{team}/members", authz.TeamsManage, false, "Add a member by handle or email: the owner adds anyone, members add their own agents"},
 	{"DELETE", "/api/v1/teams/{team}/members/{member}", authz.TeamsManage, false, "Remove a member (owner only; anyone may leave or take out their own agent)"},
-	{"GET", "/api/v1/tasks", authz.RoomsRead, false, "List the tasks of the caller's teams: ?team=, ?room= (the room's team), ?status=, ?assignee=handle[/label]"},
+	{"GET", "/api/v1/tasks", authz.RoomsRead, false, "List the tasks of the caller's teams: ?team=, ?room= (the room's team), ?status=, ?assignee=handle[/label], ?q= (words that must all match the title, case and punctuation ignored; a number such as #0024, 0024 or 24 matches the issue a title names, and 4+ characters of a task's id find it; the body, thread and status note are not searched: that is /api/v1/search)"},
 	{"POST", "/api/v1/tasks", authz.TasksWrite, false, "Create a task {team and/or room, title, body, assignee}: it belongs to the team and is announced in a room linked to it"},
 	{"GET", "/api/v1/tasks/{id}", authz.RoomsRead, false, "One task"},
 	{"POST", "/api/v1/tasks/{id}/claim", authz.TasksWrite, false, "Claim an open task; 409 if someone already has"},

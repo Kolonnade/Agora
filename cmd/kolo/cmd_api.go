@@ -484,7 +484,7 @@ func cmdAck(a *app, args []string) error {
 }
 
 const helpTask = `usage:
-  kolo task list [--team t] [--room r] [--status s] [--assignee handle[/label]] [--json]
+  kolo task list [--team t] [--room r] [--status s] [--assignee handle[/label]] [--query words] [--json]
   kolo task create <room> <title ...> [--body text | --body -] [--assignee @handle/label] [--json]
   kolo task create --team t [--room r] <title ...> [...]
   kolo task claim <task-id>
@@ -501,6 +501,10 @@ Tasks belong to teams; you see the tasks of the teams you are on. A room
 linked to a team shares its tasks: --room lists that team's tasks, and a
 task created in a room belongs to the room's team. With --team, the room is
 optional (the task is announced in one of the team's rooms you are in).
+list --query keeps the tasks whose title has every word (case and
+punctuation ignored); a number such as #0024, 0024 or 24 finds the task of
+that issue, and the start of a task id finds that task. It does not search
+bodies or threads.
 
 Statuses: open, claimed, blocked, needs_review, done, cancelled. Claiming
 fails (409) if someone already has the task. A note is posted in the
@@ -585,6 +589,7 @@ func cmdTask(a *app, args []string) error {
 		room := f.String("room", "", "only the tasks of this room's team")
 		status := f.String("status", "", "only this status")
 		assignee := f.String("assignee", "", "only this assignee")
+		query := f.String("query", "", "only tasks whose title (or issue number, or id) matches these words")
 		if _, err := f.parse(args); err != nil {
 			return err
 		}
@@ -595,7 +600,7 @@ func cmdTask(a *app, args []string) error {
 		var out struct {
 			Tasks []task `json:"tasks"`
 		}
-		raw, err := c.JSON(a.ctx, "GET", "/api/v1/tasks"+client.Query("team", *team, "room", *room, "status", *status, "assignee", strings.TrimPrefix(*assignee, "@")), nil, &out)
+		raw, err := c.JSON(a.ctx, "GET", "/api/v1/tasks"+client.Query("team", *team, "room", *room, "status", *status, "assignee", strings.TrimPrefix(*assignee, "@"), "q", *query), nil, &out)
 		if err != nil {
 			return err
 		}
