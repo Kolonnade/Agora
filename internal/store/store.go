@@ -7,10 +7,12 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/text/unicode/norm"
 )
 
 // ErrNotFound covers both "does not exist" and "you may not see it": callers
@@ -176,11 +178,15 @@ func (s *Store) AuditFor(ctx context.Context, memberID string, limit int) ([]Aud
 	})
 }
 
-// slugify turns a name into a lowercase, hyphenated slug.
+// slugify turns a name into a lowercase, hyphenated slug. Accents are
+// dropped rather than the letter: "Café Talk" is cafe-talk (0070).
 func slugify(s string, max int) string {
 	var b strings.Builder
 	dash := false
-	for _, r := range strings.ToLower(s) {
+	for _, r := range strings.ToLower(norm.NFD.String(s)) {
+		if unicode.Is(unicode.Mn, r) {
+			continue
+		}
 		switch {
 		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
 			b.WriteRune(r)
