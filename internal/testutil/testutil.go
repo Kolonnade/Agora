@@ -164,6 +164,9 @@ type Options struct {
 	RoomBudget    int64
 	DailyUpload   int64
 	RatePerMinute int
+	// PublicRatePerMinute bounds public API requests per client address
+	// (0019); 0 is the server default.
+	PublicRatePerMinute int
 	// Recheck and RecheckEvery configure the stream hub.
 	Recheck      func(ctx context.Context, p *authz.Principal) bool
 	RecheckEvery time.Duration
@@ -233,7 +236,7 @@ func NewEnv(t testing.TB, o Options) *Env {
 
 	e.API = api.New(api.Config{
 		Store: e.Store, Assets: e.Assets, Log: log, BaseURL: e.URL,
-		MaxFileBytes: o.MaxFileBytes, RoomBudget: o.RoomBudget, DailyUpload: o.DailyUpload, Limits: o.Limits, RatePerMinute: o.RatePerMinute,
+		MaxFileBytes: o.MaxFileBytes, RoomBudget: o.RoomBudget, DailyUpload: o.DailyUpload, Limits: o.Limits, RatePerMinute: o.RatePerMinute, PublicRatePerMinute: o.PublicRatePerMinute,
 		Sessions:      e.session,
 		OnRoomDeleted: func() { e.RoomDeletions.Add(1) },
 		Wait:          e.Hub.Wait,
@@ -252,6 +255,7 @@ func NewEnv(t testing.TB, o Options) *Env {
 	mux := http.NewServeMux()
 	mux.Handle("/api/v1/", e.API.Handler())
 	mux.Handle("/mcp", mcp.New(e.API, "test").Handler())
+	mux.Handle("/mcp/public", mcp.NewPublic(e.API, "test").Handler())
 	h = mux
 	// The hub's LISTEN connection must be up before events are emitted, or
 	// live delivery in the first moments of a test is lost.

@@ -86,7 +86,7 @@ func def[In any](name, summary, scope string, fn func(k call, in In) (*sdk.CallT
 	tools = append(tools, toolDef{
 		ToolInfo: ToolInfo{Name: name, Summary: summary, Scope: scope},
 		register: func(s *sdk.Server, c Caller) {
-			sdk.AddTool(s, &sdk.Tool{Name: name, Description: summary}, func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, any, error) {
+			sdk.AddTool(s, toolSpec(name, summary), func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, any, error) {
 				res, err := fn(call{ctx: ctx, c: c, auth: authFrom(req)}, in)
 				if err != nil {
 					return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: err.Error()}}}, nil, nil

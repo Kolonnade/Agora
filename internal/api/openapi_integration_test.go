@@ -36,8 +36,19 @@ func TestOpenAPIListsEveryRoute(t *testing.T) {
 			seen[id] = true
 		}
 	}
-	if ops != len(api.Routes) {
-		t.Errorf("%d operations, %d routes", ops, len(api.Routes))
+	if ops != len(api.Routes)+len(api.PublicRoutes) {
+		t.Errorf("%d operations, %d routes", ops, len(api.Routes)+len(api.PublicRoutes))
+	}
+	for _, rt := range api.PublicRoutes {
+		op, ok := doc.Paths[rt.Path][strings.ToLower(rt.Method)]
+		if !ok {
+			t.Errorf("missing public %s %s", rt.Method, rt.Path)
+			continue
+		}
+		sec, _ := op["security"].([]any)
+		if op["x-agora-access"] != "public" || sec == nil || len(sec) != 0 {
+			t.Errorf("public %s %s not marked public: %v %v", rt.Method, rt.Path, op["x-agora-access"], op["security"])
+		}
 	}
 	for _, rt := range api.Routes {
 		op, ok := doc.Paths[rt.Path][strings.ToLower(rt.Method)]
@@ -46,6 +57,9 @@ func TestOpenAPIListsEveryRoute(t *testing.T) {
 			continue
 		}
 		desc, _ := op["description"].(string)
+		if op["x-agora-access"] == "public" {
+			t.Errorf("%s %s marked public", rt.Method, rt.Path)
+		}
 		switch {
 		case rt.Session:
 			if !strings.Contains(desc, "Browser session only") || op["security"] == nil {

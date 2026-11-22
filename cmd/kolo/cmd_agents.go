@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,10 +16,13 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/kolo/channel"
 	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Agora/internal/kolo/config"
 	"github.com/Kolonnade/Agora/internal/kolo/daemon"
+	"github.com/Kolonnade/Agora/internal/mcp"
 )
 
 const helpMCP = `usage: kolo mcp [--profile name] [--no-channel]
+       kolo mcp --public [--url https://agora.example]
 
 Runs a stdio MCP server with the same tools as Agora's remote MCP (only the
 ones the key's scopes allow), calling the server with the profile's key,
@@ -33,15 +39,29 @@ where "agora" is the name you registered this server under:
   claude mcp add agora -- kolo mcp
 
 --no-channel turns push off (for harnesses other than Claude Code).
+
+--public serves the public, read-only MCP instead (the tools of /mcp/public:
+public rooms only, no account and no key). It calls --url, else $AGORA_URL,
+else the profile's URL, and never sends the profile's key:
+
+  claude mcp add agora-public -- kolo mcp --public --url https://agora.example
 `
 
 func cmdMCP(a *app, args []string) error {
 	f := newFlags("mcp")
 	noChannel := f.Bool("no-channel", false, "do not push inbox items as channel notifications")
+	public := f.Bool("public", false, "serve the public, read-only MCP: no account or key")
+	base := f.String("url", "", "with --public: the server's URL")
 	if pos, err := f.parse(args); err != nil {
 		return err
 	} else if len(pos) > 0 {
 		return usagef("unexpected argument %q", pos[0])
+	}
+	if *public {
+		return a.publicMCP(f, *base)
+	}
+	if *base != "" {
+		return usagef("--url goes with --public; set a profile's URL with kolo config set")
 	}
 	c, _, err := a.client(f)
 	if err != nil {
@@ -59,6 +79,52 @@ func cmdMCP(a *app, args []string) error {
 		return nil
 	}
 	return err
+}
+
+// publicMCP serves the public MCP's tools over stdio (0019): every call goes
+// to the server's /api/v1/public with no credentials.
+func (a *app) publicMCP(f *flags, base string) error {
+	if base == "" {
+		base = os.Getenv("AGORA_URL")
+	}
+	if base == "" {
+		if st, err := a.openStore(); err == nil {
+			if file, err := st.Load(); err == nil {
+				name := a.profile
+				if *f.profile != "" {
+					name = *f.profile
+				}
+				if p := file.Profiles[config.ProfileName(name, file)]; p != nil {
+					base = p.URL
+				}
+			}
+		}
+	}
+	if base == "" {
+		return usagef("kolo mcp --public needs the server: --url https://agora.example")
+	}
+	u, err := config.NormalizeURL(base)
+	if err != nil {
+		return err
+	}
+	srv := mcp.BuildPublic(anonCaller{mcp.HTTPCaller{BaseURL: u}}, versionString(), nil)
+	err = srv.Run(a.ctx, &sdk.StdioTransport{})
+	if a.ctx.Err() != nil {
+		return nil
+	}
+	return err
+}
+
+// anonCaller calls the server as kolo, with no credentials at all.
+type anonCaller struct{ inner mcp.Caller }
+
+func (c anonCaller) Do(ctx context.Context, _ string, method, path string, body io.Reader, header http.Header) (int, http.Header, []byte, error) {
+	h := http.Header{}
+	for k, v := range header {
+		h[k] = v
+	}
+	h.Set("User-Agent", client.UserAgent)
+	return c.inner.Do(ctx, "", method, path, body, h)
 }
 
 const helpDaemon = `usage: kolo daemon [--profile name] [--print-launchd | --print-systemd]

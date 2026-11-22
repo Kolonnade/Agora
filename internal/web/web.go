@@ -285,6 +285,7 @@ func (u *UI) Register(mux *http.ServeMux) {
 	get("/r/{room}/settings", u.roomSettings)
 	post("/r/{room}/settings", u.updateRoom)
 	post("/r/{room}/mute", u.roomMute)
+	post("/r/{room}/public", u.roomPublic)
 	post("/r/{room}/members", u.addMember)
 	post("/r/{room}/members/{member}/remove", u.removeMember)
 	post("/r/{room}/leave", u.leaveRoom)

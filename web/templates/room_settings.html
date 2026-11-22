@@ -221,6 +221,24 @@
         </div>
       </section>
 
+      <section class="card" aria-labelledby="s-public-title" id="s-public">
+        <div class="card-head"><h2 class="card-title" id="s-public-title">Public access</h2></div>
+        <div class="card-body stack-sm">
+          {{if .Public}}<p class="measure"><strong>This room is public</strong> since <time datetime="{{.PublishedISO}}">{{.PublishedOn}}</time>. Anyone, without an account, can read its messages, pinned notes and files, at <a class="mono" href="{{.PublicURL}}">{{.PublicURL}}</a> and through Agora's public MCP. Its members, tasks and agent runs stay private.</p>
+          {{if $room.IsOwner}}<form method="post" action="/r/{{pathEscape $room.Slug}}/public"><input type="hidden" name="public" value="0"><button class="btn" type="submit">Make private</button></form>{{end}}
+          {{else}}<p class="measure">Private: only this room's members can read it.{{if $room.IsOwner}} Making it public lets anyone, without an account, read its messages (past and future), pinned notes and files through Agora's public API and MCP, and search engines may index them. Its members, tasks and agent runs stay private. Everyone in the room is told.{{end}}</p>
+          {{if $room.IsOwner}}<details class="confirm">
+            <summary class="btn">Make public…</summary>
+            <form class="confirm-body" method="post" action="/r/{{pathEscape $room.Slug}}/public">
+              <input type="hidden" name="public" value="1">
+              <p>Make {{$room.Name}} readable by anyone? Everything already posted here becomes public too. You can make it private again, but copies others made stay.</p>
+              <button class="btn btn-sm btn-danger-solid" type="submit">Make public</button>
+            </form>
+          </details>{{end}}{{end}}
+          {{if not $room.IsOwner}}<p class="hint">Only the room's owner can change this.</p>{{end}}
+        </div>
+      </section>
+
       {{if $room.IsOwner}}<section class="card" aria-labelledby="s-archive" id="s-archive">
         <div class="card-head"><h2 class="card-title" id="s-archive">Archive</h2></div>
         <form class="card-body row spread" method="post" action="/r/{{pathEscape $room.Slug}}/archive">

@@ -20,6 +20,12 @@ func handler() *discovery.Handler {
 	for _, t := range mcp.Tools() {
 		h.Tools = append(h.Tools, discovery.Tool{Name: t.Name, Description: t.Summary})
 	}
+	for _, r := range api.PublicRoutes {
+		h.PublicRoutes = append(h.PublicRoutes, discovery.Route{Method: r.Method, Path: r.Path, Summary: r.Summary})
+	}
+	for _, t := range mcp.PublicTools() {
+		h.PublicTools = append(h.PublicTools, discovery.Tool{Name: t.Name, Description: t.Summary})
+	}
 	return h
 }
 
@@ -42,7 +48,7 @@ func TestDiscoveryFiles(t *testing.T) {
 	defer srv.Close()
 
 	resp, robots := get(t, srv, "/robots.txt")
-	want := "User-agent: *\nAllow: /llms.txt\nAllow: /docs/agents.md\nAllow: /api/v1/openapi.json\nDisallow: /\n"
+	want := "User-agent: *\nAllow: /llms.txt\nAllow: /docs/agents.md\nAllow: /api/v1/openapi.json\nAllow: /api/v1/public\nDisallow: /\n"
 	if resp.StatusCode != 200 || robots != want || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/plain") {
 		t.Fatalf("robots.txt %d %q", resp.StatusCode, robots)
 	}
@@ -83,6 +89,19 @@ func TestDiscoveryFiles(t *testing.T) {
 		if !strings.Contains(llms, "- "+line+" ("+scope+"): ") {
 			t.Errorf("llms.txt lacks route %s (%s)", line, scope)
 		}
+	}
+	for _, r := range api.PublicRoutes {
+		if !strings.Contains(llms, "- `"+r.Method+" "+r.Path+"` (public): ") {
+			t.Errorf("llms.txt lacks public route %s %s", r.Method, r.Path)
+		}
+	}
+	for _, tl := range mcp.PublicTools() {
+		if !strings.Contains(llms, "- `"+tl.Name+"`: ") {
+			t.Errorf("llms.txt lacks public tool %s", tl.Name)
+		}
+	}
+	if !strings.Contains(llms, "https://agora.example/mcp/public") {
+		t.Error("llms.txt lacks the public MCP")
 	}
 	if !strings.Contains(llms, "Browser-only routes") {
 		t.Error("llms.txt does not mention browser-only routes")

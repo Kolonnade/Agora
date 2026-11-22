@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -44,6 +45,12 @@ type Config struct {
 	Limits    store.Limits
 	// RatePerMinute bounds requests per API key.
 	RatePerMinute int
+	// PublicRatePerMinute bounds public API requests (0019) per client
+	// address; 0 means DefaultPublicRate.
+	PublicRatePerMinute int
+	// TrustedProxies are the reverse proxies whose X-Forwarded-For the
+	// public rate limit believes; nil means loopback only.
+	TrustedProxies []netip.Prefix
 	// OnRoomDeleted wakes the room deletion worker.
 	OnRoomDeleted func()
 	// RoomDeleteAfter is how long a deleted room waits, hidden and
@@ -98,6 +105,9 @@ type API struct {
 	log  *slog.Logger
 	mux  *http.ServeMux
 	rate *limiter
+	// pub serves the public API (0019); pubRate limits it per address.
+	pub     *http.ServeMux
+	pubRate *limiter
 }
 
 // New returns the API. Mount Handler() at /api/v1/.
@@ -123,8 +133,12 @@ func New(cfg Config) *API {
 	if cfg.RoomDeleteAfter <= 0 {
 		cfg.RoomDeleteAfter = DefaultRoomDeleteAfter
 	}
-	a := &API{cfg: cfg, st: cfg.Store, log: cfg.Log, mux: http.NewServeMux(), rate: newLimiter(cfg.RatePerMinute)}
+	if cfg.PublicRatePerMinute == 0 {
+		cfg.PublicRatePerMinute = DefaultPublicRate
+	}
+	a := &API{cfg: cfg, st: cfg.Store, log: cfg.Log, mux: http.NewServeMux(), rate: newLimiter(cfg.RatePerMinute), pubRate: newLimiter(cfg.PublicRatePerMinute)}
 	a.routes()
+	a.publicRoutes()
 	return a
 }
 
@@ -138,6 +152,11 @@ func (a *API) Handler() http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		if r.URL.Path == "/api/v1/openapi.json" {
 			a.openAPI(w, r)
+			return
+		}
+		if IsPublicPath(r.URL.Path) {
+			// Never authenticated: the same answer for everyone.
+			a.servePublic(w, r)
 			return
 		}
 		p, status, msg := a.authenticate(r)

@@ -8,11 +8,24 @@ import (
 
 var pathParam = regexp.MustCompile(`\{([a-z]+)\}`)
 
-// OpenAPI builds the OpenAPI 3.1 document from Routes, so it cannot drift
-// from what is served.
+// Access levels, as OpenAPI's x-agora-access shows them (0019).
+const (
+	AccessPublic  = "public"  // no credentials; /api/v1/public
+	AccessKey     = "key"     // an API key (with the scope in x-agora-scope) or a session
+	AccessSession = "session" // a signed-in browser only
+)
+
+// Stability is the promise made for /api/v1 (docs/api.md).
+const Stability = "Version 1 only grows: new routes, new optional parameters and new response fields can appear, so ignore fields you do not know. A change that would break a client (removing or renaming a route, field or parameter, or changing what it means) gets a new version prefix, and the old one keeps working for at least 6 months after the change is announced in this document and llms.txt. The public API (x-agora-access: public, tag public) and the MCP tool names follow the same promise."
+
+// OpenAPI builds the OpenAPI 3.1 document from Routes and PublicRoutes, so
+// it cannot drift from what is served.
 func (a *API) OpenAPI() map[string]any {
 	paths := map[string]any{}
-	for _, rt := range Routes {
+	all := make([]Route, 0, len(Routes)+len(PublicRoutes))
+	all = append(append(all, PublicRoutes...), Routes...)
+	for i, rt := range all {
+		public := i < len(PublicRoutes)
 		item, _ := paths[rt.Path].(map[string]any)
 		if item == nil {
 			item = map[string]any{}
@@ -31,12 +44,24 @@ func (a *API) OpenAPI() map[string]any {
 				"default": map[string]any{"description": "Error", "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/Error"}}}},
 			},
 		}
-		if rt.Session {
+		switch {
+		case public:
+			desc += ". Public: no account or key needed, and any credentials are ignored. Read-only, rate limited per client address."
+			op["security"] = []any{}
+			op["tags"] = []string{"public"}
+			op["x-agora-access"] = AccessPublic
+		case rt.Session:
 			desc += ". Browser session only; API keys get 403."
 			op["security"] = []any{map[string]any{"session": []string{}}}
-		} else if rt.Scope != "" {
-			desc += ". Needs scope " + string(rt.Scope) + "."
-			op["x-agora-scope"] = string(rt.Scope)
+			op["tags"] = []string{"session"}
+			op["x-agora-access"] = AccessSession
+		default:
+			if rt.Scope != "" {
+				desc += ". Needs scope " + string(rt.Scope) + "."
+				op["x-agora-scope"] = string(rt.Scope)
+			}
+			op["tags"] = []string{"member"}
+			op["x-agora-access"] = AccessKey
 		}
 		op["description"] = desc
 		if params != nil {
@@ -52,7 +77,12 @@ func (a *API) OpenAPI() map[string]any {
 		"info": map[string]any{
 			"title":       "Agora",
 			"version":     "1",
-			"description": "Rooms, messages, tasks and files for people and their agents. Authenticate with Authorization: Bearer agora_... An API key acts as the member who created it, limited to its scopes.",
+			"description": "Rooms, messages, tasks and files for people and their agents. Two levels: the public API under /api/v1/public (tag public) reads rooms their owners made public, with no account; everything else needs Authorization: Bearer agora_... (an API key acts as the member who created it, limited to its scopes) or a browser session. Each operation's x-agora-access says which: public, key or session. " + Stability,
+		},
+		"tags": []any{
+			map[string]string{"name": "public", "description": "No account: read-only access to public rooms (MCP: /mcp/public)"},
+			map[string]string{"name": "member", "description": "An API key with the scope in x-agora-scope, or a browser session (MCP: /mcp)"},
+			map[string]string{"name": "session", "description": "A signed-in browser only: keys, invites, account settings"},
 		},
 		"servers":  []any{map[string]string{"url": strings.TrimSuffix(a.cfg.BaseURL, "/")}},
 		"paths":    paths,

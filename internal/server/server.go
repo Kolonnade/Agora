@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -245,6 +246,7 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 		Invites:           s.inviteSettings(),
 		PushKey:           c.Push.PublicKey,
 		OnCleared:         onCleared,
+		TrustedProxies:    trustedProxies(c),
 	})
 	s.API.SetStream(hub.Handler())
 
@@ -256,6 +258,12 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 	}
 	for _, t := range mcp.Tools() {
 		disc.Tools = append(disc.Tools, discovery.Tool{Name: t.Name, Description: t.Summary})
+	}
+	for _, r := range api.PublicRoutes {
+		disc.PublicRoutes = append(disc.PublicRoutes, discovery.Route{Method: r.Method, Path: r.Path, Summary: r.Summary})
+	}
+	for _, t := range mcp.PublicTools() {
+		disc.PublicTools = append(disc.PublicTools, discovery.Tool{Name: t.Name, Description: t.Summary})
 	}
 
 	ui, err := web.New(web.Config{Store: st, API: s.API, RP: rpc, BaseURL: c.BaseURL, Log: log, Version: Version, Insecure: c.Insecure,
@@ -270,15 +278,17 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 	apiH := s.API.Handler()
 	sessionAPI := rpc.RequireUserAPI(apiH)
 	mux.Handle("/api/v1/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// A bearer key, or the public OpenAPI document, skips the session
+		// A bearer key, the public OpenAPI document or the public API
+		// (0019, which never looks at credentials) skips the session
 		// middleware; everything else needs a signed-in browser.
-		if r.Header.Get("Authorization") != "" || r.URL.Path == "/api/v1/openapi.json" {
+		if r.Header.Get("Authorization") != "" || r.URL.Path == "/api/v1/openapi.json" || api.IsPublicPath(r.URL.Path) {
 			apiH.ServeHTTP(w, r)
 			return
 		}
 		sessionAPI.ServeHTTP(w, r)
 	}))
 	mux.Handle("/mcp", mcpSrv.Handler())
+	mux.Handle("/mcp/public", mcp.NewPublic(s.API, Version).Handler())
 	if s.IdP != nil {
 		// Mounted unmodified: the provider strips its own prefix and 404s
 		// anything outside it (Portiko docs/path-prefix.md).
@@ -303,6 +313,16 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 
 	s.Handler = securityHeaders(c.Insecure, originOf(c.Issuer), wsOrigin(c.BaseURL), s.IdP != nil, mux)
 	return s, nil
+}
+
+// trustedProxies are the reverse proxies whose X-Forwarded-For the public
+// API's per-address rate limit believes: the identity provider's
+// (PORTIKO_TRUSTED_PROXIES), else loopback.
+func trustedProxies(c *config.Config) []netip.Prefix {
+	if c.Embedded != nil && len(c.Embedded.TrustedProxies) > 0 {
+		return c.Embedded.TrustedProxies
+	}
+	return nil
 }
 
 func originOf(u string) string {

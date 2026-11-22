@@ -217,6 +217,12 @@ func (a *API) download(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	a.sendAsset(w, r, as, rm.Bucket, "private, max-age=3600", "same-origin")
+}
+
+// sendAsset writes a file (or its ?variant) with the headers that keep it
+// from running as a page: only real raster images are inline.
+func (a *API) sendAsset(w http.ResponseWriter, r *http.Request, as store.Asset, bucket, cacheControl, corp string) {
 	variant := r.PathValue("variant")
 	if variant != "" {
 		found := false
@@ -230,7 +236,7 @@ func (a *API) download(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	body, info, err := a.cfg.Assets.Open(r.Context(), rm.Bucket, as, variant)
+	body, info, err := a.cfg.Assets.Open(r.Context(), bucket, as, variant)
 	if err != nil {
 		notFound(w)
 		return
@@ -242,10 +248,10 @@ func (a *API) download(w http.ResponseWriter, r *http.Request) {
 	}
 	h := w.Header()
 	h.Set("Content-Type", ct)
-	h.Set("Cache-Control", "private, max-age=3600")
+	h.Set("Cache-Control", cacheControl)
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'")
-	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	h.Set("Cross-Origin-Resource-Policy", corp)
 	h.Set("ETag", `"`+as.SHA256+variant+`"`)
 	if info.Size > 0 {
 		h.Set("Content-Length", strconv.FormatInt(info.Size, 10))

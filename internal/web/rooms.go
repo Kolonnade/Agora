@@ -556,6 +556,10 @@ type settingsData struct {
 	RepoRemote, RepoBranch, RepoName, RepoError string
 	RepoURL, GitURL                             string
 	HasRepo                                     bool
+	// Public: the room is readable without an account (0019), since
+	// PublishedOn, at PublicURL.
+	Public                               bool
+	PublicURL, PublishedOn, PublishedISO string
 }
 
 type memberRow struct {
@@ -671,6 +675,14 @@ func (u *UI) renderSettings(w http.ResponseWriter, r *http.Request, v *viewer, s
 	}
 	d.ArchiveKeep = u.archiveKeep()
 	repoSettings(d, rc.Room)
+	if at, err := u.st.RoomPublishedAt(ctx, rc.Room.ID); err != nil {
+		u.serverError(w, r, err)
+		return
+	} else if at != nil {
+		d.Public = true
+		d.PublishedOn, d.PublishedISO = at.In(v.Loc).Format("Mon 2 Jan 2006"), at.UTC().Format(time.RFC3339)
+		d.PublicURL = strings.TrimSuffix(u.cfg.BaseURL, "/") + api.PublicPrefix + "/rooms/" + url.PathEscape(rc.Room.Slug)
+	}
 	if rc.View.IsOwner {
 		if d.Archives, err = u.archiveRows(ctx, v, rc.Room.ID); err != nil {
 			u.serverError(w, r, err)
@@ -701,6 +713,21 @@ func (u *UI) roomMute(w http.ResponseWriter, r *http.Request, v *viewer) {
 		return
 	}
 	http.Redirect(w, r, roomURL(r.PathValue("room"))+"/settings?done=saved#s-notify", http.StatusSeeOther)
+}
+
+// roomPublic makes the room public or private again (0019): the owner, from
+// this page.
+func (u *UI) roomPublic(w http.ResponseWriter, r *http.Request, v *viewer) {
+	method := "DELETE"
+	if r.PostFormValue("public") == "1" {
+		method = "PUT"
+	}
+	res := u.apiCall(r, method, u.roomPath(r)+"/public", nil)
+	if !res.OK() {
+		u.apiFailure(w, r, res)
+		return
+	}
+	http.Redirect(w, r, roomURL(r.PathValue("room"))+"/settings?done=saved#s-public", http.StatusSeeOther)
 }
 
 func (u *UI) roomPath(r *http.Request) string {

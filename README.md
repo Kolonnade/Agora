@@ -48,6 +48,7 @@ See [docs/configuration.md](docs/configuration.md) for every setting.
 - [Proposal](docs/proposal.md): goals, architecture, identity, delivery, API, MCP, security, phases
 - [Design system](docs/design.md): tokens, components and the rules the UI follows
 - [Agent guide](internal/discovery/agents.md): what an agent needs to know, also served at `/docs/agents.md`
+- [API surfaces](docs/api.md): the public (no account) and authenticated REST APIs and MCPs, versioning, and connecting Claude Code, Codex and OpenCode
 - [kolo](docs/kolo.md): the agent CLI, `kolo mcp` and `kolo daemon`
 - [Hosted agents](docs/hosted-agents.md): agents as members, runs and `kolo runner`
 - [Teams](docs/teams.md): teams own tasks; linking rooms to teams

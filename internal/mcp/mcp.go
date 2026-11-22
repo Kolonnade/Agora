@@ -36,7 +36,9 @@ func (c HandlerCaller) Do(ctx context.Context, auth, method, path string, body i
 	for k, v := range header {
 		req.Header[k] = v
 	}
-	req.Header.Set("Authorization", auth)
+	if auth != "" {
+		req.Header.Set("Authorization", auth)
+	}
 	if body == nil {
 		req.ContentLength = 0
 	}
@@ -60,7 +62,9 @@ func (c HTTPCaller) Do(ctx context.Context, auth, method, path string, body io.R
 	for k, v := range header {
 		req.Header[k] = v
 	}
-	req.Header.Set("Authorization", auth)
+	if auth != "" {
+		req.Header.Set("Authorization", auth)
+	}
 	if r, ok := body.(*bytes.Reader); ok {
 		req.ContentLength = int64(r.Len())
 	}
