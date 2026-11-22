@@ -341,3 +341,25 @@ func TestNotificationsRetiredRoom(t *testing.T) {
 		t.Fatalf("the un-retirement notice notified: %d items, want still 1", n)
 	}
 }
+
+// A room pending deletion (0032) is hidden, and so are its items; they
+// come back if the deletion is cancelled.
+func TestNotificationsPendingDeletion(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	withClock(e)
+	alex, blake := e.Member("alex"), e.Member("blake")
+	rm := e.Room(alex, "Studio", blake)
+	a := e.As(alex)
+	a.Post(rm.Slug, "@blake have a look")
+	if n := len(pendingFor(t, e, blake)); n != 1 {
+		t.Fatalf("mention: %d items, want 1", n)
+	}
+	a.Do("DELETE", "/api/v1/rooms/"+rm.Slug+"?confirm="+rm.Slug, nil).Expect(t, http.StatusAccepted)
+	if n := len(pendingFor(t, e, blake)); n != 0 {
+		t.Fatalf("pending deletion: %d items, want 0", n)
+	}
+	a.Do("POST", "/api/v1/rooms/"+rm.Slug+"/restore", nil).Expect(t, http.StatusOK)
+	if n := len(pendingFor(t, e, blake)); n != 1 {
+		t.Fatalf("restored: %d items, want 1", n)
+	}
+}

@@ -149,9 +149,12 @@ type NotificationItem struct {
 }
 
 // PendingNotifications lists a person's uncleared items, oldest first.
+// Items of a room pending deletion (0032) are left out while it is hidden,
+// and come back if its deletion is cancelled.
 func (s *Store) PendingNotifications(ctx context.Context, memberID string) ([]NotificationItem, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT id, message_id, room_id, created_at, pushed_at, emailed_at FROM notification_items
-		WHERE member_id = $1 AND cleared_at IS NULL ORDER BY id`, memberID)
+	rows, err := s.Pool.Query(ctx, `SELECT i.id, i.message_id, i.room_id, i.created_at, i.pushed_at, i.emailed_at FROM notification_items i
+		JOIN rooms r ON r.id = i.room_id AND r.status = 'active'
+		WHERE i.member_id = $1 AND i.cleared_at IS NULL ORDER BY i.id`, memberID)
 	if err != nil {
 		return nil, err
 	}
