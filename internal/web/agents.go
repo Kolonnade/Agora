@@ -52,6 +52,9 @@ type apiAgent struct {
 		Name   string     `json:"name"`
 		SeenAt *time.Time `json:"seen_at"`
 	} `json:"runner"`
+	// The active profile and all of them (0037).
+	ActiveProfile string       `json:"active_profile"`
+	Profiles      []apiProfile `json:"profiles"`
 }
 
 // apiRun is one row of GET /agents/{agent}/runs. The room may be an object
@@ -205,6 +208,8 @@ type agentRow struct {
 	MaxRunsPerDay, RunsToday          int
 	// Busy is the "running in #room" or "queued" badge (0038).
 	Busy agentBusy
+	// Profile names the active profile when the agent has several (0037).
+	Profile string
 }
 
 func agentRowOf(a apiAgent, meID string) agentRow {
@@ -218,6 +223,9 @@ func agentRowOf(a apiAgent, meID string) agentRow {
 	if a.Runner != nil {
 		row.Online = a.Runner.Online
 		row.RunnerName = a.Runner.Name
+	}
+	if len(a.Profiles) > 1 {
+		row.Profile = a.ActiveProfile
 	}
 	return row
 }
@@ -331,6 +339,14 @@ func agentNotice(r *http.Request) *notice {
 		return &notice{Kind: "success", Title: "Added to the room.", Text: "Mention it there to hand it work."}
 	case "room-removed":
 		return &notice{Kind: "success", Title: "Removed from the room.", Text: "Its messages there stay."}
+	case "profile":
+		return &notice{Kind: "success", Title: "Profile switched.", Text: "Its next run uses it, in a fresh CLI session. A run in progress finishes with the profile it started with."}
+	case "profile-added":
+		return &notice{Kind: "success", Title: "Profile added.", Text: "Choose it under Profiles to switch to it."}
+	case "profile-saved":
+		return &notice{Kind: "success", Title: "Profile saved.", Text: "If it is the active one, runs that start from now on use it."}
+	case "profile-removed":
+		return &notice{Kind: "success", Title: "Profile removed."}
 	}
 	return nil
 }
@@ -525,9 +541,15 @@ func (f agentForm) maxRuns() (int, bool) {
 func (f agentForm) body() map[string]any {
 	n, _ := f.maxRuns()
 	b := map[string]any{
-		"name": f.Name, "handle": f.NewHandle, "role": f.Role, "runtime": f.Runtime, "model": f.Model, "effort": f.Effort,
+		"name": f.Name, "handle": f.NewHandle, "role": f.Role,
 		"instructions": f.Instructions, "access": f.Access, "mention_policy": f.MentionPolicy, "max_runs_per_day": n,
 		"scopes": sortedKeys(f.Scopes),
+	}
+	// An existing agent's settings form has no runtime, model or effort:
+	// those belong to its profiles (0037). Sent anyway, they change the
+	// active profile.
+	if f.New || f.Runtime != "" {
+		b["runtime"], b["model"], b["effort"] = f.Runtime, f.Model, f.Effort
 	}
 	// Sharing is only sent when the server offers it, so saving the form
 	// never trips over a setting the page did not show.
@@ -584,6 +606,8 @@ type agentPageData struct {
 	Policy    string
 	Scopes    []string
 	Instr     string
+	// Profiles is the agent's profiles card (0037; owners only).
+	Profiles *profilesCard
 }
 
 type agentRoomRow struct {
@@ -659,6 +683,21 @@ func (u *UI) agentPage(w http.ResponseWriter, r *http.Request, v *viewer) {
 // renderAgent shows one agent. form, when set, is a form being re-shown with
 // an error.
 func (u *UI) renderAgent(w http.ResponseWriter, r *http.Request, v *viewer, status int, form *agentForm, roomErr, avatarErr string) {
+	u.renderAgentWith(w, r, v, status, agentRender{Form: form, RoomErr: roomErr, AvatarErr: avatarErr})
+}
+
+// agentRender is what renderAgentWith re-shows after a failed change.
+type agentRender struct {
+	Form               *agentForm
+	RoomErr, AvatarErr string
+	// Profile is a profile form re-shown with its error (0037), and
+	// ProfileErr an error switching profiles.
+	Profile    *profileForm
+	ProfileErr string
+}
+
+func (u *UI) renderAgentWith(w http.ResponseWriter, r *http.Request, v *viewer, status int, o agentRender) {
+	form, roomErr, avatarErr := o.Form, o.RoomErr, o.AvatarErr
 	ctx := r.Context()
 	a, res := u.getAgent(r, r.PathValue("agent"))
 	if !res.OK() {
@@ -682,7 +721,11 @@ func (u *UI) renderAgent(w http.ResponseWriter, r *http.Request, v *viewer, stat
 	}
 	d.Form.Handle = a.Handle
 	d.Form.AllowShared = u.cfg.AllowSharedAgents
-	d.Form.fill(u.runtimes(r))
+	rts := u.runtimes(r)
+	d.Form.fill(rts)
+	if d.CanManage {
+		d.Profiles = profilesOf(a, rts, o.Profile, o.ProfileErr)
+	}
 	d.Avatar = avatarEditor{URL: localAvatar(a.Avatar), Initials: initials(a.Name, a.Handle), Agent: true,
 		Action: base + "/avatar", RemoveAction: base + "/avatar/remove", API: "/api/v1/agents/" + url.PathEscape(a.ID) + "/avatar", Error: avatarErr}
 

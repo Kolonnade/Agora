@@ -320,6 +320,10 @@ func (u *UI) Register(mux *http.ServeMux) {
 	post("/agents/{agent}/avatar/remove", u.agentAvatarRemove)
 	post("/agents/{agent}/rooms", u.agentAddRoom)
 	post("/agents/{agent}/rooms/{room}/remove", u.agentRemoveRoom)
+	post("/agents/{agent}/profile", u.agentUseProfile)
+	post("/agents/{agent}/profiles", u.agentAddProfile)
+	post("/agents/{agent}/profiles/{profile}/edit", u.agentEditProfile)
+	post("/agents/{agent}/profiles/{profile}/delete", u.agentDeleteProfile)
 
 	get("/settings/profile", u.profilePage)
 	post("/settings/profile/avatar", u.profileAvatar)

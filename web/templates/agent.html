@@ -52,6 +52,7 @@
             {{if eq $f.Field "role"}}<span class="field-error" id="agent-role-error">{{$f.Error}}</span>{{end}}
           </div>
 
+          {{if not $f.New}}<p class="hint">Runtime, model and effort belong to its <a href="#profiles">profiles</a>{{with $.Data.Agent.Profile}}; profile <strong>{{.}}</strong> is active{{end}}.</p>{{else}}
           <div class="form-grid form-grid-3">
             <div class="field">
               <label class="label" for="agent-runtime">Runtime</label>
@@ -82,6 +83,7 @@
               {{if eq $f.Field "effort"}}<span class="field-error" id="agent-effort-error">{{$f.Error}}</span>{{end}}
             </div>
           </div>
+          <p class="hint">This is its first profile, A. Add others for other runtimes or models on its page, and switch between them.</p>{{end}}
 
           <div class="field">
             <label class="label" for="agent-instructions">Instructions <span class="optional">(optional)</span></label>
@@ -151,6 +153,7 @@
         <div class="card-head"><h2 class="card-title" id="a-settings">Settings</h2></div>
         <div class="card-body stack-sm">
           <dl class="facts">
+            {{with .Agent.Profile}}<dt>Profile</dt><dd class="mono">{{.}}</dd>{{end}}
             <dt>Runtime</dt><dd class="mono">{{.Agent.Runtime}}</dd>
             <dt>Model</dt><dd class="mono">{{.Agent.Model}}</dd>
             <dt>Effort</dt><dd class="mono">{{.Agent.Effort}}</dd>
@@ -164,6 +167,47 @@
       </section>{{end}}
 
       {{if not .Form.New}}
+      {{with .Profiles}}<section class="card" aria-labelledby="a-profiles" id="profiles">
+        <div class="card-head"><h2 class="card-title" id="a-profiles">Profiles · {{len .Rows}}</h2></div>
+        <form class="card-body stack" method="post" action="{{.SwitchAction}}">
+          <p class="hint">A profile is a runtime, model and effort. The active one runs the agent. Switching takes effect at its next run, which starts a fresh CLI session; a run in progress finishes as it started. Instructions, scopes, access and rooms belong to the agent, whichever profile is active. Sign-ins and keys stay on your runner.</p>
+          {{if .Error}}<p class="field-error" role="alert">{{.Error}}</p>{{end}}
+          <fieldset class="field">
+            <legend class="label">Active profile</legend>
+            <div class="choices profile-choices">
+              {{range .Rows}}<label class="choice">
+                <input type="radio" name="profile" value="{{.ID}}"{{if .Active}} checked{{end}}>
+                <span class="choice-body"><span class="choice-title">{{.Name}}{{if .Active}} <span class="tag">active</span>{{end}}{{if not .Available}} <span class="tag tag-warning" title="No runner of yours reports {{.Runtime}} online: runs wait until one does">unavailable</span>{{end}}</span><span class="choice-desc"><span class="mono">{{.Runtime}}</span> · model <span class="mono">{{.ModelLabel}}</span> · effort <span class="mono">{{.EffortLabel}}</span></span></span>
+              </label>
+              {{end}}
+            </div>
+          </fieldset>
+          {{if gt (len .Rows) 1}}<div class="row"><button class="btn btn-primary" type="submit">Use this profile</button></div>{{end}}
+        </form>
+        <ul class="rows profile-rows">
+          {{range .Rows}}<li>
+            <div class="row-main"><div class="row-title">Profile {{.Name}}{{if .Active}} <span class="tag">active</span>{{end}}</div>
+              <details class="profile-edit"{{if .Form.Open}} open{{end}}>
+                <summary class="btn btn-sm btn-ghost">Edit</summary>
+                {{template "profile-form" .Form}}
+              </details>
+            </div>
+            {{if .DeleteAction}}<div class="row-side"><details class="confirm">
+              <summary class="btn btn-sm btn-danger">Remove</summary>
+              <form class="confirm-body" method="post" action="{{.DeleteAction}}">
+                <p>Remove profile {{.Name}}? The agent keeps running with its active profile.</p>
+                <button class="btn btn-sm btn-danger-solid" type="submit">Remove profile</button>
+              </form>
+            </details></div>{{end}}
+          </li>
+          {{end}}
+        </ul>
+        {{if not .Full}}<details class="card-foot profile-edit"{{if .New.Open}} open{{end}}>
+          <summary class="btn btn-sm">{{icon "plus"}}Add a profile</summary>
+          {{template "profile-form" .New}}
+        </details>{{end}}
+      </section>{{end}}
+
       {{if .CanManage}}<section class="card" aria-labelledby="a-avatar">
         <div class="card-head"><h2 class="card-title" id="a-avatar">Avatar</h2></div>
         {{template "avatar-editor" .Avatar}}
@@ -244,6 +288,47 @@
     </div>
   </div>
 </main>{{end}}
+
+{{/* A profile's name, runtime, model and effort (0037): adds one, or edits one. */}}
+{{define "profile-form"}}{{$f := .F}}<form class="stack" method="post" action="{{.Action}}" data-agent-form>
+  {{if and .Error (eq .Field "")}}<p class="field-error" role="alert">{{.Error}}</p>{{end}}
+  <div class="form-grid">
+    <div class="field">
+      <label class="label" for="{{.Prefix}}-name">Name</label>
+      <input class="input" id="{{.Prefix}}-name" name="name" type="text" value="{{.Name}}" maxlength="40" required placeholder="B" autocomplete="off"{{if eq .Field "name"}} aria-invalid="true" aria-describedby="{{.Prefix}}-name-error"{{end}}>
+      {{if eq .Field "name"}}<span class="field-error" id="{{.Prefix}}-name-error">{{.Error}}</span>{{end}}
+    </div>
+    <div class="field">
+      <label class="label" for="{{.Prefix}}-runtime">Runtime</label>
+      <select class="select" id="{{.Prefix}}-runtime" name="runtime" data-runtime{{if eq .Field "runtime"}} aria-invalid="true" aria-describedby="{{.Prefix}}-runtime-error"{{end}}>
+        {{range $f.Runtimes}}<option value="{{.Name}}" data-efforts="{{.Efforts}}" data-default-model="{{.DefaultModel}}" data-default-effort="{{.DefaultEffort}}" data-model-hint="{{.ModelHint}}"{{if .Selected}} selected{{end}}>{{.Label}}{{if .Online}} · online{{end}}</option>
+        {{end}}
+      </select>
+      {{if eq .Field "runtime"}}<span class="field-error" id="{{.Prefix}}-runtime-error">{{.Error}}</span>{{end}}
+    </div>
+    <div class="field">
+      <label class="label" for="{{.Prefix}}-model">Model</label>
+      <select class="select select-mono" id="{{.Prefix}}-model" name="model" data-model aria-describedby="{{.Prefix}}-model-hint{{if eq .Field "model"}} {{.Prefix}}-model-error{{end}}"{{if eq .Field "model"}} aria-invalid="true"{{end}}>
+        <option value="">Default{{with $f.Current.DefaultModel}} ({{.}}){{end}}</option>
+        {{with $f.CustomModel}}<option value="{{.}}" selected data-custom>{{.}} (custom)</option>{{end}}
+        {{template "model-options" $f.ModelGroups}}
+      </select>
+      <span class="hint" id="{{.Prefix}}-model-hint" data-model-hint>{{$f.Current.ModelHint}}</span>
+      {{range $f.Runtimes}}<select hidden disabled aria-hidden="true" tabindex="-1" data-models-for="{{.Name}}">{{template "model-options" .Groups}}</select>{{end}}
+      {{if eq .Field "model"}}<span class="field-error" id="{{.Prefix}}-model-error">{{.Error}}</span>{{end}}
+    </div>
+    <div class="field">
+      <label class="label" for="{{.Prefix}}-effort">Effort</label>
+      <select class="select" id="{{.Prefix}}-effort" name="effort" data-effort{{if eq .Field "effort"}} aria-invalid="true" aria-describedby="{{.Prefix}}-effort-error"{{end}}>
+        <option value="">Default{{if $f.Current.DefaultEffort}} ({{$f.Current.DefaultEffort}}){{end}}</option>
+        {{range $f.Efforts}}<option value="{{.}}"{{if eq . $f.Effort}} selected{{end}}>{{.}}</option>
+        {{end}}
+      </select>
+      {{if eq .Field "effort"}}<span class="field-error" id="{{.Prefix}}-effort-error">{{.Error}}</span>{{end}}
+    </div>
+  </div>
+  <div><button class="btn btn-sm btn-primary" type="submit">{{if .New}}Add profile{{else}}Save profile{{end}}</button></div>
+</form>{{end}}
 
 {{/* The model <option>s, grouped by provider. */}}
 {{define "model-options"}}{{range .}}{{if .Label}}<optgroup label="{{.Label}}">{{range .Models}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Value}}</option>{{end}}</optgroup>{{else}}{{range .Models}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Value}}</option>{{end}}{{end}}{{end}}{{end}}

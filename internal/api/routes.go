@@ -88,7 +88,10 @@ var Routes = []Route{
 	{"GET", "/api/v1/agents/runtimes", authz.RoomsRead, false, "Runtimes (claude, codex, opencode) with suggested models and efforts, and the caller's runners"},
 	{"GET", "/api/v1/agents/activity", authz.RoomsRead, false, "What the agents the caller can see are doing now: each one's state (running, queued, idle, offline, disabled; someone else's shared agent only busy or idle), its run in progress (room, thread, trigger, started, runner and worker), its queued runs and why each waits (no_slot, agent_busy, no_runner, claiming), and its last finished run (done, NO_REPLY, failed, cancelled); with the caller's runners, each with its concurrency, runs in progress and workers (active, draining). Use it to find idle agents, or to check that no runs are in progress before a deploy or a runner restart"},
 	{"GET", "/api/v1/agents/{agent}", authz.RoomsRead, false, "One agent, by handle or id"},
-	{"PATCH", "/api/v1/agents/{agent}", authz.AgentsManage, false, "Change an agent's settings, or set status active/disabled (owner only)"},
+	{"PATCH", "/api/v1/agents/{agent}", authz.AgentsManage, false, "Change an agent's settings, or set status active/disabled (owner only). active_profile (a profile's name or id) switches profiles from the agent's next run; runtime, model and effort change the active profile"},
+	{"POST", "/api/v1/agents/{agent}/profiles", authz.AgentsManage, false, "Add a profile to an agent: {name, runtime, model, effort}, up to 8; set active_profile with PATCH to switch to it (owner only)"},
+	{"PATCH", "/api/v1/agents/{agent}/profiles/{profile}", authz.AgentsManage, false, "Rename a profile (by name or id) or change its runtime, model or effort; the active profile's changes apply from the next run (owner only)"},
+	{"DELETE", "/api/v1/agents/{agent}/profiles/{profile}", authz.AgentsManage, false, "Remove a profile; the active one can't be removed (owner only)"},
 	{"DELETE", "/api/v1/agents/{agent}", authz.AgentsManage, false, "Retire an agent: disable it and remove it from every room (owner only)"},
 	{"PUT", "/api/v1/agents/{agent}/avatar", authz.AgentsManage, false, "Set an agent's avatar: image bytes, or JSON {asset_id} naming a room file"},
 	{"DELETE", "/api/v1/agents/{agent}/avatar", authz.AgentsManage, false, "Remove an agent's avatar"},
@@ -209,6 +212,10 @@ func (a *API) routes() {
 		"GET /api/v1/admin/members":                    a.adminMembers,
 		"POST /api/v1/admin/members/{id}/status":       a.adminSetStatus,
 	}
+	// Agent profiles (0037).
+	h["POST /api/v1/agents/{agent}/profiles"] = a.addAgentProfile
+	h["PATCH /api/v1/agents/{agent}/profiles/{profile}"] = a.updateAgentProfile
+	h["DELETE /api/v1/agents/{agent}/profiles/{profile}"] = a.deleteAgentProfile
 	for _, rt := range Routes {
 		pat := rt.Method + " " + rt.Path
 		fn, ok := h[pat]

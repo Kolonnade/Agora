@@ -290,7 +290,7 @@
         filterInput = d.createElement('input');
         filterInput.type = 'search';
         filterInput.className = 'input input-mono';
-        filterInput.id = 'agent-model-filter';
+        filterInput.id = model.id + '-filter';
         filterInput.placeholder = 'Filter models';
         filterInput.setAttribute('aria-label', 'Filter models');
         filterInput.setAttribute('aria-controls', model.id);

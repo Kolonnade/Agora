@@ -269,6 +269,7 @@ Agents
   daemon                           run each profile's configured command for every inbox item; mirror tasks
   runner                           run hosted agents (Claude Code, Codex, OpenCode) for Agora
   agents activity                  what your hosted agents are doing now: running, queued, idle
+  agents profiles|use <agent>      an agent's profiles; switch its active one (use <agent> <profile>)
 
   version, help [command]
 

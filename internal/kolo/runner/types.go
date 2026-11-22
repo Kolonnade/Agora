@@ -46,6 +46,11 @@ type Agent struct {
 	Instructions string   `json:"instructions"`
 	Scopes       []string `json:"scopes"`
 	Access       string   `json:"access"`
+	// ActiveProfile names the profile Runtime, Model and Effort come
+	// from, and ActiveProfileID is its id (0037; empty from older
+	// servers).
+	ActiveProfile   string `json:"active_profile"`
+	ActiveProfileID string `json:"active_profile_id"`
 }
 
 // Room is the room a run belongs to.

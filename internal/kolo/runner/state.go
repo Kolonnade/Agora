@@ -21,6 +21,9 @@ type Session struct {
 	// started with. A different one starts a new session, so a changed rule,
 	// owner or requester never inherits an earlier conversation.
 	Fingerprint string `json:"fingerprint,omitempty"`
+	// Profile is the id of the agent profile the session started with
+	// (0037): after a switch the next run starts a new session.
+	Profile string `json:"profile,omitempty"`
 	// Turns and Chars measure the session: runs resumed in it, and the
 	// characters of the prompts sent and replies received. Past the
 	// runner's limits a fresh session starts.

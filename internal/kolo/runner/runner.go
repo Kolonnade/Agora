@@ -996,6 +996,13 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		_ = r.state.Forget(agentKey, roomKey)
 		resumed = false
 	}
+	if resumed && profileSwitched(sess, run) {
+		// A new profile never continues another profile's conversation
+		// (0037), even with the same runtime, model and effort.
+		r.logf("run %s: @%s switched to profile %s since the last session; starting a new one", short(run.ID), run.Agent.Handle, orStr(run.Agent.ActiveProfile, "?"))
+		_ = r.state.Forget(agentKey, roomKey)
+		resumed = false
+	}
 	if resumed {
 		if why := r.sessionFull(sess); why != "" {
 			r.logf("run %s: the session %s; starting a fresh one with the pinned notes and the selected context", short(run.ID), why)
@@ -1065,7 +1072,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	// for whoever looks at the folder before the next run.
 	r.syncTasks(ctx, run, work)
 	if res.SessionID != "" {
-		next := Session{Runtime: rt, SessionID: res.SessionID, LastSeq: maxSeq, Fingerprint: fp, Turns: 1,
+		next := Session{Runtime: rt, SessionID: res.SessionID, LastSeq: maxSeq, Fingerprint: fp, Profile: run.Agent.ActiveProfileID, Turns: 1,
 			Chars: len(prompt.System) + len(prompt.User) + len(res.Text)}
 		if resumed {
 			next.Turns, next.Chars, next.Seen = sess.Turns+1, sess.Chars+len(prompt.User)+len(res.Text), sess.Seen
@@ -1729,6 +1736,13 @@ func addSeen(seen []string, run *Run) []string {
 		out = out[len(out)-maxSeen:]
 	}
 	return out
+}
+
+// profileSwitched reports whether the agent's active profile differs from
+// the one the session was started with. Sessions saved before profiles
+// (or from servers without them) carry none and are kept.
+func profileSwitched(s Session, run *Run) bool {
+	return s.Profile != "" && run.Agent.ActiveProfileID != "" && s.Profile != run.Agent.ActiveProfileID
 }
 
 // sessionFingerprint hashes what a session's behaviour depends on:

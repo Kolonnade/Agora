@@ -82,6 +82,9 @@ type agentInput struct {
 	Shared        *bool     `json:"shared"`
 	MaxRunsPerDay *int      `json:"max_runs_per_day"`
 	Status        *string   `json:"status"`
+	// ActiveProfile switches to one of the agent's profiles, by name or id
+	// (0037; PATCH only).
+	ActiveProfile *string `json:"active_profile"`
 }
 
 // MaxRunsPerDay is the highest daily run limit an agent may have.
@@ -207,6 +210,10 @@ func (a *API) createAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Status != nil {
 		bad(w, "status is set with PATCH")
+		return
+	}
+	if in.ActiveProfile != nil {
+		bad(w, "a new agent starts with one profile, "+store.FirstProfile+"; add others with POST /api/v1/agents/{agent}/profiles")
 		return
 	}
 	if !grantable(w, principal(r), in.Scopes, nil) {
@@ -515,6 +522,20 @@ func (a *API) updateAgent(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
+	// Switching profiles (0037): runtime, model and effort sent with it
+	// change the profile switched to.
+	var switchTo *store.AgentProfile
+	if in.ActiveProfile != nil {
+		pf, ok := findProfile(ag, *in.ActiveProfile)
+		if !ok {
+			profileNotFound(w, ag, *in.ActiveProfile)
+			return
+		}
+		if pf.ID != ag.ActiveProfileID {
+			switchTo = &pf
+			ag.Runtime, ag.Model, ag.Effort = pf.Runtime, pf.Model, pf.Effort
+		}
+	}
 	if msg := in.check(ag.Runtime); msg != "" {
 		bad(w, msg)
 		return
@@ -543,6 +564,9 @@ func (a *API) updateAgent(w http.ResponseWriter, r *http.Request) {
 	patch := store.AgentPatch{Name: in.Name, Handle: in.Handle, Runtime: in.Runtime, Model: in.Model, Effort: in.Effort, Role: in.Role,
 		Instructions: in.Instructions, Access: in.Access, MentionPolicy: in.MentionPolicy, Shared: in.Shared, MaxRunsPerDay: in.MaxRunsPerDay,
 		Status: in.Status}
+	if switchTo != nil {
+		patch.ActiveProfile = &switchTo.ID
+	}
 	if in.Scopes != nil {
 		patch.Scopes = *in.Scopes
 	}
@@ -556,6 +580,13 @@ func (a *API) updateAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.audit(r, "agent.update", "", out.Handle)
+	if switchTo != nil {
+		from := ag.ActiveProfile
+		if from == "" {
+			from = "(none)"
+		}
+		a.auditProfile(r, out, "agent.profile.switch", from+" → "+profileDesc(out.ActiveProfile, out.Runtime, out.Model, out.Effort))
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"agent": a.view(out)})
 }
 

@@ -308,6 +308,18 @@ runner studio-mac: 1 of 3 slots in use
 
 What your hosted agents (or, with an agent's key, its owner's) are doing now: running, queued (and why: `no_slot`, `agent_busy`, `no_runner`, `claiming`), idle with the last run's result, offline or disabled, and each runner's slots and draining workers. The last line ends with `no runs in progress` when nothing is running or queued: check it before a deploy or a runner restart. Same data as `GET /api/v1/agents/activity` and the MCP tool `list_agent_activity` ([activity](hosted-agents.md#activity)).
 
+### agents profiles, agents use
+
+```
+kolo agents profiles elliot
+* A  claude, model claude-opus-5-5, effort high
+  B  codex, model gpt-5.5, effort default  (unavailable: no runner of the owner's is online for codex)
+kolo agents use elliot B
+@elliot: profile A → B (codex, model gpt-5.5, effort default), from its next run
+```
+
+An agent's [profiles](hosted-agents.md#profiles): named sets of runtime, model and effort, the active one marked `*`. `use` switches by name or id; it applies from the agent's next run, never to a run in progress, and that run starts a fresh CLI session. Both take `--json`. Needs `agents:manage` to switch. Adding and editing profiles is in the web (the agent's page) and the API. These are not kolo's own `--profile`, which picks a server and key.
+
 ### search
 
 ```

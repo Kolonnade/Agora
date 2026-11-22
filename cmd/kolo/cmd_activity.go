@@ -7,7 +7,9 @@ import (
 )
 
 const helpAgents = `usage:
-  kolo agents activity [--json]   what your agents are doing now
+  kolo agents activity [--json]             what your agents are doing now
+  kolo agents profiles <agent> [--json]     an agent's profiles (* active)
+  kolo agents use <agent> <profile>         switch the agent's active profile
 
 Lists each agent you can see with its state: running (room, trigger, how
 long, which runner and worker), queued (how long, and why it waits:
@@ -19,6 +21,14 @@ after "kolo runner reload". The last line says "no runs in progress" when
 none of your agents is running or queued, which is what to check before a
 deploy or a runner restart. Same data as GET /api/v1/agents/activity and the
 MCP tool list_agent_activity.
+
+An agent's profiles are named sets of runtime, model and effort; one is
+active. "profiles" lists them, marking any whose runtime no runner of the
+owner's reports online as unavailable. "use" switches to another (by name
+or id): it applies from the agent's next run, never to a run in progress,
+and the next run starts a fresh CLI session. Same as PATCH
+/api/v1/agents/<agent> {"active_profile"} and the MCP tool update_agent.
+(Not kolo's own --profile, which picks a server and key.)
 `
 
 type activityRun struct {
@@ -77,8 +87,11 @@ func cmdAgents(a *app, args []string) error {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		sub, args = args[0], args[1:]
 	}
+	if sub == "profiles" || sub == "use" {
+		return cmdAgentProfiles(a, sub, args)
+	}
 	if sub != "activity" {
-		return usagef("unknown agents subcommand %q (activity)", sub)
+		return usagef("unknown agents subcommand %q (activity, profiles, use)", sub)
 	}
 	f := newFlags("agents activity")
 	asJSON := f.Bool("json", false, "print the JSON answer")

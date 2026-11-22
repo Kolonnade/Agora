@@ -43,18 +43,66 @@ func init() {
 	type updateAgent struct {
 		Agent string `json:"agent" jsonschema:"the agent's handle or id"`
 		agentSettings
-		Status *string `json:"status,omitempty" jsonschema:"active or disabled"`
+		Status        *string `json:"status,omitempty" jsonschema:"active or disabled"`
+		ActiveProfile *string `json:"active_profile,omitempty" jsonschema:"switch to this profile (its name or id): its runtime, model and effort apply from the agent's next run, never to a run in progress. runtime, model and effort passed with it change that profile"`
 	}
-	passthrough("update_agent", "Change a hosted agent's settings. Only the fields you pass change.", "agents:manage",
+	passthrough("update_agent", "Change a hosted agent's settings, or switch its active profile (active_profile). Only the fields you pass change; runtime, model and effort change the active profile.", "agents:manage",
 		func(in updateAgent) (string, string, any, error) {
 			if err := need("agent", in.Agent); err != nil {
 				return "", "", nil, err
 			}
 			body := struct {
 				agentSettings
-				Status *string `json:"status,omitempty"`
-			}{in.agentSettings, in.Status}
+				Status        *string `json:"status,omitempty"`
+				ActiveProfile *string `json:"active_profile,omitempty"`
+			}{in.agentSettings, in.Status, in.ActiveProfile}
 			return "PATCH", "/api/v1/agents/" + esc(trimAt(in.Agent)), body, nil
+		})
+
+	// Agent profiles (0037): named sets of runtime, model and effort; get_agent
+	// lists them (profiles, active_profile, and whether each is available).
+	type profileFields struct {
+		Name    *string `json:"name,omitempty" jsonschema:"the profile's name, up to 40 characters, e.g. B or codex-high"`
+		Runtime *string `json:"runtime,omitempty" jsonschema:"claude, codex or opencode"`
+		Model   *string `json:"model,omitempty" jsonschema:"model name; empty string for the runtime's default"`
+		Effort  *string `json:"effort,omitempty" jsonschema:"reasoning effort; empty string for the default"`
+	}
+	type addProfile struct {
+		Agent string `json:"agent" jsonschema:"the agent's handle or id"`
+		profileFields
+	}
+	passthrough("add_agent_profile", "Add a profile (name, runtime, model, effort) to a hosted agent, up to 8. It does not become active: switch with update_agent active_profile. Credentials stay on the runner.", "agents:manage",
+		func(in addProfile) (string, string, any, error) {
+			if err := need("agent", in.Agent); err != nil {
+				return "", "", nil, err
+			}
+			if in.Name == nil || in.Runtime == nil {
+				return "", "", nil, need("name and runtime", "")
+			}
+			return "POST", "/api/v1/agents/" + esc(trimAt(in.Agent)) + "/profiles", in.profileFields, nil
+		})
+	type editProfile struct {
+		Agent   string `json:"agent" jsonschema:"the agent's handle or id"`
+		Profile string `json:"profile" jsonschema:"the profile's name or id"`
+		profileFields
+	}
+	passthrough("update_agent_profile", "Rename one of a hosted agent's profiles or change its runtime, model or effort. Changes to the active profile apply from the agent's next run.", "agents:manage",
+		func(in editProfile) (string, string, any, error) {
+			if err := need("agent", in.Agent); err != nil {
+				return "", "", nil, err
+			}
+			return "PATCH", "/api/v1/agents/" + esc(trimAt(in.Agent)) + "/profiles/" + esc(in.Profile), in.profileFields, need("profile", in.Profile)
+		})
+	type profileRef struct {
+		Agent   string `json:"agent" jsonschema:"the agent's handle or id"`
+		Profile string `json:"profile" jsonschema:"the profile's name or id"`
+	}
+	passthrough("remove_agent_profile", "Remove one of a hosted agent's profiles. The active profile can't be removed: switch first.", "agents:manage",
+		func(in profileRef) (string, string, any, error) {
+			if err := need("agent", in.Agent); err != nil {
+				return "", "", nil, err
+			}
+			return "DELETE", "/api/v1/agents/" + esc(trimAt(in.Agent)) + "/profiles/" + esc(in.Profile), nil, need("profile", in.Profile)
 		})
 
 	type avatarIn struct {

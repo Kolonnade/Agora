@@ -1579,3 +1579,12 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
   .task-find-input { height: 38px; font-size: 16px; }
   .task-find > .btn { min-height: 40px; }
 }
+/* Agent profiles (0037): the active-profile choices, and the edit and add
+   forms in disclosures. */
+.profile-choices { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+.profile-edit > summary { list-style: none; display: inline-flex; cursor: pointer; }
+.profile-edit > summary::-webkit-details-marker { display: none; }
+.profile-edit[open] > summary { margin-bottom: var(--space-3); }
+.profile-edit .form-grid { grid-row-gap: var(--space-3); row-gap: var(--space-3); }
+.profile-rows .profile-edit { margin-top: var(--space-2); }
+.tag-warning { border-color: var(--warning); background: var(--warning-subtle); color: var(--warning); }

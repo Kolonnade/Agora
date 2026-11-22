@@ -37,6 +37,11 @@ type Agent struct {
 	Runner        AgentRunner `json:"runner"`
 	CreatedAt     time.Time   `json:"created_at"`
 	UpdatedAt     time.Time   `json:"updated_at"`
+	// Runtime, Model and Effort above are the active profile's (0037).
+	// ActiveProfile names it; Profiles are all of them, oldest first.
+	ActiveProfile   string         `json:"active_profile"`
+	ActiveProfileID string         `json:"active_profile_id"`
+	Profiles        []AgentProfile `json:"profiles"`
 }
 
 // AgentOwner is the person an agent belongs to.
@@ -89,15 +94,16 @@ func underLimitSQL(g string) string {
 }
 
 var agentCols = `m.id, m.handle, m.name, ` + avatarExpr("m") + `, m.status, m.kind, o.id, o.handle, o.name,
-	g.runtime, g.model, g.effort, g.role, g.instructions, g.scopes, g.access, g.mention_policy, g.shared, g.max_runs_per_day, g.created_at, g.updated_at`
+	g.runtime, g.model, g.effort, COALESCE(g.active_profile_id::text, ''), g.role, g.instructions, g.scopes, g.access, g.mention_policy, g.shared, g.max_runs_per_day, g.created_at, g.updated_at`
 
 const agentFrom = ` FROM agents g JOIN members m ON m.id = g.member_id JOIN members o ON o.id = m.owner_id`
 
 func scanAgent(r pgx.Row) (Agent, error) {
 	var a Agent
 	err := r.Scan(&a.ID, &a.Handle, &a.Name, &a.Avatar, &a.Status, &a.Kind, &a.Owner.ID, &a.Owner.Handle, &a.Owner.Name,
-		&a.Runtime, &a.Model, &a.Effort, &a.Role, &a.Instructions, &a.Scopes, &a.Access, &a.MentionPolicy, &a.Shared, &a.MaxRunsPerDay, &a.CreatedAt, &a.UpdatedAt)
+		&a.Runtime, &a.Model, &a.Effort, &a.ActiveProfileID, &a.Role, &a.Instructions, &a.Scopes, &a.Access, &a.MentionPolicy, &a.Shared, &a.MaxRunsPerDay, &a.CreatedAt, &a.UpdatedAt)
 	a.Rooms = []AgentRoom{}
+	a.Profiles = []AgentProfile{}
 	return a, notFound(err)
 }
 
@@ -147,6 +153,9 @@ func (s *Store) fillAgents(ctx context.Context, as []Agent) error {
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := s.fillProfiles(ctx, as, idx); err != nil {
 		return err
 	}
 	for i := range as {
@@ -201,6 +210,12 @@ func (s *Store) CreateAgent(ctx context.Context, n NewAgent) (Agent, error) {
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO agents (member_id, runtime, model, effort, instructions, scopes, access, mention_policy, shared, role, max_runs_per_day)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`, id, n.Runtime, n.Model, n.Effort, n.Instructions, n.Scopes, n.Access, n.MentionPolicy, n.Shared, n.Role, n.MaxRunsPerDay)
+		if err != nil {
+			return err
+		}
+		// Its settings are its first profile, A, and that one is active.
+		_, err = tx.Exec(ctx, `WITH p AS (INSERT INTO agent_profiles (agent_id, name, runtime, model, effort) VALUES ($1, $2, $3, $4, $5) RETURNING id)
+			UPDATE agents SET active_profile_id = (SELECT id FROM p) WHERE member_id = $1`, id, FirstProfile, n.Runtime, n.Model, n.Effort)
 		return err
 	})
 	if err != nil {
@@ -257,6 +272,10 @@ type AgentPatch struct {
 	Shared        *bool
 	MaxRunsPerDay *int
 	Status        *string
+	// ActiveProfile, the id of one of the agent's profiles, makes it the
+	// active one (0037). Runtime, Model and Effort then change that
+	// profile; without it, the profile active now.
+	ActiveProfile *string
 }
 
 // UpdateAgent applies p.
@@ -269,6 +288,11 @@ func (s *Store) UpdateAgent(ctx context.Context, id string, p AgentPatch) (Agent
 		}
 		if err != nil {
 			return err
+		}
+		if p.ActiveProfile != nil {
+			if err := switchProfile(ctx, tx, id, *p.ActiveProfile); err != nil {
+				return err
+			}
 		}
 		var scopes any
 		if p.Scopes != nil {
@@ -284,6 +308,13 @@ func (s *Store) UpdateAgent(ctx context.Context, id string, p AgentPatch) (Agent
 		}
 		if tag.RowsAffected() == 0 {
 			return ErrNotFound
+		}
+		if p.Runtime != nil || p.Model != nil || p.Effort != nil {
+			// They are the active profile's settings: keep it in step.
+			if _, err := tx.Exec(ctx, `UPDATE agent_profiles p SET runtime = g.runtime, model = g.model, effort = g.effort, updated_at = now()
+				FROM agents g WHERE g.member_id = $1 AND p.id = g.active_profile_id`, id); err != nil {
+				return err
+			}
 		}
 		if p.Status != nil && *p.Status == "disabled" {
 			return cancelRuns(ctx, tx, id, "agent disabled")
@@ -669,6 +700,9 @@ const LeaseFor = 2 * time.Minute
 // run token to mint for the agent.
 func (s *Store) ClaimRun(ctx context.Context, runnerKeyID, ownerID string, runtimes []string, tok RunToken) (*ClaimedRun, error) {
 	var out *ClaimedRun
+	// snap is the agent's profile as the run is claimed: a switch after
+	// this applies from its next run, never to this one (0037).
+	var snap Agent
 	err := s.tx(ctx, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `UPDATE agent_runs SET status = CASE WHEN attempts >= 2 THEN 'failed' ELSE 'queued' END,
 			error = CASE WHEN attempts >= 2 THEN 'the runner stopped responding' ELSE error END,
@@ -702,14 +736,15 @@ func (s *Store) ClaimRun(ctx context.Context, runnerKeyID, ownerID string, runti
 
 		var runID, agentID string
 		var attempts int
-		err = tx.QueryRow(ctx, `SELECT x.id, x.agent_id, x.attempts FROM agent_runs x
+		err = tx.QueryRow(ctx, `SELECT x.id, x.agent_id, x.attempts, g.runtime, g.model, g.effort, COALESCE(g.active_profile_id::text, '') FROM agent_runs x
 			JOIN members m ON m.id = x.agent_id AND m.status = 'active'
 			JOIN agents g ON g.member_id = x.agent_id
 			JOIN rooms r ON r.id = x.room_id AND r.status = 'active' AND r.retired_at IS NULL
 			JOIN room_members rm ON rm.room_id = x.room_id AND rm.member_id = x.agent_id
 			WHERE x.status = 'queued' AND m.owner_id = $1 AND g.runtime = ANY($2)
 			  AND NOT EXISTS (SELECT 1 FROM agent_runs y WHERE y.agent_id = x.agent_id AND y.status = 'running')
-			ORDER BY x.created_at LIMIT 1 FOR UPDATE OF x SKIP LOCKED`, ownerID, runtimes).Scan(&runID, &agentID, &attempts)
+			ORDER BY x.created_at LIMIT 1 FOR UPDATE OF x SKIP LOCKED`, ownerID, runtimes).
+			Scan(&runID, &agentID, &attempts, &snap.Runtime, &snap.Model, &snap.Effort, &snap.ActiveProfileID)
 		if err == pgx.ErrNoRows {
 			return nil
 		}
@@ -746,6 +781,17 @@ func (s *Store) ClaimRun(ctx context.Context, runnerKeyID, ownerID string, runti
 		return nil, err
 	}
 	out.Agent, err = s.AgentByRef(ctx, out.Run.AgentID)
+	if err == nil {
+		out.Agent.Runtime, out.Agent.Model, out.Agent.Effort = snap.Runtime, snap.Model, snap.Effort
+		out.Agent.ActiveProfileID = snap.ActiveProfileID
+		for i := range out.Agent.Profiles {
+			p := &out.Agent.Profiles[i]
+			p.Active = p.ID == snap.ActiveProfileID
+			if p.Active {
+				out.Agent.ActiveProfile = p.Name
+			}
+		}
+	}
 	return out, err
 }
 
