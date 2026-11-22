@@ -507,7 +507,7 @@ func (s *Store) searchUnion(b *searchSQL, sc SearchScope, q SearchQuery, tsq str
 	EXISTS (SELECT 1 FROM pins p WHERE p.room_id = m.room_id AND p.message_id = m.id) AS pinned,
 	m.body AS doc, 'english' AS cfg, `+rank("m.search", "english")+` AS rank, m.created_at, ''::text AS content_type, 0::bigint AS size
 	FROM messages m JOIN rooms r ON r.id = m.room_id JOIN members a ON a.id = m.author_id LEFT JOIN teams tm ON tm.id = r.team_id
-	WHERE m.room_id = ANY(`+rooms()+`::uuid[]) AND r.status <> 'deleting' AND m.deleted_at IS NULL
+	WHERE m.room_id = ANY(`+rooms()+`::uuid[]) AND r.status = 'active' AND m.deleted_at IS NULL
 	AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.message_id = m.id)`+match("m.search", "english")+w+common("m", "created_at"))
 	}
 	// Tasks: those of the caller's teams, wherever they were announced.
@@ -518,7 +518,7 @@ func (s *Store) searchUnion(b *searchSQL, sc SearchScope, q SearchQuery, tsq str
 	'english' AS cfg, `+rank("t.search", "english")+` AS rank, t.created_at, ''::text AS content_type, 0::bigint AS size
 	FROM tasks t JOIN rooms r ON r.id = t.room_id JOIN teams tm ON tm.id = t.team_id JOIN members a ON a.id = t.created_by
 	JOIN messages tmsg ON tmsg.id = t.message_id
-	WHERE t.team_id = ANY(`+teams()+`::uuid[]) AND r.status <> 'deleting' AND tmsg.deleted_at IS NULL`+match("t.search", "english")+common("t", "created_at"))
+	WHERE t.team_id = ANY(`+teams()+`::uuid[]) AND r.status = 'active' AND tmsg.deleted_at IS NULL`+match("t.search", "english")+common("t", "created_at"))
 	}
 	// Standalone notes. Pinned messages come with the messages.
 	if (all || want[KindPin]) && !q.HasFile {
@@ -526,7 +526,7 @@ func (s *Store) searchUnion(b *searchSQL, sc SearchScope, q SearchQuery, tsq str
 	''::text AS title, ''::text AS status, true AS pinned,
 	p.body AS doc, 'english' AS cfg, `+rank("p.search", "english")+` AS rank, p.created_at, ''::text AS content_type, 0::bigint AS size
 	FROM pins p JOIN rooms r ON r.id = p.room_id JOIN members a ON a.id = p.created_by LEFT JOIN teams tm ON tm.id = r.team_id
-	WHERE p.message_id IS NULL AND p.room_id = ANY(`+rooms()+`::uuid[]) AND r.status <> 'deleting'`+match("p.search", "english")+common("p", "created_at"))
+	WHERE p.message_id IS NULL AND p.room_id = ANY(`+rooms()+`::uuid[]) AND r.status = 'active'`+match("p.search", "english")+common("p", "created_at"))
 	}
 	// Files attached to a live message (a deleted message's files are gone
 	// from it).
@@ -537,7 +537,7 @@ func (s *Store) searchUnion(b *searchSQL, sc SearchScope, q SearchQuery, tsq str
 	FROM assets s JOIN rooms r ON r.id = s.room_id JOIN members a ON a.id = s.uploader_id LEFT JOIN teams tm ON tm.id = r.team_id
 	JOIN LATERAL (SELECT fmm.id, fmm.thread_id, fmm.seq FROM message_assets x JOIN messages fmm ON fmm.id = x.message_id
 		WHERE x.asset_id = s.id AND fmm.deleted_at IS NULL ORDER BY fmm.created_at LIMIT 1) fm ON true
-	WHERE s.room_id = ANY(`+rooms()+`::uuid[]) AND s.status = 'ready' AND r.status <> 'deleting'`+match("s.search", "simple")+common("s", "created_at"))
+	WHERE s.room_id = ANY(`+rooms()+`::uuid[]) AND s.status = 'ready' AND r.status = 'active'`+match("s.search", "simple")+common("s", "created_at"))
 	}
 	if len(branches) == 0 {
 		return ""
@@ -645,10 +645,11 @@ func (s *Store) searchCounts(ctx context.Context, sc SearchScope, q SearchQuery,
 }
 
 // SearchRoomIDs are the rooms memberID may search: every room they are in
-// that is not being deleted (retired rooms included).
+// that is active: not pending deletion (0032) or being deleted; retired
+// rooms (0024) are included.
 func (s *Store) SearchRoomIDs(ctx context.Context, memberID string) ([]string, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT r.id FROM rooms r JOIN room_members rm ON rm.room_id = r.id
-		WHERE rm.member_id = $1 AND r.status <> 'deleting'`, memberID)
+		WHERE rm.member_id = $1 AND r.status = 'active'`, memberID)
 	if err != nil {
 		return nil, err
 	}
