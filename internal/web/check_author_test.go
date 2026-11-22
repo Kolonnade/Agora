@@ -8,10 +8,11 @@ import (
 	"github.com/Kolonnade/Agora/internal/store"
 )
 
-// TestCheckShownAsAgora: a notice the server posts for a team (here a run-end
+// TestCheckShownAsMarker: a check the server posts for a team (here a run-end
 // check, 0060) is stored under the owner's account with a label and no key,
-// but must show as from Agora, never as something the owner wrote.
-func TestCheckShownAsAgora(t *testing.T) {
+// but shows as three dots with its details on click: never as a message the
+// owner, or an "Agora" member, wrote.
+func TestCheckShownAsMarker(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	slug := e.createRoom(e.alex, "work")
@@ -25,10 +26,14 @@ func TestCheckShownAsAgora(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := expect(t, e.get("/r/"+slug, e.mina), 200,
-		`<span class="msg-author">Agora</span><span class="via via-check" title="Posted automatically by Agora">run end</span>`)
+		`<li class="msg msg-check"`,
+		`<summary class="check-dots" title="run end · `,
+		`<span class="check-label">run end</span>`)
 	i := strings.Index(body, "Run ended")
 	li := body[strings.LastIndex(body[:i], `<li class="msg`):i]
-	if strings.Contains(li, e.alex.ID) || strings.Contains(li, "via run end") {
-		t.Errorf("the check is shown as the owner's:\n%s", li)
+	for _, bad := range []string{e.alex.ID, "via run end", "msg-author", "avatar", ">Agora<"} {
+		if strings.Contains(li, bad) {
+			t.Errorf("the check shows %q:\n%s", bad, li)
+		}
 	}
 }

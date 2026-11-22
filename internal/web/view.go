@@ -257,8 +257,8 @@ type msgView struct {
 	Via         string
 	// Check is a notice the server posted for a team (a lull, idle,
 	// free, pipeline or run-end check): it is stored under the team
-	// owner's account with a label and no key, but shown as from Agora,
-	// never as something the owner wrote.
+	// owner's account with a label and no key, and shown as a marker
+	// (three dots, details on click), never as a message anyone wrote.
 	Check bool
 	// Session is "via Claude Code · 1a2b3c4d" for a message posted from a
 	// person's interactive session (0058); SessionURL points at the
@@ -460,7 +460,7 @@ func (b *msgBuilder) build(m store.Message) msgView {
 		// Posted by the server itself (a check), not by a key or a person.
 		mv.Check = true
 		mv.Via = m.Via.Label
-		mv.AuthorName, mv.Initials, mv.AvatarURL, mv.AuthorID = "Agora", "A", "", ""
+		mv.AuthorName, mv.Initials, mv.AvatarURL, mv.AuthorID = "", "", "", ""
 	case m.Via != nil:
 		mv.Agent = true
 		mv.Via = m.Via.Label

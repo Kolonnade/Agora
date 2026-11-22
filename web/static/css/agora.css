@@ -1076,6 +1076,15 @@ body.app { height: 100%; overflow: hidden; overflow: clip; }
 /* System line: joined, renamed, "needs a human". */
 .msg-system { padding: var(--space-1) var(--space-4) var(--space-1) calc(var(--space-4) + 3px + 32px + var(--space-3)); color: var(--text-muted); font-family: var(--font-mono); font-size: var(--fs-sm); }
 .msg-system.is-warn { color: var(--warning); }
+/* A check Agora ran (lull, idle, run end …): three dots, details on click. */
+.msg.msg-check { display: block; padding: 0 var(--space-4) 0 calc(var(--space-4) + 32px + var(--space-3) - var(--space-2)); }
+.check > summary { list-style: none; }
+.check > summary::-webkit-details-marker { display: none; }
+.check-dots { display: inline-block; padding: 0 var(--space-2); border-radius: var(--radius); color: var(--text-faint); font-size: var(--fs-md); line-height: 1.2; cursor: pointer; user-select: none; }
+.check-dots:hover, .check[open] > .check-dots { background: var(--bg-subtle); color: var(--text-muted); }
+.check-body { margin: var(--space-1) 0 var(--space-2); padding: var(--space-2) var(--space-3); border-left: var(--border-w) solid var(--border); color: var(--text-muted); font-size: var(--fs-sm); }
+.check-head { display: flex; align-items: baseline; gap: var(--space-2); margin-bottom: var(--space-1); }
+.check-label { font-family: var(--font-mono); font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: 0.06em; }
 .msg-continue { display: inline-block; margin-left: var(--space-2); }
 
 .mention { padding: 0 3px; border-radius: 3px; background: var(--bg-header); color: var(--text); font-weight: 600; text-decoration: none; white-space: nowrap; }
@@ -1343,6 +1352,7 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
   .composer { padding: var(--space-2) var(--space-3) var(--space-3); padding-bottom: calc(var(--space-3) + env(safe-area-inset-bottom, 0px)); }
   .msg { padding-left: 13px; padding-right: var(--space-4); }
   .msg-system { padding-left: var(--space-4); }
+  .msg.msg-check { padding-left: var(--space-4); }
   .attach-image, .file-chip { max-width: 100%; }
 
   .choices, .features { grid-template-columns: 1fr; }
