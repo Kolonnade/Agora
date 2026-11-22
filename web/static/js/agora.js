@@ -358,6 +358,34 @@
     each($$('[data-access]', form), function (r) { on(r, 'change', syncAccess); });
   });
 
+  // ── handle check: say whether a handle is free while it is typed ───────
+  // On Welcome and the profile (0046). The server checks again on save, so
+  // this is only a hint; without script the form still works.
+  each($$('input[data-handle-check]'), function (input) {
+    var out = $('[data-handle-status]', closest(input, '.field') || d);
+    var current = attr(input, 'data-handle-current');
+    var timer = null;
+    var seq = 0;
+    function show(msg, ok) {
+      if (!out) { return; }
+      text(out, msg);
+      out.className = 'hint handle-status' + (msg ? (ok ? ' is-ok' : ' is-bad') : '');
+    }
+    function check() {
+      var h = input.value.replace(/^\s+|\s+$/g, '').replace(/^@/, '').toLowerCase();
+      if (!h || h === current) { show('', true); return; }
+      var mine = ++seq;
+      api('GET', '/settings/profile/handle-check?handle=' + enc(h), null, function (err, data) {
+        if (mine !== seq || err || !data) { return; }
+        show(data.message || '', !!data.available);
+      });
+    }
+    on(input, 'input', function () {
+      if (timer) { clearTimeout(timer); }
+      timer = setTimeout(check, 300);
+    });
+  });
+
   // ── avatar editor: upload on choosing or dropping a file ───────────────
   each($$('[data-avatar-editor]'), function (box) {
     var form = $('[data-avatar-form]', box);
@@ -1646,6 +1674,14 @@
 
   // memberChanged swaps a member's avatar in messages already on the page.
   function memberChanged(m) {
+    // A new name (0046): a post through a key shows the first name only.
+    if (m.name) {
+      each($$('li.msg[data-author="' + m.id + '"] .msg-author'), function (el) {
+        var head = el.parentNode;
+        var viaKey = head && $('.via', head) && !$('.via', head).textContent.match(/^\s*agent\s*$/);
+        text(el, viaKey ? m.name.split(/\s+/)[0] : m.name);
+      });
+    }
     each($$('li.msg[data-author="' + m.id + '"] > .avatar'), function (av) {
       if (m.avatar && /^\/[^\/]/.test(m.avatar)) {
         var img = $('img', av);

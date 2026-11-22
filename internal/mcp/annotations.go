@@ -56,6 +56,7 @@ var writeTools = map[string]bool{
 	"retire_room":          true,
 	"set_agent_avatar":     true,
 	"set_prefs":            true,
+	"set_profile":          true,
 	"unpin":                true,
 	"unretire_room":        true,
 	"update_agent":         true,

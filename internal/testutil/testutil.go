@@ -298,6 +298,11 @@ func (e *Env) Member(handle string) store.Member {
 	if err != nil {
 		e.T.Fatal(err)
 	}
+	// An established member, past the Welcome step (0046).
+	if err := e.Store.MarkOnboarded(context.Background(), m.ID); err != nil {
+		e.T.Fatal(err)
+	}
+	m.Onboarded = true
 	return m
 }
 

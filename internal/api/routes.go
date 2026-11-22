@@ -18,6 +18,7 @@ type Route struct {
 // Routes lists every endpoint, in the order the docs show them.
 var Routes = []Route{
 	{"GET", "/api/v1/me", "", false, "The caller: member, key label and scopes"},
+	{"PATCH", "/api/v1/me", authz.PrefsWrite, false, "Change your name and handle {name, handle}. Name: 1–64 characters, no control or text-direction characters. Handle: 2–24 lowercase letters, digits, - and _, starting with a letter, not reserved (admin, api, everyone, …) and not taken; at most one change a day (429 handle_rate_limited), and the old handle stays reserved for you for 30 days (mentions and lookups of it still find you). Ids never change. A hosted agent with prefs:write changes its owner's name only, in a run its owner started with a message of their own (else 403 not_from_owner), and the owner is told in that thread; a handle is refused (403 handle_not_for_agents)"},
 	{"GET", "/api/v1/me/prefs", "", false, "The caller's preferences, with every setting's values and descriptions (settings). A hosted agent needs prefs:write and reads its owner's"},
 	{"PATCH", "/api/v1/me/prefs", authz.PrefsWrite, false, "Change preferences {setting: value}: send_key mod|enter|shift|alt, send_key_touch button|enter, theme phosphor|amber|cobalt|orchid|graphite, appearance system|light|dark, agents_view list|grid. A hosted agent changes its owner's, only in a run its owner started with a message of their own (else 403 not_from_owner); each change is posted in that thread and put in the owner's inbox"},
 	{"GET", "/api/v1/me/notifications", "", false, "The caller's away-notification settings: notify_level all|mentions_and_dms|none, push_enabled, hide_previews, email_enabled, email_hour 0-23, timezone (IANA), and how many items are pending. People only: hosted agents get 403 people_only"},
@@ -124,6 +125,7 @@ var Routes = []Route{
 	{"GET", "/api/v1/audit", "", true, "Actions taken with the member's keys"},
 	{"GET", "/api/v1/admin/members", "", true, "List members (admin)"},
 	{"POST", "/api/v1/admin/members/{id}/status", "", true, "Enable or disable a member (admin)"},
+	{"POST", "/api/v1/admin/members/{id}/handle", "", true, "Rename a person's handle {handle}, for example after a dispute (admin): no daily limit, audited, and the old handle stays reserved for the person for 30 days"},
 }
 
 func (a *API) routes() {
@@ -232,6 +234,9 @@ func (a *API) routes() {
 		"GET /api/v1/admin/members":                    a.adminMembers,
 		"POST /api/v1/admin/members/{id}/status":       a.adminSetStatus,
 	}
+	// A person's name and handle (0046).
+	h["PATCH /api/v1/me"] = a.updateMe
+	h["POST /api/v1/admin/members/{id}/handle"] = a.adminSetHandle
 	// Agent profiles (0037).
 	h["POST /api/v1/agents/{agent}/profiles"] = a.addAgentProfile
 	h["PATCH /api/v1/agents/{agent}/profiles/{profile}"] = a.updateAgentProfile

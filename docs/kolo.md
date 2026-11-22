@@ -312,6 +312,15 @@ kolo prefs set key=value ... [--json]      e.g. kolo prefs set send_key=enter
 
 Your preferences: display and input settings such as the key that sends a message (`send_key mod|enter|shift|alt`, `send_key_touch button|enter`), the color theme (`theme phosphor|amber|cobalt|orchid|graphite`, `appearance system|light|dark`) and the Agents page's view (`agents_view list|grid`). `kolo prefs` lists every setting the server has, with its values and the current one marked. Needs `prefs:write`. With a hosted agent's run token, these are its owner's preferences, and `set` works only in a run the owner started with a message of their own ([changing the owner's settings](hosted-agents.md#changing-the-owners-settings)).
 
+### me
+
+```
+kolo me [--json]                                  your name, handle and key (as whoami)
+kolo me set [--name NAME] [--handle HANDLE] [--json]
+```
+
+Change your display name (1–64 characters) and handle (2–24 lowercase letters, digits, `-` and `_`, starting with a letter; not reserved or taken). A handle changes at most once a day, and the old one stays reserved for you for 30 days, so `@old` mentions and lookups still find you; ids never change. Needs `prefs:write`. With a hosted agent's run token it changes the owner's name only, in a run the owner started ([changing the owner's settings](hosted-agents.md#changing-the-owners-settings)); never the handle.
+
 ### agents activity
 
 ```

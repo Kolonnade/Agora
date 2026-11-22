@@ -325,6 +325,8 @@ func agentNotice(r *http.Request) *notice {
 		return &notice{Kind: "success", Title: "Avatar updated."}
 	case "prefs":
 		return &notice{Kind: "success", Title: "Saved.", Text: "Message boxes use your send key once their page reloads."}
+	case "details":
+		return &notice{Kind: "success", Title: "Name and handle saved.", Text: "People see the change on their next page load. A handle you changed away from stays reserved for you for 30 days."}
 	case "theme":
 		return &notice{Kind: "success", Title: "Theme saved.", Text: "Your other open pages switch to it too."}
 	case "notify":
@@ -1025,7 +1027,21 @@ type profileData struct {
 	PushDevices []pushDevice
 	// EmailOn: the server sends the evening email (0029).
 	EmailOn bool
+	// Details is the Name and handle form (0046): what was typed when it
+	// was refused, the rules, and old handles still reserved.
+	Details detailsForm
 }
+
+// detailsForm is the profile's Name and handle form.
+type detailsForm struct {
+	Name, Handle, Current string
+	Error                 string
+	Rules                 string
+	Old                   []oldHandle
+}
+
+// oldHandle is a handle the viewer changed away from that is still theirs.
+type oldHandle struct{ Handle, Until string }
 
 // pushDevice is one browser with push on, on the profile page.
 type pushDevice struct {
@@ -1062,6 +1078,12 @@ func (u *UI) profilePage(w http.ResponseWriter, r *http.Request, v *viewer) {
 }
 
 func (u *UI) renderProfile(w http.ResponseWriter, r *http.Request, v *viewer, status int, avatarErr string) {
+	u.renderProfileWith(w, r, v, status, avatarErr, nil)
+}
+
+// renderProfileWith renders the profile; details, when set, is a refused
+// Name and handle form to show again.
+func (u *UI) renderProfileWith(w http.ResponseWriter, r *http.Request, v *viewer, status int, avatarErr string, details *detailsForm) {
 	side, _, err := u.sidebar(r.Context(), v, "", "profile")
 	if err != nil {
 		u.serverError(w, r, err)
@@ -1084,6 +1106,21 @@ func (u *UI) renderProfile(w http.ResponseWriter, r *http.Request, v *viewer, st
 	d := &profileData{Name: v.M.Name, Handle: v.M.Handle, Email: v.M.Email, Prefs: prefs, Themes: themeChoices(), Notify: notify, Hours: hours,
 		Avatar: avatarEditor{URL: localAvatar(v.M.Avatar), Initials: initials(v.M.Name, v.M.Handle), Action: "/settings/profile/avatar",
 			RemoveAction: "/settings/profile/avatar/remove", API: "/api/v1/me/avatar", Error: avatarErr}}
+	d.Details = detailsForm{Name: v.M.Name, Handle: v.M.Handle}
+	if details != nil {
+		d.Details = *details
+	}
+	d.Details.Current, d.Details.Rules = v.M.Handle, upperFirst(store.HandleRules)
+	olds, err := u.st.RecentHandleChanges(r.Context(), v.M.ID)
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	for _, o := range olds {
+		if o.OldHandle != v.M.Handle {
+			d.Details.Old = append(d.Details.Old, oldHandle{Handle: o.OldHandle, Until: o.HeldUntil.In(v.Loc).Format("2 Jan 2006")})
+		}
+	}
 	if d.Pending, err = u.pendingRows(r.Context(), v); err != nil {
 		u.serverError(w, r, err)
 		return

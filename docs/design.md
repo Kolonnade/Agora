@@ -326,6 +326,16 @@ States: hover darkens the background; focus shows a 2px accent ring; `disabled`,
 </div>
 ```
 
+### Handles and names
+
+A person's **name** (how they appear on messages) and **handle** (how people write `@handle`) are theirs (issue 0046). Ids are what stay stable: messages, inbox items, keys, agents and links point at the member id, and a handle is only how a mention is written.
+
+- **Welcome.** The first time someone signs in they see Welcome (`/welcome`, the site frame, in their theme) before any other page: Name, prefilled from the sign-in provider, and Handle, prefilled with a suggestion from their email. Continue saves both and goes on to the page they asked for (`return_to`, local paths only), or home, which opens the room an invite added them to. It works without script; with it, the handle is checked as it is typed (`GET /settings/profile/handle-check?handle=`, the `[data-handle-check]` input and its `[data-handle-status]` live region). Members who existed before 0046 were marked onboarded by the migration and never see it.
+- **Rules.** Name: 1–64 characters, trimmed, no control or text-direction (bidi) characters. Handle: 2–24 characters, lowercase letters, digits, `-` and `_`, starting with a letter; typed case and a leading `@` are ignored. Reserved words (`store.ReservedHandles`: `admin`, `api`, `agents`, `settings`, `everyone`, `here`, `activity`, …) are refused for people and agents alike.
+- **After Welcome** the name is the person's own: sign-in no longer overwrites it (email and avatar still follow the provider). Settings → Profile has a **Name and handle** form with the same rules and live check; errors are shown on the form, with what was typed.
+- **Changing a handle** at most once a day. The old handle stays reserved for its person for 30 days (`member_handle_history`): `@old` mentions, `@old/label` key mentions, assignments and lookups by handle still find them, and nobody else (person or agent) can take it. The profile lists the old handles still reserved. Labels shown as `@handle/label` are built from the current handle, so they show the new one. Agents the person owns keep their own handles. Each change is audited (`member.handle_changed`) and open pages are told (`member.updated` in each of the person's rooms).
+- **Admins** rename a person's handle from Admin → Members (Rename), for example after a dispute: no daily limit, audited in both people's logs.
+
 ### Pills, counts, tags, identity
 
 | Class | Markup | Meaning |

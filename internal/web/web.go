@@ -87,7 +87,7 @@ type UI struct {
 
 // pageFiles are the templates under web/templates that are full pages. Each
 // is parsed together with layout.html.
-var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "pins", "git", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agents_activity", "agent", "runners", "profile", "join", "invites", "connect", "teams", "team", "search", "unsubscribe", "notifications"}
+var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "pins", "git", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agents_activity", "agent", "runners", "profile", "join", "invites", "connect", "teams", "team", "search", "unsubscribe", "notifications", "welcome"}
 
 // New parses the templates and fingerprints the static files.
 func New(cfg Config) (*UI, error) {
@@ -333,6 +333,11 @@ func (u *UI) Register(mux *http.ServeMux) {
 	post("/agents/{agent}/profiles/{profile}/delete", u.agentDeleteProfile)
 
 	get("/settings/profile", u.profilePage)
+	get("/welcome", u.welcomePage)
+	post("/welcome", u.welcomeSubmit)
+	get("/settings/profile/handle-check", u.handleCheck)
+	post("/settings/profile/details", u.profileDetails)
+	post("/admin/members/{id}/handle", u.adminRename)
 	post("/settings/profile/avatar", u.profileAvatar)
 	post("/settings/profile/prefs", u.profilePrefs)
 	post("/settings/profile/notifications", u.profileNotifications)
@@ -461,6 +466,11 @@ func (u *UI) signedIn(h viewerHandler) http.Handler {
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
+		if needsWelcome(m, r) {
+			// A new person chooses their name and handle first (0046).
+			http.Redirect(w, r, welcomeURL(r), http.StatusFound)
+			return
+		}
 		h(w, r, &viewer{M: m, Loc: viewerLocation(r), Now: time.Now()})
 	})
 	if u.cfg.RP != nil && u.member == nil {

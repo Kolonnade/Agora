@@ -192,11 +192,14 @@ type NewAgent struct {
 	MaxRunsPerDay int
 }
 
-// CreateAgent creates an agent member and its settings. A taken handle is
-// ErrConflict.
+// CreateAgent creates an agent member and its settings. A taken handle, or
+// one a person gave up in the last 30 days (0046), is ErrConflict.
 func (s *Store) CreateAgent(ctx context.Context, n NewAgent) (Agent, error) {
 	var id string
 	err := s.tx(ctx, func(tx pgx.Tx) error {
+		if err := agentHandleFree(ctx, tx, "", n.Handle); err != nil {
+			return err
+		}
 		err := tx.QueryRow(ctx, `INSERT INTO members (kind, owner_id, handle, name) VALUES ('agent', $1, $2, $3) RETURNING id`,
 			n.OwnerID, n.Handle, n.Name).Scan(&id)
 		if isUnique(err) {
@@ -281,6 +284,11 @@ type AgentPatch struct {
 // UpdateAgent applies p.
 func (s *Store) UpdateAgent(ctx context.Context, id string, p AgentPatch) (Agent, error) {
 	err := s.tx(ctx, func(tx pgx.Tx) error {
+		if p.Handle != nil {
+			if err := agentHandleFree(ctx, tx, id, *p.Handle); err != nil {
+				return err
+			}
+		}
 		_, err := tx.Exec(ctx, `UPDATE members SET name = COALESCE($2, name), handle = COALESCE($3, handle),
 			status = COALESCE($4, status), updated_at = now() WHERE id = $1 AND kind = 'agent'`, id, p.Name, p.Handle, p.Status)
 		if isUnique(err) {

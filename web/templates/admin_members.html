@@ -16,6 +16,15 @@
             {{template "avatar" (av .AvatarURL .Initials .Agent "")}}
             <div class="row-main"><div class="row-title">{{.Name}}{{if .You}} <span class="text-faint">(you)</span>{{end}}</div><div class="row-sub"><span class="mono">@{{.Handle}}</span>{{if .Email}} · {{.Email}}{{end}} · joined {{.Joined}}</div></div>
             <div class="row-side">{{if .Agent}}<span class="via">{{icon "agent"}}agent</span>{{end}}{{if .Admin}}<span class="tag">admin</span>{{end}}<span class="tag">{{.Status}}</span>
+              {{if not .Agent}}<details class="confirm">
+                <summary class="btn btn-sm">Rename</summary>
+                <form class="confirm-body" method="post" action="{{.RenameAction}}">
+                  <label class="label" for="rename-{{.ID}}">New handle for {{.Name}}</label>
+                  <input class="input input-mono" id="rename-{{.ID}}" name="handle" type="text" value="{{.Handle}}" minlength="2" maxlength="25" required autocapitalize="none" autocorrect="off" spellcheck="false">
+                  <p>@{{.Handle}} stays reserved for them for 30 days, and mentions of it still reach them. The change is audited.</p>
+                  <button class="btn btn-sm btn-danger-solid" type="submit">Rename handle</button>
+                </form>
+              </details>{{end}}
               {{if not .You}}{{if eq .Status "active"}}<details class="confirm">
                 <summary class="btn btn-sm btn-danger">Disable</summary>
                 <form class="confirm-body" method="post" action="{{.Action}}">

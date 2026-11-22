@@ -192,6 +192,7 @@ func init() {
 		"config":   {cmdConfig, helpConfig},
 		"connect":  {cmdConnect, helpConnect},
 		"whoami":   {cmdWhoami, helpWhoami},
+		"me":       {cmdMe, helpMe},
 		"rooms":    {cmdRooms, helpRooms},
 		"room":     {cmdRoom, helpRoom},
 		"read":     {cmdRead, helpRead},
@@ -242,6 +243,7 @@ Setup
   config set --url URL --key KEY   store a server and API key (key in the Keychain on macOS)
   config show                      show profiles (never the key)
   whoami                           the member, key label, mention and scopes
+  me set --name N --handle H       change your name and/or handle
   prefs [get|set key=value ...]    your preferences (an agent: its owner's), e.g. send_key=enter
   update                           install the kolo build the server serves, reload the runner
 

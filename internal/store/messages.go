@@ -685,7 +685,7 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 			}
 			var mid string
 			err := tx.QueryRow(ctx, `SELECT m.id FROM members m JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $2
-				WHERE m.handle = $1 AND m.status = 'active'`, mm.Handle, p.RoomID).Scan(&mid)
+				WHERE m.handle = agora_current_handle($1) AND m.status = 'active'`, mm.Handle, p.RoomID).Scan(&mid)
 			if err == pgx.ErrNoRows {
 				continue
 			}
@@ -703,7 +703,7 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 		err := tx.QueryRow(ctx, `SELECT k.id, k.member_id, k.mention_policy, k.scopes, k.room_ids::text[]
 			FROM api_keys k JOIN members m ON m.id = k.member_id
 			JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $3
-			WHERE m.handle = $1 AND k.label = $2 AND k.revoked_at IS NULL AND m.status = 'active'
+			WHERE m.handle = agora_current_handle($1) AND k.label = $2 AND k.revoked_at IS NULL AND m.status = 'active'
 			  AND (k.expires_at IS NULL OR k.expires_at > now())`, mm.Handle, mm.Label, p.RoomID).Scan(&kid, &mid, &policy, &scopes, &rooms)
 		if err == pgx.ErrNoRows {
 			continue

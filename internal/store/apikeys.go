@@ -92,7 +92,7 @@ func (s *Store) RevokeKey(ctx context.Context, memberID, keyID string) error {
 // KeyByLabel finds a live key by its member's handle and label, for mentions.
 func (s *Store) KeyByLabel(ctx context.Context, handle, label string) (APIKey, error) {
 	return scanKey(s.Pool.QueryRow(ctx, `SELECT `+prefixCols("k", keyCols)+` FROM api_keys k JOIN members m ON m.id = k.member_id
-		WHERE m.handle = $1 AND k.label = $2 AND k.revoked_at IS NULL AND m.status = 'active'
+		WHERE m.handle = agora_current_handle($1) AND k.label = $2 AND k.revoked_at IS NULL AND m.status = 'active'
 		  AND (k.expires_at IS NULL OR k.expires_at > now())`, handle, label))
 }
 

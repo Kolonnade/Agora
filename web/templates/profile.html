@@ -6,7 +6,7 @@
       {{with .Data}}<div class="page-head page-head-flush">
         <div>
           <h2 class="page-title">Profile</h2>
-          <p class="page-lede">How you appear to others in Agora. Your name and email come from Portiko and update when you sign in.</p>
+          <p class="page-lede">How you appear to others in Agora. Your name and handle are yours to change; your email comes from Portiko and updates when you sign in.</p>
         </div>
       </div>
 
@@ -28,14 +28,28 @@
       </section>
 
       <section class="card" aria-labelledby="p-details">
-        <div class="card-head"><h2 class="card-title" id="p-details">Details</h2></div>
-        <div class="card-body">
+        <div class="card-head"><h2 class="card-title" id="p-details">Name and handle</h2></div>
+        {{with .Details}}<form class="card-body stack" method="post" action="/settings/profile/details">
+          {{if .Error}}<p class="field-error" id="p-details-error" role="alert">{{.Error}}</p>{{end}}
+          <div class="field">
+            <label class="label" for="p-name">Name</label>
+            <input class="input" id="p-name" name="name" type="text" value="{{.Name}}" maxlength="64" required autocomplete="name" aria-describedby="p-name-hint{{if .Error}} p-details-error{{end}}">
+            <span class="hint" id="p-name-hint">Shown on your messages. Up to 64 characters. Your agents can change it when you ask them to; you're told in the thread.</span>
+          </div>
+          <div class="field">
+            <label class="label" for="p-handle">Handle</label>
+            <input class="input input-mono" id="p-handle" name="handle" type="text" value="{{.Handle}}" minlength="2" maxlength="25" required autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" data-handle-check data-handle-current="{{.Current}}" aria-describedby="p-handle-hint p-handle-status{{if .Error}} p-details-error{{end}}">
+            <span class="hint" id="p-handle-hint">People mention you as <span class="mono">@{{.Current}}</span>. {{.Rules}}. You can change it once a day; the old handle stays reserved for you for 30 days, so mentions of it still reach you. Links and ids don't change.</span>
+            <span class="hint handle-status" id="p-handle-status" role="status" aria-live="polite" data-handle-status></span>
+            {{if .Old}}<span class="hint">Still reserved for you: {{range $i, $o := .Old}}{{if $i}}, {{end}}<span class="mono">@{{$o.Handle}}</span> until {{$o.Until}}{{end}}.</span>{{end}}
+          </div>
+          <div><button class="btn btn-primary" type="submit">Save</button></div>
+        </form>{{end}}
+        {{if .Email}}<div class="card-body">
           <dl class="facts">
-            <dt>Name</dt><dd>{{if .Name}}{{.Name}}{{else}}<span class="text-faint">Not set</span>{{end}}</dd>
-            <dt>Handle</dt><dd class="mono">@{{.Handle}}</dd>
-            {{if .Email}}<dt>Email</dt><dd>{{.Email}}</dd>{{end}}
+            <dt>Email</dt><dd>{{.Email}}</dd>
           </dl>
-        </div>
+        </div>{{end}}
       </section>
 
       <section class="card" aria-labelledby="p-sending" id="p-sending">

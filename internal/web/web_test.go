@@ -143,6 +143,13 @@ func newEnvWith(t *testing.T, o envOpts) *env {
 	if e.jonas, err = st.UpsertMember(ctx, "sub-jonas", "jonas@example.org", "Jonas Weber", ""); err != nil {
 		t.Fatal(err)
 	}
+	// They chose their name and handle long ago (0046's Welcome step).
+	for _, m := range []*store.Member{&e.alex, &e.mina, &e.jonas} {
+		if err := st.MarkOnboarded(ctx, m.ID); err != nil {
+			t.Fatal(err)
+		}
+		m.Onboarded = true
+	}
 	return e
 }
 

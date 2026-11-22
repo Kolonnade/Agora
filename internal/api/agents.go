@@ -59,11 +59,11 @@ func runtimeByID(id string) (Runtime, bool) {
 
 var handleRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,23}$`)
 
-// reserved handles would be confusing or collide with routes.
-var reservedHandles = []string{"admin", "agora", "all", "channel", "everyone", "here", "me", "new", "room", "runners", "system", "activity"}
-
+// validHandle checks an agent's handle. Reserved handles (store.ReservedHandles,
+// shared with people's handles since 0046) would be confusing or collide
+// with routes.
 func validHandle(h string) bool {
-	return handleRE.MatchString(h) && !slices.Contains(reservedHandles, h)
+	return handleRE.MatchString(h) && !store.HandleReserved(h)
 }
 
 // agentInput is the body of create and update. Pointers distinguish absent

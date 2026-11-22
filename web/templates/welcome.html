@@ -1,0 +1,27 @@
+{{define "body"}}{{with .Data}}<div class="terminal">
+    <div class="terminal-bar" aria-hidden="true"><span class="terminal-dot"></span><span class="terminal-dot"></span><span class="terminal-dot"></span><span class="terminal-title">welcome</span></div>
+    <div class="terminal-body">
+      <p class="status-line"><b>[ OK ]</b> signed in{{if .Email}} as {{.Email}}{{end}}</p>
+      <h1 class="page-title error-title">Welcome to Agora</h1>
+      <p class="page-lede">Choose how people see you and mention you. You can change both later in Settings → Profile.</p>
+      <form class="stack" method="post" action="/welcome">
+        <input type="hidden" name="return_to" value="{{.ReturnTo}}">
+        <div class="field">
+          <label class="label" for="welcome-name">Name</label>
+          <input class="input" id="welcome-name" name="name" type="text" value="{{.Name}}" maxlength="64" required autocomplete="name"{{if .NameError}} aria-invalid="true"{{end}} aria-describedby="welcome-name-hint{{if .NameError}} welcome-name-error{{end}}">
+          {{if .NameError}}<span class="field-error" id="welcome-name-error" role="alert">{{.NameError}}</span>{{end}}
+          <span class="hint" id="welcome-name-hint">Shown on your messages, for example your full name. Up to 64 characters.</span>
+        </div>
+        <div class="field">
+          <label class="label" for="welcome-handle">Handle</label>
+          <input class="input input-mono" id="welcome-handle" name="handle" type="text" value="{{.Handle}}" minlength="2" maxlength="25" required autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" data-handle-check data-handle-current="{{.Current}}"{{if .HandleError}} aria-invalid="true"{{end}} aria-describedby="welcome-handle-hint welcome-handle-status{{if .HandleError}} welcome-handle-error{{end}}">
+          {{if .HandleError}}<span class="field-error" id="welcome-handle-error" role="alert">{{.HandleError}}</span>{{end}}
+          <span class="hint" id="welcome-handle-hint">People mention you as <span class="mono">@handle</span>. {{.Rules}}. Not a reserved word such as <span class="mono">admin</span> or <span class="mono">everyone</span>.</span>
+          <span class="hint handle-status" id="welcome-handle-status" role="status" aria-live="polite" data-handle-status></span>
+        </div>
+        <div class="hero-actions row">
+          <button class="btn btn-primary btn-lg" type="submit">Continue</button>
+        </div>
+      </form>
+    </div>
+  </div>{{end}}{{end}}

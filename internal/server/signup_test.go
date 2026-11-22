@@ -2,11 +2,13 @@ package server
 
 import (
 	"context"
+	"html"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -89,8 +91,50 @@ func (b *browser) finishRegistration(codes *codeLog, rid, email string) {
 	tok, _ := v["password_token"].(string)
 	v = b.json("POST", "/id/accounts/v1/register/password"+q, map[string]string{"token": tok, "password": "plum-violin-orbit-47-quietly"}, http.StatusOK)
 	redirect, _ := v["redirect"].(string)
-	if resp, out := b.do("GET", redirect, nil); resp.StatusCode != http.StatusOK {
+	resp, out := b.do("GET", redirect, nil)
+	if resp.StatusCode != http.StatusOK {
 		b.t.Fatalf("after sign-up of %s: %d at %s: %.300s", email, resp.StatusCode, resp.Request.URL, out)
+	}
+	b.welcome(resp, out)
+}
+
+var (
+	reWelcomeHandle = regexp.MustCompile(`id="welcome-handle" name="handle" type="text" value="([^"]*)"`)
+	reWelcomeReturn = regexp.MustCompile(`name="return_to" value="([^"]*)"`)
+)
+
+// welcome finishes the Welcome step (0046) a new account lands on, keeping
+// the suggested handle, and checks it goes on to where the sign-in was
+// heading and is not shown again.
+func (b *browser) welcome(resp *http.Response, page []byte) {
+	b.t.Helper()
+	if resp.Request.URL.Path != "/welcome" {
+		b.t.Fatalf("a new account landed on %s, not Welcome", resp.Request.URL)
+	}
+	h := reWelcomeHandle.FindSubmatch(page)
+	if h == nil {
+		b.t.Fatalf("Welcome has no handle field: %.600s", page)
+	}
+	ret := ""
+	if m := reWelcomeReturn.FindSubmatch(page); m != nil {
+		ret = html.UnescapeString(string(m[1]))
+	}
+	want := ret
+	if want == "" {
+		want = "/"
+	}
+	r2, out := b.form("/welcome", url.Values{"name": {"  New Person "}, "handle": {string(h[1])}, "return_to": {ret}})
+	if r2.StatusCode != http.StatusOK || r2.Request.URL.Path == "/welcome" {
+		b.t.Fatalf("Welcome did not go on: %d at %s: %.300s", r2.StatusCode, r2.Request.URL, out)
+	}
+	if want != "/" && r2.Request.URL.RequestURI() != want && !strings.HasPrefix(r2.Request.URL.Path, "/r/") {
+		b.t.Fatalf("Welcome went to %s, want %s", r2.Request.URL, want)
+	}
+	if m := b.me(); m["name"] != "New Person" || m["handle"] != string(h[1]) {
+		b.t.Fatalf("after Welcome: %v", m)
+	}
+	if r3, _ := b.do("GET", "/welcome", nil); r3.Request.URL.Path == "/welcome" {
+		b.t.Fatal("Welcome is shown again to an onboarded member")
 	}
 }
 

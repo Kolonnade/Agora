@@ -154,7 +154,7 @@ func resolveAssignee(ctx context.Context, q querier, ref, roomID, teamID, author
 		err = q.QueryRow(ctx, `SELECT m.id, m.handle, m.kind, EXISTS (SELECT 1 FROM agents g WHERE g.member_id = m.id)
 			FROM members m JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $2
 			JOIN team_members tm ON tm.member_id = m.id AND tm.team_id = $3
-			WHERE m.handle = $1 AND m.status = 'active'`, h, roomID, teamID).Scan(&a.member, &a.handle, &kind, &a.agent)
+			WHERE m.handle = agora_current_handle($1) AND m.status = 'active'`, h, roomID, teamID).Scan(&a.member, &a.handle, &kind, &a.agent)
 		a.agent = a.agent && kind == "agent"
 	} else {
 		var policy string
@@ -162,7 +162,7 @@ func resolveAssignee(ctx context.Context, q querier, ref, roomID, teamID, author
 		err = q.QueryRow(ctx, `SELECT m.id, m.handle, k.id, k.mention_policy, k.scopes FROM api_keys k JOIN members m ON m.id = k.member_id
 			JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $3
 			JOIN team_members tm ON tm.member_id = m.id AND tm.team_id = $4
-			WHERE m.handle = $1 AND k.label = $2 AND k.revoked_at IS NULL AND m.status = 'active'
+			WHERE m.handle = agora_current_handle($1) AND k.label = $2 AND k.revoked_at IS NULL AND m.status = 'active'
 			  AND (k.expires_at IS NULL OR k.expires_at > now())`, h, l, roomID, teamID).Scan(&a.member, &a.handle, &a.key, &policy, &scopes)
 		a.deliver = !(policy == "owner" && a.member != authorID) && contains(scopes, "rooms:read")
 	}

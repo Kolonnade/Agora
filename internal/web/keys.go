@@ -357,6 +357,7 @@ type adminRow struct {
 	ID, Name, Handle, Email, Initials, AvatarURL, Status, Joined string
 	Admin, You, Agent                                            bool
 	Action                                                       string
+	RenameAction                                                 string // an admin renames a person's handle (0046)
 }
 
 func (u *UI) adminMembers(w http.ResponseWriter, r *http.Request, v *viewer) {
@@ -380,7 +381,7 @@ func (u *UI) adminMembers(w http.ResponseWriter, r *http.Request, v *viewer) {
 	for _, m := range ms {
 		row := adminRow{ID: m.ID, Name: m.Name, Handle: m.Handle, Email: m.Email, Initials: initials(m.Name, m.Handle), AvatarURL: localAvatar(m.Avatar), Agent: m.Kind == "agent",
 			Status: m.Status, Admin: m.IsAdmin, You: m.ID == v.M.ID, Joined: shortDate(m.CreatedAt.In(v.Loc), now),
-			Action: "/admin/members/" + url.PathEscape(m.ID) + "/status"}
+			Action: "/admin/members/" + url.PathEscape(m.ID) + "/status", RenameAction: "/admin/members/" + url.PathEscape(m.ID) + "/handle"}
 		if row.Name == "" {
 			row.Name = "@" + m.Handle
 		}
@@ -392,6 +393,8 @@ func (u *UI) adminMembers(w http.ResponseWriter, r *http.Request, v *viewer) {
 		p.Notice = &notice{Kind: "success", Title: "Member disabled.", Text: "Their browser sessions and API keys stopped working."}
 	case "active":
 		p.Notice = &notice{Kind: "success", Title: "Member enabled.", Text: "Keys they did not revoke work again."}
+	case "renamed":
+		p.Notice = &notice{Kind: "success", Title: "Handle renamed.", Text: "The old handle stays reserved for them for 30 days. The change is in your activity log and theirs."}
 	}
 	u.render(w, r, http.StatusOK, "admin_members", p)
 }
