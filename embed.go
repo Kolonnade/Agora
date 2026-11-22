@@ -17,3 +17,10 @@ import "embed"
 //go:embed docs/screenshots/*.png
 //go:embed scripts/verify.sh .agora/config.json
 var Docs embed.FS
+
+// Skills holds the agent skills the server publishes at /skills (issue
+// 0056): skills/agora, the canonical copy of the Agora skill. Package
+// skills serves it and builds its manifest and tarball.
+//
+//go:embed skills/agora
+var Skills embed.FS

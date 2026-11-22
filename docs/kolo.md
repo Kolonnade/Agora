@@ -390,7 +390,45 @@ People's live Claude Code, Codex and OpenCode sessions (kolo mcp) shown in your 
 ```
 kolo version
 kolo help [command]      # or: kolo <command> --help
+kolo help --all          # every command's help in one output
+kolo help --json         # every command and subcommand with its flags, as JSON
 ```
+
+### JSON output
+
+Every command that shows state takes `--json` with a stable shape, for scripts and for agents driving kolo: `config show` (never the key), `whoami`, `me`, `prefs`, `rooms`, `read`, `search`, `inbox`, `wait`, `task list` and `task teams`, `team pipeline` and `team instruction`, `room pending`, `git status`, `session list`, `pin list`, `agents activity` and `agents profiles`, `runner status`, `broker list`, `broker log`, `update --check`, `doctor`, `pipeline check`, `skill status` and `help`. Exit status: 0 ok, 1 error (for `doctor`, a check failed), 2 usage, 3 timeout.
+
+Switches take no value, `=true` or `=false`, or a following `true` or `false`: `kolo config set --runner-pipeline`, `--runner-pipeline=false` and `--runner-pipeline true` all work, and `config set` says what it saved.
+
+### doctor
+
+```
+kolo doctor [--profile name] [--json] [checkout ...]
+```
+
+One read-only check of this computer's kolo setup. It changes nothing and never prints a key. For each profile it checks that the server is reachable, the key valid, and what its scopes allow (a runner key has only `agents:run`, so `kolo agents activity` and `kolo task issues` need a personal profile); this kolo against the server's build, and other kolo binaries on `PATH` or in the services; the runner and daemon services (loaded, running, which executable); the running runner's workers and whether its saved settings are applied; the CLIs on `PATH`; each repository linked to your rooms that has a checkout here, and each checkout given (`.agora/config.json` present and valid, a verify script, and its approval as `kolo broker list` sees it); your teams with the pipeline on, their duties, and which of your runners take pipeline jobs; and the Agora skill.
+
+Each finding is `ok`, `warn` or `fail`, with one line and the exact command that fixes it. Fixes that widen what agents may do on the computer (`kolo broker allow`, `--runner-pipeline`, flags that loosen the sandbox) are marked "ask the owner first" (`needs_approval` in JSON). It exits 1 when a check fails.
+
+### pipeline check
+
+```
+kolo pipeline check [--ref REF] [--json] <checkout>
+```
+
+Runs the checkout's approved verify script once, exactly as a pipeline build job of `kolo runner --pipeline` would: the commit (default `HEAD`) in a throwaway worktree, the approved copy of the script, the outer sandbox, its environment (`AGORA_REPO`, `AGORA_PIPELINE=1`, `CI=1`, `TMPDIR`) and timeout, with the profile's saved runner settings. It reports whether it passed, how long it took and the lines that say what failed, and exits 1 if it did not pass. It runs nothing when the script is not approved or changed since: approving it is the owner's decision (`kolo broker allow <checkout>`).
+
+### skill
+
+```
+kolo skill install [--claude | --codex | --opencode | --dir DIR] [--project] [--force]
+kolo skill update [--force]
+kolo skill status [--json]
+```
+
+The Agora skill teaches your own agent (Claude Code, Codex, OpenCode) to set up and operate Agora and kolo on your computer, and what to ask you before doing. Your server publishes it, matching its build, at [/skills/agora/SKILL.md](/skills/agora/SKILL.md), as `/skills/agora.tar.gz` and with a manifest at `/skills/agora.json`. `install` puts it in `~/.claude/skills/agora/` (or, with `--project`, the repository's `.claude/skills/agora/`); `--codex` and `--opencode` install it in their own folders and add a pointer line to `AGENTS.md`. `update` refreshes the copies kolo installed; `kolo update` and `kolo doctor` say when one is out of date. A copy kolo did not install, or one changed by hand, is left alone unless `--force`.
+
+`kolo mcp` also offers read-only tools about this computer: `runner_status`, `config_show` (never a key), `doctor` and `broker_list`. Nothing that changes the machine is offered over MCP.
 
 ## kolo mcp
 

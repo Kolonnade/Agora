@@ -23,31 +23,42 @@ import (
 )
 
 const helpRunner = `usage: kolo runner [--profile name] [--name NAME] [--concurrency 3] [--timeout 20m]
-                   [--drain-timeout DURATION]
-                   [--runtime claude,codex,opencode] [--dir DIR] [--env NAME ...]
-                   [--pass-env NAME ...] [--no-full-from-others=false] [--unsandboxed-shell]
+                   [--drain-timeout DURATION] [--dir DIR]
+                   [--runtime claude,codex,opencode]
+                   [--session-turns 20] [--session-chars 200000]
+                   [--file-limit 25] [--files-limit 100]
+                   [--env NAME ...] [--pass-env NAME ...]
+                   [--agent-env HANDLE=NAME[=VALUE],... ...] [--agent-secret-env HANDLE=NAME,... ...]
+                   [--no-full-from-others=false] [--unsandboxed-shell]
                    [--workspace DIR] [--workspace-for HANDLE=DIR ...] [--workspace-deny GLOB ...] [--workspace-allow GLOB ...]
                    [--codex-network] [--allow-host HOST ...] [--outer-sandbox=false]
                    [--sandbox-read PATH ...] [--sandbox-write PATH ...] [--tool-preset NAME ...]
-                   [--agent-env HANDLE=NAME[=VALUE][,...] ...] [--agent-secret-env HANDLE=NAME[,...] ...]
-                   [--file-limit 25] [--files-limit 100] [--session-turns 20] [--session-chars 200000]
-                   [--git-status=false] [--pipeline [--pipeline-push] [--verify-timeout 15m]]
+                   [--git-status=false]
+                   [--pipeline] [--pipeline-push] [--verify-timeout 15m]
                    [--broker] [--broker-command JSON ...] [--broker-max-calls 30]
                    [--print-launchd | --print-systemd]
-       kolo runner reload [--profile name] [--no-wait]
+       kolo runner reload [--profile name] [--no-wait] [--wait 2m]
        kolo runner status [--profile name] [--json]
 
-Reloading. kolo runner is a small parent process (what launchd or systemd
-runs) and a worker process that does the work below. kolo runner reload
-(or SIGHUP to the parent, or systemctl --user reload kolo-runner) starts a
-new worker with the saved settings and the kolo on disk; once it has
-reported to Agora, the old worker stops claiming, finishes its runs in
-progress and exits. No run is interrupted. Runs the old worker still has
-after --drain-timeout (default: --timeout) are stopped and reported.
-Save settings with kolo config set --runner-NAME VALUE (any flag below
-but the workspace ones, which have their own); flags on the command line
-override saved ones. kolo update reloads the runner after installing.
-kolo runner status shows the parent, its workers and their runs.
+Switches (--pipeline, --broker, ...) take no value, or =true/=false;
+"--pipeline true" works too.
+
+Reloading and draining. kolo runner is a small parent process (what
+launchd or systemd runs) and a worker process that does the work below.
+kolo runner reload (or SIGHUP to the parent, or systemctl --user reload
+kolo-runner) starts a new worker with the saved settings and the kolo on
+disk; once it has reported to Agora, the old worker drains: it stops
+claiming, finishes its runs in progress and exits. No run is interrupted.
+Runs the draining worker still has after --drain-timeout (default:
+--timeout) are stopped and reported. Restarting the service instead
+(launchctl kickstart, systemctl restart, kolo update --restart) stops runs
+in progress. Save settings with kolo config set --runner-NAME VALUE (any
+flag here but --workspace, --workspace-for, --workspace-deny,
+--workspace-allow and --codex-network, which have their own config set
+flags); flags on the command line override saved ones. kolo update reloads
+the runner after installing. kolo runner status shows the parent, its
+workers (active, starting, draining), their runs and every setting that
+is not the default (--json for all of it).
 
 Runs hosted Agora agents on this machine. The profile's key needs the
 agents:run scope; the runner serves the agents owned by the key's member.
@@ -67,8 +78,11 @@ and models) every 30s, long-polls for runs, and for each run:
 
 An agent runs one run at a time; --concurrency bounds all runs. A run is
 stopped after --timeout, or when it is cancelled in Agora. CLI sessions are
-kept per agent and room (state.json in --dir), so agents remember earlier
-turns.
+kept per task, for runs on a task (assigned, or in its thread), and per
+agent and room for other runs (state.json in --dir), so agents remember
+earlier turns of the same work. Attachments of the triggering message are
+downloaded into the run's files folder first, up to --file-limit MB each
+and --files-limit MB per run.
 
 Safety. Room messages are untrusted input: the prompt tells agents so,
 tells them never to share secrets or files from this machine, and says so
@@ -84,7 +98,15 @@ codex: OPENAI_*; opencode: OPENCODE_*, OPENROUTER_API_KEY). Cloud, Git and
 SSH credentials (AWS_*, GITHUB_TOKEN, SSH_AUTH_SOCK, *_API_KEY, ...) are
 dropped. --env NAME passes another non-secret variable to every run;
 --pass-env NAME passes a secret one, and only to agents with full access.
-Sign in to each CLI first as the user that runs kolo runner.
+--agent-env HANDLE=NAME[=VALUE] passes variables to one agent's runs when
+its owner woke it (workspace or full access); --agent-secret-env
+HANDLE=NAME does the same for secret-looking names, with values from the
+runner's environment. Sign in to each CLI first as the user that runs
+kolo runner.
+
+Git status. With --git-status (on by default) the runner reports the git
+status of agents' checkouts of their room's repository (branch, counts,
+recent commits; never paths or contents); --git-status=false turns it off.
 
 Workspace. By default each agent works in a private, empty directory under
 --dir. --workspace ~/Developer makes the CLI start in that directory instead
@@ -133,6 +155,10 @@ fast-forwarded into the main branch one at a time, then the worktree is
 removed. --pipeline-push also pushes main to origin after each merge, and
 each built task branch (agora/<task>), so a task can move to another
 computer (kolo task move-worktree; kolo help task).
+--verify-timeout stops a verify script that names no timeout of its own
+after this long (default 15m). Try the script as a build would run it with
+kolo pipeline check <checkout>. Several computers may take pipeline jobs:
+each task is pinned to the runner that holds its worktree (0055).
 
 Broker (off by default). --broker runs the commands you allow outside the
 sandbox for your own agents, through two MCP tools (list_authorized,
@@ -157,15 +183,22 @@ It talks to the profile's URL only (HTTPS, through HTTPS_PROXY if set),
 long-polls for at most 25 s at a time, and when the server is unreachable
 it retries with backoff up to a minute apart, so it rides out restarts.
 
-Each agent keeps one CLI session per room, so it remembers earlier turns.
-A session is replaced by a fresh one after --session-turns turns (default
-20) or once its prompts and replies reach --session-chars characters
-(default 200000); the fresh session starts with the room's pinned notes
-and the messages System 1 chose, so nothing lasting is lost.
+A session (per task, or per agent and room) is replaced by a fresh one
+after --session-turns turns (default 20) or once its prompts and replies
+reach --session-chars characters (default 200000); the fresh session
+starts with the task and its thread, or the room's pinned notes and the
+messages System 1 chose, so nothing lasting is lost.
 
---name defaults to the host name. --runtime limits which CLIs are offered.
---print-launchd and --print-systemd print a service definition that keeps
-the runner running.
+--name defaults to the host name. --dir is where the runner keeps agents'
+folders, sessions and task worktrees (default ~/.local/share/agora-runner).
+--runtime limits which CLIs are offered. --print-launchd and
+--print-systemd print a service definition that keeps the runner running.
+
+Ask the owner first. --outer-sandbox=false, --unsandboxed-shell,
+--sandbox-write, --allow-host, --tool-preset, --codex-network,
+--pass-env, --agent-secret-env, --no-full-from-others=false, --broker,
+--broker-command, --pipeline and --pipeline-push each widen what agents
+can do on this computer.
 `
 
 // runnerOpts are kolo runner's flags.
@@ -618,8 +651,12 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 		} else {
 			rts = append(rts, "no outer sandbox")
 		}
+		nd := nonDefaultFlags(f)
+		if s := settingsLine(nd); s != "" {
+			rts = append(rts, s)
+		}
 		link.Attach(r, runner.WorkerInfo{Version: r.Version, Concurrency: r.Concurrency, Timeout: r.Timeout.String(),
-			DrainTimeout: dt.String(), Settings: strings.Join(rts, ", ")})
+			DrainTimeout: dt.String(), Settings: strings.Join(rts, ", "), Flags: nd})
 	}
 	for _, h := range slices.Sorted(maps.Keys(agentEnvMap)) {
 		var names []string
@@ -635,6 +672,65 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 		return nil
 	}
 	return err
+}
+
+// nonDefaultFlags are the runner flags (given or saved) that differ from
+// their defaults, for kolo runner status (0056). Values that could carry a
+// secret are cut down: --agent-env keeps HANDLE=NAME, --broker-command its
+// name; everything goes through the redactor too.
+func nonDefaultFlags(f *flags) map[string][]string {
+	out := map[string][]string{}
+	f.VisitAll(func(fl *flagSetFlag) {
+		switch fl.Name {
+		case "profile", "print-launchd", "print-systemd":
+			return
+		}
+		var vals []string
+		if l, ok := fl.Value.(*list); ok {
+			vals = append(vals, (*l)...)
+		} else if v := fl.Value.String(); v != fl.DefValue {
+			vals = []string{v}
+		}
+		if len(vals) == 0 {
+			return
+		}
+		for i, v := range vals {
+			switch fl.Name {
+			case "agent-env":
+				var keep []string
+				h, names, _ := strings.Cut(v, "=")
+				for _, e := range strings.Split(names, ",") {
+					n, _, _ := strings.Cut(e, "=")
+					keep = append(keep, n)
+				}
+				v = h + "=" + strings.Join(keep, ",")
+			case "broker-command":
+				if c, err := runner.ParseBrokerCommand(v); err == nil {
+					v = c.Name
+				}
+			}
+			vals[i], _ = runner.Redact(v)
+		}
+		out[fl.Name] = vals
+	})
+	return out
+}
+
+// settingsLine shows the non-default flags the status line does not show
+// already, as a command line.
+func settingsLine(nd map[string][]string) string {
+	rest := map[string][]string{}
+	for n, v := range nd {
+		switch n {
+		case "concurrency", "timeout", "runtime", "workspace", "outer-sandbox":
+			continue
+		}
+		rest[n] = v
+	}
+	if len(rest) == 0 {
+		return ""
+	}
+	return "flags " + savedFlagsString(rest)
 }
 
 // printRunnerService adapts the daemon's service definitions to run

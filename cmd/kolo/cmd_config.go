@@ -3,8 +3,10 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -42,7 +44,7 @@ const helpConfig = `usage:
                   [--repo-path REMOTE=DIR ...] [--repo-path-for HANDLE:REMOTE=DIR ...] [--no-repo-path REMOTE ...]
                   [--share-git-status[=false]] [--git-log-count N]
                   [--no-verify]
-  kolo config show [--profile name]
+  kolo config show [--profile name] [--json]
   kolo config delete --profile name
 
 set stores a profile. --key - reads the key from stdin (keeps it out of your
@@ -72,9 +74,19 @@ what is stored; --no-workspace removes all runner settings.
 --runner-NAME VALUE saves any other kolo runner flag for the profile, e.g.
 --runner-concurrency 5, --runner-timeout 30m, --runner-allow-host
 example.com (repeat a repeatable flag; each use of --runner-NAME replaces
-what was saved for NAME). --runner-unset NAME forgets one. kolo runner
-uses the saved flags unless the command line gives the same flag; after a
-change, kolo runner reload applies it without stopping runs.
+what was saved for NAME). A switch such as --runner-pipeline is saved on
+with the bare switch, --runner-pipeline true or --runner-pipeline=true,
+and off with --runner-pipeline false or =false. --runner-unset NAME
+forgets one. set says what it saved. kolo runner uses the saved flags
+unless the command line gives the same flag; after a change, kolo runner
+reload applies it without stopping runs. kolo help runner lists the
+flags; these loosen the sandbox or let agents push, and an agent setting
+up kolo for you should ask you first: --runner-outer-sandbox=false,
+--runner-unsandboxed-shell, --runner-sandbox-write, --runner-allow-host,
+--runner-tool-preset, --runner-broker, --runner-broker-command,
+--runner-pipeline, --runner-pipeline-push, --runner-pass-env,
+--runner-agent-secret-env, --runner-no-full-from-others=false, and
+--codex-network, --workspace and --workspace-allow.
 
 --repo-path REMOTE=DIR says where this machine's checkout of a room's
 repository is (REMOTE as github.com/owner/repo or any git remote URL; DIR
@@ -90,8 +102,11 @@ It is off by default. Agents' checkouts are reported by kolo runner (turn
 that off with --runner-git-status=false). --git-log-count N sets how many
 recent commits a report lists (default 10).
 
-show prints each profile's URL and where its key is stored. It never prints
-the key.
+show prints each profile's URL and where its key is stored, and its daemon,
+runner and git settings (--json: the same as JSON). It never prints the
+key. delete removes a profile and its key.
+
+--default makes the profile the default one.
 `
 
 func cmdConfig(a *app, args []string) error {
@@ -387,6 +402,23 @@ func configSet(a *app, args []string) error {
 		a.printf(" (key in %s)", st.Keys.Kind())
 	}
 	a.printf("\n")
+	if p.Runner != nil || len(runnerUnset) > 0 {
+		var saved []string
+		for _, n := range slices.Sorted(maps.Keys(runnerVals)) {
+			if set["runner-"+n] && p.Runner != nil {
+				saved = append(saved, savedFlagsString(map[string][]string{n: p.Runner.Flags[n]}))
+			}
+		}
+		if len(saved) > 0 {
+			a.printf("  runner: saved %s\n", strings.Join(saved, " "))
+		}
+		for _, n := range runnerUnset {
+			a.printf("  runner: forgot --%s\n", strings.TrimPrefix(strings.TrimLeft(strings.TrimSpace(n), "-"), "runner-"))
+		}
+		if len(saved) > 0 || len(runnerUnset) > 0 {
+			a.printf("  apply it to a running runner with: kolo runner reload (runs in progress keep going)\n")
+		}
+	}
 	if *noVerify || (newKey == "" && !set["url"]) {
 		return nil
 	}
@@ -413,19 +445,26 @@ func isTerminal(f *os.File) bool {
 	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
-func configShow(a *app, args []string) error {
-	f := newFlags("config show")
-	if _, err := f.parse(args); err != nil {
-		return err
-	}
-	st, err := a.openStore()
-	if err != nil {
-		return err
-	}
-	file, err := st.Load()
-	if err != nil {
-		return err
-	}
+// profileView is one profile as config show --json shows it: never the
+// key, only where it is stored, and no daemon environment values.
+type profileView struct {
+	Name    string `json:"name"`
+	Current bool   `json:"current"`
+	Default bool   `json:"default"`
+	URL     string `json:"url"`
+	// Key is "stored", "not_set" or "unreadable"; KeyStore where it is.
+	Key      string         `json:"key"`
+	KeyStore string         `json:"key_store,omitempty"`
+	KeyError string         `json:"key_error,omitempty"`
+	Daemon   *config.Daemon `json:"daemon,omitempty"`
+	Runner   *config.Runner `json:"runner,omitempty"`
+	Git      *config.Git    `json:"git,omitempty"`
+	Flags    string         `json:"runner_flags,omitempty"`
+}
+
+// profileViews lists the profiles (only the selected one when a profile is
+// named), with the key's state and never the key.
+func profileViews(a *app, f *flags, st *config.Store, file *config.File) []profileView {
 	current := a.profileName(f, file)
 	names := make([]string, 0, len(file.Profiles))
 	for n := range file.Profiles {
@@ -435,11 +474,77 @@ func configShow(a *app, args []string) error {
 		names = append(names, current)
 	}
 	slices.Sort(names)
-	a.printf("config: %s\n", filepath.Join(st.Dir, "config.json"))
+	var out []profileView
 	for _, n := range names {
-		if (a.profile != "" || *f.profile != "") && n != current {
+		if (a.profile != "" || (f != nil && *f.profile != "")) && n != current {
 			continue
 		}
+		p := file.Profiles[n]
+		isDefault := n == file.Default || (file.Default == "" && n == config.DefaultProfile)
+		v := profileView{Name: n, Current: n == current, Default: isDefault}
+		if p != nil {
+			v.URL = p.URL
+			v.Runner, v.Git = p.Runner, p.Git
+			if p.Daemon != nil {
+				d := *p.Daemon
+				if len(d.Env) > 0 {
+					d.Env = map[string]string{}
+					for k := range p.Daemon.Env {
+						d.Env[k] = "(set)"
+					}
+				}
+				v.Daemon = &d
+			}
+			if p.Runner != nil && len(p.Runner.Flags) > 0 {
+				v.Flags = savedFlagsString(p.Runner.Flags)
+			}
+		}
+		k, err := st.Keys.Get(n)
+		switch {
+		case err == nil && k != "":
+			v.Key, v.KeyStore = "stored", st.Keys.Kind()
+		case err == nil || errors.Is(err, config.ErrNoKey):
+			v.Key = "not_set"
+		default:
+			v.Key, v.KeyError = "unreadable", err.Error()
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+func configShow(a *app, args []string) error {
+	f := newFlags("config show")
+	asJSON := f.Bool("json", false, "print JSON (never the key)")
+	if pos, err := f.parse(args); err != nil {
+		return err
+	} else if len(pos) > 0 {
+		return usagef("unexpected argument %q", pos[0])
+	}
+	st, err := a.openStore()
+	if err != nil {
+		return err
+	}
+	file, err := st.Load()
+	if err != nil {
+		return err
+	}
+	views := profileViews(a, f, st, file)
+	if *asJSON {
+		env := map[string]any{"AGORA_URL": os.Getenv("AGORA_URL"), "AGORA_KEY_set": os.Getenv("AGORA_KEY") != "", "KOLO_PROFILE": os.Getenv("KOLO_PROFILE")}
+		b, err := json.Marshal(map[string]any{"config_file": filepath.Join(st.Dir, "config.json"), "profiles": views, "env": env})
+		if err != nil {
+			return err
+		}
+		return a.printJSON(b)
+	}
+	current := a.profileName(f, file)
+	var names []string
+	for _, v := range views {
+		names = append(names, v.Name)
+	}
+	a.printf("config: %s\n", filepath.Join(st.Dir, "config.json"))
+	for _, n := range names {
 		p := file.Profiles[n]
 		mark := " "
 		if n == current {

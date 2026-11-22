@@ -69,3 +69,27 @@ var writeTools = map[string]bool{
 	"update_task":          true,
 	"upload_asset":         true,
 }
+
+// localReadOnlyTools are kolo mcp's own tools that report this computer's
+// kolo setup (0056): the runner's status, the profiles (never a key),
+// kolo doctor's findings and the broker approvals. Each only reads. kolo
+// mcp offers nothing that changes the machine (no config set, broker
+// allow, runner reload or update): an agent asks its person to run those.
+var localReadOnlyTools = map[string]bool{
+	"runner_status": true, "config_show": true, "doctor": true, "broker_list": true,
+}
+
+// LocalTool is the definition of one of kolo mcp's local tools, annotated
+// read-only. It panics for a name not in localReadOnlyTools, so a local
+// tool can't be offered without being classified here.
+func LocalTool(name, summary string) *sdk.Tool {
+	if !localReadOnlyTools[name] {
+		panic("kolo mcp local tool " + name + " is not classified in internal/mcp/annotations.go")
+	}
+	return &sdk.Tool{Name: name, Description: summary,
+		Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}}
+}
+
+// IsLocalReadOnly reports whether name is one of kolo mcp's classified
+// read-only local tools.
+func IsLocalReadOnly(name string) bool { return localReadOnlyTools[name] }

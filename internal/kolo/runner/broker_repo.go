@@ -184,6 +184,18 @@ func (sc RepoScript) compile(name, root string) (*brokerTool, error) {
 	if t.env, err = checkBrokerEnv(sc.Env); err != nil {
 		return fail("%v", err)
 	}
+	if name == "verify" && sc.Timeout != "" {
+		// The pipeline's build check runs a whole test suite: its
+		// default is 15m (DefaultVerifyTimeout), so it may name up to an
+		// hour, more than other broker scripts (0056).
+		if d, perr := time.ParseDuration(sc.Timeout); perr == nil && d > brokerMaxTimeout && d <= verifyMaxTimeout {
+			t.timeout = d
+			if err := checkMode(sc.Mode); err != nil {
+				return fail("%v", err)
+			}
+			return t, nil
+		}
+	}
 	if t.timeout, err = brokerTimeout(sc.Timeout); err != nil {
 		return fail("%v", err)
 	}

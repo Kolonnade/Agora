@@ -33,8 +33,60 @@ func newFlags(name string) *flags {
 	return f
 }
 
+// parseHook, when set, is called by every flags.parse with the flag set and
+// the parse error (nil, flag.ErrHelp or a usage error) in place of
+// returning, and parse returns what it returns. kolo help --json and the
+// tests use it to see a command's flags, or check a command line, without
+// running the command (errParsedOnly). kolo runs one command per process,
+// and the tests that set it don't run in parallel.
+var parseHook func(f *flags, err error) error
+
+// errParsedOnly is what parseHook returns to stop a command after parsing.
+var errParsedOnly = errors.New("parsed only")
+
 // parse returns the positional arguments.
 func (f *flags) parse(args []string) ([]string, error) {
+	pos, err := f.parse1(normalizeBoolValues(f, args))
+	if parseHook != nil {
+		return pos, parseHook(f, err)
+	}
+	return pos, err
+}
+
+// normalizeBoolValues turns "--switch true" and "--switch false" into
+// "--switch=true" and "--switch=false" for the flag set's switches, which
+// the flag package would otherwise read as the bare switch followed by a
+// positional "true" (0056).
+func normalizeBoolValues(f *flags, args []string) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			return append(out, args[i:]...)
+		}
+		out = append(out, a)
+		if !strings.HasPrefix(a, "-") || a == "-" || strings.Contains(a, "=") || i+1 >= len(args) {
+			continue
+		}
+		fl := f.Lookup(strings.TrimLeft(a, "-"))
+		if fl == nil {
+			continue
+		}
+		if bf, ok := fl.Value.(interface{ IsBoolFlag() bool }); !ok || !bf.IsBoolFlag() {
+			i++ // a value flag's value, which may itself be "true"
+			out = append(out, args[i])
+			continue
+		}
+		switch strings.ToLower(args[i+1]) {
+		case "true", "false":
+			out[len(out)-1] = a + "=" + strings.ToLower(args[i+1])
+			i++
+		}
+	}
+	return out
+}
+
+func (f *flags) parse1(args []string) ([]string, error) {
 	var rest []string
 	for i, a := range args {
 		if a == "--" {

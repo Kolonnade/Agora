@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,7 +16,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/update"
 )
 
-const helpUpdate = `usage: kolo update [--profile name] [--check] [--restart | --no-restart]
+const helpUpdate = `usage: kolo update [--profile name] [--check [--json]] [--restart | --no-restart]
 
 Replace this kolo with the build the profile's Agora server serves at
 <server>/downloads/kolo-<os>-<arch>. The download is checked against the
@@ -32,13 +33,17 @@ daemon service (launchd or systemd) that runs this executable is
 restarted, and so is a runner service from a kolo too old to reload.
 
   --check        only report whether an update is available (exit 0 either way)
+  --json         with --check: {current, version, server, executable,
+                 sha256, server_sha256, download, stale_skills}
   --restart      restart the runner service instead of reloading it, which
                  stops any run in progress (and replaces the runner's parent
                  process too)
   --no-restart   neither reload nor restart anything
 
 kolo never updates itself on its own: the runner logs a note when the server
-has a different build.
+has a different build. update also says when a copy of the Agora skill that
+kolo skill install put on this computer differs from the server's (kolo
+skill update refreshes it).
 `
 
 func cmdUpdate(a *app, args []string) error {
@@ -46,6 +51,7 @@ func cmdUpdate(a *app, args []string) error {
 	check := f.Bool("check", false, "only report whether an update is available")
 	noRestart := f.Bool("no-restart", false, "do not reload or restart the runner and daemon")
 	restart := f.Bool("restart", false, "restart the runner service instead of reloading it")
+	asJSON := f.Bool("json", false, "with --check: print JSON")
 	if pos, err := f.parse(args); err != nil {
 		return err
 	} else if len(pos) > 0 {
@@ -53,6 +59,9 @@ func cmdUpdate(a *app, args []string) error {
 	}
 	if *restart && *noRestart {
 		return usagef("--restart and --no-restart contradict each other")
+	}
+	if *asJSON && !*check {
+		return usagef("--json goes with --check")
 	}
 	c, res, err := a.client(f)
 	if err != nil {
@@ -62,14 +71,32 @@ func cmdUpdate(a *app, args []string) error {
 	if err != nil {
 		return err
 	}
+	stale := staleSkills(a.ctx, res.URL)
+	if *asJSON {
+		dirs := []string{}
+		for _, s := range stale {
+			dirs = append(dirs, s.Dir)
+		}
+		b, _ := json.Marshal(map[string]any{"current": st.Current(), "version": versionString(), "server": res.URL,
+			"executable": st.Exe, "sha256": st.Have, "server_sha256": st.Want, "download": st.URL, "stale_skills": dirs})
+		return a.printJSON(b)
+	}
+	skillNote := func() {
+		for _, s := range stale {
+			a.printf("The Agora skill in %s is out of date: kolo skill update\n", s.Dir)
+		}
+	}
 	if st.Current() {
 		a.printf("kolo %s is the build %s serves; nothing to do.\n", versionString(), res.URL)
+		skillNote()
 		return nil
 	}
 	if *check {
 		a.printf("An update is available from %s (sha256 %s).\nRun: kolo update\n", res.URL, st.Want[:12])
+		skillNote()
 		return nil
 	}
+	defer skillNote()
 	a.printf("Downloading %s ...\n", st.URL)
 	if err := update.Apply(a.ctx, c.HTTP, st); err != nil {
 		return err

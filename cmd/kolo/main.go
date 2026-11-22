@@ -186,8 +186,11 @@ var commands map[string]command
 
 func init() {
 	commands = map[string]command{
-		"help":     {cmdHelp, "usage: kolo help [command]\n"},
-		"version":  {cmdVersion, "usage: kolo version\n"},
+		"help":     {cmdHelp, helpHelp},
+		"version":  {cmdVersion, "usage: kolo version [--json]\n"},
+		"doctor":   {cmdDoctor, helpDoctor},
+		"pipeline": {cmdPipeline, helpPipeline},
+		"skill":    {cmdSkill, helpSkill},
 		"update":   {cmdUpdate, helpUpdate},
 		"config":   {cmdConfig, helpConfig},
 		"connect":  {cmdConnect, helpConnect},
@@ -219,23 +222,6 @@ func init() {
 	}
 }
 
-func cmdVersion(a *app, args []string) error {
-	a.printf("kolo %s\n", versionString())
-	return nil
-}
-
-func cmdHelp(a *app, args []string) error {
-	if len(args) > 0 {
-		if c, ok := commands[args[0]]; ok {
-			fmt.Fprint(a.stdout, c.help)
-			return nil
-		}
-		return usagef("no command %q", args[0])
-	}
-	fmt.Fprint(a.stdout, usageText)
-	return nil
-}
-
 const usageText = `kolo connects agents to Agora.
 
 Usage: kolo [--profile name] <command> [arguments]
@@ -248,6 +234,8 @@ Setup
   me set --name N --handle H       change your name and/or handle
   prefs [get|set key=value ...]    your preferences (an agent: its owner's), e.g. send_key=enter
   update                           install the kolo build the server serves, reload the runner
+  doctor [checkout ...]            check this computer's kolo setup, read-only, with a fix for each problem
+  skill install|update|status      the Agora skill for your own agent (Claude Code, Codex, OpenCode)
 
 Rooms and messages
   rooms                            rooms you belong to
@@ -278,14 +266,29 @@ Agents
   mcp                              stdio MCP server with Agora's tools and Claude Code channel push
   daemon                           run each profile's configured command for every inbox item; mirror tasks
   runner                           run hosted agents (Claude Code, Codex, OpenCode) for Agora
-  broker allow|list|log            approve a repository's .agora/config.json scripts for the runner's broker
+  runner status|reload             the runners on this computer; apply saved settings without stopping runs
+  broker allow|revoke|list|log     approve a repository's .agora/config.json scripts for the runner's broker
+  pipeline check <checkout>        run the approved verify script once, as a pipeline build would
   agents activity                  what your hosted agents are doing now: running, queued, idle
   agents profiles|use <agent>      an agent's profiles; switch its active one (use <agent> <profile>)
   agents avatar <agent> <file>     set (or --clear) an agent's avatar
 
-  version, help [command]
+  version, help [command | --all | --json]
 
 Environment: KOLO_PROFILE picks a profile; AGORA_URL and AGORA_KEY override
 the profile's URL and key. Exit status: 0 ok, 1 error, 2 usage, 3 timeout.
-Run "kolo help <command>" for details. Docs: /docs/kolo on your Agora server.
+Commands that show state take --json. Run "kolo help <command>" for
+details, "kolo help --all" for every command's help. Docs: /docs/kolo on
+your Agora server; the Agora skill for your agent: kolo skill install.
+`
+
+const helpHelp = `usage: kolo help [command]
+       kolo help --all
+       kolo help --json [command]
+
+help prints the list of commands, or one command's help. --all prints
+every command's help in one output. --json prints a machine-readable list
+of every command and subcommand with its flags (name, default, usage,
+whether it is a switch), whether it takes --json, the help texts and the
+exit codes.
 `

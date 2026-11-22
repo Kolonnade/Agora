@@ -3,6 +3,8 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"os/exec"
@@ -16,8 +18,8 @@ import (
 
 const helpBroker = `usage: kolo broker allow [DIR]
        kolo broker revoke [DIR]
-       kolo broker list
-       kolo broker log [--dir RUNNER_DIR] [-n 20]
+       kolo broker list [--json]
+       kolo broker log [--dir RUNNER_DIR] [-n 20] [--json]
 
 The broker (kolo runner --broker) runs a few commands you allow outside
 the sandbox for your own agents, without giving them the credentials: the
@@ -35,8 +37,14 @@ sandbox, so a script that sources, builds or reads files an agent can
 edit hands that agent a way out. allow warns about the obvious cases.
 
 revoke forgets a repository's approval. list shows the approvals and
-whether each still matches. log prints the last broker calls from the
-runner's audit log (~/.local/share/agora-runner/.broker/audit.jsonl).
+whether each still matches (--json: each repository's state ok, changed or
+unreadable, its scripts and whether it has the pipeline's verify script).
+log prints the last broker calls from the runner's audit log
+(~/.local/share/agora-runner/.broker/audit.jsonl; --json: as an array).
+
+allow and revoke change what agents may run outside the sandbox: an agent
+operating kolo for you should show you the scripts and ask first. To try
+the pipeline's verify script as a build would, see kolo pipeline check.
 `
 
 func cmdBroker(a *app, args []string) error {
@@ -60,16 +68,26 @@ func cmdBroker(a *app, args []string) error {
 			return brokerAllow(a, dir)
 		}
 		return brokerRevoke(a, dir)
-	case "list":
-		return brokerList(a)
+	case "list", "ls":
+		f := newFlags("broker list")
+		asJSON := f.Bool("json", false, "print JSON")
+		if pos, err := f.parse(args[1:]); err != nil {
+			return err
+		} else if len(pos) > 0 {
+			return usagef("unexpected argument %q", pos[0])
+		}
+		return brokerList(a, *asJSON)
 	case "log":
 		f := newFlags("broker log")
 		n := f.Int("n", 20, "how many calls")
 		d := f.String("dir", "", "the runner directory (default ~/.local/share/agora-runner)")
-		if _, err := f.parse(args[1:]); err != nil {
+		asJSON := f.Bool("json", false, "print the calls as a JSON array")
+		if pos, err := f.parse(args[1:]); err != nil {
 			return err
+		} else if len(pos) > 0 {
+			return usagef("unexpected argument %q", pos[0])
 		}
-		return brokerLog(a, orDefaultDir(*d), *n)
+		return brokerLog(a, orDefaultDir(*d), *n, *asJSON)
 	}
 	return usagef("unknown broker command %q", args[0])
 }
@@ -186,33 +204,77 @@ func brokerRevoke(a *app, dir string) error {
 	return nil
 }
 
-func brokerList(a *app) error {
+// approvalState is one approved repository as broker list shows it.
+type approvalState struct {
+	Repo       string    `json:"repo"`
+	ApprovedAt time.Time `json:"approved_at"`
+	// State is ok, changed or unreadable; Detail says what changed or why.
+	State   string   `json:"state"`
+	Detail  string   `json:"detail,omitempty"`
+	Scripts []string `json:"scripts"`
+	// Verify: the repository names a "verify" script (the pipeline's).
+	Verify bool `json:"verify"`
+}
+
+// approvalStates reads the approvals file and checks each repository
+// against its files now. It changes nothing.
+func approvalStates(path string) ([]approvalState, error) {
+	ap, err := runner.LoadApprovals(path)
+	if err != nil {
+		return nil, err
+	}
+	out := []approvalState{}
+	for _, root := range slices.Sorted(maps.Keys(ap.Repos)) {
+		s := approvalState{Repo: root, ApprovedAt: ap.Repos[root].ApprovedAt, State: "ok", Scripts: []string{}}
+		if snap, err := runner.ReadRepo(root); err != nil {
+			s.State, s.Detail = "unreadable", err.Error()
+		} else {
+			s.Scripts = slices.Sorted(maps.Keys(snap.Config.Scripts))
+			_, s.Verify = snap.Config.Scripts["verify"]
+			if err := ap.Repos[root].Check(snap); err != nil {
+				s.State, s.Detail = "changed", err.Error()
+			}
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+func brokerList(a *app, asJSON bool) error {
 	path, err := brokerApprovalsPath(a)
 	if err != nil {
 		return err
 	}
-	ap, err := runner.LoadApprovals(path)
+	states, err := approvalStates(path)
 	if err != nil {
 		return err
 	}
-	if len(ap.Repos) == 0 {
+	if asJSON {
+		b, _ := json.Marshal(map[string]any{"approvals_file": path, "repos": states})
+		return a.printJSON(b)
+	}
+	if len(states) == 0 {
 		a.printf("no approved repositories (%s)\n", path)
 		return nil
 	}
-	for _, root := range slices.Sorted(maps.Keys(ap.Repos)) {
-		state := "ok"
-		if snap, err := runner.ReadRepo(root); err != nil {
-			state = err.Error()
-		} else if err := ap.Repos[root].Check(snap); err != nil {
+	for _, s := range states {
+		state := s.State
+		switch s.State {
+		case "changed":
 			state = "changed: run kolo broker allow there again"
+		case "unreadable":
+			state = s.Detail
 		}
-		a.printf("%s  approved %s  %s\n", root, ap.Repos[root].ApprovedAt.Local().Format("2006-01-02 15:04"), state)
+		a.printf("%s  approved %s  %s\n", s.Repo, s.ApprovedAt.Local().Format("2006-01-02 15:04"), state)
 	}
 	return nil
 }
 
-func brokerLog(a *app, dir string, n int) error {
+func brokerLog(a *app, dir string, n int, asJSON bool) error {
 	f, err := os.Open(runner.AuditPath(dir))
+	if errors.Is(err, os.ErrNotExist) && asJSON {
+		return a.printJSON(json.RawMessage(`{"calls":[]}`))
+	}
 	if err != nil {
 		return err
 	}
@@ -226,8 +288,21 @@ func brokerLog(a *app, dir string, n int) error {
 			lines = lines[1:]
 		}
 	}
+	if err := sc.Err(); err != nil {
+		return err
+	}
+	if asJSON {
+		calls := []json.RawMessage{}
+		for _, l := range lines {
+			if json.Valid([]byte(l)) {
+				calls = append(calls, json.RawMessage(l))
+			}
+		}
+		b, _ := json.Marshal(map[string]any{"calls": calls})
+		return a.printJSON(b)
+	}
 	for _, l := range lines {
 		a.printf("%s\n", l)
 	}
-	return sc.Err()
+	return nil
 }

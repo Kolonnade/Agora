@@ -194,6 +194,19 @@ func TestEmbeddedProvider(t *testing.T) {
 		h = srv.Handler
 	}
 
+	// The Agora skill is public and embedded (0056).
+	for path, want := range map[string]string{"/skills/agora.json": `"tarball": "/skills/agora.tar.gz"`, "/skills/agora/SKILL.md": "name: agora"} {
+		res, err := http.Get(ts.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != 200 || !strings.Contains(string(b), want) {
+			t.Errorf("GET %s: %d %.200s", path, res.StatusCode, b)
+		}
+	}
+
 	anon := newBrowser(t, base)
 	disc := anon.json("GET", "/id/.well-known/openid-configuration", nil, http.StatusOK)
 	if disc["issuer"] != base+"/id" {

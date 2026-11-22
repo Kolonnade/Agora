@@ -18,6 +18,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/kolo/config"
 	"github.com/Kolonnade/Agora/internal/kolo/daemon"
+	"github.com/Kolonnade/Agora/internal/kolo/runner"
 	"github.com/Kolonnade/Agora/internal/mcp"
 )
 
@@ -54,6 +55,11 @@ Code session available". It offers the actions defined in
 .agora/actions.json at the top of the checkout and in the profile's
 actions file (kolo's config directory, actions/<profile>.json), and takes
 requests for them. --no-presence turns all of this off.
+
+Local tools: runner_status, config_show (never a key), doctor and
+broker_list report this computer's kolo setup, read-only, as kolo runner
+status, config show, doctor and broker list do with --json. Nothing that
+changes the machine is offered over MCP.
 
 --follow ROOM follows a room from the start: its new messages arrive as
 one low-priority channel event at a time. --harness overrides the harness
@@ -93,6 +99,7 @@ func cmdMCP(a *app, args []string) error {
 		Presence: !*noPresence,
 		Harness:  *harness,
 		Follow:   follow,
+		Local:    localTools(a, f),
 	}
 	if st, err := a.openStore(); err == nil {
 		s.StateDir = st.Dir
@@ -108,6 +115,56 @@ func cmdMCP(a *app, args []string) error {
 		return nil
 	}
 	return err
+}
+
+// localTools are kolo mcp's read-only tools about this computer (0056).
+// They read only, like the commands they mirror, and never return a key.
+func localTools(a *app, f *flags) []channel.LocalTool {
+	sub := func(ctx context.Context) *app {
+		b := *a
+		b.ctx, b.stdout, b.stderr = ctx, io.Discard, io.Discard
+		return &b
+	}
+	return []channel.LocalTool{
+		{Name: "runner_status", Description: "This computer's kolo runners, as kolo runner status --json shows them: each parent, its workers (active, starting, draining), their kolo version, every setting that is not the default, and their runs. Only in kolo mcp; read-only.",
+			Run: func(ctx context.Context) (any, error) {
+				ps, err := doctorEnv.parents()
+				if ps == nil {
+					ps = []runner.ParentStatus{}
+				}
+				return map[string]any{"runners": ps}, err
+			}},
+		{Name: "config_show", Description: "kolo's profiles on this computer, as kolo config show --json shows them: URL, where the key is stored (never the key), daemon, runner and git settings. Only in kolo mcp; read-only.",
+			Run: func(ctx context.Context) (any, error) {
+				st, err := a.openStore()
+				if err != nil {
+					return nil, err
+				}
+				file, err := st.Load()
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"config_file": filepath.Join(st.Dir, "config.json"), "profiles": profileViews(sub(ctx), f, st, file)}, nil
+			}},
+		{Name: "doctor", Description: "Run kolo doctor (read-only): checks of this computer's kolo setup (profiles, keys and scopes, builds, services, the runner, repositories and their approvals, the pipeline, the Agora skill), each ok, warn or fail with the command that fixes it. Fixes marked needs_approval widen what agents may do: show them to your person and never run them yourself. Only in kolo mcp.",
+			Run: func(ctx context.Context) (any, error) {
+				fs := runDoctor(sub(ctx), f, nil)
+				sum := map[string]int{statusOK: 0, statusWarn: 0, statusFail: 0}
+				for _, x := range fs {
+					sum[x.Status]++
+				}
+				return map[string]any{"findings": fs, "summary": sum, "read_only": true}, nil
+			}},
+		{Name: "broker_list", Description: "The repositories whose .agora/config.json scripts are approved for the broker and the pipeline on this computer, as kolo broker list --json shows them: each one's state (ok, changed, unreadable), scripts and whether it has a verify script. Only in kolo mcp; read-only. Approving is the person's decision (kolo broker allow).",
+			Run: func(ctx context.Context) (any, error) {
+				path, err := brokerApprovalsPath(a)
+				if err != nil {
+					return nil, err
+				}
+				states, err := approvalStates(path)
+				return map[string]any{"approvals_file": path, "repos": states}, err
+			}},
+	}
 }
 
 // publicMCP serves the public MCP's tools over stdio (0019): every call goes

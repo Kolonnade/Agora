@@ -52,7 +52,7 @@ The broker runs in the runner process, outside the sandbox, as you. It uses your
 | `env` | Fixed, non-secret variables, such as `AWS_PROFILE` or `AWS_REGION`. Names that look secret are refused here. |
 | `pass_env` | Variables passed from the runner's own environment, which is where credentials belong. Their values are redacted from the output. `AGORA_KEY` and the run token can never be passed. |
 | `agents` | The handles that may call it. If left out, any agent this runner serves (all of them yours) may call it. |
-| `timeout` | Default `60s`, at most `10m`. |
+| `timeout` | Default `60s`, at most `10m`; the pipeline's `verify` script may name up to `1h` (its default is `15m`). |
 | `cwd` | Relative to the run's workspace (default: the workspace). |
 | `mode` | Only `auto` for now (see below). |
 

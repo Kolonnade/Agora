@@ -42,6 +42,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/stream"
 	"github.com/Kolonnade/Agora/internal/system1"
 	"github.com/Kolonnade/Agora/internal/web"
+	"github.com/Kolonnade/Agora/skills"
 )
 
 // Version is set at build time with -ldflags "-X .../server.Version=...".
@@ -309,6 +310,8 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 		_, _ = w.Write([]byte("ok " + Version + "\n"))
 	})
 	disc.Register(mux)
+	// The Agora skill (0056), public and embedded, so it matches this build.
+	mux.Handle("GET /skills/", skills.Handler(Version))
 	ui.Register(mux)
 
 	s.Handler = securityHeaders(c.Insecure, originOf(c.Issuer), wsOrigin(c.BaseURL), s.IdP != nil, mux)

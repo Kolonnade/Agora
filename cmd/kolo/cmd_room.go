@@ -44,7 +44,7 @@ archive asks for a zip archive of a room you own: room.json, every message
 (tasks.json, tasks/<id>.md), its members (no email addresses) and every
 file (files/). The server builds it in the background and keeps it for 48
 hours; you get an inbox item when it is ready. --wait waits for it and
-saves it in the current directory (or to -o file, - for stdout).
+saves it in the current directory (or to -o file, also --output, - for stdout).
 `
 
 func cmdRoom(a *app, args []string) error {

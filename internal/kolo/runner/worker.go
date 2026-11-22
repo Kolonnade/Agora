@@ -51,6 +51,10 @@ type WorkerInfo struct {
 	DrainTimeout string `json:"drain_timeout"`
 	// Settings summarises the rest (runtimes, workspace, sandbox).
 	Settings string `json:"settings,omitempty"`
+	// Flags are its kolo runner flags that differ from the defaults
+	// (given or saved), with values; secret-looking values are not
+	// included (0056).
+	Flags map[string][]string `json:"flags,omitempty"`
 }
 
 // WorkerStatus is one worker in the parent's status file.

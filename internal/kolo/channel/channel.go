@@ -83,6 +83,11 @@ type Server struct {
 	ShareGit    bool
 	GitLogCount int
 	StateDir    string
+	// Local are kolo mcp's read-only tools about this computer (0056):
+	// runner_status, config_show, doctor, broker_list. Each must be
+	// classified in internal/mcp's annotations (mcp.LocalTool panics
+	// otherwise).
+	Local []LocalTool
 	// HeartbeatEvery, PollEvery and FollowEvery override the defaults
 	// (tests).
 	HeartbeatEvery, PollEvery, FollowEvery time.Duration
@@ -136,6 +141,7 @@ func (s *Server) Run(ctx context.Context, t sdk.Transport) error {
 	if slices.Contains(scopes, "assets:write") {
 		s.addUploadFile(srv)
 	}
+	s.addLocal(srv)
 	if s.live != nil {
 		s.live.addTools(srv)
 		srv.AddReceivingMiddleware(s.live.middleware)
@@ -421,6 +427,32 @@ func (s *Server) addUploadFile(srv *sdk.Server) {
 		}
 		return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: string(raw)}}}, nil, nil
 	})
+}
+
+// LocalTool is one of kolo mcp's read-only tools about this computer.
+type LocalTool struct {
+	Name, Description string
+	// Run returns the tool's answer, shown as JSON.
+	Run func(ctx context.Context) (any, error)
+}
+
+// addLocal registers the local tools, annotated read-only.
+func (s *Server) addLocal(srv *sdk.Server) {
+	for _, lt := range s.Local {
+		lt := lt
+		sdk.AddTool(srv, mcp.LocalTool(lt.Name, lt.Description),
+			func(ctx context.Context, _ *sdk.CallToolRequest, _ struct{}) (*sdk.CallToolResult, any, error) {
+				v, err := lt.Run(ctx)
+				if err != nil {
+					return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: err.Error()}}}, nil, nil
+				}
+				b, err := json.MarshalIndent(v, "", "  ")
+				if err != nil {
+					return nil, nil, err
+				}
+				return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: string(b)}}}, nil, nil
+			})
+	}
 }
 
 func (s *Server) resolveLocal(p string) (string, error) {

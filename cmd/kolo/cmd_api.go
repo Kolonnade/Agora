@@ -320,7 +320,7 @@ func cmdUpload(a *app, args []string) error {
 	return nil
 }
 
-const helpDownload = `usage: kolo download <asset-id> [-o file | -o -] [--variant thumb|display] [--force]
+const helpDownload = `usage: kolo download <asset-id> [-o file | -o - | --output file] [--variant thumb|display] [--force]
 
 Downloads a file. It is saved under the name Agora gives it in the current
 directory unless -o names a file (or - for stdout). An existing file is not
