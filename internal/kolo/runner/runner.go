@@ -303,6 +303,12 @@ loop:
 			break loop
 		case sem <- struct{}{}:
 		}
+		// select picks at random when both are ready: a slot freed after
+		// the drain must not start a new claim.
+		if claimCtx.Err() != nil {
+			<-sem
+			break loop
+		}
 		if r.OtherRuns != nil {
 			// During a reload the old worker's runs count against the cap.
 			if other := r.OtherRuns(); other > 0 && r.runsInProgress()+other >= r.Concurrency {

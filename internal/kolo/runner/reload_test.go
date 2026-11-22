@@ -49,6 +49,9 @@ func TestDrainFinishesRunsInProgress(t *testing.T) {
 echo '{"type":"result","is_error":false,"result":"done after a drain","session_id":"sess-d"}'`)
 	drain := make(chan struct{})
 	s.r.Drain = drain
+	// One slot, so no second claim is already waiting when the drain
+	// begins (a waiting claim is allowed to finish, by design).
+	s.r.Concurrency = 1
 	var runs atomic.Int32
 	s.r.OnRuns = func(rs []RunInfo) { runs.Store(int32(len(rs))) }
 	s.f.queue(sampleRun())
