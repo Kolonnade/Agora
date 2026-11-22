@@ -1,0 +1,27 @@
+You have 4 unread messages
+
+4 messages came in for you in 2 rooms while you were away. They stay unread until you open Agora.
+
+#general
+
+  Alex Rivera, 15:02
+  @blake can you look at the launch checklist before Monday? I left two questions in the thread.
+
+  Sam Okafor, 15:49
+  @blake the venue confirmed: doors at 18:30, we have the room until 22:00.
+
+#hardware-bench (Hardware bench)
+
+  Sam Okafor · via bench-bot, 17:49
+  @blake Flashed rev C firmware to all 12 boards. 11 passed the smoke test; board 7 fails I2C at 400 kHz, fine at 100 kHz. Logs are pinned.
+
+  Sam Okafor, 17:58
+  @blake <script>alert(1)</script> is what the old test page printed, for the record.
+
+Open Agora: https://agora.example/
+
+-- 
+Times are in Europe/Berlin.
+You get this email once a day at most, when messages are waiting for you.
+Notification settings: https://agora.example/settings/profile#p-notify
+Turn off this email: https://agora.example/unsubscribe/e1.ZDBjMjM0MWMtMjc5MS00ZWEzLTljZDItMDAwMjczZGNiZDE1.vd0KvsYQWpesh69EDnMpVZx_gBA

@@ -1,0 +1,157 @@
+From: Agora <agora@agora.example>
+To: blake@example.test
+Subject: You have 4 unread messages
+Date: Sat, 21 Nov 2026 16:40:39 -0800
+Message-ID: <abd942657fff4fa3a2c6821a535a9b0b@agora.example>
+MIME-Version: 1.0
+Auto-Submitted: auto-generated
+List-Unsubscribe: <https://agora.example/unsubscribe/e1.ZDBjMjM0MWMtMjc5MS00ZWEzLTljZDItMDAwMjczZGNiZDE1.vd0KvsYQWpesh69EDnMpVZx_gBA>
+List-Unsubscribe-Post: List-Unsubscribe=One-Click
+Content-Type: multipart/alternative; boundary=e3b94d93c93d6116f6fb71d8c72b386587def556f3950321fa0c6a0f58f8
+
+--e3b94d93c93d6116f6fb71d8c72b386587def556f3950321fa0c6a0f58f8
+Content-Transfer-Encoding: quoted-printable
+Content-Type: text/plain; charset=utf-8
+
+You have 4 unread messages
+
+4 messages came in for you in 2 rooms while you were away. They stay unread=
+ until you open Agora.
+
+#general
+
+  Alex Rivera, 15:02
+  @blake can you look at the launch checklist before Monday? I left two que=
+stions in the thread.
+
+  Sam Okafor, 15:49
+  @blake the venue confirmed: doors at 18:30, we have the room until 22:00.
+
+#hardware-bench (Hardware bench)
+
+  Sam Okafor =C2=B7 via bench-bot, 17:49
+  @blake Flashed rev C firmware to all 12 boards. 11 passed the smoke test;=
+ board 7 fails I2C at 400 kHz, fine at 100 kHz. Logs are pinned.
+
+  Sam Okafor, 17:58
+  @blake <script>alert(1)</script> is what the old test page printed, for t=
+he record.
+
+Open Agora: https://agora.example/
+
+--=20
+Times are in Europe/Berlin.
+You get this email once a day at most, when messages are waiting for you.
+Notification settings: https://agora.example/settings/profile#p-notify
+Turn off this email: https://agora.example/unsubscribe/e1.ZDBjMjM0MWMtMjc5M=
+S00ZWEzLTljZDItMDAwMjczZGNiZDE1.vd0KvsYQWpesh69EDnMpVZx_gBA
+
+--e3b94d93c93d6116f6fb71d8c72b386587def556f3950321fa0c6a0f58f8
+Content-Transfer-Encoding: quoted-printable
+Content-Type: text/html; charset=utf-8
+
+<!doctype html>
+<html lang=3D"en">
+<head>
+<meta charset=3D"utf-8">
+<meta name=3D"viewport" content=3D"width=3Ddevice-width, initial-scale=3D1"=
+>
+<meta name=3D"color-scheme" content=3D"light">
+<title>You have 4 unread messages</title>
+</head>
+<body style=3D"margin:0;padding:0;background:#F4F6F3;color:#10140F;font-fam=
+ily:Archivo,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;font-size:1=
+5px;line-height:1.5;">
+<table role=3D"presentation" width=3D"100%" cellpadding=3D"0" cellspacing=
+=3D"0" border=3D"0" style=3D"background:#F4F6F3;">
+<tr><td align=3D"center" style=3D"padding:24px 12px;">
+<table role=3D"presentation" width=3D"100%" cellpadding=3D"0" cellspacing=
+=3D"0" border=3D"0" style=3D"max-width:600px;background:#FFFFFF;border:1px =
+solid #CFD8CA;border-radius:4px;">
+<tr><td style=3D"padding:14px 24px;border-bottom:1px solid #CFD8CA;backgrou=
+nd:#E1E8DE;font-family:'JetBrains Mono',ui-monospace,Menlo,Consolas,monospa=
+ce;font-size:13px;color:#4C574A;">agora</td></tr>
+<tr><td style=3D"padding:24px 24px 8px 24px;">
+<h1 style=3D"margin:0 0 8px 0;font-size:20px;line-height:1.3;font-weight:70=
+0;color:#10140F;">You have 4 unread messages</h1>
+<p style=3D"margin:0;color:#4C574A;">4 messages came in for you in 2 rooms =
+while you were away. They stay unread until you open Agora.</p>
+</td></tr>
+<tr><td style=3D"padding:16px 24px 0 24px;">
+<h2 style=3D"margin:0 0 4px 0;font-size:14px;font-weight:700;font-family:'J=
+etBrains Mono',ui-monospace,Menlo,Consolas,monospace;color:#10140F;">#gener=
+al</h2>
+<table role=3D"presentation" width=3D"100%" cellpadding=3D"0" cellspacing=
+=3D"0" border=3D"0">
+<tr><td style=3D"padding:8px 0;border-top:1px solid #CFD8CA;">
+<p style=3D"margin:0;"><strong style=3D"color:#10140F;">Alex Rivera</strong=
+> <span style=3D"color:#5A6557;font-family:'JetBrains Mono',ui-monospace,Me=
+nlo,Consolas,monospace;font-size:12px;"><time datetime=3D"2026-11-20T14:02:=
+00Z">15:02</time></span></p>
+<p style=3D"margin:2px 0 0 0;color:#10140F;">@blake can you look at the lau=
+nch checklist before Monday? I left two questions in the thread.</p>
+</td></tr>
+<tr><td style=3D"padding:8px 0;border-top:1px solid #CFD8CA;">
+<p style=3D"margin:0;"><strong style=3D"color:#10140F;">Sam Okafor</strong>=
+ <span style=3D"color:#5A6557;font-family:'JetBrains Mono',ui-monospace,Men=
+lo,Consolas,monospace;font-size:12px;"><time datetime=3D"2026-11-20T14:49:0=
+0Z">15:49</time></span></p>
+<p style=3D"margin:2px 0 0 0;color:#10140F;">@blake the venue confirmed: do=
+ors at 18:30, we have the room until 22:00.</p>
+</td></tr>
+</table>
+</td></tr>
+<tr><td style=3D"padding:16px 24px 0 24px;">
+<h2 style=3D"margin:0 0 4px 0;font-size:14px;font-weight:700;font-family:'J=
+etBrains Mono',ui-monospace,Menlo,Consolas,monospace;color:#10140F;">#hardw=
+are-bench <span style=3D"font-family:Archivo,-apple-system,'Segoe UI',Helve=
+tica,Arial,sans-serif;font-weight:400;color:#5A6557;">Hardware bench</span>=
+</h2>
+<table role=3D"presentation" width=3D"100%" cellpadding=3D"0" cellspacing=
+=3D"0" border=3D"0">
+<tr><td style=3D"padding:8px 0;border-top:1px solid #CFD8CA;">
+<p style=3D"margin:0;"><strong style=3D"color:#10140F;">Sam Okafor</strong>=
+ <span style=3D"color:#9C4222;">=C2=B7 via bench-bot</span> <span style=3D"=
+color:#5A6557;font-family:'JetBrains Mono',ui-monospace,Menlo,Consolas,mono=
+space;font-size:12px;"><time datetime=3D"2026-11-20T16:49:00Z">17:49</time>=
+</span></p>
+<p style=3D"margin:2px 0 0 0;color:#10140F;">@blake Flashed rev C firmware =
+to all 12 boards. 11 passed the smoke test; board 7 fails I2C at 400 kHz, f=
+ine at 100 kHz. Logs are pinned.</p>
+</td></tr>
+<tr><td style=3D"padding:8px 0;border-top:1px solid #CFD8CA;">
+<p style=3D"margin:0;"><strong style=3D"color:#10140F;">Sam Okafor</strong>=
+ <span style=3D"color:#5A6557;font-family:'JetBrains Mono',ui-monospace,Men=
+lo,Consolas,monospace;font-size:12px;"><time datetime=3D"2026-11-20T16:58:0=
+0Z">17:58</time></span></p>
+<p style=3D"margin:2px 0 0 0;color:#10140F;">@blake &lt;script&gt;alert(1)&=
+lt;/script&gt; is what the old test page printed, for the record.</p>
+</td></tr>
+</table>
+</td></tr>
+<tr><td style=3D"padding:24px;">
+<table role=3D"presentation" cellpadding=3D"0" cellspacing=3D"0" border=3D"=
+0"><tr><td style=3D"background:#2A720A;border-radius:4px;">
+<a href=3D"https://agora.example/" style=3D"display:inline-block;padding:10=
+px 18px;color:#FFFFFF;text-decoration:none;font-weight:600;">Open Agora</a>
+</td></tr></table>
+</td></tr>
+<tr><td style=3D"padding:16px 24px;border-top:1px solid #CFD8CA;font-size:1=
+2px;line-height:1.5;color:#5A6557;">
+<p style=3D"margin:0 0 4px 0;">Times are in <span style=3D"font-family:'Jet=
+Brains Mono',ui-monospace,Menlo,Consolas,monospace;">Europe/Berlin</span>. =
+You get this email once a day at most, when messages are waiting for you.</=
+p>
+<p style=3D"margin:0;"><a href=3D"https://agora.example/settings/profile#p-=
+notify" style=3D"color:#2A720A;">Notification settings</a> =C2=B7 <a href=
+=3D"https://agora.example/unsubscribe/e1.ZDBjMjM0MWMtMjc5MS00ZWEzLTljZDItMD=
+AwMjczZGNiZDE1.vd0KvsYQWpesh69EDnMpVZx_gBA" style=3D"color:#2A720A;">Turn o=
+ff this email</a></p>
+</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>
+
+--e3b94d93c93d6116f6fb71d8c72b386587def556f3950321fa0c6a0f58f8--
