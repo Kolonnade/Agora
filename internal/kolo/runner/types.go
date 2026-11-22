@@ -91,6 +91,15 @@ type Run struct {
 	APIURL string    `json:"api_url"`
 	MCPURL string    `json:"mcp_url"`
 
+	// Kind is "agent" (or "" from older servers) for a run of the agent,
+	// or KindGitStatus: report the git status of Agents' checkouts in
+	// Room, without starting a model (0034).
+	Kind string `json:"kind"`
+	// Repo is the room's git repository, if it has one (0034).
+	Repo *RunRepo `json:"repo"`
+	// Agents are the owner's agents in the room, for a git_status claim.
+	Agents []Person `json:"agents"`
+
 	// Set by the runner's policy (see policy.go), not by Agora.
 	effAccess string            // the access the CLI really gets
 	ownAgents map[string]bool   // ids of the owner's agents (from the heartbeat)
@@ -101,6 +110,7 @@ type Run struct {
 	filesDir  string            // the run's files folder ("" for none)
 	fetched   map[string]string // trigger attachment id → local path, or why it was not downloaded
 	noFetch   bool              // fetch_file cannot save files (no local MCP)
+	repoDir   string            // the agent's checkout of Repo ("" when none was found)
 }
 
 // Selection is how a run's context was chosen.

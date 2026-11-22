@@ -917,6 +917,9 @@ func (a *API) runnerClaim(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Runtimes []string `json:"runtimes"`
 		Wait     int      `json:"wait"`
+		// Kinds are the run kinds the runner understands besides agent
+		// runs: "git_status" (0034).
+		Kinds []string `json:"kinds"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -930,7 +933,11 @@ func (a *API) runnerClaim(w http.ResponseWriter, r *http.Request) {
 	// proxy's timeout (90 s on photon's vhost) and any proxy in between.
 	wait := time.Duration(min(max(in.Wait, 0), ClaimWait)) * time.Second
 	deadline := time.Now().Add(wait)
+	gitKind := slices.Contains(in.Kinds, "git_status")
 	for {
+		if gitKind && a.claimGitRequest(w, r, p.MemberID) {
+			return
+		}
 		secret, hash, hint, err := keys.New()
 		if err != nil {
 			a.fail(w, r, err)
@@ -963,8 +970,10 @@ func (a *API) writeClaim(w http.ResponseWriter, r *http.Request, c *store.Claime
 	room := map[string]any{"id": c.Run.RoomID, "slug": c.Run.Room}
 	var trigger *store.Message
 	var sel runContext
+	var repo *store.RoomRepo
 	if rm, err := a.st.RoomFor(ctx, c.Run.RoomID, c.Agent.ID); err == nil {
 		room["name"], room["topic"] = rm.Name, rm.Topic
+		repo = rm.Repo
 	}
 	if c.Run.MessageID != nil {
 		if m, err := a.st.MessageByID(ctx, *c.Run.MessageID); err == nil {
@@ -1002,6 +1011,7 @@ func (a *API) writeClaim(w http.ResponseWriter, r *http.Request, c *store.Claime
 	}
 	base := strings.TrimSuffix(a.cfg.BaseURL, "/")
 	writeJSON(w, http.StatusOK, map[string]any{"run": map[string]any{
+		"kind": "agent", "repo": repo,
 		"id": c.Run.ID, "attempt": c.Attempt, "lease_seconds": int(store.LeaseFor.Seconds()),
 		"agent": a.view(c.Agent), "room": room, "trigger": trigger, "reason": c.Run.Reason, "thread_id": threadID,
 		"task_id": taskID, "task": task,

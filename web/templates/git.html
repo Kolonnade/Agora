@@ -1,0 +1,71 @@
+{{define "main"}}<main class="main" id="main">
+  {{template "room-head" .}}
+  <div class="page">
+    <div class="page-inner stack-lg">
+      {{template "notice" .Notice}}
+      {{with .Data}}{{if .Repo}}<div class="page-head page-head-flush">
+        <div>
+          <h2 class="page-title">{{if .Repo.Name}}{{.Repo.Name}}{{else}}Git{{end}}</h2>
+          <p class="page-lede">Where each member's checkout of this room's repository stands, as their kolo last reported it: the branch, unpushed commits and uncommitted work. Never paths, diffs or file contents. Snapshots older than {{.StaleAfter}}, or from a runner that is offline, are dimmed.</p>
+        </div>
+        <form method="post" action="{{.RefreshAction}}"><button class="btn btn-primary" type="submit">Refresh</button></form>
+      </div>
+
+      <section class="card" aria-labelledby="g-repo">
+        <div class="card-head"><h2 class="card-title" id="g-repo">Repository</h2>{{if .IsOwner}}<a class="btn btn-sm btn-ghost" href="{{.SettingsURL}}">Change</a>{{end}}</div>
+        <dl class="card-body facts">
+          <dt>Remote</dt><dd class="mono"><a href="{{.Repo.URL}}" rel="noopener noreferrer" target="_blank">{{.Repo.Remote}}</a></dd>
+          <dt>Default branch</dt><dd class="mono">{{.Repo.Branch}}</dd>
+        </dl>
+      </section>
+
+      <section class="card" aria-labelledby="g-branches">
+        <div class="card-head"><h2 class="card-title" id="g-branches">Branches</h2>{{if .Unpushed}}<span class="pill pill-needs_review">{{plural (int64 .Unpushed) "branch" "branches"}} not pushed</span>{{end}}</div>
+        {{if .Branches}}<div class="table-wrap"><table class="table git-branches">
+          <thead><tr><th scope="col">Branch</th><th scope="col">Who</th><th scope="col">Upstream</th><th scope="col">vs. origin/{{.Repo.Branch}}</th><th scope="col">State</th></tr></thead>
+          <tbody>{{range .Branches}}<tr>
+            <td class="mono">{{.Branch}}</td>
+            <td>{{join .Members ", "}}</td>
+            <td class="mono">{{if .Upstream}}{{.Upstream}}{{if .Ahead}} · {{.Ahead}} ahead{{end}}{{if .Behind}} · {{.Behind}} behind{{end}}{{else}}<span class="text-muted">none</span>{{end}}</td>
+            <td class="mono">{{if lt .AheadOfDefault 0}}<span class="text-muted">unknown</span>{{else if .AheadOfDefault}}{{.AheadOfDefault}} ahead{{else}}<span class="text-muted">even</span>{{end}}</td>
+            <td>{{if .Unpushed}}<span class="pill pill-needs_review">not pushed</span> {{end}}{{if .Uncommitted}}<span class="pill pill-claimed">uncommitted</span>{{else if not .Unpushed}}<span class="pill pill-done">clean</span>{{end}}</td>
+          </tr>{{end}}</tbody>
+        </table></div>{{else}}<p class="card-body text-muted">No checkout has reported yet.</p>{{end}}
+      </section>
+
+      {{if .Cards}}<ul class="git-cards" aria-label="Checkouts">
+        {{range .Cards}}<li class="card git-card{{if .Stale}} is-stale{{end}}" data-member-id="{{.ID}}">
+          <div class="card-head git-card-head">
+            <span class="git-who">{{template "avatar" (av .AvatarURL .Initials .Agent "sm")}}<strong>{{.Name}}</strong> <span class="mono text-muted">@{{.Handle}}</span>{{if .Agent}} <span class="via">{{icon "agent"}}agent</span>{{end}}</span>
+            <span class="git-updated text-muted">{{.Source}} · <time datetime="{{.UpdatedISO}}">updated {{.Updated}}</time></span>
+          </div>
+          <div class="card-body stack-sm">
+            {{if .Stale}}<p class="git-stale">{{icon "clock"}}Stale. {{.StaleWhy}}</p>{{end}}
+            {{if .S.Unavailable}}<p class="text-muted">{{icon "alert"}}{{.S.Unavailable}}</p>{{else}}
+            <p class="git-branch"><span class="mono"><strong>{{if .S.Detached}}(detached){{else}}{{.S.Branch}}{{end}}</strong>{{if .Head}} @ {{.Head}}{{end}}</span>
+              {{if .S.Upstream}}<span class="text-muted mono"> → {{.S.Upstream}}</span>{{if .S.Ahead}} <span class="pill pill-needs_review">{{.S.Ahead}} ahead</span>{{end}}{{if .S.Behind}} <span class="pill">{{.S.Behind}} behind</span>{{end}}{{else if not .S.Detached}} <span class="pill pill-needs_review">no upstream</span>{{end}}
+              {{if ge .S.AheadOfDefault 1}}<span class="text-muted mono"> · {{.S.AheadOfDefault}} ahead of origin/{{.S.DefaultBranch}}</span>{{end}}</p>
+            <p>{{if .Clean}}<span class="pill pill-done">clean</span>{{else}}<span class="pill pill-claimed">uncommitted changes</span>
+              <span class="mono text-muted">{{if .S.Staged}}{{.S.Staged}} staged {{end}}{{if .S.Modified}}{{.S.Modified}} modified {{end}}{{if .S.Untracked}}{{.S.Untracked}} untracked {{end}}{{if .S.Conflicted}}{{.S.Conflicted}} conflicted{{end}}</span>{{end}}
+              {{if .S.Stashes}}<span class="mono text-muted"> · {{plural (int64 .S.Stashes) "stash" "stashes"}}</span>{{end}}</p>
+            {{if .Changes}}<p class="text-muted">Since the report before: {{.Changes}}.</p>{{end}}
+            {{if .S.Files}}<details class="git-files"><summary>Changed files</summary>
+              <ul class="mono">{{range .S.Files}}<li><span class="text-muted">{{.State}}</span> {{.Path}}</li>{{end}}</ul>
+              {{if .S.FilesOmitted}}<p class="hint">and {{.S.FilesOmitted}} more</p>{{end}}{{if .S.Denied}}<p class="hint">{{.S.Denied}} on the deny list not shown</p>{{end}}
+            </details>{{end}}
+            {{if .Commits}}<ol class="git-commits" aria-label="Recent commits">{{range .Commits}}<li><code>{{.Hash}}</code> {{.Subject}} <span class="text-muted">· {{.Author}}{{if .When}} · <time datetime="{{.ISO}}">{{.When}}</time>{{end}}</span></li>{{end}}</ol>{{end}}
+            {{if gt (len .Worktrees) 1}}<p class="text-muted">Worktrees: <span class="mono">{{join .Worktrees ", "}}</span></p>{{end}}
+            {{end}}
+            <p class="hint mono">checkout {{.Checkout}}</p>
+          </div>
+        </li>{{end}}
+      </ul>{{else}}<div class="card card-body stack-sm">
+        <p class="text-muted">No checkout has reported yet. A hosted agent's runner reports its checkout when it claims and finishes a run, or when you press Refresh. People's kolo reports theirs when they turn it on with <code>kolo config set --share-git-status</code>.</p>
+        <p class="hint">Runners find the checkout from <code>kolo config set --repo-path {{.Repo.Remote}}=DIR</code>, or by looking in the agent's workspace for a repository with this remote.</p>
+      </div>{{end}}
+      {{else}}<div class="card card-body">
+        <p class="text-muted">This room is not linked to a git repository.{{if .IsOwner}} Link one in <a href="{{.SettingsURL}}">Settings</a>.{{end}}</p>
+      </div>{{end}}{{end}}
+    </div>
+  </div>
+</main>{{end}}

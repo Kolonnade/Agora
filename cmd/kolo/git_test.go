@@ -1,0 +1,218 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/Kolonnade/Agora/internal/kolo/kolotest"
+)
+
+func makeGitRepo(t *testing.T, dir, remote string) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"remote", "add", "origin", remote}, {"commit", "-q", "--allow-empty", "-m", "Start"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=T", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=T", "GIT_COMMITTER_EMAIL=t@example.com",
+			"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+}
+
+// gitFake is a fake Agora for the git commands: a room linked to a repo.
+type gitFake struct {
+	*httptest.Server
+	mu   sync.Mutex
+	reqs []gitReq
+}
+
+type gitReq struct {
+	Method, Path string
+	Body         map[string]any
+	Raw          string
+}
+
+func newGitFake(t *testing.T) *gitFake {
+	f := &gitFake{}
+	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var raw json.RawMessage
+		_ = json.NewDecoder(r.Body).Decode(&raw)
+		var body map[string]any
+		_ = json.Unmarshal(raw, &body)
+		f.mu.Lock()
+		f.reqs = append(f.reqs, gitReq{r.Method, r.URL.Path, body, string(raw)})
+		f.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/api/v1/rooms/code":
+			w.Write([]byte(`{"room":{"id":"r1","slug":"code","repo":{"remote":"github.com/brennanMKE/Agora","branch":"main","url":"https://github.com/brennanMKE/Agora"}}}`))
+		case r.Method == "PATCH" && r.URL.Path == "/api/v1/rooms/code":
+			repo := body["repo"]
+			if repo == nil {
+				w.Write([]byte(`{"room":{"slug":"code","repo":null}}`))
+				return
+			}
+			b, _ := json.Marshal(map[string]any{"room": map[string]any{"slug": "code", "repo": map[string]any{"remote": repo.(map[string]any)["remote"], "branch": "main"}}})
+			w.Write(b)
+		case r.Method == "POST" && r.URL.Path == "/api/v1/rooms/code/git":
+			w.Write([]byte(`{"ok":true,"changed":true}`))
+		case r.Method == "POST" && r.URL.Path == "/api/v1/rooms/code/messages":
+			w.Write([]byte(`{"message":{"id":"m1","room":"code","seq":3}}`))
+		case r.Method == "GET" && r.URL.Path == "/api/v1/rooms/code/git":
+			w.Write([]byte(`{"repo":{"remote":"github.com/brennanMKE/Agora","branch":"main"},"snapshots":[
+				{"member":{"handle":"elliot","kind":"agent"},"checkout":"abcdef012345","source":"runner","reported_at":"2026-11-21T10:00:00Z","stale":true,
+				 "summary":{"remote":"github.com/brennanMKE/Agora","branch":"agent/elliot/x","head":"1234567890abcdef","upstream":"","ahead":0,"behind":0,
+				  "ahead_of_default":4,"behind_default":0,"default_branch":"main","staged":0,"modified":2,"untracked":0,"conflicted":0,"stashes":1,
+				  "files":[],"worktrees":[],"commits":[{"hash":"1234567890","subject":"Fix the thing","author":"Elliot","time":"2026-11-21T09:00:00Z"}]}}],
+				"branches":[{"branch":"agent/elliot/x","members":["@elliot"],"ahead":0,"unpushed":true}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(f.Close)
+	return f
+}
+
+func (f *gitFake) reports() []gitReq {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []gitReq
+	for _, r := range f.reqs {
+		if r.Method == "POST" && r.Path == "/api/v1/rooms/code/git" {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func TestConfigRepoPath(t *testing.T) {
+	ta := newTestApp(t)
+	repo := filepath.Join(t.TempDir(), "Agora")
+	makeGitRepo(t, repo, "git@github.com:brennanMKE/Agora.git")
+	notRepo := t.TempDir()
+	if code := ta.do("config", "set", "--url", "https://agora.example", "--repo-path", "github.com/brennanMKE/Agora="+repo, "--share-git-status", "--no-verify"); code != 0 {
+		t.Fatalf("config set: %d %s", code, ta.errb)
+	}
+	if code := ta.do("config", "set", "--repo-path-for", "@elliot:https://github.com/brennanMKE/Agora.git="+repo, "--git-log-count", "5"); code != 0 {
+		t.Fatalf("config set --repo-path-for: %d %s", code, ta.errb)
+	}
+	f, _ := ta.store.Load()
+	g := f.Profiles["default"].Git
+	if g == nil || g.RepoPaths["github.com/brennanMKE/Agora"] != repo || g.RepoPathsFor["elliot"]["github.com/brennanMKE/Agora"] != repo || !g.ShareStatus || g.LogCount != 5 {
+		t.Fatalf("git config %+v", g)
+	}
+	ta.do("config", "show")
+	if !strings.Contains(ta.out.String(), "git: share your status on, 5 commits") || !strings.Contains(ta.out.String(), "@elliot github.com/brennanMKE/Agora = "+repo) {
+		t.Fatalf("show:\n%s", ta.out)
+	}
+	// A directory that is not a checkout of the remote, and a remote that is
+	// not one, are refused.
+	if code := ta.do("config", "set", "--repo-path", "github.com/brennanMKE/Agora="+notRepo); code != exitUsage || !strings.Contains(ta.errb.String(), "not a checkout") {
+		t.Fatalf("not a checkout: %d %s", code, ta.errb)
+	}
+	if code := ta.do("config", "set", "--repo-path", "/tmp/x="+repo); code != exitUsage {
+		t.Fatalf("bad remote: %d %s", code, ta.errb)
+	}
+	if code := ta.do("config", "set", "--no-repo-path", "github.com/brennanMKE/Agora", "--share-git-status=false", "--git-log-count", "0"); code != 0 {
+		t.Fatalf("forget: %d %s", code, ta.errb)
+	}
+	f, _ = ta.store.Load()
+	if f.Profiles["default"].Git != nil {
+		t.Fatalf("git config kept: %+v", f.Profiles["default"].Git)
+	}
+}
+
+func TestRoomSetRepo(t *testing.T) {
+	f := newGitFake(t)
+	ta := newTestApp(t)
+	ta.stdin = strings.NewReader(kolotest.Key + "\n")
+	if code := ta.do("config", "set", "--url", f.URL, "--key", "-", "--no-verify"); code != 0 {
+		t.Fatalf("config: %d %s", code, ta.errb)
+	}
+	if code := ta.do("room", "set", "code", "--repo", "https://me:ghp_tokenXYZ@github.com/brennanMKE/Agora.git", "--branch", "main"); code != 0 ||
+		!strings.Contains(ta.out.String(), "#code is linked to github.com/brennanMKE/Agora") {
+		t.Fatalf("room set: %d %s %s", code, ta.out, ta.errb)
+	}
+	last := f.reqs[len(f.reqs)-1]
+	if last.Method != "PATCH" || strings.Contains(last.Raw, "ghp_tokenXYZ") || !strings.Contains(last.Raw, `"remote":"github.com/brennanMKE/Agora"`) {
+		t.Fatalf("PATCH %s", last.Raw)
+	}
+	if code := ta.do("room", "set", "code", "--no-repo"); code != 0 || !strings.Contains(ta.out.String(), "no longer linked") {
+		t.Fatalf("--no-repo: %d %s %s", code, ta.out, ta.errb)
+	}
+	if code := ta.do("room", "set", "code"); code != exitUsage {
+		t.Fatalf("room set without --repo: %d", code)
+	}
+	if code := ta.do("room", "set", "code", "--repo", "~/Developer/Agora"); code != exitUsage {
+		t.Fatalf("room set with a path: %d", code)
+	}
+}
+
+// TestCLIRelaysGitStatus: with share_git_status on, kolo post reports the
+// person's checkout once (unchanged reports are skipped across commands);
+// kolo git status forces one and prints the room's snapshots.
+func TestCLIRelaysGitStatus(t *testing.T) {
+	f := newGitFake(t)
+	repo := filepath.Join(t.TempDir(), "Agora")
+	makeGitRepo(t, repo, "https://github.com/brennanMKE/Agora")
+	os.WriteFile(filepath.Join(repo, "id_rsa"), []byte("KEY"), 0o600)
+	os.WriteFile(filepath.Join(repo, "main.go"), []byte("package main"), 0o644)
+	ta := newTestApp(t)
+	ta.stdin = strings.NewReader(kolotest.Key + "\n")
+	if code := ta.do("config", "set", "--url", f.URL, "--key", "-", "--no-verify"); code != 0 {
+		t.Fatalf("config: %d %s", code, ta.errb)
+	}
+	// Off by default: nothing is sent.
+	if code := ta.do("post", "code", "hello"); code != 0 {
+		t.Fatalf("post: %d %s", code, ta.errb)
+	}
+	if n := len(f.reports()); n != 0 {
+		t.Fatalf("%d reports with sharing off", n)
+	}
+	if code := ta.do("config", "set", "--repo-path", "github.com/brennanMKE/Agora="+repo, "--share-git-status"); code != 0 {
+		t.Fatalf("config: %d %s", code, ta.errb)
+	}
+	ta.do("post", "code", "hello")
+	ta.do("read", "code")
+	reps := f.reports()
+	if len(reps) != 1 {
+		t.Fatalf("%d reports, want 1 (the second is unchanged)", len(reps))
+	}
+	raw := reps[0].Raw
+	for _, leak := range []string{repo, "id_rsa", "KEY"} {
+		if strings.Contains(raw, leak) {
+			t.Fatalf("report leaks %q: %s", leak, raw)
+		}
+	}
+	if !strings.Contains(raw, `"source":"cli"`) || !strings.Contains(raw, "main.go") || !strings.Contains(raw, `"remote":"github.com/brennanMKE/Agora"`) {
+		t.Fatalf("report %s", raw)
+	}
+	// git status forces a report and prints what the room has.
+	if code := ta.do("git", "status", "code"); code != 0 {
+		t.Fatalf("git status: %d %s", code, ta.errb)
+	}
+	if n := len(f.reports()); n != 2 {
+		t.Fatalf("git status did not force a report: %d", n)
+	}
+	for _, want := range []string{"#code: github.com/brennanMKE/Agora (default branch main)", "@elliot (agent) · runner", "STALE",
+		"agent/elliot/x @ 1234567, no upstream, 4 ahead of origin/main", "uncommitted: 0 staged, 2 modified", "1 stashed", "1234567 Fix the thing (Elliot)",
+		"not pushed: agent/elliot/x (@elliot)"} {
+		if !strings.Contains(ta.out.String(), want) {
+			t.Errorf("git status lacks %q:\n%s", want, ta.out)
+		}
+	}
+}

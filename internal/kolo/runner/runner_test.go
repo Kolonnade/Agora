@@ -68,6 +68,10 @@ type fake struct {
 	legacy bool
 	// files are the assets the run token may download (0041), by id.
 	files map[string]fakeFile
+	// legacyClaim refuses the claim's kinds, as an Agora from before 0034
+	// does; gitClaims are git_status claims to hand out first.
+	legacyClaim bool
+	gitClaims   []map[string]any
 }
 
 // fakeFile is an asset the fake serves: its metadata, its bytes, and an
@@ -152,8 +156,22 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, 200, map[string]any{"agents": []any{map[string]any{"handle": "elliot"}}, "lease_seconds": 120})
+	case p == "/api/v1/runner/git":
+		writeJSON(w, 200, map[string]any{"ok": true, "changed": true})
 	case p == "/api/v1/runner/claim":
 		f.mu.Lock()
+		if _, ok := body["kinds"]; ok && f.legacyClaim {
+			f.mu.Unlock()
+			writeJSON(w, 400, map[string]any{"error": map[string]string{"code": "invalid", "message": `invalid JSON body: json: unknown field "kinds"`}})
+			return
+		}
+		if len(f.gitClaims) > 0 && body["kinds"] != nil {
+			g := f.gitClaims[0]
+			f.gitClaims = f.gitClaims[1:]
+			f.mu.Unlock()
+			writeJSON(w, 200, map[string]any{"run": g})
+			return
+		}
 		f.claims++
 		var run *Run
 		for i, q := range f.runs {

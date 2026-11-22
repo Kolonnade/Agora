@@ -127,6 +127,20 @@ type Runner struct {
 	OtherWorkers func() []HeartbeatWorker
 	Pid          int
 
+	// Git status relay (0034). RepoPaths maps a remote (host/owner/repo)
+	// to the owner's checkout of it; RepoPathsFor does so per agent
+	// handle. Without one, the agent's workspace is searched. GitCommits
+	// is how many recent commits a report lists (default 10), GitEvery the
+	// least time between reports of one checkout (default 30s). GitOff
+	// turns the relay off.
+	RepoPaths    map[string]string
+	RepoPathsFor map[string]map[string]string
+	GitCommits   int
+	GitEvery     time.Duration
+	GitOff       bool
+	gitst        gitState
+	legacyClaim  bool // the server refused the kinds field
+
 	state      *State
 	legacyBeat bool // the server refused the concurrency and workers fields
 	readyOnce  sync.Once
@@ -243,6 +257,12 @@ func (r *Runner) Run(ctx context.Context) error {
 	if r.Drain != nil {
 		go r.drain(claimCtx, stopClaims, stopRuns, finished)
 	}
+	// Git status reports in the background (0034) end with the runner.
+	r.git().ctx = runCtx
+	defer func() {
+		stopRuns(nil)
+		r.git().wg.Wait()
+	}()
 
 	rts := r.Detector.Get(ctx)
 	if len(rts) == 0 {
@@ -365,6 +385,15 @@ loop:
 		backoff = time.Second
 		if run == nil {
 			<-sem
+			continue
+		}
+		if run.Kind == KindGitStatus {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer func() { <-sem }()
+				r.answerGit(runCtx, run)
+			}()
 			continue
 		}
 		r.track(run)
@@ -710,7 +739,22 @@ func (r *Runner) heartbeatWorkers() []HeartbeatWorker {
 func (r *Runner) claim(ctx context.Context, runtimes []string) (*Run, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(r.ClaimWait+30)*time.Second)
 	defer cancel()
-	raw, err := r.Client.JSON(ctx, "POST", "/api/v1/runner/claim", map[string]any{"runtimes": runtimes, "wait": r.ClaimWait}, nil)
+	body := map[string]any{"runtimes": runtimes, "wait": r.ClaimWait}
+	r.mu.Lock()
+	legacy := r.legacyClaim
+	r.mu.Unlock()
+	if !legacy && !r.GitOff {
+		body["kinds"] = []string{KindGitStatus}
+	}
+	raw, err := r.Client.JSON(ctx, "POST", "/api/v1/runner/claim", body, nil)
+	if err != nil && body["kinds"] != nil && client.IsStatus(err, http.StatusBadRequest) && strings.Contains(err.Error(), "unknown field") {
+		// An Agora from before 0034 refuses the kinds field.
+		r.mu.Lock()
+		r.legacyClaim = true
+		r.mu.Unlock()
+		delete(body, "kinds")
+		raw, err = r.Client.JSON(ctx, "POST", "/api/v1/runner/claim", body, nil)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -798,6 +842,10 @@ func (r *Runner) Handle(ctx context.Context, run *Run) {
 	}
 	start := time.Now()
 	run.baseSeq = r.lastSeq(rctx, run)
+	if run.Repo != nil && !r.GitOff {
+		run.repoDir = r.CheckoutFor(run.Agent.Handle, run.Repo.Remote)
+		r.goGit(func(gctx context.Context) { r.RelayGit(gctx, run.Room, run.Agent, run.Repo, false) })
+	}
 	out, err := r.Execute(rctx, run)
 	lock.Unlock()
 	cancelledByAgora := errors.Is(context.Cause(rctx), errCancelled)
@@ -816,6 +864,11 @@ func (r *Runner) Handle(ctx context.Context, run *Run) {
 	}
 	r.deliver(context.WithoutCancel(ctx), run, tag, out, err)
 	r.logf("%s: finished after %s", tag, time.Since(start).Round(time.Second))
+	if run.Repo != nil {
+		gctx, gc := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		r.RelayGit(gctx, run.Room, run.Agent, run.Repo, false)
+		gc()
+	}
 }
 
 func (r *Runner) finishAbandoned(ctx context.Context, run *Run, tag string, rctx context.Context) {

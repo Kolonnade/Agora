@@ -551,6 +551,11 @@ type settingsData struct {
 	// server keeps one.
 	Archives    []archiveRow
 	ArchiveKeep string
+	// The room's git repository (0034): the form's values, and the linked
+	// repository's web page and Git tab.
+	RepoRemote, RepoBranch, RepoName, RepoError string
+	RepoURL, GitURL                             string
+	HasRepo                                     bool
 }
 
 type memberRow struct {
@@ -665,6 +670,7 @@ func (u *UI) renderSettings(w http.ResponseWriter, r *http.Request, v *viewer, s
 		return
 	}
 	d.ArchiveKeep = u.archiveKeep()
+	repoSettings(d, rc.Room)
 	if rc.View.IsOwner {
 		if d.Archives, err = u.archiveRows(ctx, v, rc.Room.ID); err != nil {
 			u.serverError(w, r, err)
@@ -702,8 +708,12 @@ func (u *UI) roomPath(r *http.Request) string {
 }
 
 func (u *UI) updateRoom(w http.ResponseWriter, r *http.Request, v *viewer) {
-	if r.PostFormValue("section") == "agents" {
+	switch r.PostFormValue("section") {
+	case "agents":
 		u.updateRoomAgents(w, r, v)
+		return
+	case "repo":
+		u.updateRoomRepo(w, r, v)
 		return
 	}
 	name, topic := r.PostFormValue("name"), r.PostFormValue("topic")

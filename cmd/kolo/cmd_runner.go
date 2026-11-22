@@ -140,6 +140,7 @@ type runnerOpts struct {
 	fileLimit, filesLimit                       *int
 	noFullFromOthers, unsandboxed, codexNet     *bool
 	outer, launchd, systemd                     *bool
+	gitStatus                                   *bool
 	rts, envs, passEnv, agentEnv, agentSecret   list
 	wsFor, wsDeny, wsAllow                      list
 	allowHosts, sbRead, sbWrite                 list
@@ -178,6 +179,7 @@ func newRunnerFlags() (*flags, *runnerOpts) {
 	f.Var(&o.allowHosts, "allow-host", "another host runs may reach through the outer sandbox (repeatable; *.example.com for subdomains)")
 	f.Var(&o.sbRead, "sandbox-read", "another home path the outer sandbox lets CLIs read (repeatable)")
 	f.Var(&o.sbWrite, "sandbox-write", "another home path the outer sandbox lets CLIs read and write (repeatable)")
+	o.gitStatus = f.Bool("git-status", true, "report the git status of agents' checkouts of their room's repository (see kolo config set --repo-path)")
 	o.launchd = f.Bool("print-launchd", false, "print a launchd LaunchAgent plist")
 	o.systemd = f.Bool("print-systemd", false, "print a systemd user unit")
 	return f, o
@@ -424,7 +426,15 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 		}
 		mech = m
 	}
+	var gitCfg config.Git
+	if res.Profile != nil && res.Profile.Git != nil {
+		gitCfg = *res.Profile.Git
+	}
 	r := &runner.Runner{
+		RepoPaths:      gitCfg.RepoPaths,
+		RepoPathsFor:   gitCfg.RepoPathsFor,
+		GitCommits:     gitCfg.LogCount,
+		GitOff:         !*o.gitStatus,
 		Client:         c,
 		Name:           n,
 		Hostname:       host,

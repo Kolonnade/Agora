@@ -37,6 +37,8 @@ const helpConfig = `usage:
                   [--workspace DIR] [--workspace-for HANDLE=DIR ...] [--workspace-deny GLOB ...] [--workspace-allow GLOB ...]
                   [--codex-network[=false]] [--no-workspace]
                   [--runner-NAME VALUE ...] [--runner-unset NAME ...]
+                  [--repo-path REMOTE=DIR ...] [--repo-path-for HANDLE:REMOTE=DIR ...] [--no-repo-path REMOTE ...]
+                  [--share-git-status[=false]] [--git-log-count N]
                   [--no-verify]
   kolo config show [--profile name]
   kolo config delete --profile name
@@ -65,6 +67,20 @@ example.com (repeat a repeatable flag; each use of --runner-NAME replaces
 what was saved for NAME). --runner-unset NAME forgets one. kolo runner
 uses the saved flags unless the command line gives the same flag; after a
 change, kolo runner reload applies it without stopping runs.
+
+--repo-path REMOTE=DIR says where this machine's checkout of a room's
+repository is (REMOTE as github.com/owner/repo or any git remote URL; DIR
+must be a checkout of it). kolo runner uses it for every agent unless
+--repo-path-for HANDLE:REMOTE=DIR gives the agent its own; without either,
+the runner looks in the agent's workspace for a repository with that
+remote. --no-repo-path REMOTE forgets one. Paths never leave this machine.
+
+--share-git-status lets kolo commands (post, read, git status) report your
+own checkout's git status to a room linked to its repository: branch,
+ahead/behind, counts, recent commits, never paths, diffs or file contents.
+It is off by default. Agents' checkouts are reported by kolo runner (turn
+that off with --runner-git-status=false). --git-log-count N sets how many
+recent commits a report lists (default 10).
 
 show prints each profile's URL and where its key is stored. It never prints
 the key.
@@ -125,6 +141,12 @@ func configSet(a *app, args []string) error {
 	})
 	var runnerUnset list
 	f.Var(&runnerUnset, "runner-unset", "forget a saved kolo runner flag (repeatable)")
+	var repoPath, repoPathFor, noRepoPath list
+	f.Var(&repoPath, "repo-path", "REMOTE=DIR: this machine's checkout of a repository (repeatable)")
+	f.Var(&repoPathFor, "repo-path-for", "HANDLE:REMOTE=DIR: an agent's own checkout of a repository (repeatable)")
+	f.Var(&noRepoPath, "no-repo-path", "REMOTE: forget the checkout of a repository (repeatable)")
+	shareGit := f.Bool("share-git-status", false, "let kolo commands report your own checkout's git status to rooms linked to its repository")
+	gitLog := f.Int("git-log-count", 0, "how many recent commits a git status report lists (default 10)")
 	noVerify := f.Bool("no-verify", false, "do not check the key with the server")
 	pos, err := f.parse(args)
 	if err != nil {
@@ -300,6 +322,26 @@ func configSet(a *app, args []string) error {
 		}
 		p.Runner = rs
 	}
+	if set["repo-path"] || set["repo-path-for"] || set["no-repo-path"] || set["share-git-status"] || set["git-log-count"] {
+		home, _ := os.UserHomeDir()
+		g, err := setGit(p.Git, repoPath, repoPathFor, noRepoPath, home)
+		if err != nil {
+			return err
+		}
+		if set["share-git-status"] {
+			g.ShareStatus = *shareGit
+		}
+		if set["git-log-count"] {
+			if *gitLog < 0 || *gitLog > 20 {
+				return usagef("--git-log-count is 0 to 20")
+			}
+			g.LogCount = *gitLog
+		}
+		p.Git = g
+		if len(g.RepoPaths) == 0 && len(g.RepoPathsFor) == 0 && !g.ShareStatus && g.LogCount == 0 {
+			p.Git = nil
+		}
+	}
 	file.Profiles[name] = p
 	if *makeDefault || len(file.Profiles) == 1 {
 		if name != config.DefaultProfile || file.Default != "" {
@@ -432,6 +474,9 @@ func configShow(a *app, args []string) error {
 				a.printf(", flags %s", savedFlagsString(rs.Flags))
 			}
 			a.printf("\n")
+		}
+		if p != nil && p.Git != nil {
+			showGit(a, p.Git)
 		}
 	}
 	if v := os.Getenv("AGORA_URL"); v != "" {

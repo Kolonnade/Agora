@@ -275,8 +275,15 @@ func (a *API) updateRoom(w http.ResponseWriter, r *http.Request) {
 		// Team links the room to a team (slug or id) the caller is on;
 		// "" unlinks it.
 		Team *string `json:"team"`
+		// Repo links the room to a git repository (0034); null unlinks.
+		Repo optRepo `json:"repo"`
 	}
 	if !decode(w, r, &in) {
+		return
+	}
+	repo, msg := roomRepo(in.Repo.Repo)
+	if msg != "" {
+		bad(w, msg)
 		return
 	}
 	teamID := ""
@@ -322,6 +329,12 @@ func (a *API) updateRoom(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Team != nil {
 		if err := a.st.SetRoomTeam(r.Context(), rm.ID, teamID); err != nil {
+			a.fail(w, r, err)
+			return
+		}
+	}
+	if in.Repo.Set {
+		if err := a.st.SetRoomRepo(r.Context(), rm.ID, repo); err != nil {
 			a.fail(w, r, err)
 			return
 		}

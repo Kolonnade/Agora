@@ -82,6 +82,9 @@ type roomView struct {
 	// RetiredBy on RetiredOn.
 	Retired                          bool
 	RetiredBy, RetiredOn, RetiredISO string
+	// HasRepo: the room is linked to a git repository, so it has a Git
+	// tab (0034).
+	HasRepo bool
 }
 
 // roomContext is what every room page loads: the room, its members and tasks.
@@ -175,7 +178,8 @@ func (u *UI) loadRoom(ctx context.Context, v *viewer, ref string) (*roomContext,
 		}
 	}
 	rc.View = &roomView{ID: rm.ID, Slug: rm.Slug, Name: rm.Name, Topic: rm.Topic, Members: len(ms), OpenTasks: open,
-		IsOwner: rm.Role == "owner", Bucket: rm.Bucket, BytesUsed: rm.BytesUsed, LastSeq: rm.LastSeq, TotalTasks: len(ts), HasTasks: rc.Team != nil, Pins: len(rc.Pins)}
+		IsOwner: rm.Role == "owner", Bucket: rm.Bucket, BytesUsed: rm.BytesUsed, LastSeq: rm.LastSeq, TotalTasks: len(ts), HasTasks: rc.Team != nil, Pins: len(rc.Pins),
+		HasRepo: rm.Repo != nil}
 	if rm.Team != nil {
 		rc.View.Team = *rm.Team
 	}

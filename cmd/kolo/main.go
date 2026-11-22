@@ -211,6 +211,7 @@ func init() {
 		"daemon":   {cmdDaemon, helpDaemon},
 		"runner":   {cmdRunner, helpRunner},
 		"agents":   {cmdAgents, helpAgents},
+		"git":      {cmdGit, helpGit},
 	}
 }
 
@@ -248,6 +249,8 @@ Rooms and messages
   room retire|unretire <room>      archive a room (read-only, kept), or open it again
   room delete|restore|pending      delete a room (after a grace period), cancel that, list pending
   room archive <room> [--wait]     a zip archive of a room you own (-o file.zip)
+  room set <room> --repo REMOTE    link a room to a git repository (--branch, --no-repo)
+  git status <room> [--refresh]    where each member's checkout of the room's repository stands
   read <room>                      read messages (--thread id, --since seq)
   post <room> <body | ->           post a message (--thread id, --attach file ...)
   search <query>                   full-text search (--room)

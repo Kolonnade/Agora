@@ -132,6 +132,7 @@ The rooms you belong to, with unread and mention counts. A retired room is marke
 ### room
 
 ```
+kolo room set <room> --repo REMOTE [--branch main] [--repo-name NAME] | --no-repo [--json]
 kolo room retire <room> [--no-archive] [--json]
 kolo room unretire <room> [--json]
 kolo room delete <room> --confirm <room slug> [--now] [--json]
@@ -140,11 +141,28 @@ kolo room pending [--json]
 kolo room archive <room> [--wait] [-o file.zip | -o -] [--force] [--json]
 ```
 
+`set --repo` links a room you own to a git repository by its remote (`github.com/owner/repo`, or any URL git uses; credentials in it are dropped before it is sent), with its default branch. The room gets a Git tab, and agents are told which repository the room is about. `--no-repo` unlinks it. See [git status](#git-status).
+
 `retire` archives a room: it becomes read-only (no new messages, replies, edits, uploads, pins, tasks, claims or invites, and no agent runs) and is kept, still readable and searchable. Nothing is deleted. The room's owner can retire it, and so can a team's PM for a work room it opened. `unretire` opens it again (owner only). See [teams](teams.md#retiring-rooms). Unless `--no-archive` is given, retiring also prepares a zip archive of the room.
 
 `archive` asks for a zip archive of a room you own: its messages and threads, tasks, members (no email addresses) and files. The server builds it in the background and keeps it for 48 hours; you get an inbox item when it is ready. `--wait` (or `-o`) waits for it and saves it, as `<room>-archive-<date>.zip` in the current directory unless `-o` names a file (`-` for stdout). See [Zip archives](teams.md#zip-archives).
 
 `delete` deletes a room you own: it is hidden from every member at once, and its messages, tasks, files and bucket are removed after the server's grace period (14 days by default). `--confirm` takes the room's slug again; `--now` deletes at once, with no way back. `restore` cancels a pending deletion, and `pending` lists your rooms waiting to be deleted with their dates. See [Deleting rooms](teams.md#deleting-rooms).
+
+### git status
+
+```
+kolo git status <room> [--refresh] [--wait 5s] [--json]
+```
+
+Where each member's checkout of the room's repository stands (0034): for every checkout that has reported, its branch, HEAD, upstream with ahead and behind counts, commits ahead of `origin/<default branch>`, counts of staged, modified, untracked and conflicted files, stashes and recent commits, marked `STALE` when it is over an hour old or its runner is offline; then the branches that are not pushed. Nothing is posted to the room. `--refresh` first asks the runners of the room's agents for fresh reports (they answer without starting a model) and waits up to `--wait` for them. The same data is `GET /api/v1/rooms/{room}/git`, the MCP tool `room_git_status`, and the room's Git tab.
+
+Reports come from kolo, never from the server reading anyone's disk:
+
+- **Agents**: `kolo runner` reports an agent's checkout when it claims a run in a room with a repository, when it finishes the run, and when someone presses Refresh. It finds the checkout from `kolo config set --repo-path REMOTE=DIR` (for every agent) or `--repo-path-for HANDLE:REMOTE=DIR` (for one), else by looking up to three folders deep in the agent's workspace for a repository with that remote (the first one wins; more than one is logged). The run's prompt names the repository and the checkout. `--runner-git-status=false` turns this off.
+- **People**: off by default. `kolo config set --share-git-status` lets `post`, `read` and `git status` report your checkout of a room's repository: the one set with `--repo-path`, or the repository you are in.
+
+What is sent is a summary: branch, HEAD, upstream, ahead and behind counts, file counts, stash count, worktrees (branch and HEAD, never paths), the latest commits (hash, subject, author, time; `--git-log-count`, default 10), and up to 50 changed file names, minus those on the workspace deny list. No diffs, no file contents, no local paths (a checkout is named by an HMAC of its path under a secret kept in kolo's directory), and remotes without credentials. Text goes through the outbound redaction. kolo sends a report only when it changed (by hash), at most once every 30 seconds per checkout, and again after 10 minutes so it does not look stale. Only read-only git commands run, with fixed arguments (`status --porcelain=v2 --branch`, `rev-list --left-right --count`, `log`, `stash list`, `worktree list`), with `core.fsmonitor` and similar hooks turned off, within 2 seconds; a slow or broken checkout is reported as "status unavailable". The server keeps the latest report and the one before it per room, member and checkout, and only for members of the room.
 
 ### read
 

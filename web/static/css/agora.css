@@ -1635,3 +1635,25 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
   .feed-panel { display: none; }
   .feed-link { padding: var(--space-3); }
 }
+
+/* The Git tab (0034): one card per checkout. */
+.git-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); grid-gap: var(--space-4); gap: var(--space-4); }
+.git-card { min-width: 0; }
+.git-card.is-stale { opacity: 0.62; }
+.git-card-head { flex-wrap: wrap; }
+.git-who { display: inline-flex; align-items: center; min-width: 0; }
+.git-who > .avatar { margin-right: var(--space-2); }
+.git-who > * + * { margin-left: var(--space-1); }
+.git-updated { font-size: var(--fs-xs); font-family: var(--font-mono); }
+.git-stale { color: var(--warning); font-size: var(--fs-sm); }
+.git-stale .icon, .git-card .card-body > p > .icon { width: 14px; height: 14px; margin-right: var(--space-1); vertical-align: -2px; }
+.git-branch { overflow-wrap: anywhere; }
+.git-files > summary { cursor: pointer; color: var(--text-muted); font-size: var(--fs-sm); }
+.git-files ul { margin-top: var(--space-2); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.git-commits { font-size: var(--fs-sm); }
+.git-commits > li { overflow-wrap: anywhere; }
+.git-commits > li + li { margin-top: var(--space-1); }
+.git-branches td { overflow-wrap: anywhere; }
+@media (max-width: 800px) {
+  .git-cards { grid-template-columns: minmax(0, 1fr); }
+}

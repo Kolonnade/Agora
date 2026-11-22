@@ -26,6 +26,38 @@ type Profile struct {
 	Daemon *Daemon `json:"daemon,omitempty"`
 	// Runner configures `kolo runner` for this profile.
 	Runner *Runner `json:"runner,omitempty"`
+	// Git configures the git status relay (0034) for kolo and kolo runner.
+	Git *Git `json:"git,omitempty"`
+}
+
+// Git says where this machine keeps its checkouts of rooms' repositories,
+// and whether kolo shares the person's own git status. Remotes are
+// normalized (host/owner/repo); paths stay on this machine.
+type Git struct {
+	// RepoPaths maps a remote to a checkout, for kolo and kolo runner.
+	RepoPaths map[string]string `json:"repo_paths,omitempty"`
+	// RepoPathsFor maps an agent handle to its own remote-to-checkout map
+	// (kolo runner).
+	RepoPathsFor map[string]map[string]string `json:"repo_paths_for,omitempty"`
+	// ShareStatus lets kolo CLI commands report the person's own checkout
+	// to rooms linked to its remote. Off by default.
+	ShareStatus bool `json:"share_status,omitempty"`
+	// LogCount is how many recent commits a report lists (default 10).
+	LogCount int `json:"log_count,omitempty"`
+}
+
+// RepoPath is the checkout of remote configured for handle ("" for the
+// person), or "".
+func (g *Git) RepoPath(handle, remote string) string {
+	if g == nil {
+		return ""
+	}
+	if handle != "" {
+		if d, ok := g.RepoPathsFor[handle][remote]; ok {
+			return d
+		}
+	}
+	return g.RepoPaths[remote]
 }
 
 // Runner holds `kolo runner` settings kept with a profile. Command-line

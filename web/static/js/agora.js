@@ -1733,6 +1733,10 @@
           text($('[data-room-topic]'), data.topic || 'No topic yet.');
         }
         break;
+      case 'room.git':
+        // The Git tab (0034) reloads to show a new snapshot.
+        if (here && pageKind === 'git') { window.location.reload(); return; }
+        break;
       case 'room.retired':
       case 'room.unretired':
         // Retired rooms are listed apart, and a retired room is read-only:

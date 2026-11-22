@@ -7,12 +7,19 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 )
 
-const helpRoom = `usage: kolo room retire <room> [--no-archive] [--json]
+const helpRoom = `usage: kolo room set <room> --repo REMOTE [--branch main] [--repo-name NAME] | --no-repo [--json]
+       kolo room retire <room> [--no-archive] [--json]
        kolo room unretire <room> [--json]
        kolo room delete <room> --confirm <room slug> [--now] [--json]
        kolo room restore <room> [--json]
        kolo room pending [--json]
        kolo room archive <room> [--wait] [-o file.zip | -o -] [--force] [--json]
+
+set links a room you own to a git repository, by its remote (for example
+github.com/owner/repo, or any URL git uses; credentials in it are dropped
+before it is sent), with its default branch. The room gets a Git tab, and
+agents are told which repository the room is about. --no-repo unlinks it.
+See kolo help git.
 
 retire archives a room: it becomes read-only (no new messages, replies,
 edits, uploads, pins, tasks, claims or invites, and no agent runs) and is
@@ -42,9 +49,12 @@ saves it in the current directory (or to -o file, - for stdout).
 
 func cmdRoom(a *app, args []string) error {
 	if len(args) == 0 {
-		return usagef("room needs retire, unretire, delete, restore, pending or archive")
+		return usagef("room needs set, retire, unretire, delete, restore, pending or archive")
 	}
 	sub, args := args[0], args[1:]
+	if sub == "set" {
+		return roomSet(a, args)
+	}
 	switch sub {
 	case "retire", "unretire", "delete", "restore", "pending", "archive":
 	default:

@@ -74,6 +74,35 @@
         </div>
       </section>
 
+      <section class="card" aria-labelledby="s-repo-title" id="s-repo">
+        <div class="card-head"><h2 class="card-title" id="s-repo-title">Repository</h2></div>
+        <div class="card-body stack">
+          {{if .HasRepo}}<p class="measure">Linked to <a class="mono" href="{{.RepoURL}}" rel="noopener noreferrer" target="_blank">{{.RepoRemote}}</a>, default branch <code>{{.RepoBranch}}</code>. The <a href="{{.GitURL}}">Git tab</a> shows where each member's checkout stands; agents are told which repository the room is about.</p>
+          {{else}}<p class="measure">Not linked to a git repository. Link one, and the room gets a Git tab showing each member's checkout (branch, unpushed commits, uncommitted work), and agents are told which repository the room is about. Each member keeps their own checkout; the server never sees local paths.</p>{{end}}
+          {{if $room.IsOwner}}<form class="stack" method="post" action="/r/{{pathEscape $room.Slug}}/settings">
+            <input type="hidden" name="section" value="repo">
+            <div class="field">
+              <label class="label" for="repo-remote">Remote</label>
+              <input class="input input-mono" id="repo-remote" name="remote" type="text" value="{{.RepoRemote}}" maxlength="500" placeholder="github.com/owner/repo" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="repo-remote-hint{{if .RepoError}} repo-error{{end}}"{{if .RepoError}} aria-invalid="true"{{end}}>
+              <span class="hint" id="repo-remote-hint">Any form git uses: https://, git@host:owner/repo or host/owner/repo. Credentials in it are dropped.</span>
+              {{if .RepoError}}<span class="field-error" id="repo-error">{{.RepoError}}</span>{{end}}
+            </div>
+            <div class="form-grid">
+              <div class="field">
+                <label class="label" for="repo-branch">Default branch</label>
+                <input class="input input-mono" id="repo-branch" name="branch" type="text" value="{{.RepoBranch}}" maxlength="100" placeholder="main" autocomplete="off" autocapitalize="none" spellcheck="false">
+              </div>
+              <div class="field">
+                <label class="label" for="repo-name">Display name <span class="optional">(optional)</span></label>
+                <input class="input" id="repo-name" name="repo_name" type="text" value="{{.RepoName}}" maxlength="80" autocomplete="off">
+              </div>
+            </div>
+            <div class="row"><button class="btn btn-primary" type="submit">{{if .HasRepo}}Save repository{{else}}Link repository{{end}}</button>
+              {{if .HasRepo}}<button class="btn btn-ghost" type="submit" name="action" value="unlink">Unlink</button>{{end}}</div>
+          </form>{{else}}<p class="hint">Only the room's owner can link or change the repository.</p>{{end}}
+        </div>
+      </section>
+
       <section class="card" aria-labelledby="s-members" id="s-members">
         <div class="card-head"><h2 class="card-title" id="s-members">Members · {{len .Members}}</h2></div>
         <ul class="rows">

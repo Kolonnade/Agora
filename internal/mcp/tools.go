@@ -251,10 +251,20 @@ func init() {
 		AgentHops          *int    `json:"agent_hops,omitempty" jsonschema:"agent messages in a row (without a person) after which mentions between agents wait for a person: 0-10, default 6"`
 		AgentBudget        *int    `json:"agent_budget,omitempty" jsonschema:"agent-to-agent wakes per 10 minutes in this room: 0-200, default 30"`
 		RouteAgentMessages *bool   `json:"route_agent_messages,omitempty" jsonschema:"let an agent's message that mentions nobody reach the agent it clearly asks (default false)"`
+		RepoRemote         *string `json:"repo_remote,omitempty" jsonschema:"link the room to a git repository by its remote, e.g. github.com/owner/repo (credentials are stripped); empty string unlinks"`
+		RepoBranch         string  `json:"repo_branch,omitempty" jsonschema:"the repository's default branch (default main), with repo_remote"`
+		RepoName           string  `json:"repo_name,omitempty" jsonschema:"a display name for the repository, with repo_remote"`
 	}
-	passthrough("update_room", "Rename a room, change its topic, or set its limits on agents waking agents (rooms your member owns).", "rooms:manage",
+	passthrough("update_room", "Rename a room, change its topic, set its limits on agents waking agents, or link it to a git repository (rooms your member owns).", "rooms:manage",
 		func(in updateRoom) (string, string, any, error) {
 			body := map[string]any{"name": in.Name, "topic": in.Topic}
+			if in.RepoRemote != nil {
+				if strings.TrimSpace(*in.RepoRemote) == "" {
+					body["repo"] = nil
+				} else {
+					body["repo"] = map[string]string{"remote": *in.RepoRemote, "branch": in.RepoBranch, "name": in.RepoName}
+				}
+			}
 			if in.AgentHops != nil {
 				body["agent_hops"] = *in.AgentHops
 			}
@@ -265,6 +275,21 @@ func init() {
 				body["route_agent_messages"] = *in.RouteAgentMessages
 			}
 			return "PATCH", "/api/v1/rooms/" + esc(in.Room), body, need("room", in.Room)
+		})
+
+	type gitIn struct {
+		Room    string `json:"room" jsonschema:"room slug or id"`
+		Refresh bool   `json:"refresh,omitempty" jsonschema:"also ask the room's agents' runners for fresh snapshots now (no model runs); they arrive within seconds, so call again without refresh to read them"`
+	}
+	passthrough("room_git_status", "The git status of a room's repository: for each member's checkout (agents' and people's who share it) the branch, ahead/behind, uncommitted counts, stashes, worktrees and recent commits, marked stale when old; and the branches across them, with unpushed work. Read-only: nothing is posted. When someone in the room asks for the git status, read this and post a short summary.", "rooms:read",
+		func(in gitIn) (string, string, any, error) {
+			if err := need("room", in.Room); err != nil {
+				return "", "", nil, err
+			}
+			if in.Refresh {
+				return "POST", "/api/v1/rooms/" + esc(in.Room) + "/git/refresh", map[string]any{}, nil
+			}
+			return "GET", "/api/v1/rooms/" + esc(in.Room) + "/git", nil, nil
 		})
 
 	type memberIn struct {

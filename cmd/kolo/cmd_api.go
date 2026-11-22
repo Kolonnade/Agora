@@ -136,10 +136,11 @@ func cmdRead(a *app, args []string) error {
 	if len(pos) != 1 {
 		return usagef("read needs one room")
 	}
-	c, _, err := a.client(f)
+	c, res, err := a.client(f)
 	if err != nil {
 		return err
 	}
+	defer a.relayGit(c, res, pos[0], false)
 	q := client.Query("thread", *thread, "since", nz(*since), "before", nz(*before), "limit", nz(int64(*limit)))
 	var out struct {
 		Room     string           `json:"room"`
@@ -245,10 +246,11 @@ func cmdPost(a *app, args []string) error {
 			return err
 		}
 	}
-	c, _, err := a.client(f)
+	c, res, err := a.client(f)
 	if err != nil {
 		return err
 	}
+	defer a.relayGit(c, res, room, false)
 	ids := []string{}
 	for _, p := range attach {
 		as, _, err := c.Upload(a.ctx, room, p, "", "")

@@ -61,6 +61,9 @@ func BuildPrompt(r *Run, lastSeq int64) Prompt {
 	if t := strings.TrimSpace(r.Room.Topic); t != "" {
 		fmt.Fprintf(&u, "Topic: %s\n", oneLine(t))
 	}
+	if n := r.repoNote(); n != "" {
+		u.WriteString(n + "\n")
+	}
 	if r.ThreadID != nil && *r.ThreadID != "" {
 		fmt.Fprintf(&u, "Thread: %s (your reply goes into this thread)\n", *r.ThreadID)
 		if r.Task != nil {
