@@ -106,6 +106,7 @@ func Provider(ctx context.Context, c *config.Config) (pstore.Provider, error) {
 func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Logger) (*Server, error) {
 	st := store.New(pool)
 	st.PushDelay, st.PushCooldown = c.Push.BatchDelay, c.Push.Cooldown
+	st.FeedReadTTL = c.FeedReadTTL
 	prov, err := Provider(ctx, c)
 	if err != nil {
 		return nil, err

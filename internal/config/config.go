@@ -82,6 +82,10 @@ type Config struct {
 
 	// Web Push (docs/notifications.md#web-push). See push.go.
 	Push Push
+
+	// FeedReadTTL is how long a read entry stays in the notifications
+	// feed (FEED_READ_TTL, default 10m; docs/notifications.md#feed).
+	FeedReadTTL time.Duration
 }
 
 // Load reads and validates the environment.
@@ -233,6 +237,11 @@ func Load() (*Config, error) {
 	errs = append(errs, loadPortiko(c)...)
 	errs = append(errs, loadInvites(c)...)
 	errs = append(errs, loadPush(c)...)
+	if d, err := envMinutes("FEED_READ_TTL", 10*time.Minute); err != nil || d <= 0 {
+		errs = append(errs, "FEED_READ_TTL must be a positive duration such as 10m")
+	} else {
+		c.FeedReadTTL = d
+	}
 	if len(errs) > 0 {
 		return nil, fmt.Errorf("config:\n  %s", strings.Join(errs, "\n  "))
 	}

@@ -242,7 +242,9 @@ func TestStreamSessionResumeAndIsolation(t *testing.T) {
 		t.Fatalf("member.added %+v", evs)
 	}
 	a.Post(rm.Slug, "welcome eve")
-	ev = se.next()
+	// (Her feed hears about it too: feed.updated, 0030.)
+	evs := se.until("message.created")
+	ev = evs[len(evs)-1]
 	var m store.Message
 	_ = json.Unmarshal(ev.Data, &m)
 	if ev.Type != "message.created" || m.Body != "welcome eve" {

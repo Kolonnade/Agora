@@ -1588,3 +1588,50 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .profile-edit .form-grid { grid-row-gap: var(--space-3); row-gap: var(--space-3); }
 .profile-rows .profile-edit { margin-top: var(--space-2); }
 .tag-warning { border-color: var(--warning); background: var(--warning-subtle); color: var(--warning); }
+
+/* ── Notifications feed (0030) ────────────────────────────────────────────
+   The bell in the sidebar head links to /notifications. On wide screens
+   agora.js opens .feed-panel beside the sidebar instead; it floats over the
+   room, so it takes --shadow. Read entries are muted and say "Read". */
+.sidebar-head-side { display: flex; align-items: center; }
+.sidebar-head-side > * + * { margin-left: var(--space-1); }
+.feed-bell { position: relative; }
+.feed-bell[aria-current="page"], .feed-bell[aria-expanded="true"] { background: var(--bg-header); color: var(--text); }
+.feed-count { position: absolute; top: 1px; right: 0; min-width: 16px; padding: 0 4px; border-radius: var(--radius-pill); background: var(--accent); color: var(--accent-text); font-family: var(--font-mono); font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; white-space: nowrap; }
+.feed-count[hidden] { display: none; }
+
+.feed-panel { position: fixed; top: var(--space-2); left: var(--sidebar-w); z-index: 35; display: flex; flex-direction: column; width: 380px; max-width: calc(100% - var(--sidebar-w) - var(--space-4)); max-height: calc(100% - var(--space-4)); margin-left: var(--space-2); border: var(--border-w) solid var(--border-strong); border-radius: var(--radius-lg); background: var(--bg-panel); box-shadow: var(--shadow); }
+.feed-panel[hidden] { display: none; }
+.feed-panel-head { display: flex; align-items: center; flex: none; padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); border-bottom: var(--border-w) solid var(--border); }
+.feed-panel-title { flex: 1 1 0; margin: 0; font-family: var(--font-mono); font-size: var(--fs-xs); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted); }
+.feed-panel-head > .btn { margin-right: var(--space-1); }
+.feed-panel-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.feed-panel-foot { flex: none; padding: var(--space-2) var(--space-4); border-top: var(--border-w) solid var(--border); font-size: var(--fs-sm); }
+
+.feed-list { margin: 0; padding: 0; list-style: none; }
+.feed-list > li + li { border-top: var(--border-w) solid var(--border); }
+.feed-link { display: block; padding: var(--space-3) var(--space-4); color: var(--text); text-decoration: none; }
+.feed-link:hover { background: var(--bg-page); color: var(--text); }
+.feed-link:focus { outline: 2px solid var(--text); outline-offset: -2px; text-decoration: none; }
+.feed-link:focus:not(:focus-visible) { outline: none; }
+.feed-top { display: flex; align-items: center; font-size: var(--fs-sm); }
+.feed-room { display: flex; align-items: center; flex: 1 1 0; min-width: 0; font-family: var(--font-mono); font-weight: 700; }
+.feed-room > .icon { margin-right: var(--space-1); color: var(--text-faint); }
+.feed-state { flex: none; margin-left: var(--space-2); color: var(--accent); font-family: var(--font-mono); font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; }
+.feed-time { flex: none; margin-left: var(--space-2); color: var(--text-faint); font-size: var(--fs-xs); white-space: nowrap; }
+.feed-who, .feed-preview, .feed-count-line { display: block; margin-top: 2px; }
+.feed-who { font-size: var(--fs-sm); }
+.feed-why { display: inline-block; margin-left: var(--space-1); padding: 0 5px; border-radius: var(--radius); background: var(--bg-header); color: var(--text-muted); font-size: var(--fs-xs); line-height: 1.6; white-space: nowrap; }
+.is-mention .feed-why { background: var(--accent-subtle); color: var(--accent); }
+.feed-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: var(--fs-sm); }
+.feed-count-line { color: var(--text-faint); font-size: var(--fs-xs); }
+.feed-entry.is-read .feed-link { color: var(--text-muted); }
+.feed-entry.is-read .feed-room, .feed-entry.is-read strong { font-weight: 400; }
+.feed-entry.is-read .feed-state { color: var(--text-faint); }
+.feed-empty { margin: 0; padding: var(--space-4); }
+.feed-tools { margin-bottom: var(--space-2); }
+.feed-tools > .filters { margin-bottom: 0; }
+@media (max-width: 800px) {
+  .feed-panel { display: none; }
+  .feed-link { padding: var(--space-3); }
+}

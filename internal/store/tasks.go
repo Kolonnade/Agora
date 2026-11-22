@@ -184,7 +184,11 @@ func (s *Store) assignInbox(ctx context.Context, tx pgx.Tx, a assignee, p Post, 
 	if a.key != "" {
 		return nil
 	}
-	return s.notifyAway(ctx, tx, msgID, p.RoomID, p.AuthorID, map[string]string{a.member: "assignment"})
+	if err := s.notifyAway(ctx, tx, msgID, p.RoomID, p.AuthorID, map[string]string{a.member: "assignment"}); err != nil {
+		return err
+	}
+	// The feed entry holding the announcement says so (0030).
+	return s.feedAssigned(ctx, tx, a.member, p.RoomID, msgID)
 }
 
 // CreateTask posts the task's message and creates the task in one

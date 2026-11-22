@@ -497,6 +497,13 @@ func (s *Store) postTx(ctx context.Context, tx pgx.Tx, p Post, lim Limits) (Mess
 				return err
 			}
 		}
+		// The in-app feed (0030): everyone in the room not viewing it.
+		// Notices wake nobody and make no entries.
+		if !p.Notice {
+			if err := s.feedMessage(ctx, tx, id, p.RoomID, p.AuthorID, p.ThreadID, seq); err != nil {
+				return err
+			}
+		}
 		reason := ""
 		heldAgents := slices.Clone(heldIDs)
 		if needsHuman {

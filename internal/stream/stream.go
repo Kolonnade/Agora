@@ -341,10 +341,12 @@ func (h *Hub) serve(ctx context.Context, c *websocket.Conn, f *filter, since int
 }
 
 // presenceMsg is what a page sends: {"type":"presence","visible":true}
-// on load, on visibilitychange and as its heartbeat.
+// on load, on visibilitychange and as its heartbeat. A room's chat page
+// adds "room" (its id), so its messages don't make feed entries (0030).
 type presenceMsg struct {
-	Type    string `json:"type"`
-	Visible *bool  `json:"visible"`
+	Type    string  `json:"type"`
+	Visible *bool   `json:"visible"`
+	Room    *string `json:"room"`
 }
 
 // readPresence reads the page's presence reports until the socket closes,
@@ -357,7 +359,7 @@ func (h *Hub) readPresence(ctx context.Context, cancel context.CancelFunc, c *we
 	if err := h.st.PrunePresence(ctx); err != nil {
 		h.log.Warn("presence prune", "err", err)
 	}
-	visible := false
+	visible, room := false, ""
 	for {
 		typ, b, err := c.Read(ctx)
 		if err != nil {
@@ -373,7 +375,10 @@ func (h *Hub) readPresence(ctx context.Context, cancel context.CancelFunc, c *we
 		if m.Visible != nil {
 			visible = *m.Visible
 		}
-		if err := h.st.SetPresence(ctx, connID, memberID, visible); err != nil && ctx.Err() == nil {
+		if m.Room != nil {
+			room = *m.Room
+		}
+		if err := h.st.SetPresenceIn(ctx, connID, memberID, room, visible); err != nil && ctx.Err() == nil {
 			h.log.Warn("presence", "err", err)
 		}
 	}

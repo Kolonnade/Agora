@@ -33,6 +33,9 @@ type Store struct {
 	// PushDelay after the first item, then at most once per PushCooldown.
 	// Zero means DefaultPushDelay and DefaultPushCooldown.
 	PushDelay, PushCooldown time.Duration
+	// FeedReadTTL is how long a read feed entry stays in view (0030;
+	// FEED_READ_TTL). Zero means DefaultFeedReadTTL.
+	FeedReadTTL time.Duration
 }
 
 // New returns a Store over pool.

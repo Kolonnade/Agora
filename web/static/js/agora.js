@@ -1786,6 +1786,10 @@
           if (!counted) { unseen++; setTitle(); }
         }
         break;
+      case 'feed.updated':
+      case 'feed.read':
+        feedEvent(ev.type, data);
+        break;
       case 'notifications.cleared':
         // The person came back on another page or device.
         if (d.hidden || pageKind !== 'chat') { unseen = 0; setTitle(); }
@@ -1862,7 +1866,10 @@
 
   function sendPresence() {
     if (!ws || ws.readyState !== 1) { return; }
-    try { ws.send(JSON.stringify({ type: 'presence', visible: !d.hidden })); } catch (e) {}
+    // A room's chat at its latest messages is "viewing" the room: its
+    // messages make no feed entries (0030).
+    var viewing = pageKind === 'chat' && roomID && !gapped() ? roomID : '';
+    try { ws.send(JSON.stringify({ type: 'presence', visible: !d.hidden, room: viewing })); } catch (e) {}
   }
   function clearNotifications() {
     if (!notify || d.hidden) { return; }
@@ -2027,6 +2034,128 @@
       })['catch'](failed);
     });
   })();
+
+  // ── notifications feed (0030, docs/notifications.md#feed) ────────────
+  // The bell links to /notifications. On wide screens it opens the panel
+  // instead, filled from /notifications/list (server-rendered). Live
+  // events update the bell's count and reload an open list; new entries
+  // are announced politely. Read entries leave when their time is up.
+  var feedPanel = $('[data-feed-panel]');
+  var feedPanelList = $('[data-feed-panel-list]');
+  var feedPage = $('[data-feed-page]');
+  var feedAnnounce = $('[data-feed-announce]');
+  var feedBells = $$('[data-feed-bell]');
+  var feedFrom = null;
+
+  function wide() { return !window.matchMedia || window.matchMedia('(min-width: 801px)').matches; }
+
+  function setFeedCount(n) {
+    n = Math.max(0, parseInt(n, 10) || 0);
+    each(feedBells, function (b) {
+      b.setAttribute('aria-label', 'Notifications' + (n > 0 ? ', ' + n + ' unread' : ''));
+      var c = $('[data-feed-count]', b);
+      if (c) { c.textContent = String(n); c.hidden = n === 0; }
+    });
+  }
+
+  // dropExpired takes out read entries whose time in the feed is over.
+  function dropExpired() {
+    var now = new Date().getTime();
+    var emptied = false;
+    each($$('[data-feed-list] > li[data-hide-at]'), function (li) {
+      if ((parseInt(attr(li, 'data-hide-at'), 10) || 0) <= now) {
+        var list = li.parentNode;
+        remove(li);
+        if (list && !$('li', list)) { emptied = true; }
+      }
+    });
+    // An emptied list shows its empty state from the server.
+    if (emptied) { reloadFeed(); }
+  }
+
+  var feedLoading = false;
+  var feedAgain = false;
+  function reloadFeed() {
+    if (feedLoading) { feedAgain = true; return; }
+    var panelOpen = feedPanel && !feedPanel.hidden;
+    if (!panelOpen && !feedPage) { return; }
+    feedLoading = true;
+    getHTML('/notifications/list' + (feedPage ? window.location.search : ''), function (html) {
+      feedLoading = false;
+      if (html !== null) {
+        if (feedPage) { feedPage.innerHTML = html; }
+        if (feedPanel && !feedPanel.hidden && feedPanelList) { feedPanelList.innerHTML = html; }
+        dropExpired();
+      }
+      if (feedAgain) { feedAgain = false; reloadFeed(); }
+    });
+  }
+
+  function feedEvent(type, data) {
+    if (typeof data.unread === 'number') { setFeedCount(data.unread); }
+    if (type === 'feed.updated' && data['new'] && feedAnnounce) {
+      // The room and sender come from the server; textContent keeps them
+      // text. Emptying first makes a repeat announcement heard again.
+      feedAnnounce.textContent = '';
+      window.setTimeout(function () {
+        feedAnnounce.textContent = 'New activity in #' + (data.room || 'a room') + (data.sender ? ' from ' + data.sender : '') + '.';
+      }, 50);
+    }
+    // Read on another page or device: the sidebar's counts follow.
+    if (type === 'feed.read') { refreshSidebar(); }
+    reloadFeed();
+  }
+
+  function openFeed(bell) {
+    feedPanel.hidden = false;
+    feedFrom = bell;
+    each(feedBells, function (b) { b.setAttribute('aria-expanded', 'true'); });
+    reloadFeed();
+    var title = $('#feed-panel-title');
+    if (title && title.focus) { title.focus(); }
+  }
+  function closeFeed(refocus) {
+    if (!feedPanel || feedPanel.hidden) { return; }
+    feedPanel.hidden = true;
+    each(feedBells, function (b) { b.setAttribute('aria-expanded', 'false'); });
+    if (refocus && feedFrom && feedFrom.focus) { feedFrom.focus(); }
+  }
+
+  if (feedPanel && hasFetch && !feedPage) {
+    each(feedBells, function (b) {
+      b.setAttribute('aria-controls', 'feed-panel');
+      b.setAttribute('aria-expanded', 'false');
+      on(b, 'click', function (e) {
+        // Phones go to the page; so does a click that opens a new tab.
+        if (!wide() || e.metaKey || e.ctrlKey || e.shiftKey) { return; }
+        e.preventDefault();
+        if (feedPanel.hidden) { openFeed(b); } else { closeFeed(false); }
+      });
+    });
+    on($('[data-feed-close]', feedPanel), 'click', function () { closeFeed(true); });
+    on(d, 'keydown', function (e) {
+      if ((e.key === 'Escape' || e.key === 'Esc' || e.keyCode === 27) && !feedPanel.hidden) { closeFeed(true); }
+    });
+    on(d, 'click', function (e) {
+      if (feedPanel.hidden || closest(e.target, '[data-feed-panel]') || closest(e.target, '[data-feed-bell]')) { return; }
+      closeFeed(false);
+    });
+    on(window, 'resize', function () { if (!wide()) { closeFeed(false); } });
+  }
+
+  on($('[data-feed-read-all]'), 'click', function () {
+    var btn = this;
+    btn.disabled = true;
+    api('POST', '/api/v1/feed/read-all', {}, function (err, data) {
+      btn.disabled = false;
+      if (err) { return; }
+      if (data && typeof data.unread === 'number') { setFeedCount(data.unread); }
+      reloadFeed();
+      refreshSidebar();
+    });
+  });
+
+  if (feedPanel || feedPage) { window.setInterval(dropExpired, 15000); }
 
   if (live) {
     loadActiveRuns();

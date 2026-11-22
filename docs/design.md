@@ -571,6 +571,7 @@ The whole box takes the focus ring. The hint is hidden at phone width and inside
 </details>
 ```
 
+- `.feed-panel` and `.feed-list` (0030): the notifications feed. The bell (`.icon-btn.feed-bell` with a `.feed-count`) sits in `.sidebar-head`; on wide screens script opens `.feed-panel` beside the sidebar, a floating panel with `--shadow`, and on phones the bell is a link to `/notifications`. Each `.feed-entry` is one link (`.feed-link`) with the room, `New` or `Read` (`.feed-state`), the time, the senders with `.feed-why` chips (accent on `--accent-subtle` when the person was mentioned), a one-line preview and the count. `.is-read` mutes an entry.
 - `.empty`: a centered empty state. A `.prompt` line, an `.empty-title`, one sentence in `.text-muted`, then `.empty-actions`.
 - `.terminal` (`.terminal-bar`, `.terminal-dot` ×3, `.terminal-title`, `.terminal-body`): the console panel. Used on the landing and error pages only, never inside the app shell.
 - `.prompt` (prefixes `> ` in `--accent-dim`) and `.status-line` (`<b>[ OK ]</b>`, `<b class="is-warn">[ -- ]</b>`, `<b class="is-fail">[FAIL]</b>`): the console motifs. At most one per view.
@@ -607,7 +608,7 @@ Icons live in `web/static/icons/*.svg`: 16×16 view box, 1.5px stroke, round cap
 
 Do not use an external `<use href>` sprite; old Safari handles it poorly. Icons are always decorative (`aria-hidden`); the control's name comes from its text or `aria-label`.
 
-Set: `agent` (a chip, for anything done with a key), `alert`, `arrow-left`, `check`, `clock`, `copy`, `download`, `file`, `grid` (grid view), `hash` (room), `image`, `key`, `list` (list view), `lock`, `menu`, `paperclip`, `plus`, `reply` (thread), `send`, `settings`, `sign-out`, `task`, `trash`, `users`, `x`. Draw new ones on the same grid and stroke.
+Set: `agent` (a chip, for anything done with a key), `alert`, `arrow-left`, `bell` (the notifications feed), `check`, `clock`, `copy`, `download`, `file`, `grid` (grid view), `hash` (room), `image`, `key`, `list` (list view), `lock`, `menu`, `paperclip`, `plus`, `reply` (thread), `send`, `settings`, `sign-out`, `task`, `trash`, `users`, `x`. Draw new ones on the same grid and stroke.
 
 ## 6. Voice and microcopy
 

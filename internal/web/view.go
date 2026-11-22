@@ -27,6 +27,8 @@ type sidebarView struct {
 	IsAdmin bool
 	// Connect points a member with no runner yet at the one-command setup.
 	Connect bool
+	// FeedUnread is the notifications bell's number (0030), set by render.
+	FeedUnread int
 }
 
 type sideRoom struct {

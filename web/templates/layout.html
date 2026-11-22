@@ -50,13 +50,17 @@
 {{block "thread" .}}{{end}}
 </div>
 <div class="live-status" id="live-status" role="status" aria-live="polite" hidden>Reconnecting… New messages will appear when the connection is back.</div>
+{{if .Side}}{{template "feed-panel" .}}{{end}}
 </body>
 </html>{{end}}
 
 {{define "sidebar"}}<nav class="sidebar" id="sidebar" aria-label="Rooms and account">
   <div class="sidebar-head">
     {{template "brand" .}}
-    <a class="icon-btn only-phone" href="#" aria-label="Close menu" title="Close menu" data-close-sidebar>{{icon "x"}}</a>
+    <div class="sidebar-head-side">
+      {{with .Side}}<a class="icon-btn feed-bell" href="/notifications" id="feed-bell" aria-label="Notifications{{if .FeedUnread}}, {{.FeedUnread}} unread{{end}}" title="Notifications" data-feed-bell{{if eq .Section "notifications"}} aria-current="page"{{end}}>{{icon "bell"}}<span class="feed-count" aria-hidden="true" data-feed-count{{if not .FeedUnread}} hidden{{end}}>{{.FeedUnread}}</span></a>{{end}}
+      <a class="icon-btn only-phone" href="#" aria-label="Close menu" title="Close menu" data-close-sidebar>{{icon "x"}}</a>
+    </div>
   </div>
   {{template "search-box" .}}
   <div class="sidebar-scroll stack">
@@ -265,3 +269,31 @@
       {{if .Team}}<option value="team:{{.Team}}">Team {{.TeamName}}</option>{{end}}
     </select>{{end}}
   </form>{{end}}
+
+
+{{/* The notifications feed (0030). The bell is a link to /notifications;
+     on wide screens agora.js opens this panel from it instead, filled from
+     /notifications/list. New entries are announced in data-feed-announce. */}}
+{{define "feed-panel"}}<section class="feed-panel" id="feed-panel" aria-labelledby="feed-panel-title" hidden data-feed-panel>
+  <div class="feed-panel-head">
+    <h2 class="feed-panel-title" id="feed-panel-title" tabindex="-1">Notifications</h2>
+    <button class="btn btn-sm btn-ghost" type="button" data-feed-read-all>Mark all read</button>
+    <button class="icon-btn icon-btn-sm" type="button" aria-label="Close notifications" title="Close notifications" data-feed-close>{{icon "x"}}</button>
+  </div>
+  <div class="feed-panel-body" data-feed-panel-list><p class="feed-empty text-muted">Loading…</p></div>
+  <div class="feed-panel-foot"><a href="/notifications">Open the notifications page</a></div>
+</section>
+<div class="sr-only" role="status" aria-live="polite" data-feed-announce></div>{{end}}
+
+{{/* One page of feed entries: the /notifications page, the panel and live
+     updates. Takes *feedData. */}}
+{{define "feed-list"}}{{if .Entries}}<ul class="feed-list" data-feed-list>
+  {{range .Entries}}<li class="feed-entry{{if .Read}} is-read{{end}}{{if .Mentioned}} is-mention{{end}}" data-feed-id="{{.ID}}" data-room-id="{{.RoomID}}"{{if .HideAt}} data-hide-at="{{.HideAt}}"{{end}}>
+    <a class="feed-link" href="{{.URL}}">
+      <span class="feed-top"><span class="feed-room">{{icon "hash"}}<span class="truncate">{{.Room}}</span></span><span class="feed-state">{{if .Read}}Read{{else}}New{{end}}</span><time class="feed-time" datetime="{{.WhenISO}}">{{.When}}</time></span>
+      <span class="feed-who"><strong>{{.Senders}}</strong>{{range .Why}} <span class="feed-why">{{.}}</span>{{end}}</span>
+      <span class="feed-preview">{{if .Deleted}}<em class="text-faint">Message deleted</em>{{else}}{{.Preview}}{{end}}</span>
+      <span class="feed-count-line">{{.Count}}</span>
+    </a>
+  </li>
+  {{end}}</ul>{{else}}<p class="feed-empty text-muted" data-feed-list>{{if .Unread}}Nothing unread. New messages in rooms you aren’t looking at show up here.{{else}}Nothing new. When a room you’re in gets messages while you’re looking elsewhere, it shows up here.{{end}}</p>{{end}}{{end}}

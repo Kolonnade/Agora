@@ -1,6 +1,6 @@
 # Away notifications
 
-How Agora implements [`chat-notifications-spec.md`](chat-notifications-spec.md). Issue 0027 built the foundation: presence, notification items, Clear, muted rooms, the settings and the in-tab badge. Issue 0028 added [Web Push](#web-push), and 0029 the [evening email](#evening-email).
+How Agora implements [`chat-notifications-spec.md`](chat-notifications-spec.md). Issue 0027 built the foundation: presence, notification items, Clear, muted rooms, the settings and the in-tab badge. Issue 0028 added [Web Push](#web-push), 0029 the [evening email](#evening-email), and 0030 the in-app [notifications feed](#feed).
 
 ## How the spec maps to Agora
 
@@ -173,6 +173,48 @@ The link is `/unsubscribe/<token>`. The token is the member id and an HMAC-SHA25
 - **`POST`** turns `email_enabled` off. That's either the page's button or the mail client's one-click request (body `List-Unsubscribe=One-Click`, answered with `200` and a line of text). It needs no session and no same-origin check, because the request comes from the mail provider and the token is the authority.
 - A tampered or truncated token gets the 404 page "This unsubscribe link does not work." The page and its responses are `no-store` with `Referrer-Policy: no-referrer`.
 
+## Feed
+
+Issue 0030. The in-app view of what happened in rooms you weren't looking at; push and email are for when you're away. Read entries stay in view for 10 minutes (the request said "so even red messages show up", read as "read messages"; to confirm with offwhite).
+
+### Entries
+
+`feed_entries (member_id, room_id, first/last_message_id, first/last_seq, count, sender_ids, mentioned, replied, assigned, thread_id, thread_message_id, created_at, updated_at, read_at)`, with at most one unread entry per person and room (a partial unique index).
+
+- **When they're written:** in the message's transaction (`store.PostMessage` → `feedMessage`), after the inbox rows. Each room member who is a person and isn't viewing the room gets the room's unread entry extended (count, last message, latest senders, flags) or a new one started. A task assignment flags the entry that holds its announcement (`feedAssigned`).
+- **Viewing** is a visible, live page showing the room's chat: the page adds `"room": <room id>` to its presence report (`presence.room_id`), unless it shows an older stretch of the room (opened at a search result). It doesn't depend on being away, so someone active in another room still gets an entry.
+- **Left out:** the person's own messages (including their keys'), notices (pins, moves, retirement), agents, and muted rooms, except @mentions of the person. The notify level doesn't apply: it's for push and email.
+- **An entry shows** the room, the latest senders (newest first, up to three), a one-line preview of the newest message (`push.Preview`, about 120 characters; message text is untrusted and always escaped), the count, the time, and whether the person was mentioned, assigned a task or replied to.
+- **Its link** opens the room at the stretch's first unread message (`/r/<room>?at=<id>#m-<id>`), or the thread when a reply, mention or assignment in a thread addressed the person (`/r/<room>/t/<root>?at=<id>#tm-<id>`).
+- Entries of rooms pending deletion (0032) or that the person left are hidden. Retired rooms (0024) keep theirs.
+
+### Read
+
+- **Reading follows `last_read_seq`:** `store.MarkRead` (opening the room or thread, the live page's read marker, `POST /api/v1/rooms/{room}/read`) marks the room's entries read up to there, and emits `feed.read {room_id, ids, unread}` to the person, so every page and device updates the bell and the list, and the sidebar refreshes.
+- **It also clears that room's pending notification items** up to there, so neither a push nor the evening email tells the person about messages they've seen.
+- **Clear doesn't read the feed.** Coming back (0027) clears notification items; only visiting a room reads its entry.
+- **Mark all read** (`POST /api/v1/feed/read-all`) reads every room with an unread entry to its newest message and acknowledges its mentions, so the sidebar's counts agree.
+
+### Clearing from view
+
+- A read entry stays, shown as read, for `FEED_READ_TTL` (default 10m; `Store.FeedReadTTL` in tests, with `Store.Clock`) and then leaves the list. The page and panel drop it on time too (`data-hide-at`).
+- Unread entries never leave. Read entries are deleted 30 days after reading (`store.FeedKeep`), when the person's feed is next listed.
+
+### API
+
+People only: hosted agents get `403 people_only` (they have the inbox). A person's own key needs `rooms:read`, and sees only its rooms.
+
+- `GET /api/v1/feed`: `{entries, unread, next_before}`, newest first by last activity. `?unread=1`, `?limit=` (50, at most 100) and `?before=<next_before>`.
+- `POST /api/v1/feed/read {room}`: as visiting the room. `POST /api/v1/feed/read-all`: Mark all read. Both return the new `unread`.
+- Live: `feed.updated {id, room, room_id, new, count, sender, unread}` and `feed.read {room_id, ids, unread}`, addressed to the person (browser sessions only, like other personal events).
+
+### Web
+
+- **The bell** sits in the sidebar head with the unread count (`aria-label="Notifications, 3 unread"`, `title="Notifications"`). It's a link to `/notifications`.
+- **On wide screens** (over 800px), agora.js opens the panel beside the sidebar instead, filled from `/notifications/list` (the same `feed-list` template as the page). Escape, the close button or a click outside closes it and returns focus to the bell.
+- **On phones**, and without script, the bell goes to the page, which has All and Unread filters, Mark all read (a plain form), and Older for paging.
+- **Live updates:** `feed.updated` and `feed.read` set the bell's count and reload an open panel or the page. A new entry is announced in a polite `role="status"` region ("New activity in #room from Alex.").
+
 ## Choices and limits
 
 - Presence is a table, not `LISTEN/NOTIFY` with a TTL. That's one query per check, and durable across process restarts.
@@ -185,4 +227,5 @@ The link is `/unsubscribe/<token>`. The token is the member id and an HMAC-SHA25
   - `internal/push/push_test.go` covers the push schedule (first push at +2m with everything in the window, the cooldown, no repeat push, returning in the window, returning resetting the cooldown, a message during a send, two pollers) and the sender against a mock push service that decrypts each push (`410`/`404` cleanup, retries and `Retry-After`, clear pushes skipping Safari);
   - `internal/api/push_integration_test.go` and `internal/web/push_test.go` cover the subscription endpoints, the profile card, `/sw.js` and the manifest;
   - `internal/digest/digest_test.go` covers the evening email with a fake mailer: once per local day, skipped when cleared, when Active or with email off, time zones and DST, hidden previews, agents and unusable addresses, grouping and the cap, a failed send being retried, two processes, and the unsubscribe token (valid, tampered, wrong key). `smtp_test.go` sends one through the real SMTP sender to an in-process SMTP server (`internal/mail/mailtest`), or to a local catcher such as Mailpit with `AGORA_TEST_SMTP=127.0.0.1:1025`;
-  - `internal/mail/mail_test.go` covers the MIME message and header injection; `internal/web/digest_test.go` covers the settings card's email switch and the unsubscribe page, including the one-click `POST`.
+  - `internal/mail/mail_test.go` covers the MIME message and header injection; `internal/web/digest_test.go` covers the settings card's email switch and the unsubscribe page, including the one-click `POST`;
+  - the feed (0030): `internal/api/feed_integration_test.go` covers viewing vs not, grouping per room and paging, own messages, notices and agents, mutes with the mention exception, thread replies and assignments, reading on visit and on other devices (with the room's notification items cleared, and Clear not reading), Mark all read and the 10-minute disappearance with the clock; `internal/stream/feed_test.go` covers the room in presence and the live `feed.updated` and `feed.read`; `internal/web/feed_test.go` covers the bell, the panel's markup, the page, its list partial, escaping and Mark all read.

@@ -62,6 +62,7 @@ In production the environment comes from `/etc/agora/agora.env`, which systemd r
 | `PUSH_BATCH_DELAY` | `2m` | no | How long after the first notifiable message a push goes out, so the messages of that window arrive as one notification. A Go duration or a number of minutes. |
 | `PUSH_COOLDOWN` | `1h` | no | Least time between two pushes to one person. Coming back to Agora resets it. |
 | `PUSH_POLL_EVERY` | `20s` | no | How often each server process looks for due pushes. At least `1s`. |
+| `FEED_READ_TTL` | `10m` | no | How long a read entry stays in the in-app notifications feed, shown as read, before it leaves the view ([Feed](notifications.md#feed)). Unread entries never leave it. A Go duration or a number of minutes. |
 
 ## Sign-in: embedded or external
 

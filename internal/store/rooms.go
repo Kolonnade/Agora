@@ -312,11 +312,22 @@ func (s *Store) RemoveRoomMember(ctx context.Context, roomID, memberID string) e
 	})
 }
 
-// MarkRead records how far memberID has read in a room.
+// MarkRead records how far memberID has read in a room. The room's feed
+// entries read up to there are marked read, and its notification items
+// cleared (0030).
 func (s *Store) MarkRead(ctx context.Context, roomID, memberID string, seq int64) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE room_members SET last_read_seq = GREATEST(last_read_seq, LEAST($3, (SELECT last_seq FROM rooms WHERE id = $1)))
-		WHERE room_id = $1 AND member_id = $2`, roomID, memberID, seq)
-	return err
+	return s.tx(ctx, func(tx pgx.Tx) error {
+		var lastRead int64
+		err := tx.QueryRow(ctx, `UPDATE room_members SET last_read_seq = GREATEST(last_read_seq, LEAST($3, (SELECT last_seq FROM rooms WHERE id = $1)))
+			WHERE room_id = $1 AND member_id = $2 RETURNING last_read_seq`, roomID, memberID, seq).Scan(&lastRead)
+		if err == pgx.ErrNoRows {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return s.readFeed(ctx, tx, memberID, roomID, lastRead)
+	})
 }
 
 // Invite is a link that adds whoever opens it to a room.

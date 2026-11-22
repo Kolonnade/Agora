@@ -1,0 +1,28 @@
+{{define "main"}}<main class="main" id="main">
+  {{template "plain-head" .}}
+  <div class="page">
+    <div class="page-inner stack">
+      <div class="page-head page-head-flush">
+        <div>
+          <h2 class="page-title">New activity</h2>
+          <p class="page-lede">Rooms that got messages while you were looking elsewhere, newest first. Opening a room marks its entry read; read entries stay here a few minutes, then go.</p>
+        </div>
+      </div>
+      {{with .Data.Error}}<p class="field-error" role="alert">{{.}}</p>{{end}}
+      <div class="row spread feed-tools">
+        <nav class="filters" aria-label="Show">
+          <a class="filter" href="{{.Data.AllHref}}"{{if not .Data.Unread}} aria-current="true"{{end}}>All</a>
+          <a class="filter" href="{{.Data.UnreadHref}}"{{if .Data.Unread}} aria-current="true"{{end}}>Unread</a>
+        </nav>
+        <form method="post" action="/notifications/read-all" data-feed-read-all-form>
+          {{if .Data.Unread}}<input type="hidden" name="unread" value="1">{{end}}
+          <button class="btn btn-sm" type="submit">{{icon "check"}}Mark all read</button>
+        </form>
+      </div>
+      <section class="card feed-card" aria-label="Notifications" data-feed-page{{if .Data.Unread}} data-feed-unread="1"{{end}}>
+        {{template "feed-list" .Data}}
+      </section>
+      {{with .Data.Older}}<p><a class="btn btn-sm" href="{{.}}">Older</a></p>{{end}}
+    </div>
+  </div>
+</main>{{end}}

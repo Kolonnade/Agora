@@ -30,9 +30,19 @@ func (s *Store) now() time.Time {
 
 // SetPresence records one browser socket's state: visible or hidden, seen now.
 func (s *Store) SetPresence(ctx context.Context, connID, memberID string, visible bool) error {
-	_, err := s.Pool.Exec(ctx, `INSERT INTO presence (conn_id, member_id, visible, last_seen) VALUES ($1, $2, $3, $4)
-		ON CONFLICT (conn_id) DO UPDATE SET visible = EXCLUDED.visible, last_seen = EXCLUDED.last_seen`,
-		connID, memberID, visible, s.now())
+	return s.SetPresenceIn(ctx, connID, memberID, "", visible)
+}
+
+// SetPresenceIn is SetPresence for a page that shows a room's chat (roomID,
+// or "" for any other page): a person viewing a room gets no feed entries
+// for it (0030). A roomID that isn't a UUID counts as "".
+func (s *Store) SetPresenceIn(ctx context.Context, connID, memberID, roomID string, visible bool) error {
+	if !isUUID(roomID) {
+		roomID = ""
+	}
+	_, err := s.Pool.Exec(ctx, `INSERT INTO presence (conn_id, member_id, visible, last_seen, room_id) VALUES ($1, $2, $3, $4, NULLIF($5, '')::uuid)
+		ON CONFLICT (conn_id) DO UPDATE SET visible = EXCLUDED.visible, last_seen = EXCLUDED.last_seen, room_id = EXCLUDED.room_id`,
+		connID, memberID, visible, s.now(), roomID)
 	return err
 }
 

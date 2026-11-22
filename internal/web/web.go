@@ -87,7 +87,7 @@ type UI struct {
 
 // pageFiles are the templates under web/templates that are full pages. Each
 // is parsed together with layout.html.
-var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "pins", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agents_activity", "agent", "runners", "profile", "join", "invites", "connect", "teams", "team", "search", "unsubscribe"}
+var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "pins", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agents_activity", "agent", "runners", "profile", "join", "invites", "connect", "teams", "team", "search", "unsubscribe", "notifications"}
 
 // New parses the templates and fingerprints the static files.
 func New(cfg Config) (*UI, error) {
@@ -242,6 +242,9 @@ func (u *UI) Register(mux *http.ServeMux) {
 	post("/rooms", u.createRoom)
 	get("/sidebar", u.sidebarPartial)
 	get("/search", u.searchPage)
+	get("/notifications", u.notificationsPage)
+	get("/notifications/list", u.notificationsList)
+	post("/notifications/read-all", u.readAllNotifications)
 
 	get("/r/{room}", u.roomPage)
 	get("/r/{room}/t/{id}", u.threadPage)
@@ -626,6 +629,12 @@ func (u *UI) render(w http.ResponseWriter, r *http.Request, status int, name str
 	if p.Me != nil {
 		if prefs, err := u.st.Prefs(r.Context(), p.Me.ID); err == nil {
 			p.Theme, p.Appearance = prefs.Theme, prefs.Appearance
+		}
+	}
+	if p.Me != nil && p.Side != nil {
+		// The bell's number (0030).
+		if n, err := u.st.FeedUnread(r.Context(), p.Me.ID); err == nil {
+			p.Side.FeedUnread = n
 		}
 	}
 	var buf bytes.Buffer
