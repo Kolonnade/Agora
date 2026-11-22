@@ -233,7 +233,7 @@ Status flow: `open` → `in-progress` → `resolved`. **Never set `closed`** —
 ### Build / verify command for this project
 
 - `go vet ./... && go test ./...` from the repo root.
-- Web changes: also check the page in a browser. kolo runner changes: also try a real run where it matters.
+- Web changes: also check the page in a browser. Any change to layout, CSS or agora.js: run `scripts/mobile.py` against a local instance (phone-sized window, stand-in on-screen keyboard); it must pass. kolo runner changes: also try a real run where it matters.
 - Deploys: `deploy/build-release.sh --test && deploy/deploy.sh <release> --yes`, only with the owner present (see `docs/handoff.md`).
 
 ### When the subagent can't finish
