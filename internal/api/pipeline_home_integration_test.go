@@ -385,7 +385,7 @@ func TestPipelineMoveWorktree(t *testing.T) {
 		t.Fatalf("thread: %q", m.Body)
 	}
 	x.none(t, x.runner, "mac after the move back")
-	_, c := x.runOn(t, x.studio, "elliot", a)
+	el, c := x.runOn(t, x.studio, "elliot", a)
 	if c.Run.Pipeline == nil || c.Run.Pipeline.Move == nil || !c.Run.Pipeline.Move.Main || c.Run.Pipeline.Move.From != "mac" {
 		t.Fatalf("run move %+v", c.Run.Pipeline)
 	}
@@ -395,11 +395,12 @@ func TestPipelineMoveWorktree(t *testing.T) {
 	}
 
 	// A move whose branch can't be fetched starts again from main, and
-	// says why.
+	// says why. (The run ends waiting, so its end wakes nobody: 0060.)
+	el.Do("PATCH", "/api/v1/tasks/"+a.ID, map[string]any{"next": "waiting: on the move"}).Expect(t, http.StatusOK)
 	x.finishRun(t, "elliot")
 	x.b.Do("POST", move, map[string]any{"runner": "mac", "remote": "studio-box"}).Expect(t, http.StatusOK)
 	x.mention(t, a, "@elliot please go on")
-	_, c = x.runOn(t, x.runner, "elliot", a)
+	el, c = x.runOn(t, x.runner, "elliot", a)
 	if c.Run.Pipeline.Move == nil || c.Run.Pipeline.Move.Remote != "studio-box" {
 		t.Fatalf("run move %+v", c.Run.Pipeline.Move)
 	}
@@ -414,6 +415,7 @@ func TestPipelineMoveWorktree(t *testing.T) {
 	}
 
 	// Only a person, the coder's owner, moves it.
+	el.Do("PATCH", "/api/v1/tasks/"+a.ID, map[string]any{"next": "waiting: on a reply"}).Expect(t, http.StatusOK)
 	x.finishRun(t, "elliot")
 	x.mention(t, a, "@elliot one more thing")
 	elliot, _ = x.runOn(t, x.runner, "elliot", a)

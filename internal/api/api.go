@@ -20,6 +20,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/authz"
 	"github.com/Kolonnade/Agora/internal/keys"
 	"github.com/Kolonnade/Agora/internal/store"
+	"github.com/Kolonnade/Agora/internal/system1"
 )
 
 // SessionResolver returns the principal for a browser session, or nil when
@@ -77,6 +78,9 @@ type Config struct {
 	// oldest first (in a thread, the root first), and keep says which to
 	// send. An error, or nil SelectContext, sends the plain recent window.
 	SelectContext func(ctx context.Context, trigger store.Message, before []store.Message, thread bool) (keep []bool, err error)
+	// RunEndAsk is Laya, asked what should happen when a task run ends
+	// with no clear next step (0060). Nil (System 1 off) wakes the PM.
+	RunEndAsk system1.Asker
 	// ContextWindow is how many messages selection reads (CONTEXT_WINDOW,
 	// default 100); ContextRecent is the plain window sent without
 	// selection, or when it fails (CONTEXT_RECENT, default 40).

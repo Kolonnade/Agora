@@ -44,6 +44,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/mcp"
 	"github.com/Kolonnade/Agora/internal/store"
 	"github.com/Kolonnade/Agora/internal/stream"
+	"github.com/Kolonnade/Agora/internal/system1"
 	"github.com/Kolonnade/Agora/internal/testdb"
 )
 
@@ -187,6 +188,8 @@ type Options struct {
 	// OnCleared hears Clear of pushed items.
 	PushKey   string
 	OnCleared func(memberID string)
+	// RunEndAsk is Laya for run ends (0060); nil wakes the PM.
+	RunEndAsk system1.Asker
 }
 
 // Env is one wired-up Agora API over a fresh database.
@@ -243,6 +246,7 @@ func NewEnv(t testing.TB, o Options) *Env {
 		Posted:        o.Posted,
 		Guard:         o.Guard,
 		SelectContext: o.SelectContext,
+		RunEndAsk:     o.RunEndAsk,
 		ContextWindow: o.ContextWindow,
 		ContextRecent: o.ContextRecent,
 		ContextDays:   o.ContextDays,

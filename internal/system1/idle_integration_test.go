@@ -80,7 +80,8 @@ func TestIdleWakesPM(t *testing.T) {
 		t.Fatalf("working task %+v", got.Task)
 	}
 	// A recent status note: not idle, even with the run finished.
-	el.Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"status_note": "Retry loop done; tests next."}).Expect(t, http.StatusOK)
+	// The run ends waiting, so its end wakes nobody (0060).
+	el.Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"status_note": "Retry loop done; tests next.", "next": "waiting: on CI"}).Expect(t, http.StatusOK)
 	finish(runner, c)
 	b.Do("GET", "/api/v1/tasks/"+task.ID, nil).Expect(t, http.StatusOK).JSON(t, &got)
 	if got.Task.WorkingSince != nil {
@@ -95,8 +96,11 @@ func TestIdleWakesPM(t *testing.T) {
 	// finishes the run).
 	pass(25 * time.Minute)
 	b.Post(rm.Slug, "How is it going?", map[string]any{"thread_id": task.MessageID})
-	if c := claim(t, runner); c == nil || c.Run.Agent.Handle != "elliot" || c.Run.Reason != "reply" {
+	if c := openClaim(t, runner); c == nil || c.Run.Agent.Handle != "elliot" || c.Run.Reason != "reply" {
 		t.Fatalf("thread reply: %+v", c)
+	} else {
+		e.Bearer(c.Run.Token).Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"next": "waiting: on CI"}).Expect(t, http.StatusOK)
+		finish(runner, c)
 	}
 	pass(10 * time.Minute)
 	if rs := tick(); len(rs) != 0 {
@@ -208,6 +212,7 @@ func TestIdleCheckOnce(t *testing.T) {
 		t.Fatalf("elliot: %+v", c)
 	}
 	e.Bearer(c.Run.Token).Do("POST", "/api/v1/tasks/"+task.ID+"/claim", nil).Expect(t, http.StatusOK)
+	e.Bearer(c.Run.Token).Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"next": "waiting: on CI"}).Expect(t, http.StatusOK)
 	finish(runner, c)
 	for _, q := range []string{
 		`UPDATE messages SET created_at = created_at - interval '40 minutes'`,

@@ -143,12 +143,24 @@ func IdleBody(t store.IdleTeam, now time.Time) string {
 	if len(t.Tasks) > 1 {
 		what = fmt.Sprintf("%d claimed tasks have", len(t.Tasks))
 	}
-	fmt.Fprintf(&b, "@%s %s gone idle in team %s: the agent working it has had no run, status note or message in the task's thread for %s or more.\n",
-		t.PM.Handle, what, t.Slug, minutes(time.Duration(t.Minutes)*time.Minute))
+	since := minutes(time.Duration(t.Minutes)*time.Minute) + " or more"
+	for _, k := range t.Tasks {
+		if k.RunEnd {
+			since = "a while" // a run-end recheck is sooner (0060)
+		}
+	}
+	fmt.Fprintf(&b, "@%s %s gone idle in team %s: the agent working it has had no run, status note or message in the task's thread for %s.\n",
+		t.PM.Handle, what, t.Slug, since)
 	// The agents are named without an @: the check wakes only the PM.
 	for _, k := range t.Tasks {
-		fmt.Fprintf(&b, "\n- **%s** (`%s`, [thread](/r/%s/t/%s) in #%s), claimed by %s, idle for %s",
-			inert(oneLineTitle(k.Title)), shortID(k.ID), k.Room, k.MessageID, k.Room, k.Agent, minutes(now.Sub(k.Since)))
+		who := "claimed by " + k.Agent
+		if k.RunEnd {
+			// 0060: the agent's last run ended unfinished with nothing
+			// queued; checked after the team's run_end_minutes.
+			who = k.Status + ", " + k.Agent + "'s last run ended with the work unfinished"
+		}
+		fmt.Fprintf(&b, "\n- **%s** (`%s`, [thread](/r/%s/t/%s) in #%s), %s, idle for %s",
+			inert(oneLineTitle(k.Title)), shortID(k.ID), k.Room, k.MessageID, k.Room, who, minutes(now.Sub(k.Since)))
 		if note := strings.TrimSpace(k.StatusNote); note != "" {
 			fmt.Fprintf(&b, ". Status note: “%s”", inert(short(note)))
 		} else {

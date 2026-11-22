@@ -199,8 +199,11 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 	}
 
 	s.Lulls = &system1.Lulls{Store: st, Log: log, Limits: store.DefaultLimits}
+	// Laya decides unclear run ends (0060); nil (System 1 off) wakes the PM.
+	var runEndAsk system1.Asker
 	if s.System1 != nil {
 		s.Lulls.Ask, s.Lulls.Guard = s.System1.Router.Ask, s.System1.GuardPost
+		runEndAsk = s.System1.Router.Ask
 	}
 
 	var onCleared func(string)
@@ -239,6 +242,7 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 		Posted:          s.System1.Posted,
 		Guard:           s.System1.GuardPost,
 		SelectContext:   selectContext,
+		RunEndAsk:       runEndAsk,
 		ContextWindow:   c.ContextWindow,
 		ContextRecent:   c.ContextRecent,
 		ContextDays:     c.ContextDays,

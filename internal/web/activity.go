@@ -57,6 +57,35 @@ type activityRunView struct {
 	CancelAction    string
 	CancelQuestion  string
 	ResultIsFailure bool
+	// Next and Decision are a task run's next step and what Agora did
+	// when it ended, with why (0060): "continue", "woke the PM (…)".
+	Next, Decision string
+}
+
+// endActions says what Agora did when a task run ended (0060).
+var endActions = map[string]string{
+	"continue": "queued a continue run", "review": "handed on for review", "blocked": "blocked: woke the PM",
+	"waiting": "waiting", "done": "done", "wake_pm": "woke the PM", "notify_owner": "told the owner", "leave": "left it for now",
+}
+
+// decisionText is a run end's decision in words, with who decided and why.
+func decisionText(x store.ActivityRun) string {
+	if x.EndAction == "" || x.EndAction == "none" {
+		return ""
+	}
+	what := endActions[x.EndAction]
+	if what == "" {
+		what = x.EndAction
+	}
+	by := map[string]string{"laya": "Laya", "agent": "its next step", "status": "the task's status", "fallback": "fallback", "limit": "limit"}[x.EndBy]
+	if by != "" {
+		what += " (" + by
+		if x.EndReason != "" {
+			what += ": " + x.EndReason
+		}
+		what += ")"
+	}
+	return what
 }
 
 type agentActivityRow struct {
@@ -116,7 +145,8 @@ func span(d time.Duration) string {
 
 func runView(x store.ActivityRun, now time.Time) activityRunView {
 	v := activityRunView{ID: x.ID, Room: x.Room.Slug, RoomURL: "/r/" + url.PathEscape(x.Room.Slug), Trigger: x.Reason,
-		Runner: x.Runner, Waiting: waitText(x.Waiting), Result: x.Result, ResultIsFailure: x.Result == "failed"}
+		Runner: x.Runner, Waiting: waitText(x.Waiting), Result: x.Result, ResultIsFailure: x.Result == "failed",
+		Next: x.NextStep, Decision: decisionText(x)}
 	switch {
 	case x.ThreadID != nil:
 		v.LinkURL, v.LinkLabel = v.RoomURL+"/t/"+url.PathEscape(*x.ThreadID), "thread"

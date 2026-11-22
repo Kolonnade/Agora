@@ -614,8 +614,11 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 		Assignee *string `json:"assignee"`
 		// Issue links the task to a repository issue ("" unlinks, 0018).
 		Issue *string `json:"issue"`
+		// Next is the caller's run's next step (0060): continue, review,
+		// blocked: <why>, waiting: <on what> or done.
+		Next *string `json:"next"`
 	}
-	if !decode(w, r, &in) {
+	if !decode(w, r, &in) || !checkNext(w, in.Next) {
 		return
 	}
 	if in.Status != nil && !validStatus(*in.Status) {
@@ -679,6 +682,7 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 	}
 	p := principal(r)
 	held := ""
+	nextOK := in.Next != nil && a.recordNext(r.Context(), p.KeyID, t, *in.Next)
 	if in.Assignee != nil {
 		// Only someone who may post in the task's room wakes a hosted
 		// agent there, with a notice in its thread.
@@ -765,6 +769,9 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 	res := map[string]any{"task": out}
 	if held != "" {
 		res["held"] = held
+	}
+	if nextOK {
+		res["next"] = *in.Next
 	}
 	writeJSON(w, http.StatusOK, res)
 }

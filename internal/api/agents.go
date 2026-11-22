@@ -1044,6 +1044,10 @@ func (a *API) writeClaim(w http.ResponseWriter, r *http.Request, c *store.Claime
 	var taskID *string
 	if task != nil {
 		taskID = &task.ID
+		// What the run's end is decided about (0060).
+		if err := a.st.MarkRunTask(ctx, c.Run.ID, task.ID); err != nil {
+			a.log.Warn("run task", "run", c.Run.ID, "err", err)
+		}
 	}
 	if sel.Messages == nil {
 		sel.Messages = []store.Message{}
@@ -1394,6 +1398,11 @@ func (a *API) runnerFinish(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		a.fail(w, r, err)
 		return
+	}
+	// A task run's end decides what happens next (0060).
+	a.runEnded(context.WithoutCancel(r.Context()), run)
+	if cur, err := a.st.RunByID(r.Context(), run.ID); err == nil {
+		run = cur
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"run": run})
 }

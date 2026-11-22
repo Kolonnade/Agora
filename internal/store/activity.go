@@ -125,6 +125,12 @@ type ActivityRun struct {
 	Worker      *RunnerWorker `json:"worker,omitempty"`
 	// Waiting says why a queued run has not started (Wait*).
 	Waiting string `json:"waiting,omitempty"`
+	// NextStep, EndAction, EndReason and EndBy are a task run's next step
+	// and what the server did when it ended (0060).
+	NextStep  string `json:"next_step,omitempty"`
+	EndAction string `json:"end_action,omitempty"`
+	EndReason string `json:"end_reason,omitempty"`
+	EndBy     string `json:"end_by,omitempty"`
 
 	agentID  string
 	member   bool // the viewer is a member of the room
@@ -134,7 +140,8 @@ type ActivityRun struct {
 const activityRunCols = `x.id, x.agent_id, x.status, x.reason, r.id, r.slug, r.name, x.message_id, x.thread_id, x.created_at, x.started_at,
 	x.finished_at, x.error, x.reply_message_id IS NOT NULL, COALESCE(x.runner_key_id::text, ''),
 	COALESCE(CASE WHEN u.name <> '' THEN u.name ELSE u.hostname END, ''),
-	EXISTS (SELECT 1 FROM room_members rm WHERE rm.room_id = x.room_id AND rm.member_id = $2)`
+	EXISTS (SELECT 1 FROM room_members rm WHERE rm.room_id = x.room_id AND rm.member_id = $2),
+	x.next_step, x.end_action, x.end_reason, x.end_by`
 
 const activityRunFrom = ` FROM agent_runs x JOIN rooms r ON r.id = x.room_id LEFT JOIN runners u ON u.key_id = x.runner_key_id`
 
@@ -146,7 +153,8 @@ func (s *Store) activityRuns(ctx context.Context, query string, args ...any) ([]
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (ActivityRun, error) {
 		var x ActivityRun
 		err := r.Scan(&x.ID, &x.agentID, &x.Status, &x.Reason, &x.Room.ID, &x.Room.Slug, &x.Room.Name, &x.MessageID, &x.ThreadID, &x.CreatedAt,
-			&x.StartedAt, &x.FinishedAt, &x.Error, &x.hasReply, &x.RunnerKeyID, &x.Runner, &x.member)
+			&x.StartedAt, &x.FinishedAt, &x.Error, &x.hasReply, &x.RunnerKeyID, &x.Runner, &x.member,
+			&x.NextStep, &x.EndAction, &x.EndReason, &x.EndBy)
 		return x, err
 	})
 }

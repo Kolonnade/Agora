@@ -33,6 +33,11 @@ type Team struct {
 	// and nobody has noted or written in the task's thread, for this long,
 	// the PM is woken to check on it (0 turns that off).
 	IdleMinutes int `json:"idle_minutes"`
+	// MaxContinues: automatic continue runs in a row on one task before
+	// the PM is woken instead; RunEndMinutes: how soon the idle check
+	// looks at a task whose last run ended unfinished (0060).
+	MaxContinues  int `json:"max_continues"`
+	RunEndMinutes int `json:"run_end_minutes"`
 	// RetireAfterDays: a work room is retired automatically once every
 	// task it was opened for is done or cancelled and it has been quiet
 	// this many days (0 turns that off, the default).
@@ -80,7 +85,8 @@ type TeamMember struct {
 const teamSelect = `SELECT t.id, t.slug, t.name, t.owner_id, t.created_at, tm.role,
 	(SELECT count(*) FROM team_members x WHERE x.team_id = t.id),
 	(SELECT count(*) FROM tasks k WHERE k.team_id = t.id AND k.status NOT IN ('done', 'cancelled')),
-	t.pm_id, pm.handle, t.lull_minutes, t.lull_woke_at, t.idle_minutes, t.retire_after_days, t.context_days, t.context_messages, t.pipeline, tm.can_instruct
+	t.pm_id, pm.handle, t.lull_minutes, t.lull_woke_at, t.idle_minutes, t.retire_after_days, t.context_days, t.context_messages, t.pipeline, tm.can_instruct,
+	t.max_continues, t.run_end_minutes
 	FROM teams t JOIN team_members tm ON tm.team_id = t.id AND tm.member_id = $1
 	LEFT JOIN members pm ON pm.id = t.pm_id`
 
@@ -92,7 +98,8 @@ func (s *Store) teamsWhere(ctx context.Context, q querier, where string, args ..
 	teams, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Team, error) {
 		var t Team
 		err := r.Scan(&t.ID, &t.Slug, &t.Name, &t.OwnerID, &t.CreatedAt, &t.Role, &t.MemberCount, &t.OpenTasks,
-			&t.PMID, &t.PM, &t.LullMinutes, &t.LullWokeAt, &t.IdleMinutes, &t.RetireAfterDays, &t.ContextDays, &t.ContextMessages, &t.Pipeline, &t.CanInstruct)
+			&t.PMID, &t.PM, &t.LullMinutes, &t.LullWokeAt, &t.IdleMinutes, &t.RetireAfterDays, &t.ContextDays, &t.ContextMessages, &t.Pipeline, &t.CanInstruct,
+			&t.MaxContinues, &t.RunEndMinutes)
 		t.Rooms = []TeamRoom{}
 		return t, err
 	})

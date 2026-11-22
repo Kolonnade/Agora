@@ -558,17 +558,24 @@ type Run struct {
 	CreatedAt      time.Time  `json:"created_at"`
 	StartedAt      *time.Time `json:"started_at"`
 	FinishedAt     *time.Time `json:"finished_at"`
+	// The run's next step and what the server did when it ended (0060):
+	// NextStep is what the agent gave with update_task; EndAction,
+	// EndReason and EndBy the decision ("" when none was made).
+	NextStep  string `json:"next_step,omitempty"`
+	EndAction string `json:"end_action,omitempty"`
+	EndReason string `json:"end_reason,omitempty"`
+	EndBy     string `json:"end_by,omitempty"`
 }
 
 const runCols = `x.id, x.agent_id, m.handle, x.room_id, r.slug, x.message_id, x.thread_id, x.reason, x.status, x.attempts,
-	x.reply_message_id, x.error, x.created_at, x.started_at, x.finished_at`
+	x.reply_message_id, x.error, x.created_at, x.started_at, x.finished_at, x.next_step, x.end_action, x.end_reason, x.end_by`
 
 const runFrom = ` FROM agent_runs x JOIN members m ON m.id = x.agent_id JOIN rooms r ON r.id = x.room_id`
 
 func scanRun(row pgx.Row) (Run, error) {
 	var x Run
 	err := row.Scan(&x.ID, &x.AgentID, &x.AgentHandle, &x.RoomID, &x.Room, &x.MessageID, &x.ThreadID, &x.Reason, &x.Status, &x.Attempts,
-		&x.ReplyMessageID, &x.Error, &x.CreatedAt, &x.StartedAt, &x.FinishedAt)
+		&x.ReplyMessageID, &x.Error, &x.CreatedAt, &x.StartedAt, &x.FinishedAt, &x.NextStep, &x.EndAction, &x.EndReason, &x.EndBy)
 	return x, notFound(err)
 }
 
@@ -927,7 +934,7 @@ func (s *Store) RunsInRoom(ctx context.Context, roomID string, active bool, limi
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (RoomRun, error) {
 		var x RoomRun
 		err := r.Scan(&x.ID, &x.AgentID, &x.AgentHandle, &x.RoomID, &x.Room, &x.MessageID, &x.ThreadID, &x.Reason, &x.Status, &x.Attempts,
-			&x.ReplyMessageID, &x.Error, &x.CreatedAt, &x.StartedAt, &x.FinishedAt, &x.Agent.ID, &x.Agent.Handle, &x.Agent.Name, &x.Agent.Avatar, &x.Agent.Kind)
+			&x.ReplyMessageID, &x.Error, &x.CreatedAt, &x.StartedAt, &x.FinishedAt, &x.NextStep, &x.EndAction, &x.EndReason, &x.EndBy, &x.Agent.ID, &x.Agent.Handle, &x.Agent.Name, &x.Agent.Avatar, &x.Agent.Kind)
 		return x, err
 	})
 }

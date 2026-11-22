@@ -28,6 +28,10 @@ type IdleTask struct {
 	// State sums up the task and that activity; the PM is woken once per
 	// state. Before is the state recorded when the PM was last woken.
 	State, Before string
+	// RunEnd: the agent's last run ended with the task unfinished and
+	// nothing queued (0060), so the task is checked after the team's
+	// run_end_minutes, and may be open again.
+	RunEnd bool
 }
 
 // IdleTeam is a team with idle tasks the PM has not been woken about.
@@ -53,14 +57,16 @@ type IdleTeam struct {
 func (s *Store) IdleTeams(ctx context.Context, now time.Time) ([]IdleTeam, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT t.id, t.slug, t.name, t.owner_id, p.id, p.handle, p.name, g.role, t.idle_minutes,
 		k.id, a.id, a.handle, GREATEST(k.claimed_at, k.status_note_at, lr.at, lm.at),
-		COALESCE(lr.id, ''), COALESCE(lm.id, ''), k.idle_state
+		COALESCE(lr.id, ''), COALESCE(lm.id, ''), k.idle_state, k.run_end_agent_id IS NOT NULL
 		FROM teams t
 		JOIN members p ON p.id = t.pm_id AND p.status = 'active'
 		JOIN agents g ON g.member_id = p.id
 		JOIN team_members tp ON tp.team_id = t.id AND tp.member_id = p.id
-		JOIN tasks k ON k.team_id = t.id AND k.status IN ('claimed', 'changes_requested')
+		JOIN tasks k ON k.team_id = t.id AND (k.status IN ('claimed', 'changes_requested') OR (k.status = 'open' AND k.run_end_agent_id IS NOT NULL))
 		JOIN rooms r ON r.id = k.room_id AND r.status = 'active' AND r.retired_at IS NULL
-		JOIN members a ON a.id = k.claimed_member_id
+		JOIN members a ON a.id = COALESCE(k.claimed_member_id, k.run_end_agent_id)
+		CROSS JOIN LATERAL (SELECT CASE WHEN k.run_end_agent_id IS NOT NULL AND t.run_end_minutes > 0 THEN t.run_end_minutes
+			ELSE t.idle_minutes END AS mins) w
 		JOIN agents ag ON ag.member_id = a.id
 		JOIN messages ann ON ann.id = k.message_id
 		LEFT JOIN LATERAL (SELECT x.id::text AS id, COALESCE(x.finished_at, x.started_at, x.created_at) AS at
@@ -69,9 +75,9 @@ func (s *Store) IdleTeams(ctx context.Context, now time.Time) ([]IdleTeam, error
 			WHERE m.room_id = k.room_id AND (m.id = COALESCE(ann.thread_id, ann.id) OR m.thread_id = COALESCE(ann.thread_id, ann.id))
 			  AND m.deleted_at IS NULL AND m.author_id <> p.id AND NOT (m.via_key_id IS NULL AND m.via_label = ANY($2))
 			ORDER BY m.created_at DESC LIMIT 1) lm ON true
-		WHERE t.idle_minutes > 0
+		WHERE w.mins > 0
 		  AND NOT EXISTS (SELECT 1 FROM agent_runs x WHERE x.agent_id = a.id AND x.status IN ('queued', 'running'))
-		  AND GREATEST(k.claimed_at, k.status_note_at, lr.at, lm.at) <= $1::timestamptz - make_interval(mins => t.idle_minutes)
+		  AND GREATEST(k.claimed_at, k.status_note_at, lr.at, lm.at) <= $1::timestamptz - make_interval(mins => w.mins)
 		ORDER BY t.id, k.claimed_at`, now, CheckLabels)
 	if err != nil {
 		return nil, err
@@ -82,11 +88,12 @@ func (s *Store) IdleTeams(ctx context.Context, now time.Time) ([]IdleTeam, error
 		agent            string
 		since            time.Time
 		run, msg, before string
+		runEnd           bool
 	}
 	rs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (row, error) {
 		var x row
 		err := r.Scan(&x.team.ID, &x.team.Slug, &x.team.Name, &x.team.OwnerID, &x.team.PM.ID, &x.team.PM.Handle, &x.team.PM.Name,
-			&x.team.PM.Role, &x.team.Minutes, &x.taskID, &x.agentID, &x.agent, &x.since, &x.run, &x.msg, &x.before)
+			&x.team.PM.Role, &x.team.Minutes, &x.taskID, &x.agentID, &x.agent, &x.since, &x.run, &x.msg, &x.before, &x.runEnd)
 		return x, err
 	})
 	if err != nil {
@@ -101,7 +108,7 @@ func (s *Store) IdleTeams(ctx context.Context, now time.Time) ([]IdleTeam, error
 		if len(ts) == 0 {
 			continue
 		}
-		k := IdleTask{Task: ts[0], AgentID: x.agentID, Agent: x.agent, Since: x.since, Before: x.before}
+		k := IdleTask{Task: ts[0], AgentID: x.agentID, Agent: x.agent, Since: x.since, Before: x.before, RunEnd: x.runEnd}
 		k.State = idleState(k.Task, x.agentID, x.run, x.msg)
 		if k.State == x.before {
 			continue // the PM was woken about it, and nothing changed

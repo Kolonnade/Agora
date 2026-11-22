@@ -32,7 +32,7 @@ const PipelineLabel = "pipeline"
 
 // CheckLabels are the via labels of the server's checks. Their messages,
 // like the PM's own, are not news: they never count as a change.
-var CheckLabels = []string{LullLabel, IdleLabel, FreeLabel, JobLabel}
+var CheckLabels = []string{LullLabel, IdleLabel, FreeLabel, JobLabel, RunEndLabel}
 
 // WaitingStatuses are the task statuses that wait for someone to pick
 // them up: open (nobody has it), blocked (someone must unblock it), and

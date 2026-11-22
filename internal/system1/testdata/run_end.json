@@ -1,0 +1,146 @@
+{
+ "note": "Run ends (0060). by: code (the next step or the task's status decides) or laya (Laya decides). The first three are the 2026-11-21 runs in #agora-updates that stopped mid-task.",
+ "cases": [
+  {
+   "id": "elliot-0056",
+   "by": "laya",
+   "want": "continue",
+   "agent": "elliot",
+   "status": "claimed",
+   "end": "limit",
+   "error": "claude timed out after 30m0s",
+   "status_note": "Milestone 1 of ~6 done: kolo doctor and pipeline check. Next: --json output for every command.",
+   "final": "Milestone 1 is in (kolo doctor, pipeline check). I planned this as ~6 runs; next I add --json to every command."
+  },
+  {
+   "id": "james-0053",
+   "by": "laya",
+   "want": "continue",
+   "agent": "james",
+   "status": "open",
+   "end": "ok",
+   "status_note": "Task files written; tests and docs left.",
+   "final": "Pausing at the run limit. The task files are written and pass; the next run adds them to the tests and the docs."
+  },
+  {
+   "id": "dennis-0052",
+   "by": "code",
+   "want": "blocked",
+   "person": true,
+   "agent": "dennis",
+   "status": "blocked",
+   "end": "ok",
+   "status_note": "Blocked: the sandbox can't reach Postgres over the /tmp socket or read .env.dev, and there is no headless browser.",
+   "final": "I can't run the integration tests here: the sandbox can't reach Postgres over /tmp and can't read .env.dev. Setting the task blocked."
+  },
+  {
+   "id": "james-0053-explicit",
+   "by": "code",
+   "want": "continue",
+   "agent": "james",
+   "status": "open",
+   "end": "ok",
+   "final": "Task files written; the next run adds tests and docs.\n\nNext: continue"
+  },
+  {
+   "id": "dennis-0052-explicit",
+   "by": "code",
+   "want": "blocked",
+   "person": true,
+   "agent": "dennis",
+   "status": "claimed",
+   "end": "ok",
+   "next": "blocked: needs access to .env.dev and a Postgres reachable from the sandbox"
+  },
+  {
+   "id": "review-ready",
+   "by": "code",
+   "want": "review",
+   "agent": "elliot",
+   "status": "claimed",
+   "end": "ok",
+   "final": "All done and verify.sh passes.\n\nNext: review"
+  },
+  {
+   "id": "waiting-ci",
+   "by": "code",
+   "want": "waiting",
+   "agent": "elliot",
+   "status": "claimed",
+   "end": "ok",
+   "next": "waiting: on the reviewer's answer about the schema"
+  },
+  {
+   "id": "handed-on",
+   "by": "code",
+   "want": "none",
+   "agent": "elliot",
+   "status": "needs_build",
+   "end": "ok",
+   "final": "Committed; set the task to needs_build."
+  },
+  {
+   "id": "done-contradicts",
+   "by": "laya",
+   "want": "wake_pm",
+   "agent": "elliot",
+   "status": "claimed",
+   "end": "ok",
+   "next": "done",
+   "status_note": "Fixed the retry loop; ready for someone to check.",
+   "final": "Fixed the retry loop and the test passes. Ready for someone to look at it."
+  },
+  {
+   "id": "asked-question",
+   "by": "laya",
+   "want": "leave",
+   "agent": "kit",
+   "status": "claimed",
+   "end": "ok",
+   "status_note": "Waiting on Brennan: which region for the bucket?",
+   "final": "Brennan, should the bucket be in us-west-2 or eu-central-1? I'll set it up as soon as you say."
+  },
+  {
+   "id": "needs-secret",
+   "by": "laya",
+   "want": "notify_owner",
+   "agent": "kit",
+   "status": "claimed",
+   "end": "ok",
+   "status_note": "Deploy script ready; no deploy key on this machine.",
+   "final": "The deploy script is ready but I don't have the deploy key, and I can't create one. Someone with access needs to add it."
+  },
+  {
+   "id": "crash",
+   "by": "laya",
+   "want": "continue",
+   "agent": "elliot",
+   "status": "claimed",
+   "end": "error",
+   "error": "claude exited with status 1: API overloaded",
+   "status_note": "Half the handlers converted.",
+   "final": ""
+  },
+  {
+   "id": "cap",
+   "by": "code",
+   "want": "wake_pm",
+   "agent": "elliot",
+   "status": "claimed",
+   "end": "ok",
+   "next": "continue",
+   "continues": 6
+  },
+  {
+   "id": "two-errors",
+   "by": "code",
+   "want": "wake_pm",
+   "agent": "elliot",
+   "status": "claimed",
+   "end": "error",
+   "error": "exit status 1",
+   "next": "continue",
+   "errors": 2
+  }
+ ]
+}

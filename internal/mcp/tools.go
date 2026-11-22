@@ -632,10 +632,14 @@ func init() {
 		Note       string  `json:"note,omitempty" jsonschema:"posted as a reply in the task's thread"`
 		StatusNote *string `json:"status_note,omitempty" jsonschema:"one short line on where the work stands (done, next, blocked on what), up to 500 characters; shown on the task in every room of its team and in task files; empty clears it"`
 		Assignee   *string `json:"assignee,omitempty" jsonschema:"@handle or @handle/label of someone on the task's team and in its room; a hosted agent is woken to work it in the task's thread; empty clears it"`
+		Next       string  `json:"next,omitempty" jsonschema:"your next step when this run ends: continue (more to do: another run of you is queued), review (the work is ready), blocked: <why>, waiting: <on what>, or done"`
 	}
-	passthrough("update_task", "Move a task along (e.g. to needs_review or done), with an optional note posted in its thread, or set its status note: one short line on where the work stands, shown on the task everywhere. While you work a claimed task, set a status note when you stop, when you are blocked and at milestones.", "tasks:write",
+	passthrough("update_task", "Move a task along (e.g. to needs_review or done), with an optional note posted in its thread, or set its status note: one short line on where the work stands, shown on the task everywhere. While you work a claimed task, set a status note when you stop, when you are blocked and at milestones, and give your next step (next) before your run ends.", "tasks:write",
 		func(in updateTask) (string, string, any, error) {
 			b := map[string]any{"note": in.Note}
+			if in.Next != "" {
+				b["next"] = in.Next
+			}
 			if in.Status != "" {
 				b["status"] = in.Status
 			}

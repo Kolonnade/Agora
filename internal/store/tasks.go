@@ -459,6 +459,8 @@ func (s *Store) UpdateTask(ctx context.Context, id string, u TaskUpdate) (Task, 
 				status_note = COALESCE($5, status_note),
 				status_note_at = CASE WHEN $5::text IS NULL THEN status_note_at WHEN $5 = '' THEN NULL ELSE now() END,
 				status_note_by = CASE WHEN $5::text IS NULL THEN status_note_by WHEN $5 = '' THEN NULL ELSE NULLIF($6, '')::uuid END,
+				run_end_agent_id = CASE WHEN $2::text IS NOT NULL AND $2 <> status THEN NULL ELSE run_end_agent_id END,
+				run_end_at = CASE WHEN $2::text IS NOT NULL AND $2 <> status THEN NULL ELSE run_end_at END,
 				updated_at = now()
 			WHERE id = $1 RETURNING room_id`, id, u.Status, u.Title, u.Body, u.StatusNote, u.NoteBy, u.Issue, u.MergeCommit).Scan(&roomID)
 		if isUnique(err) {

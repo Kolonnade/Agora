@@ -113,9 +113,11 @@ echo '{"type":"result","is_error":false,"result":"Done.","session_id":"sess-1"}'
 		b.Do("GET", "/api/v1/tasks/"+id, nil).Expect(t, http.StatusOK).JSON(t, &out)
 		return out.Task
 	}
+	// The latest notice, before any line about the run's end (0060).
 	lastNotice := func(task store.Task) string {
 		var body string
-		if err := e.Pool.QueryRow(ctx, `SELECT body FROM messages WHERE thread_id = $1 ORDER BY seq DESC LIMIT 1`, task.MessageID).Scan(&body); err != nil {
+		if err := e.Pool.QueryRow(ctx, `SELECT body FROM messages WHERE thread_id = $1 AND via_label <> $2 ORDER BY seq DESC LIMIT 1`,
+			task.MessageID, store.RunEndLabel).Scan(&body); err != nil {
 			t.Fatal(err)
 		}
 		return body

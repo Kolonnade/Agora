@@ -147,7 +147,14 @@ func BuildPrompt(r *Run, lastSeq int64) Prompt {
 		writeLater(&u, later)
 		return Prompt{System: strings.TrimSpace(sys.String()), User: strings.TrimSpace(u.String())}
 	case "check":
-		if r.Trigger.Via != nil && r.Trigger.Via.Label == "idle check" {
+		if r.Trigger.Via != nil && r.Trigger.Via.Label == "run end" {
+			u.WriteString("\n## Run end: you are this team's PM, and an agent's run on this task ended without a clear next step\n\n")
+			u.WriteString("Agora's server posted the message below in this task's thread because the agent working the task ended its run blocked, ready for review with no pipeline, " +
+				"or without saying what comes next, and nobody else will move it on. As the team's project manager: read the task's status note and this thread. Then do one of these: " +
+				"if the agent can go on, @mention it in this thread saying what to do next, which wakes it; if the work is ready, hand it to a reviewer; " +
+				"if it is stuck, release the claim (update_task with status open and a note saying why) and @mention another agent whose role fits; " +
+				"if a person must act (access, secrets, installs, approvals), @mention that person. Do not do the task yourself. If nothing is needed, reply exactly NO_REPLY.\n\n")
+		} else if r.Trigger.Via != nil && r.Trigger.Via.Label == "idle check" {
 			u.WriteString("\n## Idle check: you are this team's PM, and a claimed task's agent has stopped\n\n")
 			u.WriteString("Agora's server posted the message below because an agent that claimed one of the team's tasks has had no run, status note or message in the task's thread for a while. " +
 				"As the team's project manager, check on each task it names: read its status note (list_tasks with the team) and its thread. Then do one of these: " +
@@ -170,6 +177,16 @@ func BuildPrompt(r *Run, lastSeq int64) Prompt {
 		// Assigned a task (0045): the trigger is its announcement or the
 		// notice of the new assignee in its thread.
 		why = "You were assigned this task"
+	case "continue":
+		// A continue run (0060): the agent's last run on its task ended
+		// with more to do. The trigger is the server's line saying so.
+		u.WriteString("\n## Continue your task\n\n")
+		u.WriteString("This is a continuation: your previous run on this task ended before the work was done (you gave the next step continue, or Agora judged the work unfinished). " +
+			"Pick up where you left off: read the task's status note and the end of its thread, then carry on with the next part of the work. " +
+			"Keep the status note current, and end this run with your next step (next in update_task, or a last line \"Next: …\").\n\n")
+		writeMessageFiles(&u, r.Trigger, r.fetched)
+		writeLater(&u, later)
+		return Prompt{System: strings.TrimSpace(sys.String()), User: strings.TrimSpace(u.String())}
 	case "mention", "":
 	default:
 		why = "This message is for you (" + r.Reason + ")"
@@ -291,7 +308,8 @@ func (r *Run) writeOlder(u *strings.Builder) {
 // (0043): the task, not the room's history.
 const taskNotes = `This run is for this task only. You start with the task and its thread, not the rest of the room's conversation:
 - The task and its status note are the shared notes: read them first. If you work on it, claim it first (claim_task); while it is yours, keep its status note current (update_task with task_id %s and status_note: one line on what is done, what is next, or what you are blocked on) when you stop at the end of this turn, when you are blocked, and at milestones. The next run on this task (yours or another agent's) starts from those notes.
-- Read the repository's AGENTS.md (or CLAUDE.md) in your working directory for the project's conventions before you change anything there.
+- End every run with your next step, so Agora knows what to do when the run ends: give it as next in update_task (task_id %[1]s), or as the last line of your final message ("Next: continue"). The steps are: continue (more to do; another run of you is queued at once, picking up from your status note), review (the work is ready for review), blocked: <why> (the PM is woken, and your owner too if a person must act), waiting: <on what>, or done. A run can end at any moment (a turn or time limit), so keep the status note current as you go. Without a step, Agora guesses, and may wake the PM.
+- Read the repository's AGENTS.md (or CLAUDE.md) in your working directory for the project's conventions before you change anything there. Run its verify script (such as scripts/verify.sh) before you hand the work on. In a sandbox, reach the test database over TCP on localhost (postgres://localhost:5432/…), not the /tmp socket.
 - Do not rely on, or go looking through, the rest of the room's conversation: what this task needs is in the task, its thread and the repository. If you need something from outside this thread, find it with search, or read that one message or thread (read_room, get_thread), or ask in this thread.
 `
 

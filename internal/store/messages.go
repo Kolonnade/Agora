@@ -254,6 +254,9 @@ type Post struct {
 	Assign string
 	// TaskID is the task Announce or Assign is about, once it is stored.
 	TaskID string
+	// Continue: Assign's wake is a continue run on the task (0060), with
+	// reason "continue" instead of "assignment".
+	Continue bool
 }
 
 // Limits on agents waking agents.
@@ -667,7 +670,11 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 		if aid, owner, policy, ok, err := agentIn(`m.id = $1`, p.Assign); err != nil {
 			return false, false, nil, nil, err
 		} else if ok {
-			if err := wake(aid, owner, policy, "assignment"); err != nil {
+			reason := "assignment"
+			if p.Continue {
+				reason = "continue"
+			}
+			if err := wake(aid, owner, policy, reason); err != nil {
 				return false, false, nil, nil, err
 			}
 		}
@@ -734,7 +741,9 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 		}
 		add(recipient{memberID: mid, keyID: kid, reason: "mention"})
 	}
-	if parentAuthor != "" {
+	// A server check in a thread (a run end's PM wake, 0060) wakes only
+	// whom it mentions, not the thread's agents.
+	if parentAuthor != "" && !p.Check {
 		// A reply in a thread an agent started wakes it; so does a person's
 		// reply in a thread an agent has answered in.
 		aid, owner, policy, isAgent, err := agentIn(`m.id = $1`, parentAuthor)
@@ -814,7 +823,7 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 				} else if ok {
 					room, msg, thread, task = handoff.roomID, handoff.messageID, handoff.root, handoff.taskID
 				}
-			case p.Announce || r.reason == "assignment":
+			case p.Announce || r.reason == "assignment" || r.reason == "continue":
 				// A run on a task's announcement, or an assignment, is in
 				// the task's thread (0045).
 				if thread == "" {

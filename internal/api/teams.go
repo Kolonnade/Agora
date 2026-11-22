@@ -177,6 +177,11 @@ func (a *API) updateTeam(w http.ResponseWriter, r *http.Request) {
 		PM          *string `json:"pm"` // an agent's handle; "" clears it
 		LullMinutes *int    `json:"lull_minutes"`
 		IdleMinutes *int    `json:"idle_minutes"`
+		// MaxContinues and RunEndMinutes tune run ends (0060): automatic
+		// continues in a row on a task before the PM is woken instead, and
+		// how soon a task left unfinished is checked.
+		MaxContinues  *int `json:"max_continues"`
+		RunEndMinutes *int `json:"run_end_minutes"`
 		// RetireAfterDays: retire a work room once its tasks are all done
 		// or cancelled and it has been quiet this many days (0 is off).
 		RetireAfterDays *int `json:"retire_after_days"`
@@ -211,6 +216,14 @@ func (a *API) updateTeam(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.IdleMinutes != nil && (*in.IdleMinutes < 0 || *in.IdleMinutes > 1440) {
 		bad(w, "idle_minutes must be 0 (off) to 1440")
+		return
+	}
+	if in.MaxContinues != nil && (*in.MaxContinues < 0 || *in.MaxContinues > 50) {
+		bad(w, "max_continues must be 0 (no automatic continues) to 50")
+		return
+	}
+	if in.RunEndMinutes != nil && (*in.RunEndMinutes < 0 || *in.RunEndMinutes > 1440) {
+		bad(w, "run_end_minutes must be 0 (off: the idle minutes apply) to 1440")
 		return
 	}
 	if in.RetireAfterDays != nil && (*in.RetireAfterDays < 0 || *in.RetireAfterDays > 365) {
@@ -248,6 +261,12 @@ func (a *API) updateTeam(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.IdleMinutes != nil {
 		if err := a.st.SetTeamIdle(r.Context(), t.ID, *in.IdleMinutes); err != nil {
+			a.fail(w, r, err)
+			return
+		}
+	}
+	if in.MaxContinues != nil || in.RunEndMinutes != nil {
+		if err := a.st.SetTeamRunEnd(r.Context(), t.ID, in.MaxContinues, in.RunEndMinutes); err != nil {
 			a.fail(w, r, err)
 			return
 		}

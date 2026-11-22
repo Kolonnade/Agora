@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Kolonnade/Agora/internal/keys"
 	"github.com/Kolonnade/Agora/internal/store"
@@ -115,5 +116,22 @@ func TestAgentActivityPage(t *testing.T) {
 	w = e.post("/agents/runs/"+c.Run.ID+"/cancel", e.alex, url.Values{})
 	if w.Header().Get("Location") != "/agents/activity?done=finished" {
 		t.Fatalf("cancel again: %d %s", w.Code, w.Header().Get("Location"))
+	}
+}
+
+// A task run's end shows its next step and what Agora did, with why
+// (0060).
+func TestActivityRunEnd(t *testing.T) {
+	v := runView(store.ActivityRun{Status: "done", Result: "done", NextStep: "continue", EndAction: "continue", EndBy: "agent",
+		EndReason: "the agent's next step: continue"}, time.Now())
+	if v.Next != "continue" || v.Decision != "queued a continue run (its next step: the agent's next step: continue)" {
+		t.Fatalf("view %+v", v)
+	}
+	v = runView(store.ActivityRun{Status: "done", EndAction: "wake_pm", EndBy: "fallback", EndReason: "no next step, and Laya is not available"}, time.Now())
+	if v.Decision != "woke the PM (fallback: no next step, and Laya is not available)" {
+		t.Fatalf("decision %q", v.Decision)
+	}
+	if v := runView(store.ActivityRun{Status: "done", EndAction: "none"}, time.Now()); v.Decision != "" {
+		t.Fatalf("none: %q", v.Decision)
 	}
 }
