@@ -45,15 +45,31 @@ const ev = async expr => {
 };
 const settle = () => ev('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 150))))');
 
-// The stand-in keyboard. window.__kb(px) opens a keyboard px tall (0
-// closes it); window.__kb(0, scale) pinch-zooms instead.
+// The stand-in keyboard. window.__kb(px, {shrink, pan}) opens a keyboard
+// px tall (0 closes it). Safari does it in more than one way, and the page
+// must cope with each:
+//   shrink: window.innerHeight shrinks to the visible height as well;
+//   pan:    instead of scrolling the page, Safari moves the visible area
+//           down over the layout (visualViewport.offsetTop = px), which
+//           leaves the top of the page above the screen.
+// window.__kb(0, {scale}) pinch-zooms instead.
 const fakeViewport = `(() => {
-  const t = new EventTarget(); let h = innerHeight, s = 1;
+  // The real window height, read when asked: at document start the
+  // device size may not be applied yet.
+  const d0 = Object.getOwnPropertyDescriptor(window, 'innerHeight');
+  const full = () => d0 && d0.get ? d0.get.call(window) : document.documentElement.clientHeight;
+  const t = new EventTarget(); let kb = 0, s = 1, top = 0, shrink = false;
+  const vh = () => (full() - kb) / s;
   const g = v => ({ get: v, configurable: true });
-  Object.defineProperties(t, { height: g(() => h), width: g(() => innerWidth / s), scale: g(() => s),
-    offsetTop: g(() => 0), offsetLeft: g(() => 0), pageTop: g(() => scrollY), pageLeft: g(() => scrollX) });
+  Object.defineProperties(t, { height: g(vh), width: g(() => innerWidth / s), scale: g(() => s),
+    offsetTop: g(() => top), offsetLeft: g(() => 0), pageTop: g(() => scrollY + top), pageLeft: g(() => scrollX) });
   Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => t });
-  window.__kb = (px, scale) => { s = scale || 1; h = (innerHeight - (px || 0)) / s; t.dispatchEvent(new Event('resize')); };
+  Object.defineProperty(window, 'innerHeight', { configurable: true, get: () => shrink ? Math.round(vh()) : full() });
+  window.__kb = (px, o) => {
+    o = o || {}; s = o.scale || 1; kb = px || 0;
+    shrink = !!(o.shrink && px); top = o.pan && px ? px : 0;
+    t.dispatchEvent(new Event('resize')); if (o.pan) t.dispatchEvent(new Event('scroll'));
+  };
   window.__vvScroll = () => t.dispatchEvent(new Event('scroll'));
 })();`;
 
@@ -115,28 +131,40 @@ try {
   check(g.last && g.last.bottom <= g.composer.top + 1, 'the newest message sits above the composer', { last: g.last, composer: g.composer, text: g.lastText });
   writeFileSync(join(tmpdir(), 'agora-mobile-1.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'));
 
-  console.log('keyboard opens');
-  await ev(`(() => { const t = document.querySelector('form.composer textarea'); t.focus(); return true; })()`);
-  // iOS Safari scrolls the page to bring the focused field into view
-  // before the keyboard has finished opening; then the viewport resizes.
-  await ev(`(() => { const se = document.scrollingElement || document.documentElement; se.scrollTop = 300; window.dispatchEvent(new Event('scroll')); window.__vvScroll(); return true; })()`);
-  await ev(`window.__kb(${KEYBOARD})`); await settle();
-  g = await ev(geometry);
   const visible = H - KEYBOARD;
-  check(g.focused === 'TEXTAREA', 'the composer has focus', g.focused);
-  check(g.composer.bottom <= visible + 1, `the composer sits above the keyboard (bottom ≤ ${visible})`, g.composer);
-  check(g.composer.bottom >= visible - 80, 'the composer sits right above the keyboard, not floating higher', g.composer);
-  check(g.input.top >= 0 && g.input.height > 0, 'the text field can be seen', g.input);
-  check(g.scrollTop === 0, 'the page is back at the top (the header is not pushed off)', g.scrollTop);
-  check(g.header && g.header.top >= 0, 'the room header is on screen', g.header);
-  check(g.last && g.last.bottom <= g.composer.top + 1 && g.last.bottom > 0, 'the newest message is still in view above the composer', { last: g.last, composer: g.composer });
-  writeFileSync(join(tmpdir(), 'agora-mobile-2.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'));
+  const ways = [
+    ['keyboard opens (the layout keeps its height)', {}],
+    ['keyboard opens (Safari also shrinks innerHeight)', { shrink: true }],
+    ['keyboard opens (Safari pans the visible area instead of scrolling)', { pan: true }],
+    ['keyboard opens (shrinks innerHeight and pans)', { shrink: true, pan: true }],
+  ];
+  for (const [title, o] of ways) {
+    console.log(title);
+    await ev(`(() => { const t = document.querySelector('form.composer textarea'); t.focus(); return true; })()`);
+    // iOS Safari scrolls the page to bring the focused field into view
+    // before the keyboard has finished opening; then the viewport resizes.
+    await ev(`(() => { const se = document.scrollingElement || document.documentElement; se.scrollTop = 300; window.dispatchEvent(new Event('scroll')); window.__vvScroll(); return true; })()`);
+    await ev(`window.__kb(${KEYBOARD}, ${JSON.stringify(o)})`); await settle();
+    g = await ev(geometry);
+    // What is on screen: the visible area's box, in layout coordinates.
+    const top = o.pan ? KEYBOARD : 0, bottom = top + visible;
+    check(g.focused === 'TEXTAREA', 'the composer has focus', g.focused);
+    check(g.input.top >= top && g.input.bottom <= bottom + 1, 'the text being typed is on screen, not under the keyboard', { input: g.input, screen: [top, bottom] });
+    check(g.composer.bottom <= bottom + 1, `the whole composer sits above the keyboard`, { composer: g.composer, screen: [top, bottom] });
+    check(g.composer.bottom >= bottom - 80, 'the composer sits right above the keyboard, not floating higher', { composer: g.composer, screen: [top, bottom] });
+    check(g.scrollTop === 0, 'the page itself is not scrolled', g.scrollTop);
+    check(g.header && g.header.top >= top - 1, 'the room header is on screen', { header: g.header, screen: [top, bottom] });
+    check(g.last && g.last.bottom <= g.composer.top + 1 && g.last.bottom > top, 'the newest message is still in view above the composer', { last: g.last, composer: g.composer });
+    if (!o.shrink && !o.pan) writeFileSync(join(tmpdir(), 'agora-mobile-2.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'));
+    if (o.shrink && o.pan) break; // the last way stays open for the typing check
+    await ev(`(() => { document.activeElement.blur(); window.__kb(0); return true; })()`); await settle();
+  }
 
   console.log('typing a long message with the keyboard open');
   await send('Input.insertText', { text: Array.from({ length: 30 }, (_, i) => 'line ' + (i + 1)).join('\n') });
   await settle();
   g = await ev(geometry);
-  check(g.composer.bottom <= visible + 1 && g.composer.top >= 0, 'the grown composer still fits above the keyboard', g.composer);
+  check(g.composer.bottom <= KEYBOARD + visible + 1 && g.composer.top >= KEYBOARD, 'the grown composer still fits above the keyboard', g.composer);
   check(g.input.height <= Math.round(visible * 0.4) + 4, 'the text field grows to at most 40% of the visible height', g.input);
   await ev(`(() => { const t = document.querySelector('form.composer textarea'); t.value = ''; t.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
 
@@ -148,7 +176,7 @@ try {
   check(g.scrollTop === 0, 'the page does not scroll', g.scrollTop);
 
   console.log('pinch zoom');
-  await ev('window.__kb(0, 2)'); await settle();
+  await ev('window.__kb(0, { scale: 2 })'); await settle();
   g = await ev(geometry);
   check(g.shell && g.shell.height === H, 'zooming in does not shrink the shell', g.shell);
   await ev('window.__kb(0)'); await settle();
