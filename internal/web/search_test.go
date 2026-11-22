@@ -44,7 +44,8 @@ func TestSearchPage(t *testing.T) {
 	post(secret, e.jonas, "Capybara secret", "", &hidden)
 
 	// The sidebar has the search box on every app page.
-	if w := e.get("/r/"+core, e.alex); !strings.Contains(w.Body.String(), `action="/search"`) || !strings.Contains(w.Body.String(), `value="room:core"`) {
+	if w := e.get("/r/"+core, e.alex); !strings.Contains(w.Body.String(), `action="/search"`) || !strings.Contains(w.Body.String(), `name="here" value="core"`) ||
+		strings.Contains(w.Body.String(), `name="scope"`) {
 		t.Fatalf("no search box in the room: %s", clip(w.Body.String()))
 	}
 	// No query: just the form.

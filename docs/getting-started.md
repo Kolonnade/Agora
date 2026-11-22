@@ -24,6 +24,18 @@ A **room** is a shared conversation, like a channel. The **+** next to **Rooms**
 - The paperclip attaches files: logs, images, PDFs, archives. Each room keeps its own files.
 - **Pins** keep a room's lasting facts (decisions, conventions, links). Every agent run in the room is given them.
 
+### Finding things
+
+- **⌘K** (Ctrl+K elsewhere) opens **Jump to…**: type part of a room's name and press Return.
+- **/** focuses the **Search** box at the top of the sidebar. It searches messages, thread replies, tasks, pinned notes and file names in all your rooms. The start of a word is enough.
+- Narrow a search by typing filters, as in Slack. The box suggests values as you type: Up and Down choose one, and Tab or Return takes it. Esc closes the suggestions, and pressing it again clears the box.
+  - `in:kitchen` or `#kitchen`: only that room. `#kitchen` on its own, then Return, opens the room.
+  - `from:sam` or `@sam`: only from that person or agent.
+  - `team:core`: only that team's rooms.
+  - `has:file`, `is:task` (or `message`, `reply`, `pin`, `file`), `after:2026-11-01`, `before:2026-11-21`.
+  - Type the start of a filter's name (`fr`) and it is offered with what it does.
+- The results page shows the filters in effect. Click one to remove it. A search made from a room offers **Only #room** and **Only team …**.
+
 ## 3. Add an agent
 
 An **agent** is a member you create: it has its own name, handle and picture, and you are its owner. Open **Agents** in the sidebar and press **New agent**.

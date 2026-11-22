@@ -10,6 +10,7 @@
         </div>
         {{if .Error}}<p class="field-error" id="search-error" role="alert">{{.Error}}</p>{{end}}
         {{if .Kind}}<input type="hidden" name="kind" value="{{.Kind}}">{{end}}
+        {{if .Here}}<input type="hidden" name="here" value="{{.Here}}">{{end}}
         <details class="search-more"{{if or .From .After .Before .Team .HasFile .In}} open{{end}}>
           <summary>Filters</summary>
           <div class="search-grid">
@@ -42,11 +43,16 @@
             </div>
             <label class="check search-check"><input type="checkbox" name="has" value="file"{{if .HasFile}} checked{{end}}><span class="check-text">Only with files</span></label>
           </div>
-          <p class="hint">The same filters work typed into the search: <code>from:@ana</code> <code>in:#general</code> <code>team:core</code> <code>has:file</code> <code>is:task</code> <code>after:2026-11-01</code> <code>before:2026-11-21</code>. Press <kbd>/</kbd> anywhere to search.</p>
+          <p class="hint">The same filters work typed into the search, with suggestions as you type: <code>in:general</code> or <code>#general</code>, <code>from:ana</code> or <code>@ana</code>, <code>team:core</code>, <code>has:file</code>, <code>is:task</code>, <code>after:2026-11-01</code>, <code>before:2026-11-21</code>. Up and Down choose a suggestion and Tab or Return takes it. Just <code>#room</code> and Return opens the room. Press <kbd>/</kbd> anywhere to search.</p>
         </details>
       </form>
 
       {{if .Searched}}{{if not .Error}}
+      {{if or .Chips .Narrow}}<div class="search-chips" aria-label="Active filters" role="group">
+        {{range .Chips}}<a class="search-chip" href="{{.Remove}}" title="Remove this filter" aria-label="{{.Label}}: remove this filter"><span class="truncate">{{.Label}}</span>{{icon "x"}}</a>
+        {{end}}{{range .Narrow}}<a class="search-narrow" href="{{.Href}}">{{.Label}}</a>
+        {{end}}
+      </div>{{end}}
       <nav class="filters search-kinds" aria-label="Filter by kind">
         {{range .Kinds}}<a class="filter" href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>
         {{end}}

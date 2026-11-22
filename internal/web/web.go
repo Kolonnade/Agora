@@ -248,6 +248,7 @@ func (u *UI) Register(mux *http.ServeMux) {
 	post("/rooms", u.createRoom)
 	get("/sidebar", u.sidebarPartial)
 	get("/search", u.searchPage)
+	get("/search/suggest", u.searchSuggest)
 	get("/jump", u.jumpPage)
 	get("/notifications", u.notificationsPage)
 	get("/notifications/list", u.notificationsList)

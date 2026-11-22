@@ -453,6 +453,301 @@
   // open dialog follows it.
   function jumpRefresh() { if (jumpIsOpen()) { jumpRender(); } }
 
+  // ── search autocomplete (0070) ─────────────────────────────────────────
+  // The sidebar's search box and the search page's field suggest what the
+  // word at the cursor could be, like Slack: in: or # a room (the
+  // switcher's rooms and ranking above, from the sidebar on the page),
+  // from: or @ a person or agent and team: a team (one small request,
+  // /search/suggest, the first time the field gets focus), has:, is: and
+  // order: their values, after: and before: a date, and the start of a
+  // word the operators it could begin. Up and Down choose, Tab or Return
+  // takes the suggestion, Esc closes the list and then clears the field.
+  // A field holding just "#room" opens the room on Return.
+  var SEARCH_OPS = [
+    ['in', 'Only in a room'],
+    ['from', 'Only from a person or agent'],
+    ['team', 'Only in a team’s rooms'],
+    ['has', 'Only messages with files'],
+    ['is', 'Only messages, replies, tasks, pins or files'],
+    ['after', 'On or after a date'],
+    ['before', 'Before a date'],
+    ['order', 'Newest first or best match']
+  ];
+  var SEARCH_VALUES = {
+    has: [['file', 'Has a file attached']],
+    is: [['message', 'Messages'], ['reply', 'Thread replies'], ['task', 'Tasks'], ['pin', 'Pinned notes'], ['file', 'Files']],
+    order: [['newest', 'Newest first'], ['relevance', 'Best match first']]
+  };
+  var suggestData = null, suggestLoading = false, suggestWaiting = [];
+  function suggestLoad(cb) {
+    if (suggestData) { if (cb) { cb(); } return; }
+    if (cb) { suggestWaiting.push(cb); }
+    if (suggestLoading) { return; }
+    suggestLoading = true;
+    getHTML('/search/suggest', function (t) {
+      var data = null;
+      try { data = t ? JSON.parse(t) : null; } catch (e) { data = null; }
+      suggestData = data && data.people ? data : { people: [], teams: [] };
+      suggestLoading = false;
+      var w = suggestWaiting;
+      suggestWaiting = [];
+      each(w, function (f) { f(); });
+    });
+  }
+  // suggestRank orders items by the switcher's match tiers (jumpTier) on
+  // the given fields, then by the first field.
+  function suggestRank(items, q, fields) {
+    q = jumpFold(q);
+    var out = [];
+    each(items || [], function (it) {
+      var t = 4;
+      for (var i = 0; i < fields.length; i++) { t = Math.min(t, jumpTier(jumpFold(it[fields[i]]), q)); }
+      if (t < 4) { out.push({ it: it, tier: t, key: jumpFold(it[fields[0]]) }); }
+    });
+    out.sort(function (a, b) {
+      if (a.tier !== b.tier) { return a.tier - b.tier; }
+      return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+    });
+    var res = [];
+    each(out, function (o) { res.push(o.it); });
+    return res;
+  }
+  function suggestQuote(s) { return /[\s"]/.test(s) ? '"' + s.replace(/"/g, '') + '"' : s; }
+  function suggestToday() {
+    var t = new Date();
+    function p(n) { return n < 10 ? '0' + n : String(n); }
+    return t.getFullYear() + '-' + p(t.getMonth() + 1) + '-' + p(t.getDate());
+  }
+
+  var suggestN = 0;
+  function suggestAttach(input) {
+    var anchor = input.parentNode;
+    var id = 'suggest-' + (++suggestN);
+    var list = d.createElement('div');
+    list.className = 'suggest';
+    list.id = id;
+    list.hidden = true;
+    list.setAttribute('role', 'listbox');
+    list.setAttribute('aria-label', 'Search suggestions');
+    anchor.className += ' suggest-anchor';
+    anchor.appendChild(list);
+    input.setAttribute('role', 'combobox');
+    input.setAttribute('aria-autocomplete', 'list');
+    input.setAttribute('aria-expanded', 'false');
+    input.setAttribute('aria-controls', id);
+    var st = { rows: [], sel: -1, start: 0, end: 0, closed: false };
+
+    // The word at the cursor: [start, end) in the field.
+    function token() {
+      var v = input.value;
+      var caret = typeof input.selectionStart === 'number' ? input.selectionStart : v.length;
+      var s = caret, e = caret;
+      while (s > 0 && !/\s/.test(v.charAt(s - 1))) { s--; }
+      while (e < v.length && !/\s/.test(v.charAt(e))) { e++; }
+      return { start: s, end: e, text: v.slice(s, caret) };
+    }
+    function roomRows(q) {
+      var rows = [];
+      each(jumpRank(jumpRooms(), q, jumpRecent()).slice(0, 8), function (r) {
+        rows.push({ group: 'Rooms', main: '#' + r.slug, desc: r.name !== r.slug ? r.name : (r.team || ''),
+          retired: r.retired, insert: 'in:' + suggestQuote(r.slug) + ' ', href: r.href });
+      });
+      return rows;
+    }
+    function personRows(q) {
+      var rows = [];
+      each(suggestRank(suggestData.people, q, ['handle', 'name']).slice(0, 8), function (p) {
+        rows.push({ group: 'People and agents', main: '@' + p.handle, desc: p.name + (p.agent ? ' · agent' : ''),
+          insert: 'from:' + suggestQuote(p.handle) + ' ' });
+      });
+      return rows;
+    }
+    function teamRows(q) {
+      var rows = [];
+      each(suggestRank(suggestData.teams, q, ['slug', 'name']).slice(0, 8), function (t) {
+        rows.push({ group: 'Teams', main: t.slug, desc: t.name, insert: 'team:' + suggestQuote(t.slug) + ' ' });
+      });
+      return rows;
+    }
+    // rowsFor is the suggestions for the word w, and whether the first is
+    // chosen already (not for operator names: Return still searches).
+    function rowsFor(w) {
+      var m = /^([a-zA-Z]+):(.*)$/.exec(w);
+      var c = w.charAt(0), rows = [], pre = true;
+      if (c === '#') {
+        rows = roomRows(w.slice(1));
+      } else if (c === '@') {
+        if (!suggestData) { suggestLoad(render); return { rows: [], pre: true }; }
+        rows = personRows(w.slice(1));
+      } else if (m) {
+        var op = m[1].toLowerCase(), val = m[2].replace(/^"/, '');
+        if (op === 'in') {
+          rows = roomRows(val.replace(/^#/, ''));
+        } else if (op === 'from' || op === 'team') {
+          if (!suggestData) { suggestLoad(render); return { rows: [], pre: true }; }
+          rows = op === 'from' ? personRows(val.replace(/^@/, '')) : teamRows(val);
+        } else if (SEARCH_VALUES[op]) {
+          each(SEARCH_VALUES[op], function (pair) {
+            if (jumpFold(pair[0]).indexOf(jumpFold(val)) === 0) {
+              rows.push({ group: op + ':', main: pair[0], desc: pair[1], insert: op + ':' + pair[0] + ' ' });
+            }
+          });
+        } else if (op === 'after' || op === 'before' || op === 'on') {
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(val)) {
+            rows.push({ group: op + ':', main: 'YYYY-MM-DD', desc: 'a date; today is ' + suggestToday(), insert: op + ':' + suggestToday() + ' ' });
+          }
+        }
+      } else if (/^[a-zA-Z]+$/.test(w)) {
+        each(SEARCH_OPS, function (o) {
+          if (o[0].indexOf(w.toLowerCase()) === 0 && o[0] !== w.toLowerCase()) {
+            rows.push({ group: 'Search options', main: o[0] + ':', desc: o[1], insert: o[0] + ':', again: true });
+          }
+        });
+        pre = false;
+      }
+      return { rows: rows, pre: pre };
+    }
+    function close() {
+      list.hidden = true;
+      input.setAttribute('aria-expanded', 'false');
+      input.removeAttribute('aria-activedescendant');
+      st.rows = [];
+      st.sel = -1;
+    }
+    function isOpen() { return !list.hidden; }
+    function render() {
+      if (st.closed || d.activeElement !== input) { close(); return; }
+      var t = token();
+      st.start = t.start;
+      st.end = t.end;
+      var r = t.text ? rowsFor(t.text) : { rows: [], pre: false };
+      st.rows = r.rows;
+      while (list.firstChild) { list.removeChild(list.firstChild); }
+      if (!r.rows.length) { close(); return; }
+      var group = null, box = null, gi = 0;
+      each(r.rows, function (row, i) {
+        if (row.group !== group) {
+          group = row.group;
+          box = d.createElement('div');
+          box.setAttribute('role', 'group');
+          var head = d.createElement('div');
+          head.className = 'suggest-head';
+          head.id = id + '-g' + (gi++);
+          head.setAttribute('role', 'presentation');
+          head.textContent = group;
+          box.setAttribute('aria-labelledby', head.id);
+          box.appendChild(head);
+          list.appendChild(box);
+        }
+        var o = d.createElement('div');
+        o.id = id + '-opt-' + i;
+        o.className = 'suggest-row' + (row.retired ? ' is-retired' : '');
+        o.setAttribute('role', 'option');
+        o.suggestIndex = i;
+        var main = d.createElement('span');
+        main.className = 'suggest-main';
+        main.textContent = row.main;
+        o.appendChild(main);
+        if (row.desc) {
+          var desc = d.createElement('span');
+          desc.className = 'suggest-desc';
+          desc.textContent = row.desc;
+          o.appendChild(desc);
+        }
+        if (row.retired) { var tag = d.createElement('span'); tag.className = 'tag'; tag.textContent = 'Retired'; o.appendChild(tag); }
+        box.appendChild(o);
+      });
+      var foot = d.createElement('p');
+      foot.className = 'suggest-foot hide-phone';
+      foot.setAttribute('aria-hidden', 'true');
+      foot.textContent = '↑↓ to choose, Tab or Return to take' +
+        (r.rows[0].href && /^\s*#\S*\s*$/.test(input.value) ? ', Return opens the room' : '') + ', Esc to close';
+      list.appendChild(foot);
+      list.hidden = false;
+      input.setAttribute('aria-expanded', 'true');
+      select(r.pre ? 0 : -1);
+    }
+    function select(i) {
+      var n = st.rows.length;
+      if (i === -2) { i = n - 1; } // up from the top wraps to the last
+      st.sel = (!n || i < 0) ? -1 : i % n; // -1: nothing chosen
+      each($$('.suggest-row', list), function (o) {
+        var on_ = o.suggestIndex === st.sel;
+        o.setAttribute('aria-selected', on_ ? 'true' : 'false');
+        o.className = o.className.replace(/\s*is-selected/g, '') + (on_ ? ' is-selected' : '');
+        if (on_) {
+          var lt = o.offsetTop, lb = lt + o.offsetHeight;
+          if (lt < list.scrollTop) { list.scrollTop = lt; } else if (lb > list.scrollTop + list.clientHeight) { list.scrollTop = lb - list.clientHeight; }
+        }
+      });
+      if (st.sel >= 0) { input.setAttribute('aria-activedescendant', id + '-opt-' + st.sel); } else { input.removeAttribute('aria-activedescendant'); }
+    }
+    function accept(i) {
+      var row = st.rows[i];
+      if (!row) { return; }
+      var v = input.value;
+      var before = v.slice(0, st.start), rest = v.slice(st.end);
+      if (/\s$/.test(row.insert)) { rest = rest.replace(/^\s+/, ''); }
+      input.value = before + row.insert + rest;
+      var caret = before.length + row.insert.length;
+      try { input.setSelectionRange(caret, caret); } catch (e) {}
+      if (row.again) { render(); } else { close(); }
+    }
+    function go(i, newTab) {
+      var row = st.rows[i];
+      close();
+      if (newTab) { window.open(row.href, '_blank'); return; }
+      window.location.href = row.href;
+    }
+    on(input, 'focus', function () { suggestLoad(null); });
+    on(input, 'input', function () { st.closed = false; render(); });
+    on(input, 'blur', close);
+    on(input, 'click', function () { if (!st.closed) { render(); } });
+    on(input, 'keydown', function (e) {
+      var k = e.key || '';
+      if (e.isComposing) { return; }
+      if (k === 'ArrowDown' || k === 'Down') {
+        e.preventDefault();
+        if (!isOpen()) { st.closed = false; render(); if (isOpen() && st.sel < 0) { select(0); } return; }
+        select(st.sel + 1);
+      } else if (k === 'ArrowUp' || k === 'Up') {
+        if (!isOpen()) { return; }
+        e.preventDefault();
+        select(st.sel <= 0 ? -2 : st.sel - 1); // -2 wraps to the last
+      } else if (k === 'Enter' || e.keyCode === 13) {
+        if (!isOpen() || st.sel < 0) { return; }
+        e.preventDefault();
+        var row = st.rows[st.sel];
+        if (row.href && /^\s*#\S*\s*$/.test(input.value)) { go(st.sel, e.metaKey || e.ctrlKey); return; }
+        accept(st.sel);
+      } else if (k === 'Tab' && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) {
+        if (!isOpen() || !st.rows.length) { return; }
+        e.preventDefault();
+        accept(st.sel >= 0 ? st.sel : 0);
+      } else if (k === 'Escape' || k === 'Esc' || e.keyCode === 27) {
+        // Close the list first, then clear the field.
+        if (isOpen()) {
+          e.preventDefault(); e.stopPropagation();
+          st.closed = true;
+          close();
+        } else if (input.value) {
+          e.preventDefault(); e.stopPropagation();
+          input.value = '';
+        }
+      }
+    });
+    on(list, 'mousedown', function (e) { e.preventDefault(); }); // keep focus in the field
+    on(list, 'mousemove', function (e) {
+      var o = closest(e.target, '.suggest-row');
+      if (o && o.suggestIndex !== st.sel) { select(o.suggestIndex); }
+    });
+    on(list, 'click', function (e) {
+      var o = closest(e.target, '.suggest-row');
+      if (o) { accept(o.suggestIndex); }
+    });
+  }
+  each($$('[data-search-input], [data-search-page-input]'), suggestAttach);
+
   // ── copy buttons ───────────────────────────────────────────────────────
   each($$('[data-copy]'), function (btn) {
     on(btn, 'click', function () {

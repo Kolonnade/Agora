@@ -80,6 +80,10 @@ func ParseSearch(s string) (SearchQuery, error) {
 			words = append(words, tok)
 			continue
 		}
+		// in:"a value" (the search box quotes a value with spaces, 0070).
+		if len(val) >= 2 && val[0] == '"' && val[len(val)-1] == '"' {
+			val = val[1 : len(val)-1]
+		}
 		var err error
 		switch strings.ToLower(key) {
 		case "from":
@@ -176,6 +180,10 @@ func SearchDate(s string, next bool) (*time.Time, error) {
 	}
 	return &t, nil
 }
+
+// SearchTokens splits a query as ParseSearch does: on spaces, keeping
+// "quoted phrases" and op:"quoted values" whole.
+func SearchTokens(s string) []string { return searchTokens(s) }
 
 // searchTokens splits on spaces, keeping "quoted phrases" (and -"phrases")
 // as one token with their quotes.
@@ -654,6 +662,21 @@ func (s *Store) SearchRoomIDs(ctx context.Context, memberID string) ([]string, e
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// SearchPeople lists the active people and agents who share an active room
+// with memberID, and memberID, by name: the search box's from: and @
+// suggestions (0070).
+func (s *Store) SearchPeople(ctx context.Context, memberID string) ([]Member, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT `+memberColsFor("m")+`, true FROM members m
+		WHERE m.status = 'active' AND (m.id = $1 OR EXISTS (
+			SELECT 1 FROM room_members a JOIN room_members b ON b.room_id = a.room_id JOIN rooms r ON r.id = a.room_id
+			WHERE a.member_id = $1 AND b.member_id = m.id AND r.status = 'active'))
+		ORDER BY lower(m.name), m.handle`, memberID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Member, error) { return scanMember(r) })
 }
 
 // IsBadSearch reports whether err is the caller's mistake.

@@ -310,17 +310,14 @@
           </div>
         </div>{{end}}
 
-{{/* The sidebar's search box (0026): a plain GET form; / or ⌘K focuses it.
-     In a room it can search just that room or its team. */}}
+{{/* The sidebar's search box (0026): a plain GET form; / focuses it.
+     Filters are typed (in:, from:, #room…) with autocomplete from agora.js
+     (0070). In a room it sends here=, so the results page can offer
+     "Only this room" and "Only this team". */}}
 {{define "search-box"}}<form class="side-search" role="search" method="get" action="/search">
     <label class="sr-only" for="side-search-q">Search</label>
-    <div class="side-search-box">{{icon "search"}}<input class="side-search-input" id="side-search-q" type="search" name="q" placeholder="Search" autocomplete="off" data-search-input><kbd class="side-search-key hide-phone" aria-hidden="true">/</kbd></div>
-    {{with .Room}}<label class="sr-only" for="side-search-scope">Search in</label>
-    <select class="select select-sm side-search-scope" id="side-search-scope" name="scope">
-      <option value="">All rooms</option>
-      <option value="room:{{.Slug}}">#{{.Slug}}</option>
-      {{if .Team}}<option value="team:{{.Team}}">Team {{.TeamName}}</option>{{end}}
-    </select>{{end}}
+    <div class="side-search-box">{{icon "search"}}<input class="side-search-input" id="side-search-q" type="search" name="q" placeholder="Search, or #room" autocomplete="off" autocapitalize="off" spellcheck="false" data-search-input><kbd class="side-search-key hide-phone" aria-hidden="true">/</kbd></div>
+    {{with .Room}}<input type="hidden" name="here" value="{{.Slug}}">{{end}}
   </form>{{end}}
 
 
