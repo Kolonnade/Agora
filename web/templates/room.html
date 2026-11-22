@@ -32,6 +32,14 @@
   </header>
   <ol class="msg-list" aria-label="Thread messages" aria-live="polite" aria-relevant="additions" data-thread-list>
     <li class="thread-root"><ol>{{template "msg-li" .Root}}</ol></li>
+    {{if .Jobs}}<li class="thread-jobs"><details class="task-jobs">
+      <summary>Pipeline jobs · {{len .Jobs}}</summary>
+      <ol class="task-job-list">{{range .Jobs}}<li class="task-job">
+        <div class="task-job-head"><span class="pill {{.Pill}}">{{.Status}}</span> <strong>{{.Kind}}</strong> <span class="text-muted">for @{{.Agent}}'s runner · <time datetime="{{.WhenISO}}">{{.When}}</time>{{if gt .Attempt 1}} · attempt {{.Attempt}}{{end}}{{if .Took}} · took {{.Took}}{{end}}{{if .Commit}} · commit <span class="mono">{{.Commit}}</span>{{end}}</span></div>
+        {{if .Output}}<details class="task-job-more"><summary>Output</summary><pre class="task-job-pre"><code>{{.Output}}</code></pre></details>{{end}}
+        {{if .Diff}}<details class="task-job-more"><summary>Diff</summary><pre class="task-job-pre"><code>{{.Diff}}</code></pre></details>{{end}}
+      </li>{{end}}</ol>
+    </details></li>{{end}}
     <li class="day" role="separator" data-reply-count>{{.Count}}</li>
     {{if .Earlier}}{{template "earlier" .}}{{end}}
     {{range .Replies}}{{template "msg-item" .}}{{end}}

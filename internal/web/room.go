@@ -9,6 +9,8 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/Kolonnade/Agora/internal/assets"
 	"github.com/Kolonnade/Agora/internal/store"
@@ -44,6 +46,83 @@ type threadData struct {
 	Count         string
 	RoomURL       string
 	Composer      composerData
+	// Jobs are the pipeline's build and merge jobs of the root's task
+	// (0050), oldest first.
+	Jobs []jobView
+}
+
+// jobView is a pipeline job in a task's thread.
+type jobView struct {
+	Kind, Status, Pill  string
+	Agent, Commit       string
+	When, WhenISO, Took string
+	Attempt             int
+	Output, Diff        string
+	Waiting             bool // queued or running
+}
+
+// jobPill is the pill class of a job's status.
+func jobPill(status string) string {
+	switch status {
+	case "queued", "running":
+		return "pill-" + status
+	case store.JobPassed:
+		return "pill-done"
+	case "cancelled":
+		return "pill-cancelled"
+	}
+	return "pill-blocked" // failed, conflict, error
+}
+
+// maxJobText bounds a job's output or diff on the page; GET
+// /api/v1/tasks/{id}/jobs has all of it.
+const maxJobText = 20000
+
+// clipJobText keeps a long output's end (where a build says what failed),
+// or a long diff's start.
+func clipJobText(s string, end bool) string {
+	if len(s) <= maxJobText {
+		return s
+	}
+	if end {
+		s = s[len(s)-maxJobText:]
+		for len(s) > 0 && !utf8.RuneStart(s[0]) {
+			s = s[1:]
+		}
+		return "…\n" + s
+	}
+	s = s[:maxJobText]
+	for len(s) > 0 && !utf8.RuneStart(s[len(s)-1]) {
+		s = s[:len(s)-1]
+	}
+	if len(s) > 0 && !utf8.ValidString(s) {
+		s = s[:len(s)-1] // a rune cut at its start byte
+	}
+	return s + "\n… (cut here)"
+}
+
+// taskJobs loads the jobs of a task for its thread.
+func (u *UI) taskJobs(ctx context.Context, v *viewer, taskID string) []jobView {
+	js, err := u.st.TaskJobs(ctx, taskID)
+	if err != nil {
+		return nil
+	}
+	now := v.Now.In(v.Loc)
+	out := make([]jobView, 0, len(js))
+	for _, j := range js {
+		jv := jobView{Kind: j.Kind, Status: j.Status, Pill: jobPill(j.Status), Agent: j.Agent, Attempt: j.Attempt,
+			When: ago(j.CreatedAt.In(v.Loc), now), WhenISO: j.CreatedAt.UTC().Format(time.RFC3339),
+			Output: clipJobText(strings.TrimSpace(j.Output), true), Diff: clipJobText(strings.TrimSpace(j.Diff), false),
+			Waiting: j.Status == "queued" || j.Status == "running"}
+		if len(j.Commit) >= 8 {
+			jv.Commit = j.Commit[:8]
+		}
+		if j.ClaimedAt != nil && j.FinishedAt != nil {
+			jv.Took = duration(j.FinishedAt.Sub(*j.ClaimedAt).Round(time.Second))
+		}
+		out = append(out, jv)
+	}
+	return out
 }
 
 type composerData struct {
@@ -222,6 +301,9 @@ func (u *UI) thread(r *http.Request, v *viewer, rc *roomContext, id string) (*th
 	}
 	for _, m := range replies {
 		td.Replies = append(td.Replies, b.build(m))
+	}
+	if td.Root.Task != nil {
+		td.Jobs = u.taskJobs(r.Context(), v, td.Root.Task.ID)
 	}
 	if hasEarlier {
 		td.EarlierBefore = replies[0].Seq

@@ -46,7 +46,7 @@
               <td data-label="Runner"><div><span class="runner{{if .Online}} is-online{{end}}"><span class="dot" aria-hidden="true"></span><strong>{{.Name}}</strong></span><div class="text-muted text-sm">{{if ne .Host .Name}}<span class="mono">{{.Host}}</span> · {{end}}key <span class="mono">{{.Label}}</span></div></div></td>
               <td data-label="Last seen"><time class="nowrap" datetime="{{.SeenISO}}">{{if .Online}}online{{else}}{{.Seen}}{{end}}</time></td>
               <td data-label="CLIs">{{if .Runtimes}}<span class="tag-list">{{range .Runtimes}}<span class="tag mono">{{.}}</span>{{end}}</span>{{else}}<span class="text-muted">none found</span>{{end}}</td>
-              <td data-label="kolo"><span class="mono text-sm">{{if .Version}}{{.Version}}{{else}}–{{end}}</span>{{if .Concurrency}}<div class="text-muted text-sm">up to {{.Concurrency}} at once</div>{{end}}{{range .Draining}}<div class="text-sm"><a href="/agents/activity">worker <span class="mono">{{.}}</span> draining</a></div>{{end}}</td>
+              <td data-label="kolo"><span class="mono text-sm">{{if .Version}}{{.Version}}{{else}}–{{end}}</span>{{if .Concurrency}}<div class="text-muted text-sm">up to {{.Concurrency}} at once</div>{{end}}{{if .Pipeline}}<div class="text-muted text-sm">takes pipeline jobs</div>{{end}}{{range .Draining}}<div class="text-sm"><a href="/agents/activity">worker <span class="mono">{{.}}</span> draining</a></div>{{end}}</td>
               <td class="cell-action"><details class="confirm">
                 <summary class="btn btn-sm btn-danger">Revoke</summary>
                 <form class="confirm-body" method="post" action="{{.Action}}">

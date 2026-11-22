@@ -48,8 +48,8 @@ func newPipeEnv(t *testing.T) *pipeEnv {
 	}
 	_, rs := e.Key(brennan, api.KeyRequest{Label: "mac", Preset: "runner"})
 	runner := e.Bearer(rs)
-	runner.Do("POST", "/api/v1/runner/heartbeat", map[string]any{"name": "mac", "runtimes": map[string]any{"claude": map[string]any{"version": "2"}}}).
-		Expect(t, http.StatusOK)
+	runner.Do("POST", "/api/v1/runner/heartbeat", map[string]any{"name": "mac", "runtimes": map[string]any{"claude": map[string]any{"version": "2"}},
+		"kinds": []string{"git_status", "task_job"}}).Expect(t, http.StatusOK)
 	return &pipeEnv{e: e, b: b, room: core, team: out.Team, runner: runner, open: map[string]string{}}
 }
 
@@ -183,7 +183,7 @@ func TestPipelineRoutesStatusChanges(t *testing.T) {
 	}
 	elliot.Do("POST", path+"/claim", nil).Expect(t, http.StatusOK)
 	elliot.Do("PATCH", path, map[string]any{"status": "needs_build", "status_note": "Fixed the redirect."}).Expect(t, http.StatusOK)
-	if m := x.lastInThread(t, task); !strings.Contains(m.Body, "**Build queued** for @elliot's runner") {
+	if m := x.lastInThread(t, task); !strings.Contains(m.Body, "**Build queued** for @elliot's runner") || strings.Contains(m.Body, "No runner can take it") {
 		t.Fatalf("thread: %q", m.Body)
 	}
 

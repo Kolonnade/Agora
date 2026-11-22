@@ -26,6 +26,9 @@ type Lulls struct {
 	Log      *slog.Logger
 	// Now is the clock (tests move it on); nil is time.Now.
 	Now func() time.Time
+	// JobWait is how long a pipeline job may wait before a job check
+	// (jobs.go) wakes the PM; 0 is store.JobWaitLimit.
+	JobWait time.Duration
 }
 
 // LullResult is one team's lull check.
@@ -55,8 +58,8 @@ func (s *Lulls) log() *slog.Logger {
 	return slog.Default()
 }
 
-// Run runs lull checks, idle checks (idle.go) and free checks (free.go)
-// every interval until ctx ends.
+// Run runs lull checks, idle checks (idle.go), free checks (free.go) and
+// job checks (jobs.go) every interval until ctx ends.
 func (s *Lulls) Run(ctx context.Context, every time.Duration) {
 	tick := time.NewTicker(every)
 	defer tick.Stop()
@@ -74,6 +77,9 @@ func (s *Lulls) Run(ctx context.Context, every time.Duration) {
 		}
 		if _, err := s.FreeTick(ctx); err != nil {
 			s.log().Error("free checks", "err", err)
+		}
+		if _, err := s.JobTick(ctx); err != nil {
+			s.log().Error("job checks", "err", err)
 		}
 	}
 }

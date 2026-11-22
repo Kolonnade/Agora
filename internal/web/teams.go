@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -101,10 +102,17 @@ type teamData struct {
 	Duties                    []dutyRow
 	RosterPrefix, RosterError string
 	RosterCoders              int
+	// DutyChoices are the team's agents with their duty, for the owner's
+	// duty form (0050); DutyError is the form's error.
+	DutyChoices []dutyRow
+	DutyNames   []string
+	DutyError   string
 }
 
-// dutyRow is a member's pipeline duty on the team page.
-type dutyRow struct{ Handle, Name, Duty string }
+// dutyRow is a member's pipeline duty on the team page. Runner says, for
+// a coder, whether its owner has a runner online that takes the
+// pipeline's jobs (0050).
+type dutyRow struct{ Handle, Name, Duty, Runner string }
 
 func (u *UI) teamPage(w http.ResponseWriter, r *http.Request, v *viewer) {
 	u.renderTeam(w, r, v, http.StatusOK, &teamData{}, taskForm{})
@@ -185,11 +193,28 @@ func (u *UI) renderTeam(w http.ResponseWriter, r *http.Request, v *viewer, statu
 		}
 	}
 	if duties, err := u.st.TeamDuties(ctx, t.ID); err == nil {
+		owners := map[string]string{}
+		for _, m := range ms {
+			owners[m.Handle] = m.OwnerID
+		}
+		runner := map[string]string{}
 		for _, m := range d.Members {
-			if x := duties[m.Handle]; x != "" {
-				d.Duties = append(d.Duties, dutyRow{Handle: m.Handle, Name: m.Name, Duty: x})
+			x := duties[m.Handle]
+			if x != "" {
+				row := dutyRow{Handle: m.Handle, Name: m.Name, Duty: x}
+				if o := owners[m.Handle]; x == "coder" && o != "" {
+					if _, ok := runner[o]; !ok {
+						runner[o] = pipelineRunnerText(ctx, u.st, o)
+					}
+					row.Runner = runner[o]
+				}
+				d.Duties = append(d.Duties, row)
+			}
+			if m.Agent {
+				d.DutyChoices = append(d.DutyChoices, dutyRow{Handle: m.Handle, Name: m.Name, Duty: x})
 			}
 		}
+		d.DutyNames = store.Duties
 	}
 	if d.RosterPrefix == "" {
 		d.RosterPrefix = t.Slug
@@ -252,6 +277,50 @@ func (u *UI) createRoster(w http.ResponseWriter, r *http.Request, v *viewer) {
 			return
 		}
 		u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{RosterPrefix: prefix, RosterCoders: coders, RosterError: res.Message()}, taskForm{})
+		return
+	}
+	http.Redirect(w, r, teamURL(r.PathValue("team"))+"?done=saved#s-team-pipeline", http.StatusSeeOther)
+}
+
+// pipelineRunnerText says whether ownerID has a runner online that takes
+// the pipeline's build and merge jobs.
+func pipelineRunnerText(ctx context.Context, st *store.Store, ownerID string) string {
+	online, pipeline, err := st.PipelineRunners(ctx, ownerID)
+	switch {
+	case err != nil:
+		return ""
+	case pipeline:
+		return "its runner takes pipeline jobs"
+	case online:
+		return "its owner's runner is online but not started with --pipeline: builds and merges wait"
+	}
+	return "no runner of its owner is online: builds and merges wait"
+}
+
+// updateDuties is the pipeline card's duty form: each agent's duty, as
+// PATCH /api/v1/teams/{team} {duties} (0050).
+func (u *UI) updateDuties(w http.ResponseWriter, r *http.Request, v *viewer) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	duties := map[string]string{}
+	for k, vs := range r.PostForm {
+		if h, ok := strings.CutPrefix(k, "duty-"); ok && h != "" && len(vs) > 0 {
+			duties[h] = strings.TrimSpace(vs[0])
+		}
+	}
+	if len(duties) == 0 {
+		http.Redirect(w, r, teamURL(r.PathValue("team"))+"#s-team-pipeline", http.StatusSeeOther)
+		return
+	}
+	res := u.apiCall(r, "PATCH", u.teamPath(r), map[string]any{"duties": duties})
+	if !res.OK() {
+		if res.Status == http.StatusNotFound || res.Status == http.StatusForbidden {
+			u.apiFailure(w, r, res)
+			return
+		}
+		u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{DutyError: res.Message()}, taskForm{})
 		return
 	}
 	http.Redirect(w, r, teamURL(r.PathValue("team"))+"?done=saved#s-team-pipeline", http.StatusSeeOther)

@@ -851,9 +851,23 @@ func (a *API) runnerHeartbeat(w http.ResponseWriter, r *http.Request) {
 		// processes (0038; kolo from 0040 on is a parent with workers).
 		Concurrency int                  `json:"concurrency"`
 		Workers     []store.RunnerWorker `json:"workers"`
+		// Kinds are the claim kinds it takes besides agent runs
+		// (git_status, task_job), so the pipeline knows who can run its
+		// jobs (0050). Kinds this server doesn't know are dropped.
+		Kinds []string `json:"kinds"`
 	}
 	if !decode(w, r, &in) {
 		return
+	}
+	if len(in.Kinds) > 16 {
+		bad(w, "at most 16 kinds")
+		return
+	}
+	var kinds []string
+	for _, k := range in.Kinds {
+		if (k == "git_status" || k == store.KindTaskJob) && !slices.Contains(kinds, k) {
+			kinds = append(kinds, k)
+		}
 	}
 	if len(in.Runtimes) > 256<<10 {
 		bad(w, "runtimes report is too large")
@@ -871,7 +885,7 @@ func (a *API) runnerHeartbeat(w http.ResponseWriter, r *http.Request) {
 	for i := range in.Workers {
 		in.Workers[i].Version = trunc(in.Workers[i].Version, 80)
 	}
-	load := store.RunnerLoad{Concurrency: in.Concurrency, Workers: in.Workers}
+	load := store.RunnerLoad{Concurrency: in.Concurrency, Workers: in.Workers, Kinds: kinds}
 	if err := a.st.RunnerReport(r.Context(), p.KeyID, p.MemberID, trunc(in.Name, 80), trunc(in.Hostname, 120), trunc(in.Version, 80), in.Runtimes, load); err != nil {
 		a.fail(w, r, err)
 		return

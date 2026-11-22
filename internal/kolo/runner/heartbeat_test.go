@@ -112,3 +112,39 @@ func TestOtherWorkersFromStatusFile(t *testing.T) {
 	}
 	_ = os.Remove(path)
 }
+
+// The heartbeat says which claim kinds the runner takes, so Agora knows
+// whether it runs pipeline jobs (0050); an Agora from before 0050 refuses
+// the kinds, and the runner reports without them but keeps its workers.
+func TestHeartbeatReportsKinds(t *testing.T) {
+	for _, older := range []bool{false, true} {
+		s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
+		s.r.Pipeline = true
+		s.f.legacyKinds = older
+		ctx := context.Background()
+		for range 2 {
+			if err := s.r.heartbeat(ctx); err != nil {
+				t.Fatalf("older %v: %v", older, err)
+			}
+		}
+		var bodies []map[string]any
+		for _, r := range s.f.requests() {
+			if r.Path == "/api/v1/runner/heartbeat" {
+				bodies = append(bodies, r.Body)
+			}
+		}
+		last := bodies[len(bodies)-1]
+		if _, ok := last["concurrency"]; !ok {
+			t.Errorf("older %v: no concurrency in %v", older, last)
+		}
+		kinds, ok := last["kinds"].([]any)
+		switch {
+		case !older && (!ok || !slices.Equal(kinds, []any{"git_status", "task_job"})):
+			t.Errorf("kinds %v", last["kinds"])
+		case older && ok:
+			t.Errorf("an older server got kinds: %v", last)
+		case older && len(bodies) != 3:
+			t.Errorf("older server: %d heartbeats, want 3 (one refused, then without kinds)", len(bodies))
+		}
+	}
+}

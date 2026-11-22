@@ -64,8 +64,10 @@ type fake struct {
 	running     map[string]string
 	claims      int
 	// legacy refuses the heartbeat's concurrency and workers, as an Agora
-	// from before 0038 does.
-	legacy bool
+	// from before 0038 does; legacyKinds its kinds, as one from before
+	// 0050 does.
+	legacy      bool
+	legacyKinds bool
 	// files are the assets the run token may download (0041), by id.
 	files map[string]fakeFile
 	// legacyClaim refuses the claim's kinds, as an Agora from before 0034
@@ -149,10 +151,14 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case p == "/api/v1/runner/heartbeat":
 		f.mu.Lock()
-		legacy := f.legacy
+		legacy, legacyKinds := f.legacy, f.legacyKinds
 		f.mu.Unlock()
 		if _, ok := body["concurrency"]; ok && legacy {
 			writeJSON(w, 400, map[string]any{"error": map[string]string{"code": "bad_request", "message": `invalid JSON body: json: unknown field "concurrency"`}})
+			return
+		}
+		if _, ok := body["kinds"]; ok && legacyKinds {
+			writeJSON(w, 400, map[string]any{"error": map[string]string{"code": "bad_request", "message": `invalid JSON body: json: unknown field "kinds"`}})
 			return
 		}
 		writeJSON(w, 200, map[string]any{"agents": []any{map[string]any{"handle": "elliot"}}, "lease_seconds": 120})

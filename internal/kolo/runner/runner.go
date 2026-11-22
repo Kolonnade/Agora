@@ -158,6 +158,7 @@ type Runner struct {
 	worktreeMu        sync.Mutex
 	repoMu            map[string]*sync.Mutex
 	legacyClaim       bool // the server refused the kinds field
+	legacyKinds       bool // the server refused the heartbeat's kinds (before 0050)
 
 	state      *State
 	legacyBeat bool // the server refused the concurrency and workers fields
@@ -683,21 +684,39 @@ func (r *Runner) heartbeat(ctx context.Context) error {
 	}
 	body := map[string]any{"name": r.Name, "hostname": r.Hostname, "version": r.Version, "runtimes": rts}
 	r.mu.Lock()
-	legacy := r.legacyBeat
+	legacy, legacyKinds := r.legacyBeat, r.legacyKinds
 	r.mu.Unlock()
 	if !legacy {
 		body["concurrency"] = r.Concurrency
 		body["workers"] = r.heartbeatWorkers()
 	}
+	// The claim kinds it takes, so Agora knows whether this runner runs
+	// pipeline jobs (0050).
+	if kinds := r.claimKinds(); !legacyKinds && kinds != nil {
+		body["kinds"] = kinds
+	}
 	_, err := r.Client.JSON(ctx, "POST", "/api/v1/runner/heartbeat", body, &out)
-	if err != nil && !legacy && client.IsStatus(err, http.StatusBadRequest) && strings.Contains(err.Error(), "unknown field") {
-		// An Agora from before 0038 refuses the concurrency and workers
-		// fields: report without them from now on.
+	unknown := func(err error) bool {
+		return err != nil && client.IsStatus(err, http.StatusBadRequest) && strings.Contains(err.Error(), "unknown field")
+	}
+	if _, ok := body["kinds"]; ok && unknown(err) && strings.Contains(err.Error(), `"kinds"`) {
+		// An Agora from before 0050 refuses the kinds: report without
+		// them from now on.
 		r.mu.Lock()
-		r.legacyBeat = true
+		r.legacyKinds = true
+		r.mu.Unlock()
+		delete(body, "kinds")
+		_, err = r.Client.JSON(ctx, "POST", "/api/v1/runner/heartbeat", body, &out)
+	}
+	if !legacy && unknown(err) {
+		// An Agora from before 0038 refuses the concurrency and workers
+		// fields (and the kinds): report without them from now on.
+		r.mu.Lock()
+		r.legacyBeat, r.legacyKinds = true, true
 		r.mu.Unlock()
 		delete(body, "concurrency")
 		delete(body, "workers")
+		delete(body, "kinds")
 		_, err = r.Client.JSON(ctx, "POST", "/api/v1/runner/heartbeat", body, &out)
 	}
 	if err != nil {
@@ -763,6 +782,18 @@ func (r *Runner) heartbeatWorkers() []HeartbeatWorker {
 	return out
 }
 
+// claimKinds are the claim kinds the runner takes besides agent runs.
+func (r *Runner) claimKinds() []string {
+	var kinds []string
+	if !r.GitOff {
+		kinds = append(kinds, KindGitStatus)
+	}
+	if r.Pipeline {
+		kinds = append(kinds, KindTaskJob)
+	}
+	return kinds
+}
+
 func (r *Runner) claim(ctx context.Context, runtimes []string) (*Run, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(r.ClaimWait+30)*time.Second)
 	defer cancel()
@@ -770,17 +801,8 @@ func (r *Runner) claim(ctx context.Context, runtimes []string) (*Run, error) {
 	r.mu.Lock()
 	legacy := r.legacyClaim
 	r.mu.Unlock()
-	if !legacy {
-		var kinds []string
-		if !r.GitOff {
-			kinds = append(kinds, KindGitStatus)
-		}
-		if r.Pipeline {
-			kinds = append(kinds, KindTaskJob)
-		}
-		if kinds != nil {
-			body["kinds"] = kinds
-		}
+	if kinds := r.claimKinds(); !legacy && kinds != nil {
+		body["kinds"] = kinds
 	}
 	raw, err := r.Client.JSON(ctx, "POST", "/api/v1/runner/claim", body, nil)
 	if err != nil && body["kinds"] != nil && client.IsStatus(err, http.StatusBadRequest) && strings.Contains(err.Error(), "unknown field") {

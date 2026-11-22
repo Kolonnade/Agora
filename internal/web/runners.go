@@ -173,6 +173,9 @@ type runnerRow struct {
 	// the pids of workers draining after a reload (0038).
 	Concurrency int
 	Draining    []int
+	// Pipeline: it takes the pipeline's build and merge jobs (kolo
+	// runner --pipeline, 0050).
+	Pipeline bool
 }
 
 type createdRunner struct {
@@ -192,6 +195,7 @@ type apiRunner struct {
 	// Concurrency and Workers: the runner's cap and its worker processes.
 	Concurrency int                  `json:"concurrency"`
 	Workers     []store.RunnerWorker `json:"workers"`
+	Kinds       []string             `json:"kinds"`
 }
 
 // runtimeList turns a runner's report into "claude 2.1.3" items.
@@ -257,7 +261,8 @@ func (u *UI) renderRunners(w http.ResponseWriter, r *http.Request, v *viewer, st
 		for _, rn := range out.Runners {
 			row := runnerRow{Name: rn.Name, Host: rn.Hostname, Label: rn.KeyLabel, Version: rn.Version, Online: rn.Online,
 				Runtimes: runtimeList(rn.Runtimes), Seen: ago(rn.SeenAt.In(v.Loc), now), SeenISO: rn.SeenAt.UTC().Format(time.RFC3339),
-				Action: "/agents/runners/" + url.PathEscape(rn.KeyID) + "/revoke", Concurrency: rn.Concurrency}
+				Action: "/agents/runners/" + url.PathEscape(rn.KeyID) + "/revoke", Concurrency: rn.Concurrency,
+				Pipeline: slices.Contains(rn.Kinds, store.KindTaskJob)}
 			for _, w := range rn.Workers {
 				if rn.Online && w.State == "draining" {
 					row.Draining = append(row.Draining, w.Pid)

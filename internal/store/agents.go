@@ -446,6 +446,9 @@ type Runner struct {
 	// Workers its worker processes, as of its last report (0038).
 	Concurrency int            `json:"concurrency"`
 	Workers     []RunnerWorker `json:"workers"`
+	// Kinds are the claim kinds it takes besides agent runs (git_status,
+	// task_job: kolo runner --pipeline), as of its last report (0050).
+	Kinds []string `json:"kinds"`
 }
 
 // RunnerWorker is one worker process of a runner (0040): the active one,
@@ -464,6 +467,8 @@ type RunnerWorker struct {
 type RunnerLoad struct {
 	Concurrency int
 	Workers     []RunnerWorker
+	// Kinds are the claim kinds the runner takes (0050); nil for none.
+	Kinds []string
 }
 
 // RunnerHeartbeat records that a runner is alive and what it can run.
@@ -483,11 +488,14 @@ func (s *Store) RunnerReport(ctx context.Context, keyID, memberID, name, hostnam
 	if err != nil {
 		return err
 	}
-	_, err = s.Pool.Exec(ctx, `INSERT INTO runners (key_id, member_id, name, hostname, runtimes, version, concurrency, workers, seen_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
+	if load.Kinds == nil {
+		load.Kinds = []string{}
+	}
+	_, err = s.Pool.Exec(ctx, `INSERT INTO runners (key_id, member_id, name, hostname, runtimes, version, concurrency, workers, kinds, seen_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
 		ON CONFLICT (key_id) DO UPDATE SET name = EXCLUDED.name, hostname = EXCLUDED.hostname, runtimes = EXCLUDED.runtimes,
-			version = EXCLUDED.version, concurrency = EXCLUDED.concurrency, workers = EXCLUDED.workers, seen_at = now()`,
-		keyID, memberID, name, hostname, runtimes, version, load.Concurrency, workers)
+			version = EXCLUDED.version, concurrency = EXCLUDED.concurrency, workers = EXCLUDED.workers, kinds = EXCLUDED.kinds, seen_at = now()`,
+		keyID, memberID, name, hostname, runtimes, version, load.Concurrency, workers, load.Kinds)
 	return err
 }
 
@@ -495,7 +503,7 @@ func (s *Store) RunnerReport(ctx context.Context, keyID, memberID, name, hostnam
 // first.
 func (s *Store) Runners(ctx context.Context, memberID string) ([]Runner, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT u.key_id, u.member_id, u.name, u.hostname, u.runtimes, u.version, k.label, u.seen_at,
-		u.concurrency, u.workers FROM runners u
+		u.concurrency, u.workers, u.kinds FROM runners u
 		JOIN api_keys k ON k.id = u.key_id AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())
 		WHERE u.member_id = $1 ORDER BY u.seen_at DESC`, memberID)
 	if err != nil {
@@ -504,7 +512,7 @@ func (s *Store) Runners(ctx context.Context, memberID string) ([]Runner, error) 
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Runner, error) {
 		var u Runner
 		var workers []byte
-		err := r.Scan(&u.KeyID, &u.MemberID, &u.Name, &u.Hostname, &u.Runtimes, &u.Version, &u.KeyLabel, &u.SeenAt, &u.Concurrency, &workers)
+		err := r.Scan(&u.KeyID, &u.MemberID, &u.Name, &u.Hostname, &u.Runtimes, &u.Version, &u.KeyLabel, &u.SeenAt, &u.Concurrency, &workers, &u.Kinds)
 		u.Online = time.Since(u.SeenAt) < RunnerFresh
 		if err == nil && json.Unmarshal(workers, &u.Workers) != nil {
 			u.Workers = nil

@@ -86,7 +86,7 @@ func (a *API) route(ctx context.Context, tp store.TeamPipeline, t store.Task, wh
 		if _, err := a.st.EnqueueTaskJob(ctx, t, kind, coder); err != nil {
 			return err
 		}
-		return handoff(nil, fmt.Sprintf("**%s queued** for @%s's runner (branch `%s`).", what, coder.Handle, pipelineBranch(t.ID)))
+		return a.jobQueued(ctx, tp, t, coder, what, fmt.Sprintf("**%s queued** for @%s's runner (branch `%s`).", what, coder.Handle, pipelineBranch(t.ID)))
 	case "in_review":
 		coder, _, err := a.st.TaskClaimant(ctx, t.ID)
 		if err != nil {
@@ -251,6 +251,7 @@ func (a *API) claimTaskJob(w http.ResponseWriter, r *http.Request, ownerID strin
 		if err != nil {
 			continue
 		}
+		a.jobStarted(r.Context(), t, *j)
 		repo, err := a.st.TeamRepo(r.Context(), t.TeamID, t.RoomID)
 		if err != nil {
 			a.log.Warn("task job repo", "err", err)

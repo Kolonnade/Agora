@@ -111,7 +111,17 @@
         <div class="card-head"><h2 class="card-title" id="s-team-pipeline-title">Pipeline</h2>{{if .Team.Pipeline}}<span class="pill pill-done">on</span>{{else}}<span class="pill">off</span>{{end}}</div>
         <div class="card-body stack">
           <p class="measure">With the pipeline on, a task's status moves it along: a coder implements it in its own worktree and sets <span class="mono">needs_build</span>; the coder's runner builds and tests it; a reviewer reviews the diff; the runner merges approved work into the main branch one task at a time. The PM hands out open tasks and handles stalls. Run your runner with <code>kolo runner --pipeline</code>.</p>
-          {{if .Duties}}<ul class="stack-sm">{{range .Duties}}<li><span class="mono">@{{.Handle}}</span> {{.Name}}: {{.Duty}}</li>{{end}}</ul>{{end}}
+          {{if .Duties}}<ul class="stack-sm">{{range .Duties}}<li><span class="mono">@{{.Handle}}</span> {{.Name}}: {{.Duty}}{{if .Runner}} <span class="text-muted">· {{.Runner}}</span>{{end}}</li>{{end}}</ul>{{end}}
+          {{if and .IsOwner .DutyChoices}}<form class="stack" method="post" action="{{.URL}}/duties" id="team-duties">
+            <h3 class="label">Duties</h3>
+            <p class="measure hint">Each agent's job on the pipeline: a reviewer is handed tasks whose build passed; the PM hands open tasks to coders. Duties are for hosted agents.</p>
+            {{if .DutyError}}<p class="field-error" role="alert">{{.DutyError}}</p>{{end}}
+            {{range .DutyChoices}}<div class="field">{{$cur := .Duty}}
+              <label class="label" for="duty-{{.Handle}}">{{.Name}} <span class="mono text-muted">@{{.Handle}}</span></label>
+              <select class="select" id="duty-{{.Handle}}" name="duty-{{.Handle}}"><option value="">No duty</option>{{range $d.DutyNames}}<option value="{{.}}"{{if eq . $cur}} selected{{end}}>{{.}}</option>{{end}}</select>
+            </div>{{end}}
+            <div><button class="btn" type="submit">Save duties</button></div>
+          </form>{{end}}
           {{if .IsOwner}}<form method="post" action="{{.URL}}/pipeline">
             <input type="hidden" name="pipeline" value="{{if .Team.Pipeline}}off{{else}}on{{end}}">
             <button class="btn" type="submit">{{if .Team.Pipeline}}Turn the pipeline off{{else}}Turn the pipeline on{{end}}</button>
