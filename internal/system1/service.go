@@ -297,8 +297,11 @@ func (s *Service) GuardPost(ctx context.Context, p store.Post) store.Post {
 	}
 	kind, _, err := s.Store.MemberKind(ctx, p.AuthorID)
 	// A lull check (p.Check) is posted for a person by the server: it
-	// passes the guard like an agent's message.
-	if err != nil || (kind == "person" && p.KeyID == "" && !p.Check) {
+	// passes the guard like an agent's message. A post from a person's own
+	// interactive session (p.ViaSession, which the API accepts only from a
+	// person's own key) is the person speaking, like the web composer
+	// (0068): it passes untouched.
+	if err != nil || (kind == "person" && (p.KeyID == "" || p.ViaSession != "") && !p.Check) {
 		return p
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)

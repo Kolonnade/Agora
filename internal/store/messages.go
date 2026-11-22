@@ -358,7 +358,10 @@ func nextHop(ctx context.Context, q querier, p Post, inTask bool) (int, error) {
 	if p.Check {
 		return 1, nil
 	}
-	if p.KeyID == "" {
+	// A person's own message starts no agent chain: from the web, or from
+	// their interactive session through their own key (ViaSession is set
+	// only for those, 0068).
+	if p.KeyID == "" || p.ViaSession != "" {
 		return 0, nil
 	}
 	var prevHop int

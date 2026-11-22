@@ -1,11 +1,14 @@
 package system1_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Kolonnade/Agora/internal/api"
@@ -279,5 +282,62 @@ func TestRouteAgentMessagesWhenTheRoomAllowsIt(t *testing.T) {
 	finish(runner, c)
 	if x := claim(t, runner); x == nil || x.Run.Agent.Handle != "tyrell" || x.Run.Reason != "routed" {
 		t.Fatalf("routed agent message: %+v", x)
+	}
+}
+
+// A person's own interactive session (a post through their own key that
+// names the session, 0058) is the person speaking: it wakes the mentioned
+// agent like a message from the web, without asking the loop guard, and
+// starts a new chain at hop 0 (0068). The same key without a session is
+// still treated as possibly automated and goes through the guard.
+func TestSessionPostIsThePerson(t *testing.T) {
+	inner := guardLaya(t)
+	defer inner.Close()
+	var guardAsks atomic.Int32
+	laya := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if bytes.Contains(body, []byte(`"handoff"`)) {
+			guardAsks.Add(1)
+		}
+		req, _ := http.NewRequest(r.Method, inner.URL+r.URL.Path, bytes.NewReader(body))
+		req.Header = r.Header.Clone()
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer resp.Body.Close()
+		w.WriteHeader(resp.StatusCode)
+		io.Copy(w, resp.Body)
+	}))
+	defer laya.Close()
+	e, svc, brennan, _, rm, runner := guardSetup(t, laya.URL)
+	_, secret := e.AgentKey(brennan, "mini")
+	k := e.Bearer(secret)
+	// Without a session: the guard is asked.
+	k.Do("POST", "/api/v1/rooms/"+rm.Slug+"/messages", map[string]any{"body": "@elliot what's the status of the retry work?"}).Expect(t, http.StatusCreated)
+	svc.Wait()
+	if guardAsks.Load() == 0 {
+		t.Fatal("a key post without a session did not go through the guard")
+	}
+	if c := claim(t, runner); c != nil {
+		finish(runner, c)
+	}
+	// From the person's Claude Code session: no guard, hop 0, elliot woken.
+	before := guardAsks.Load()
+	var got struct {
+		Message store.Message `json:"message"`
+	}
+	k.Do("POST", "/api/v1/rooms/"+rm.Slug+"/messages", map[string]any{"body": "@elliot and the tests for it?",
+		"via_session": "claude-code::5f1c2d3e-aaaa-4bbb-8ccc-0123456789ab"}).Expect(t, http.StatusCreated).JSON(t, &got)
+	svc.Wait()
+	if n := guardAsks.Load(); n != before {
+		t.Errorf("the guard was asked about a session post (%d asks)", n-before)
+	}
+	if got.Message.Hop != 0 {
+		t.Errorf("session post hop = %d, want 0", got.Message.Hop)
+	}
+	if c := claim(t, runner); c == nil || c.Run.Agent.Handle != "elliot" {
+		t.Fatalf("session post did not wake elliot: %+v", c)
 	}
 }

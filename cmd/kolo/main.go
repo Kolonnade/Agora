@@ -161,7 +161,17 @@ func (a *app) client(f *flags) (*client.Client, *config.Resolved, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return client.New(r.URL, r.Key), r, nil
+	c := client.New(r.URL, r.Key)
+	// Run from inside a person's Claude Code session, kolo names that
+	// session on what it posts (0058), so Agora shows where a message came
+	// from and treats it as the person speaking (0068). The server ignores
+	// it from keys that aren't a person's own; hosted runs never have the
+	// variable (0059).
+	if id := os.Getenv("CLAUDE_CODE_SESSION_ID"); id != "" && len(id) <= 80 && strings.Trim(id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") == "" {
+		via := "claude-code::" + id
+		c.ViaSession = func() string { return via }
+	}
+	return c, r, nil
 }
 
 func (a *app) printJSON(raw json.RawMessage) error {
