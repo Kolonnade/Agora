@@ -28,18 +28,51 @@
     return null;
   }
   function enc(s) { return encodeURIComponent(s); }
+  // visibleHeight is the window's height not covered by an on-screen
+  // keyboard.
+  function visibleHeight() {
+    var v = window.visualViewport;
+    return v ? Math.min(window.innerHeight, Math.round(v.height * (v.scale || 1))) : window.innerHeight;
+  }
 
   // The app shell never scrolls as a page (its panes do). A #fragment
   // jump, focus or scrollIntoView can still scroll an overflow: hidden
   // page on older browsers and push the whole shell up: put it back.
+  //
+  // An on-screen keyboard (iOS Safari, Chrome on Android) covers the
+  // bottom of the window without making it shorter, so the composer would
+  // sit behind it. Where visualViewport tells us the height still visible,
+  // body takes that height and the page stays at the top. Pinch zoom
+  // also shrinks visualViewport, so its scale is taken back out.
   if (d.body && d.body.classList && d.body.classList.contains('app')) {
+    var vv = window.visualViewport;
+    var typing = function () {
+      var a = d.activeElement;
+      return !!a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT' || a.isContentEditable);
+    };
     var unshift = function () {
+      // Without visualViewport (Safari 12) the browser's own scroll is the
+      // only way to bring a focused field above the keyboard: allow it.
+      if (!vv && typing()) { return; }
       var se = d.scrollingElement || d.documentElement;
       if (se.scrollTop || se.scrollLeft) { se.scrollTop = 0; se.scrollLeft = 0; }
     };
+    var fit = function () {
+      var h = visibleHeight();
+      d.body.style.height = h > 0 && h < window.innerHeight - 1 ? h + 'px' : '';
+      unshift();
+    };
     window.addEventListener('scroll', unshift, false);
     window.addEventListener('load', unshift, false);
-    unshift();
+    if (vv) {
+      vv.addEventListener('resize', fit, false);
+      vv.addEventListener('scroll', unshift, false);
+      fit();
+    } else {
+      // Safari 12: put the shell back once the keyboard closes.
+      d.addEventListener('focusout', function () { window.setTimeout(unshift, 0); }, false);
+      unshift();
+    }
   }
   function attr(el, name) { return el ? (el.getAttribute(name) || '') : ''; }
   function text(el, s) { if (el) { el.textContent = s; } }
@@ -1122,6 +1155,8 @@
       list.addEventListener('load', settle, true);
       on(window, 'load', settle);
       on(window, 'resize', settle);
+      // An on-screen keyboard shrinks only the visual viewport.
+      on(window.visualViewport, 'resize', settle);
       if (d.fonts && d.fonts.ready && d.fonts.ready.then) { d.fonts.ready.then(settle); }
       if (typeof window.ResizeObserver === 'function') {
         var ro = new window.ResizeObserver(settle);
@@ -1627,7 +1662,7 @@
 
     function grow() {
       ta.style.height = 'auto';
-      ta.style.height = Math.min(ta.scrollHeight + 2, Math.round(window.innerHeight * 0.4)) + 'px';
+      ta.style.height = Math.min(ta.scrollHeight + 2, Math.round(visibleHeight() * 0.4)) + 'px';
     }
     on(ta, 'input', grow);
     if (ta.value) { grow(); }

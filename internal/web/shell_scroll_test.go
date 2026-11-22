@@ -33,4 +33,9 @@ func TestShellPageNeverScrolls(t *testing.T) {
 	if !strings.Contains(string(js), "window.addEventListener('scroll', unshift, false);") {
 		t.Error("agora.js does not put a shifted app page back")
 	}
+	// An on-screen keyboard shrinks only the visual viewport: the shell
+	// follows it so the composer stays above the keyboard.
+	if !strings.Contains(string(js), "vv.addEventListener('resize', fit, false);") {
+		t.Error("agora.js does not fit the app shell above an on-screen keyboard")
+	}
 }

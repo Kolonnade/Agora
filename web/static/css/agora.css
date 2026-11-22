@@ -959,7 +959,10 @@ a.via-session:hover { text-decoration: underline; }
    overflow: hidden so body's own overflow is not passed to the viewport, and
    body clips (clip cannot be scrolled, not even by a #fragment jump or
    scrollIntoView), so the page itself is never taller than the window and
-   never shifts up. agora.js resets it on browsers without :has or clip. */
+   never shifts up. agora.js resets it on browsers without :has or clip.
+   While an on-screen keyboard covers part of the window (iOS Safari keeps
+   the window's full height), agora.js sets body's height to the part still
+   visible, so the composer sits right above the keyboard. */
 html:has(> body.app) { overflow: hidden; }
 body.app { height: 100%; overflow: hidden; overflow: clip; }
 .shell { position: relative; display: flex; height: 100%; }
