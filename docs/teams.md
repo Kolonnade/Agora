@@ -269,7 +269,7 @@ The build/test runner is kolo, not an agent: the coder's own runner, started wit
 2. **Commit both files**, then approve them in your checkout: `kolo broker allow`. Any later change to either file turns the script off until you approve again.
 3. **Link a room of the team to the repository** (room settings → Repository, or `kolo room set <room> --repo <remote>`).
 4. **Make the team:** "Create this team" on the team page (or `kolo team create <name> --roster`), or set duties on an existing team's Pipeline card. This turns the team's pipeline on.
-5. **Start the runner with pipeline jobs:** `kolo config set --runner-pipeline true`, then `kolo runner reload`. The Runners page then says "takes pipeline jobs".
+5. **Start the runner with pipeline jobs:** `kolo config set --runner-pipeline`, then `kolo runner reload`. The Runners page then says "takes pipeline jobs".
 6. **Create the tasks:** `kolo task issues --team <team> <checkout>` (or `kolo config set --issues <team>=<checkout>` for the daemon to keep them in sync), then assign each task to a coder.
 
 ### Issues and tasks
