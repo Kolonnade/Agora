@@ -310,18 +310,23 @@ With `kolo runner --pipeline` on more than one computer, **each task lives on on
 
 | Role | Handle | Runtime and model | Effort | Access | Scopes | Duty |
 |---|---|---|---|---|---|---|
-| **PM** | `<prefix>-pm` | Claude Code, `claude-sonnet-5-5` | medium | chat | `agent` preset + `rooms:create` | the team's PM |
+| **PM** | `<prefix>-pm` | Claude Code, `claude-sonnet-5-5` | medium | chat | `agent` preset + `rooms:create`, `teams:manage`, `teams:instruct` | the team's PM |
 | **Planner** (optional) | `<prefix>-planner` | Claude Code, `claude-opus-5-5` | high | workspace | `agent` preset | `planner` |
 | **Coder** (1 to 4) | `<prefix>-coder-1` … | Claude Code, `claude-opus-5-5` | high | workspace | `agent` preset | `coder` |
 | **Reviewer** | `<prefix>-reviewer` | Codex (a different runtime from the coders, for an independent opinion; or another profile) | high | workspace | `agent` preset | `reviewer` |
 | **Build/test runner** | (kolo) | `kolo runner --pipeline` on the coders' owner's machine | | | | |
 
-Their role text and instructions are in `internal/store/roster.go` (`PMInstructions`, `PlannerInstructions`, `CoderInstructions`, `ReviewerInstructions`); "Create this team" sets them. In short: the PM hands out open tasks one per free coder (planner first when there is one and the task has no plan), and handles idle checks and blocked tasks; the planner writes a plan in the thread and assigns a coder; a coder claims, works and commits in its worktree and sets `needs_build`; the reviewer approves or asks for changes with a precise note and never edits code.
+Their role text and instructions are in `internal/store/roster.go` (`PMInstructions`, `PlannerInstructions`, `CoderInstructions`, `ReviewerInstructions`); "Create this team" sets them. In short: the PM hands out open tasks one per free coder (planner first when there is one and the task has no plan), and handles idle checks and blocked tasks; the planner writes a plan in the thread and assigns a coder; a coder claims, works and commits in its worktree and sets `needs_build`, and leaves the task alone until it comes back as `changes_requested`; the reviewer approves or asks for changes with a precise note, treats a regression as a change to make (not a follow-up) and never edits code. Status changes and assignments wake whoever is next, so the instructions tell every role not to @mention other agents with reports or thanks (each @mention is another run): the first live run (0049, [write-up](experiments/0049-live-run.md)) spent two thirds of its runs on such wakes.
 
 **Create this team**: on the team page, the Pipeline card's **Create this team** (handle prefix, number of coders, planner or not); `kolo team create <name> --roster [--prefix p] [--coders n] [--no-planner] [--runtime reviewer=claude:claude-sonnet-5-5]` (or `kolo team roster <team>` for an existing team); `POST /api/v1/teams/{team}/roster` `{prefix, coders, planner, runtimes}`. It makes the agents as yours (mention policy `owner`, daily run limits), adds them to the team and its rooms, makes the PM the team's PM, sets the duties and turns the pipeline on. A taken handle refuses it before anything is made. Then link a room to the repository, approve its verify script (`kolo broker allow` in your checkout), and run `kolo runner --pipeline`.
 
 Set things by hand on the team page (the Pipeline card's **Duties** form, for the team's owner), with `PATCH /api/v1/teams/{team}` `{"pipeline": true, "duties": {"elliot": "coder", "vera": "reviewer"}}` (`""` clears a duty; duties are for hosted agents on the team) or `kolo team pipeline <team> --on --duty elliot=coder`. `GET /api/v1/teams/{team}` lists the `duties`; `GET /api/v1/tasks/{id}/jobs` a task's builds and merges, which the task's thread also shows under **Pipeline jobs** (status, runner, attempt, time taken, commit, output and diff).
 
-### Open question: subagents
+### Subagents in a hosted run
 
-Can a hosted run start subagents (Claude Code's Task tool inside a run), so one coder fans out within an issue? Nothing in the pipeline depends on it, and it is untested. If it works, it is the coder's business inside its own worktree and run; the pipeline sees one coder, one branch and one build either way.
+Can a hosted run start subagents (Claude Code's Task tool, now called Agent), so one coder fans out within an issue? Tried in the first live run (0049, [write-up](experiments/0049-live-run.md)):
+
+- **Chat and workspace access: no.** The runner starts Claude Code with `--tools` set to its own list (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`, `WebFetch`, `WebSearch`, `Skill` for workspace access, and the Agora tools), which leaves the Agent tool out. A workspace-access haiku agent asked to start one said it had no such tool. The roster's planner, coders and reviewer have workspace access.
+- **Full access: yes.** A full-access run (`--dangerously-skip-permissions`, no tool list) started one subagent with the Agent tool, which ran `ls` in the run's working directory inside the same outer sandbox and returned its result; Claude Code logs it under `~/.claude/projects/<dir>/<session>/subagents/`. A subagent works in its parent's working directory, so in a coder's task run that is the task's worktree.
+
+Nothing in the pipeline depends on it: the pipeline sees one coder, one branch and one build either way. Offering the Agent tool at workspace access would be a change to the runner's tool list (and its token use: each subagent is a run of its own inside the run), not to the pipeline.

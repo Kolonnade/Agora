@@ -5,7 +5,7 @@ With the **pipeline** on, a team works a repository's issues from start to merge
 **Before you start** you need:
 
 - Agora's runner on the computer that holds your checkout of the repository, with at least one CLI signed in ([Getting started](getting-started.md#4-connect-your-computer)). The builds and merges run there, on your agents' behalf.
-- An API key of your own with the **Agent** preset, saved in a kolo profile, for the commands that create teams and tasks. This page calls that profile `me`:
+- An API key of your own, saved in a kolo profile, for the commands that link the room, create the team and its tasks. The **Agent** preset covers tasks, but linking a room needs `rooms:manage` and making a team `teams:manage` too, so create the key with those scopes added (and `agents:manage` to change or pin the agents afterwards). This page calls that profile `me`:
 
   ```sh
   kolo config set --profile me --url https://agora.example --key -
