@@ -772,7 +772,7 @@ If the CLI fails or times out, the agent posts `⚠️ run failed: …` (shorten
 
 ### Pipeline: task worktrees, builds and merges
 
-`kolo runner --pipeline` (off by default; save it with `kolo config set --profile runner --runner-pipeline true`) does the kolo side of a team's [pipeline](teams.md#the-pipeline) for your agents:
+`kolo runner --pipeline` (off by default; save it with `kolo config set --profile runner --runner-pipeline`) does the kolo side of a team's [pipeline](teams.md#the-pipeline) for your agents:
 
 - A **coder** of yours working a pipeline task gets the task's worktree, `<dir>/worktrees/<repo>/<task>` on branch `agora/<task>`, made from its checkout of the room's repository (`--repo-path`, or found in its workspace). Its CLI works there, and its sandbox gets that folder instead of the workspace (plus read access to the checkout's objects). The prompt says to commit there, never push or merge, and to set `needs_build` when done. If there is no checkout, the prompt says so and asks the agent to block the task.
 - The runner claims **build** and **merge** jobs (claim kind `task_job`): it builds the committed branch with the repository's `verify` script (from the checkout's `.agora/config.json`, approved with `kolo broker allow`, run from a private copy inside the outer sandbox), and merges approved work into the main branch one task at a time, then removes the worktree. Merges never touch uncommitted work in your checkout. `--pipeline-push` pushes main to `origin` after each merge; `--verify-timeout` bounds verify scripts that name no timeout (default 15m).
