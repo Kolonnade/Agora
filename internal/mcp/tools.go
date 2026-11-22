@@ -421,7 +421,7 @@ func init() {
 		ThreadID    string   `json:"thread_id,omitempty" jsonschema:"reply in this thread (the id of its first message)"`
 		Attachments []string `json:"attachments,omitempty" jsonschema:"asset ids from upload_asset"`
 	}
-	passthrough("post_message", "Post a message in a room, or reply in a thread, optionally with attachments.", "messages:write",
+	passthrough("post_message", "Post a message in a room, or reply in a thread, optionally with attachments. The result's url is the message's link, to share; a thread's link is the same with /t/ for /m/.", "messages:write",
 		func(in postIn) (string, string, any, error) {
 			return "POST", "/api/v1/rooms/" + esc(in.Room) + "/messages", map[string]any{"body": in.Body, "thread_id": in.ThreadID, "attachments": in.Attachments}, need("room", in.Room)
 		})

@@ -433,6 +433,56 @@ func (u *UI) messagePartial(w http.ResponseWriter, r *http.Request, v *viewer) {
 	u.renderPartial(w, "msg", mv)
 }
 
+// linkedMessage finds the message a short link names, in a room the viewer
+// can see. Anything else is a plain not-found, so a link reveals nothing
+// about a room the viewer isn't in.
+func (u *UI) linkedMessage(w http.ResponseWriter, r *http.Request, v *viewer) (store.Message, store.Room, bool) {
+	m, err := u.st.MessageByID(r.Context(), r.PathValue("id"))
+	if err != nil {
+		u.notFound(w, r)
+		return store.Message{}, store.Room{}, false
+	}
+	rm, err := u.st.RoomFor(r.Context(), m.RoomID, v.M.ID)
+	if err != nil {
+		u.notFound(w, r)
+		return store.Message{}, store.Room{}, false
+	}
+	return m, rm, true
+}
+
+// messageLinkPath is where a message is read: its room at it, or its
+// thread at it when it is a reply. ?at= highlights it there (0026).
+func messageLinkPath(slug string, m store.Message) string {
+	id := url.PathEscape(m.ID)
+	if m.ThreadID != nil {
+		return roomURL(slug) + "/t/" + url.PathEscape(*m.ThreadID) + "?at=" + id + "#tm-" + id
+	}
+	return roomURL(slug) + "?at=" + id + "#m-" + id
+}
+
+// messageLink serves /m/{id}, a message's short link (0074).
+func (u *UI) messageLink(w http.ResponseWriter, r *http.Request, v *viewer) {
+	m, rm, ok := u.linkedMessage(w, r, v)
+	if !ok {
+		return
+	}
+	http.Redirect(w, r, messageLinkPath(rm.Slug, m), http.StatusSeeOther)
+}
+
+// threadLink serves /t/{id}, a thread's short link (0074). The link of a
+// reply opens the thread it is in.
+func (u *UI) threadLink(w http.ResponseWriter, r *http.Request, v *viewer) {
+	m, rm, ok := u.linkedMessage(w, r, v)
+	if !ok {
+		return
+	}
+	root := m.ID
+	if m.ThreadID != nil {
+		root = *m.ThreadID
+	}
+	http.Redirect(w, r, roomURL(rm.Slug)+"/t/"+url.PathEscape(root), http.StatusSeeOther)
+}
+
 // messagesPartial renders an earlier page of the room, for "load earlier".
 func (u *UI) messagesPartial(w http.ResponseWriter, r *http.Request, v *viewer) {
 	rc, err := u.loadRoom(r.Context(), v, r.PathValue("room"))

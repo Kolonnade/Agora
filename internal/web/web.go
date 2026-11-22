@@ -256,6 +256,10 @@ func (u *UI) Register(mux *http.ServeMux) {
 
 	get("/r/{room}", u.roomPage)
 	get("/r/{room}/t/{id}", u.threadPage)
+	// Short links to a message and a thread (0074): they follow the
+	// message, so renaming its room does not break them.
+	get("/m/{id}", u.messageLink)
+	get("/t/{id}", u.threadLink)
 	get("/r/{room}/m/{id}", u.messagePartial)
 	get("/r/{room}/messages", u.messagesPartial)
 	post("/r/{room}/messages", u.postMessage)

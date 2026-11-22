@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -126,7 +127,7 @@ func (a *API) postMessage(w http.ResponseWriter, r *http.Request) {
 	if a.cfg.Posted != nil {
 		a.cfg.Posted(msg)
 	}
-	out := map[string]any{"message": msg}
+	out := map[string]any{"message": msg, "url": a.messageURL(msg.ID)}
 	// "@handle/label action k=v": a call of a live session's action (0035).
 	if q, refused := a.mentionAction(r.Context(), p, msg); q != nil {
 		out["session_request"] = q
@@ -223,7 +224,14 @@ func (a *API) getMessage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"message": m})
+	writeJSON(w, http.StatusOK, map[string]any{"message": m, "url": a.messageURL(m.ID)})
+}
+
+// messageURL is a message's short link in the web app (0074): it opens the
+// message in its room, or in its thread when it is a reply, for anyone who
+// can see the room.
+func (a *API) messageURL(id string) string {
+	return strings.TrimSuffix(a.cfg.BaseURL, "/") + "/m/" + url.PathEscape(id)
 }
 
 func (a *API) getThread(w http.ResponseWriter, r *http.Request) {

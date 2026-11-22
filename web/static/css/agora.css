@@ -1199,6 +1199,10 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .msg-pinned .icon { width: 12px; height: 12px; }
 .msg-action-form { display: contents; }
 .msg-actions .icon-btn.is-on { color: var(--accent); }
+/* Copy link (0074): a short "Copied" bubble under the button. */
+[data-copy-link] { position: relative; }
+[data-copy-link].is-copied { color: var(--accent); }
+[data-copy-link].is-copied::after { content: attr(data-copied); position: absolute; top: calc(100% + 4px); right: 0; z-index: 5; padding: 2px var(--space-2); border-radius: var(--radius); background: var(--text); color: var(--bg-page); font-size: var(--fs-sm); white-space: nowrap; pointer-events: none; }
 .pin-row { padding: var(--space-3) var(--space-4); border-bottom: var(--border-w) solid var(--border); }
 .pin-row:last-child { border-bottom: 0; }
 .pin-row-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--fs-sm); }

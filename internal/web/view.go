@@ -284,6 +284,7 @@ type msgView struct {
 	Replies                           string
 	LastReply                         string
 	ThreadURL                         string
+	LinkURL                           string // the message's short link, /m/{id} (0074)
 	TaskURL                           string
 	// PinURL pins the message; UnpinURL (set when it is pinned) unpins it.
 	PinURL, UnpinURL string
@@ -488,6 +489,7 @@ func (b *msgBuilder) build(m store.Message) msgView {
 	}
 	base := "/r/" + url.PathEscape(rc.Room.Slug)
 	mv.ThreadURL = base + "/t/" + m.ID
+	mv.LinkURL = "/m/" + url.PathEscape(m.ID)
 	if m.ThreadID == nil && rc.Team != nil && !rc.Room.Retired() {
 		mv.TaskURL = base + "/tasks?from=" + m.ID + "#new"
 	}

@@ -178,6 +178,27 @@ try {
   let r = await sendMessage(`desktop hello ${stamp}`);
   check(r.shown, 'a typed message appears after Send', r);
   check(r.cleared, 'the composer is empty after sending', r);
+  // Copy link (0074): copy a message's link, open it, land on the message.
+  await send('Browser.grantPermissions', { origin: BASE, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
+  const msgId = await ev(`(() => { const li = [...document.querySelectorAll('[data-main-list] > li.msg')].find(li => li.textContent.includes(${JSON.stringify(`desktop hello ${stamp}`)})); return li && li.dataset.id; })()`);
+  check(!!msgId, 'the sent message is in the list', msgId);
+  await press(`#m-${msgId} [data-copy-link]`);
+  check(await waitFor(`document.querySelector('#m-${msgId} [data-copy-link]').classList.contains('is-copied')`, 3000), 'Copy link says it copied', null);
+  const copied = await ev('navigator.clipboard.readText()');
+  check(copied === `${BASE}/m/${msgId}`, 'the clipboard holds the message link', copied);
+  await go('/');
+  await send('Page.navigate', { url: copied });
+  check(await waitFor(`location.pathname === '/r/${QUIET.slug}' && !!document.querySelector('#m-${msgId}.is-hit')`, 10000), 'the link opens the room at the message, highlighted', await ev('location.pathname + location.search'));
+  // A thread's link, from its header.
+  await go(`/r/${QUIET.slug}/t/${msgId}`);
+  await press('#thread [data-copy-link][aria-label="Copy link to this thread"]');
+  const threadLink = await waitFor('navigator.clipboard.readText().then(t => t.includes("/t/") && t)', 3000);
+  check(threadLink === `${BASE}/t/${msgId}`, 'Copy link to thread copies the thread link', threadLink);
+  await go('/');
+  await send('Page.navigate', { url: threadLink });
+  check(await waitFor(`location.pathname === '/r/${QUIET.slug}/t/${msgId}' && !!document.querySelector('#thread')`, 10000), 'the thread link opens the thread', await ev('location.pathname'));
+
+  await go(`/r/${QUIET.slug}`);
   await press(`a.room-link[href="/r/${BUSY.slug}"]`);
   check(await atPath(`/r/${BUSY.slug}`), `the sidebar opens #${BUSY.slug}`, await ev('location.pathname'));
   check(await listHas('Message 40.'), 'the busy room shows its newest message', null);

@@ -828,6 +828,47 @@
     });
   });
 
+  // ── copy link to a message or thread (0074) ────────────────────────────
+  // The buttons are links (/m/{id}, /t/{id}) that work without script; a
+  // click copies the full URL instead and says so for a moment. Delegated:
+  // messages arrive live.
+  function copyText(value, done) {
+    var fallback = function () {
+      var ta = d.createElement('textarea');
+      ta.value = value;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-1000px';
+      d.body.appendChild(ta);
+      ta.select();
+      var ok = false;
+      try { ok = d.execCommand('copy'); } catch (e) {}
+      d.body.removeChild(ta);
+      done(ok);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(value).then(function () { done(true); }, fallback);
+    } else {
+      fallback();
+    }
+  }
+  on(d, 'click', function (e) {
+    var a = closest(e.target, '[data-copy-link]');
+    if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) { return; }
+    e.preventDefault();
+    var href = a.href || (location.protocol + '//' + location.host + attr(a, 'href'));
+    var title = attr(a, 'title');
+    copyText(href, function (ok) {
+      a.setAttribute('data-copied', ok ? 'Copied' : 'Could not copy');
+      a.setAttribute('title', ok ? 'Link copied' : 'Could not copy the link');
+      a.classList.add('is-copied');
+      window.setTimeout(function () {
+        a.classList.remove('is-copied');
+        a.setAttribute('title', title);
+      }, 1600);
+    });
+  });
+
   // ── key form: presets lock the scope boxes ─────────────────────────────
   each($$('[data-key-form]'), function (form) {
     var radios = $$('input[name="preset"]', form);

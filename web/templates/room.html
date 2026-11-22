@@ -28,6 +28,7 @@
     <a class="icon-btn only-phone" href="{{.RoomURL}}" aria-label="Back to {{.Root.Room}}" title="Back to {{.Root.Room}}">{{icon "arrow-left"}}</a>
     <h2 class="panel-title">Thread</h2>
     <span class="panel-sub">#{{.Root.Room}}</span>
+    <a class="icon-btn" href="/t/{{pathEscape .Root.ID}}" data-copy-link aria-label="Copy link to this thread" title="Copy link to thread">{{icon "link"}}</a>
     <a class="icon-btn hide-phone" href="{{.RoomURL}}" aria-label="Close thread" title="Close thread">{{icon "x"}}</a>
   </header>
   <ol class="msg-list" aria-label="Thread messages" aria-live="polite" aria-relevant="additions" data-thread-list>
@@ -80,7 +81,7 @@
 <li class="msg-system is-warn" data-for="{{.ID}}">{{.NeedsHuman}}{{with .ContinueURL}} <form class="msg-continue" method="post" action="{{.}}"><button class="btn btn-sm" type="submit">Continue</button></form>{{end}}</li>{{end}}
 {{end}}
 
-{{define "msg-li"}}{{if .Check}}{{template "msg-check" .}}{{else}}<li class="msg{{if not .InThread}} has-actions{{end}}{{if .Mentioned}} is-mentioned{{end}}{{if .Hit}} is-hit{{end}}" id="{{if .Panel}}tm{{else}}m{{end}}-{{.ID}}" data-id="{{.ID}}" data-author="{{.AuthorID}}" data-seq="{{.Seq}}" data-day="{{.DayKey}}">
+{{define "msg-li"}}{{if .Check}}{{template "msg-check" .}}{{else}}<li class="msg has-actions{{if .Mentioned}} is-mentioned{{end}}{{if .Hit}} is-hit{{end}}" id="{{if .Panel}}tm{{else}}m{{end}}-{{.ID}}" data-id="{{.ID}}" data-author="{{.AuthorID}}" data-seq="{{.Seq}}" data-day="{{.DayKey}}">
     {{if and .Agent (not .AgentMember)}}{{template "avatar" (av "" "" true "")}}{{else}}{{template "avatar" (av .AvatarURL .Initials .Agent "")}}{{end}}
     <div class="msg-main">
       <div class="msg-head"><span class="msg-author">{{.AuthorName}}</span>{{if .AgentMember}}<span class="via">{{icon "agent"}}agent</span>{{else if .Agent}}<span class="via">{{icon "agent"}}via {{.Via}}</span>{{end}}{{if .Session}}{{if .SessionURL}}<a class="via via-session" href="{{.SessionURL}}" title="{{.SessionTitle}}">{{.Session}}</a>{{else}}<span class="via via-session" title="{{.SessionTitle}}">{{.Session}}</span>{{end}}{{end}}<time class="msg-time" datetime="{{.TimeISO}}" title="{{.TimeTitle}}">{{.TimeLabel}}</time>{{if .Pinned}}<a class="msg-pinned" href="/r/{{pathEscape .Room}}/pins" title="Pinned: every agent run in this room is given it">{{icon "pin"}}pinned</a>{{end}}</div>
@@ -92,11 +93,12 @@
       {{with .Task}}{{template "task-card" .}}{{end}}
       {{if and .Replies (not .Panel)}}<a class="msg-thread" href="{{.ThreadURL}}">{{icon "reply"}}{{.Replies}}<span class="msg-thread-meta">{{.LastReply}}</span></a>{{end}}
     </div>
-    {{if not .InThread}}<div class="msg-actions">
-      <a class="icon-btn" href="{{.ThreadURL}}" aria-label="Reply in thread" title="Reply in thread">{{icon "reply"}}</a>
+    <div class="msg-actions">
+      {{if not .InThread}}<a class="icon-btn" href="{{.ThreadURL}}" aria-label="Reply in thread" title="Reply in thread">{{icon "reply"}}</a>
       {{if and .TaskURL (not .Task) (not .Deleted)}}<a class="icon-btn" href="{{.TaskURL}}" aria-label="Make this a task" title="Make this a task">{{icon "task"}}</a>{{end}}
-      {{if .PinURL}}<form class="msg-action-form" method="post" action="{{.PinURL}}"><input type="hidden" name="message_id" value="{{.ID}}"><input type="hidden" name="next" value="{{.Next}}"><button class="icon-btn" type="submit" aria-label="Pin this message" title="Pin: every agent run in this room is given it">{{icon "pin"}}</button></form>{{else if .UnpinURL}}<form class="msg-action-form" method="post" action="{{.UnpinURL}}"><input type="hidden" name="next" value="{{.Next}}"><button class="icon-btn is-on" type="submit" aria-label="Unpin this message" title="Unpin">{{icon "pin"}}</button></form>{{end}}
-    </div>{{end}}
+      {{if .PinURL}}<form class="msg-action-form" method="post" action="{{.PinURL}}"><input type="hidden" name="message_id" value="{{.ID}}"><input type="hidden" name="next" value="{{.Next}}"><button class="icon-btn" type="submit" aria-label="Pin this message" title="Pin: every agent run in this room is given it">{{icon "pin"}}</button></form>{{else if .UnpinURL}}<form class="msg-action-form" method="post" action="{{.UnpinURL}}"><input type="hidden" name="next" value="{{.Next}}"><button class="icon-btn is-on" type="submit" aria-label="Unpin this message" title="Unpin">{{icon "pin"}}</button></form>{{end}}{{end}}
+      <a class="icon-btn" href="{{.LinkURL}}" data-copy-link aria-label="Copy link to this message" title="Copy link">{{icon "link"}}</a>
+    </div>
   </li>{{end}}{{end}}
 
 {{define "task-card"}}<div class="task-card" data-task-id="{{.ID}}">
