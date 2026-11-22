@@ -21,30 +21,44 @@ type ConnectRequest struct {
 	CreatedAt  time.Time
 	ExpiresAt  time.Time
 	ApprovedAt *time.Time
+	// Purpose is what approval mints: ConnectRunner (kolo connect) or
+	// ConnectMCP, a person's key for their own sessions (kolo mcp setup,
+	// 0058).
+	Purpose string
 }
+
+// Connect request purposes.
+const (
+	ConnectRunner = "runner"
+	ConnectMCP    = "mcp"
+)
 
 // Expired reports whether the request can no longer be approved or picked up.
 func (c ConnectRequest) Expired(now time.Time) bool { return !c.ExpiresAt.After(now) }
 
 const connectCols = `id, user_code, name, hostname, runtimes, status, COALESCE(member_id::text, ''), agents, key_label,
-	created_at, expires_at, approved_at`
+	created_at, expires_at, approved_at, purpose`
 
 func scanConnect(r pgx.Row) (ConnectRequest, error) {
 	var c ConnectRequest
 	err := r.Scan(&c.ID, &c.UserCode, &c.Name, &c.Hostname, &c.Runtimes, &c.Status, &c.MemberID, &c.Agents, &c.KeyLabel,
-		&c.CreatedAt, &c.ExpiresAt, &c.ApprovedAt)
+		&c.CreatedAt, &c.ExpiresAt, &c.ApprovedAt, &c.Purpose)
 	return c, notFound(err)
 }
 
-// CreateConnectRequest stores a new request. A user code already in use is
+// CreateConnectRequest stores a new request for purpose (ConnectRunner or
+// ConnectMCP; "" is ConnectRunner). A user code already in use is
 // ErrConflict, so the caller can draw another.
-func (s *Store) CreateConnectRequest(ctx context.Context, deviceHash []byte, userCode, name, hostname, ip string, runtimes []string, ttl time.Duration) (ConnectRequest, error) {
+func (s *Store) CreateConnectRequest(ctx context.Context, deviceHash []byte, userCode, name, hostname, ip, purpose string, runtimes []string, ttl time.Duration) (ConnectRequest, error) {
 	if runtimes == nil {
 		runtimes = []string{}
 	}
-	c, err := scanConnect(s.Pool.QueryRow(ctx, `INSERT INTO connect_requests (device_hash, user_code, name, hostname, runtimes, client_ip, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, now() + $7::interval) RETURNING `+connectCols,
-		deviceHash, userCode, name, hostname, runtimes, ip, ttl.String()))
+	if purpose == "" {
+		purpose = ConnectRunner
+	}
+	c, err := scanConnect(s.Pool.QueryRow(ctx, `INSERT INTO connect_requests (device_hash, user_code, name, hostname, runtimes, client_ip, expires_at, purpose)
+		VALUES ($1, $2, $3, $4, $5, $6, now() + $7::interval, $8) RETURNING `+connectCols,
+		deviceHash, userCode, name, hostname, runtimes, ip, ttl.String(), purpose))
 	if isUnique(err) {
 		return ConnectRequest{}, ErrConflict
 	}

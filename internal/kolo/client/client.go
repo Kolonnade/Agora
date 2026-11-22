@@ -29,6 +29,24 @@ type Client struct {
 	BaseURL string
 	Key     string
 	HTTP    *http.Client
+	// ViaSession, when set, names the interactive session every write
+	// (any method but GET and HEAD) comes from (0058): kolo mcp sends it
+	// in ViaSessionHeader, and the server stores it on the messages the
+	// write posts when the key is a person's. "" sends nothing.
+	ViaSession func() string
+}
+
+// ViaSessionHeader carries the session a write comes from (0058).
+const ViaSessionHeader = "Agora-Via-Session"
+
+// viaHeader sets the session header on a write.
+func viaHeader(via func() string, method string, h http.Header) {
+	if via == nil || method == http.MethodGet || method == http.MethodHead {
+		return
+	}
+	if v := via(); v != "" {
+		h.Set(ViaSessionHeader, v)
+	}
 }
 
 // New returns a client with sensible timeouts.
@@ -108,6 +126,7 @@ func (c *Client) Request(ctx context.Context, method, path string, body io.Reade
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Key)
 	req.Header.Set("User-Agent", UserAgent)
+	viaHeader(c.ViaSession, method, req.Header)
 	if req.Header.Get("Accept") == "" {
 		req.Header.Set("Accept", "application/json")
 	}
@@ -390,7 +409,7 @@ func SafeFilename(s string) string {
 // Caller returns an mcp.Caller that calls this server over HTTPS and adds
 // the key itself, for `kolo mcp` (stdio requests carry no Authorization).
 func (c *Client) Caller() mcp.Caller {
-	return KeyCaller{Inner: mcp.HTTPCaller{BaseURL: c.BaseURL, Client: c.httpClient()}, Key: c.Key}
+	return KeyCaller{Inner: mcp.HTTPCaller{BaseURL: c.BaseURL, Client: c.httpClient()}, Key: c.Key, ViaSession: c.ViaSession}
 }
 
 // KeyCaller wraps a Caller, replacing whatever Authorization the tool
@@ -398,6 +417,8 @@ func (c *Client) Caller() mcp.Caller {
 type KeyCaller struct {
 	Inner mcp.Caller
 	Key   string
+	// ViaSession is the session writes come from (Client.ViaSession).
+	ViaSession func() string
 }
 
 // Do implements mcp.Caller.
@@ -408,5 +429,6 @@ func (k KeyCaller) Do(ctx context.Context, _ string, method, path string, body i
 		header = header.Clone()
 	}
 	header.Set("User-Agent", UserAgent)
+	viaHeader(k.ViaSession, method, header)
 	return k.Inner.Do(ctx, "Bearer "+k.Key, method, path, body, header)
 }

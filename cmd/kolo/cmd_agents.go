@@ -24,6 +24,12 @@ import (
 
 const helpMCP = `usage: kolo mcp [--profile name] [--no-channel] [--no-presence] [--follow ROOM]... [--harness NAME]
        kolo mcp --public [--url https://agora.example]
+       kolo mcp setup [--profile NAME] [--scope user|project|local] [--harness claude|codex|opencode]
+                      [--url URL] [--name LABEL] [--no-open]
+
+setup registers Agora with your Claude Code (or Codex, OpenCode) so its
+sessions read and answer Agora as you, signing you in with the browser
+when no profile has a personal key (kolo help mcp setup).
 
 Runs a stdio MCP server with the same tools as Agora's remote MCP (only the
 ones the key's scopes allow), calling the server with the profile's key,
@@ -35,11 +41,19 @@ a research preview: start Claude Code with
 
   claude --dangerously-load-development-channels server:agora
 
-where "agora" is the name you registered this server under:
+where "agora" is the name you registered this server under (kolo mcp
+setup does it):
 
-  claude mcp add agora -- kolo mcp
+  claude mcp add --scope user agora -- kolo mcp --profile me
 
 --no-channel turns push off (for harnesses other than Claude Code).
+
+Every write names the session it comes from (the Agora-Via-Session
+header: the harness, the presence session and Claude Code's
+CLAUDE_CODE_SESSION_ID, or the presence instance for Codex and OpenCode).
+With a person's key the server keeps it on the messages posted, and the
+web shows "via Claude Code · 1a2b3c4d" by the author. check_messages and
+reply are the simple way to read and answer what is waiting.
 
 --public serves the public, read-only MCP instead (the tools of /mcp/public:
 public rooms only, no account and no key). It calls --url, else $AGORA_URL,
@@ -67,6 +81,9 @@ name detected from the client (claude-code, codex, opencode).
 `
 
 func cmdMCP(a *app, args []string) error {
+	if len(args) > 0 && args[0] == "setup" {
+		return cmdMCPSetup(a, args[1:])
+	}
 	f := newFlags("mcp")
 	noChannel := f.Bool("no-channel", false, "do not push inbox items as channel notifications")
 	public := f.Bool("public", false, "serve the public, read-only MCP: no account or key")
@@ -98,8 +115,11 @@ func cmdMCP(a *app, args []string) error {
 		Logf:     func(format string, args ...any) { logger.Printf(format, args...) },
 		Presence: !*noPresence,
 		Harness:  *harness,
-		Follow:   follow,
-		Local:    localTools(a, f),
+		// Claude Code gives each session an id, which kolo mcp inherits
+		// (0058): the session's messages name it.
+		HarnessSession: os.Getenv("CLAUDE_CODE_SESSION_ID"),
+		Follow:         follow,
+		Local:          localTools(a, f),
 	}
 	if st, err := a.openStore(); err == nil {
 		s.StateDir = st.Dir

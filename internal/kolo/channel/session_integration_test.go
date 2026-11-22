@@ -105,7 +105,9 @@ func TestSessionEndToEnd(t *testing.T) {
 		{"name": "deploy", "description": "Deploy", "callers": []string{"blake"}, "confirm": true, "command": []string{"printf", "deployed\n"}},
 	})
 
+	const harnessSession = "5f1c2d3e-aaaa-4bbb-8ccc-0123456789ab"
 	s := &Server{Client: client.New(e.URL, secret), Version: "test", Push: true, Presence: true, WorkDir: repo, StateDir: t.TempDir(),
+		HarnessSession: harnessSession,
 		HeartbeatEvery: 150 * time.Millisecond, PollEvery: 150 * time.Millisecond, FollowEvery: 150 * time.Millisecond, Logf: t.Logf}
 	p, cancel, done := startLive(t, s)
 	p.send(1, "initialize", map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{},
@@ -231,6 +233,16 @@ func TestSessionEndToEnd(t *testing.T) {
 	last := msgs.Messages[len(msgs.Messages)-1]
 	if last.Body != "tests pass on agent/elliot/0023" || last.Via == nil || last.Via.Label != "mini" || last.Author.Handle != "brennan" {
 		t.Fatalf("update %+v", last)
+	}
+	// Every write names the session (0058): the harness, the presence
+	// session and Claude Code's own session id.
+	wantVia := "claude-code:" + sess.ID + ":" + harnessSession
+	if last.ViaSession != wantVia {
+		t.Fatalf("update's via_session %q, want %q", last.ViaSession, wantVia)
+	}
+	p.send(13, "tools/call", map[string]any{"name": "post_message", "arguments": map[string]any{"room": code.Slug, "body": "posted with the shared tool"}})
+	if r := p.next(result(13)); strings.Contains(string(r.Result), `"isError":true`) || !strings.Contains(string(r.Result), wantVia) {
+		t.Fatalf("post_message: %s", r.Result)
 	}
 	// Tool calls mark it busy.
 	tu.Eventually(t, 10*time.Second, "busy", func() bool {

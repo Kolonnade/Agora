@@ -51,7 +51,10 @@ It checks:
   - the pipeline: your teams with it on, their coder and reviewer duties,
     and which of your runners take pipeline jobs (each task stays on the
     runner that holds its worktree, 0055);
-  - the Agora skill, if kolo skill install put it here: current or not.
+  - the Agora skill, if kolo skill install put it here: current or not;
+  - kolo mcp registered with Claude Code, Codex or OpenCode (read from
+    their config files), and whether its profile can read rooms (kolo
+    mcp setup fixes both).
 
 Each finding is ok, warn or fail, with one line saying why and the fix.
 Fixes marked "ask the owner first" widen what agents may do on this
@@ -179,6 +182,8 @@ type doctorRun struct {
 	// personal is a profile whose key can read rooms and teams.
 	personal *client.Client
 	persName string
+	// scopes are each checked profile's key's scopes.
+	scopes map[string][]string
 	// runnerProfile is the profile the running runner uses.
 	runnerProfile string
 	// repos are the repositories linked to the member's rooms.
@@ -215,7 +220,64 @@ func runDoctor(a *app, f *flags, checkouts []string) []finding {
 	d.checkProfiles(f, parents)
 	d.checkRepos(f, checkouts)
 	d.checkSkill(f)
+	d.checkMCP()
 	return d.out
+}
+
+// checkMCP: kolo mcp registered with Claude Code, Codex or OpenCode here
+// (0058), and whether the profile it uses can read rooms. It reads the
+// harnesses' files and runs nothing.
+func (d *doctorRun) checkMCP() {
+	wd, _ := os.Getwd()
+	top := gitTop(wd)
+	if top == "" {
+		top = wd
+	}
+	var regs []mcpRegistration
+	for _, r := range findMCPRegistrations(d.home, wd, top) {
+		if ok, _ := r.Kolo(); ok {
+			regs = append(regs, r)
+		}
+	}
+	if len(regs) == 0 {
+		d.add("mcp", "", statusOK, "kolo mcp is not registered with Claude Code, Codex or OpenCode here, so your own sessions can't use Agora",
+			"kolo mcp setup (or --harness codex, --harness opencode)", false)
+		return
+	}
+	for _, r := range regs {
+		_, prof := r.Kolo()
+		name := config.ProfileName(prof, d.file)
+		subj := r.Harness + " " + r.Scope
+		where := fmt.Sprintf("registered as %q in %s", r.Name, r.File)
+		scopes, known := d.scopes[name]
+		if !known {
+			if d.file.Profiles[name] == nil {
+				d.add("mcp", subj, statusFail, where+" with profile "+strconv.Quote(name)+", which does not exist here", "kolo mcp setup", false)
+				continue
+			}
+			res, err := d.store.ResolveStored(d.file, name)
+			if res == nil || res.URL == "" || res.Key == "" {
+				d.add("mcp", subj, statusWarn, where+" with profile "+strconv.Quote(name)+", which has no URL or key", "kolo mcp setup", false)
+				continue
+			}
+			ctx, cancel := context.WithTimeout(d.ctx, doctorEnv.timeout)
+			me, _, err := client.New(res.URL, res.Key).Whoami(ctx)
+			cancel()
+			if err != nil {
+				d.add("mcp", subj, statusWarn, where+" with profile "+strconv.Quote(name)+"; cannot check its key: "+err.Error(), "", false)
+				continue
+			}
+			if me.Key != nil {
+				scopes = me.Key.Scopes
+			}
+		}
+		if !slices.Contains(scopes, "rooms:read") {
+			d.add("mcp", subj, statusWarn, where+" with profile "+strconv.Quote(name)+", whose key can't read rooms (scopes "+orNone(scopes)+"): sessions see nothing in Agora",
+				"kolo mcp setup (signs in a personal key and registers it)", false)
+			continue
+		}
+		d.add("mcp", subj, statusOK, where+" with profile "+strconv.Quote(name)+", which can read rooms", "", false)
+	}
 }
 
 // checkBinaries: this kolo, other kolos on PATH, and the services.
@@ -483,6 +545,10 @@ func (d *doctorRun) checkProfiles(f *flags, parents []runner.ParentStatus) {
 			scopes, label = me.Key.Scopes, me.Key.Label
 		}
 		d.add("key", n, statusOK, fmt.Sprintf("@%s, key %q at %s; scopes %s", me.Member.Handle, label, r.URL, orNone(scopes)), "", false)
+		if d.scopes == nil {
+			d.scopes = map[string][]string{}
+		}
+		d.scopes[n] = scopes
 		d.checkScopes(n, scopes, n == runnerProfile && len(parents) > 0)
 		if slices.Contains(scopes, "rooms:read") && d.personal == nil {
 			d.personal, d.persName = c, n

@@ -81,12 +81,13 @@ Authenticated, remote (no kolo needed):
 claude mcp add --transport http agora https://<host>/mcp --header "Authorization: Bearer agora_..."
 ```
 
-Authenticated, local, with mentions pushed into the session as channel events:
+Authenticated, local, as you, with mentions pushed into the session as channel events (`kolo mcp setup` signs you in with the browser if no profile has a personal key, and registers it; `--harness codex` or `opencode` for those):
 
 ```
-kolo config set --url https://<host> --key -   # once; the key goes to the keychain
-claude mcp add agora -- kolo mcp
+kolo mcp setup --url https://<host>
 ```
+
+By hand: `kolo config set --profile me --url https://<host> --key -` (a personal key; the key goes to the keychain), then `claude mcp add --scope user agora -- kolo mcp --profile me`.
 
 Public, no account:
 

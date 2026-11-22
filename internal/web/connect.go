@@ -146,15 +146,26 @@ func slugPart(s string, n int) string {
 	return out
 }
 
-// createConnect is POST /api/v1/connect: {name, hostname, runtimes}.
+// createConnect is POST /api/v1/connect: {name, hostname, runtimes,
+// purpose}. purpose "mcp" (kolo mcp setup, 0058) asks for a person's key
+// for their own coding sessions instead of a runner key.
 func (u *UI) createConnect(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Name     string   `json:"name"`
 		Hostname string   `json:"hostname"`
 		Runtimes []string `json:"runtimes"`
+		Purpose  string   `json:"purpose"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&in); err != nil {
-		connectErr(w, http.StatusBadRequest, "error", "bad_request", "send JSON: {name, hostname, runtimes}")
+		connectErr(w, http.StatusBadRequest, "error", "bad_request", "send JSON: {name, hostname, runtimes, purpose}")
+		return
+	}
+	switch in.Purpose {
+	case "", store.ConnectRunner:
+		in.Purpose = store.ConnectRunner
+	case store.ConnectMCP:
+	default:
+		connectErr(w, http.StatusBadRequest, "error", "bad_request", "purpose is runner or mcp")
 		return
 	}
 	ip := clientIP(r)
@@ -184,7 +195,7 @@ func (u *UI) createConnect(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			break
 		}
-		c, err = u.st.CreateConnectRequest(r.Context(), hashDevice(deviceCode), code, cleanText(in.Name, 64), cleanText(in.Hostname, 128), ip, rts, connectTTL)
+		c, err = u.st.CreateConnectRequest(r.Context(), hashDevice(deviceCode), code, cleanText(in.Name, 64), cleanText(in.Hostname, 128), ip, in.Purpose, rts, connectTTL)
 		if err == nil || !errors.Is(err, store.ErrConflict) {
 			break
 		}
@@ -247,8 +258,18 @@ func (u *UI) pollConnect(w http.ResponseWriter, r *http.Request) {
 	}
 	p := &authz.Principal{MemberID: m.ID, Handle: m.Handle, Name: m.Name, IsAdmin: m.IsAdmin}
 	base := c.KeyLabel
+	// A runner key runs agents only; a session key (kolo mcp setup) is
+	// the person's own, to read and answer Agora from their sessions:
+	// rooms, messages, tasks and the inbox, never agents:run.
+	preset := "runner"
+	if c.Purpose == store.ConnectMCP {
+		preset = "agent"
+	}
 	if base == "" {
-		base = "runner"
+		base = preset
+		if preset == "agent" {
+			base = "session"
+		}
 	}
 	var secret, label, msg string
 	for i := 1; i <= 50; i++ {
@@ -257,7 +278,7 @@ func (u *UI) pollConnect(w http.ResponseWriter, r *http.Request) {
 			suffix := fmt.Sprintf("-%d", i)
 			l = strings.Trim(base[:min(len(base), 32-len(suffix))], "-") + suffix
 		}
-		k, s, status, em := u.cfg.API.CreateKey(r, p, api.KeyRequest{Label: l, Preset: "runner", MentionPolicy: "owner"})
+		k, s, status, em := u.cfg.API.CreateKey(r, p, api.KeyRequest{Label: l, Preset: preset, MentionPolicy: "owner"})
 		if status == 0 {
 			secret, label = s, k.Label
 			break
@@ -277,12 +298,13 @@ func (u *UI) pollConnect(w http.ResponseWriter, r *http.Request) {
 		agents = []string{}
 	}
 	connectJSON(w, http.StatusOK, map[string]any{
-		"status": "approved",
-		"key":    secret,
-		"label":  label,
-		"member": map[string]string{"id": m.ID, "handle": m.Handle, "name": m.Name},
-		"agents": agents,
-		"url":    u.cfg.BaseURL,
+		"status":  "approved",
+		"purpose": c.Purpose,
+		"key":     secret,
+		"label":   label,
+		"member":  map[string]string{"id": m.ID, "handle": m.Handle, "name": m.Name},
+		"agents":  agents,
+		"url":     u.cfg.BaseURL,
 	})
 }
 
@@ -331,7 +353,9 @@ func (u *UI) renderConnect(w http.ResponseWriter, r *http.Request, v *viewer, st
 				d.State = "expired"
 			default:
 				d.State = "pending"
-				d.Runtimes = u.connectRuntimes(r, v, c.Runtimes)
+				if c.Purpose != store.ConnectMCP {
+					d.Runtimes = u.connectRuntimes(r, v, c.Runtimes)
+				}
 			}
 		}
 	}
@@ -404,11 +428,12 @@ func (u *UI) decideConnect(w http.ResponseWriter, r *http.Request, v *viewer) {
 		return
 	}
 	// Starter agents, for the CLIs this computer has and the person ticked.
+	// A session key (kolo mcp setup) makes none.
 	var made []string
 	var problems []string
 	picked := r.PostForm["agent"]
 	for _, rt := range c.Runtimes {
-		if !slices.Contains(picked, rt) {
+		if !slices.Contains(picked, rt) || c.Purpose == store.ConnectMCP {
 			continue
 		}
 		name := cleanText(r.PostFormValue("name_"+rt), 40)
@@ -429,6 +454,17 @@ func (u *UI) decideConnect(w http.ResponseWriter, r *http.Request, v *viewer) {
 	label := "runner"
 	if host != "" {
 		label = "runner-" + host
+	}
+	if c.Purpose == store.ConnectMCP {
+		// The person's sessions there are @handle/<name>: the name kolo
+		// mcp setup sent (the computer's short name by default).
+		label = slugPart(c.Name, 32)
+		if label == "" {
+			label = slugPart(c.Hostname, 32)
+		}
+		if label == "" {
+			label = "session"
+		}
 	}
 	if err := u.st.DecideConnectRequest(ctx, c.ID, v.M.ID, true, made, label); err != nil {
 		if errors.Is(err, store.ErrNotFound) {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -38,10 +39,45 @@ type postIn struct {
 	Body        string   `json:"body"`
 	ThreadID    string   `json:"thread_id"`
 	Attachments []string `json:"attachments"`
+	// ViaSession names the interactive session the message comes from
+	// (0058); the Agora-Via-Session header does the same for any write.
+	ViaSession string `json:"via_session"`
 }
 
-func (a *API) post(p *authz.Principal, roomID string, in postIn) store.Post {
-	return store.Post{RoomID: roomID, AuthorID: p.MemberID, KeyID: p.KeyID, KeyLabel: p.KeyLabel,
+// ViaSessionHeader is the header kolo mcp names its session in on every
+// write (0058).
+const ViaSessionHeader = "Agora-Via-Session"
+
+// viaSessionRE is what a session name may be.
+var viaSessionRE = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,100}$`)
+
+// sessionKey reports whether p may name the session a write comes from:
+// a person's own API key. A hosted agent's run token, a runner key
+// (agents:run) and a browser session may not; theirs is ignored.
+func sessionKey(p *authz.Principal) bool {
+	return p != nil && p.IsKey() && !p.IsAgent() && !p.Has(authz.AgentsRun)
+}
+
+// viaSession is the session a write names (the body's via_session, else
+// the header), "" when it names none or the caller may not name one. An
+// invalid name from a person's key is an error.
+func viaSession(r *http.Request, p *authz.Principal, body string) (string, error) {
+	v := body
+	if v == "" {
+		v = r.Header.Get(ViaSessionHeader)
+	}
+	if v == "" || !sessionKey(p) {
+		return "", nil
+	}
+	if !viaSessionRE.MatchString(v) {
+		return "", errors.New("via_session is at most 100 characters of letters, digits and . _ : -")
+	}
+	return v, nil
+}
+
+func (a *API) post(r *http.Request, p *authz.Principal, roomID string, in postIn) store.Post {
+	via, _ := viaSession(r, p, in.ViaSession) // the handlers that take one from the body check it first
+	return store.Post{RoomID: roomID, AuthorID: p.MemberID, KeyID: p.KeyID, KeyLabel: p.KeyLabel, ViaSession: via,
 		Body: strings.TrimRight(in.Body, " \t\r\n"), ThreadID: in.ThreadID, AssetIDs: in.Attachments}
 }
 
@@ -67,7 +103,11 @@ func (a *API) postMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := principal(r)
-	post := a.post(p, rm.ID, in)
+	if _, err := viaSession(r, p, in.ViaSession); err != nil {
+		bad(w, err.Error())
+		return
+	}
+	post := a.post(r, p, rm.ID, in)
 	if a.cfg.Guard != nil {
 		post = a.cfg.Guard(r.Context(), post)
 	}
@@ -454,7 +494,7 @@ func (a *API) createTask(w http.ResponseWriter, r *http.Request) {
 	}
 	paused := a.teamPaused(r.Context(), tm.ID)
 	t, msg, err := a.st.CreateTask(r.Context(), store.NewTask{
-		Post:   a.post(p, rm.ID, postIn{ThreadID: in.ThreadID}),
+		Post:   a.post(r, p, rm.ID, postIn{ThreadID: in.ThreadID}),
 		TeamID: tm.ID,
 		Title:  strings.TrimSpace(in.Title), Body: in.Body, Assignee: in.Assignee, DueAt: in.DueAt, Issue: in.Issue,
 		Guard: a.cfg.Guard, NoAssignWake: paused != nil,
@@ -651,7 +691,7 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 		var err error
 		var changed bool
 		out, changed, err = a.st.AssignTask(r.Context(), t.ID, store.TaskAssign{Assignee: strings.TrimSpace(*in.Assignee),
-			By: a.post(p, t.RoomID, postIn{}), Wake: wake && paused == nil, Guard: a.cfg.Guard}, a.cfg.Limits)
+			By: a.post(r, p, t.RoomID, postIn{}), Wake: wake && paused == nil, Guard: a.cfg.Guard}, a.cfg.Limits)
 		if err == store.ErrUnknownAssignee {
 			bad(w, "assignee must be @handle or @handle/label of someone on team "+t.Team+" and in room "+t.Room)
 			return
@@ -695,7 +735,7 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 		// Threads are one level deep: a task announced inside a thread
 		// gets its notes in that thread.
 		thread := a.st.TaskThreadRoot(r.Context(), t.MessageID)
-		post := a.post(p, t.RoomID, postIn{ThreadID: thread})
+		post := a.post(r, p, t.RoomID, postIn{ThreadID: thread})
 		switch {
 		case note != "":
 			post.Body = note

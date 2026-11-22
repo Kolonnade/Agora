@@ -133,7 +133,7 @@
       <a class="icon-btn only-phone room-head-members" href="/r/{{pathEscape .Room.Slug}}/settings#s-members" aria-label="Members and agents" title="Members and agents">{{icon "users"}}</a>
     </div>
     {{if or .Room.Sessions .Room.Approvals}}<div class="session-strip" role="group" aria-label="Live sessions">
-      {{range .Room.Sessions}}{{$s := .}}<details class="session-chip{{if .Busy}} is-busy{{end}}" data-session-id="{{.ID}}">
+      {{range .Room.Sessions}}{{$s := .}}<details class="session-chip{{if .Busy}} is-busy{{end}}" id="session-{{.ID}}" data-session-id="{{.ID}}">
         <summary><span class="session-dot" aria-hidden="true"></span><span>{{.Harness}} session available · <span class="mono">{{.Mention}}</span></span> <span class="session-state">{{if .Busy}}busy{{else}}idle{{end}} · seen <time datetime="{{.SeenISO}}">{{.Seen}}</time></span></summary>
         <div class="session-menu stack-sm">
           {{if .Actions}}<p class="hint">Actions this session offers. Each call is posted here as a thread with its result.{{if .Busy}} It is busy: hold back what can wait.{{end}}</p>

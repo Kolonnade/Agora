@@ -99,7 +99,7 @@ func (a *API) moveOne(r *http.Request, t store.Task, d moveDest) (store.TaskMove
 		room = d.room.ID
 	}
 	mv, err := a.st.MoveTask(ctx, store.TaskMove{TaskID: t.ID, ToTeamID: d.team.ID, RoomID: room, FromTeam: t.Team,
-		Announce: a.post(p, room, postIn{})}, a.cfg.Limits)
+		Announce: a.post(r, p, room, postIn{})}, a.cfg.Limits)
 	if errors.Is(err, store.ErrMovedMeanwhile) {
 		return mv, &refusal{http.StatusConflict, "conflict", "task " + t.ID + " was moved by someone else meanwhile; look again"}
 	}
@@ -176,7 +176,7 @@ func (a *API) moveInTeam(r *http.Request, t store.Task, rm store.Room) (store.Ta
 			return t, &refusal{http.StatusForbidden, "missing_scope", "moving this task announces it again in #" + rm.Slug + ", which needs the messages:write scope"}
 		}
 		mv, err := a.st.MoveTask(r.Context(), store.TaskMove{TaskID: t.ID, ToTeamID: t.TeamID, RoomID: rm.ID, FromTeam: t.Team,
-			Announce: a.post(p, rm.ID, postIn{})}, a.cfg.Limits)
+			Announce: a.post(r, p, rm.ID, postIn{})}, a.cfg.Limits)
 		if errors.Is(err, store.ErrMovedMeanwhile) {
 			return t, &refusal{http.StatusConflict, "conflict", "task " + t.ID + " was moved by someone else meanwhile; look again"}
 		}

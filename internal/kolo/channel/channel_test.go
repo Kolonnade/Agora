@@ -252,3 +252,31 @@ func TestFromItemWithoutMessage(t *testing.T) {
 		t.Error("empty meta values should be omitted")
 	}
 }
+
+// The session name every write carries (0058).
+func TestViaSession(t *testing.T) {
+	cc := "5f1c2d3e-aaaa-4bbb-8ccc-0123456789ab"
+	if got := (&Server{}).ViaSession(); got != "" {
+		t.Errorf("no session: %q", got)
+	}
+	if got := (&Server{HarnessSession: cc}).ViaSession(); got != "claude-code::"+cc {
+		t.Errorf("no presence: %q", got)
+	}
+	s := &Server{HarnessSession: cc}
+	s.live = newLive(s, false)
+	s.live.setClient("claude-code", "2.1.0")
+	s.live.id = "sess-1"
+	if got := s.ViaSession(); got != "claude-code:sess-1:"+cc {
+		t.Errorf("claude code: %q", got)
+	}
+	// Codex exposes no id here: the presence instance stands in, and a
+	// CLAUDE_CODE_SESSION_ID inherited from elsewhere is not used.
+	s.live.setClient("codex-tui", "0.9")
+	if got := s.ViaSession(); got != "codex:sess-1:"+s.live.instance {
+		t.Errorf("codex: %q", got)
+	}
+	// A name the server would refuse is not sent.
+	if got := (&Server{HarnessSession: "has space"}).ViaSession(); got != "" {
+		t.Errorf("bad id: %q", got)
+	}
+}

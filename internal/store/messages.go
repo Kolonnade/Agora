@@ -30,13 +30,17 @@ type Via struct {
 
 // Message is a message with everything needed to show it.
 type Message struct {
-	ID          string     `json:"id"`
-	RoomID      string     `json:"room_id"`
-	Room        string     `json:"room"`
-	Seq         int64      `json:"seq"`
-	ThreadID    *string    `json:"thread_id"`
-	Author      Author     `json:"author"`
-	Via         *Via       `json:"via"`
+	ID       string  `json:"id"`
+	RoomID   string  `json:"room_id"`
+	Room     string  `json:"room"`
+	Seq      int64   `json:"seq"`
+	ThreadID *string `json:"thread_id"`
+	Author   Author  `json:"author"`
+	Via      *Via    `json:"via"`
+	// ViaSession is the interactive session the message was posted from
+	// (0058): "<harness>:<presence session id>:<harness session id>",
+	// only for a person's own key; "" otherwise.
+	ViaSession  string     `json:"via_session,omitempty"`
 	Body        string     `json:"body"`
 	Mentions    []string   `json:"mentions"`
 	Attachments []Asset    `json:"attachments"`
@@ -57,7 +61,7 @@ type Message struct {
 }
 
 var msgCols = `m.id, m.room_id, r.slug, m.seq, m.thread_id, a.id, a.handle, a.name, ` + avatarExpr("a") + `, a.kind, m.via_key_id, m.via_label,
-	m.body, m.reply_count, m.last_reply_at, m.hop, m.needs_human, m.created_at, m.edited_at, m.deleted_at IS NOT NULL, m.held_reason,
+	m.body, m.reply_count, m.last_reply_at, m.hop, m.needs_human, m.created_at, m.edited_at, m.deleted_at IS NOT NULL, m.held_reason, m.via_session,
 	COALESCE((SELECT array_agg(hm.handle ORDER BY hm.handle) FROM members hm WHERE hm.id = ANY(m.held_agents)), '{}') AS held_handles`
 
 const msgFrom = ` FROM messages m JOIN rooms r ON r.id = m.room_id JOIN members a ON a.id = m.author_id`
@@ -69,7 +73,7 @@ func scanMessage(row pgx.Row) (Message, error) {
 		label string
 	)
 	err := row.Scan(&m.ID, &m.RoomID, &m.Room, &m.Seq, &m.ThreadID, &m.Author.ID, &m.Author.Handle, &m.Author.Name, &m.Author.Avatar, &m.Author.Kind,
-		&keyID, &label, &m.Body, &m.ReplyCount, &m.LastReplyAt, &m.Hop, &m.NeedsHuman, &m.CreatedAt, &m.EditedAt, &m.Deleted, &m.HeldReason, &m.Held)
+		&keyID, &label, &m.Body, &m.ReplyCount, &m.LastReplyAt, &m.Hop, &m.NeedsHuman, &m.CreatedAt, &m.EditedAt, &m.Deleted, &m.HeldReason, &m.ViaSession, &m.Held)
 	if err != nil {
 		return m, notFound(err)
 	}
@@ -201,9 +205,12 @@ type Post struct {
 	AuthorID string
 	KeyID    string
 	KeyLabel string
-	Body     string
-	ThreadID string
-	AssetIDs []string
+	// ViaSession is the session the message comes from (0058); the API
+	// sets it only for a person's own key, validated.
+	ViaSession string
+	Body       string
+	ThreadID   string
+	AssetIDs   []string
 	// Hold lists agents this message must not wake (System 1's guard on
 	// agents waking agents). When one is held and HoldReason is set, the
 	// message is flagged needs_human with that reason; with no reason the
@@ -461,9 +468,9 @@ func (s *Store) postTx(ctx context.Context, tx pgx.Tx, p Post, lim Limits) (Mess
 			lim.allowHop = hop
 		}
 		var id string
-		err = tx.QueryRow(ctx, `INSERT INTO messages (room_id, seq, thread_id, author_id, via_key_id, via_label, body, hop)
-			VALUES ($1, $2, NULLIF($3,'')::uuid, $4, NULLIF($5,'')::uuid, $6, $7, $8) RETURNING id`,
-			p.RoomID, seq, p.ThreadID, p.AuthorID, p.KeyID, p.KeyLabel, p.Body, hop).Scan(&id)
+		err = tx.QueryRow(ctx, `INSERT INTO messages (room_id, seq, thread_id, author_id, via_key_id, via_label, body, hop, via_session)
+			VALUES ($1, $2, NULLIF($3,'')::uuid, $4, NULLIF($5,'')::uuid, $6, $7, $8, $9) RETURNING id`,
+			p.RoomID, seq, p.ThreadID, p.AuthorID, p.KeyID, p.KeyLabel, p.Body, hop, p.ViaSession).Scan(&id)
 		if err != nil {
 			return err
 		}
@@ -1019,4 +1026,15 @@ func (s *Store) ContinueHeld(ctx context.Context, msgID, callerID string) (Messa
 		return err
 	})
 	return out, woke, err
+}
+
+// ParseViaSession splits a message's ViaSession (0058),
+// "<harness>:<presence session id>:<harness session id>", into its parts.
+// A value of another shape is returned whole as the harness session id.
+func ParseViaSession(v string) (harness, presence, session string) {
+	parts := strings.SplitN(v, ":", 3)
+	if len(parts) != 3 {
+		return "", "", v
+	}
+	return parts[0], parts[1], parts[2]
 }

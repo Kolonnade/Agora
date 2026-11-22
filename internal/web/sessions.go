@@ -184,3 +184,34 @@ func (u *UI) decideSessionRequest(w http.ResponseWriter, r *http.Request, v *vie
 	}
 	http.Redirect(w, r, roomURL(r.PathValue("room")), http.StatusSeeOther)
 }
+
+// sessionLabel is how a message posted from an interactive session (0058)
+// names it next to its author: "via Claude Code · 1a2b3c4d" (the harness
+// and the first eight characters of its session id), a title with the
+// whole id, and a link to the session's chip in the room header while it
+// is live there.
+func sessionLabel(via string, rc *roomContext) (label, title, link string) {
+	harness, presence, id := store.ParseViaSession(via)
+	name := harnessLabel(harness)
+	if name == "" {
+		name = "session"
+	}
+	short := id
+	if r := []rune(short); len(r) > 8 {
+		short = string(r[:8])
+	}
+	label = "via " + name
+	if short != "" {
+		label += " · " + short
+	}
+	title = name + " session " + id
+	if presence != "" && rc != nil && rc.View != nil {
+		for _, s := range rc.View.Sessions {
+			if s.ID == presence && s.Online {
+				link = "#session-" + presence
+				break
+			}
+		}
+	}
+	return label, title, link
+}

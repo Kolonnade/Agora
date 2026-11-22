@@ -58,7 +58,7 @@ var Routes = []Route{
 	{"GET", "/api/v1/rooms/{room}/mute", authz.RoomsRead, false, "Whether the caller muted the room's notifications"},
 	{"PUT", "/api/v1/rooms/{room}/mute", authz.PrefsWrite, false, "Mute or unmute the room's away notifications for the caller {muted}; @mentions still notify. People only"},
 	{"GET", "/api/v1/rooms/{room}/messages", authz.RoomsRead, false, "List messages: latest page, ?before=seq, ?since=seq, ?thread=id"},
-	{"POST", "/api/v1/rooms/{room}/messages", authz.MessagesWrite, false, "Post a message or a thread reply, with attachments"},
+	{"POST", "/api/v1/rooms/{room}/messages", authz.MessagesWrite, false, "Post a message or a thread reply, with attachments. via_session (or the Agora-Via-Session header) names the interactive session a person's own key posts from (at most 100 of [A-Za-z0-9._:-]; ignored from hosted agents and runner keys), returned on the message"},
 	{"GET", "/api/v1/messages/{id}", authz.RoomsRead, false, "One message"},
 	{"GET", "/api/v1/messages/{id}/thread", authz.RoomsRead, false, "A message and its replies"},
 	{"PATCH", "/api/v1/messages/{id}", authz.MessagesWrite, false, "Edit the caller's own message"},

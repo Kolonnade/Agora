@@ -65,10 +65,11 @@ type connectStart struct {
 
 // connectResult is a poll's answer.
 type connectResult struct {
-	Status string `json:"status"`
-	Key    string `json:"key"`
-	Label  string `json:"label"`
-	Member struct {
+	Status  string `json:"status"`
+	Purpose string `json:"purpose"`
+	Key     string `json:"key"`
+	Label   string `json:"label"`
+	Member  struct {
 		Handle string `json:"handle"`
 		Name   string `json:"name"`
 	} `json:"member"`
@@ -140,63 +141,12 @@ func cmdConnect(a *app, args []string) error {
 		a.printf("Found: %s\n", strings.Join(names, ", "))
 	}
 
-	var start connectStart
-	if st, err := connectPost(a.ctx, base+"/api/v1/connect", map[string]any{"name": *name, "hostname": host, "runtimes": rts}, &start); err != nil {
+	res, err := deviceApproval(a, base, map[string]any{"name": *name, "hostname": host, "runtimes": rts}, !*noOpen,
+		"Approve this computer at", "Connect this computer", "run the install command again")
+	if err != nil {
 		return err
-	} else if st != http.StatusCreated || start.DeviceCode == "" {
-		return fmt.Errorf("%s did not start a connect request (HTTP %d); is this an Agora server with one-command setup?", base, st)
 	}
-	a.printf("\nYour code:  %s\n", start.UserCode)
-	a.printf("Approve this computer at:\n  %s\n\n", start.VerifyURL)
-	if !*noOpen {
-		if err := openBrowser(start.VerifyURL); err == nil {
-			a.printf("(Opened your browser. Sign in if it asks, check the code, and click Connect this computer.)\n")
-		}
-	}
-	a.printf("Waiting for approval… (Ctrl-C to cancel)\n")
-
-	every := max(time.Duration(start.Interval)*time.Second, minConnectPoll)
-	deadline := time.Now().Add(time.Duration(max(start.ExpiresIn, 60)) * time.Second)
-	var res connectResult
-	for {
-		if time.Now().After(deadline) {
-			return errors.New("the code expired before it was approved; run the install command again")
-		}
-		select {
-		case <-a.ctx.Done():
-			return a.ctx.Err()
-		case <-time.After(every):
-		}
-		res = connectResult{}
-		st, err := connectPost(a.ctx, base+"/api/v1/connect/poll", map[string]any{"device_code": start.DeviceCode}, &res)
-		if err != nil {
-			continue // the network blinked; keep waiting until the code expires
-		}
-		if st == http.StatusOK && res.Status == "approved" {
-			break
-		}
-		switch res.Status {
-		case "pending", "":
-			if st == http.StatusTooManyRequests || st >= 500 || res.Status == "pending" {
-				continue
-			}
-			return fmt.Errorf("unexpected answer from %s (HTTP %d)", base, st)
-		case "denied":
-			return errors.New("the request was cancelled in the browser; nothing was saved")
-		default:
-			return fmt.Errorf("%s", orDefault(res.Error.Message, "the request "+res.Status+"; run the install command again"))
-		}
-	}
-	if err := config.ValidKey(res.Key); err != nil {
-		return fmt.Errorf("Agora sent a key kolo does not recognise: %v", err)
-	}
-	who := res.Member.Name
-	if who == "" {
-		who = "@" + res.Member.Handle
-	} else {
-		who += " (@" + res.Member.Handle + ")"
-	}
-	a.printf("Approved by %s.\n", who)
+	a.printf("Approved by %s.\n", res.who())
 
 	// Save the profile: URL, key, and where agents work.
 	st, err := a.openStore()
@@ -267,6 +217,72 @@ func cmdConnect(a *app, args []string) error {
 	}
 	a.printf(" Add them to a room from the web: %s/agents\n", base)
 	return nil
+}
+
+// deviceApproval runs the browser sign-in (POST /api/v1/connect with req,
+// then poll until the person approves or denies it in the browser) and
+// returns the approved answer with its key, checked. button is what the
+// page's approve button says; again is what to do when the code expires.
+func deviceApproval(a *app, base string, req map[string]any, open bool, verifyLine, button, again string) (connectResult, error) {
+	var start connectStart
+	if st, err := connectPost(a.ctx, base+"/api/v1/connect", req, &start); err != nil {
+		return connectResult{}, err
+	} else if st != http.StatusCreated || start.DeviceCode == "" {
+		return connectResult{}, fmt.Errorf("%s did not start a connect request (HTTP %d); is this an Agora server with one-command setup?", base, st)
+	}
+	a.printf("\nYour code:  %s\n", start.UserCode)
+	a.printf("%s:\n  %s\n\n", verifyLine, start.VerifyURL)
+	if open {
+		if err := openBrowser(start.VerifyURL); err == nil {
+			a.printf("(Opened your browser. Sign in if it asks, check the code, and click %s.)\n", button)
+		}
+	}
+	a.printf("Waiting for approval… (Ctrl-C to cancel)\n")
+
+	every := max(time.Duration(start.Interval)*time.Second, minConnectPoll)
+	deadline := time.Now().Add(time.Duration(max(start.ExpiresIn, 60)) * time.Second)
+	var res connectResult
+	for {
+		if time.Now().After(deadline) {
+			return res, errors.New("the code expired before it was approved; " + again)
+		}
+		select {
+		case <-a.ctx.Done():
+			return res, a.ctx.Err()
+		case <-time.After(every):
+		}
+		res = connectResult{}
+		st, err := connectPost(a.ctx, base+"/api/v1/connect/poll", map[string]any{"device_code": start.DeviceCode}, &res)
+		if err != nil {
+			continue // the network blinked; keep waiting until the code expires
+		}
+		if st == http.StatusOK && res.Status == "approved" {
+			break
+		}
+		switch res.Status {
+		case "pending", "":
+			if st == http.StatusTooManyRequests || st >= 500 || res.Status == "pending" {
+				continue
+			}
+			return res, fmt.Errorf("unexpected answer from %s (HTTP %d)", base, st)
+		case "denied":
+			return res, errors.New("the request was cancelled in the browser; nothing was saved")
+		default:
+			return res, fmt.Errorf("%s", orDefault(res.Error.Message, "the request "+res.Status+"; "+again))
+		}
+	}
+	if err := config.ValidKey(res.Key); err != nil {
+		return res, fmt.Errorf("Agora sent a key kolo does not recognise: %v", err)
+	}
+	return res, nil
+}
+
+// who is the approving person, as "Name (@handle)".
+func (r connectResult) who() string {
+	if r.Member.Name == "" {
+		return "@" + r.Member.Handle
+	}
+	return r.Member.Name + " (@" + r.Member.Handle + ")"
 }
 
 // connectPost posts JSON without any key and decodes the JSON answer,

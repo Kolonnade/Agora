@@ -251,20 +251,24 @@ type msgView struct {
 	AgentMember bool // the author is an agent member (badge, no "via")
 	AuthorID    string
 	Via         string
-	TimeISO     string
-	TimeLabel   string
-	TimeTitle   string
-	HTML        template.HTML
-	Edited      bool
-	Deleted     bool
-	Mentioned   bool
-	Images      []imageView
-	Files       []fileView
-	Task        *taskView
-	Replies     string
-	LastReply   string
-	ThreadURL   string
-	TaskURL     string
+	// Session is "via Claude Code · 1a2b3c4d" for a message posted from a
+	// person's interactive session (0058); SessionURL points at the
+	// session in the room header while it is live there.
+	Session, SessionTitle, SessionURL string
+	TimeISO                           string
+	TimeLabel                         string
+	TimeTitle                         string
+	HTML                              template.HTML
+	Edited                            bool
+	Deleted                           bool
+	Mentioned                         bool
+	Images                            []imageView
+	Files                             []fileView
+	Task                              *taskView
+	Replies                           string
+	LastReply                         string
+	ThreadURL                         string
+	TaskURL                           string
 	// PinURL pins the message; UnpinURL (set when it is pinned) unpins it.
 	PinURL, UnpinURL string
 	Pinned           bool
@@ -448,6 +452,9 @@ func (b *msgBuilder) build(m store.Message) msgView {
 		mv.Via = m.Via.Label
 		mv.AuthorName = firstName(mv.AuthorName)
 		mv.AvatarURL = "" // a key's post shows the agent chip
+	}
+	if m.ViaSession != "" && m.Author.Kind != "agent" {
+		mv.Session, mv.SessionTitle, mv.SessionURL = sessionLabel(m.ViaSession, rc)
 	}
 	if mv.DayKey != b.lastDay {
 		mv.DaySep = true
