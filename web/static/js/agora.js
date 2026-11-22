@@ -28,11 +28,18 @@
     return null;
   }
   function enc(s) { return encodeURIComponent(s); }
-  // visibleHeight is the window's height not covered by an on-screen
+  // layoutHeight is the window's height as the page is laid out: an
+  // on-screen keyboard never changes it. (Safari can shrink innerHeight
+  // with the keyboard, so innerHeight can't be the reference.)
+  function layoutHeight() {
+    return d.documentElement.clientHeight || window.innerHeight;
+  }
+  // visibleHeight is the part of the window not covered by an on-screen
   // keyboard.
   function visibleHeight() {
-    var v = window.visualViewport;
-    return v ? Math.min(window.innerHeight, Math.round(v.height * (v.scale || 1))) : window.innerHeight;
+    var v = window.visualViewport, full = layoutHeight();
+    if (!v || (v.scale || 1) > 1.01) { return full; }
+    return Math.min(full, Math.round(v.height));
   }
 
   // The app shell never scrolls as a page (its panes do). A #fragment
@@ -40,10 +47,11 @@
   // page on older browsers and push the whole shell up: put it back.
   //
   // An on-screen keyboard (iOS Safari, Chrome on Android) covers the
-  // bottom of the window without making it shorter, so the composer would
-  // sit behind it. Where visualViewport tells us the height still visible,
-  // body takes that height and the page stays at the top. Pinch zoom
-  // also shrinks visualViewport, so its scale is taken back out.
+  // bottom of the window without making the layout shorter, so the
+  // composer would sit behind it. Where visualViewport says what is still
+  // visible, body takes exactly that box: its height, and, when Safari has
+  // panned the visible area down instead of scrolling the page, its offset.
+  // Pinch zoom also shrinks visualViewport; zoomed in, nothing is fitted.
   if (d.body && d.body.classList && d.body.classList.contains('app')) {
     var vv = window.visualViewport;
     var typing = function () {
@@ -58,19 +66,31 @@
       if (se.scrollTop || se.scrollLeft) { se.scrollTop = 0; se.scrollLeft = 0; }
     };
     var fit = function () {
-      var h = visibleHeight();
+      unshift();
+      var h = visibleHeight(), full = layoutHeight();
+      var short = h > 0 && h < full - 1;
+      var top = short ? Math.max(0, Math.min(full - h, Math.round(vv.offsetTop || 0))) : 0;
       // min-height too: body's min-height: 100% (the full window) would
       // otherwise win over a shorter height.
-      var px = h > 0 && h < window.innerHeight - 1 ? h + 'px' : '';
-      d.body.style.height = px;
-      d.body.style.minHeight = px ? '0' : '';
-      unshift();
+      d.body.style.height = short ? h + 'px' : '';
+      d.body.style.minHeight = short ? '0' : '';
+      d.body.style.transform = top ? 'translateY(' + top + 'px)' : '';
     };
-    window.addEventListener('scroll', unshift, false);
-    window.addEventListener('load', unshift, false);
+    // The keyboard animates in and out; a resize can arrive before it has
+    // settled, or not at all. Fit again a few times after focus changes.
+    var refit = function () {
+      fit();
+      window.setTimeout(fit, 120);
+      window.setTimeout(fit, 400);
+      window.setTimeout(fit, 800);
+    };
+    window.addEventListener('scroll', vv ? fit : unshift, false);
+    window.addEventListener('load', vv ? fit : unshift, false);
     if (vv) {
       vv.addEventListener('resize', fit, false);
-      vv.addEventListener('scroll', unshift, false);
+      vv.addEventListener('scroll', fit, false);
+      d.addEventListener('focusin', refit, false);
+      d.addEventListener('focusout', refit, false);
       fit();
     } else {
       // Safari 12: put the shell back once the keyboard closes.

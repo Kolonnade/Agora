@@ -39,7 +39,7 @@ func TestShellPageNeverScrolls(t *testing.T) {
 		t.Error("agora.js does not fit the app shell above an on-screen keyboard")
 	}
 	// body's min-height: 100% would keep it the full window's height.
-	if !strings.Contains(string(js), "d.body.style.minHeight = px ? '0' : '';") {
+	if !strings.Contains(string(js), "d.body.style.minHeight = short ? '0' : '';") {
 		t.Error("agora.js does not lift body's min-height while the keyboard is open")
 	}
 }
