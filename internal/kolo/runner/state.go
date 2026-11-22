@@ -9,7 +9,8 @@ import (
 	"time"
 )
 
-// Session is the CLI session an agent keeps in one room.
+// Session is the CLI session an agent keeps in one room, or for one task
+// (0043).
 type Session struct {
 	Runtime   string `json:"runtime"`
 	SessionID string `json:"session_id"`
@@ -32,7 +33,8 @@ type Session struct {
 	Seen []string `json:"seen,omitempty"`
 }
 
-// State is the runner's state file: sessions by "agent/room".
+// State is the runner's state file: sessions by "agent/room", or by
+// "agent/task:<id>" for task runs (Run.sessionScope).
 //
 // Two workers of one runner share the file while the old one drains after
 // `kolo runner reload`, so Get, Put and Forget re-read it under an

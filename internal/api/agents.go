@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -896,8 +897,26 @@ func (a *API) writeClaim(w http.ResponseWriter, r *http.Request, c *store.Claime
 	if c.Run.MessageID != nil {
 		if m, err := a.st.MessageByID(ctx, *c.Run.MessageID); err == nil {
 			trigger = &m
-			sel = a.runContext(ctx, c.Run.RoomID, c.Agent.ID, m)
 		}
+	}
+	// A task run gets only its task (0043); other runs the room's recent
+	// activity.
+	threadID := c.Run.ThreadID
+	task, root, err := a.st.RunTask(ctx, c.Run, trigger)
+	if err != nil {
+		a.log.Warn("run task", "run", c.Run.ID, "err", err)
+		task = nil
+	}
+	switch {
+	case trigger != nil && task != nil:
+		sel = a.taskContext(ctx, c.Run.RoomID, root, *trigger)
+		threadID = &root
+	case trigger != nil:
+		sel = a.runContext(ctx, c.Run.RoomID, c.Agent.ID, *trigger)
+	}
+	var taskID *string
+	if task != nil {
+		taskID = &task.ID
 	}
 	if sel.Messages == nil {
 		sel.Messages = []store.Message{}
@@ -912,7 +931,8 @@ func (a *API) writeClaim(w http.ResponseWriter, r *http.Request, c *store.Claime
 	base := strings.TrimSuffix(a.cfg.BaseURL, "/")
 	writeJSON(w, http.StatusOK, map[string]any{"run": map[string]any{
 		"id": c.Run.ID, "attempt": c.Attempt, "lease_seconds": int(store.LeaseFor.Seconds()),
-		"agent": a.view(c.Agent), "room": room, "trigger": trigger, "reason": c.Run.Reason, "thread_id": c.Run.ThreadID,
+		"agent": a.view(c.Agent), "room": room, "trigger": trigger, "reason": c.Run.Reason, "thread_id": threadID,
+		"task_id": taskID, "task": task,
 		"context": sel.Messages, "context_selection": sel.Info, "pins": pins, "tasks": sel.Tasks,
 		"token": token, "api_url": base, "mcp_url": base + "/mcp",
 	}})
@@ -930,8 +950,8 @@ type runContext struct {
 // contextInfo tells the runner how the context was chosen and where
 // messages were left out.
 type contextInfo struct {
-	// Method is "system1" (System 1 chose the messages) or "recent" (the
-	// plain recent window).
+	// Method is "system1" (System 1 chose the messages), "recent" (the
+	// plain recent window) or "task" (a task run: its thread only, 0043).
 	Method string `json:"method"`
 	// Window is how many messages were read; Kept how many are sent
 	// (neither counts the trigger, which Messages also holds).
@@ -1113,6 +1133,63 @@ func (a *API) runContext(ctx context.Context, roomID, agentID string, trigger st
 		}
 	}
 	return rc
+}
+
+// taskContext is a task run's context (0043): the task's thread (its root
+// and latest replies, within the same age and count limits as runContext's
+// plain window) and the trigger. Nothing else from the room: no top-level
+// messages, no System 1 selection, no hand-off chain and no list of the
+// team's other tasks. The task itself goes with the run on its own.
+func (a *API) taskContext(ctx context.Context, roomID, root string, trigger store.Message) runContext {
+	_, recent := a.contextSizes()
+	days := a.cfg.ContextDays
+	_, tDays, tMsgs, err := a.st.RoomContextLimits(ctx, roomID)
+	if err != nil {
+		return runContext{}
+	}
+	if tDays != nil {
+		days = *tDays
+	}
+	if tMsgs != nil {
+		recent = min(recent, *tMsgs)
+	}
+	var notBefore time.Time
+	if days > 0 {
+		notBefore = trigger.CreatedAt.Add(-time.Duration(days) * 24 * time.Hour)
+	}
+	// Read the thread whether the trigger is in it or is its root.
+	in := trigger
+	in.ThreadID = &root
+	msgs, err := a.st.RunContext(ctx, roomID, in, recent, notBefore)
+	if err != nil {
+		return runContext{}
+	}
+	info := contextInfo{Method: "task", Omitted: map[string]int{}, Days: days}
+	if !notBefore.IsZero() {
+		info.Since = &notBefore
+	}
+	hasTrigger := false
+	for _, m := range msgs {
+		if m.ID == trigger.ID {
+			hasTrigger = true
+			continue
+		}
+		info.Window++
+	}
+	if !hasTrigger {
+		// Only when replies after it pushed it out of the window.
+		msgs = append(msgs, trigger)
+		slices.SortStableFunc(msgs, func(x, y store.Message) int { return cmp.Compare(x.Seq, y.Seq) })
+	}
+	info.Kept = info.Window
+	o := store.ListOptions{Limit: 1, ThreadID: root}
+	if first := firstRead(msgs, true); first != nil {
+		o.Before = first.Seq
+	}
+	if older, err := a.st.ListMessages(ctx, roomID, o); err == nil && len(older) > 0 {
+		info.Older = true
+	}
+	return runContext{Messages: msgs, Info: info, Tasks: []store.ContextTask{}}
 }
 
 // firstRead is the oldest message read for a run's context, not counting a

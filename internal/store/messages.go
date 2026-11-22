@@ -290,6 +290,17 @@ func (l Limits) ForRoom(hops, budget *int) Limits {
 func (s *Store) PostMessage(ctx context.Context, p Post, lim Limits) (Message, error) {
 	var out Message
 	err := s.tx(ctx, func(tx pgx.Tx) error {
+		var err error
+		out, err = s.postTx(ctx, tx, p, lim)
+		return err
+	})
+	return out, err
+}
+
+// postTx is PostMessage inside tx.
+func (s *Store) postTx(ctx context.Context, tx pgx.Tx, p Post, lim Limits) (Message, error) {
+	var out Message
+	err := func() error {
 		var seq int64
 		var hops, budget *int
 		if !p.System {
@@ -440,7 +451,7 @@ func (s *Store) PostMessage(ctx context.Context, p Post, lim Limits) (Message, e
 			}
 		}
 		return nil
-	})
+	}()
 	return out, err
 }
 
@@ -654,9 +665,21 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 			add(recipient{memberID: parentAuthor, reason: "reply"})
 		}
 	}
+	// A top-level message that hands a task to agents runs them in the
+	// task's thread, on a copy of the hand-off posted there (0043).
+	var handoff *taskHandoff
+	if p.ThreadID == "" && !p.Check && !p.NoHop && slices.ContainsFunc(recips, func(r recipient) bool { return r.agent && r.reason == "mention" }) {
+		if handoff, err = s.handoffTask(ctx, tx, msgID, p, lim); err != nil {
+			return false, false, nil, nil, err
+		}
+	}
 	for _, r := range recips {
 		if r.agent {
-			if err := insertRun(ctx, tx, r.memberID, p.RoomID, msgID, p.ThreadID, r.reason); err != nil {
+			msg, thread, task := msgID, p.ThreadID, ""
+			if handoff != nil && r.reason == "mention" {
+				msg, thread, task = handoff.messageID, handoff.root, handoff.taskID
+			}
+			if err := insertTaskRun(ctx, tx, r.memberID, p.RoomID, msg, thread, r.reason, task); err != nil {
 				return false, false, nil, nil, err
 			}
 			continue

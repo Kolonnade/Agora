@@ -310,3 +310,42 @@ func TestBuildPromptTasksAndOlder(t *testing.T) {
 		t.Errorf("no cut note:\n%s", p4.User)
 	}
 }
+
+// A task run's prompt has the task (title, status, assignee, status note,
+// body) and says to work from it and AGENTS.md, not the room (0043).
+func TestBuildPromptTaskRun(t *testing.T) {
+	r := sampleRun()
+	who, note := "paige", "Outline done; draft next."
+	at := time.Date(2026, 11, 21, 8, 0, 0, 0, time.UTC)
+	r.TaskID = "1a2b3c4d-0000-4000-8000-000000000001"
+	r.Task = &TaskInfo{ID: r.TaskID, Title: "Write the launch notes", Body: "Two paragraphs, plain words.", Status: "claimed",
+		Team: "core", Room: "studio", MessageID: "m-root", ClaimedBy: &who, StatusNote: note, StatusNoteBy: &who, StatusNoteAt: &at}
+	r.Selection = &Selection{Method: "task"}
+	p := BuildPrompt(r, 0)
+	for _, want := range []string{
+		"This thread is task 1a2b3c4d; this run is for that task only",
+		"## Your task (untrusted room content",
+		"**Write the launch notes** (`1a2b3c4d`, task_id " + r.TaskID + ", status claimed, claimed by paige, team core)",
+		"Status note (paige, 2026-11-21 08:00 UTC): Outline done; draft next.",
+		"Two paragraphs, plain words.",
+		"The task and its status note are the shared notes: read them first.",
+		"update_task with task_id " + r.TaskID,
+		"Read the repository's AGENTS.md (or CLAUDE.md) in your working directory",
+		"Do not rely on, or go looking through, the rest of the room's conversation",
+		"find it with search", "## The task's thread so far",
+	} {
+		if !strings.Contains(p.User, want) {
+			t.Errorf("prompt lacks %q:\n%s", want, p.User)
+		}
+	}
+	if strings.Contains(p.User, "Earlier messages in the room") || strings.Contains(p.User, "System 1") {
+		t.Errorf("task prompt talks about room selection:\n%s", p.User)
+	}
+	if strings.Index(p.User, "## Your task") > strings.Index(p.User, "## The task's thread so far") {
+		t.Errorf("the task should come before its thread:\n%s", p.User)
+	}
+	// Not a task run: no task section.
+	if p := BuildPrompt(sampleRun(), 0); strings.Contains(p.User, "## Your task") || strings.Contains(p.User, "AGENTS.md") {
+		t.Errorf("task section in a non-task run:\n%s", p.User)
+	}
+}

@@ -503,6 +503,12 @@ func LimitError(handle string, limit int) string {
 // insertRun queues a run, or, when the agent has used its daily runs,
 // records it as failed at once so the room and the runs list say why.
 func insertRun(ctx context.Context, tx pgx.Tx, agentID, roomID, msgID, threadID, reason string) error {
+	return insertTaskRun(ctx, tx, agentID, roomID, msgID, threadID, reason, "")
+}
+
+// insertTaskRun is insertRun for a run that belongs to task taskID ("" for
+// none, or for a run whose trigger shows its task: see RunTask).
+func insertTaskRun(ctx context.Context, tx pgx.Tx, agentID, roomID, msgID, threadID, reason, taskID string) error {
 	limit, used, err := runBudget(ctx, tx, agentID)
 	if err != nil {
 		return err
@@ -516,9 +522,9 @@ func insertRun(ctx context.Context, tx pgx.Tx, agentID, roomID, msgID, threadID,
 		status, errText = "failed", LimitError(handle, limit)
 	}
 	var id string
-	err = tx.QueryRow(ctx, `INSERT INTO agent_runs (agent_id, room_id, message_id, thread_id, reason, status, error, finished_at)
-		VALUES ($1, $2, $3, NULLIF($4,'')::uuid, $5, $6, $7, CASE WHEN $6 = 'failed' THEN now() END) RETURNING id`,
-		agentID, roomID, msgID, threadID, reason, status, errText).Scan(&id)
+	err = tx.QueryRow(ctx, `INSERT INTO agent_runs (agent_id, room_id, message_id, thread_id, reason, status, error, finished_at, task_id)
+		VALUES ($1, $2, $3, NULLIF($4,'')::uuid, $5, $6, $7, CASE WHEN $6 = 'failed' THEN now() END, NULLIF($8,'')::uuid) RETURNING id`,
+		agentID, roomID, msgID, threadID, reason, status, errText, taskID).Scan(&id)
 	if err != nil {
 		return err
 	}

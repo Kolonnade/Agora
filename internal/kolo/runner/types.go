@@ -75,8 +75,14 @@ type Run struct {
 	// Tasks are the room's team's active tasks, and those finished within
 	// the context's age limit, with their status notes and latest thread
 	// replies (0025; nil from older servers).
-	Tasks  []ContextTask `json:"tasks"`
-	Token  string        `json:"token"`
+	Tasks []ContextTask `json:"tasks"`
+	// TaskID is set when the run belongs to a task (0043): its trigger is
+	// the task's announcement or in its thread, or the server moved a
+	// hand-off there. Task is that task; Context is then only its thread.
+	// The CLI session is kept per agent and task, not per room.
+	TaskID string    `json:"task_id"`
+	Task   *TaskInfo `json:"task"`
+	Token  string    `json:"token"`
 	APIURL string        `json:"api_url"`
 	MCPURL string        `json:"mcp_url"`
 
@@ -91,8 +97,8 @@ type Run struct {
 
 // Selection is how a run's context was chosen.
 type Selection struct {
-	// Method is "system1" (System 1 picked the messages the request needs)
-	// or "recent" (the latest messages).
+	// Method is "system1" (System 1 picked the messages the request needs),
+	// "recent" (the latest messages) or "task" (a task run: its thread).
 	Method string `json:"method"`
 	Window int    `json:"window"`
 	Kept   int    `json:"kept"`
@@ -120,6 +126,32 @@ type ContextTask struct {
 	StatusNoteAt *time.Time       `json:"status_note_at"`
 	StatusNoteBy *string          `json:"status_note_by"`
 	Replies      []client.Message `json:"replies"`
+}
+
+// TaskInfo is the task a task run belongs to.
+type TaskInfo struct {
+	ID           string     `json:"id"`
+	Title        string     `json:"title"`
+	Body         string     `json:"body"`
+	Status       string     `json:"status"`
+	Team         string     `json:"team"`
+	Room         string     `json:"room"`
+	MessageID    string     `json:"message_id"`
+	Assignee     *string    `json:"assignee"`
+	ClaimedBy    *string    `json:"claimed_by"`
+	StatusNote   string     `json:"status_note"`
+	StatusNoteAt *time.Time `json:"status_note_at"`
+	StatusNoteBy *string    `json:"status_note_by"`
+}
+
+// sessionScope is what the run's CLI session is kept for: "task:<id>" for a
+// task run, so a new task never resumes another task's session, else the
+// room (as before 0043, so sessions saved by older runners keep working).
+func (r *Run) sessionScope() string {
+	if r.TaskID != "" {
+		return "task:" + r.TaskID
+	}
+	return orStr(r.Room.ID, r.Room.Slug)
 }
 
 // Pin is a room's pinned message or standalone note.

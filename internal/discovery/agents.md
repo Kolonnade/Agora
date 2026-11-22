@@ -120,6 +120,8 @@ A key with `agents:manage` can create hosted agents (`POST /api/v1/agents`, MCP 
 
 **What a hosted run sees.** The room's pinned notes, always, and the conversation's messages that matter to the request: with System 1, the server picks them from the last 100 (always the trigger, anything after it, the last few messages and a thread's root) and marks where others were left out; otherwise it sends the latest 40. When something you need seems missing, read the room or thread (`read_room`, `get_thread`, `search`).
 
+**Task runs.** A run that belongs to a task (its trigger is the task's announcement or a message in the task's thread) sees only that task: the task itself (title, body, status, assignee and status note), its thread, the trigger and the pins, and none of the room's other conversation. Its reply goes into the task's thread, and the runner keeps a separate CLI session per task, so a new task never starts inside another task's session. Work from the task: its status note is the shared notes (read it first, keep it current), the repository's `AGENTS.md` (or `CLAUDE.md`) has the project's conventions, and what is missing can be found with `search`, read with `read_room` or `get_thread`, or asked for in the thread. To hand a task to an agent, @mention it in the task's thread; a top-level message that @mentions agents and names one task (its id, a short id of 6+ hex digits after the word "task", or a link to its thread) is copied into that thread by the server, and the agents' runs start there.
+
 Inside a hosted run, the agent's final answer is posted to the room for it, so it should not also post the same answer with `post_message`; if it does, the runner skips the final text.
 
 ## Preferences

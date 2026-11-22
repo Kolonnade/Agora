@@ -653,3 +653,59 @@ func TestRunnerSessionLimits(t *testing.T) {
 		t.Errorf("size limit ignored:\n%s", args)
 	}
 }
+
+// Task runs keep a CLI session per agent and task (0043): a second task in
+// the same room starts a new session, a follow-up in the first task's
+// thread resumes the first task's, and a run that is not a task's keeps
+// the room's session (including one saved before task sessions existed).
+func TestRunnerSessionPerTask(t *testing.T) {
+	s := newSetup(t, Claude, `n=$(cat "$(dirname "$0")/n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$(dirname "$0")/n"
+echo '{"type":"result","is_error":false,"result":"ok","session_id":"sess-'$n'"}'`)
+	st, _ := LoadState(filepath.Join(s.dir, "state.json"))
+	// A room session saved by an older runner.
+	if err := st.Put("ag1", "r1", Session{Runtime: Claude, SessionID: "room-old", LastSeq: 5, Fingerprint: sessionFingerprint(sampleRun())}); err != nil {
+		t.Fatal(err)
+	}
+	task := func(id, runID string) *Run {
+		r := sampleRun()
+		r.ID, r.TaskID = runID, id
+		r.Task = &TaskInfo{ID: id, Title: "Task " + id, Status: "open"}
+		return r
+	}
+	resumed := func() string {
+		t.Helper()
+		args, _ := os.ReadFile(s.argsF)
+		if _, after, ok := strings.Cut(string(args), "--resume\n"); ok {
+			id, _, _ := strings.Cut(after, "\n")
+			return id
+		}
+		return ""
+	}
+
+	s.runOne(t, task("task-a", "run-1"))
+	if got := resumed(); got != "" {
+		t.Fatalf("first task resumed %q (the room's session?)", got)
+	}
+	s.runOne(t, task("task-b", "run-2"))
+	if got := resumed(); got != "" {
+		t.Fatalf("second task in the same room resumed %q", got)
+	}
+	s.runOne(t, task("task-a", "run-3"))
+	if got := resumed(); got != "sess-1" {
+		t.Fatalf("follow-up in the first task's thread resumed %q, want sess-1", got)
+	}
+	plain := sampleRun()
+	plain.ID = "run-4"
+	s.runOne(t, plain)
+	if got := resumed(); got != "room-old" {
+		t.Fatalf("non-task run resumed %q, want the room's session", got)
+	}
+	st, _ = LoadState(filepath.Join(s.dir, "state.json"))
+	a, _ := st.Get("ag1", "task:task-a", Claude)
+	b, _ := st.Get("ag1", "task:task-b", Claude)
+	room, _ := st.Get("ag1", "r1", Claude)
+	// (The fake CLI names a new session id on every call.)
+	if a.SessionID != "sess-3" || a.Turns != 2 || b.SessionID != "sess-2" || b.Turns != 1 || room.SessionID != "sess-4" {
+		t.Fatalf("sessions %+v", st.Sessions)
+	}
+}

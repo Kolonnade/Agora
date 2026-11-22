@@ -894,7 +894,8 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		defer func() { r.mu.Lock(); relinkCodexHome(codexHome, h); r.mu.Unlock() }()
 	}
 	agentKey := orStr(run.Agent.ID, run.Agent.Handle)
-	roomKey := orStr(run.Room.ID, run.Room.Slug)
+	// Per agent and task for a task run, else per agent and room (0043).
+	roomKey := run.sessionScope()
 	maxSeq := run.Trigger.Seq
 	for _, m := range run.Context {
 		maxSeq = max(maxSeq, m.Seq)
