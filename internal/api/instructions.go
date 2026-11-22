@@ -145,19 +145,9 @@ func (a *API) putTeamInstruction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.audit(r, "team.instruction.set", "", t.Slug)
-	loc := a.teamLocation(ctx, t.ID)
-	body := "**Team instruction** set by " + cur.Who() + ":\n\n" + quoteBlock(text)
-	if cur.PauseNewWorkAt != nil {
-		if cur.Paused {
-			body += "\n\nNew work is **paused** from now: no agent is woken for new tasks, and new claims are refused, until this is cleared."
-		} else {
-			body += "\n\nNew work **pauses at " + localTime(*cur.PauseNewWorkAt, loc) + "**: from then no agent is woken for new tasks, and new claims are refused, until this is cleared."
-		}
-	}
-	if cur.ExpiresAt != nil {
-		body += "\n\nIt expires " + localTime(*cur.ExpiresAt, loc) + "."
-	}
-	a.instructionNotice(ctx, t.ID, p, body)
+	// No notice in the team's rooms (0082): the instruction guides the
+	// agents, who are given it with every run; people see it on the team
+	// page.
 	if !cur.Paused {
 		a.resumeHeld(ctx, t.ID)
 	}
@@ -175,7 +165,7 @@ func (a *API) deleteTeamInstruction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	old, err := a.st.ClearInstruction(ctx, t.ID, p.MemberID, a.now())
+	_, err := a.st.ClearInstruction(ctx, t.ID, p.MemberID, a.now())
 	if errors.Is(err, store.ErrNotFound) {
 		writeErr(w, http.StatusNotFound, "not_found", "team "+t.Slug+" has no instruction")
 		return
@@ -185,12 +175,6 @@ func (a *API) deleteTeamInstruction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.audit(r, "team.instruction.clear", "", t.Slug)
-	who := "@" + p.Handle
-	body := "**Team instruction** cleared by " + who + "."
-	if old.Paused {
-		body += " New work is no longer paused."
-	}
-	a.instructionNotice(ctx, t.ID, p, body)
 	a.resumeHeld(ctx, t.ID)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -212,36 +196,6 @@ func cleanInstruction(s string) (string, string) {
 		}
 	}
 	return s, ""
-}
-
-// quoteBlock quotes text as a Markdown block quote.
-func quoteBlock(s string) string {
-	return "> " + strings.ReplaceAll(s, "\n", "\n> ")
-}
-
-// instructionNotice posts body as a notice in each of the team's linked
-// rooms: as the caller where they are a member, else on the team owner's
-// behalf. A notice wakes nobody (no mentions, no runs). p nil: the server
-// posts it (expiry).
-func (a *API) instructionNotice(ctx context.Context, teamID string, p *authz.Principal, body string) {
-	actor := ""
-	if p != nil {
-		actor = p.MemberID
-	}
-	rooms, owner, err := a.st.InstructionRooms(ctx, teamID, actor)
-	if err != nil {
-		a.log.Warn("team instruction notice", "team", teamID, "err", err)
-		return
-	}
-	for _, rm := range rooms {
-		post := store.Post{RoomID: rm.ID, AuthorID: owner, KeyLabel: store.InstructionLabel, Body: body, Notice: true}
-		if p != nil && rm.ActorIn {
-			post.AuthorID, post.KeyID, post.KeyLabel = p.MemberID, p.KeyID, p.KeyLabel
-		}
-		if _, err := a.st.PostMessage(ctx, post, a.cfg.Limits); err != nil {
-			a.log.Warn("team instruction notice", "team", teamID, "room", rm.ID, "err", err)
-		}
-	}
 }
 
 // teamPaused is the team's instruction when it pauses new work now, else
@@ -398,11 +352,6 @@ func (a *API) ExpireTeamInstructions(ctx context.Context) {
 		if owner != "" {
 			a.st.Audit(ctx, owner, "", store.InstructionLabel, "team.instruction.expire", "", i.Team)
 		}
-		body := "**Team instruction** from " + i.Who() + " expired."
-		if i.PauseNewWorkAt != nil && !now.Before(*i.PauseNewWorkAt) {
-			body += " New work is no longer paused."
-		}
-		a.instructionNotice(ctx, i.TeamID, nil, body)
 		a.resumeHeld(ctx, i.TeamID)
 	}
 }

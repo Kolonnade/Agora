@@ -169,7 +169,6 @@
         <form method="post" action="{{.Deny}}"><button class="btn btn-sm btn-ghost" type="submit">Deny</button></form>
       </div>{{end}}
     </div>{{end}}
-    {{template "team-instruction" .Room.Instruction}}
     {{template "lead-warning" .Room.LeadWarning}}
     {{if .Room.Retired}}<div class="room-retired" role="status">
       <p>{{icon "clock"}}<strong>Retired{{with .Room.RetiredBy}} by @{{.}}{{end}} on <time datetime="{{.Room.RetiredISO}}">{{.Room.RetiredOn}}</time>.</strong> This room is archived and read-only: you can read, search and download, but nothing new can be posted. To keep working on one of its tasks, move it to another room of its team.</p>

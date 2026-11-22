@@ -8,10 +8,10 @@ import (
 	"time"
 )
 
-// The team instruction (0048) on the web: set from the team page; a banner
-// on the team page, the room's chat and its Tasks tab, with Edit and Clear
-// only for those allowed; Clear from a room goes back there; the owner
-// allows people to set it; earlier instructions are listed.
+// The team instruction (0048) on the web: set from the team page and shown
+// there, with Edit and Clear only for those allowed; the owner allows
+// people to set it; earlier instructions are listed. Rooms don't show it
+// (0082): it guides the agents, who are given it with their work.
 func TestTeamInstructionBanner(t *testing.T) {
 	e := newEnv(t)
 	slug := e.createRoom(e.alex, "deploys")
@@ -29,15 +29,19 @@ func TestTeamInstructionBanner(t *testing.T) {
 	if w.Code != http.StatusSeeOther || !strings.Contains(w.Header().Get("Location"), "done=instruction-set") {
 		t.Fatalf("set: %d %s", w.Code, w.Header().Get("Location"))
 	}
-	for _, p := range []string{team, "/r/" + slug, "/r/" + slug + "/tasks"} {
-		body := expect(t, e.get(p, e.alex), 200)
-		if !strings.Contains(body, `class="team-instruction is-paused"`) || !strings.Contains(body, "Pause all work by 19:00 &lt;b&gt;now&lt;/b&gt;.\nPost a status note.") ||
-			!strings.Contains(body, "new work paused since") || !strings.Contains(body, `action="/teams/`+slug+`/instruction/clear"`) || !strings.Contains(body, ">Edit</a>") {
-			t.Errorf("%s: banner missing or wrong", p)
+	body = expect(t, e.get(team, e.alex), 200)
+	if !strings.Contains(body, `class="team-instruction is-paused"`) || !strings.Contains(body, "Pause all work by 19:00 &lt;b&gt;now&lt;/b&gt;.\nPost a status note.") ||
+		!strings.Contains(body, "new work paused since") || !strings.Contains(body, `action="/teams/`+slug+`/instruction/clear"`) || !strings.Contains(body, ">Edit</a>") {
+		t.Errorf("team page: banner missing or wrong")
+	}
+	// Not in the team's rooms (0082).
+	for _, p := range []string{"/r/" + slug, "/r/" + slug + "/tasks"} {
+		if body := expect(t, e.get(p, e.alex), 200); strings.Contains(body, `aria-label="Team instruction"`) || strings.Contains(body, "Pause all work by 19:00") {
+			t.Errorf("%s shows the team instruction", p)
 		}
 	}
 	// Mina is on the team but not allowed: the banner, no Edit or Clear.
-	body = expect(t, e.get("/r/"+slug, e.mina), 200)
+	body = expect(t, e.get(team, e.mina), 200)
 	if !strings.Contains(body, "Pause all work by 19:00") || strings.Contains(body, "/instruction/clear") {
 		t.Errorf("member's banner wrong")
 	}
@@ -52,7 +56,7 @@ func TestTeamInstructionBanner(t *testing.T) {
 	if w := e.post(team+"/instructors", e.alex, url.Values{"member": {e.mina.Handle}, "allow": {e.mina.Handle}}); w.Code != http.StatusSeeOther {
 		t.Fatalf("instructors: %d", w.Code)
 	}
-	body = expect(t, e.get("/r/"+slug+"/tasks", e.mina), 200)
+	body = expect(t, e.get(team, e.mina), 200)
 	if !strings.Contains(body, "/instruction/clear") {
 		t.Errorf("allowed member has no Clear")
 	}
@@ -62,10 +66,10 @@ func TestTeamInstructionBanner(t *testing.T) {
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/r/"+slug+"/tasks?done=instruction-cleared" {
 		t.Fatalf("clear: %d %s", w.Code, w.Header().Get("Location"))
 	}
-	if body := expect(t, e.get("/r/"+slug+"/tasks", e.alex), 200); strings.Contains(body, `class="team-instruction`) {
+	body = expect(t, e.get(team, e.alex), 200)
+	if strings.Contains(body, `aria-label="Team instruction"`) {
 		t.Errorf("banner after clearing")
 	}
-	body = expect(t, e.get(team, e.alex), 200)
 	if !strings.Contains(body, "Earlier instructions") || !strings.Contains(body, "cleared by <span class=\"mono\">@"+e.mina.Handle) {
 		t.Errorf("history missing")
 	}

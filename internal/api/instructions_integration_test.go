@@ -159,14 +159,14 @@ func TestTeamInstructionLifecycle(t *testing.T) {
 	b.Do("PUT", path, map[string]any{"text": "ok", "expires_at": clock.Now().Add(time.Hour), "pause_new_work_at": clock.Now().Add(2 * time.Hour)}).Expect(t, http.StatusBadRequest)
 	b.Do("DELETE", path, nil).Expect(t, http.StatusNotFound)
 
-	// Set: the text mentions agents, but the notice wakes nobody.
+	// Set: the text mentions agents, but setting it wakes nobody, and
+	// nothing is posted in the team's rooms (0082).
 	first := "@paige @elliot finish your current step and post a status note by 19:00."
+	quiet := len(roomMessages(t, b, x.room.Slug))
 	b.Do("PUT", path, map[string]any{"text": first, "expires_at": clock.Now().Add(time.Hour)}).Expect(t, http.StatusOK)
-	x.noRun(t, "the instruction's notice")
-	msgs := roomMessages(t, b, x.room.Slug)
-	last := msgs[len(msgs)-1]
-	if !strings.HasPrefix(last.Body, "**Team instruction** set by @brennan:\n\n> "+first) || !strings.Contains(last.Body, "It expires") {
-		t.Fatalf("notice %q", last.Body)
+	x.noRun(t, "setting the instruction")
+	if n := len(roomMessages(t, b, x.room.Slug)); n != quiet {
+		t.Fatalf("setting posted %d messages in the room", n-quiet)
 	}
 	var tm struct {
 		Team store.Team `json:"team"`
@@ -190,12 +190,12 @@ func TestTeamInstructionLifecycle(t *testing.T) {
 	if out.Instruction != nil || len(out.History) != 2 || out.History[0].ClearedWhy != "cleared" || out.History[0].ClearedBy == nil {
 		t.Fatalf("after clearing: %+v", out)
 	}
-	if m := roomMessages(t, b, x.room.Slug); !strings.Contains(m[len(m)-1].Body, "**Team instruction** cleared by @brennan") {
-		t.Fatalf("clear notice %q", m[len(m)-1].Body)
+	if n := len(roomMessages(t, b, x.room.Slug)); n != quiet {
+		t.Fatalf("replacing or clearing posted %d messages in the room", n-quiet)
 	}
 
-	// Expiry: out of force by the clock at once, cleared by the sweep with
-	// a notice, once.
+	// Expiry: out of force by the clock at once, cleared by the sweep,
+	// quietly.
 	b.Do("PUT", path, map[string]any{"text": "Short-lived.", "expires_at": clock.Now().Add(30 * time.Minute)}).Expect(t, http.StatusOK)
 	clock.Add(20 * time.Minute)
 	e.API.ExpireTeamInstructions(context.Background())
@@ -209,9 +209,8 @@ func TestTeamInstructionLifecycle(t *testing.T) {
 	before := len(roomMessages(t, b, x.room.Slug))
 	e.API.ExpireTeamInstructions(context.Background())
 	e.API.ExpireTeamInstructions(context.Background())
-	msgs = roomMessages(t, b, x.room.Slug)
-	if len(msgs) != before+1 || !strings.Contains(msgs[len(msgs)-1].Body, "**Team instruction** from @brennan expired") {
-		t.Fatalf("expiry notices: %d → %d, %q", before, len(msgs), msgs[len(msgs)-1].Body)
+	if n := len(roomMessages(t, b, x.room.Slug)); n != before {
+		t.Fatalf("expiry posted %d messages in the room", n-before)
 	}
 	out = getInstruction(t, b, x.team.Slug)
 	if out.Instruction != nil || len(out.History) != 3 || out.History[0].ClearedWhy != "expired" {
