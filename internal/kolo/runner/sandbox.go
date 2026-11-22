@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -86,6 +87,87 @@ type Jail struct {
 	// ProxyPort, when set, limits network traffic to this machine: the CLI
 	// reaches the internet only through the runner's proxy on this port.
 	ProxyPort int
+	// SessionSockets are more places interactive agent sessions keep their
+	// cross-session messaging sockets (from SessionSocketPaths), on top of
+	// the fixed ones every jail closes (0059).
+	SessionSockets []string
+}
+
+// sessionSocketDirs are where Claude Code keeps the Unix sockets its
+// interactive sessions message each other over: under $XDG_RUNTIME_DIR or
+// the temporary directory, else /tmp/cc-socks-<uid>.
+func sessionSocketDirs() []string {
+	uid := strconv.Itoa(os.Getuid())
+	return []string{"/tmp/cc-socks", "/private/tmp/cc-socks", "/tmp/cc-socks-" + uid, "/private/tmp/cc-socks-" + uid,
+		"/run/user/" + uid + "/cc-socks"}
+}
+
+// SessionSocketPaths are the cross-session socket directories environ
+// points at besides the fixed ones: cc-socks under $TMPDIR,
+// $XDG_RUNTIME_DIR and $CLAUDE_CODE_TMPDIR, and the socket a parent Claude
+// Code session named in CLAUDE_CODE_MESSAGING_SOCKET (with its directory
+// when that is a cc-socks one). Each comes with the path macOS reports for
+// it (/private/var for /var), which is what Seatbelt matches.
+func SessionSocketPaths(environ []string) []string {
+	var out []string
+	add := func(p string) {
+		if p == "" || !filepath.IsAbs(p) {
+			return
+		}
+		p = filepath.Clean(p)
+		for _, q := range []string{p, privateForm(p), realPath(p)} {
+			if q != "" && !slices.Contains(out, q) {
+				out = append(out, q)
+			}
+		}
+	}
+	for _, n := range []string{"TMPDIR", "XDG_RUNTIME_DIR", "CLAUDE_CODE_TMPDIR"} {
+		if d := envValue(environ, n); d != "" {
+			add(filepath.Join(d, "cc-socks"))
+		}
+	}
+	if s := envValue(environ, "CLAUDE_CODE_MESSAGING_SOCKET"); s != "" {
+		add(s)
+		if strings.HasPrefix(filepath.Base(filepath.Dir(s)), "cc-socks") {
+			add(filepath.Dir(s))
+		}
+	}
+	return out
+}
+
+// privateForm is /private/x for macOS's /tmp, /var and /etc symlinks.
+func privateForm(p string) string {
+	if runtime.GOOS != "darwin" {
+		return ""
+	}
+	for _, d := range []string{"/tmp", "/var", "/etc"} {
+		if p == d || strings.HasPrefix(p, d+"/") {
+			return "/private" + p
+		}
+	}
+	return ""
+}
+
+// realPath resolves symlinks in p, or in its parent when p does not exist.
+func realPath(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	if r, err := filepath.EvalSymlinks(filepath.Dir(p)); err == nil {
+		return filepath.Join(r, filepath.Base(p))
+	}
+	return ""
+}
+
+// sessionSockets are the cross-session socket paths this jail closes.
+func (j *Jail) sessionSockets() []string {
+	out := sessionSocketDirs()
+	for _, p := range j.SessionSockets {
+		if !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // alwaysDeny are home paths denied even if a workspace or extra path would
@@ -139,6 +221,13 @@ func (j *Jail) Seatbelt() string {
 		w("(deny network-outbound)")
 		w(`(allow network-outbound (remote ip "localhost:*"))`)
 	}
+	// Last, so no allow above reopens them: interactive Claude Code
+	// sessions' cross-session messaging sockets. A run must not be able to
+	// put prompts into its person's own sessions (0059).
+	for _, p := range j.sessionSockets() {
+		w(fmt.Sprintf(`(deny file-read* file-write* (subpath "%s"))`, sbQuote(p)))
+		w(fmt.Sprintf(`(deny network-outbound (remote unix-socket (subpath "%s")))`, sbQuote(p)))
+	}
 	return b.String()
 }
 
@@ -184,6 +273,24 @@ func (j *Jail) Bwrap(existingDenied []string) []string {
 		} else if err == nil {
 			a = append(a, "--ro-bind", "/dev/null", p)
 		}
+	}
+	// Last: an empty tmpfs over each cross-session socket directory, so a
+	// run cannot connect to its person's interactive sessions (0059).
+	var masked []string
+	for _, p := range j.sessionSockets() {
+		if r := realPath(p); r != "" {
+			p = r // mount on the real path, once
+		}
+		fi, err := os.Stat(p)
+		if err != nil || slices.Contains(masked, p) {
+			continue
+		}
+		if fi.IsDir() {
+			a = append(a, "--tmpfs", p)
+		} else {
+			a = append(a, "--ro-bind", "/dev/null", p)
+		}
+		masked = append(masked, p)
 	}
 	return a
 }

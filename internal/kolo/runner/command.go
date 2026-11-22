@@ -62,14 +62,18 @@ func (j *Job) scratch() string {
 func (j *Job) shared() bool { return j.scratch() != j.WorkDir }
 
 // claudeSettings is the --settings JSON: deny rules for the file tools,
-// and, without the outer sandbox, Claude Code's own Bash sandbox.
+// cross-session messaging refused, and, without the outer sandbox, Claude
+// Code's own Bash sandbox. --settings adds to the owner's settings for this
+// run only; their settings files are untouched.
 func claudeSettings(j *Job, sandbox bool) string {
 	var deny []string
 	for _, g := range j.Deny {
 		// Claude Code writes absolute paths in rules with a leading //.
 		deny = append(deny, "Read(/"+g+")", "Edit(/"+g+")")
 	}
-	set := map[string]any{}
+	// A hosted run takes no messages from the person's other Claude Code
+	// sessions and is reached only through Agora (0059).
+	set := map[string]any{"crossSessionInbound": "refuse"}
 	perms := map[string]any{}
 	if len(deny) > 0 {
 		perms["deny"] = deny
@@ -93,6 +97,7 @@ func claudeSettings(j *Job, sandbox bool) string {
 			denyRead = append(denyRead, "~/"+p)
 		}
 		denyRead = append(denyRead, j.Deny...)
+		denyRead = append(denyRead, sessionSocketDirs()...)
 		fsys["denyRead"] = denyRead
 		fsys["denyWrite"] = j.Deny
 		sb["filesystem"] = fsys

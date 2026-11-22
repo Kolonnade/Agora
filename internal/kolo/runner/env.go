@@ -38,6 +38,36 @@ var (
 // what the runner sets itself.
 var envDrop = []string{"AGORA_KEY", "AGORA_URL", "KOLO_PROFILE", "OPENCODE_CONFIG_CONTENT", TokenEnv}
 
+// envSession are the variables an interactive agent session sets for what
+// it starts: Claude Code's cross-session messaging socket and token, its
+// session and process ids, and Codex's and OpenCode's equivalents. A runner
+// started from inside such a session inherits them; passing them on would
+// let a hosted run, fed untrusted room messages, message the person's own
+// sessions (0059). They are never passed, whatever --env, --pass-env or
+// --agent-env say. Names ending in "_" are prefixes.
+var envSession = []string{
+	"CLAUDE_CODE_MESSAGING_", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_", "CLAUDE_CODE_SESSION_ATTENDED",
+	"CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH", "CLAUDECODE", "CLAUDE_PID",
+	"CODEX_SESSION_ID", "CODEX_THREAD_ID", "CODEX_TOOL_CALL_ID",
+	"OPENCODE", "OPENCODE_PID", "OPENCODE_SERVER_",
+}
+
+// SessionVar reports whether name is a variable an interactive Claude Code,
+// Codex or OpenCode session sets for its children (see envSession).
+func SessionVar(name string) bool { return matchAny(name, envSession) }
+
+// SessionVars lists the names in environ that SessionVar matches, sorted.
+func SessionVars(environ []string) []string {
+	var out []string
+	for _, kv := range environ {
+		if k, _, _ := strings.Cut(kv, "="); SessionVar(k) && !slices.Contains(out, k) {
+			out = append(out, k)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 var secretNameRE = regexp.MustCompile(`(?i)(KEY|TOKEN|SECRET|PASSW|PWD|CREDENTIAL|AUTH|COOKIE|SESSION|PRIVATE|CERT)`)
 
 // secretPrefixes are variables that grant access to other systems even
@@ -85,6 +115,8 @@ func CheckAgentEnv(name string, secret bool) error {
 		return fmt.Errorf("%q is not an environment variable name", name)
 	case slices.Contains(envDrop, name):
 		return fmt.Errorf("%s is kolo's own and is never passed to agents", name)
+	case SessionVar(name):
+		return fmt.Errorf("%s belongs to an interactive agent session and is never passed to agents", name)
 	case !secret && secretNameRE.MatchString(name):
 		return fmt.Errorf("%s looks like a secret; pass it with --agent-secret-env if this agent really needs it", name)
 	}
@@ -101,8 +133,8 @@ func matchAny(k string, names []string) bool {
 }
 
 // CleanEnv filters environ down to what a CLI needs. Everything else,
-// including AGORA_KEY, cloud and Git credentials, SSH agents and other
-// tools' API keys, is dropped.
+// including AGORA_KEY, cloud and Git credentials, SSH agents, other
+// tools' API keys and a parent agent session's variables, is dropped.
 func CleanEnv(environ []string, o EnvOptions) []string {
 	allow := slices.Clone(envBase)
 	for _, p := range envBasePrefix {
@@ -141,7 +173,7 @@ func CleanEnv(environ []string, o EnvOptions) []string {
 	var out []string
 	for _, kv := range environ {
 		k, _, ok := strings.Cut(kv, "=")
-		if !ok || slices.Contains(envDrop, k) {
+		if !ok || slices.Contains(envDrop, k) || SessionVar(k) {
 			continue
 		}
 		if matchAny(k, allow) {

@@ -734,7 +734,7 @@ func (s *brokerRun) env(t *brokerTool) (env, names []string) {
 	env = setEnv(env, t.env)
 	s.secrets = s.secrets[:0]
 	for _, n := range t.passEnv {
-		if v := envValue(s.r.Environ, n); v != "" && !slices.Contains(envDrop, n) {
+		if v := envValue(s.r.Environ, n); v != "" && !slices.Contains(envDrop, n) && !SessionVar(n) {
 			env = setEnv(env, []string{n + "=" + v})
 			s.secrets = append(s.secrets, v)
 		}

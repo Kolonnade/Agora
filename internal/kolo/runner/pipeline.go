@@ -746,7 +746,7 @@ func (r *Runner) verify(ctx context.Context, checkout, dir string) (string, bool
 		tro, trw := toolchains(r.Home)
 		gitDir := filepath.Join(checkout, ".git")
 		j := &Jail{Home: r.Home, RO: append(append([]string{gitDir, tmp}, tro...), r.SandboxRead...),
-			RW: append(append([]string{dir, scratch}, trw...), r.SandboxWrite...)}
+			RW: append(append([]string{dir, scratch}, trw...), r.SandboxWrite...), SessionSockets: SessionSocketPaths(r.environ())}
 		j.Deny = DenyPatterns(dir, r.Home, append(append([]string{}, DefaultWorkspaceDeny...), r.WorkspaceDeny...))
 		if r.Outer == "seatbelt" {
 			p := &Proxy{Allow: r.AllowHosts, Logf: r.logf}

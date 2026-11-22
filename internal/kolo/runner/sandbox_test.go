@@ -121,7 +121,7 @@ func TestSeatbeltProfile(t *testing.T) {
 		last = i
 	}
 	j.ProxyPort = 0
-	if strings.Contains(j.Seatbelt(), "network-outbound") {
+	if p := j.Seatbelt(); strings.Contains(p, "(deny network-outbound)") || strings.Contains(p, "remote ip") {
 		t.Error("no proxy: the network is not restricted")
 	}
 }

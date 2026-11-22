@@ -30,7 +30,7 @@ const helpDoctor = `usage: kolo doctor [--profile name] [--json] [checkout ...]
 doctor checks this computer's kolo setup and says, for each problem, what
 is wrong and the exact command that fixes it. It is read-only: it changes
 nothing, runs nothing but read-only queries (GET requests, launchctl print,
-systemctl is-active), and never prints a key.
+systemctl is-active, ps), and never prints a key.
 
 It checks:
   - each profile (or the one --profile names): URL and key set, the server
@@ -42,8 +42,9 @@ It checks:
   - the runner and daemon services (launchd on macOS, systemd on Linux):
     installed, loaded, running, and which kolo they run;
   - the running runner: its workers, whether its saved settings are
-    applied (kolo runner reload), and the CLIs (claude, codex, opencode)
-    on PATH;
+    applied (kolo runner reload), whether it was started from inside a
+    Claude Code (or Codex, OpenCode) session, whose session variables it
+    would carry (0059), and the CLIs (claude, codex, opencode) on PATH;
   - each repository linked to your rooms that has a checkout here, and each
     checkout given: .agora/config.json present and valid, a verify script,
     and its approval (kolo broker list: approved, changed or missing);
@@ -86,6 +87,9 @@ type service struct {
 	Loaded    bool   `json:"loaded"`
 	Running   bool   `json:"running"`
 	Exe       string `json:"exe"`
+	// SessionEnv are interactive agent session variables (Claude Code's
+	// messaging socket and session ids) the service definition sets.
+	SessionEnv []string `json:"session_env,omitempty"`
 }
 
 // doctorDeps is what doctor reads from the machine; tests replace it.
@@ -95,9 +99,11 @@ type doctorDeps struct {
 	lookPath func(string) (string, error)
 	services func(home string) []service
 	parents  func() ([]runner.ParentStatus, error)
-	check    func(ctx context.Context, hc *http.Client, base string) (*update.Status, error)
-	home     func() (string, error)
-	timeout  time.Duration
+	// sessionEnv lists the session variables in a process's environment.
+	sessionEnv func(pid int) ([]string, error)
+	check      func(ctx context.Context, hc *http.Client, base string) (*update.Status, error)
+	home       func() (string, error)
+	timeout    time.Duration
 }
 
 var doctorEnv = doctorDeps{
@@ -112,9 +118,10 @@ var doctorEnv = doctorDeps{
 		}
 		return runner.PeekParents(sdir)
 	},
-	check:   update.Check,
-	home:    os.UserHomeDir,
-	timeout: 15 * time.Second,
+	sessionEnv: procSessionEnv,
+	check:      update.Check,
+	home:       os.UserHomeDir,
+	timeout:    15 * time.Second,
 }
 
 // errDoctorFailed makes kolo doctor exit 1.
@@ -271,6 +278,11 @@ func (d *doctorRun) checkBinaries() {
 			d.add("service", name, statusFail, state+" ("+s.File+")", startCommand(s), false)
 			continue
 		}
+		if len(s.SessionEnv) > 0 {
+			d.add("service", name, statusWarn, s.File+" sets "+strings.Join(s.SessionEnv, ", ")+
+				": an interactive agent session's variables; the runner never passes them to agents, but they do not belong in the service",
+				"remove them from "+s.File+", then restart the service (ask the owner first)", true)
+		}
 		msg := "running " + s.Exe
 		if r, err := filepath.EvalSymlinks(s.Exe); err == nil && s.Exe != "" {
 			s.Exe = r
@@ -306,6 +318,7 @@ func (d *doctorRun) checkRunner(f *flags) []runner.ParentStatus {
 			subj = p.Name + " (" + subj + ")"
 		}
 		d.runnerProfile = p.Profile
+		d.checkSessionEnv(subj, p)
 		var active *runner.WorkerStatus
 		for i, w := range p.Workers {
 			if w.State == runner.WorkerActive {
@@ -341,6 +354,38 @@ func (d *doctorRun) checkRunner(f *flags) []runner.ParentStatus {
 		d.add("clis", "", statusOK, strings.Join(clis, ", ")+"; each must be signed in as this user", "", false)
 	}
 	return ps
+}
+
+// checkSessionEnv warns when a runner (its parent or a worker) was started
+// from inside a Claude Code, Codex or OpenCode session and so carries that
+// session's messaging socket and ids (0059). The runner never passes them
+// to agents and its sandbox closes the sockets, but such a runner belongs
+// in its service, not in an agent session.
+func (d *doctorRun) checkSessionEnv(subj string, p runner.ParentStatus) {
+	if doctorEnv.sessionEnv == nil {
+		return
+	}
+	var names []string
+	pids := []int{p.Pid}
+	for _, w := range p.Workers {
+		if w.State == runner.WorkerActive {
+			pids = append(pids, w.Pid)
+		}
+	}
+	for _, pid := range pids {
+		if pid <= 0 {
+			continue
+		}
+		if ns, err := doctorEnv.sessionEnv(pid); err == nil {
+			names = mergeNames(names, ns...)
+		}
+	}
+	if len(names) == 0 {
+		return
+	}
+	d.add("runner", subj, statusWarn, "the runner was started from inside an agent session (its environment has "+strings.Join(names, ", ")+
+		"); kolo never passes these to agents, but the runner should run as a service, not inside a Claude Code session",
+		"stop it and start the runner service instead (kolo runner --print-launchd / --print-systemd), from a plain terminal if you run it by hand", false)
 }
 
 func workerStates(ws []runner.WorkerStatus) string {
@@ -774,6 +819,7 @@ func liveKoloServices(home string) []service {
 				if m := plistExeRE.FindSubmatch(b); m != nil {
 					s.Exe = htmlUnescape(string(m[1]))
 				}
+				s.SessionEnv = serviceSessionEnv(s.File)
 			}
 			if out2, err := exec.Command("launchctl", "print", "gui/"+uid+"/"+label).Output(); err == nil {
 				s.Loaded = true
@@ -794,6 +840,7 @@ func liveKoloServices(home string) []service {
 						s.Exe = strings.Trim(strings.Fields(rest + " x")[0], `"`)
 					}
 				}
+				s.SessionEnv = serviceSessionEnv(s.File)
 			}
 			if exec.Command("systemctl", "--user", "is-enabled", "--quiet", unit).Run() == nil {
 				s.Loaded = true

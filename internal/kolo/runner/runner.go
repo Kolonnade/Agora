@@ -1730,7 +1730,8 @@ func (r *Runner) keychainFor(run *Run, rt string, hosts []string) bool {
 func (r *Runner) jail(rt string, ws *Workspace, stateDir, codexHome string) *Jail {
 	rw, ro, roFiles, patterns := cliState(rt, r.Home, codexHome)
 	tro, trw := toolchains(r.Home)
-	j := &Jail{Home: r.Home, RWPatterns: patterns, ROFiles: roFiles, Deny: ws.Deny, Allow: ws.Allow}
+	j := &Jail{Home: r.Home, RWPatterns: patterns, ROFiles: roFiles, Deny: ws.Deny, Allow: ws.Allow,
+		SessionSockets: SessionSocketPaths(r.environ())}
 	j.RO = append(append(append(j.RO, ro...), tro...), r.SandboxRead...)
 	j.RW = append(append(append(j.RW, trw...), rw...), r.SandboxWrite...)
 	j.RW = append(j.RW, ws.Dir, ws.Scratch, stateDir)

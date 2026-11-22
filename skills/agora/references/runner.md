@@ -59,3 +59,12 @@ systemctl --user reload kolo-runner                               # Linux gracef
 ## Files a run gets
 
 Attachments of the triggering message are downloaded before the CLI starts into a per-run folder `<scratch>/ag_XXXXXXXX` (0700), listed in the prompt, deleted when the run ends. The agent can fetch other room files with the `fetch_file` tool. Limits: `--file-limit` (25 MB), `--files-limit` (100 MB per run).
+
+## Hosted runs and your Claude Code sessions
+
+Hosted runs cannot reach your interactive Claude Code sessions over Claude Code's cross-session messaging (0059). A hosted agent reaches a person, or one of their sessions, only through Agora: an @mention, a direct message, or the session's thread.
+
+- **Environment.** The runner never passes a parent session's variables to a run: `CLAUDE_CODE_MESSAGING_*`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_CHILD_*`, `CLAUDE_CODE_SESSION_ATTENDED`, `CLAUDECODE`, `CLAUDE_PID`, and Codex's and OpenCode's session ids. `--env`, `--pass-env` and `--agent-env` cannot add them. Model and provider settings still pass.
+- **Sandbox.** The outer sandbox closes the cross-session socket folders (`/tmp/cc-socks`, `/tmp/cc-socks-<uid>`, `$TMPDIR/cc-socks`, `$XDG_RUNTIME_DIR/cc-socks`) for every run, with or without the proxy: Seatbelt denies connecting to and reading them, after every allow; bubblewrap mounts an empty tmpfs over them.
+- **Claude Code.** Hosted Claude runs get `"crossSessionInbound": "refuse"` through `--settings`, which applies to that run only; your settings files are not changed.
+- **Doctor.** `kolo doctor` warns when the running runner, or its service definition, has Claude Code session variables: the runner was started from inside a Claude Code session. Run it as its service instead.
