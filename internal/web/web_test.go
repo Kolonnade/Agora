@@ -908,7 +908,7 @@ func TestPagesHaveNoInlineCode(t *testing.T) {
 	// The team instruction's banner (0048) is on the room and team pages.
 	e.post("/teams/"+slug+"/instruction", e.alex, url.Values{"text": {"Pause by 19:00."}, "pause_new_work_at": {"2026-01-01T19:00"}})
 	pages := []string{"/r/" + slug, "/r/" + slug + "/t/" + mid, "/r/" + slug + "/tasks", "/r/" + slug + "/pins", "/r/" + slug + "/settings", "/teams", "/teams/" + slug,
-		"/settings/keys", "/settings/activity", "/admin/members", "/rooms/new", "/agents", "/agents/activity", "/agents/runners", "/agents/new", "/settings/profile", "/notifications"}
+		"/settings/keys", "/settings/activity", "/admin/members", "/rooms/new", "/agents", "/agents/activity", "/agents/runners", "/agents/new", "/settings/profile", "/notifications", "/jump?q=csp"}
 	bad := regexp.MustCompile(`(?i)<script>|<script [^>]*>[^<]|\son[a-z]+=|\sstyle=|javascript:`)
 	for _, p := range pages {
 		body := expect(t, e.get(p, e.alex), 200)

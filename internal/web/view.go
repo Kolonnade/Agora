@@ -33,9 +33,13 @@ type sidebarView struct {
 
 type sideRoom struct {
 	ID, Slug, Name string
-	Current        bool
-	Unread         int64
-	Mentions       int64
+	// Team is the slug of the room's team, if it is linked to one; the
+	// quick switcher (0052) shows it.
+	Team     string
+	Current  bool
+	Retired  bool
+	Unread   int64
+	Mentions int64
 }
 
 func (u *UI) sidebar(ctx context.Context, v *viewer, current, section string) (*sidebarView, []store.Room, error) {
@@ -48,7 +52,10 @@ func (u *UI) sidebar(ctx context.Context, v *viewer, current, section string) (*
 		sb.Connect = true
 	}
 	for _, rm := range rooms {
-		s := sideRoom{ID: rm.ID, Slug: rm.Slug, Name: rm.Name, Current: rm.Slug == current, Unread: rm.Unread, Mentions: rm.Mentions}
+		s := sideRoom{ID: rm.ID, Slug: rm.Slug, Name: rm.Name, Current: rm.Slug == current, Retired: rm.Retired(), Unread: rm.Unread, Mentions: rm.Mentions}
+		if rm.Team != nil {
+			s.Team = *rm.Team
+		}
 		if s.Current {
 			s.Unread, s.Mentions = 0, 0
 		}
