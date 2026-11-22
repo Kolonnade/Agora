@@ -127,7 +127,9 @@ func TestToolsCoverProposal(t *testing.T) {
 		"delete_message": "messages:write", "read_inbox": "rooms:read", "ack": "messages:write",
 		"list_tasks": "rooms:read", "create_task": "tasks:write", "claim_task": "tasks:write", "update_task": "tasks:write",
 		"upload_asset": "assets:write", "list_assets": "rooms:read", "get_asset": "assets:read", "fetch_file": "assets:read", "delete_asset": "assets:write",
-		"search": "rooms:read",
+		"search":          "rooms:read",
+		"create_artifact": "artifacts:write", "update_artifact": "artifacts:write", "get_artifact": "artifacts:read",
+		"list_artifacts": "artifacts:read", "read_artifact_file": "artifacts:read",
 	}
 	for name, sc := range want {
 		got, ok := scopes[name]

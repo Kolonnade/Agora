@@ -1,0 +1,238 @@
+package api
+
+import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Kolonnade/Agora/internal/authz"
+)
+
+// Artifact content links (0075). An artifact's page frames
+// /ac/{token}/index.html. The token is signed and short-lived, and names
+// the artifact, the version and the viewer, so the artifact's relative
+// links to its own files (/ac/{token}/css/site.css) work without cookies,
+// and nothing else is needed to read them. Every content response carries a
+// CSP sandbox without allow-same-origin: the page always runs in an opaque
+// origin, even when opened on its own, so it cannot read Agora's cookies or
+// call Agora as the viewer, and its sources and connections are limited to
+// its own files.
+
+// DefaultArtifactTokenTTL is how long a content link works. Reloading the
+// artifact's page makes a new one.
+const DefaultArtifactTokenTTL = time.Hour
+
+// ArtifactContentPrefix is the path every content link starts with.
+const ArtifactContentPrefix = "/ac/"
+
+const artifactTokenContext = "agora/artifact-content/v1"
+
+// ArtifactContentKey derives the key that signs content links from
+// COOKIE_KEY, so it is stable across restarts and separate from every other
+// use of that key.
+func ArtifactContentKey(cookieKey []byte) []byte {
+	m := hmac.New(sha256.New, cookieKey)
+	m.Write([]byte(artifactTokenContext))
+	return m.Sum(nil)
+}
+
+// randomKey is the signing key when none is configured (tests): content
+// links then stop working when the process ends.
+func randomKey() []byte {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	return b
+}
+
+// artifactToken is what a content link names.
+type artifactToken struct {
+	Artifact string
+	Version  int
+	Viewer   string
+	Expires  time.Time
+}
+
+// ArtifactContentToken signs a content link for viewer to read version of
+// artifact, until the TTL from now.
+func (a *API) ArtifactContentToken(artifactID string, version int, viewerID string) string {
+	exp := a.now().Add(a.cfg.ArtifactTokenTTL).Unix()
+	payload := artifactID + "." + strconv.Itoa(version) + "." + viewerID + "." + strconv.FormatInt(exp, 10)
+	enc := base64.RawURLEncoding
+	return enc.EncodeToString([]byte(payload)) + "." + enc.EncodeToString(a.artifactMAC(payload))
+}
+
+// ArtifactContentURL is the frame's address for viewer: the entry page of
+// version, behind a fresh token.
+func (a *API) ArtifactContentURL(artifactID string, version int, viewerID string) string {
+	return ArtifactContentPrefix + a.ArtifactContentToken(artifactID, version, viewerID) + "/" + ArtifactEntry
+}
+
+func (a *API) artifactMAC(payload string) []byte {
+	m := hmac.New(sha256.New, a.cfg.ArtifactKey)
+	m.Write([]byte(artifactTokenContext + "|" + payload))
+	return m.Sum(nil)
+}
+
+var (
+	errTokenInvalid = errors.New("artifact token: invalid")
+	errTokenExpired = errors.New("artifact token: expired")
+)
+
+// parseArtifactToken checks a token's signature and expiry.
+func (a *API) parseArtifactToken(tok string) (artifactToken, error) {
+	enc := base64.RawURLEncoding
+	p64, m64, ok := strings.Cut(tok, ".")
+	if !ok {
+		return artifactToken{}, errTokenInvalid
+	}
+	payload, err := enc.DecodeString(p64)
+	if err != nil {
+		return artifactToken{}, errTokenInvalid
+	}
+	mac, err := enc.DecodeString(m64)
+	if err != nil || !hmac.Equal(mac, a.artifactMAC(string(payload))) {
+		return artifactToken{}, errTokenInvalid
+	}
+	parts := strings.Split(string(payload), ".")
+	if len(parts) != 4 {
+		return artifactToken{}, errTokenInvalid
+	}
+	v, err1 := strconv.Atoi(parts[1])
+	exp, err2 := strconv.ParseInt(parts[3], 10, 64)
+	if err1 != nil || err2 != nil {
+		return artifactToken{}, errTokenInvalid
+	}
+	t := artifactToken{Artifact: parts[0], Version: v, Viewer: parts[2], Expires: time.Unix(exp, 0)}
+	if !a.now().Before(t.Expires) {
+		return t, errTokenExpired
+	}
+	return t, nil
+}
+
+// contentOrigin is the origin content links are served from: Agora's own
+// for now (a separate content domain is 0079).
+func (a *API) contentOrigin() string {
+	u, err := url.Parse(a.cfg.BaseURL)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+// ArtifactContentCSP is the policy on every content response for token.
+// sandbox without allow-same-origin gives the page an opaque origin;
+// scripts, forms, pop-ups (themselves sandboxed) and dialogs still work.
+// Every fetch, script, style, image, frame and form target must be one of
+// the artifact's own files under this token, so it cannot load or send
+// anything elsewhere; inline code, data: and blob: are allowed. Only Agora
+// may frame it.
+func (a *API) ArtifactContentCSP(token string) string {
+	o := a.contentOrigin()
+	own := o + ArtifactContentPrefix + token + "/"
+	return "sandbox allow-scripts allow-forms allow-popups allow-modals; " +
+		"default-src " + own + " 'unsafe-inline' data: blob:; " +
+		"connect-src " + own + "; form-action " + own + "; base-uri " + own + "; " +
+		"frame-ancestors " + o
+}
+
+// ArtifactContent serves everything under /ac/: GET /ac/{token}/{path}
+// is one file of the version the token names, if its viewer may still see
+// the artifact. It needs no cookie or key; the token is the authority.
+// Anything else under /ac/ is a plain 404 (or 405), with headers as strict
+// as Agora's own pages.
+func (a *API) ArtifactContent(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
+	// Answers that are not the artifact are never framed and run nothing.
+	h.Set("Content-Security-Policy", "sandbox; default-src 'none'; frame-ancestors 'none'")
+	h.Set("X-Frame-Options", "DENY")
+	refuse := func(status int, msg string) {
+		h.Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, msg+"\n")
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		h.Set("Allow", "GET, HEAD")
+		refuse(http.StatusMethodNotAllowed, "Method not allowed.")
+		return
+	}
+	tokStr, p, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, ArtifactContentPrefix), "/")
+	tok, err := a.parseArtifactToken(tokStr)
+	if errors.Is(err, errTokenExpired) {
+		refuse(http.StatusGone, "This link to an artifact has expired. Reload the artifact's page in Agora.")
+		return
+	}
+	if err != nil {
+		refuse(http.StatusNotFound, "Not found.")
+		return
+	}
+	ctx := r.Context()
+	art, err := a.st.GetArtifact(ctx, tok.Artifact)
+	if err != nil || tok.Version < 1 || tok.Version > art.Version {
+		refuse(http.StatusNotFound, "Not found.")
+		return
+	}
+	// The viewer must still be allowed: a disabled member, or one whose
+	// access was taken away, loses it at the next file.
+	m, err := a.st.MemberByID(ctx, tok.Viewer)
+	if err != nil || m.Status != "active" {
+		refuse(http.StatusNotFound, "Not found.")
+		return
+	}
+	acc, err := a.ArtifactAccessFor(ctx, &authz.Principal{MemberID: m.ID, Handle: m.Handle, OwnerID: m.OwnerID}, art)
+	if err != nil || !acc.View {
+		refuse(http.StatusNotFound, "Not found.")
+		return
+	}
+	if p == "" || strings.HasSuffix(p, "/") {
+		p += ArtifactEntry
+	}
+	f, err := a.st.GetArtifactFile(ctx, art.ID, tok.Version, p)
+	if err != nil {
+		refuse(http.StatusNotFound, "Not found.")
+		return
+	}
+	if r.Header.Get("If-None-Match") == `"`+f.SHA256+`"` {
+		a.artifactHeaders(h, tokStr)
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	body, _, err := a.cfg.Assets.OpenObject(ctx, art.Bucket, f.ObjectKey)
+	if err != nil {
+		a.log.Error("artifact content", "artifact", art.ID, "key", f.ObjectKey, "err", err)
+		refuse(http.StatusBadGateway, "Could not read this file. Try again.")
+		return
+	}
+	defer body.Close()
+	a.artifactHeaders(h, tokStr)
+	h.Set("Content-Type", f.ContentType)
+	h.Set("Content-Length", strconv.FormatInt(f.Size, 10))
+	h.Set("ETag", `"`+f.SHA256+`"`)
+	if r.Method == http.MethodHead {
+		return
+	}
+	_, _ = io.Copy(w, body)
+}
+
+// artifactHeaders sets the headers of a served artifact file: the sandbox
+// policy, framing by Agora only, and no Referer to anywhere. A version's
+// files never change, so the viewer's browser may keep them while the
+// token lasts. Any origin may read them, since the page itself has an
+// opaque one; the token is the only authority, and its holder can already
+// read them.
+func (a *API) artifactHeaders(h http.Header, token string) {
+	h.Set("Content-Security-Policy", a.ArtifactContentCSP(token))
+	h.Del("X-Frame-Options")
+	h.Set("Cache-Control", "private, max-age=300")
+	h.Set("Access-Control-Allow-Origin", "*")
+}

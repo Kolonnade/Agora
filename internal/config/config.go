@@ -48,6 +48,10 @@ type Config struct {
 	// large one may be.
 	RoomArchiveKeep     time.Duration // ROOM_ARCHIVE_HOURS (default 48)
 	RoomArchiveMaxBytes int64         // ROOM_ARCHIVE_MAX_BYTES (default 4 GiB)
+	// Artifacts (0075): the most files, and bytes in all, one version may
+	// have.
+	ArtifactMaxFiles int   // ARTIFACT_MAX_FILES (default 50)
+	ArtifactMaxBytes int64 // ARTIFACT_MAX_BYTES (default 25 MiB)
 
 	// Development.
 	Insecure bool // INSECURE=1 allows http:// and drops Secure cookies
@@ -134,6 +138,14 @@ func Load() (*Config, error) {
 		errs = append(errs, err.Error())
 	}
 	if c.RoomBudget, err = envInt("ROOM_BUDGET_BYTES", 10<<30); err != nil {
+		errs = append(errs, err.Error())
+	}
+	if n, err := envInt("ARTIFACT_MAX_FILES", 50); err != nil || n > 1000 {
+		errs = append(errs, "ARTIFACT_MAX_FILES must be a whole number from 1 to 1000")
+	} else {
+		c.ArtifactMaxFiles = int(n)
+	}
+	if c.ArtifactMaxBytes, err = envInt("ARTIFACT_MAX_BYTES", 25<<20); err != nil {
 		errs = append(errs, err.Error())
 	}
 	if v := os.Getenv("ROOM_DAILY_UPLOAD_BYTES"); v == "0" {

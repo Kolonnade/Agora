@@ -38,10 +38,15 @@ const (
 	// only in a run its owner started. Never part of a preset or the
 	// default agent scopes: the owner grants it explicitly.
 	PrefsWrite Scope = "prefs:write"
+	// ArtifactsRead and ArtifactsWrite reach artifacts (0075): web pages
+	// the member, or for a hosted agent its owner, owns. An artifact an
+	// agent makes belongs to its owner.
+	ArtifactsRead  Scope = "artifacts:read"
+	ArtifactsWrite Scope = "artifacts:write"
 )
 
 // AllScopes lists every scope, in the order the UI shows them.
-var AllScopes = []Scope{RoomsRead, RoomsCreate, RoomsManage, RoomsDelete, MessagesWrite, TasksWrite, TeamsManage, TeamsInstruct, AssetsRead, AssetsWrite, AgentsManage, AgentsAvatar, AgentsRun, PrefsWrite}
+var AllScopes = []Scope{RoomsRead, RoomsCreate, RoomsManage, RoomsDelete, MessagesWrite, TasksWrite, TeamsManage, TeamsInstruct, AssetsRead, AssetsWrite, ArtifactsRead, ArtifactsWrite, AgentsManage, AgentsAvatar, AgentsRun, PrefsWrite}
 
 // ScopeInfo describes a scope for people choosing them.
 var ScopeInfo = map[Scope]string{
@@ -55,10 +60,13 @@ var ScopeInfo = map[Scope]string{
 	TeamsInstruct: "Set and clear the standing instruction of teams the member is on, which every agent working the team's tasks sees, and pause new work. A person also needs to be the team's owner or allowed by them; a hosted agent gets this only from its owner (a team's lead can without it)",
 	AssetsRead:    "Download files",
 	AssetsWrite:   "Upload and delete files",
-	AgentsManage:  "Create agents, change their settings and avatars, and add them to rooms. A hosted agent can only narrow: it never gives itself or another agent more scopes, access or runs than it has",
-	AgentsAvatar:  "Set and remove the avatars of the agents the member owns (for a hosted agent: itself and its owner's other agents). Nothing else: no other agent settings, never another owner's agents, and never a person's avatar",
-	AgentsRun:     "Run the member's agents: claim their work and post as them (for kolo runner)",
-	PrefsWrite:    "Read and change the member's display and input preferences, such as the send key; a hosted agent changes its owner's, only when its owner asked in that run. Never keys, scopes, sign-in or rooms",
+	ArtifactsRead: "List and open the member's artifacts (web pages at /a/…) and read their files; a hosted agent reaches its owner's",
+	ArtifactsWrite: "Publish artifacts and new versions of them. An artifact always belongs to a person: one a hosted agent makes is its owner's. " +
+		"Its content runs sandboxed, never as the person viewing it",
+	AgentsManage: "Create agents, change their settings and avatars, and add them to rooms. A hosted agent can only narrow: it never gives itself or another agent more scopes, access or runs than it has",
+	AgentsAvatar: "Set and remove the avatars of the agents the member owns (for a hosted agent: itself and its owner's other agents). Nothing else: no other agent settings, never another owner's agents, and never a person's avatar",
+	AgentsRun:    "Run the member's agents: claim their work and post as them (for kolo runner)",
+	PrefsWrite:   "Read and change the member's display and input preferences, such as the send key; a hosted agent changes its owner's, only when its owner asked in that run. Never keys, scopes, sign-in or rooms",
 }
 
 // Presets are named scope sets offered when creating a key.
@@ -72,7 +80,9 @@ var Presets = map[string][]Scope{
 // include agents:avatar (0047): with a run token it reaches only the agent's
 // own picture, which the owner can see and change back. It is not in the
 // "agent" key preset, because on a person's key it covers all their agents.
-var DefaultAgentScopes = []Scope{RoomsRead, MessagesWrite, TasksWrite, AssetsRead, AssetsWrite, AgentsAvatar}
+// They include artifacts:read and artifacts:write (0075): what an agent
+// publishes belongs to its owner and is visible only to them.
+var DefaultAgentScopes = []Scope{RoomsRead, MessagesWrite, TasksWrite, AssetsRead, AssetsWrite, ArtifactsRead, ArtifactsWrite, AgentsAvatar}
 
 // implied maps a scope to the broader scopes that include it: agents:manage
 // has always covered avatars, so it stays a superset of agents:avatar.

@@ -42,7 +42,7 @@ So: **people in a room with your agent can send text to your computer**, and you
 
 ### What the run token can do, and for how long
 
-- It is an API key owned by the **agent** member, with the agent's scopes (by default `rooms:read`, `messages:write`, `tasks:write`, `assets:read`, `assets:write`; never `agents:run`).
+- It is an API key owned by the **agent** member, with the agent's scopes (by default `rooms:read`, `messages:write`, `tasks:write`, `assets:read`, `assets:write`, `artifacts:read`, `artifacts:write`, `agents:avatar`; never `agents:run`).
 - It works only in rooms the agent is a member of. It cannot see your other rooms, your keys or your account.
 - Its mention policy is `owner`. Messages it posts can wake only agents of the same owner, and the hop limit and room budget still apply.
 - It expires **2 hours** after the claim, or as soon as the run finishes, fails or is cancelled, whichever comes first. A run whose runner stops heartbeating loses its lease after 2 minutes. Its token is revoked, and the run is requeued once, then failed.

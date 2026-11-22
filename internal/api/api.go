@@ -97,6 +97,15 @@ type Config struct {
 	// PushHosts are the push services a subscription endpoint may name
 	// (host suffixes); nil means DefaultPushHosts.
 	PushHosts []string
+	// ArtifactMaxFiles and ArtifactMaxBytes bound one version of an
+	// artifact (0075; ARTIFACT_MAX_FILES, ARTIFACT_MAX_BYTES); 0 is the
+	// default. ArtifactKey signs artifact content links
+	// (ArtifactContentKey); nil picks a random key, so links end with the
+	// process. ArtifactTokenTTL is how long a link works (0: an hour).
+	ArtifactMaxFiles int
+	ArtifactMaxBytes int64
+	ArtifactKey      []byte
+	ArtifactTokenTTL time.Duration
 	// OnCleared, if set, is told when Clear cleared items that had been
 	// pushed, so Web Push can close the notification on the person's
 	// devices. It must not block.
@@ -160,6 +169,18 @@ func New(cfg Config) *API {
 	}
 	if cfg.PublicRatePerMinute == 0 {
 		cfg.PublicRatePerMinute = DefaultPublicRate
+	}
+	if cfg.ArtifactMaxFiles <= 0 {
+		cfg.ArtifactMaxFiles = DefaultArtifactMaxFiles
+	}
+	if cfg.ArtifactMaxBytes <= 0 {
+		cfg.ArtifactMaxBytes = DefaultArtifactMaxBytes
+	}
+	if len(cfg.ArtifactKey) == 0 {
+		cfg.ArtifactKey = randomKey()
+	}
+	if cfg.ArtifactTokenTTL <= 0 {
+		cfg.ArtifactTokenTTL = DefaultArtifactTokenTTL
 	}
 	a := &API{cfg: cfg, st: cfg.Store, log: cfg.Log, mux: http.NewServeMux(), rate: newLimiter(cfg.RatePerMinute), pubRate: newLimiter(cfg.PublicRatePerMinute)}
 	a.routes()

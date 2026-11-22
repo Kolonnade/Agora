@@ -59,7 +59,7 @@ func TestAgentsLifecycle(t *testing.T) {
 		"instructions": "You are Elliot."})
 	// New agents answer only their owner, with no run limit.
 	if elliot.Kind != "agent" || elliot.Owner.ID != brennan.ID || elliot.Access != "workspace" || elliot.MentionPolicy != "owner" ||
-		elliot.MaxRunsPerDay != 0 || len(elliot.Scopes) != 6 || !slices.Contains(elliot.Scopes, "agents:avatar") {
+		elliot.MaxRunsPerDay != 0 || len(elliot.Scopes) != 8 || !slices.Contains(elliot.Scopes, "agents:avatar") || !slices.Contains(elliot.Scopes, "artifacts:write") {
 		t.Fatalf("elliot %+v", elliot)
 	}
 	// This test has Blake wake Elliot, so Brennan opens him to the room.

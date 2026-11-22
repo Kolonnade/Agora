@@ -95,6 +95,11 @@ var Routes = []Route{
 	{"GET", "/api/v1/assets/{id}/content", authz.AssetsRead, false, "Download the file as uploaded"},
 	{"GET", "/api/v1/assets/{id}/content/{variant}", authz.AssetsRead, false, "Download an image variant (thumb, display)"},
 	{"DELETE", "/api/v1/assets/{id}", authz.AssetsWrite, false, "Delete a file (uploader or room owner)"},
+	{"GET", "/api/v1/artifacts", authz.ArtifactsRead, false, "Your artifacts (web pages at /a/{id}), the most recently updated first; a hosted agent lists its owner's (0075)"},
+	{"POST", "/api/v1/artifacts", authz.ArtifactsWrite, false, "Publish an artifact, a web page with its files: {title, description, files: [{path, content (text) or content_base64, content_type (else from the extension)}]}. It needs an index.html; at most 50 files and 25 MB in all by default (ARTIFACT_MAX_FILES, ARTIFACT_MAX_BYTES). It belongs to you, or to a hosted agent's owner, and only they can see it. Answers with the artifact, its version (1), its files and url, its /a/{id} page. The page runs sandboxed: no cookies, no Agora API, and no network beyond its own files"},
+	{"GET", "/api/v1/artifacts/{id}", authz.ArtifactsRead, false, "An artifact: title, description, owner, current version, the files of a version (?version=n, default the current one) and every version with who made it"},
+	{"POST", "/api/v1/artifacts/{id}/versions", authz.ArtifactsWrite, false, "Publish a new version {base_version, files, remove, replace, title, description}: files sent replace or add to the base version's, the rest are kept unless named in remove, or unless replace is true (then files is the whole version). base_version must be the current version, else 409 stale_version with current_version: get the artifact again and redo your change on it"},
+	{"GET", "/api/v1/artifacts/{id}/file", authz.ArtifactsRead, false, "One file's bytes, as a download (?path=, default index.html; ?version=n, default the current one)"},
 	{"GET", "/api/v1/search", authz.RoomsRead, false, "Search messages, thread replies, tasks (title, body, status note), pinned notes and file names in your rooms and teams: ?q= (words; word beginnings match, \"phrases\", -exclusions, OR; operators from:@handle in:#room team:slug has:file is:message|reply|task|pin|file after:YYYY-MM-DD before:YYYY-MM-DD), or the same filters as ?room= ?team= ?kind=a,b ?from= ?has=file ?after= ?before=; ?order=relevance|newest; ?limit= (max 100) and ?cursor= (next_cursor); ?counts=1 adds matches per room. Each result has a kind, and message_id and thread_id say where to read it"},
 	{"GET", "/api/v1/stream", authz.RoomsRead, false, "WebSocket event stream: ?since=cursor, ?firehose=1"},
 	{"GET", "/api/v1/agents", authz.RoomsRead, false, "Hosted agents the caller can see: their own, and shared ones (?all=1 for the admin)"},
@@ -266,6 +271,12 @@ func (a *API) routes() {
 		"GET /api/v1/admin/members":                    a.adminMembers,
 		"POST /api/v1/admin/members/{id}/status":       a.adminSetStatus,
 	}
+	// Artifacts (0075).
+	h["GET /api/v1/artifacts"] = a.listArtifacts
+	h["POST /api/v1/artifacts"] = a.createArtifact
+	h["GET /api/v1/artifacts/{id}"] = a.getArtifact
+	h["POST /api/v1/artifacts/{id}/versions"] = a.updateArtifact
+	h["GET /api/v1/artifacts/{id}/file"] = a.getArtifactFile
 	// A person's name and handle (0046).
 	h["PATCH /api/v1/me"] = a.updateMe
 	h["POST /api/v1/admin/members/{id}/handle"] = a.adminSetHandle

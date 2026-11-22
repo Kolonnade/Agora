@@ -90,7 +90,7 @@ type UI struct {
 
 // pageFiles are the templates under web/templates that are full pages. Each
 // is parsed together with layout.html.
-var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "pins", "git", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agents_activity", "agent", "runners", "profile", "join", "invites", "connect", "teams", "team", "search", "jump", "unsubscribe", "notifications", "welcome", "docs"}
+var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "pins", "git", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agents_activity", "agent", "runners", "profile", "join", "invites", "connect", "teams", "team", "search", "jump", "unsubscribe", "notifications", "welcome", "docs", "artifact", "artifact_new"}
 
 // New parses the templates and fingerprints the static files.
 func New(cfg Config) (*UI, error) {
@@ -239,6 +239,11 @@ func (u *UI) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /sw.js", u.serveServiceWorker)
 	mux.HandleFunc("GET /manifest.webmanifest", u.serveManifest)
 	mux.HandleFunc("GET /{$}", u.root)
+	// Artifact content (0075): no session, the signed link in the path is
+	// the authority, and every answer is sandboxed.
+	if u.cfg.API != nil {
+		mux.HandleFunc(api.ArtifactContentPrefix, u.cfg.API.ArtifactContent)
+	}
 	// The evening email's unsubscribe link (0029, unsubscribe.go): no
 	// session, the signed token is the authority.
 	mux.HandleFunc("GET /unsubscribe/{token}", u.unsubscribePage)
@@ -309,6 +314,12 @@ func (u *UI) Register(mux *http.ServeMux) {
 	post("/teams/{team}/lead-warning/dismiss", u.dismissLeadWarning)
 	post("/teams/{team}/pm-warning/dismiss", u.dismissLeadWarning) // its path before 0069
 	post("/r/{room}/team", u.roomTeam)
+
+	// Artifacts (0075, artifacts.go); their content is under /ac/.
+	get("/a/new", u.artifactNew)
+	post("/a", u.createArtifact)
+	get("/a/{id}", u.artifactPage)
+	post("/a/{id}", u.updateArtifact)
 
 	get("/r/{room}/settings", u.roomSettings)
 	post("/r/{room}/settings", u.updateRoom)

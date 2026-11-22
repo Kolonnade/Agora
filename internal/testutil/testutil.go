@@ -190,6 +190,10 @@ type Options struct {
 	OnCleared func(memberID string)
 	// RunEndAsk is Laya for run ends (0060); nil wakes the lead.
 	RunEndAsk system1.Asker
+	// ArtifactMaxFiles and ArtifactMaxBytes bound an artifact version
+	// (0075); 0 is the server default.
+	ArtifactMaxFiles int
+	ArtifactMaxBytes int64
 }
 
 // Env is one wired-up Agora API over a fresh database.
@@ -254,12 +258,15 @@ func NewEnv(t testing.TB, o Options) *Env {
 		AllowSharedAgents: o.AllowSharedAgents,
 		PushKey:           o.PushKey,
 		OnCleared:         o.OnCleared,
+		ArtifactMaxFiles:  o.ArtifactMaxFiles,
+		ArtifactMaxBytes:  o.ArtifactMaxBytes,
 	})
 	e.API.SetStream(e.Hub.Handler())
 	mux := http.NewServeMux()
 	mux.Handle("/api/v1/", e.API.Handler())
 	mux.Handle("/mcp", mcp.New(e.API, "test").Handler())
 	mux.Handle("/mcp/public", mcp.NewPublic(e.API, "test").Handler())
+	mux.HandleFunc(api.ArtifactContentPrefix, e.API.ArtifactContent)
 	h = mux
 	// The hub's LISTEN connection must be up before events are emitted, or
 	// live delivery in the first moments of a test is lost.

@@ -253,6 +253,9 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 		PushKey:           c.Push.PublicKey,
 		OnCleared:         onCleared,
 		TrustedProxies:    trustedProxies(c),
+		ArtifactMaxFiles:  c.ArtifactMaxFiles,
+		ArtifactMaxBytes:  c.ArtifactMaxBytes,
+		ArtifactKey:       api.ArtifactContentKey(c.CookieKey),
 	})
 	s.API.SetStream(hub.Handler())
 
@@ -565,6 +568,10 @@ func wsOrigin(base string) string {
 // The embedded identity provider's pages under /id use inline scripts and
 // styles, so they get only the framing and base restrictions; Portiko serves
 // them without a policy of its own when it runs alone.
+//
+// Artifact content under /ac/ (0075) sets its own: a sandbox policy that
+// lets Agora's /a/{id} page frame it, and no Referer. Its handler always
+// sets them, so nothing here is applied that it would have to undo.
 func securityHeaders(insecure bool, issuer, ws string, embedded bool, next http.Handler) http.Handler {
 	// Sign-out may redirect a form post on to the identity provider.
 	idCSP := "frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
@@ -572,11 +579,15 @@ func securityHeaders(insecure bool, issuer, ws string, embedded bool, next http.
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Referrer-Policy", "same-origin")
-		h.Set("X-Frame-Options", "DENY")
 		if !insecure {
 			h.Set("Strict-Transport-Security", "max-age=31536000")
 		}
+		if strings.HasPrefix(r.URL.Path, api.ArtifactContentPrefix) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		h.Set("Referrer-Policy", "same-origin")
+		h.Set("X-Frame-Options", "DENY")
 		switch {
 		case h.Get("Content-Security-Policy") != "" || strings.HasPrefix(r.URL.Path, "/api/v1/assets/"):
 		case embedded && (r.URL.Path == config.IssuerPath || strings.HasPrefix(r.URL.Path, config.IssuerPath+"/")):

@@ -1,0 +1,93 @@
+package web
+
+import (
+	"bytes"
+	"html"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/Kolonnade/Agora/internal/store"
+)
+
+// postArtifactForm posts the publish form as m, with fields and files
+// (name to content).
+func (e *env) postArtifactForm(path string, m store.Member, fields map[string]string, files map[string]string, origin string) *httptest.ResponseRecorder {
+	e.t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for k, v := range fields {
+		_ = mw.WriteField(k, v)
+	}
+	for name, content := range files {
+		fw, _ := mw.CreateFormFile("files", name)
+		_, _ = fw.Write([]byte(content))
+	}
+	_ = mw.Close()
+	r := httptest.NewRequest("POST", testBase+path, &buf)
+	r.Header.Set("Content-Type", mw.FormDataContentType())
+	r.Header.Set("Origin", origin)
+	r.Header.Set("X-Test-Member", m.ID)
+	w := httptest.NewRecorder()
+	e.h.ServeHTTP(w, r)
+	return w
+}
+
+var frameSrc = regexp.MustCompile(`<iframe class="artifact-frame" src="([^"]+)"`)
+
+// TestArtifactPages publishes an artifact from the web form, shows it in a
+// sandboxed frame to its owner only, and publishes a new version (0075).
+func TestArtifactPages(t *testing.T) {
+	e := newEnv(t)
+	expect(t, e.get("/a/new", e.alex), 200, `action="/a"`, `enctype="multipart/form-data"`, `name="html"`, `name="files"`, "Up to 50 files and 25 MB")
+
+	// The form is refused from another site, and without a page.
+	if w := e.postArtifactForm("/a", e.alex, map[string]string{"title": "x", "html": "<p>x</p>"}, nil, "https://evil.example"); w.Code != http.StatusForbidden {
+		t.Fatalf("cross-site publish: %d", w.Code)
+	}
+	expect(t, e.postArtifactForm("/a", e.alex, map[string]string{"title": "Empty"}, nil, testBase), http.StatusUnprocessableEntity, "paste a page")
+
+	w := e.postArtifactForm("/a", e.alex, map[string]string{"title": "Roadmap", "description": "Q1 plans", "html": `<link rel="stylesheet" href="style.css"><h1>Roadmap</h1>`},
+		map[string]string{"style.css": "h1{color:red}"}, testBase)
+	if w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), "/a/") {
+		t.Fatalf("publish: %d %q %s", w.Code, w.Header().Get("Location"), clip(w.Body.String()))
+	}
+	page := w.Header().Get("Location")
+
+	body := expect(t, e.get(page, e.alex), 200, "Roadmap", "Q1 plans", "Version 1", `sandbox="allow-scripts allow-forms allow-popups allow-modals"`,
+		"index.html", "style.css", "Publish version 2")
+	if strings.Contains(body, "allow-same-origin") {
+		t.Fatal("the frame allows same-origin")
+	}
+	m := frameSrc.FindStringSubmatch(body)
+	if m == nil || !strings.HasPrefix(m[1], "/ac/") || !strings.HasSuffix(m[1], "/index.html") {
+		t.Fatalf("frame src %v", m)
+	}
+	// The frame's content: no cookie or session needed, and sandboxed.
+	c := e.get(html.UnescapeString(m[1]), store.Member{})
+	if c.Code != 200 || !strings.Contains(c.Body.String(), "<h1>Roadmap</h1>") || !strings.HasPrefix(c.Header().Get("Content-Security-Policy"), "sandbox allow-scripts") {
+		t.Fatalf("content %d %v %q", c.Code, c.Header(), c.Body.String())
+	}
+
+	// Nobody else sees the page, and the form refuses them.
+	expect(t, e.get(page, e.mina), 404)
+	expect(t, e.postArtifactForm(page, e.mina, map[string]string{"base_version": "1", "html": "mine"}, nil, testBase), 404)
+
+	// A new version: the uploaded style.css replaces the old one; the page
+	// is kept.
+	w = e.postArtifactForm(page, e.alex, map[string]string{"base_version": "1", "title": "Roadmap", "description": "Q1 plans"}, map[string]string{"style.css": "h1{color:blue}"}, testBase)
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("new version: %d %s", w.Code, clip(w.Body.String()))
+	}
+	expect(t, e.get(page, e.alex), 200, "Version 2", "Publish version 3", `?version=1">Version 1</a>`)
+	expect(t, e.get(page+"?version=1", e.alex), 200, "This is version 1", "See the current version (2)")
+	expect(t, e.get(page+"?version=9", e.alex), 404)
+
+	// A stale form: someone published version 3 meanwhile.
+	expect(t, e.postArtifactForm(page, e.alex, map[string]string{"base_version": "2", "title": "Roadmap 3"}, nil, testBase), http.StatusSeeOther)
+	expect(t, e.postArtifactForm(page, e.alex, map[string]string{"base_version": "2", "html": "late"}, nil, testBase), http.StatusUnprocessableEntity,
+		"Someone published a new version", "Publish version 4")
+}

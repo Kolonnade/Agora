@@ -2,7 +2,8 @@
 // the DevTools protocol, as a desktop window and as an iPhone-sized touch
 // screen. Real input events: mouse clicks and taps, inserted text.
 //
-//   desktop  open rooms from the sidebar, type, send, see the message
+//   desktop  open rooms from the sidebar, type, send, see the message;
+//            publish an artifact and check its frame is sandboxed (0075)
 //   phone    open a room from the menu, type, send; the page fits the
 //            screen; a stand-in on-screen keyboard (0072)
 //
@@ -243,6 +244,67 @@ try {
   await press('#update-bar button');
   check(await waitFor(`window.__notReloaded === undefined && document.readyState === 'complete'`, 10000), 'Reload reloads the tab', null);
   check(await ev(`!document.querySelector('#update-bar')`), 'the fresh tab shows no bar', null);
+
+  // ---- artifacts (0075) ----------------------------------------------------
+  console.log('desktop: publish an artifact; it runs, sandboxed');
+  // The page's script reports what it can reach, when its parent asks.
+  const probe = `
+    const report = { origin: self.origin };
+    const out = document.getElementById('out');
+    if (out) out.textContent = 'script ran';
+    report.text = out && out.textContent;
+    try { report.cookie = document.cookie; } catch (e) { report.cookie = 'threw ' + e.name; }
+    report.color = getComputedStyle(document.body).color;
+    const done = Promise.all([
+      fetch('/api/v1/me', { credentials: 'include' }).then(r => { report.api = 'status ' + r.status; }, () => { report.api = 'blocked'; }),
+      fetch('data.json').then(r => r.json()).then(d => { report.data = d.n; }, () => { report.data = 'failed'; }),
+    ]);
+    addEventListener('message', ev => { if (ev.data === 'report?') done.then(() => ev.source.postMessage({ artifactReport: report }, '*')); });`;
+  // askFrame asks the framed artifact for its report, from the /a/{id} page.
+  const askFrame = () => ev(`new Promise(res => {
+    const f = document.querySelector('[data-artifact-frame]');
+    if (!f) return res(null);
+    addEventListener('message', e => { if (e.data && e.data.artifactReport) res(e.data.artifactReport); });
+    const ask = () => { try { f.contentWindow.postMessage('report?', '*'); } catch (e) {} };
+    ask(); setInterval(ask, 200); setTimeout(() => res(null), 8000);
+  })`);
+  // Version 1 through the web form: one page with its script inline.
+  await go('/a/new');
+  check(await waitFor(`!!document.querySelector('form[action="/a"] textarea[name=html]')`), 'the New artifact page has its form', await ev('location.pathname'));
+  await ev(`(() => {
+    document.querySelector('#artifact-title').value = ${JSON.stringify(`UI artifact ${stamp}`)};
+    document.querySelector('#artifact-html').value = ${JSON.stringify(`<!doctype html><p id="out">waiting</p><script>${probe}</script>`)};
+    return true; })()`);
+  await press('form[action="/a"] button[type=submit]');
+  const artPath = await waitFor(`/^\\/a\\/[0-9a-f-]{36}$/.test(location.pathname) && !!document.querySelector('[data-artifact-frame]') && location.pathname`, 10000);
+  check(!!artPath, 'publishing opens the artifact page', await ev('location.pathname'));
+  let rep = await askFrame();
+  check(rep && rep.text === 'script ran', 'the artifact\'s script ran in its frame', rep);
+  check(rep && rep.origin === 'null', 'the artifact runs in an opaque origin', rep && rep.origin);
+  check(rep && (rep.cookie === '' || /^threw/.test(rep.cookie)), 'the artifact cannot read cookies', rep && rep.cookie);
+  check(rep && rep.api === 'blocked', 'the artifact cannot call Agora\'s API as the viewer', rep && rep.api);
+  await shot('desktop-artifact');
+
+  // Version 2 through the API: files linked by relative paths load from
+  // the artifact's own signed link.
+  const artId = artPath && artPath.slice(3);
+  const v2 = await ev(`fetch('/api/v1/artifacts/${artId}/versions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+    base_version: 1, files: [
+      { path: 'index.html', content: '<!doctype html><link rel="stylesheet" href="css/site.css"><p id="out">waiting</p><script src="app.js"></script>' },
+      { path: 'css/site.css', content: 'body { color: rgb(1, 2, 3) }' },
+      { path: 'app.js', content: ${JSON.stringify(probe)} },
+      { path: 'data.json', content: '{"n": 42}' },
+    ] }) }).then(r => r.status)`);
+  check(v2 === 200, 'a new version publishes through the API', v2);
+  const stale = await ev(`fetch('/api/v1/artifacts/${artId}/versions', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ base_version: 1, files: [{ path: 'index.html', content: 'late' }] }) }).then(r => r.status)`);
+  check(stale === 409, 'an update from a stale version gets 409', stale);
+  await go(artPath);
+  check(await waitFor(`!!document.querySelector('[data-artifact-meta]') && document.querySelector('[data-artifact-meta]').textContent.includes('Version 2')`), 'the page shows version 2', null);
+  rep = await askFrame();
+  check(rep && rep.text === 'script ran' && rep.color === 'rgb(1, 2, 3)', 'its script and stylesheet load from relative paths', rep);
+  check(rep && rep.data === 42, 'it can fetch its own data file', rep && rep.data);
+  check(rep && rep.api === 'blocked' && rep.origin === 'null', 'and still cannot call Agora', rep);
 
   // ---- phone -------------------------------------------------------------
   console.log('phone: open a room from the menu, type and send');

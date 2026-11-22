@@ -1,0 +1,31 @@
+{{define "main"}}<main class="main" id="main">
+  {{template "plain-head" .}}
+  <div class="page">
+    {{with .Data}}<div class="page-inner stack-lg">
+      <div class="page-head page-head-flush">
+        <div class="stack-sm">
+          <p class="text-muted text-sm" data-artifact-meta>Version {{.Version}}{{if not .Current}} of {{.A.Version}}{{end}} · {{.A.Owner.Name}} · updated {{.Updated}}{{if ne .A.UpdatedBy.ID .A.Owner.ID}} by {{.A.UpdatedBy.Name}}{{end}}</p>
+          {{if .A.Description}}<p class="page-lede">{{.A.Description}}</p>{{end}}
+        </div>
+        <a class="btn" href="{{.Frame}}" target="_blank" rel="noopener noreferrer">{{icon "link"}}Open on its own</a>
+      </div>
+      {{if not .Current}}<section class="notice notice-warning" role="status">{{icon "alert"}}<div class="notice-body"><p>This is version {{.Version}}. <a href="/a/{{.A.ID}}">See the current version ({{.A.Version}})</a>.</p></div></section>{{end}}
+      <iframe class="artifact-frame" src="{{.Frame}}" title="{{.A.Title}}" sandbox="allow-scripts allow-forms allow-popups allow-modals" referrerpolicy="no-referrer" data-artifact-frame></iframe>
+
+      <section class="card" aria-labelledby="artifact-files">
+        <div class="card-head"><h2 class="card-title" id="artifact-files">Files · version {{.Version}}</h2></div>
+        <ul class="rows">{{range .Files}}<li><div class="row-main"><span class="row-title mono">{{.Path}}</span><div class="row-sub">{{.ContentType}} · {{size .Size}}</div></div></li>{{end}}</ul>
+      </section>
+
+      <section class="card" aria-labelledby="artifact-versions">
+        <div class="card-head"><h2 class="card-title" id="artifact-versions">Versions</h2></div>
+        <ul class="rows">{{range .Versions}}<li><div class="row-main"><span class="row-title">{{if .Shown}}Version {{.N}} (shown){{else}}<a href="/a/{{$.Data.A.ID}}?version={{.N}}">Version {{.N}}</a>{{end}}</span><div class="row-sub">{{.By.Name}}{{if eq .By.Kind "agent"}} (agent){{end}} · {{.At}} · {{plural (int64 .Files) "file" "files"}}, {{size .Size}}</div></div></li>{{end}}</ul>
+      </section>
+
+      {{if .CanEdit}}<section class="card" aria-labelledby="artifact-publish">
+        <div class="card-head"><h2 class="card-title" id="artifact-publish">Publish a new version</h2></div>
+        {{template "artifact-form" .Form}}
+      </section>{{end}}
+    </div>{{end}}
+  </div>
+</main>{{end}}

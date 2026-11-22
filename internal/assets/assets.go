@@ -1,5 +1,6 @@
 // Package assets stores room files through Poikile: one bucket per room, any
-// file type, images also re-encoded into display variants.
+// file type, images also re-encoded into display variants. Artifacts (0075)
+// have a bucket each too, holding their files as uploaded.
 //
 // Object keys are "<uuid>/original" for the uploaded bytes and
 // "<uuid>/<variant>" for image variants, so every key of an asset shares one
@@ -19,6 +20,7 @@ import (
 	"mime"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/Kolonnade/Poikile/bucket"
@@ -72,6 +74,44 @@ const ExportsKind = "ex"
 // ExportsBucket names a room's exports bucket.
 func (s *Service) ExportsBucket(roomID string) (string, error) {
 	return bucket.Name(s.Prefix, ExportsKind, roomID)
+}
+
+// ArtifactsKind is the Poikile bucket kind of an artifact's bucket (0075):
+// each artifact has its own, as each room does.
+const ArtifactsKind = "ar"
+
+// ArtifactBucket names an artifact's bucket.
+func (s *Service) ArtifactBucket(artifactID string) (string, error) {
+	return bucket.Name(s.Prefix, ArtifactsKind, artifactID)
+}
+
+// ArtifactObjectKey is the key of one stored artifact file, "v<n>/<uuid>"
+// for the version n that stored it. The file's path in the artifact lives
+// in Postgres only (Poikile rule 5).
+func ArtifactObjectKey(version int, fileID string) string {
+	return "v" + strconv.Itoa(version) + "/" + fileID
+}
+
+// PutObject stores bytes under key, as the given type.
+func (s *Service) PutObject(ctx context.Context, bkt, key, contentType string, data []byte) error {
+	return s.Provider.Put(ctx, bkt, key, bytes.NewReader(data), pstore.ObjectInfo{ContentType: contentType, Size: int64(len(data))})
+}
+
+// OpenObject reads one object.
+func (s *Service) OpenObject(ctx context.Context, bkt, key string) (io.ReadCloser, pstore.ObjectInfo, error) {
+	return s.Provider.Get(ctx, bkt, key)
+}
+
+// DeleteObject removes one object, evicting it from caches first. A
+// missing object is not an error.
+func (s *Service) DeleteObject(ctx context.Context, bkt, key string) error {
+	if s.OnDelete != nil {
+		s.OnDelete(bkt, key)
+	}
+	if err := s.Provider.Delete(ctx, bkt, key); err != nil && !errors.Is(err, pstore.ErrNotFound) {
+		return err
+	}
+	return nil
 }
 
 // EnsureBucket creates a room's bucket with Poikile's baseline.
