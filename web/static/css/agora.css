@@ -955,7 +955,13 @@ a.via-session:hover { text-decoration: underline; }
 .confirm-body p { margin-bottom: var(--space-2); font-size: var(--fs-sm); }
 
 /* ── 10. App shell ─────────────────────────────────────────────────────── */
-body.app { height: 100%; overflow: hidden; }
+/* The app shell is exactly one screen; only its panes scroll. html takes
+   overflow: hidden so body's own overflow is not passed to the viewport, and
+   body clips (clip cannot be scrolled, not even by a #fragment jump or
+   scrollIntoView), so the page itself is never taller than the window and
+   never shifts up. agora.js resets it on browsers without :has or clip. */
+html:has(> body.app) { overflow: hidden; }
+body.app { height: 100%; overflow: hidden; overflow: clip; }
 .shell { position: relative; display: flex; height: 100%; }
 
 .sidebar { display: flex; flex-direction: column; flex: 0 0 var(--sidebar-w); width: var(--sidebar-w); min-height: 0; background: var(--bg-sidebar); border-right: var(--border-w) solid var(--border); }

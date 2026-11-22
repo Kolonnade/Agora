@@ -28,6 +28,19 @@
     return null;
   }
   function enc(s) { return encodeURIComponent(s); }
+
+  // The app shell never scrolls as a page (its panes do). A #fragment
+  // jump, focus or scrollIntoView can still scroll an overflow: hidden
+  // page on older browsers and push the whole shell up: put it back.
+  if (d.body && d.body.classList && d.body.classList.contains('app')) {
+    var unshift = function () {
+      var se = d.scrollingElement || d.documentElement;
+      if (se.scrollTop || se.scrollLeft) { se.scrollTop = 0; se.scrollLeft = 0; }
+    };
+    window.addEventListener('scroll', unshift, false);
+    window.addEventListener('load', unshift, false);
+    unshift();
+  }
   function attr(el, name) { return el ? (el.getAttribute(name) || '') : ''; }
   function text(el, s) { if (el) { el.textContent = s; } }
   function remove(el) { if (el && el.parentNode) { el.parentNode.removeChild(el); } }
