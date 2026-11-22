@@ -259,6 +259,19 @@ The build/test runner is kolo, not an agent: the coder's own runner, started wit
 - **Merge**, one at a time: the server hands out one merge per team at a time, and the runner holds a lock per repository. Rebase the task branch on main; a conflict goes back to the coder with the files. If main moved since the build, verify again. If the task has an issue, mark `issues/NNNN.md` resolved (Closed, Commit) in a commit of its own (`#NNNN Resolve: …`), as the Issues workflow does. Then fast-forward main: in the worktree that has main checked out, only when it is clean (it never touches your uncommitted work; it says so and blocks the task instead), or by moving the ref. **Pushing is off**; `--pipeline-push` pushes main to `origin` after each merge. Finally the worktree, the branch ref and the build worktree are removed.
 - `--verify-timeout` (default 15 minutes) bounds a verify script that names no timeout. A job a runner dies in is taken again after 40 minutes, and given up after three attempts (the task is blocked with why).
 
+#### Setting up the pipeline for a repository
+
+1. **Write a verify script** and name it in `.agora/config.json` (see Agora's own `scripts/verify.sh` and `.agora/config.json`). It runs inside the outer sandbox, which allows network **only to localhost** and the run's proxy allow list. So:
+   - reach databases and services over `localhost` TCP, not Unix sockets in `/tmp`;
+   - use dependencies already in your caches (Go: `GOPROXY=off`; download new modules yourself);
+   - expect macOS's sandbox to refuse a few things tests sometimes do (`sendfile` on loopback sockets, nested `sandbox-exec`, `go build` VCS stamping: use `-buildvcs=false`). Skip those tests when `AGORA_PIPELINE=1` and say so in the output, as Agora's script does.
+   Try it once inside the sandbox before relying on it.
+2. **Commit both files**, then approve them in your checkout: `kolo broker allow`. Any later change to either file turns the script off until you approve again.
+3. **Link a room of the team to the repository** (room settings → Repository, or `kolo room set <room> --repo <remote>`).
+4. **Make the team:** "Create this team" on the team page (or `kolo team create <name> --roster`), or set duties on an existing team's Pipeline card. This turns the team's pipeline on.
+5. **Start the runner with pipeline jobs:** `kolo config set --runner-pipeline true`, then `kolo runner reload`. The Runners page then says "takes pipeline jobs".
+6. **Create the tasks:** `kolo task issues --team <team> <checkout>` (or `kolo config set --issues <team>=<checkout>` for the daemon to keep them in sync), then assign each task to a coder.
+
 ### Issues and tasks
 
 `kolo task issues --team core [REPO]` keeps a team's tasks in step with the repository's `issues/` folder (`issues/NNNN.md`, the Issues skill's format), one task per issue (the task's `issue` field; `POST /api/v1/tasks` and `PATCH` take `{issue}`; one task per issue per team, else `409 issue_taken`). Run it by hand after pulling, or let it run on its own: `kolo daemon` with `kolo config set --issues core=REPO [--issues-ref origin/main --issues-fetch]` syncs every minute when `issues/` changed (0051; [kolo.md](kolo.md#issue-sync-from-the-daemon)), so a new issue gets its task within a minute or two and the PM's free check hands it out. `--ref` reads `issues/` from a git ref instead of the working copy.

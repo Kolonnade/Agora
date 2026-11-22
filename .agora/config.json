@@ -1,0 +1,9 @@
+{
+  "scripts": {
+    "verify": {
+      "run": "scripts/verify.sh",
+      "description": "go vet and the full test suite (the pipeline's build check)",
+      "timeout": "15m"
+    }
+  }
+}
