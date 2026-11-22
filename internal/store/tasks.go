@@ -123,42 +123,79 @@ type NewTask struct {
 	Body     string
 	Assignee string // "", "handle" or "handle/label"
 	DueAt    *time.Time
+	// Guard, if set, checks the announcement before it is stored and may
+	// hold its agent wakes, the assignee's among them (System 1's guard).
+	Guard func(context.Context, Post) Post
 }
 
 // ErrUnknownAssignee is returned when the assignee is not both on the
 // task's team and in the room it is announced in.
 var ErrUnknownAssignee = fmt.Errorf("store: assignee is not on this team and in this room")
 
-// CreateTask posts the task's message and creates the task in one transaction.
-func (s *Store) CreateTask(ctx context.Context, n NewTask, lim Limits) (Task, Message, error) {
-	var aMember, aKey string
-	deliver := true
-	if n.Assignee != "" {
-		h, l, _ := strings.Cut(strings.TrimPrefix(n.Assignee, "@"), "/")
-		var err error
+// assignee is a task's assignee, resolved.
+type assignee struct {
+	member, key, handle string
+	// agent: a hosted agent (no label), woken with a run (0045); anyone
+	// else gets an assignment inbox item.
+	agent bool
+	// deliver: a key's mention policy and scopes let it hear an
+	// assignment, as they would a mention. The task is assigned either way.
+	deliver bool
+}
+
+// resolveAssignee finds ref ("handle" or "handle/label") on team teamID and
+// in room roomID, or ErrUnknownAssignee.
+func resolveAssignee(ctx context.Context, q querier, ref, roomID, teamID, authorID string) (assignee, error) {
+	h, l, _ := strings.Cut(strings.TrimPrefix(ref, "@"), "/")
+	a := assignee{deliver: true}
+	var err error
+	if l == "" {
+		var kind string
+		err = q.QueryRow(ctx, `SELECT m.id, m.handle, m.kind, EXISTS (SELECT 1 FROM agents g WHERE g.member_id = m.id)
+			FROM members m JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $2
+			JOIN team_members tm ON tm.member_id = m.id AND tm.team_id = $3
+			WHERE m.handle = $1 AND m.status = 'active'`, h, roomID, teamID).Scan(&a.member, &a.handle, &kind, &a.agent)
+		a.agent = a.agent && kind == "agent"
+	} else {
 		var policy string
 		var scopes []string
-		if l == "" {
-			err = s.Pool.QueryRow(ctx, `SELECT m.id FROM members m JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $2
-				JOIN team_members tm ON tm.member_id = m.id AND tm.team_id = $3
-				WHERE m.handle = $1 AND m.status = 'active'`, h, n.RoomID, n.TeamID).Scan(&aMember)
-		} else {
-			err = s.Pool.QueryRow(ctx, `SELECT m.id, k.id, k.mention_policy, k.scopes FROM api_keys k JOIN members m ON m.id = k.member_id
-				JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $3
-				JOIN team_members tm ON tm.member_id = m.id AND tm.team_id = $4
-				WHERE m.handle = $1 AND k.label = $2 AND k.revoked_at IS NULL AND m.status = 'active'
-				  AND (k.expires_at IS NULL OR k.expires_at > now())`, h, l, n.RoomID, n.TeamID).Scan(&aMember, &aKey, &policy, &scopes)
-		}
-		// An assignment wakes a key just as a mention does, so the key's
-		// mention policy decides whether it is delivered; the task is
-		// assigned either way.
-		if aKey != "" && ((policy == "owner" && aMember != n.AuthorID) || !contains(scopes, "rooms:read")) {
-			deliver = false
-		}
-		if err == pgx.ErrNoRows {
-			return Task{}, Message{}, ErrUnknownAssignee
-		}
-		if err != nil {
+		err = q.QueryRow(ctx, `SELECT m.id, m.handle, k.id, k.mention_policy, k.scopes FROM api_keys k JOIN members m ON m.id = k.member_id
+			JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $3
+			JOIN team_members tm ON tm.member_id = m.id AND tm.team_id = $4
+			WHERE m.handle = $1 AND k.label = $2 AND k.revoked_at IS NULL AND m.status = 'active'
+			  AND (k.expires_at IS NULL OR k.expires_at > now())`, h, l, roomID, teamID).Scan(&a.member, &a.handle, &a.key, &policy, &scopes)
+		a.deliver = !(policy == "owner" && a.member != authorID) && contains(scopes, "rooms:read")
+	}
+	if err == pgx.ErrNoRows {
+		return a, ErrUnknownAssignee
+	}
+	return a, err
+}
+
+// assignInbox gives a person or key assignee an assignment inbox item for
+// the task's announcement msgID (not the author themselves).
+func (s *Store) assignInbox(ctx context.Context, tx pgx.Tx, a assignee, p Post, msgID, taskID string) error {
+	if a.agent || !a.deliver || a.member == "" || (a.key == "" && a.member == p.AuthorID) || (a.key != "" && a.key == p.KeyID) {
+		return nil
+	}
+	if err := insertInbox(ctx, tx, recipient{memberID: a.member, keyID: a.key, reason: "assignment"}, p.RoomID, msgID, taskID); err != nil {
+		return err
+	}
+	if a.key != "" {
+		return nil
+	}
+	return s.notifyAway(ctx, tx, msgID, p.RoomID, p.AuthorID, map[string]string{a.member: "assignment"})
+}
+
+// CreateTask posts the task's message and creates the task in one
+// transaction. A hosted agent assignee is woken with a run in the task's
+// thread (Post.Assign, 0045); a person or key assignee gets an assignment
+// inbox item.
+func (s *Store) CreateTask(ctx context.Context, n NewTask, lim Limits) (Task, Message, error) {
+	var a assignee
+	if n.Assignee != "" {
+		var err error
+		if a, err = resolveAssignee(ctx, s.Pool, n.Assignee, n.RoomID, n.TeamID, n.AuthorID); err != nil {
 			return Task{}, Message{}, err
 		}
 	}
@@ -169,17 +206,30 @@ func (s *Store) CreateTask(ctx context.Context, n NewTask, lim Limits) (Task, Me
 	n.Post.Body = body
 	// Announcing a task is bookkeeping, not a turn in an agent chain.
 	n.Post.NoHop = true
-	msg, err := s.PostMessage(ctx, n.Post, lim)
-	if err != nil {
-		return Task{}, Message{}, err
+	n.Post.Announce = true
+	if a.agent {
+		n.Post.Assign = a.member
+	}
+	if n.Guard != nil {
+		n.Post = n.Guard(ctx, n.Post)
 	}
 	var t Task
-	err = s.tx(ctx, func(tx pgx.Tx) error {
+	var msg Message
+	err := s.tx(ctx, func(tx pgx.Tx) error {
+		var err error
+		if msg, err = s.postTx(ctx, tx, n.Post, lim); err != nil {
+			return err
+		}
 		var id string
-		err := tx.QueryRow(ctx, `INSERT INTO tasks (team_id, room_id, message_id, title, body, assignee_member_id, assignee_key_id, created_by, due_at)
+		err = tx.QueryRow(ctx, `INSERT INTO tasks (team_id, room_id, message_id, title, body, assignee_member_id, assignee_key_id, created_by, due_at)
 			VALUES ($9, $1, $2, $3, $4, NULLIF($5,'')::uuid, NULLIF($6,'')::uuid, $7, $8) RETURNING id`,
-			n.RoomID, msg.ID, n.Title, n.Body, aMember, aKey, n.AuthorID, n.DueAt, n.TeamID).Scan(&id)
+			n.RoomID, msg.ID, n.Title, n.Body, a.member, a.key, n.AuthorID, n.DueAt, n.TeamID).Scan(&id)
 		if err != nil {
+			return err
+		}
+		// The runs the announcement queued (the assignee's, and any agent
+		// it mentions) belong to the task, now that it is stored.
+		if _, err := tx.Exec(ctx, `UPDATE agent_runs SET task_id = $1 WHERE message_id = $2 AND task_id IS NULL`, id, msg.ID); err != nil {
 			return err
 		}
 		ts, err := s.tasksWhere(ctx, tx, `t.id = $1`, id)
@@ -187,21 +237,101 @@ func (s *Store) CreateTask(ctx context.Context, n NewTask, lim Limits) (Task, Me
 			return err
 		}
 		t = ts[0]
-		if deliver && aMember != "" && !(aKey == "" && aMember == n.AuthorID) && !(aKey != "" && aKey == n.KeyID) {
-			if err := insertInbox(ctx, tx, recipient{memberID: aMember, keyID: aKey, reason: "assignment"}, n.RoomID, msg.ID, id); err != nil {
-				return err
-			}
-			if aKey == "" {
-				if err := s.notifyAway(ctx, tx, msg.ID, n.RoomID, n.AuthorID, map[string]string{aMember: "assignment"}); err != nil {
-					return err
-				}
-			}
+		if err := s.assignInbox(ctx, tx, a, n.Post, msg.ID, id); err != nil {
+			return err
 		}
 		_, err = emit(ctx, tx, n.RoomID, "", "task.created", t)
 		return err
 	})
+	if err != nil {
+		return Task{}, Message{}, err
+	}
 	msg.Task = &t
-	return t, msg, err
+	return t, msg, nil
+}
+
+// AssignedPrefix starts the notice that a change of assignee to a hosted
+// agent posts in the task's thread, which wakes the agent (0045).
+const AssignedPrefix = "**Assigned** this task to "
+
+// TaskAssign is a change of a task's assignee.
+type TaskAssign struct {
+	// Assignee is "handle" or "handle/label" ("" clears it).
+	Assignee string
+	// By is who makes the change (AuthorID, KeyID, KeyLabel).
+	By Post
+	// Wake: By may post in the task's room, so a hosted agent assignee is
+	// woken by a notice from By in the task's thread. Without it the agent
+	// is assigned but not woken.
+	Wake bool
+	// Guard, if set, checks the notice before it is stored (System 1).
+	Guard func(context.Context, Post) Post
+}
+
+// AssignTask changes a task's assignee. Assigning a hosted agent posts a
+// notice in the task's thread ("**Assigned** this task to @agent.") that
+// queues one run for it with the task, reason "assignment", through the
+// same limits as a mention (0045); a person or key gets an assignment inbox
+// item, as at creation. Setting the assignee it already has changes
+// nothing (changed is false), so a re-save queues no second run.
+func (s *Store) AssignTask(ctx context.Context, id string, in TaskAssign, lim Limits) (Task, bool, error) {
+	cur, err := s.Task(ctx, id)
+	if err != nil {
+		return cur, false, err
+	}
+	var a assignee
+	if in.Assignee != "" {
+		if a, err = resolveAssignee(ctx, s.Pool, in.Assignee, cur.RoomID, cur.TeamID, in.By.AuthorID); err != nil {
+			return cur, false, err
+		}
+	}
+	var notice *Post
+	if a.agent && in.Wake {
+		p := in.By
+		p.RoomID, p.ThreadID, p.AssetIDs = cur.RoomID, s.TaskThreadRoot(ctx, cur.MessageID), nil
+		p.Body, p.Notice, p.Assign, p.TaskID = AssignedPrefix+"@"+a.handle+".", true, a.member, cur.ID
+		if in.Guard != nil {
+			p = in.Guard(ctx, p)
+		}
+		notice = &p
+	}
+	var t Task
+	changed := false
+	err = s.tx(ctx, func(tx pgx.Tx) error {
+		var curMember, curKey string
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(assignee_member_id::text, ''), COALESCE(assignee_key_id::text, '') FROM tasks WHERE id = $1 FOR UPDATE`,
+			cur.ID).Scan(&curMember, &curKey); err != nil {
+			return notFound(err)
+		}
+		if curMember != a.member || curKey != a.key {
+			changed = true
+			if _, err := tx.Exec(ctx, `UPDATE tasks SET assignee_member_id = NULLIF($2,'')::uuid, assignee_key_id = NULLIF($3,'')::uuid, updated_at = now() WHERE id = $1`,
+				cur.ID, a.member, a.key); err != nil {
+				return err
+			}
+			if notice != nil {
+				if _, err := s.postTx(ctx, tx, *notice, lim); err != nil {
+					return err
+				}
+			}
+			p := in.By
+			p.RoomID = cur.RoomID
+			if err := s.assignInbox(ctx, tx, a, p, cur.MessageID, cur.ID); err != nil {
+				return err
+			}
+		}
+		ts, err := s.tasksWhere(ctx, tx, `t.id = $1`, cur.ID)
+		if err != nil {
+			return err
+		}
+		t = ts[0]
+		if !changed {
+			return nil
+		}
+		_, err = emit(ctx, tx, cur.RoomID, "", "task.updated", t)
+		return err
+	})
+	return t, changed, err
 }
 
 // ClaimTask atomically claims an open task. A task already claimed is ErrConflict.
@@ -369,6 +499,7 @@ func (s *Store) MoveTask(ctx context.Context, m TaskMove, lim Limits) (TaskMoved
 		}
 		p := m.Announce
 		p.RoomID, p.Body, p.ThreadID, p.AssetIDs, p.NoHop = m.RoomID, body, "", nil, true
+		p.Announce, p.TaskID = true, out.From.ID
 		msg, err := s.PostMessage(ctx, p, lim)
 		if err != nil {
 			return out, err

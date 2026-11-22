@@ -33,14 +33,26 @@ var (
 const HandoffPrefix = "**Hand-off for this task** (posted at the top level of the room; the work goes on in this thread):"
 
 // taskHandoff is where a top-level hand-off's runs go: the copy posted in
-// the task's thread.
+// the task's thread, in roomID.
 type taskHandoff struct {
-	taskID, root, messageID string
+	taskID, roomID, root, messageID string
 }
 
-// handoffTask finds the one task of p's room that top-level message msgID
-// names and copies the message into the task's thread. Nil when it names
-// none, or more than one.
+// reaches reports whether agentID's run can move to the hand-off's thread:
+// the agent is in its room. One that is not keeps its run where it was
+// mentioned.
+func (h *taskHandoff) reaches(ctx context.Context, q querier, agentID string) (bool, error) {
+	var ok bool
+	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM room_members WHERE room_id = $1 AND member_id = $2)`, h.roomID, agentID).Scan(&ok)
+	return ok, err
+}
+
+// handoffTask finds the one task that top-level message msgID names and
+// copies the message into the task's thread. The task is one announced in
+// p's room, or one of the room's team announced in another of the team's
+// rooms (a work room, 0023) that the author can post in: they are in it, it
+// is not retired, and their key (if any) may use it (0045). Nil when it
+// names none, or more than one.
 func (s *Store) handoffTask(ctx context.Context, tx pgx.Tx, msgID string, p Post, lim Limits) (*taskHandoff, error) {
 	body := strings.ToLower(p.Body)
 	short := taskWord.MatchString(body)
@@ -56,16 +68,20 @@ func (s *Store) handoffTask(ctx context.Context, tx pgx.Tx, msgID string, p Post
 	if len(prefixes) == 0 {
 		return nil, nil
 	}
-	rows, err := tx.Query(ctx, `SELECT DISTINCT t.id::text, t.message_id::text FROM tasks t
-		WHERE t.room_id = $1 AND t.message_id <> $2 AND (t.id::text LIKE ANY($3::text[]) OR t.message_id::text = ANY($4::text[]))
-		LIMIT 2`, p.RoomID, msgID, prefixes, full)
+	rows, err := tx.Query(ctx, `SELECT DISTINCT t.id::text, t.message_id::text, t.room_id::text FROM tasks t JOIN rooms r ON r.id = t.room_id
+		WHERE t.message_id <> $2 AND (t.id::text LIKE ANY($3::text[]) OR t.message_id::text = ANY($4::text[]))
+		  AND (t.room_id = $1 OR (t.team_id = (SELECT team_id FROM rooms WHERE id = $1) AND r.team_id = t.team_id
+			AND r.status = 'active' AND r.retired_at IS NULL
+			AND EXISTS (SELECT 1 FROM room_members rm WHERE rm.room_id = r.id AND rm.member_id = $5)
+			AND NOT EXISTS (SELECT 1 FROM api_keys k WHERE k.id = NULLIF($6, '')::uuid AND k.room_ids IS NOT NULL AND NOT (r.id = ANY(k.room_ids)))))
+		LIMIT 2`, p.RoomID, msgID, prefixes, full, p.AuthorID, p.KeyID)
 	if err != nil {
 		return nil, err
 	}
-	type hit struct{ id, msg string }
+	type hit struct{ id, msg, room string }
 	hits, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (hit, error) {
 		var h hit
-		err := r.Scan(&h.id, &h.msg)
+		err := r.Scan(&h.id, &h.msg, &h.room)
 		return h, err
 	})
 	if err != nil || len(hits) != 1 {
@@ -79,12 +95,20 @@ func (s *Store) handoffTask(ctx context.Context, tx pgx.Tx, msgID string, p Post
 		return nil, err
 	}
 	quoted := "> " + strings.ReplaceAll(strings.TrimSpace(p.Body), "\n", "\n> ")
-	copyMsg, err := s.postTx(ctx, tx, Post{RoomID: p.RoomID, ThreadID: root, AuthorID: p.AuthorID, KeyID: p.KeyID, KeyLabel: p.KeyLabel,
+	if hits[0].room != p.RoomID {
+		// Handed off from another of the team's rooms: say which.
+		var slug string
+		if err := tx.QueryRow(ctx, `SELECT slug FROM rooms WHERE id = $1`, p.RoomID).Scan(&slug); err != nil {
+			return nil, err
+		}
+		quoted += "\n\n_Posted in #" + slug + "._"
+	}
+	copyMsg, err := s.postTx(ctx, tx, Post{RoomID: hits[0].room, ThreadID: root, AuthorID: p.AuthorID, KeyID: p.KeyID, KeyLabel: p.KeyLabel,
 		Body: HandoffPrefix + "\n\n" + quoted, Notice: true}, lim)
 	if err != nil {
 		return nil, err
 	}
-	return &taskHandoff{taskID: hits[0].id, root: root, messageID: copyMsg.ID}, nil
+	return &taskHandoff{taskID: hits[0].id, roomID: hits[0].room, root: root, messageID: copyMsg.ID}, nil
 }
 
 // RunTask is the task a run belongs to, and the root of the task's thread,

@@ -221,22 +221,28 @@ func (s *Store) RouteRuns(ctx context.Context, msg Message, agentIDs []string, l
 }
 
 // WakeTargets lists the hosted agents a new post would wake by mention or
-// by replying in a thread an agent started: active agents in the room,
-// other than the author. Wake policy, hop limit and budget are applied
-// later, by PostMessage.
+// by replying in a thread an agent started, or by assigning it a task
+// (Post.Assign, 0045): active agents in the room, other than the author. A
+// notice wakes only its assignee. Wake policy, hop limit and budget are
+// applied later, by PostMessage.
 func (s *Store) WakeTargets(ctx context.Context, p Post) ([]RouteAgent, error) {
 	var handles []string
 	for _, mm := range mention.Parse(p.Body) {
-		if mm.Label == "" {
+		if mm.Label == "" && !p.Notice {
 			handles = append(handles, mm.Handle)
 		}
+	}
+	thread := p.ThreadID
+	if p.Notice {
+		thread = ""
 	}
 	rows, err := s.Pool.Query(ctx, `SELECT DISTINCT m.id, m.handle, m.name, g.role FROM members m
 		JOIN agents g ON g.member_id = m.id JOIN members o ON o.id = m.owner_id
 		JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $1
 		WHERE m.status = 'active' AND o.status = 'active' AND m.id <> $2
-		  AND (m.handle = ANY($3) OR m.id = (SELECT author_id FROM messages WHERE id = NULLIF($4, '')::uuid AND room_id = $1))`,
-		p.RoomID, p.AuthorID, handles, p.ThreadID)
+		  AND (m.handle = ANY($3) OR m.id = (SELECT author_id FROM messages WHERE id = NULLIF($4, '')::uuid AND room_id = $1)
+			OR m.id = NULLIF($5, '')::uuid)`,
+		p.RoomID, p.AuthorID, handles, thread, p.Assign)
 	if err != nil {
 		return nil, err
 	}

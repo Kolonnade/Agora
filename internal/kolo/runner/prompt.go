@@ -160,6 +160,10 @@ func BuildPrompt(r *Run, lastSeq int64) Prompt {
 		writeMessageFiles(&u, r.Trigger, r.fetched)
 		writeLater(&u, later)
 		return Prompt{System: strings.TrimSpace(sys.String()), User: strings.TrimSpace(u.String())}
+	case "assignment":
+		// Assigned a task (0045): the trigger is its announcement or the
+		// notice of the new assignee in its thread.
+		why = "You were assigned this task"
 	case "mention", "":
 	default:
 		why = "This message is for you (" + r.Reason + ")"

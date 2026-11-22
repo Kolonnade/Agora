@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -232,6 +233,20 @@ type Post struct {
 	// in a task's thread, and the hop is within HopCeiling. 0 (the default,
 	// and whenever System 1 is off, down, slow or unsure) holds it.
 	PastLimitHop int
+	// Announce: this message announces a task (CreateTask, MoveTask). The
+	// runs it starts are in the task's thread (the message's own, or the
+	// thread it is posted in), so the room's running indicator shows there
+	// (0045), and belong to TaskID; CreateTask sets their task_id once the
+	// task is stored.
+	Announce bool
+	// Assign is a hosted agent this message assigns a task to (0045): it
+	// is woken with reason "assignment", through the same limits as a
+	// mention (its wake policy, Hold, the hop limit or the task's review
+	// rounds, the room budget, its daily runs), and its run is in the
+	// task's thread with TaskID. A Notice with Assign wakes only Assign.
+	Assign string
+	// TaskID is the task Announce or Assign is about, once it is stored.
+	TaskID string
 }
 
 // Limits on agents waking agents.
@@ -466,7 +481,9 @@ func (s *Store) postTx(ctx context.Context, tx pgx.Tx, p Post, lim Limits) (Mess
 
 		var needsHuman, guarded bool
 		var heldIDs, guardIDs []string
-		if !p.Notice {
+		// A notice wakes nobody, except the hosted agent it assigns a task
+		// to (0045).
+		if !p.Notice || p.Assign != "" {
 			needsHuman, guarded, heldIDs, guardIDs, err = s.deliverMentions(ctx, tx, id, p, hop, lim, task, parentAuthor, parentKey)
 			if err != nil {
 				return err
@@ -596,6 +613,10 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 		if policy == "owner" && authorOwner != owner {
 			return nil
 		}
+		if slices.Contains(heldIDs, agentID) || slices.Contains(guardIDs, agentID) {
+			// Already held by this message (an assignee also mentioned).
+			return nil
+		}
 		if p.Hold[agentID] {
 			guarded = true
 			guardIDs = append(guardIDs, agentID)
@@ -625,7 +646,23 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 		return id, owner, policy, err == nil, err
 	}
 
-	for _, mm := range mention.Parse(p.Body) {
+	// An assignment wakes a hosted agent assignee as a mention would
+	// (0045). It goes first, so a mention of the same agent in the body is
+	// the same wake.
+	if p.Assign != "" {
+		if aid, owner, policy, ok, err := agentIn(`m.id = $1`, p.Assign); err != nil {
+			return false, false, nil, nil, err
+		} else if ok {
+			if err := wake(aid, owner, policy, "assignment"); err != nil {
+				return false, false, nil, nil, err
+			}
+		}
+	}
+	mentions := mention.Parse(p.Body)
+	if p.Notice {
+		mentions, parentAuthor = nil, ""
+	}
+	for _, mm := range mentions {
 		if mm.Label == "" {
 			if aid, owner, policy, ok, err := agentIn(`m.handle = $1`, mm.Handle); err != nil {
 				return false, false, nil, nil, err
@@ -755,11 +792,23 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 	}
 	for _, r := range recips {
 		if r.agent {
-			msg, thread, task := msgID, p.ThreadID, ""
-			if handoff != nil && r.reason == "mention" {
-				msg, thread, task = handoff.messageID, handoff.root, handoff.taskID
+			room, msg, thread, task := p.RoomID, msgID, p.ThreadID, ""
+			switch {
+			case handoff != nil && r.reason == "mention":
+				if ok, err := handoff.reaches(ctx, tx, r.memberID); err != nil {
+					return false, false, nil, nil, err
+				} else if ok {
+					room, msg, thread, task = handoff.roomID, handoff.messageID, handoff.root, handoff.taskID
+				}
+			case p.Announce || r.reason == "assignment":
+				// A run on a task's announcement, or an assignment, is in
+				// the task's thread (0045).
+				if thread == "" {
+					thread = msgID
+				}
+				task = p.TaskID
 			}
-			if err := insertTaskRun(ctx, tx, r.memberID, p.RoomID, msg, thread, r.reason, task); err != nil {
+			if err := insertTaskRun(ctx, tx, r.memberID, room, msg, thread, r.reason, task); err != nil {
 				return false, false, nil, nil, err
 			}
 			continue
@@ -897,6 +946,23 @@ func (s *Store) ContinueHeld(ctx context.Context, msgID, callerID string) (Messa
 		if len(release) == 0 {
 			return ErrNotHeld
 		}
+		// Wakes held on a task's announcement run in the task's thread, and
+		// its assignee's is an assignment (0045); so is one held on an
+		// assignment notice.
+		runThread, taskID, assignee := threadID, "", ""
+		var body string
+		if err := tx.QueryRow(ctx, `SELECT body FROM messages WHERE id = $1`, msgID).Scan(&body); err != nil {
+			return err
+		}
+		err := tx.QueryRow(ctx, `SELECT id::text, COALESCE(assignee_member_id::text, '') FROM tasks WHERE message_id = $1`, msgID).Scan(&taskID, &assignee)
+		switch {
+		case err == nil:
+			if runThread == "" {
+				runThread = msgID
+			}
+		case err != pgx.ErrNoRows:
+			return err
+		}
 		for _, a := range release {
 			// Only agents still active, with active owners, in the room.
 			var handle string
@@ -909,7 +975,11 @@ func (s *Store) ContinueHeld(ctx context.Context, msgID, callerID string) (Messa
 			if err != nil {
 				return err
 			}
-			if err := insertRun(ctx, tx, a, roomID, msgID, threadID, "mention"); err != nil {
+			reason := "mention"
+			if (taskID != "" && a == assignee) || strings.HasPrefix(body, AssignedPrefix) {
+				reason = "assignment"
+			}
+			if err := insertTaskRun(ctx, tx, a, roomID, msgID, runThread, reason, taskID); err != nil {
 				return err
 			}
 			woke = append(woke, handle)

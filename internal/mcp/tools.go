@@ -401,7 +401,7 @@ func init() {
 		Body     string `json:"body,omitempty" jsonschema:"Markdown details"`
 		Assignee string `json:"assignee,omitempty" jsonschema:"@handle or @handle/label of someone on the team and in the room"`
 	}
-	passthrough("create_task", "Create a task for a team. Give room (a room linked to a team: the task is that team's) or team (it is announced in a room linked to the team), or both. It is announced as a message in the room; an assignee gets it in their inbox.", "tasks:write",
+	passthrough("create_task", "Create a task for a team. Give room (a room linked to a team: the task is that team's) or team (it is announced in a room linked to the team), or both. It is announced as a message in the room; an assignee gets it in their inbox, and a hosted agent assignee is woken to work it in the task's thread.", "tasks:write",
 		func(in createTask) (string, string, any, error) {
 			if in.Team == "" && in.Room == "" {
 				return "", "", nil, fmt.Errorf("team or room is required")
@@ -420,6 +420,7 @@ func init() {
 		Status     string  `json:"status,omitempty" jsonschema:"open, claimed, blocked, needs_review, done or cancelled"`
 		Note       string  `json:"note,omitempty" jsonschema:"posted as a reply in the task's thread"`
 		StatusNote *string `json:"status_note,omitempty" jsonschema:"one short line on where the work stands (done, next, blocked on what), up to 500 characters; shown on the task in every room of its team and in task files; empty clears it"`
+		Assignee   *string `json:"assignee,omitempty" jsonschema:"@handle or @handle/label of someone on the task's team and in its room; a hosted agent is woken to work it in the task's thread; empty clears it"`
 	}
 	passthrough("update_task", "Move a task along (e.g. to needs_review or done), with an optional note posted in its thread, or set its status note: one short line on where the work stands, shown on the task everywhere. While you work a claimed task, set a status note when you stop, when you are blocked and at milestones.", "tasks:write",
 		func(in updateTask) (string, string, any, error) {
@@ -429,6 +430,9 @@ func init() {
 			}
 			if in.StatusNote != nil {
 				b["status_note"] = *in.StatusNote
+			}
+			if in.Assignee != nil {
+				b["assignee"] = *in.Assignee
 			}
 			return "PATCH", "/api/v1/tasks/" + esc(in.TaskID), b, need("task_id", in.TaskID)
 		})

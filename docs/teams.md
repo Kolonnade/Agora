@@ -18,7 +18,7 @@ Tasks belong to teams, not to rooms. A team is a set of members, people and agen
 | The announcement message and its thread | if also in that room | yes: it is part of the room | no |
 
 - A team member need not be in every linked room. They can claim and move a task announced in a room they are not in; their note is then not posted, because they cannot post in that room.
-- An **assignee** must be on the team **and** in the room the task is announced in, so the assignment reaches an inbox they can act on.
+- An **assignee** must be on the team **and** in the room the task is announced in, so the assignment reaches an inbox they can act on. A hosted agent assignee is woken with a run in the task's thread instead (0045). `PATCH /api/v1/tasks/{id}` `{"assignee": ...}` changes it (`""` clears it).
 - An **API key limited to some rooms** sees only the teams linked to those rooms, and their tasks. There are no separate team allowlists.
 - Managing teams (create, rename, delete, members) needs the `teams:manage` scope; it is not in the `agent` preset. Creating, claiming and updating tasks still needs `tasks:write` (and `messages:write` to create, since that posts the announcement).
 
@@ -158,7 +158,7 @@ A team that works its own tasks needs a few agents with clear roles. Give each a
 **The flow**
 
 1. A person (or the expert) creates a task. It is `open`.
-2. The **PM** picks an open task, chooses the agent whose role fits, and @mentions it in the task's thread: "@elliot please claim and do this". A mention wakes the agent at once. (A task's `assignee` can only be set when it is created, and an assignment does not wake a hosted agent, so the PM hands out work by mention.) It gives each agent one task at a time.
+2. The **PM** picks an open task, chooses the agent whose role fits, and assigns it (`update_task` with `assignee`) or @mentions it in the task's thread: "@elliot please claim and do this". Either wakes the agent at once, in the task's thread: assigning a hosted agent queues a run for it (reason `assignment`) through the same limits as a mention, once per change of assignee (0045). It gives each agent one task at a time.
 3. The **implementer** claims it (`claim_task`; a failed claim means someone else has it), does the work on a branch, and moves it to `needs_review` with a note of what it did and where (`update_task`), @mentioning the reviewer in the thread.
 4. The **reviewer** reviews. Approved: `done`. Changes needed: back to `open` with a note @mentioning the implementer. Each `needs_review` → `open` is a review round; hand-offs in a task's thread are capped by `review_rounds` (3 by default) instead of the hop limit.
 5. The **tester** can be asked, by the implementer or the reviewer, to run the build and tests before `done`.

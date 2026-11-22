@@ -950,7 +950,7 @@ func (a *API) writeClaim(w http.ResponseWriter, r *http.Request, c *store.Claime
 	}
 	switch {
 	case trigger != nil && task != nil:
-		sel = a.taskContext(ctx, c.Run.RoomID, root, *trigger)
+		sel = a.taskContext(ctx, c.Run.RoomID, root, *trigger, *task)
 		threadID = &root
 	case trigger != nil:
 		sel = a.runContext(ctx, c.Run.RoomID, c.Agent.ID, *trigger)
@@ -1181,7 +1181,7 @@ func (a *API) runContext(ctx context.Context, roomID, agentID string, trigger st
 // plain window) and the trigger. Nothing else from the room: no top-level
 // messages, no System 1 selection, no hand-off chain and no list of the
 // team's other tasks. The task itself goes with the run on its own.
-func (a *API) taskContext(ctx context.Context, roomID, root string, trigger store.Message) runContext {
+func (a *API) taskContext(ctx context.Context, roomID, root string, trigger store.Message, task store.Task) runContext {
 	_, recent := a.contextSizes()
 	days := a.cfg.ContextDays
 	_, tDays, tMsgs, err := a.st.RoomContextLimits(ctx, roomID)
@@ -1205,6 +1205,10 @@ func (a *API) taskContext(ctx context.Context, roomID, root string, trigger stor
 	if err != nil {
 		return runContext{}
 	}
+	// A status-note notice (0023) that only repeats the task's current
+	// note, shown in "Your task", is left out (0045); earlier notes stay
+	// as the history of the work.
+	msgs = slices.DeleteFunc(msgs, func(m store.Message) bool { return m.ID != trigger.ID && repeatsNote(m, task) })
 	info := contextInfo{Method: "task", Omitted: map[string]int{}, Days: days}
 	if !notBefore.IsZero() {
 		info.Since = &notBefore
@@ -1231,6 +1235,17 @@ func (a *API) taskContext(ctx context.Context, roomID, root string, trigger stor
 		info.Older = true
 	}
 	return runContext{Messages: msgs, Info: info, Tasks: []store.ContextTask{}}
+}
+
+// repeatsNote reports whether m is a status-note notice that says only
+// what the task's status and status note already say: "**Status note:**
+// <note>", optionally after "Status → **<status>**".
+func repeatsNote(m store.Message, t store.Task) bool {
+	if t.StatusNote == "" {
+		return false
+	}
+	note := store.StatusNotePrefix + t.StatusNote
+	return m.Body == note || m.Body == "Status → **"+t.Status+"**\n\n"+note
 }
 
 // firstRead is the oldest message read for a run's context, not counting a

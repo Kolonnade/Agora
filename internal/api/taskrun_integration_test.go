@@ -135,7 +135,8 @@ func TestTaskRunContextThread(t *testing.T) {
 	if len(c.Run.Pins) != 1 || c.Run.Pins[0].Body != "Deploys happen on Tuesdays." {
 		t.Fatalf("pins %+v", c.Run.Pins)
 	}
-	if c.Run.Selection.Kept != 3 || c.Run.Selection.Window != 3 || c.Run.Selection.Handoff != 0 {
+	// The status-note notice repeats the task's note and is left out (0045).
+	if c.Run.Selection.Kept != 2 || c.Run.Selection.Window != 2 || c.Run.Selection.Handoff != 0 {
 		t.Fatalf("selection %+v", c.Run.Selection)
 	}
 	x.finish(t, c)

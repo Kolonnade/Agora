@@ -444,6 +444,7 @@ func (a *API) createTask(w http.ResponseWriter, r *http.Request) {
 		Post:   a.post(p, rm.ID, postIn{ThreadID: in.ThreadID}),
 		TeamID: tm.ID,
 		Title:  strings.TrimSpace(in.Title), Body: in.Body, Assignee: in.Assignee, DueAt: in.DueAt,
+		Guard: a.cfg.Guard,
 	}, a.cfg.Limits)
 	if err == store.ErrUnknownAssignee {
 		bad(w, "assignee must be @handle or @handle/label of someone on team "+tm.Slug+" and in room "+rm.Slug)
@@ -540,6 +541,10 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 		// alone moves it to another room of its own team (a work room).
 		Team *string `json:"team"`
 		Room string  `json:"room"`
+		// Assignee changes who the task is assigned to: @handle or
+		// @handle/label of someone on its team and in its room ("" clears
+		// it). A hosted agent is woken in the task's thread (0045).
+		Assignee *string `json:"assignee"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -591,6 +596,25 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 		t = out
 	}
 	p := principal(r)
+	if in.Assignee != nil {
+		// Only someone who may post in the task's room wakes a hosted
+		// agent there, with a notice in its thread.
+		wake := p.Has(authz.MessagesWrite) && p.AllowsRoom(t.RoomID) && a.st.RoomWritable(r.Context(), t.RoomID) == nil
+		if wake {
+			wake, _ = a.st.IsRoomMember(r.Context(), t.RoomID, p.MemberID)
+		}
+		var err error
+		out, _, err = a.st.AssignTask(r.Context(), t.ID, store.TaskAssign{Assignee: strings.TrimSpace(*in.Assignee),
+			By: a.post(p, t.RoomID, postIn{}), Wake: wake, Guard: a.cfg.Guard}, a.cfg.Limits)
+		if err == store.ErrUnknownAssignee {
+			bad(w, "assignee must be @handle or @handle/label of someone on team "+t.Team+" and in room "+t.Room)
+			return
+		}
+		if err != nil {
+			a.fail(w, r, err)
+			return
+		}
+	}
 	if in.Status != nil || in.Title != nil || in.Body != nil || in.StatusNote != nil {
 		var err error
 		if out, err = a.st.UpdateTask(r.Context(), t.ID, store.TaskUpdate{Status: in.Status, Title: in.Title, Body: in.Body,
@@ -598,7 +622,7 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 			a.fail(w, r, err)
 			return
 		}
-	} else if in.Team != nil || in.Room != "" {
+	} else if (in.Team != nil || in.Room != "") && in.Assignee == nil {
 		writeJSON(w, http.StatusOK, map[string]any{"task": out})
 		return
 	}
