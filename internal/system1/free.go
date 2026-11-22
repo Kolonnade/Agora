@@ -121,8 +121,13 @@ func FreeBody(t store.FreeTeam) string {
 			fmt.Fprintf(&b, ", issue %s", *k.Issue)
 		}
 	}
+	// 0049: haiku PMs also @mentioned each coder and posted a summary
+	// naming them, which woke every coder two more times; and with a
+	// planner on the team they still went straight to the coders.
 	b.WriteString("\n\nAs the team's PM, please give each free coder one task: update_task with the task's id and assignee " +
-		"(that wakes the coder in the task's thread). Reply NO_REPLY if nothing should start now.")
+		"(that wakes the coder in the task's thread; do not also @mention it, and post no summary: when you only assigned tasks, answer exactly NO_REPLY). " +
+		"If the team has a planner, give a task with no plan yet to the planner instead: it plans it and hands it to a coder. " +
+		"Reply NO_REPLY if nothing should start now.")
 	if in := t.Instruction; in != nil {
 		b.WriteString(instructionLine(in.Text, in.Who()))
 	}

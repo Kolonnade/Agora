@@ -55,6 +55,13 @@ func TestFreeCoderWakesPM(t *testing.T) {
 		!strings.Contains(body, first.ID[:8]) || !strings.Contains(body, "issue 12") || strings.Contains(body, "@blake") {
 		t.Fatalf("body: %s", body)
 	}
+	// 0049: the PM assigns without an extra @mention or summary, and
+	// sends an unplanned task to the planner when the team has one.
+	for _, want := range []string{"update_task with the task's id and assignee", "do not also @mention it", "post no summary", "when you only assigned tasks, answer exactly NO_REPLY", "planner"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("free check body lacks %q: %s", want, body)
+		}
+	}
 	c := openClaim(t, runner)
 	if c == nil || c.Run.Agent.Handle != "paige" {
 		t.Fatalf("PM run: %+v", c)

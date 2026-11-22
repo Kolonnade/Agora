@@ -123,7 +123,11 @@ func TestBuildPromptLullCheck(t *testing.T) {
 	r.Trigger.Body = "@fizz the team's rooms have been quiet for 45 minutes and team core has 2 tasks waiting (2 open)."
 	r.Trigger.Via = &client.Via{Label: "lull check"}
 	p := BuildPrompt(r, 0)
-	for _, want := range []string{"Lull check: you are this team's PM", "list_tasks", "@mention it in the task's thread", "Do not do the tasks yourself",
+	// 0049: assignment wakes the agent; an @mention on top woke it twice.
+	if strings.Contains(p.User, "@mention it in the task's thread") {
+		t.Errorf("lull check still asks for an @mention to hand out an open task:\n%s", p.User)
+	}
+	for _, want := range []string{"Lull check: you are this team's PM", "list_tasks", "update_task with the task's id and assignee", "do not also @mention it", "when you only assigned tasks, answer exactly NO_REPLY", "Do not do the tasks yourself",
 		"reply exactly NO_REPLY", "2 tasks waiting"} {
 		if !strings.Contains(p.User, want) {
 			t.Errorf("check prompt lacks %q:\n%s", want, p.User)

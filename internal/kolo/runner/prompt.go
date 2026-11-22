@@ -172,7 +172,8 @@ func BuildPrompt(r *Run, lastSeq int64) Prompt {
 			u.WriteString("\n## Lull check: you are this team's PM, and its rooms went quiet with tasks waiting\n\n")
 			u.WriteString("Agora's server posted the message below because nobody has written in the team's rooms for a while and the team still has tasks waiting. " +
 				"As the team's project manager: list the team's tasks (list_tasks with the team), and move each waiting one along. " +
-				"For an open task, pick the agent on the team whose role fits and @mention it in the task's thread (post_message with the task's room and its message id as thread_id) asking it to claim and do the task; give one task to each agent at a time, and skip agents already working a claimed task. " +
+				"For an open task, pick the agent on the team whose role fits and assign it the task (update_task with the task's id and assignee): that wakes it in the task's thread, so do not also @mention it, there or anywhere else, and do not post a summary of who got what (when you only assigned tasks, answer exactly NO_REPLY). " +
+				"Give one task to each agent at a time, and skip agents already working a claimed task. " +
 				"For a needs_review task, @mention a reviewer in its thread. For a blocked task, read its thread and unblock it, or @mention the person who can. " +
 				"Do not do the tasks yourself. If every waiting task already has someone on it, or nothing can move until a person acts, reply exactly NO_REPLY.\n\n")
 		}
