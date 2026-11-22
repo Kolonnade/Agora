@@ -36,7 +36,8 @@ type Lull struct {
 	// rooms.
 	Working int
 	// Woke: an earlier lull check woke the lead. Changed: the waiting tasks,
-	// or the messages other than the lead's and the checks', changed since.
+	// the messages other than the lead's and the checks', or the team
+	// instruction changed since.
 	Woke, Changed bool
 	// CantWake says why the lead cannot be woken now ("" when it can): no
 	// room to post in, no runner online, no runs left today.

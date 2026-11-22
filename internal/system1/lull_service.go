@@ -119,6 +119,12 @@ func (s *Lulls) check(ctx context.Context, t store.LullTeam, now time.Time) (*Lu
 		return nil, err
 	} else if in != nil {
 		l.Instruction, l.InstructionBy, l.Paused = in.Text, in.Who(), in.PausedAt(now)
+		// A new instruction since the lead was last woken is a change: it
+		// isn't posted in the rooms (0082), so the room's state can't
+		// show it.
+		if t.WokeAt != nil && in.SetAt.After(*t.WokeAt) {
+			l.Changed = true
+		}
 	}
 	for _, k := range lc.Waiting {
 		switch k.Status {
