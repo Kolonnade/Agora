@@ -359,14 +359,14 @@ func (a *API) agentMayCreate(w http.ResponseWriter, r *http.Request, in *agentIn
 	if in.Scopes == nil {
 		def := []string{}
 		for _, s := range authz.DefaultAgentScopes {
-			if slices.Contains(me.Scopes, string(s)) {
+			if authz.Grants(me.Scopes, s) {
 				def = append(def, string(s))
 			}
 		}
 		in.Scopes = &def
 	}
 	for _, s := range *in.Scopes {
-		if !slices.Contains(me.Scopes, s) {
+		if !authz.Grants(me.Scopes, authz.Scope(s)) {
 			return a.refuseAgent(w, r, h, "scope "+s, "an agent can't give a new agent the scope "+s+", which it doesn't have itself")
 		}
 	}
@@ -436,7 +436,7 @@ func (a *API) agentMayUpdate(w http.ResponseWriter, r *http.Request, ag store.Ag
 		}
 		if scopes {
 			for _, s := range *in.Scopes {
-				if !slices.Contains(ag.Scopes, s) && !slices.Contains(me.Scopes, s) {
+				if !slices.Contains(ag.Scopes, s) && !authz.Grants(me.Scopes, authz.Scope(s)) {
 					return a.refuseAgent(w, r, ag.Handle, "scope "+s, "an agent can't give another agent the scope "+s+", which it doesn't have itself")
 				}
 			}
@@ -730,8 +730,26 @@ func (a *API) readAvatar(w http.ResponseWriter, r *http.Request) ([]byte, bool) 
 	return png, true
 }
 
-func (a *API) setAgentAvatar(w http.ResponseWriter, r *http.Request) {
+// avatarAgent loads the agent whose avatar the caller may change. The route
+// needs agents:avatar (or agents:manage, which includes it). With
+// agents:manage the usual rules apply (managedAgent). With agents:avatar
+// alone, a person's key covers the agents the person owns, and an agent's
+// key or run token covers only that agent itself, never a sibling (0047).
+func (a *API) avatarAgent(w http.ResponseWriter, r *http.Request) (store.Agent, bool) {
 	ag, ok := a.managedAgent(w, r)
+	if !ok {
+		return ag, false
+	}
+	p := principal(r)
+	if p.IsAgent() && ag.ID != p.MemberID && !p.Has(authz.AgentsManage) {
+		writeErr(w, http.StatusForbidden, "forbidden", "with agents:avatar an agent can only change its own avatar; changing another agent's needs agents:manage")
+		return ag, false
+	}
+	return ag, true
+}
+
+func (a *API) setAgentAvatar(w http.ResponseWriter, r *http.Request) {
+	ag, ok := a.avatarAgent(w, r)
 	if !ok {
 		return
 	}
@@ -749,7 +767,7 @@ func (a *API) setAgentAvatar(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) clearAgentAvatar(w http.ResponseWriter, r *http.Request) {
-	ag, ok := a.managedAgent(w, r)
+	ag, ok := a.avatarAgent(w, r)
 	if !ok {
 		return
 	}

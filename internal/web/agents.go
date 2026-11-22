@@ -632,7 +632,7 @@ type avatarEditor struct {
 
 func (u *UI) agentNew(w http.ResponseWriter, r *http.Request, v *viewer) {
 	f := agentForm{New: true, Runtime: "claude", Access: "workspace", MentionPolicy: "owner", Scopes: map[string]bool{}}
-	for _, s := range authz.Presets["agent"] {
+	for _, s := range authz.DefaultAgentScopes {
 		f.Scopes[string(s)] = true
 	}
 	u.renderAgentNew(w, r, v, http.StatusOK, f)

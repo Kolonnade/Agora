@@ -109,12 +109,17 @@ func init() {
 		Agent   string `json:"agent" jsonschema:"the agent's handle or id"`
 		AssetID string `json:"asset_id" jsonschema:"an image file in one of your rooms (PNG, JPEG, GIF or WebP); it is cropped square and scaled to 256px"`
 	}
-	passthrough("set_agent_avatar", "Set a hosted agent's avatar from an image file already uploaded to a room.", "agents:manage",
+	passthrough("set_agent_avatar", "Set a hosted agent's avatar from an image file already uploaded to a room you are in (needs assets:read too). With agents:avatar a hosted agent can set only its own avatar; a person's key, those of the agents they own.", "agents:avatar",
 		func(in avatarIn) (string, string, any, error) {
 			if err := need("agent", in.Agent); err != nil {
 				return "", "", nil, err
 			}
 			return "PUT", "/api/v1/agents/" + esc(trimAt(in.Agent)) + "/avatar", map[string]string{"asset_id": in.AssetID}, need("asset_id", in.AssetID)
+		})
+
+	passthrough("remove_agent_avatar", "Remove a hosted agent's avatar, so it shows its initials again. The same rules as set_agent_avatar.", "agents:avatar",
+		func(in agentRef) (string, string, any, error) {
+			return "DELETE", "/api/v1/agents/" + esc(trimAt(in.Agent)) + "/avatar", nil, need("agent", in.Agent)
 		})
 }
 

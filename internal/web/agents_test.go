@@ -67,6 +67,17 @@ func TestAgents(t *testing.T) {
 	if strings.Contains(body, `value="agents:run"`) {
 		t.Error("agents:run offered as an agent scope")
 	}
+	// agents:avatar (0047) is offered and ticked by default for a new agent,
+	// and offered, unticked by the agent preset, for keys.
+	for _, want := range []string{`value="agents:avatar" checked`, "or of this agent itself"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("new agent form lacks %q", want)
+		}
+	}
+	if strings.Contains(body, `value="agents:manage" checked`) {
+		t.Error("agents:manage ticked by default")
+	}
+	expect(t, e.get("/settings/keys", e.alex), 200, `value="agents:avatar"`, "Set and remove the avatar of agents the member owns")
 
 	// Errors keep the form.
 	expect(t, e.post("/agents", e.alex, url.Values{"name": {""}, "handle": {"x"}}), 422, "Enter a name for the agent.")

@@ -134,7 +134,7 @@ func TestAgentCannotGrantMoreThanItHas(t *testing.T) {
 		"higher run limit")
 	// Left out, the defaults are cut down to what the caller has.
 	got = allowed("POST", "/api/v1/agents", map[string]any{"handle": "kid", "runtime": "claude", "instructions": "Help worker."})
-	if !slices.Equal(got.Scopes, []string{"rooms:read", "messages:write"}) || got.Access != "workspace" || got.MaxRunsPerDay != 5 ||
+	if !slices.Equal(got.Scopes, []string{"rooms:read", "messages:write", "agents:avatar"}) || got.Access != "workspace" || got.MaxRunsPerDay != 5 ||
 		got.MentionPolicy != "owner" || got.Shared || got.Instructions != "Help worker." {
 		t.Fatalf("new agent defaults %+v", got)
 	}

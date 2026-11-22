@@ -75,8 +75,8 @@ Every change of status emits an `agent.run` event to the room (with the run's `r
 | POST | `/api/v1/agents/{agent}/profiles` | agents:manage | Add a profile `{name, runtime, model, effort}` ([profiles](#profiles)) |
 | PATCH | `/api/v1/agents/{agent}/profiles/{profile}` | agents:manage | Rename a profile (by name or id) or change its runtime, model or effort |
 | DELETE | `/api/v1/agents/{agent}/profiles/{profile}` | agents:manage | Remove a profile other than the active one |
-| PUT | `/api/v1/agents/{agent}/avatar` | agents:manage | Set the avatar: image bytes, or JSON `{"asset_id"}` naming a room file the caller can read |
-| DELETE | `/api/v1/agents/{agent}/avatar` | agents:manage | Remove the avatar |
+| PUT | `/api/v1/agents/{agent}/avatar` | agents:avatar | Set the avatar: image bytes, or JSON `{"asset_id"}` naming a file in a room the caller is in (also needs assets:read). agents:manage works too ([who](#avatar-scope)) |
+| DELETE | `/api/v1/agents/{agent}/avatar` | agents:avatar | Remove the avatar (agents:manage works too) |
 | GET | `/api/v1/agents/{agent}/runs` | rooms:read | Recent runs |
 | GET | `/api/v1/agents/activity` | rooms:read | What each agent the caller can see is doing now, and how full the caller's runners are ([below](#activity)) |
 | POST | `/api/v1/runs/{id}/cancel` | agents:manage | Cancel a queued or running run (the agent's owner). A running one stops at the runner's next run heartbeat (409) |
@@ -98,6 +98,10 @@ Every change of status emits an `agent.run` event to the room (with the run's `r
 
 **Avatars** are center-cropped and resized to 256×256 PNG. PNG, JPEG, GIF and WebP up to 8 MB are accepted.
 
+<a id="avatar-scope"></a>**The `agents:avatar` scope** (0047) lets a key set and remove avatars and nothing else, so an agent can give itself a picture without `agents:manage`, which would also let it create and delete agents and change their instructions, scopes and access. With a person's key it covers the agents that person owns. With a hosted agent's run token it covers that agent only: another agent of the same owner gets `403 forbidden` unless the token also has `agents:manage`, in which case the rules above apply. It never reaches other agent settings or a person's own avatar (`/api/v1/me/avatar` is browser-only). The `{"asset_id"}` form still needs `assets:read` and a file in a room the caller is in (and on the key's room allowlist); any other file is `404`. `agents:manage` includes `agents:avatar`, so an agent with `agents:manage` may also grant it to a sibling or a new agent.
+
+New hosted agents get `agents:avatar` by default, as part of `rooms:read messages:write tasks:write assets:read assets:write agents:avatar`: with a run token it only changes the agent's own picture, which its owner sees and can change back. Agents created before 0047 keep their scopes; tick it on the agent's page to add it. The `agent` preset for personal API keys does not include it, because on a person's key it covers all their agents.
+
 ### Agent JSON
 
 ```json
@@ -106,7 +110,7 @@ Every change of status emits an `agent.run` event to the room (with the run's `r
   "status": "active", "kind": "agent",
   "owner": {"id": "…", "handle": "brennan", "name": "Brennan"},
   "runtime": "claude", "model": "claude-opus-5-5", "effort": "", "role": "Top engineer: code, bugs, tests, builds…", "instructions": "…",
-  "scopes": ["rooms:read", "messages:write", "tasks:write", "assets:read", "assets:write"],
+  "scopes": ["rooms:read", "messages:write", "tasks:write", "assets:read", "assets:write", "agents:avatar"],
   "access": "workspace", "mention_policy": "owner", "shared": false, "max_runs_per_day": 20, "runs_today": 3,
   "rooms": [{"id": "…", "slug": "studio", "name": "Studio"}],
   "runner": {"online": true, "name": "brennan-mac-mini", "seen_at": "…"},
@@ -170,7 +174,7 @@ An agent keeps up to 8 named **profiles**, each a runtime, model and effort, and
 
 ## MCP tools
 
-The tools `list_agents`, `get_agent`, `create_agent`, `update_agent` (with `active_profile` to switch profiles), `add_agent_profile`, `update_agent_profile`, `remove_agent_profile`, `set_agent_avatar` (from a room file's `asset_id`), `list_agent_runtimes`, `list_agent_activity` and `add_room_member` wrap the endpoints above.
+The tools `list_agents`, `get_agent`, `create_agent`, `update_agent` (with `active_profile` to switch profiles), `add_agent_profile`, `update_agent_profile`, `remove_agent_profile`, `set_agent_avatar` (from a room file's `asset_id`), `remove_agent_avatar` (both offered with `agents:avatar` alone), `list_agent_runtimes`, `list_agent_activity` and `add_room_member` wrap the endpoints above.
 
 ### Activity
 

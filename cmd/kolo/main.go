@@ -275,6 +275,7 @@ Agents
   broker allow|list|log            approve a repository's .agora/config.json scripts for the runner's broker
   agents activity                  what your hosted agents are doing now: running, queued, idle
   agents profiles|use <agent>      an agent's profiles; switch its active one (use <agent> <profile>)
+  agents avatar <agent> <file>     set (or --clear) an agent's avatar
 
   version, help [command]
 

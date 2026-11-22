@@ -22,7 +22,11 @@ const (
 	AssetsRead    Scope = "assets:read"
 	AssetsWrite   Scope = "assets:write"
 	AgentsManage  Scope = "agents:manage"
-	AgentsRun     Scope = "agents:run"
+	// AgentsAvatar sets and removes agents' avatars and nothing else: a
+	// person's key covers the agents that person owns, an agent's key or
+	// run token only that agent itself. agents:manage implies it (Implies).
+	AgentsAvatar Scope = "agents:avatar"
+	AgentsRun    Scope = "agents:run"
 	// PrefsWrite changes the member's display and input preferences
 	// (send_key and the like), or, for a hosted agent, its owner's, and
 	// only in a run its owner started. Never part of a preset or the
@@ -31,7 +35,7 @@ const (
 )
 
 // AllScopes lists every scope, in the order the UI shows them.
-var AllScopes = []Scope{RoomsRead, RoomsCreate, RoomsManage, RoomsDelete, MessagesWrite, TasksWrite, TeamsManage, AssetsRead, AssetsWrite, AgentsManage, AgentsRun, PrefsWrite}
+var AllScopes = []Scope{RoomsRead, RoomsCreate, RoomsManage, RoomsDelete, MessagesWrite, TasksWrite, TeamsManage, AssetsRead, AssetsWrite, AgentsManage, AgentsAvatar, AgentsRun, PrefsWrite}
 
 // ScopeInfo describes a scope for people choosing them.
 var ScopeInfo = map[Scope]string{
@@ -45,6 +49,7 @@ var ScopeInfo = map[Scope]string{
 	AssetsRead:    "Download files",
 	AssetsWrite:   "Upload and delete files",
 	AgentsManage:  "Create agents, change their settings and avatars, and add them to rooms. A hosted agent can only narrow: it never gives itself or another agent more scopes, access or runs than it has",
+	AgentsAvatar:  "Set and remove the avatar of agents the member owns, or of this agent itself. Nothing else: no other agent settings, and never a person's avatar",
 	AgentsRun:     "Run the member's agents: claim their work and post as them (for kolo runner)",
 	PrefsWrite:    "Read and change the member's display and input preferences, such as the send key; a hosted agent changes its owner's, only when its owner asked in that run. Never keys, scopes, sign-in or rooms",
 }
@@ -56,8 +61,29 @@ var Presets = map[string][]Scope{
 	"runner":    {AgentsRun},
 }
 
-// DefaultAgentScopes are what a new hosted agent's run tokens may do.
-var DefaultAgentScopes = []Scope{RoomsRead, MessagesWrite, TasksWrite, AssetsRead, AssetsWrite}
+// DefaultAgentScopes are what a new hosted agent's run tokens may do. They
+// include agents:avatar (0047): with a run token it reaches only the agent's
+// own picture, which the owner can see and change back. It is not in the
+// "agent" key preset, because on a person's key it covers all their agents.
+var DefaultAgentScopes = []Scope{RoomsRead, MessagesWrite, TasksWrite, AssetsRead, AssetsWrite, AgentsAvatar}
+
+// implied maps a scope to the broader scopes that include it: agents:manage
+// has always covered avatars, so it stays a superset of agents:avatar.
+var implied = map[Scope][]Scope{AgentsAvatar: {AgentsManage}}
+
+// Grants reports whether a key holding held may use s: s itself, or a
+// broader scope that includes it.
+func Grants[S ~string](held []S, s Scope) bool {
+	if slices.Contains(held, S(s)) {
+		return true
+	}
+	for _, b := range implied[s] {
+		if slices.Contains(held, S(b)) {
+			return true
+		}
+	}
+	return false
+}
 
 // ValidAgentScope reports whether a hosted agent may hold s. Agents never run
 // other agents.
@@ -98,13 +124,14 @@ func (p *Principal) Person() string {
 // IsKey reports whether the request was made with an API key.
 func (p *Principal) IsKey() bool { return p.KeyID != "" }
 
-// Has reports whether the caller may use scope s. A browser session has every
-// scope: it is the member themselves.
+// Has reports whether the caller may use scope s, directly or through a
+// broader scope (Grants). A browser session has every scope: it is the
+// member themselves.
 func (p *Principal) Has(s Scope) bool {
 	if !p.IsKey() {
 		return true
 	}
-	return slices.Contains(p.Scopes, s)
+	return Grants(p.Scopes, s)
 }
 
 // AllowsRoom reports whether the key's allowlist (if any) includes room.

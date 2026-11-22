@@ -10,6 +10,9 @@ const helpAgents = `usage:
   kolo agents activity [--json]             what your agents are doing now
   kolo agents profiles <agent> [--json]     an agent's profiles (* active)
   kolo agents use <agent> <profile>         switch the agent's active profile
+  kolo agents avatar <agent> <file>         set an agent's avatar from a local image
+  kolo agents avatar <agent> --asset <id>   ... or from an image already in a room
+  kolo agents avatar <agent> --clear        remove an agent's avatar
 
 Lists each agent you can see with its state: running (room, trigger, how
 long, which runner and worker), queued (how long, and why it waits:
@@ -29,6 +32,15 @@ or id): it applies from the agent's next run, never to a run in progress,
 and the next run starts a fresh CLI session. Same as PATCH
 /api/v1/agents/<agent> {"active_profile"} and the MCP tool update_agent.
 (Not kolo's own --profile, which picks a server and key.)
+
+"avatar" sets an agent's picture from a PNG, JPEG, GIF or WebP file (up to
+8 MB; Agora crops it square and scales it to 256px), or from an image file
+already in one of your rooms (--asset, which also needs assets:read), or
+removes it (--clear). It needs the agents:avatar or agents:manage scope.
+With agents:avatar alone, a hosted agent's key can change only its own
+avatar, and a person's key those of the agents they own. Same as PUT and
+DELETE /api/v1/agents/<agent>/avatar and the MCP tools set_agent_avatar and
+remove_agent_avatar.
 `
 
 type activityRun struct {
@@ -90,8 +102,11 @@ func cmdAgents(a *app, args []string) error {
 	if sub == "profiles" || sub == "use" {
 		return cmdAgentProfiles(a, sub, args)
 	}
+	if sub == "avatar" {
+		return cmdAgentAvatar(a, args)
+	}
 	if sub != "activity" {
-		return usagef("unknown agents subcommand %q (activity, profiles, use)", sub)
+		return usagef("unknown agents subcommand %q (activity, profiles, use, avatar)", sub)
 	}
 	f := newFlags("agents activity")
 	asJSON := f.Bool("json", false, "print the JSON answer")

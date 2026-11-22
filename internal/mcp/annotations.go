@@ -49,6 +49,7 @@ var writeTools = map[string]bool{
 	"open_work_room":       true,
 	"pin":                  true,
 	"post_message":         true,
+	"remove_agent_avatar":  true,
 	"remove_agent_profile": true,
 	"remove_room_member":   true,
 	"restore_room":         true,

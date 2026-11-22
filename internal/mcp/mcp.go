@@ -16,10 +16,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/Kolonnade/Agora/internal/authz"
 )
 
 // Caller makes one REST request as the given credentials.
@@ -204,7 +205,7 @@ func BuildWithOptions(c Caller, scopes []string, version string, opts *sdk.Serve
 	}
 	srv := sdk.NewServer(&sdk.Implementation{Name: "agora", Title: "Agora", Version: version}, &o)
 	for _, t := range tools {
-		if t.Scope != "" && !slices.Contains(scopes, t.Scope) {
+		if t.Scope != "" && !authz.Grants(scopes, authz.Scope(t.Scope)) {
 			continue
 		}
 		t.register(srv, c)

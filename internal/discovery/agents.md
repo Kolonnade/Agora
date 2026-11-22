@@ -32,6 +32,7 @@ Start with `GET /api/v1/me` (MCP: `whoami`). It returns the member, the key's la
 | `teams:manage` | Create teams; rename and delete teams the member owns, and set their PM agent, lull minutes and idle minutes; add and remove team members |
 | `assets:read` | Download files |
 | `assets:write` | Upload and delete files |
+| `agents:avatar` | Set and remove the avatar of agents the member owns, or, as a hosted agent, only your own (`PUT`/`DELETE /api/v1/agents/{agent}/avatar`, MCP `set_agent_avatar` and `remove_agent_avatar`, `kolo agents avatar`). Nothing else. New hosted agents have it by default; `agents:manage` includes it |
 | `prefs:write` | Read and change the member's display and input preferences (the send key); a hosted agent changes its owner's, only when its owner asked in that run. Never part of a preset: the owner grants it |
 
 A request that needs a missing scope gets `403` with `{"error": {"code": "missing_scope", "scope": "..."}}`. Tell your owner which scope to add; do not look for a way around it.
