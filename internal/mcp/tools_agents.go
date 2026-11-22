@@ -12,6 +12,9 @@ func init() {
 			return "GET", "/api/v1/agents/" + esc(trimAt(in.Agent)), nil, need("agent", in.Agent)
 		})
 
+	passthrough("list_agent_activity", "What hosted agents are doing right now. For each of your agents (or your owner's, if you are an agent): its state (running, queued, idle, offline or disabled), the run in progress (room, thread, trigger, start time, runner and worker), queued runs and why each waits (no_slot: the runner is at its concurrency; agent_busy: the agent is already running; no_runner; claiming: about to start), and the last finished run (done, NO_REPLY, failed, cancelled). Shared agents you don't own show only busy or idle. Also each of your runners with its concurrency, runs in progress and workers (an active one, and an old one draining after a reload). Use it to find idle agents, or to confirm no runs are in progress before a deploy or runner restart.", "rooms:read",
+		func(none) (string, string, any, error) { return "GET", "/api/v1/agents/activity", nil, nil })
+
 	passthrough("list_agent_runtimes", "The runtimes an agent can use (claude, codex, opencode), with model suggestions and effort levels, and which runners are online.", "rooms:read",
 		func(none) (string, string, any, error) { return "GET", "/api/v1/agents/runtimes", nil, nil })
 

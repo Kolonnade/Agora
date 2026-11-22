@@ -63,6 +63,9 @@ type fake struct {
 	onePerAgent bool
 	running     map[string]string
 	claims      int
+	// legacy refuses the heartbeat's concurrency and workers, as an Agora
+	// from before 0038 does.
+	legacy bool
 }
 
 func newFake(t *testing.T) *fake {
@@ -119,6 +122,13 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case p == "/api/v1/runner/heartbeat":
+		f.mu.Lock()
+		legacy := f.legacy
+		f.mu.Unlock()
+		if _, ok := body["concurrency"]; ok && legacy {
+			writeJSON(w, 400, map[string]any{"error": map[string]string{"code": "bad_request", "message": `invalid JSON body: json: unknown field "concurrency"`}})
+			return
+		}
 		writeJSON(w, 200, map[string]any{"agents": []any{map[string]any{"handle": "elliot"}}, "lease_seconds": 120})
 	case p == "/api/v1/runner/claim":
 		f.mu.Lock()

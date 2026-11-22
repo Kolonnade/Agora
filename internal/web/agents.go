@@ -203,6 +203,8 @@ type agentRow struct {
 	Shared                            bool
 	URL                               string
 	MaxRunsPerDay, RunsToday          int
+	// Busy is the "running in #room" or "queued" badge (0038).
+	Busy agentBusy
 }
 
 func agentRowOf(a apiAgent, meID string) agentRow {
@@ -262,8 +264,13 @@ func (u *UI) agentsPage(w http.ResponseWriter, r *http.Request, v *viewer) {
 	if !res.OK() {
 		d.Error = "Agora could not list agents: " + res.Message()
 	}
+	var busy map[string]agentBusy
+	if act, res := u.loadActivity(r); res.OK() {
+		busy = busyBadges(act)
+	}
 	for _, a := range agents {
 		row := agentRowOf(a, v.M.ID)
+		row.Busy = busy[a.Handle]
 		if row.Mine {
 			if !row.Online && !row.Disabled {
 				d.Offline = true

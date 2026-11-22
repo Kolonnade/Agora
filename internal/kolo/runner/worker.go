@@ -223,10 +223,43 @@ func (l *WorkerLink) Attach(r *Runner, info WorkerInfo) {
 	}()
 	r.OnReady = func() { l.send(WorkerEvent{Type: "ready"}) }
 	r.OnRuns = func(runs []RunInfo) { l.send(WorkerEvent{Type: "runs", Runs: runs}) }
+	if l.Pid != 0 {
+		r.Pid = l.Pid
+	}
 	if l.StatusPath != "" {
 		r.OtherRuns = func() int { return OtherRuns(l.StatusPath, l.Pid) }
+		r.OtherWorkers = func() []HeartbeatWorker { return OtherWorkers(l.StatusPath, l.Pid) }
 	}
 	l.send(WorkerEvent{Type: "hello", Info: &info})
+}
+
+// OtherWorkers lists the workers in the status file at path other than
+// pid, as the runner's heartbeat reports them (0038).
+func OtherWorkers(path string, pid int) []HeartbeatWorker {
+	st, err := ReadStatus(path)
+	if err != nil {
+		return nil
+	}
+	var out []HeartbeatWorker
+	for _, w := range st.Workers {
+		if w.Pid == pid || w.Pid <= 0 {
+			continue
+		}
+		hw := HeartbeatWorker{Pid: w.Pid, Version: w.Version, State: w.State, Concurrency: w.Concurrency, DrainStarted: w.DrainStarted, Runs: []string{}}
+		switch hw.State {
+		case WorkerStarting, WorkerActive, WorkerDraining, WorkerStopping:
+		default:
+			hw.State = WorkerActive
+		}
+		if hw.Concurrency < 0 {
+			hw.Concurrency = 0
+		}
+		for _, ri := range w.Runs {
+			hw.Runs = append(hw.Runs, ri.ID)
+		}
+		out = append(out, hw)
+	}
+	return out
 }
 
 // OtherRuns counts the runs in progress of the workers in the status file

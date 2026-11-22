@@ -329,6 +329,10 @@ func TestMCPTools(t *testing.T) {
 	if s := ok(t, call(t, cs, "list_tasks", map[string]any{"status": "done"})); !strings.Contains(s, task.Task.ID) {
 		t.Fatalf("list_tasks %s", s)
 	}
+	// What agents are doing (0038).
+	if s := ok(t, call(t, cs, "list_agent_activity", map[string]any{})); !strings.Contains(s, `"counts"`) || !strings.Contains(s, `"runners"`) {
+		t.Fatalf("list_agent_activity %s", s)
+	}
 	// Tasks belong to teams.
 	if s := ok(t, call(t, cs, "list_teams", map[string]any{})); !strings.Contains(s, *rm.Team) {
 		t.Fatalf("list_teams %s", s)

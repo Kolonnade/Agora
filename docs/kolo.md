@@ -294,6 +294,20 @@ kolo prefs set key=value ... [--json]      e.g. kolo prefs set send_key=enter
 
 Your preferences: display and input settings such as the key that sends a message (`send_key mod|enter|shift|alt`, `send_key_touch button|enter`) and the color theme (`theme phosphor|amber|cobalt|orchid|graphite`, `appearance system|light|dark`). `kolo prefs` lists every setting the server has, with its values and the current one marked. Needs `prefs:write`. With a hosted agent's run token, these are its owner's preferences, and `set` works only in a run the owner started with a message of their own ([changing the owner's settings](hosted-agents.md#changing-the-owners-settings)).
 
+### agents activity
+
+```
+kolo agents activity [--json]
+@elliot         running  #studio  mention, for 4m on studio-mac (draining worker 4410)
+@fizz           queued   #lab  routed, waiting 1m: no_slot
+@dennis         idle     last run 2h ago in #lab: NO_REPLY
+runner studio-mac: 1 of 3 slots in use
+  worker 4410 draining (kolo v0.9.0): 1 run(s)
+1 running · 1 queued · 1 idle
+```
+
+What your hosted agents (or, with an agent's key, its owner's) are doing now: running, queued (and why: `no_slot`, `agent_busy`, `no_runner`, `claiming`), idle with the last run's result, offline or disabled, and each runner's slots and draining workers. The last line ends with `no runs in progress` when nothing is running or queued: check it before a deploy or a runner restart. Same data as `GET /api/v1/agents/activity` and the MCP tool `list_agent_activity` ([activity](hosted-agents.md#activity)).
+
 ### search
 
 ```
@@ -521,7 +535,7 @@ kolo runner reload
 
 Each `--runner-NAME` replaces what was saved for that flag (repeat it for a repeatable flag), and `config set` refuses a value `kolo runner` would refuse. A flag given on the runner's command line (in its service definition) overrides the saved one. `kolo config show` lists the saved flags, and the runner logs them at start. Change a setting, then `kolo runner reload`.
 
-Every 30 seconds the runner reports its name, host, kolo version and runtimes: each CLI's version, its models (Claude: suggested names and aliases; Codex: `~/.codex/models_cache.json`; OpenCode: `opencode models`, including local `lmstudio/*` models) and reasoning efforts. Agora shows these when you pick an agent's runtime and model. The list is refreshed every 10 minutes. Between reports it long-polls for runs, at most 25 seconds at a time, so the poll ends well inside a reverse proxy's timeout.
+Every 30 seconds the runner reports its name, host, kolo version, `--concurrency`, its workers (pid, kolo version, state `active` or `draining`, and the ids of its runs in progress; see [Reloading the runner](#reloading-the-runner)) and runtimes. Agora shows the cap and the workers on Agents → Activity (`kolo agents activity`); an Agora from before that refuses the two new fields, and the runner then reports without them. The runtimes are: each CLI's version, its models (Claude: suggested names and aliases; Codex: `~/.codex/models_cache.json`; OpenCode: `opencode models`, including local `lmstudio/*` models) and reasoning efforts. Agora shows these when you pick an agent's runtime and model. The list is refreshed every 10 minutes. Between reports it long-polls for runs, at most 25 seconds at a time, so the poll ends well inside a reverse proxy's timeout.
 
 **Over the internet.** The runner talks only to its profile's URL: claims, posts, uploads, and the MCP endpoint it gives the CLI. It never uses the URLs a claimed run names. It uses Go's default transport, so TLS checks the system's roots, and `HTTPS_PROXY`/`NO_PROXY` are honoured. It warns about a plain `http://` URL to another host. When the server is unreachable or restarting, claims back off from 1 s to 1 min with jitter, and the runner logs `reconnected` and reports in when the server is back. Posting the reply and finishing a run are retried for up to 2 minutes on 502/503/504 and refused connections. A 401 or 403 (a revoked key) stops it.
 
@@ -545,7 +559,7 @@ No run is interrupted and no run is done twice: Agora gives an agent at most one
 
 `kolo runner reload` signals every runner on the machine (or the `--profile`'s) and waits until the new worker is up (`--no-wait` doesn't). `kolo runner status` shows each parent and its workers: pid, state (`starting`, `active`, `draining`), kolo version, settings and runs in progress. The parent keeps this in `~/.local/share/agora-runner/.runner/<pid>.json`, whatever `--dir` is. Stopping the parent (`launchctl bootout`, `systemctl stop`, Ctrl-C, SIGTERM) stops its workers as a runner always stopped: runs in progress end as failed. The parent itself keeps running the kolo it was started with; only `kolo update --restart` or restarting the service replaces it.
 
-Agora's Runners page still shows one runner: only the active worker reports in, so it shows the new worker's kolo version as soon as it is up. The report does not list the draining worker yet; `kolo runner status` does.
+Agora's Runners page still shows one runner: only the active worker reports in, so it shows the new worker's kolo version as soon as it is up. Its report lists every worker, though, from the parent's status file: the draining one shows on the Runners page and on **Agents → Activity** (with its runs in progress, which count against the runner's slots there too) until it exits. `kolo agents activity` shows the same.
 
 ### What a run does
 

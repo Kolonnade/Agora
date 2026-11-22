@@ -1350,6 +1350,28 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .runner.is-online .dot { border-color: var(--accent); background: var(--accent); }
 
 .agent-row.is-disabled .row-title a { color: var(--text-muted); }
+
+/* Agents activity (0038): state pills (the word is the API value; color only
+   reinforces it) and the runner list. running and busy are info; queued, full
+   and draining warning; idle accent. */
+.pill-running, .pill-busy { color: var(--info); background: var(--info-subtle); border-color: var(--info); }
+.pill-queued, .pill-draining { color: var(--warning); background: var(--warning-subtle); border-color: var(--warning); }
+.pill-idle { color: var(--accent); background: var(--accent-subtle); border-color: var(--accent); }
+.pill-offline, .pill-disabled { color: var(--text-muted); background: var(--bg-subtle); border-color: var(--border); }
+.tabs.tabs-page { padding: 0; border-bottom: var(--border-w) solid var(--border); }
+.activity-runners > li + li { margin-top: var(--space-2); }
+.activity-runners .runner { font-size: var(--fs-sm); white-space: normal; }
+.activity-worker { margin-top: var(--space-1); margin-left: 14px; }
+.activity-row .row-title .pill { margin-left: var(--space-1); }
+.activity-row .row-sub + .row-sub { margin-top: 2px; }
+.activity-row .row-side { flex-wrap: wrap; justify-content: flex-end; }
+.busy-badge { margin-left: var(--space-1); text-decoration: none; }
+.busy-badge:hover { text-decoration: underline; }
+@media (max-width: 800px) {
+  .activity-row { flex-wrap: wrap; }
+  .activity-row .row-side { width: 100%; margin: var(--space-2) 0 0 0; justify-content: flex-start; }
+  .activity-row .row-side > * + * { margin-left: var(--space-2); }
+}
 .agent-meta .mono { color: var(--text); }
 .crumbs a { display: inline-flex; align-items: center; color: var(--text-muted); font-size: var(--fs-sm); text-decoration: none; }
 .crumbs a:hover { color: var(--text); text-decoration: underline; }

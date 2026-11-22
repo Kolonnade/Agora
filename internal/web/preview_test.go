@@ -17,6 +17,7 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/api"
 	"github.com/Kolonnade/Agora/internal/authz"
+	"github.com/Kolonnade/Agora/internal/keys"
 	"github.com/Kolonnade/Agora/internal/store"
 	"github.com/Kolonnade/Agora/internal/stream"
 )
@@ -196,5 +197,31 @@ func seed(t *testing.T, e *env, a *api.API, base string) {
 	if el, err := e.st.MemberByHandleOrEmail(ctx, "elliot"); err == nil {
 		_, _ = e.st.PostMessage(ctx, store.Post{RoomID: rm.ID, AuthorID: el.ID, KeyLabel: "run-7f3a", Body: "Checked rev D: the timer is pinned there, so the flicker does not reproduce. Notes are in `rev-d.md`."}, store.DefaultLimits)
 	}
+
+	// Agents activity (0038): a runner with one slot, mid-reload, running
+	// Elliot on its old (draining) worker, with Dennis queued for a slot.
+	post(e.alex, "/agents", url.Values{"name": {"Dennis"}, "handle": {"dennis"}, "role": {"Reviewer: code review and tests."}, "runtime": {"claude"},
+		"access": {"chat"}, "mention_policy": {"owner"}, "scopes": {"rooms:read", "messages:write"}})
+	post(e.alex, "/agents/dennis/rooms", url.Values{"room": {rm.ID}})
+	rk, _, status, msg := a.CreateKey(httptest.NewRequest("POST", base+"/", nil), &authz.Principal{MemberID: e.alex.ID, Handle: e.alex.Handle}, api.KeyRequest{Label: "studio-mac", Preset: "runner"})
+	if status != 0 {
+		t.Fatal(msg)
+	}
+	report := func(runs ...string) {
+		_ = e.st.RunnerReport(ctx, rk.ID, e.alex.ID, "studio-mac", "studio-mac.lan", "v0.9.1", []byte(`{"claude":{"version":"2.1.4"}}`),
+			store.RunnerLoad{Concurrency: 1, Workers: []store.RunnerWorker{
+				{Pid: 4812, Version: "v0.9.1", State: "active", Concurrency: 1, Runs: []string{}},
+				{Pid: 4410, Version: "v0.9.0", State: "draining", Concurrency: 1, DrainStarted: ptrTime(time.Now().Add(-3 * time.Minute)), Runs: append([]string{}, runs...)},
+			}})
+	}
+	report()
+	post(e.alex, "/r/"+slug+"/messages", url.Values{"body": {"@elliot can you bisect the rev D timer too?"}})
+	post(e.alex, "/r/"+slug+"/messages", url.Values{"body": {"@dennis please review 3f9c1ab"}})
+	_, hash, hint, _ := keys.New()
+	if c, err := e.st.ClaimRun(ctx, rk.ID, e.alex.ID, []string{"claude"}, store.RunToken{Label: "run-seed", Hash: hash, Hint: hint}); err == nil && c != nil {
+		report(c.Run.ID)
+	}
 	_ = rm
 }
+
+func ptrTime(t time.Time) *time.Time { return &t }

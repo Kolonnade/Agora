@@ -1285,6 +1285,37 @@
     }, 300);
   }
 
+  // ── agents activity (0038) ─────────────────────────────────────────────
+  // The server renders the list; on an agent.run event (debounced) and every
+  // 30 seconds the page is fetched again and #agent-activity swapped in. An
+  // open Cancel confirmation is left alone until it closes.
+  var activityTimer = null;
+  function refreshActivity(delay) {
+    if (activityTimer || !$('#agent-activity')) { return; }
+    activityTimer = window.setTimeout(function () {
+      activityTimer = null;
+      var cur = $('#agent-activity');
+      if (!cur) { return; }
+      if ($('details[open]', cur)) { refreshActivity(5000); return; }
+      getHTML('/agents/activity', function (html) {
+        if (!html) { return; }
+        var doc;
+        if (typeof window.DOMParser === 'function') {
+          doc = new window.DOMParser().parseFromString(html, 'text/html');
+        } else {
+          doc = d.createElement('div');
+          doc.innerHTML = html;
+        }
+        var fresh = $('#agent-activity', doc);
+        var now = $('#agent-activity');
+        if (fresh && now && !$('details[open]', now)) { now.parentNode.replaceChild(d.importNode ? d.importNode(fresh, true) : fresh, now); }
+      });
+    }, delay);
+  }
+  if (pageKind === 'agent-activity') {
+    window.setInterval(function () { if (!d.hidden) { refreshActivity(0); } }, 30000);
+  }
+
   // ── tasks ──────────────────────────────────────────────────────────────
   function updateTask(t) {
     each($$('[data-task-id="' + t.id + '"]'), function (el) {
@@ -1593,6 +1624,7 @@
         break;
       case 'agent.run':
         if (here && pageKind === 'chat') { agentRun(data); }
+        if (pageKind === 'agent-activity') { refreshActivity(400); }
         break;
       case 'member.updated':
         // An avatar or name changed: the next page load shows it everywhere.

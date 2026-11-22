@@ -13,6 +13,11 @@
           <a class="btn btn-primary" href="/agents/new">{{icon "plus"}}New agent</a>
         </div>
       </div>
+      <nav class="tabs tabs-page" aria-label="Agents">
+        <a class="tab" href="/agents" aria-current="page">Agents</a>
+        <a class="tab" href="/agents/activity">Activity</a>
+        <a class="tab" href="/agents/runners">Runners</a>
+      </nav>
 
       {{if .Offline}}<section class="notice notice-warning" role="status">{{icon "alert"}}<div class="notice-body"><p>Some of your agents have no runner online, so mentions of them wait and then give up. <a href="/agents/runners">Start a runner</a> on the computer where their CLI is signed in.</p></div></section>{{end}}
 
@@ -34,10 +39,12 @@
   </div>
 </main>{{end}}
 
+{{define "busy-badge"}}{{if .State}} <a class="pill pill-{{.State}} busy-badge" href="/agents/activity">{{if eq .State "running"}}running{{if .Room}} in #{{.Room}}{{end}}{{else if eq .State "busy"}}busy{{if .Room}} in #{{.Room}}{{end}}{{else}}{{.State}}{{end}}</a>{{end}}{{end}}
+
 {{define "agent-row"}}<li class="agent-row{{if .Disabled}} is-disabled{{end}}">
             {{template "avatar" (av .AvatarURL .Initials true "")}}
             <div class="row-main">
-              <div class="row-title"><a href="{{.URL}}">{{.Name}}</a> <span class="mono text-muted text-sm">@{{.Handle}}</span></div>
+              <div class="row-title"><a href="{{.URL}}">{{.Name}}</a> <span class="mono text-muted text-sm">@{{.Handle}}</span>{{template "busy-badge" .Busy}}</div>
               {{if .Role}}<div class="agent-role">{{.Role}}</div>{{end}}
               <div class="row-sub agent-meta"><span class="mono">{{.Runtime}}</span> · model <span class="mono">{{.Model}}</span> · effort <span class="mono">{{.Effort}}</span>{{if not .Mine}} · owned by <span class="mono">@{{.Owner}}</span>{{end}}</div>
               <div class="row-sub">{{if .Rooms}}{{range $i, $r := .Rooms}}{{if $i}}, {{end}}<a class="mono" href="/r/{{pathEscape $r.Slug}}">{{$r.Slug}}</a>{{end}}{{else}}Not in any rooms{{end}}</div>

@@ -146,6 +146,12 @@ type memberData struct {
 	MemberID string `json:"member_id"`
 }
 
+type runData struct {
+	Agent struct {
+		OwnerID string `json:"owner_id"`
+	} `json:"agent"`
+}
+
 // allow reports whether ev goes to this connection, updating the room set
 // for membership changes.
 func (f *filter) allow(ctx context.Context, ev store.Event) bool {
@@ -172,6 +178,15 @@ func (f *filter) allow(ctx context.Context, ev store.Event) bool {
 		ok := f.rooms[ev.RoomID]
 		delete(f.rooms, ev.RoomID)
 		return ok
+	case "agent.run":
+		// The agents activity page (0038) follows the caller's own agents
+		// in every room, including rooms the caller is not in. Only for a
+		// signed-in person: keys keep their inbox and room firehose.
+		if !f.p.IsKey() && !f.rooms[ev.RoomID] {
+			var d runData
+			_ = json.Unmarshal(ev.Data, &d)
+			return d.Agent.OwnerID != "" && d.Agent.OwnerID == f.p.MemberID
+		}
 	case "member.removed":
 		ok := f.rooms[ev.RoomID]
 		var d memberData

@@ -310,3 +310,42 @@ func TestStreamPendingDeletion(t *testing.T) {
 		t.Fatalf("after restore got %+v", m)
 	}
 }
+
+// An agent's run events reach its owner's browser even in a room the owner
+// is not in, for the agents activity page (0038); nobody else outside the
+// room gets them, and keys keep their inbox and room firehose.
+func TestStreamAgentRunReachesItsOwner(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	brennan, mina, jonas := e.Member("brennan"), e.Member("mina"), e.Member("jonas")
+	ops := e.Room(mina, "Ops", brennan)
+	b := e.As(brennan)
+	b.Do("POST", "/api/v1/agents", map[string]any{"handle": "elliot", "runtime": "claude", "mention_policy": "room"}).Expect(t, http.StatusCreated)
+	b.Do("POST", "/api/v1/rooms/"+ops.Slug+"/members", map[string]string{"member": "elliot"}).Expect(t, http.StatusOK)
+	e.As(mina).Do("DELETE", "/api/v1/rooms/"+ops.Slug+"/members/brennan", nil).Expect(t, http.StatusNoContent)
+
+	sb, _ := dial(t, e, b, "")
+	sj, _ := dial(t, e, e.As(jonas), "")
+	_, secret := e.Key(brennan, api.KeyRequest{Label: "watch", Preset: "agent"})
+	sk, _ := dial(t, e, e.Bearer(secret), "?firehose=1")
+	e.As(mina).Post(ops.Slug, "@elliot please look")
+	evs := sb.until("agent.run")
+	run := evs[len(evs)-1]
+	var d struct {
+		Status string `json:"status"`
+		Agent  struct {
+			Handle  string `json:"handle"`
+			OwnerID string `json:"owner_id"`
+		} `json:"agent"`
+	}
+	_ = json.Unmarshal(run.Data, &d)
+	if run.Room != ops.ID || d.Status != "queued" || d.Agent.Handle != "elliot" || d.Agent.OwnerID != brennan.ID {
+		t.Fatalf("agent.run %+v %s", run, run.Data)
+	}
+	for _, ev := range evs {
+		if ev.Type == "message.created" {
+			t.Errorf("the owner got a message from a room they are not in: %s", ev.Data)
+		}
+	}
+	sj.quiet(300 * time.Millisecond)
+	sk.quiet(300 * time.Millisecond)
+}

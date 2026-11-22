@@ -1,0 +1,75 @@
+{{define "main"}}<main class="main" id="main">
+  {{template "plain-head" .}}
+  <div class="page">
+    <div class="page-inner stack-lg">
+      {{template "notice" .Notice}}
+      {{with .Data}}<div class="page-head page-head-flush">
+        <div>
+          <h2 class="page-title">Agents</h2>
+          <p class="page-lede">Which of your agents are working right now, which are waiting for a turn, and which are free. This page updates by itself.</p>
+        </div>
+      </div>
+      <nav class="tabs tabs-page" aria-label="Agents">
+        <a class="tab" href="/agents">Agents</a>
+        <a class="tab" href="/agents/activity" aria-current="page">Activity</a>
+        <a class="tab" href="/agents/runners">Runners</a>
+      </nav>
+
+      {{if .Error}}<section class="notice notice-danger" role="alert">{{icon "alert"}}<div class="notice-body"><p>{{.Error}}</p></div></section>{{end}}
+
+      <div class="stack-lg" id="agent-activity" data-agent-activity aria-live="polite">
+      <section class="card" aria-labelledby="act-summary">
+        <div class="card-head"><h2 class="card-title" id="act-summary">Now</h2></div>
+        <div class="card-body stack-sm">
+          {{if .Runners}}<ul class="activity-runners">{{range .Runners}}<li>
+            <span class="runner{{if .Online}} is-online{{end}}"><span class="dot" aria-hidden="true"></span>{{if .Online}}<span>{{.Slots}} on <strong>{{.Name}}</strong></span>{{else}}<span><strong>{{.Name}}</strong> offline</span>{{end}}</span>
+            {{if and .Online .Full}} <span class="pill pill-queued">full</span>{{end}}
+            {{range .Draining}}<div class="row-sub activity-worker">worker <span class="mono">{{.Pid}}</span> <span class="pill pill-draining">draining</span>{{if .Version}} · kolo <span class="mono">{{.Version}}</span>{{end}} · {{plural (int64 .Runs) "run" "runs"}} in progress{{if .Since}} · for <time datetime="{{.SinceISO}}">{{.Since}}</time>{{end}}</div>{{end}}
+          </li>{{end}}</ul>{{else}}<p class="text-muted">No runner has reported in yet. <a href="/agents/runners">Start a runner</a> to run your agents.</p>{{end}}
+          <p class="activity-summary"><strong>{{.Summary}}</strong>{{if .Quiet}} · <span class="text-muted">no runs in progress</span>{{end}}</p>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="act-mine">
+        <div class="card-head"><h2 class="card-title" id="act-mine">Your agents · {{len .Mine}}</h2></div>
+        {{if .Mine}}<ul class="rows">{{range .Mine}}{{template "activity-row" .}}{{end}}</ul>{{else}}<div class="card-body">
+          <p class="text-muted">You have no agents yet. <a href="/agents/new">Create one</a>.</p>
+        </div>{{end}}
+      </section>
+
+      {{if .Shared}}<section class="card" aria-labelledby="act-shared">
+        <div class="card-head"><h2 class="card-title" id="act-shared">Shared with you · {{len .Shared}}</h2></div>
+        <ul class="rows">{{range .Shared}}{{template "activity-row" .}}{{end}}</ul>
+      </section>{{end}}
+      </div>
+      {{end}}
+    </div>
+  </div>
+</main>{{end}}
+
+{{define "activity-row"}}<li class="agent-row activity-row" data-agent="{{.Handle}}" data-state="{{.State}}">
+            {{template "avatar" (av .AvatarURL .Initials true "")}}
+            <div class="row-main">
+              <div class="row-title"><a href="{{.URL}}">{{.Name}}</a> <span class="mono text-muted text-sm">@{{.Handle}}</span> <span class="pill pill-{{.State}}">{{.State}}</span></div>
+              {{if not .Mine}}<div class="row-sub">owned by <span class="mono">@{{.Owner}}</span>{{if .BusyIn}} · in <a class="mono" href="{{.BusyInURL}}">#{{.BusyIn}}</a>{{end}}</div>
+              {{else if .Running}}{{with .Running}}<div class="row-sub">in <a class="mono" href="{{.RoomURL}}">#{{.Room}}</a>{{if .LinkURL}} · <a href="{{.LinkURL}}">{{.LinkLabel}}</a>{{end}} · <code>{{.Trigger}}</code> · started <time datetime="{{.AtISO}}">{{.At}}</time>, <span class="mono">{{.For}}</span> so far{{if .Runner}} · on <strong>{{.Runner}}</strong>{{end}}{{if .Worker}} <span class="pill pill-draining">{{.Worker}}</span>{{end}}</div>{{end}}
+              {{else if .Queued}}{{with index .Queued 0}}<div class="row-sub">in <a class="mono" href="{{.RoomURL}}">#{{.Room}}</a>{{if .LinkURL}} · <a href="{{.LinkURL}}">{{.LinkLabel}}</a>{{end}} · <code>{{.Trigger}}</code> · waiting <span class="mono">{{.For}}</span>: {{.Waiting}}</div>{{end}}
+              {{else if eq .State "offline"}}<div class="row-sub">No runner online. <a href="/agents/runners">Start a runner</a>.</div>
+              {{else if eq .State "disabled"}}<div class="row-sub">Disabled: mentions don't wake it.</div>
+              {{else if .Last}}{{with .Last}}<div class="row-sub">last run ended <time datetime="{{.AtISO}}">{{.At}}</time> ({{.For}}) in <a class="mono" href="{{.RoomURL}}">#{{.Room}}</a>: <code{{if .ResultIsFailure}} class="text-danger"{{end}}>{{.Result}}</code></div>{{end}}
+              {{else}}<div class="row-sub">No runs yet.</div>{{end}}
+              {{if .Mine}}{{if and .Running .Queued}}<div class="row-sub">{{plural (int64 (len .Queued)) "more run" "more runs"}} queued behind it</div>{{else if gt (len .Queued) 1}}<div class="row-sub">{{plural (int64 (len .Queued)) "run" "runs"}} queued</div>{{end}}{{end}}
+            </div>
+            {{if .Mine}}<div class="row-side">
+              {{with .Running}}<a class="btn btn-sm" href="{{if .LinkURL}}{{.LinkURL}}{{else}}{{.RoomURL}}{{end}}">Open</a>{{template "cancel-run" .}}{{else}}{{with .Queued}}{{with index . 0}}<a class="btn btn-sm" href="{{if .LinkURL}}{{.LinkURL}}{{else}}{{.RoomURL}}{{end}}">Open</a>{{template "cancel-run" .}}{{end}}{{end}}{{end}}
+            </div>{{end}}
+          </li>
+{{end}}
+
+{{define "cancel-run"}}<details class="confirm">
+                <summary class="btn btn-sm btn-danger">Cancel</summary>
+                <form class="confirm-body" method="post" action="{{.CancelAction}}">
+                  <p>{{.CancelQuestion}}</p>
+                  <button class="btn btn-sm btn-danger-solid" type="submit">Cancel run</button>
+                </form>
+              </details>{{end}}

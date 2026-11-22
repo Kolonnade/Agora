@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/api"
+	"github.com/Kolonnade/Agora/internal/store"
 )
 
 // "Run your agents": how to run your own agents on your own computer, a
@@ -168,6 +169,10 @@ type runnerRow struct {
 	Online                                    bool
 	Runtimes                                  []string
 	Action                                    string
+	// Concurrency is the runner's cap (0: not reported); Draining lists
+	// the pids of workers draining after a reload (0038).
+	Concurrency int
+	Draining    []int
 }
 
 type createdRunner struct {
@@ -184,6 +189,9 @@ type apiRunner struct {
 	Runtimes json.RawMessage `json:"runtimes"`
 	SeenAt   time.Time       `json:"seen_at"`
 	Online   bool            `json:"online"`
+	// Concurrency and Workers: the runner's cap and its worker processes.
+	Concurrency int                  `json:"concurrency"`
+	Workers     []store.RunnerWorker `json:"workers"`
 }
 
 // runtimeList turns a runner's report into "claude 2.1.3" items.
@@ -249,7 +257,12 @@ func (u *UI) renderRunners(w http.ResponseWriter, r *http.Request, v *viewer, st
 		for _, rn := range out.Runners {
 			row := runnerRow{Name: rn.Name, Host: rn.Hostname, Label: rn.KeyLabel, Version: rn.Version, Online: rn.Online,
 				Runtimes: runtimeList(rn.Runtimes), Seen: ago(rn.SeenAt.In(v.Loc), now), SeenISO: rn.SeenAt.UTC().Format(time.RFC3339),
-				Action: "/agents/runners/" + url.PathEscape(rn.KeyID) + "/revoke"}
+				Action: "/agents/runners/" + url.PathEscape(rn.KeyID) + "/revoke", Concurrency: rn.Concurrency}
+			for _, w := range rn.Workers {
+				if rn.Online && w.State == "draining" {
+					row.Draining = append(row.Draining, w.Pid)
+				}
+			}
 			if row.Name == "" {
 				row.Name = row.Host
 			}

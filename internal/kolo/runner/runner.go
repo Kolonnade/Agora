@@ -118,14 +118,19 @@ type Runner struct {
 	// OtherRuns counts the runs another worker of this runner has in
 	// progress (an old one draining), which count against Concurrency.
 	OtherRuns func() int
+	// OtherWorkers lists the runner's other workers (an old one draining),
+	// for the heartbeat. Pid is this worker's (default os.Getpid()).
+	OtherWorkers func() []HeartbeatWorker
+	Pid          int
 
-	state     *State
-	readyOnce sync.Once
-	inflight  map[string]RunInfo
-	notifyMu  sync.Mutex
-	mu        sync.Mutex
-	agentMu   map[string]*sync.Mutex
-	agents    string // last reported served agents, for logging changes
+	state      *State
+	legacyBeat bool // the server refused the concurrency and workers fields
+	readyOnce  sync.Once
+	inflight   map[string]RunInfo
+	notifyMu   sync.Mutex
+	mu         sync.Mutex
+	agentMu    map[string]*sync.Mutex
+	agents     string // last reported served agents, for logging changes
 	// ownAgents are the ids of the agents this runner serves: the owner's.
 	ownAgents map[string]bool
 	// urlNoted is set once the server's own URL was found to differ.
@@ -608,9 +613,25 @@ func (r *Runner) heartbeat(ctx context.Context) error {
 			Handle string `json:"handle"`
 		} `json:"agents"`
 	}
-	_, err := r.Client.JSON(ctx, "POST", "/api/v1/runner/heartbeat", map[string]any{
-		"name": r.Name, "hostname": r.Hostname, "version": r.Version, "runtimes": rts,
-	}, &out)
+	body := map[string]any{"name": r.Name, "hostname": r.Hostname, "version": r.Version, "runtimes": rts}
+	r.mu.Lock()
+	legacy := r.legacyBeat
+	r.mu.Unlock()
+	if !legacy {
+		body["concurrency"] = r.Concurrency
+		body["workers"] = r.heartbeatWorkers()
+	}
+	_, err := r.Client.JSON(ctx, "POST", "/api/v1/runner/heartbeat", body, &out)
+	if err != nil && !legacy && client.IsStatus(err, http.StatusBadRequest) && strings.Contains(err.Error(), "unknown field") {
+		// An Agora from before 0038 refuses the concurrency and workers
+		// fields: report without them from now on.
+		r.mu.Lock()
+		r.legacyBeat = true
+		r.mu.Unlock()
+		delete(body, "concurrency")
+		delete(body, "workers")
+		_, err = r.Client.JSON(ctx, "POST", "/api/v1/runner/heartbeat", body, &out)
+	}
 	if err != nil {
 		return err
 	}
@@ -639,6 +660,39 @@ func (r *Runner) heartbeat(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// HeartbeatWorker is one worker process in the runner's heartbeat, so
+// Agora's activity page can show a worker draining after a reload (0038).
+type HeartbeatWorker struct {
+	Pid          int        `json:"pid"`
+	Version      string     `json:"version,omitempty"`
+	State        string     `json:"state"`
+	Concurrency  int        `json:"concurrency,omitempty"`
+	DrainStarted *time.Time `json:"drain_started,omitempty"`
+	Runs         []string   `json:"runs"`
+}
+
+// heartbeatWorkers lists this worker (active) and the runner's other
+// workers, from OtherWorkers.
+func (r *Runner) heartbeatWorkers() []HeartbeatWorker {
+	pid := r.Pid
+	if pid == 0 {
+		pid = os.Getpid()
+	}
+	me := HeartbeatWorker{Pid: pid, Version: r.Version, State: WorkerActive, Concurrency: r.Concurrency, Runs: []string{}}
+	for _, ri := range r.Runs() {
+		me.Runs = append(me.Runs, ri.ID)
+	}
+	out := []HeartbeatWorker{me}
+	if r.OtherWorkers != nil {
+		for _, w := range r.OtherWorkers() {
+			if w.Pid != pid {
+				out = append(out, w)
+			}
+		}
+	}
+	return out
 }
 
 func (r *Runner) claim(ctx context.Context, runtimes []string) (*Run, error) {

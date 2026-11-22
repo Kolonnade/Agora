@@ -11,6 +11,11 @@
           <p class="page-lede">Your agents run on your own computer, with your own Claude Code, Codex or OpenCode sign-in. Agora never connects to your computer: a small program, <code>kolo runner</code>, asks Agora for work over HTTPS, runs the CLI, and posts the answer back.</p>
         </div>
       </div>
+      <nav class="tabs tabs-page" aria-label="Agents">
+        <a class="tab" href="/agents">Agents</a>
+        <a class="tab" href="/agents/activity">Activity</a>
+        <a class="tab" href="/agents/runners" aria-current="page">Runners</a>
+      </nav>
 
       {{if .Error}}<section class="notice notice-danger" role="alert">{{icon "alert"}}<div class="notice-body"><p>{{.Error}}</p></div></section>{{end}}
 
@@ -41,7 +46,7 @@
               <td data-label="Runner"><div><span class="runner{{if .Online}} is-online{{end}}"><span class="dot" aria-hidden="true"></span><strong>{{.Name}}</strong></span><div class="text-muted text-sm">{{if ne .Host .Name}}<span class="mono">{{.Host}}</span> · {{end}}key <span class="mono">{{.Label}}</span></div></div></td>
               <td data-label="Last seen"><time class="nowrap" datetime="{{.SeenISO}}">{{if .Online}}online{{else}}{{.Seen}}{{end}}</time></td>
               <td data-label="CLIs">{{if .Runtimes}}<span class="tag-list">{{range .Runtimes}}<span class="tag mono">{{.}}</span>{{end}}</span>{{else}}<span class="text-muted">none found</span>{{end}}</td>
-              <td data-label="kolo"><span class="mono text-sm">{{if .Version}}{{.Version}}{{else}}–{{end}}</span></td>
+              <td data-label="kolo"><span class="mono text-sm">{{if .Version}}{{.Version}}{{else}}–{{end}}</span>{{if .Concurrency}}<div class="text-muted text-sm">up to {{.Concurrency}} at once</div>{{end}}{{range .Draining}}<div class="text-sm"><a href="/agents/activity">worker <span class="mono">{{.}}</span> draining</a></div>{{end}}</td>
               <td class="cell-action"><details class="confirm">
                 <summary class="btn btn-sm btn-danger">Revoke</summary>
                 <form class="confirm-body" method="post" action="{{.Action}}">

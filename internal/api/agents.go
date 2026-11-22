@@ -60,7 +60,7 @@ func runtimeByID(id string) (Runtime, bool) {
 var handleRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,23}$`)
 
 // reserved handles would be confusing or collide with routes.
-var reservedHandles = []string{"admin", "agora", "all", "channel", "everyone", "here", "me", "new", "room", "runners", "system"}
+var reservedHandles = []string{"admin", "agora", "all", "channel", "everyone", "here", "me", "new", "room", "runners", "system", "activity"}
 
 func validHandle(h string) bool {
 	return handleRE.MatchString(h) && !slices.Contains(reservedHandles, h)
@@ -798,6 +798,10 @@ func (a *API) runnerHeartbeat(w http.ResponseWriter, r *http.Request) {
 		Hostname string          `json:"hostname"`
 		Version  string          `json:"version"`
 		Runtimes json.RawMessage `json:"runtimes"`
+		// Concurrency and Workers: the runner's cap and its worker
+		// processes (0038; kolo from 0040 on is a parent with workers).
+		Concurrency int                  `json:"concurrency"`
+		Workers     []store.RunnerWorker `json:"workers"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -806,12 +810,20 @@ func (a *API) runnerHeartbeat(w http.ResponseWriter, r *http.Request) {
 		bad(w, "runtimes report is too large")
 		return
 	}
+	if msg := checkWorkers(in.Concurrency, in.Workers); msg != "" {
+		bad(w, msg)
+		return
+	}
 	var rep map[string]json.RawMessage
 	if len(in.Runtimes) > 0 && json.Unmarshal(in.Runtimes, &rep) != nil {
 		bad(w, "runtimes must be an object keyed by runtime")
 		return
 	}
-	if err := a.st.RunnerHeartbeat(r.Context(), p.KeyID, p.MemberID, trunc(in.Name, 80), trunc(in.Hostname, 120), trunc(in.Version, 80), in.Runtimes); err != nil {
+	for i := range in.Workers {
+		in.Workers[i].Version = trunc(in.Workers[i].Version, 80)
+	}
+	load := store.RunnerLoad{Concurrency: in.Concurrency, Workers: in.Workers}
+	if err := a.st.RunnerReport(r.Context(), p.KeyID, p.MemberID, trunc(in.Name, 80), trunc(in.Hostname, 120), trunc(in.Version, 80), in.Runtimes, load); err != nil {
 		a.fail(w, r, err)
 		return
 	}
@@ -827,6 +839,35 @@ func (a *API) runnerHeartbeat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"agents": mine, "lease_seconds": int(store.LeaseFor.Seconds())})
+}
+
+// checkWorkers checks a runner's report of its cap and workers.
+func checkWorkers(concurrency int, ws []store.RunnerWorker) string {
+	if concurrency < 0 || concurrency > 1000 {
+		return "concurrency must be 0 to 1000"
+	}
+	if len(ws) > 16 {
+		return "at most 16 workers"
+	}
+	for _, w := range ws {
+		switch w.State {
+		case "starting", "active", "draining", "stopping":
+		default:
+			return "a worker's state must be starting, active, draining or stopping"
+		}
+		if w.Pid <= 0 || w.Concurrency < 0 || w.Concurrency > 1000 {
+			return "a worker needs a pid, and a concurrency of 0 to 1000"
+		}
+		if len(w.Runs) > 1000 {
+			return "a worker lists at most 1000 runs"
+		}
+		for _, id := range w.Runs {
+			if len(id) > 64 {
+				return "a worker's runs are run ids"
+			}
+		}
+	}
+	return ""
 }
 
 func trunc(s string, n int) string {

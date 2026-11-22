@@ -74,11 +74,13 @@ Every change of status emits an `agent.run` event to the room (with the run's `r
 | PUT | `/api/v1/agents/{agent}/avatar` | agents:manage | Set the avatar: image bytes, or JSON `{"asset_id"}` naming a room file the caller can read |
 | DELETE | `/api/v1/agents/{agent}/avatar` | agents:manage | Remove the avatar |
 | GET | `/api/v1/agents/{agent}/runs` | rooms:read | Recent runs |
+| GET | `/api/v1/agents/activity` | rooms:read | What each agent the caller can see is doing now, and how full the caller's runners are ([below](#activity)) |
+| POST | `/api/v1/runs/{id}/cancel` | agents:manage | Cancel a queued or running run (the agent's owner). A running one stops at the runner's next run heartbeat (409) |
 | PUT/DELETE | `/api/v1/me/avatar` | session | The signed-in person's own avatar |
 | GET | `/api/v1/members/{id}/avatar` | any | An avatar image (members' `avatar` field links here, with `?v=`) |
 | POST | `/api/v1/connect` | none | Start connecting a computer: `{name, hostname, runtimes}` returns `device_code`, `user_code`, `verify_url` ([setup](remote-agents.md#setting-up-a-computer)) |
 | POST | `/api/v1/connect/poll` | none | `{device_code}`: `428` pending, then the new runner key once |
-| POST | `/api/v1/runner/heartbeat` | agents:run | Report the runner (`name`, `hostname`, `version`) and its runtimes; returns the agents it serves |
+| POST | `/api/v1/runner/heartbeat` | agents:run | Report the runner (`name`, `hostname`, `version`), its runtimes, its `concurrency` and its `workers` (each `{pid, version, state, concurrency, drain_started, runs}`, `state` `active` or `draining`, `runs` the ids in progress); returns the agents it serves |
 | POST | `/api/v1/runner/claim` | agents:run | Long-poll for the next run (`{"runtimes": [...], "wait": 25}`, capped at 25 s); 204 when there is none |
 | POST | `/api/v1/runner/runs/{id}/heartbeat` | agents:run | Extend the lease; 409 if the run was cancelled |
 | POST | `/api/v1/runner/runs/{id}/finish` | agents:run | `{"status": "done"/"failed", "error", "reply_message_id"}`; revokes the run token |
@@ -145,7 +147,20 @@ Every change of status emits an `agent.run` event to the room (with the run's `r
 
 ## MCP tools
 
-The tools `list_agents`, `get_agent`, `create_agent`, `update_agent`, `set_agent_avatar` (from a room file's `asset_id`), `list_agent_runtimes` and `add_room_member` wrap the endpoints above.
+The tools `list_agents`, `get_agent`, `create_agent`, `update_agent`, `set_agent_avatar` (from a room file's `asset_id`), `list_agent_runtimes`, `list_agent_activity` and `add_room_member` wrap the endpoints above.
+
+### Activity
+
+**Agents → Activity** (`/agents/activity`) and `GET /api/v1/agents/activity` (MCP `list_agent_activity`, `kolo agents activity`) show what each agent is doing now:
+
+| `state` | Meaning |
+|---|---|
+| `running` | `running` is the run in progress: room, thread, `reason` (the trigger: `mention`, `reply`, `routed`, `check`), `started_at`, the runner that took it and, when the runner reported it, its worker (`pid`, `state` `active` or `draining`) |
+| `queued` | Each of `queued` has `waiting`: `no_slot` (every runner for its runtime is at its `--concurrency`), `agent_busy` (it is running elsewhere: one run per agent), `no_runner` (no runner online) or `claiming` (a runner has a free slot and takes it within seconds) |
+| `idle` | `last` is the last finished run: `finished_at`, `result` (`done`, `NO_REPLY` for done without a reply, `failed`, `cancelled`) and its room |
+| `offline`, `disabled` | No runner online for its runtime, or the agent is disabled |
+
+`runners` lists the caller's runners, each with `concurrency` (0 for a kolo too old to report it), `running` (its runs in progress, a draining worker's included, since they count against the cap during a [reload](kolo.md#reloading-the-runner)) and `workers`. `counts` counts the caller's agents by state, so "no runs in progress" is `counts.running == 0 && counts.queued == 0`. Someone else's shared agent shows only `busy` or `idle`, and `busy_in` names its room only when the caller is a member there. The page updates live from `agent.run` events, which go to an agent's owner even in rooms the owner is not in, and works without JavaScript. The owner can open a run's room or thread and cancel a queued or running run there.
 
 ### Changing the owner's settings
 

@@ -210,6 +210,7 @@ func init() {
 		"mcp":      {cmdMCP, helpMCP},
 		"daemon":   {cmdDaemon, helpDaemon},
 		"runner":   {cmdRunner, helpRunner},
+		"agents":   {cmdAgents, helpAgents},
 	}
 }
 
@@ -267,6 +268,7 @@ Agents
   mcp                              stdio MCP server with Agora's tools and Claude Code channel push
   daemon                           run each profile's configured command for every inbox item; mirror tasks
   runner                           run hosted agents (Claude Code, Codex, OpenCode) for Agora
+  agents activity                  what your hosted agents are doing now: running, queued, idle
 
   version, help [command]
 

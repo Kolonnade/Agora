@@ -403,24 +403,60 @@ type Runner struct {
 	KeyLabel string    `json:"key_label"`
 	SeenAt   time.Time `json:"seen_at"`
 	Online   bool      `json:"online"`
+	// Concurrency is the runner's --concurrency (0: it did not say), and
+	// Workers its worker processes, as of its last report (0038).
+	Concurrency int            `json:"concurrency"`
+	Workers     []RunnerWorker `json:"workers"`
+}
+
+// RunnerWorker is one worker process of a runner (0040): the active one,
+// or an old one draining after `kolo runner reload`.
+type RunnerWorker struct {
+	Pid          int        `json:"pid"`
+	Version      string     `json:"version,omitempty"`
+	State        string     `json:"state"`
+	Concurrency  int        `json:"concurrency,omitempty"`
+	DrainStarted *time.Time `json:"drain_started,omitempty"`
+	// Runs are the ids of its runs in progress.
+	Runs []string `json:"runs"`
+}
+
+// RunnerLoad is what a runner reports about its capacity with a heartbeat.
+type RunnerLoad struct {
+	Concurrency int
+	Workers     []RunnerWorker
 }
 
 // RunnerHeartbeat records that a runner is alive and what it can run.
 func (s *Store) RunnerHeartbeat(ctx context.Context, keyID, memberID, name, hostname, version string, runtimes json.RawMessage) error {
+	return s.RunnerReport(ctx, keyID, memberID, name, hostname, version, runtimes, RunnerLoad{})
+}
+
+// RunnerReport is RunnerHeartbeat with the runner's cap and workers.
+func (s *Store) RunnerReport(ctx context.Context, keyID, memberID, name, hostname, version string, runtimes json.RawMessage, load RunnerLoad) error {
 	if len(runtimes) == 0 {
 		runtimes = json.RawMessage(`{}`)
 	}
-	_, err := s.Pool.Exec(ctx, `INSERT INTO runners (key_id, member_id, name, hostname, runtimes, version, seen_at) VALUES ($1, $2, $3, $4, $5, $6, now())
+	if load.Workers == nil {
+		load.Workers = []RunnerWorker{}
+	}
+	workers, err := json.Marshal(load.Workers)
+	if err != nil {
+		return err
+	}
+	_, err = s.Pool.Exec(ctx, `INSERT INTO runners (key_id, member_id, name, hostname, runtimes, version, concurrency, workers, seen_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
 		ON CONFLICT (key_id) DO UPDATE SET name = EXCLUDED.name, hostname = EXCLUDED.hostname, runtimes = EXCLUDED.runtimes,
-			version = EXCLUDED.version, seen_at = now()`,
-		keyID, memberID, name, hostname, runtimes, version)
+			version = EXCLUDED.version, concurrency = EXCLUDED.concurrency, workers = EXCLUDED.workers, seen_at = now()`,
+		keyID, memberID, name, hostname, runtimes, version, load.Concurrency, workers)
 	return err
 }
 
 // Runners lists a person's runners whose keys are live, most recently seen
 // first.
 func (s *Store) Runners(ctx context.Context, memberID string) ([]Runner, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT u.key_id, u.member_id, u.name, u.hostname, u.runtimes, u.version, k.label, u.seen_at FROM runners u
+	rows, err := s.Pool.Query(ctx, `SELECT u.key_id, u.member_id, u.name, u.hostname, u.runtimes, u.version, k.label, u.seen_at,
+		u.concurrency, u.workers FROM runners u
 		JOIN api_keys k ON k.id = u.key_id AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())
 		WHERE u.member_id = $1 ORDER BY u.seen_at DESC`, memberID)
 	if err != nil {
@@ -428,8 +464,15 @@ func (s *Store) Runners(ctx context.Context, memberID string) ([]Runner, error) 
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Runner, error) {
 		var u Runner
-		err := r.Scan(&u.KeyID, &u.MemberID, &u.Name, &u.Hostname, &u.Runtimes, &u.Version, &u.KeyLabel, &u.SeenAt)
+		var workers []byte
+		err := r.Scan(&u.KeyID, &u.MemberID, &u.Name, &u.Hostname, &u.Runtimes, &u.Version, &u.KeyLabel, &u.SeenAt, &u.Concurrency, &workers)
 		u.Online = time.Since(u.SeenAt) < RunnerFresh
+		if err == nil && json.Unmarshal(workers, &u.Workers) != nil {
+			u.Workers = nil
+		}
+		if u.Workers == nil {
+			u.Workers = []RunnerWorker{}
+		}
 		return u, err
 	})
 }
@@ -536,22 +579,25 @@ func insertTaskRun(ctx context.Context, tx pgx.Tx, agentID, roomID, msgID, threa
 // say it will answer when the runner reconnects.
 func emitRun(ctx context.Context, q querier, runID string) error {
 	var (
-		roomID, slug, status, errText, agentID, handle, name, avatar, reason string
-		thread, msg                                                          *string
-		online                                                               bool
+		roomID, slug, status, errText, agentID, handle, name, avatar, reason, ownerID string
+		thread, msg                                                                   *string
+		online                                                                        bool
 	)
-	err := q.QueryRow(ctx, `SELECT x.room_id, r.slug, x.status, x.error, x.thread_id, x.message_id, x.reason, m.id, m.handle, m.name, `+avatarExpr("m")+`,
+	err := q.QueryRow(ctx, `SELECT x.room_id, r.slug, x.status, x.error, x.thread_id, x.message_id, x.reason, m.id, m.handle, m.name, `+avatarExpr("m")+`, m.owner_id::text,
 		`+runnerOnlineSQL("m.owner_id", "g.runtime")+`
 		FROM agent_runs x JOIN rooms r ON r.id = x.room_id JOIN members m ON m.id = x.agent_id JOIN agents g ON g.member_id = m.id
 		WHERE x.id = $1`, runID).
-		Scan(&roomID, &slug, &status, &errText, &thread, &msg, &reason, &agentID, &handle, &name, &avatar, &online)
+		Scan(&roomID, &slug, &status, &errText, &thread, &msg, &reason, &agentID, &handle, &name, &avatar, &ownerID, &online)
 	if err != nil {
 		return err
 	}
 	_, err = emit(ctx, q, roomID, "", "agent.run", map[string]any{
 		"run_id": runID, "room": slug, "status": status, "reason": reason, "error": errText, "thread_id": thread, "message_id": msg,
 		"offline": status == "queued" && !online,
-		"agent":   map[string]any{"id": agentID, "handle": handle, "name": name, "avatar": avatar},
+		// owner_id lets the stream send the event to the agent's owner
+		// even when they are not in the room, for the agents activity page
+		// (0038).
+		"agent": map[string]any{"id": agentID, "handle": handle, "name": name, "avatar": avatar, "owner_id": ownerID},
 	})
 	return err
 }

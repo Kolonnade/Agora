@@ -1,0 +1,114 @@
+package runner
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+)
+
+// The heartbeat reports the runner's --concurrency and its workers, this one
+// active with its runs in progress and an old one draining, so Agora's
+// activity page can show both (0038).
+func TestHeartbeatReportsConcurrencyAndWorkers(t *testing.T) {
+	s := newSetup(t, Claude, `sleep 1; echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
+	s.r.Concurrency = 4
+	s.r.Pid = 4812
+	drained := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
+	s.r.OtherWorkers = func() []HeartbeatWorker {
+		return []HeartbeatWorker{{Pid: 4410, Version: "v0.9.0", State: WorkerDraining, Concurrency: 3, DrainStarted: &drained, Runs: []string{"old-run"}}}
+	}
+	run := sampleRun()
+	fin := s.runOne(t, run)
+	if fin["status"] != "done" {
+		t.Fatalf("finish %v", fin)
+	}
+	var during map[string]any
+	for _, r := range s.f.requests() {
+		if r.Path != "/api/v1/runner/heartbeat" {
+			continue
+		}
+		if r.Body["concurrency"] != float64(4) {
+			t.Fatalf("heartbeat without concurrency: %v", r.Body)
+		}
+		ws, _ := r.Body["workers"].([]any)
+		if len(ws) != 2 {
+			t.Fatalf("workers %v", r.Body["workers"])
+		}
+		me, _ := ws[0].(map[string]any)
+		if runs, _ := me["runs"].([]any); slices.Contains(runs, any(run.ID)) {
+			during = r.Body
+		}
+	}
+	if during == nil {
+		t.Fatal("no heartbeat listed the run in progress")
+	}
+	ws := during["workers"].([]any)
+	me, old := ws[0].(map[string]any), ws[1].(map[string]any)
+	if me["pid"] != float64(4812) || me["state"] != "active" || me["concurrency"] != float64(4) {
+		t.Errorf("this worker %v", me)
+	}
+	if old["pid"] != float64(4410) || old["state"] != "draining" || old["version"] != "v0.9.0" || old["drain_started"] != drained.Format(time.RFC3339) {
+		t.Errorf("old worker %v", old)
+	}
+	if runs, _ := old["runs"].([]any); len(runs) != 1 || runs[0] != "old-run" {
+		t.Errorf("old worker's runs %v", old["runs"])
+	}
+}
+
+// An Agora from before 0038 refuses the new fields: the runner reports
+// without them, and is still ready (a reload waits for that).
+func TestHeartbeatToAnOlderServer(t *testing.T) {
+	s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
+	s.f.legacy = true
+	ready := make(chan struct{})
+	s.r.OnReady = func() { close(ready) }
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- s.r.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+	select {
+	case <-ready:
+	case <-time.After(5 * time.Second):
+		t.Fatal("not ready against an older server")
+	}
+	time.Sleep(200 * time.Millisecond)
+	var with, without int
+	for _, r := range s.f.requests() {
+		if r.Path != "/api/v1/runner/heartbeat" {
+			continue
+		}
+		if _, ok := r.Body["concurrency"]; ok {
+			with++
+		} else {
+			without++
+		}
+	}
+	if with != 1 || without < 2 {
+		t.Errorf("%d heartbeats with the new fields, %d without; want 1 refused, then only without", with, without)
+	}
+}
+
+// OtherWorkers reads the parent's status file: every worker but this one.
+func TestOtherWorkersFromStatusFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "1.json")
+	now := time.Now().UTC().Truncate(time.Second)
+	st := ParentStatus{Pid: 1, Started: now, Workers: []WorkerStatus{
+		{Pid: 10, State: WorkerDraining, DrainStarted: &now, WorkerInfo: WorkerInfo{Version: "v1", Concurrency: 3}, Runs: []RunInfo{{ID: "a"}, {ID: "b"}}},
+		{Pid: 11, State: WorkerActive, WorkerInfo: WorkerInfo{Version: "v2", Concurrency: 5}, Runs: []RunInfo{{ID: "c"}}},
+	}}
+	if err := WriteStatus(path, st); err != nil {
+		t.Fatal(err)
+	}
+	ws := OtherWorkers(path, 11)
+	if len(ws) != 1 || ws[0].Pid != 10 || ws[0].State != WorkerDraining || ws[0].Version != "v1" || ws[0].Concurrency != 3 ||
+		!slices.Equal(ws[0].Runs, []string{"a", "b"}) || ws[0].DrainStarted == nil {
+		t.Errorf("other workers %+v", ws)
+	}
+	if ws := OtherWorkers(filepath.Join(t.TempDir(), "missing.json"), 11); ws != nil {
+		t.Errorf("no status file: %+v", ws)
+	}
+	_ = os.Remove(path)
+}
