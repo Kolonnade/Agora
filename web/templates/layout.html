@@ -207,6 +207,7 @@
           <div class="task-row-main">
             <div class="task-row-title"><a href="{{.URL}}">{{.Title}}</a></div>
             <div class="task-meta">{{if .Who}}{{range .Who}}<span>{{.Name}}{{if .Agent}} <span class="via">{{icon "agent"}}agent</span>{{else if .Via}} <span class="via">{{icon "agent"}}via {{.Via}}</span>{{end}}</span>{{end}}{{else}}<span>Unassigned</span>{{end}}{{if .Due}}<span>{{.Due}}</span>{{end}}<span>{{if eq .Status "open"}}{{.Created}}{{else}}{{.Updated}}{{end}}</span><span class="mono">#{{.Room}}</span><span class="mono" title="Task id">{{.ShortID}}</span>{{if .Working}}<span>{{.Working}}</span>{{end}}</div>
+            {{with .Progress}}<p class="task-progress{{if .Overdue}} run-overdue{{end}}" data-task-progress>{{.Line}}{{if .Overdue}} <span class="pill pill-overdue" title="15 minutes or more past its ETA; it is not stopped while it reports progress">overdue</span>{{end}}</p>{{end}}
             <p class="task-note" data-task-note{{if not .StatusNote}} hidden{{end}}>{{if .StatusNote}}<span class="task-note-label">Status:</span> {{.StatusNote}}{{if .NoteMeta}} <span class="text-muted">· {{if .NoteBy}}{{.NoteBy}}, {{end}}{{.NoteMeta}}</span>{{end}}{{end}}</p>
           </div>
           <div class="task-row-side">

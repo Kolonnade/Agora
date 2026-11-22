@@ -394,7 +394,7 @@ func (d *doctorRun) checkRunner(f *flags) []runner.ParentStatus {
 				"kolo runner reload; if it does not come up, read the runner's log", false)
 			continue
 		}
-		msg := fmt.Sprintf("worker %d active, kolo %s, up to %d runs, %d running", active.Pid, orDefault(active.Version, "?"), active.Concurrency, len(active.Runs))
+		msg := fmt.Sprintf("worker %d active, kolo %s, up to %d runs, %d running; %s", active.Pid, orDefault(active.Version, "?"), active.Concurrency, len(active.Runs), timesLine(active.WorkerInfo))
 		if s := settingsLine(active.Flags); s != "" {
 			msg += "; " + s
 		}

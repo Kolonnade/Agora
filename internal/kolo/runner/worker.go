@@ -45,10 +45,14 @@ type RunInfo struct {
 
 // WorkerInfo is what a worker says about itself when it starts.
 type WorkerInfo struct {
-	Version      string `json:"version"`
-	Concurrency  int    `json:"concurrency"`
+	Version     string `json:"version"`
+	Concurrency int    `json:"concurrency"`
+	// Timeout is the cost backstop; Budget what agents are told they
+	// have; Stall how long a run may show no progress (0064).
 	Timeout      string `json:"timeout"`
 	DrainTimeout string `json:"drain_timeout"`
+	Budget       string `json:"budget,omitempty"`
+	Stall        string `json:"stall,omitempty"`
 	// Settings summarises the rest (runtimes, workspace, sandbox).
 	Settings string `json:"settings,omitempty"`
 	// Flags are its kolo runner flags that differ from the defaults

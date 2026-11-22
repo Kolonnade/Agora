@@ -38,8 +38,18 @@ type Runner struct {
 	// Concurrency is the most runs at once (default 3). An agent runs at
 	// most one at a time.
 	Concurrency int
-	// Timeout bounds one CLI run (default 20 minutes).
+	// Timeout bounds one CLI run, as a cost backstop (default
+	// DefaultTimeout, 3 hours). Runs are stopped sooner only when they
+	// stall (0064).
 	Timeout time.Duration
+	// Budget is the time an agent is told it has for a run (default
+	// DefaultBudget); BudgetFor overrides it per agent handle. Reaching
+	// it stops nothing: report_progress asks the agent to wrap up.
+	Budget    time.Duration
+	BudgetFor map[string]time.Duration
+	// Stall stops a run when nothing happened for this long: no event on
+	// the CLI's output and no report_progress call (default DefaultStall).
+	Stall time.Duration
 	// SessionTurns and SessionChars bound a resumed CLI session: after
 	// that many turns, or once the prompts and replies sent through it
 	// reach that many characters, the next run starts a fresh session (with
@@ -218,7 +228,7 @@ func (r *Runner) Run(ctx context.Context) error {
 		r.Concurrency = 3
 	}
 	if r.Timeout <= 0 {
-		r.Timeout = 20 * time.Minute
+		r.Timeout = DefaultTimeout
 	}
 	if r.DrainTimeout <= 0 {
 		r.DrainTimeout = r.Timeout
@@ -863,7 +873,11 @@ func (r *Runner) Handle(ctx context.Context, run *Run) {
 	rctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 
-	// Keep the lease alive from the moment of the claim.
+	// Progress, for the stall window (0064), from the moment of the claim.
+	run.live = newLiveness()
+	run.budget = r.budgetFor(run.Agent.Handle)
+	// Keep the lease alive from the moment of the claim, and tell Agora
+	// the run's budget (for report_progress's answers).
 	hbDone := make(chan struct{})
 	go func() {
 		defer close(hbDone)
@@ -879,8 +893,16 @@ func (r *Runner) Handle(ctx context.Context, run *Run) {
 				return
 			case <-t.C:
 				hctx, hc := context.WithTimeout(rctx, 20*time.Second)
-				_, err := r.Client.JSON(hctx, "POST", "/api/v1/runner/runs/"+client.Esc(run.ID)+"/heartbeat", map[string]any{}, nil)
+				var hb struct {
+					ProgressAt    *time.Time `json:"progress_at"`
+					ProgressDoing string     `json:"progress_doing"`
+				}
+				_, err := r.Client.JSON(hctx, "POST", "/api/v1/runner/runs/"+client.Esc(run.ID)+"/heartbeat",
+					map[string]any{"budget_seconds": int(run.budget.Seconds())}, &hb)
 				hc()
+				if err == nil && hb.ProgressAt != nil {
+					run.live.serverReport(*hb.ProgressAt, hb.ProgressDoing)
+				}
 				if client.IsStatus(err, http.StatusConflict) || client.IsStatus(err, http.StatusNotFound) {
 					r.logf("%s: cancelled in Agora; stopping", tag)
 					cancel(errCancelled)
@@ -1177,6 +1199,9 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		}
 		stdout, stderr, runErr := r.runCLI(ctx, inv, env, run)
 		cleanup()
+		if errors.Is(runErr, errStalled) {
+			return nil, runErr
+		}
 		if ctx.Err() != nil {
 			if errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
 				return nil, fmt.Errorf("timed out after %s", r.Timeout)
@@ -1320,9 +1345,18 @@ func (t *tail) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// runCLI runs the CLI until it exits, it stalls (no output and no
+// report_progress for Stall), or Timeout, the backstop, passes.
 func (r *Runner) runCLI(ctx context.Context, inv *Invocation, env []string, run *Run) (stdout []byte, stderr string, err error) {
-	rctx, cancel := context.WithTimeout(ctx, r.Timeout)
+	tctx, cancel := context.WithTimeout(ctx, r.Timeout)
 	defer cancel()
+	rctx, stop := context.WithCancelCause(tctx)
+	defer stop(nil)
+	if run.live == nil {
+		run.live = newLiveness()
+	}
+	run.live.touch()
+	go watchStall(rctx, stop, run.live, r.stall())
 	cmd := exec.CommandContext(rctx, inv.Bin, inv.Args...)
 	cmd.Dir = inv.Dir
 	cmd.Env = append(slices.Clone(env), inv.Env...)
@@ -1335,37 +1369,29 @@ func (r *Runner) runCLI(ctx context.Context, inv *Invocation, env []string, run 
 	if run.filesDir != "" {
 		cmd.Env = append(cmd.Env, "AGORA_FILES_DIR="+run.filesDir)
 	}
-	var out bytes.Buffer
+	out := newStreamSink(run.live, keepFor(run.Agent.Runtime), 64<<20)
 	errTail := &tail{n: 8 << 10}
-	cmd.Stdout = &limitWriter{w: &out, n: 64 << 20}
-	cmd.Stderr = errTail
+	cmd.Stdout = out
+	// Stderr shows progress too (a CLI's own log lines).
+	cmd.Stderr = io.MultiWriter(errTail, touchWriter{run.live})
 	setProcessGroup(cmd)
 	cmd.Cancel = func() error { return killGroup(cmd, syscall.SIGTERM) }
 	cmd.WaitDelay = 10 * time.Second
 	err = cmd.Run()
-	if rctx.Err() != nil && ctx.Err() == nil {
+	if cause := context.Cause(rctx); errors.Is(cause, errStalled) && ctx.Err() == nil {
+		err = cause
+	} else if rctx.Err() != nil && ctx.Err() == nil {
 		err = context.DeadlineExceeded
 	}
 	return out.Bytes(), string(errTail.b), err
 }
 
-type limitWriter struct {
-	w io.Writer
-	n int64
-}
+// touchWriter counts writes as progress.
+type touchWriter struct{ l *liveness }
 
-func (l *limitWriter) Write(p []byte) (int, error) {
-	if l.n <= 0 {
-		return len(p), nil
-	}
-	q := p
-	if int64(len(q)) > l.n {
-		q = q[:l.n]
-	}
-	n, err := l.w.Write(q)
-	l.n -= int64(n)
-	if err != nil {
-		return n, err
+func (t touchWriter) Write(p []byte) (int, error) {
+	if len(p) > 0 {
+		t.l.touch()
 	}
 	return len(p), nil
 }

@@ -1475,6 +1475,9 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
    and draining warning; idle accent. */
 .pill-running, .pill-busy { color: var(--info); background: var(--info-subtle); border-color: var(--info); }
 .pill-queued, .pill-draining, .pill-paused { color: var(--warning); background: var(--warning-subtle); border-color: var(--warning); }
+.pill-overdue { color: var(--warning); background: var(--warning-subtle); border-color: var(--warning); }
+.task-progress { margin: 4px 0 0; font-size: 0.85em; color: var(--text-muted); }
+.run-progress.run-overdue, .task-progress.run-overdue { color: var(--warning); }
 .pill-idle { color: var(--accent); background: var(--accent-subtle); border-color: var(--accent); }
 .pill-offline, .pill-disabled { color: var(--text-muted); background: var(--bg-subtle); border-color: var(--border); }
 .tabs.tabs-page { padding: 0; border-bottom: var(--border-w) solid var(--border); }

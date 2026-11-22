@@ -47,12 +47,13 @@
   </div>
 </main>{{end}}
 
+{{define "run-progress"}}<div class="row-sub run-progress{{if .Overdue}} run-overdue{{end}}" data-run-progress>{{.Line}}{{if .Overdue}} <span class="pill pill-overdue" title="15 minutes or more past its ETA; it is not stopped while it reports progress">overdue</span>{{end}}</div>{{end}}
 {{define "activity-row"}}<li class="agent-row activity-row" data-agent="{{.Handle}}" data-state="{{.State}}">
             {{template "avatar" (av .AvatarURL .Initials true "")}}
             <div class="row-main">
               <div class="row-title"><a href="{{.URL}}">{{.Name}}</a> <span class="mono text-muted text-sm">@{{.Handle}}</span> <span class="pill pill-{{.State}}">{{.State}}</span></div>
               {{if not .Mine}}<div class="row-sub">owned by <span class="mono">@{{.Owner}}</span>{{if .BusyIn}} · in <a class="mono" href="{{.BusyInURL}}">#{{.BusyIn}}</a>{{end}}</div>
-              {{else if .Running}}{{with .Running}}<div class="row-sub">in <a class="mono" href="{{.RoomURL}}">#{{.Room}}</a>{{if .LinkURL}} · <a href="{{.LinkURL}}">{{.LinkLabel}}</a>{{end}} · <code>{{.Trigger}}</code> · started <time datetime="{{.AtISO}}">{{.At}}</time>, <span class="mono">{{.For}}</span> so far{{if .Runner}} · on <strong>{{.Runner}}</strong>{{end}}{{if .Worker}} <span class="pill pill-draining">{{.Worker}}</span>{{end}}</div>{{end}}
+              {{else if .Running}}{{with .Running}}<div class="row-sub">in <a class="mono" href="{{.RoomURL}}">#{{.Room}}</a>{{if .LinkURL}} · <a href="{{.LinkURL}}">{{.LinkLabel}}</a>{{end}} · <code>{{.Trigger}}</code> · started <time datetime="{{.AtISO}}">{{.At}}</time>, <span class="mono">{{.For}}</span> so far{{if .Runner}} · on <strong>{{.Runner}}</strong>{{end}}{{if .Worker}} <span class="pill pill-draining">{{.Worker}}</span>{{end}}</div>{{with .Progress}}{{template "run-progress" .}}{{end}}{{end}}
               {{else if .Queued}}{{with index .Queued 0}}<div class="row-sub">in <a class="mono" href="{{.RoomURL}}">#{{.Room}}</a>{{if .LinkURL}} · <a href="{{.LinkURL}}">{{.LinkLabel}}</a>{{end}} · <code>{{.Trigger}}</code> · waiting <span class="mono">{{.For}}</span>: {{.Waiting}}</div>{{end}}
               {{else if eq .State "offline"}}<div class="row-sub">No runner online. <a href="/agents/runners">Start a runner</a>.</div>
               {{else if eq .State "disabled"}}<div class="row-sub">Disabled: mentions don't wake it.</div>

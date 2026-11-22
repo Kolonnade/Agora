@@ -204,7 +204,9 @@ func claudeMCPConfig(j *Job) (string, error) {
 
 func buildClaude(bin string, j *Job) (*Invocation, error) {
 	inv := &Invocation{Bin: bin, Dir: j.WorkDir}
-	a := []string{"-p", j.Prompt.User, "--output-format", "json"}
+	// stream-json (which needs --verbose with -p) prints an event per step,
+	// so the runner sees progress (0064); the result event is the reply.
+	a := []string{"-p", j.Prompt.User, "--output-format", "stream-json", "--verbose"}
 	if m := strings.TrimSpace(j.Run.Agent.Model); m != "" {
 		a = append(a, "--model", m)
 	}

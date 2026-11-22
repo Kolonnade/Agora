@@ -1364,7 +1364,13 @@ func firstRead(msgs []store.Message, thread bool) *store.Message {
 
 func (a *API) runnerRunHeartbeat(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
-	err := a.st.HeartbeatRun(r.Context(), r.PathValue("id"), p.KeyID)
+	var in struct {
+		BudgetSeconds int `json:"budget_seconds"`
+	}
+	if !decodeOptional(w, r, &in) {
+		return
+	}
+	prog, err := a.st.HeartbeatRun(r.Context(), r.PathValue("id"), p.KeyID, in.BudgetSeconds)
 	if errors.Is(err, store.ErrConflict) {
 		writeErr(w, http.StatusConflict, "conflict", "this run is no longer running here; stop it")
 		return
@@ -1373,7 +1379,11 @@ func (a *API) runnerRunHeartbeat(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	out := map[string]any{"ok": true}
+	if prog != nil {
+		out["progress_at"], out["progress_doing"] = prog.At, prog.Doing
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (a *API) runnerFinish(w http.ResponseWriter, r *http.Request) {

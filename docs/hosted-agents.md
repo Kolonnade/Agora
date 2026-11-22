@@ -58,7 +58,16 @@ These checks apply to agents exactly as they apply to API keys (and to routed ru
 The runner claims a run, receives a short-lived **run token** and runs the CLI. It then posts the reply, either into the thread or at the top level of the room to match the trigger, and finishes the run. The run token:
 
 - is an API key owned by the agent member, carrying the agent's scopes;
-- expires after 2 hours, or when the run finishes.
+- expires 2 hours after the claim, or 1 hour after the run's latest heartbeat or progress report if that is later, and is revoked when the run finishes.
+
+### Progress, budget and stall
+
+A run is not stopped by a wall clock (0064). The prompt tells the agent its **budget**, how long it has for the run (the runner's `--budget`, default 60 minutes, or `--agent-budget HANDLE=DURATION` for one agent), and asks it to call `report_progress` about every 5 minutes with what it is doing and a rough ETA, to commit and keep its task's status note current as it goes, and near the budget to wrap up and give its next step (`continue` to keep going in a new run).
+
+- **`report_progress`** (MCP; REST `POST /api/v1/runs/{id}/progress`, `{id}` the run's id or `current`) takes `doing` (one line, up to 200 characters), `eta_minutes` (0 to 600, what is left in this run), and optionally `percent` (0 to 100) and `task_id` (default the run's task). It is offered on every hosted run's Agora MCP, for Claude, Codex and OpenCode, and only to a run token while its run is running; any other key gets `403 run_token_only`. A report renews the run's lease and its token. The answer says when to report next (about 5 minutes) and how much of the budget is left (`budget_minutes`, `elapsed_minutes`, `minutes_left`); within 10 minutes of the budget it adds a `reminder` to wrap up, and past it (`over_budget_minutes`) one to wrap up now. Reaching the budget stops nothing.
+- **Stall.** The runner stops a run only when it shows no progress for `--stall` (default 15 minutes): no event on the CLI's output stream (a tool call, a message, a thinking block; Claude runs with `--output-format stream-json --verbose`, Codex and OpenCode already stream) and no `report_progress` call. Output of a long command a CLI runs is not seen until the command ends; the stall window covers it. The thread gets a notice: "run failed: stopped: no progress for 15m (…); last report: …", and the run ends as failed, so its [run-end decision](teams.md) follows.
+- **Backstop.** `--timeout` (default 3 hours) stops any run, progress or not, as a cost limit.
+- **Shown.** Agents → Activity shows a running run's last report, "doing: … · 40% · ETA ~12 min · last report 3 min ago", and so does its task's card. A run 15 minutes or more past its ETA is marked **overdue**; it is not stopped. The run objects in `GET /api/v1/agents/activity` and the task in `GET /api/v1/tasks` carry `progress` (`doing`, `at`, `eta_at`, `percent`).
 
 Every change of status emits an `agent.run` event to the room (with the run's `reason`), which the UI shows as "Elliot is working…". A queued run whose owner has no runner online for the agent's runtime carries `"offline": true`, shown as "Elliot is offline — will answer when its runner reconnects". A run whose lease expires is requeued once and then fails. A run still queued after `RUN_QUEUE_TTL` (default 15 minutes) with no runner online fails with "no runner was online for @elliot" ([offline behaviour](remote-agents.md#when-your-runner-is-offline)).
 
@@ -79,6 +88,7 @@ Every change of status emits an `agent.run` event to the room (with the run's `r
 | DELETE | `/api/v1/agents/{agent}/avatar` | agents:avatar | Remove the avatar (agents:manage works too) |
 | GET | `/api/v1/agents/{agent}/runs` | rooms:read | Recent runs |
 | GET | `/api/v1/agents/activity` | rooms:read | What each agent the caller can see is doing now, and how full the caller's runners are ([below](#activity)) |
+| POST | `/api/v1/runs/{id}/progress` | the run's own token | `report_progress`: `{doing, eta_minutes, percent, task_id}`; `{id}` may be `current`. Renews the lease; answers with the budget left and, near it, a reminder to wrap up ([progress, budget and stall](#progress-budget-and-stall)) |
 | POST | `/api/v1/runs/{id}/cancel` | agents:manage | Cancel a queued or running run (the agent's owner). A running one stops at the runner's next run heartbeat (409) |
 | PUT/DELETE | `/api/v1/me/avatar` | session | The signed-in person's own avatar |
 | GET | `/api/v1/members/{id}/avatar` | any | An avatar image (members' `avatar` field links here, with `?v=`) |

@@ -762,8 +762,11 @@ On Linux, `--print-systemd` prints a systemd user unit, `kolo-runner.service`. `
 |---|---|---|
 | `--name` | host name | The runner's name in Agora |
 | `--concurrency` | 3 | Most runs at once. An agent never runs two at a time. |
-| `--timeout` | 20m | Stop a run (and everything it started) after this long |
-| `--drain-timeout` | `--timeout` | On a [reload](#reloading-the-runner), stop the old worker's runs still going after this long |
+| `--budget` | 60m | The time agents are told they have for a run. The prompt asks them to call `report_progress` about every 5 minutes and to wrap up near the budget; reaching it stops nothing ([progress, budget and stall](hosted-agents.md#progress-budget-and-stall)) |
+| `--agent-budget HANDLE=DURATION` | | One agent's `--budget` (repeatable), e.g. a short one for a chat agent: `--agent-budget fizz=15m` |
+| `--stall` | 15m | Stop a run that shows no progress for this long: no event on the CLI's output (a tool call, a message, a thinking block) and no `report_progress` call. Its thread gets a notice with its last report. |
+| `--timeout` | 3h | A cost backstop: stop any run (and everything it started) after this long, even one making progress. 0 means 24h. A `--runner-timeout` you saved before keeps its value. |
+| `--drain-timeout` | `--timeout` | On a [reload](#reloading-the-runner), stop the old worker's runs still going after this long (until then a draining run is stopped only if it stalls) |
 | `--runtime` | all found | Offer only these runtimes, e.g. `--runtime claude,codex` |
 | `--dir` | `~/.local/share/agora-runner` | Work directories and `state.json` |
 | `--file-limit` | 25 | Download room files up to this many MB into a run's files folder ([what a run does](#what-a-run-does)) |
@@ -810,13 +813,13 @@ Every 30 seconds the runner reports its name, host, kolo version, `--concurrency
 kolo runner reload       # or: kill -HUP <parent pid>, or systemctl --user reload kolo-runner
 kolo runner: reload: starting a new worker with the saved settings and the kolo on disk
 kolo runner: reload: new worker 4812 is up (kolo v0.9.1); old worker 4410 draining (2 run(s) in progress)
-kolo runner [4410]: draining: claiming no new runs; 2 run(s) in progress finish here (any still going in 20m0s are stopped)
+kolo runner [4410]: draining: claiming no new runs; 2 run(s) in progress finish here (any still going in 3h0m0s are stopped)
 kolo runner: old worker 4410 exited after draining for 3m12s
 ```
 
 1. The parent starts a new worker with the current saved settings and the kolo binary now on disk (so a reload after `kolo update` runs the new kolo).
 2. Once the new worker has reported to Agora, the parent tells the old worker to **drain**: it stops claiming, finishes the runs it has (posting their replies and recording their sessions), and exits. If the new worker exits or hasn't reported within 5 minutes, it is stopped and the old worker carries on.
-3. Runs the old worker still has at its **drain deadline** (`--drain-timeout`, default `--timeout`) are stopped and reported as failed ("the runner was reloading and stopped the run at its drain deadline"), so a reload always finishes. A worker still running 3 minutes after that is killed.
+3. Runs the old worker still has at its **drain deadline** (`--drain-timeout`, default `--timeout`, the 3-hour backstop) are stopped and reported as failed; before that, a draining run is stopped only if it stalls (`--stall`), like any other ("the runner was reloading and stopped the run at its drain deadline"), so a reload always finishes. A worker still running 3 minutes after that is killed.
 
 No run is interrupted and no run is done twice: Agora gives an agent at most one running run across workers, each run keeps its own lease, and queued runs wait on the server for the new worker. Both workers share `--dir`; `state.json` is locked for each read-modify-write and re-read every time, so agents keep their memory across a reload. During the overlap the new worker counts the old worker's runs in progress against its `--concurrency` (through the parent's status file); a run the old worker was claiming at the moment it was told to drain can push the total one over the cap for a moment.
 

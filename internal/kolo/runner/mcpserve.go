@@ -44,12 +44,18 @@ func (r *Runner) runClient(run *Run) *client.Client {
 // serveMCP starts the run's local MCP server.
 func (r *Runner) serveMCP(ctx context.Context, run *Run, files *runFiles) (*localMCP, error) {
 	c := r.runClient(run)
-	caller := c.Caller()
+	// A report_progress call Agora took counts as progress (0064).
+	caller := progressCaller{Caller: c.Caller(), live: run.live}
 	sctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	scopes, err := mcp.Scopes(sctx, caller, "")
 	cancel()
 	if err != nil {
 		return nil, err
+	}
+	// This is a run: report_progress is offered whatever Agora's /me says
+	// (an Agora from before 0064 answers it with 404).
+	if !slices.Contains(scopes, mcp.RunScope) {
+		scopes = append(scopes, mcp.RunScope)
 	}
 	srv := mcp.BuildWithOptions(caller, scopes, orStr(r.Version, "kolo"), nil)
 	if files != nil && slices.Contains(scopes, "assets:read") {

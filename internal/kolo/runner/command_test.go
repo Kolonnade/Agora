@@ -47,7 +47,7 @@ func TestBuildClaude(t *testing.T) {
 	if a[0] != "-p" || a[1] != j.Prompt.User {
 		t.Errorf("prompt: %q", a[:2])
 	}
-	for flag, want := range map[string]string{"--output-format": "json", "--model": "claude-opus-5-5", "--effort": "high",
+	for flag, want := range map[string]string{"--output-format": "stream-json", "--model": "claude-opus-5-5", "--effort": "high",
 		"--append-system-prompt": j.Prompt.System, "--permission-mode": "dontAsk", "--permission-prompts": "none",
 		"--tools": "Read,Write,Edit,Glob,Grep,Bash,WebFetch,WebSearch,Skill", "--settings": claudeSettings(j, true)} {
 		if v, ok := flagValue(a, flag); !ok || v != want {
@@ -57,7 +57,7 @@ func TestBuildClaude(t *testing.T) {
 	if v, _ := flagValue(a, "--allowedTools"); !strings.Contains(v, "mcp__agora") || !strings.Contains(v, "Bash") {
 		t.Errorf("--allowedTools %q", v)
 	}
-	if !slices.Contains(a, "--strict-mcp-config") || !slices.Contains(a, "--restricted") || slices.Contains(a, "--resume") {
+	if !slices.Contains(a, "--strict-mcp-config") || !slices.Contains(a, "--restricted") || !slices.Contains(a, "--verbose") || slices.Contains(a, "--resume") {
 		t.Errorf("args %q", a)
 	}
 	var cfg struct {

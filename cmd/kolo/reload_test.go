@@ -37,9 +37,21 @@ func TestConfigRunnerFlags(t *testing.T) {
 	if !strings.Contains(ta.out.String(), "flags --allow-host a.example --allow-host b.example --concurrency 5 --timeout 30m --unsandboxed-shell true") {
 		t.Errorf("show:\n%s", ta.out.String())
 	}
+	// The budget and the stall window (0064) are saved like any flag.
+	if code := ta.do("config", "set", "--runner-budget", "45m", "--runner-stall", "10m", "--runner-agent-budget", "fizz=15m"); code != exitOK {
+		t.Fatalf("exit %d: %s", code, ta.errb.String())
+	}
+	file, _ = ta.store.Load()
+	if rs := file.Profiles["default"].Runner; rs.Flags["budget"][0] != "45m" || rs.Flags["stall"][0] != "10m" || rs.Flags["agent-budget"][0] != "fizz=15m" {
+		t.Fatalf("saved %+v", rs.Flags)
+	}
+	if code := ta.do("config", "set", "--runner-unset", "budget", "--runner-unset", "stall", "--runner-unset", "agent-budget"); code != exitOK {
+		t.Fatal(ta.errb.String())
+	}
 	// A setting kolo runner would refuse is refused now, not at the next
 	// reload.
-	for _, bad := range [][]string{{"--runner-concurrency", "0"}, {"--runner-env", "GITHUB_TOKEN"}, {"--runner-timeout", "soon"}, {"--runner-runtime", "gpt"}} {
+	for _, bad := range [][]string{{"--runner-concurrency", "0"}, {"--runner-env", "GITHUB_TOKEN"}, {"--runner-timeout", "soon"}, {"--runner-runtime", "gpt"},
+		{"--runner-budget", "0"}, {"--runner-stall", "soon"}, {"--runner-agent-budget", "fizz"}} {
 		if code := ta.do(append([]string{"config", "set"}, bad...)...); code != exitUsage {
 			t.Errorf("%v: exit %d %s", bad, code, ta.errb.String())
 		}
@@ -165,7 +177,7 @@ func TestRunnerReloadAndStatusCommands(t *testing.T) {
 			o := old
 			o.State, o.DrainStarted = runner.WorkerDraining, &now
 			st.Workers = []runner.WorkerStatus{o, {Pid: 101, State: runner.WorkerActive, Started: now,
-				WorkerInfo: runner.WorkerInfo{Version: "v2", Concurrency: 5, Timeout: "30m0s"}, Runs: []runner.RunInfo{}}}
+				WorkerInfo: runner.WorkerInfo{Version: "v2", Concurrency: 5, Timeout: "3h0m0s", Budget: "1h0m0s", Stall: "15m0s"}, Runs: []runner.RunInfo{}}}
 			_ = runner.WriteStatus(path, st)
 		}()
 		return nil
@@ -174,7 +186,7 @@ func TestRunnerReloadAndStatusCommands(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, ta.errb.String())
 	}
 	out := ta.out.String()
-	if !reflect.DeepEqual(sent, []int{4242}) || !strings.Contains(out, "New worker 101 is up (kolo v2, up to 5 runs, timeout 30m0s)") ||
+	if !reflect.DeepEqual(sent, []int{4242}) || !strings.Contains(out, "New worker 101 is up (kolo v2, up to 5 runs, budget 1h, stall 15m, backstop 3h)") ||
 		!strings.Contains(out, "Old worker 100 is draining: 1 run(s)") {
 		t.Errorf("sent %v, out:\n%s", sent, out)
 	}
@@ -182,7 +194,10 @@ func TestRunnerReloadAndStatusCommands(t *testing.T) {
 		t.Fatal(ta.errb.String())
 	}
 	out = ta.out.String()
-	for _, want := range []string{"kolo runner mac (pid 4242, profile runner", "worker 100  draining  kolo v1", "run run-1234  @elliot in #studio", "worker 101  active  kolo v2, up to 5 runs"} {
+	// A worker from before 0064 shows its timeout; a new one its budget,
+	// stall window and backstop.
+	for _, want := range []string{"kolo runner mac (pid 4242, profile runner", "worker 100  draining  kolo v1, up to 3 runs, timeout 20m", "run run-1234  @elliot in #studio",
+		"worker 101  active  kolo v2, up to 5 runs, budget 1h, stall 15m, backstop 3h"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("status lacks %q:\n%s", want, out)
 		}

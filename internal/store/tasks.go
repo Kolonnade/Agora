@@ -41,6 +41,9 @@ type Task struct {
 	// WorkingSince: the task is claimed by a hosted agent that has a run
 	// queued or running now, since then. Nil when nobody is working it now.
 	WorkingSince *time.Time `json:"working_since"`
+	// Progress is the last report_progress of a run working the task now
+	// (0064), nil when none has reported.
+	Progress *RunProgress `json:"progress,omitempty"`
 	// StatusNote is the latest short note from whoever works the task
 	// (done, next, blocked on what), with who wrote it and when.
 	StatusNote   string     `json:"status_note"`
@@ -77,14 +80,17 @@ const taskSelect = `SELECT t.id, t.team_id, tm.slug, t.room_id, r.slug, t.messag
 	cb.handle, t.due_at, t.created_at, t.updated_at, t.claimed_at, wr.since, t.status_note, t.status_note_at, nb.handle,
 	t.issue, t.review_rounds, t.build_failures, t.merge_commit,
 	pr.key_id::text, CASE WHEN pr.name <> '' THEN pr.name ELSE pr.hostname END, pr.seen_at,
-	(prk.id IS NOT NULL AND prk.revoked_at IS NULL AND (prk.expires_at IS NULL OR prk.expires_at > now())), t.pipeline_move IS NOT NULL
+	(prk.id IS NOT NULL AND prk.revoked_at IS NULL AND (prk.expires_at IS NULL OR prk.expires_at > now())), t.pipeline_move IS NOT NULL,
+	pg.progress_at, COALESCE(pg.progress_doing, ''), pg.progress_eta_at, pg.progress_percent
 	FROM tasks t JOIN teams tm ON tm.id = t.team_id JOIN rooms r ON r.id = t.room_id JOIN members cb ON cb.id = t.created_by
 	LEFT JOIN runners pr ON pr.key_id = t.pipeline_runner_id LEFT JOIN api_keys prk ON prk.id = pr.key_id
 	LEFT JOIN members am ON am.id = t.assignee_member_id LEFT JOIN api_keys ak ON ak.id = t.assignee_key_id
 	LEFT JOIN members cm ON cm.id = t.claimed_member_id LEFT JOIN api_keys ck ON ck.id = t.claimed_key_id
 	LEFT JOIN members nb ON nb.id = t.status_note_by
 	LEFT JOIN LATERAL (SELECT min(COALESCE(x.started_at, x.created_at)) AS since FROM agent_runs x
-		WHERE t.status IN ('claimed', 'changes_requested') AND x.agent_id = t.claimed_member_id AND x.status IN ('queued', 'running')) wr ON true`
+		WHERE t.status IN ('claimed', 'changes_requested') AND x.agent_id = t.claimed_member_id AND x.status IN ('queued', 'running')) wr ON true
+	LEFT JOIN LATERAL (SELECT x.progress_at, x.progress_doing, x.progress_eta_at, x.progress_percent FROM agent_runs x
+		WHERE x.progress_task_id = t.id AND x.status = 'running' AND x.progress_at IS NOT NULL ORDER BY x.progress_at DESC LIMIT 1) pg ON true`
 
 func (s *Store) tasksWhere(ctx context.Context, q querier, where string, args ...any) ([]Task, error) {
 	rows, err := q.Query(ctx, taskSelect+` WHERE `+where+` ORDER BY t.created_at DESC`, args...)
@@ -96,9 +102,14 @@ func (s *Store) tasksWhere(ctx context.Context, q querier, where string, args ..
 		var hid, hname *string
 		var hseen *time.Time
 		var hlive, moving bool
+		var pAt, pETA *time.Time
+		var pDoing string
+		var pPct *int
 		err := r.Scan(&t.ID, &t.TeamID, &t.Team, &t.RoomID, &t.Room, &t.MessageID, &t.Title, &t.Body, &t.Status, &t.Assignee, &t.ClaimedBy, &t.CreatedBy, &t.DueAt, &t.CreatedAt, &t.UpdatedAt,
 			&t.ClaimedAt, &t.WorkingSince, &t.StatusNote, &t.StatusNoteAt, &t.StatusNoteBy,
-			&t.Issue, &t.ReviewRounds, &t.BuildFailures, &t.MergeCommit, &hid, &hname, &hseen, &hlive, &moving)
+			&t.Issue, &t.ReviewRounds, &t.BuildFailures, &t.MergeCommit, &hid, &hname, &hseen, &hlive, &moving,
+			&pAt, &pDoing, &pETA, &pPct)
+		t.Progress = progressOf(pAt, pDoing, pETA, pPct)
 		if hid != nil {
 			t.PipelineRunner = &TaskRunner{ID: *hid, Online: hlive && hseen != nil && time.Since(*hseen) < RunnerFresh, Moving: moving}
 			if hname != nil {

@@ -104,6 +104,21 @@ type callerInfo struct {
 	scopes []string
 	label  string
 	handle string
+	// runID is set for a hosted agent's run token while its run runs.
+	runID string
+}
+
+// RunScope is not a scope a key can hold: the tools that need it
+// (report_progress) are offered only to a run token while its run is
+// running (0064).
+const RunScope = "run"
+
+// withRun adds RunScope to a run token's scopes.
+func (ci *callerInfo) withRun() []string {
+	if ci.runID == "" {
+		return ci.scopes
+	}
+	return append(append([]string(nil), ci.scopes...), RunScope)
 }
 
 // Server serves MCP over Streamable HTTP for requests carrying an API key.
@@ -126,7 +141,7 @@ func (s *Server) Handler() http.Handler {
 		if ci == nil {
 			return nil
 		}
-		return Build(s.caller, ci.scopes, s.version)
+		return Build(s.caller, ci.withRun(), s.version)
 	}, &sdk.StreamableHTTPOptions{
 		Stateless:    true,
 		JSONResponse: true,
@@ -165,6 +180,7 @@ func whoami(ctx context.Context, c Caller, auth string) (*callerInfo, int, error
 		Key *struct {
 			Label  string   `json:"label"`
 			Scopes []string `json:"scopes"`
+			RunID  string   `json:"run_id"`
 		} `json:"key"`
 	}
 	if err := json.Unmarshal(body, &me); err != nil {
@@ -173,10 +189,11 @@ func whoami(ctx context.Context, c Caller, auth string) (*callerInfo, int, error
 	if me.Key == nil {
 		return nil, http.StatusUnauthorized, fmt.Errorf("mcp: not an API key")
 	}
-	return &callerInfo{auth: auth, scopes: me.Key.Scopes, label: me.Key.Label, handle: me.Member.Handle}, status, nil
+	return &callerInfo{auth: auth, scopes: me.Key.Scopes, label: me.Key.Label, handle: me.Member.Handle, runID: me.Key.RunID}, status, nil
 }
 
-// Scopes fetches the scopes of a key, for kolo mcp.
+// Scopes fetches the scopes of a key, for kolo mcp and a run's local MCP
+// server; a running run's token also gets RunScope.
 func Scopes(ctx context.Context, c Caller, auth string) ([]string, error) {
 	ci, status, err := whoami(ctx, c, auth)
 	if err != nil {
@@ -185,7 +202,7 @@ func Scopes(ctx context.Context, c Caller, auth string) ([]string, error) {
 	if status != http.StatusOK {
 		return nil, fmt.Errorf("mcp: whoami returned %d", status)
 	}
-	return ci.scopes, nil
+	return ci.withRun(), nil
 }
 
 // Build returns an MCP server with the tools scopes allow. The tool handlers

@@ -129,7 +129,8 @@ func TestMCPToolsFilteredByScope(t *testing.T) {
 	if slices.Contains(got, "create_room") || slices.Contains(got, "delete_room") || slices.Contains(got, "update_room") || !slices.Contains(got, "post_message") {
 		t.Fatalf("agent tools %v", got)
 	}
-	if got = toolNames(t, connect(t, e, full)); len(got) != len(mcp.Tools()) {
+	// Every tool but report_progress, which only a run token gets (0064).
+	if got = toolNames(t, connect(t, e, full)); len(got) != len(mcp.Tools())-1 || slices.Contains(got, "report_progress") {
 		t.Fatalf("full key sees %d of %d tools", len(got), len(mcp.Tools()))
 	}
 	// Instructions carry the safety guidance.

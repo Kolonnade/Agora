@@ -325,6 +325,7 @@ type taskView struct {
 	// ("Working now", "Claimed 10:02, idle"); StatusNote and NoteMeta are
 	// its latest status note and who wrote it when.
 	Working            string
+	Progress           *progressView // the working run's last report (0064)
 	StatusNote, NoteBy string
 	NoteMeta           string
 	// ShortID is the id's first 8 characters, as kolo shows it. Words and
@@ -657,6 +658,9 @@ func (u *UI) taskView(v *viewer, rc *roomContext, t store.Task, _ bool) taskView
 		case t.ClaimedAt != nil:
 			tv.Working = "Claimed " + when(t.ClaimedAt.In(v.Loc), now) + ", not working now"
 		}
+	}
+	if t.Progress != nil && !tv.Closed {
+		tv.Progress = progressViewOf(t.Progress, v.Now)
 	}
 	if note := strings.TrimSpace(t.StatusNote); note != "" {
 		tv.StatusNote = note

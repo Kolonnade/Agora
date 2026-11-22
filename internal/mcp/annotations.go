@@ -55,6 +55,7 @@ var writeTools = map[string]bool{
 	"remove_agent_profile": true,
 	"remove_room_member":   true,
 	"reply":                true,
+	"report_progress":      true,
 	"restore_room":         true,
 	"retire_room":          true,
 	"run_session_action":   true,

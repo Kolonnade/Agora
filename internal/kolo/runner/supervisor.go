@@ -250,7 +250,7 @@ func (s *Supervisor) Run(ctx context.Context, reload <-chan struct{}) error {
 				old.st.DrainStarted = &now
 				dt, _ := time.ParseDuration(old.st.DrainTimeout)
 				if dt <= 0 {
-					dt = 20 * time.Minute
+					dt = DefaultTimeout
 				}
 				old.killAt = time.Now().Add(dt + killGrace)
 				s.logf("reload: new worker %d is up (kolo %s); old worker %d draining (%d run(s) in progress)", w.p.Pid(), w.st.Version, old.p.Pid(), len(old.st.Runs))

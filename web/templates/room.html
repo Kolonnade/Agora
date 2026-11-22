@@ -109,6 +109,7 @@
           {{if .Due}}<span>{{.Due}}</span>{{end}}
           {{if .Working}}<span>{{.Working}}</span>{{end}}
         </div>
+        {{with .Progress}}<p class="task-progress{{if .Overdue}} run-overdue{{end}}" data-task-progress>{{.Line}}{{if .Overdue}} <span class="pill pill-overdue" title="15 minutes or more past its ETA; it is not stopped while it reports progress">overdue</span>{{end}}</p>{{end}}
         {{if .StatusNote}}<p class="task-note"><span class="task-note-label">Status:</span> {{.StatusNote}}{{if .NoteMeta}} <span class="text-muted">· {{if .NoteBy}}{{.NoteBy}}, {{end}}{{.NoteMeta}}</span>{{end}}</p>{{end}}
         {{if .Claimable}}<form class="task-card-actions" method="post" action="{{.Action}}"><input type="hidden" name="next" value="{{.Next}}"><button class="btn btn-sm" type="submit">Claim</button></form>{{end}}
       </div>{{end}}

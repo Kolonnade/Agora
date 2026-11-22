@@ -60,6 +60,47 @@ type activityRunView struct {
 	// Next and Decision are a task run's next step and what Agora did
 	// when it ended, with why (0060): "continue", "woke the PM (…)".
 	Next, Decision string
+	// Progress is a running run's last report (0064).
+	Progress *progressView
+}
+
+// progressView is a running run's last report_progress (0064), on the
+// activity page and the task card.
+type progressView struct {
+	// Line is "doing: … · ETA ~12 min · last report 3 min ago".
+	Line string
+	// Overdue: 15 minutes or more past its ETA. Shown, never stopped.
+	Overdue bool
+}
+
+// minutes is a duration in whole minutes, at least 1, for the progress
+// line: "3 min".
+func minutes(d time.Duration) string {
+	return strconv.Itoa(max(1, int((d+30*time.Second)/time.Minute))) + " min"
+}
+
+func progressViewOf(p *store.RunProgress, now time.Time) *progressView {
+	if p == nil {
+		return nil
+	}
+	parts := []string{"doing: " + p.Doing}
+	if p.Percent != nil {
+		parts = append(parts, strconv.Itoa(*p.Percent)+"%")
+	}
+	if p.ETAAt != nil {
+		if left := p.ETAAt.Sub(now); left > 0 {
+			parts = append(parts, "ETA ~"+minutes(left))
+		} else {
+			parts = append(parts, "ETA passed "+minutes(-left)+" ago")
+		}
+	}
+	ago := now.Sub(p.At)
+	if ago < time.Minute {
+		parts = append(parts, "last report just now")
+	} else {
+		parts = append(parts, "last report "+minutes(ago)+" ago")
+	}
+	return &progressView{Line: strings.Join(parts, " · "), Overdue: p.Overdue(now)}
 }
 
 // endActions says what Agora did when a task run ended (0060).
@@ -146,7 +187,7 @@ func span(d time.Duration) string {
 func runView(x store.ActivityRun, now time.Time) activityRunView {
 	v := activityRunView{ID: x.ID, Room: x.Room.Slug, RoomURL: "/r/" + url.PathEscape(x.Room.Slug), Trigger: x.Reason,
 		Runner: x.Runner, Waiting: waitText(x.Waiting), Result: x.Result, ResultIsFailure: x.Result == "failed",
-		Next: x.NextStep, Decision: decisionText(x)}
+		Next: x.NextStep, Decision: decisionText(x), Progress: progressViewOf(x.Progress, now)}
 	switch {
 	case x.ThreadID != nil:
 		v.LinkURL, v.LinkLabel = v.RoomURL+"/t/"+url.PathEscape(*x.ThreadID), "thread"

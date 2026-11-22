@@ -5,11 +5,11 @@
 ## Status
 
 ```
-kolo runner status [--json]     # parent pid/uptime, workers (active | starting | draining), runs in progress
+kolo runner status [--json]     # parent pid/uptime, workers (active | starting | draining), budget/stall/backstop, runs in progress
 kolo config show                # saved runner flags per profile, e.g. "flags --concurrency 10 --pipeline true"
 ```
 
-During a reload you'll briefly see two workers: the old one `draining` ("runs still going in 19m54s are stopped") and the new one `active`. When the old one's runs finish it exits.
+During a reload you'll briefly see two workers: the old one `draining` ("runs still going in 2h59m54s are stopped") and the new one `active`. When the old one's runs finish it exits.
 
 ## Change settings without interrupting runs
 
@@ -25,7 +25,10 @@ Common settings (all are `kolo runner` flags; `kolo help runner` lists them):
 | Flag | Meaning | Ask first? |
 |---|---|---|
 | `concurrency N` | runs at once on this computer (default 3) | no |
-| `timeout 20m` | one run's limit | no |
+| `budget 60m` | the time agents are told they have per run; they `report_progress` every ~5 min and wrap up near it (nothing is stopped at the budget) | no |
+| `agent-budget HANDLE=D` | one agent's budget (repeatable) | no |
+| `stall 15m` | stop a run with no CLI output and no `report_progress` for this long | no |
+| `timeout 3h` | cost backstop: stops any run after this long | no |
 | `drain-timeout D` | how long a draining worker may finish runs (default: timeout) | no |
 | `runtime claude,codex,opencode` | which CLIs to serve | no |
 | `tool-preset npm,pip,go,cargo,gem,brew\|all` | writable per-agent caches + registry hosts for those tools | yes (network) |

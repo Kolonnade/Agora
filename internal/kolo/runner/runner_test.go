@@ -74,6 +74,9 @@ type fake struct {
 	// does; gitClaims are git_status claims to hand out first.
 	legacyClaim bool
 	gitClaims   []map[string]any
+	// hbProgress is added to run heartbeat answers: the run's last
+	// report_progress, as Agora returns it (0064).
+	hbProgress map[string]any
 }
 
 // fakeFile is an asset the fake serves: its metadata, its bytes, and an
@@ -206,7 +209,13 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 409, map[string]any{"error": map[string]string{"code": "conflict", "message": "cancelled"}})
 			return
 		}
-		writeJSON(w, 200, map[string]any{"lease_seconds": 120})
+		ans := map[string]any{"lease_seconds": 120}
+		f.mu.Lock()
+		maps.Copy(ans, f.hbProgress)
+		f.mu.Unlock()
+		writeJSON(w, 200, ans)
+	case r.Method == "POST" && strings.HasPrefix(p, "/api/v1/runs/") && strings.HasSuffix(p, "/progress"):
+		writeJSON(w, 200, map[string]any{"ok": true, "next_report_in_minutes": 5, "note": "Noted. Next report in about 5 minutes."})
 	case strings.HasSuffix(p, "/finish"):
 		f.mu.Lock()
 		delete(f.running, strings.TrimSuffix(strings.TrimPrefix(p, "/api/v1/runner/runs/"), "/finish"))

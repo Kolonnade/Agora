@@ -838,18 +838,35 @@ func (s *Store) ClaimRun(ctx context.Context, runnerKeyID, ownerID string, runti
 	return out, err
 }
 
-// HeartbeatRun extends a running run's lease. A run that is no longer
-// running (cancelled, or failed after its lease ran out) is ErrConflict.
-func (s *Store) HeartbeatRun(ctx context.Context, runID, runnerKeyID string) error {
-	tag, err := s.Pool.Exec(ctx, `UPDATE agent_runs SET lease_until = now() + make_interval(secs => $3)
-		WHERE id = $1 AND runner_key_id = $2 AND status = 'running'`, runID, runnerKeyID, int(LeaseFor.Seconds()))
+// HeartbeatRun extends a running run's lease, and its token's life by
+// RunTokenTTL, so a long run keeps a working token (0064). budgetSeconds,
+// when positive, is the budget the runner gave the agent. It returns the
+// run's last progress report (nil when none), which the runner counts as
+// progress. A run that is no longer running (cancelled, or failed after
+// its lease ran out) is ErrConflict.
+func (s *Store) HeartbeatRun(ctx context.Context, runID, runnerKeyID string, budgetSeconds int) (*RunProgress, error) {
+	var at, eta *time.Time
+	var doing string
+	var tok *string
+	var pcti *int
+	err := s.Pool.QueryRow(ctx, `UPDATE agent_runs SET lease_until = now() + make_interval(secs => $3),
+			budget_seconds = CASE WHEN $4 > 0 THEN $4 ELSE budget_seconds END
+		WHERE id = $1 AND runner_key_id = $2 AND status = 'running'
+		RETURNING progress_at, progress_doing, progress_eta_at, progress_percent, token_key_id::text`,
+		runID, runnerKeyID, int(LeaseFor.Seconds()), max(0, min(budgetSeconds, 7*24*3600))).Scan(&at, &doing, &eta, &pcti, &tok)
+	if err == pgx.ErrNoRows {
+		return nil, ErrConflict
+	}
 	if err != nil {
-		return notFound(err)
+		return nil, notFound(err)
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrConflict
+	if tok != nil {
+		if _, err := s.Pool.Exec(ctx, `UPDATE api_keys SET expires_at = GREATEST(expires_at, now() + make_interval(secs => $2))
+			WHERE id = $1 AND revoked_at IS NULL`, *tok, int(RunTokenTTL.Seconds())); err != nil {
+			return nil, err
+		}
 	}
-	return nil
+	return progressOf(at, doing, eta, pcti), nil
 }
 
 // FinishRun records a run's outcome and revokes its token.

@@ -204,7 +204,7 @@ func waitReloaded(a *app, pid int, since time.Time, limit time.Duration) error {
 		}
 		switch {
 		case fresh != nil && fresh.State == runner.WorkerActive:
-			a.printf("New worker %d is up (kolo %s, up to %d runs, timeout %s).\n", fresh.Pid, fresh.Version, fresh.Concurrency, fresh.Timeout)
+			a.printf("New worker %d is up (kolo %s, up to %d runs, %s).\n", fresh.Pid, fresh.Version, fresh.Concurrency, timesLine(fresh.WorkerInfo))
 			for _, w := range st.Workers {
 				if w.State == runner.WorkerDraining {
 					a.printf("Old worker %d is draining: %d run(s) in progress finish there, then it exits.\n", w.Pid, len(w.Runs))
@@ -264,7 +264,7 @@ func runnerStatus(a *app, args []string) error {
 		}
 		a.printf(", up %s)\n  %s\n", now.Sub(p.Started).Round(time.Second), p.Exe)
 		for _, w := range p.Workers {
-			a.printf("  worker %d  %s  kolo %s, up to %d runs, timeout %s", w.Pid, w.State, orDefault(w.Version, "?"), w.Concurrency, orDefault(w.Timeout, "?"))
+			a.printf("  worker %d  %s  kolo %s, up to %d runs, %s", w.Pid, w.State, orDefault(w.Version, "?"), w.Concurrency, timesLine(w.WorkerInfo))
 			if w.Settings != "" {
 				a.printf(", %s", w.Settings)
 			}
@@ -310,4 +310,30 @@ func savedFlagsString(m map[string][]string) string {
 		}
 	}
 	return strings.Join(parts, " ")
+}
+
+// timesLine is a worker's budget, stall window and backstop (0064):
+// "budget 1h, stall 15m, backstop 3h". A worker from before 0064 reports
+// only its timeout.
+func timesLine(w runner.WorkerInfo) string {
+	if w.Budget == "" && w.Stall == "" {
+		return "timeout " + orDefault(durText(w.Timeout), "?")
+	}
+	return "budget " + orDefault(durText(w.Budget), "?") + ", stall " + orDefault(durText(w.Stall), "?") + ", backstop " + orDefault(durText(w.Timeout), "?")
+}
+
+// durText shows a duration string without zero units: 1h0m0s is 1h.
+func durText(s string) string {
+	d, err := time.ParseDuration(s)
+	if err != nil || d <= 0 {
+		return s
+	}
+	out := d.String()
+	if strings.HasSuffix(out, "m0s") {
+		out = strings.TrimSuffix(out, "0s")
+	}
+	if strings.HasSuffix(out, "h0m") {
+		out = strings.TrimSuffix(out, "0m")
+	}
+	return out
 }

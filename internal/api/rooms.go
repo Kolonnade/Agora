@@ -28,8 +28,15 @@ func (a *API) me(w http.ResponseWriter, r *http.Request) {
 		for i, s := range p.Scopes {
 			sc[i] = string(s)
 		}
-		out["key"] = map[string]any{"id": p.KeyID, "label": p.KeyLabel, "scopes": sc, "room_ids": p.RoomIDs,
+		key := map[string]any{"id": p.KeyID, "label": p.KeyLabel, "scopes": sc, "room_ids": p.RoomIDs,
 			"mention": "@" + p.Handle + "/" + p.KeyLabel}
+		if p.IsAgent() {
+			// A run token says its run (0064): report_progress is for it.
+			if id, err := a.st.RunningRunForToken(r.Context(), p.KeyID); err == nil && id != "" {
+				key["run_id"] = id
+			}
+		}
+		out["key"] = key
 	}
 	writeJSON(w, http.StatusOK, out)
 }

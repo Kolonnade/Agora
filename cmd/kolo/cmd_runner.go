@@ -22,7 +22,8 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/update"
 )
 
-const helpRunner = `usage: kolo runner [--profile name] [--name NAME] [--concurrency 3] [--timeout 20m]
+const helpRunner = `usage: kolo runner [--profile name] [--name NAME] [--concurrency 3]
+                   [--budget 60m] [--agent-budget HANDLE=DURATION ...] [--stall 15m] [--timeout 3h]
                    [--drain-timeout DURATION] [--dir DIR]
                    [--runtime claude,codex,opencode]
                    [--session-turns 20] [--session-chars 200000]
@@ -50,7 +51,8 @@ kolo-runner) starts a new worker with the saved settings and the kolo on
 disk; once it has reported to Agora, the old worker drains: it stops
 claiming, finishes its runs in progress and exits. No run is interrupted.
 Runs the draining worker still has after --drain-timeout (default:
---timeout) are stopped and reported. Restarting the service instead
+--timeout, the backstop) are stopped and reported; until then a draining
+run is stopped only if it stalls. Restarting the service instead
 (launchctl kickstart, systemctl restart, kolo update --restart) stops runs
 in progress. Save settings with kolo config set --runner-NAME VALUE (any
 flag here but --workspace, --workspace-for, --workspace-deny,
@@ -76,8 +78,18 @@ and models) every 30s, long-polls for runs, and for each run:
      posts the final answer as the agent and finishes the run. An answer of
      NO_REPLY posts nothing.
 
-An agent runs one run at a time; --concurrency bounds all runs. A run is
-stopped after --timeout, or when it is cancelled in Agora. CLI sessions are
+An agent runs one run at a time; --concurrency bounds all runs.
+
+Time. An agent is told it has --budget (default 60m; --agent-budget
+elliot=20m for one agent, e.g. a chat agent) for a run, and to call
+report_progress about every 5 minutes with what it is doing and an ETA.
+The budget stops nothing: near it, and past it, report_progress asks the
+agent to wrap up and give its next step. A run is stopped when it makes
+no progress for --stall (default 15m): no event on the CLI's output (a
+tool call, a message, a thinking block) and no report_progress call; its
+thread gets a notice with its last report. --timeout (default 3h) is a
+cost backstop that stops any run; 0 means 24h. A run is also stopped
+when it is cancelled in Agora. CLI sessions are
 kept per task, for runs on a task (assigned, or in its thread), and per
 agent and room for other runs (state.json in --dir), so agents remember
 earlier turns of the same work. Attachments of the triggering message are
@@ -204,6 +216,8 @@ can do on this computer.
 // runnerOpts are kolo runner's flags.
 type runnerOpts struct {
 	name, timeout, drainTimeout, dir, workspace *string
+	budget, stall                               *string
+	agentBudget                                 list
 	concurrency, sessTurns, sessChars           *int
 	fileLimit, filesLimit                       *int
 	noFullFromOthers, unsandboxed, codexNet     *bool
@@ -219,11 +233,13 @@ type runnerOpts struct {
 	brokerCmds, toolPresets                     list
 
 	// Checked and derived values (check).
-	to, drainTo time.Duration
-	only        []string
-	agentEnvMap map[string][]string
-	brokerCmd   []runner.BrokerCommand
-	presets     []string
+	to, drainTo     time.Duration
+	budgetD, stallD time.Duration
+	budgetFor       map[string]time.Duration
+	only            []string
+	agentEnvMap     map[string][]string
+	brokerCmd       []runner.BrokerCommand
+	presets         []string
 }
 
 func newRunnerFlags() (*flags, *runnerOpts) {
@@ -231,7 +247,10 @@ func newRunnerFlags() (*flags, *runnerOpts) {
 	o := &runnerOpts{}
 	o.name = f.String("name", "", "runner name shown in Agora (default: host name)")
 	o.concurrency = f.Int("concurrency", 3, "most runs at once")
-	o.timeout = f.String("timeout", "20m", "stop a run after this long")
+	o.timeout = f.String("timeout", "3h", "a cost backstop: stop any run after this long, even one making progress")
+	o.budget = f.String("budget", "60m", "the time agents are told they have for a run; reaching it stops nothing, report_progress asks them to wrap up")
+	f.Var(&o.agentBudget, "agent-budget", "HANDLE=DURATION: this agent's --budget (repeatable)")
+	o.stall = f.String("stall", "15m", "stop a run that shows no progress (no CLI output, no report_progress) for this long")
 	o.drainTimeout = f.String("drain-timeout", "", "on reload, stop the old worker's runs still going after this long (default: --timeout)")
 	o.sessTurns = f.Int("session-turns", runner.DefaultSessionTurns, "start a fresh CLI session for an agent in a room after this many turns (0: never)")
 	o.sessChars = f.Int("session-chars", runner.DefaultSessionChars, "start a fresh CLI session once the prompts and replies of one have reached this many characters (0: never)")
@@ -319,6 +338,22 @@ func (o *runnerOpts) check() error {
 	}
 	if o.drainTo, err = parseTimeout(*o.drainTimeout); err != nil {
 		return usagef("--drain-timeout: %v", err)
+	}
+	if o.budgetD, err = parseTimeout(*o.budget); err != nil || o.budgetD <= 0 {
+		return usagef("--budget %q: a duration such as 60m", *o.budget)
+	}
+	if o.stallD, err = parseTimeout(*o.stall); err != nil || o.stallD <= 0 {
+		return usagef("--stall %q: a duration such as 15m", *o.stall)
+	}
+	o.budgetFor = map[string]time.Duration{}
+	for _, kv := range o.agentBudget {
+		h, v, ok := strings.Cut(kv, "=")
+		h = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(h), "@"))
+		d, derr := parseTimeout(v)
+		if !ok || h == "" || derr != nil || d <= 0 {
+			return usagef("--agent-budget %q: want HANDLE=DURATION, such as elliot=20m", kv)
+		}
+		o.budgetFor[h] = d
 	}
 	o.only = nil
 	for _, v := range o.rts {
@@ -543,6 +578,9 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 		Version:        versionString(),
 		Concurrency:    *o.concurrency,
 		Timeout:        o.to,
+		Budget:         o.budgetD,
+		BudgetFor:      o.budgetFor,
+		Stall:          o.stallD,
 		DrainTimeout:   o.drainTo,
 		SessionTurns:   *o.sessTurns,
 		SessionChars:   *o.sessChars,
@@ -656,7 +694,7 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 			rts = append(rts, s)
 		}
 		link.Attach(r, runner.WorkerInfo{Version: r.Version, Concurrency: r.Concurrency, Timeout: r.Timeout.String(),
-			DrainTimeout: dt.String(), Settings: strings.Join(rts, ", "), Flags: nd})
+			DrainTimeout: dt.String(), Budget: r.Budget.String(), Stall: r.Stall.String(), Settings: strings.Join(rts, ", "), Flags: nd})
 	}
 	for _, h := range slices.Sorted(maps.Keys(agentEnvMap)) {
 		var names []string
@@ -722,7 +760,7 @@ func settingsLine(nd map[string][]string) string {
 	rest := map[string][]string{}
 	for n, v := range nd {
 		switch n {
-		case "concurrency", "timeout", "runtime", "workspace", "outer-sandbox":
+		case "concurrency", "timeout", "budget", "stall", "runtime", "workspace", "outer-sandbox":
 			continue
 		}
 		rest[n] = v

@@ -15,6 +15,12 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// ReportProgressDescription is report_progress's description (0064).
+const ReportProgressDescription = "Hosted agent runs only: report what you are doing and a rough ETA, about every 5 minutes while you work. " +
+	"It keeps your run alive (a run that shows no progress for a while is stopped) and shows on the Agents activity page and the task card. " +
+	"The answer says how much of your run's budget is left, and near the end asks you to wrap up: commit, keep the task's status note current, " +
+	"and give your next step (continue to keep going)."
+
 // ToolInfo describes a tool for llms.txt.
 type ToolInfo struct {
 	Name, Summary, Scope string
@@ -650,6 +656,26 @@ func init() {
 				b["assignee"] = *in.Assignee
 			}
 			return "PATCH", "/api/v1/tasks/" + esc(in.TaskID), b, need("task_id", in.TaskID)
+		})
+	type reportProgress struct {
+		Doing      string `json:"doing" jsonschema:"one short line on what you are doing now, up to 200 characters"`
+		ETAMinutes int    `json:"eta_minutes" jsonschema:"a rough estimate of the minutes left in this run, 0 to 600"`
+		Percent    *int   `json:"percent,omitempty" jsonschema:"optional: how far along the work is, 0 to 100"`
+		TaskID     string `json:"task_id,omitempty" jsonschema:"the task you are working on (default: this run's task)"`
+	}
+	passthrough("report_progress", ReportProgressDescription, RunScope,
+		func(in reportProgress) (string, string, any, error) {
+			if strings.TrimSpace(in.Doing) == "" {
+				return "", "", nil, fmt.Errorf("doing is required: one short line on what you are doing now")
+			}
+			b := map[string]any{"doing": in.Doing, "eta_minutes": in.ETAMinutes}
+			if in.Percent != nil {
+				b["percent"] = *in.Percent
+			}
+			if in.TaskID != "" {
+				b["task_id"] = in.TaskID
+			}
+			return "POST", "/api/v1/runs/current/progress", b, nil
 		})
 	type moveTask struct {
 		TaskID string `json:"task_id"`

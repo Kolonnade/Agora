@@ -130,7 +130,8 @@ func newDoctorFixture(t *testing.T) *doctorFixture {
 		},
 		parents: func() ([]runner.ParentStatus, error) {
 			return []runner.ParentStatus{{Pid: 10, Name: "studio", Profile: "", Workers: []runner.WorkerStatus{{Pid: 11, State: runner.WorkerActive,
-				WorkerInfo: runner.WorkerInfo{Version: versionString(), Concurrency: 3, Flags: map[string][]string{"pipeline": {"true"}}}}}}}, nil
+				WorkerInfo: runner.WorkerInfo{Version: versionString(), Concurrency: 3, Timeout: "3h0m0s", Budget: "1h0m0s", Stall: "15m0s",
+					Flags: map[string][]string{"pipeline": {"true"}}}}}}}, nil
 		},
 		check: func(context.Context, *http.Client, string) (*update.Status, error) {
 			return &update.Status{Have: "a", Want: "a"}, nil
@@ -191,6 +192,10 @@ func TestDoctorFindings(t *testing.T) {
 	code, fs := x.run(t)
 	if code != 1 {
 		t.Errorf("exit %d, want 1", code)
+	}
+	// The runner's budget, stall window and backstop (0064).
+	if rf := find(fs, "runner", statusOK); rf == nil || !strings.Contains(rf.Message, "budget 1h, stall 15m, backstop 3h") {
+		t.Errorf("runner finding %+v", rf)
 	}
 	ap := find(fs, "approval", statusFail)
 	if ap == nil || !ap.NeedsApproval || ap.Fix != "read .agora/config.json and its scripts with the owner, then: kolo broker allow "+x.repo {
