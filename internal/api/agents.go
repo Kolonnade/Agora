@@ -788,21 +788,13 @@ func (a *API) readAvatar(w http.ResponseWriter, r *http.Request) ([]byte, bool) 
 }
 
 // avatarAgent loads the agent whose avatar the caller may change. The route
-// needs agents:avatar (or agents:manage, which includes it). With
-// agents:manage the usual rules apply (managedAgent). With agents:avatar
-// alone, a person's key covers the agents the person owns, and an agent's
-// key or run token covers only that agent itself, never a sibling (0047).
+// needs agents:avatar (or agents:manage, which includes it). Either way the
+// agent must belong to the same person as the caller (managedAgent): a
+// person's key covers the agents they own, and an agent's key or run token
+// covers itself and its owner's other agents (0047, widened by offwhite on
+// 2026-11-22), never another owner's agents or a person's avatar.
 func (a *API) avatarAgent(w http.ResponseWriter, r *http.Request) (store.Agent, bool) {
-	ag, ok := a.managedAgent(w, r)
-	if !ok {
-		return ag, false
-	}
-	p := principal(r)
-	if p.IsAgent() && ag.ID != p.MemberID && !p.Has(authz.AgentsManage) {
-		writeErr(w, http.StatusForbidden, "forbidden", "with agents:avatar an agent can only change its own avatar; changing another agent's needs agents:manage")
-		return ag, false
-	}
-	return ag, true
+	return a.managedAgent(w, r)
 }
 
 func (a *API) setAgentAvatar(w http.ResponseWriter, r *http.Request) {

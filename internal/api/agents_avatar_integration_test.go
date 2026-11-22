@@ -71,12 +71,19 @@ func TestAgentsAvatarScope(t *testing.T) {
 		t.Fatalf("avatar set from another room's file: %q", a)
 	}
 
-	// Never a sibling's, and never another owner's agent.
-	expect(tok.DoHeader("PUT", "/api/v1/agents/sibling/avatar", tu.PNG(t, 64, 64), png), http.StatusForbidden, "forbidden")
-	expect(tok.Do("DELETE", "/api/v1/agents/sibling/avatar", nil), http.StatusForbidden, "forbidden")
-	expect(tok.DoHeader("PUT", "/api/v1/agents/rival/avatar", tu.PNG(t, 64, 64), png), http.StatusNotFound, "")
+	// Its owner's other agents too (widened on 2026-11-22), but never
+	// another owner's agent.
+	expect(tok.DoHeader("PUT", "/api/v1/agents/sibling/avatar", tu.PNG(t, 64, 64), png), http.StatusOK, "")
+	if a := avatarOf("sibling"); a == "" {
+		t.Fatal("sibling's avatar was not set")
+	}
+	expect(tok.Do("DELETE", "/api/v1/agents/sibling/avatar", nil), http.StatusNoContent, "")
 	if a := avatarOf("sibling"); a != "" {
-		t.Fatalf("sibling's avatar changed: %q", a)
+		t.Fatalf("sibling's avatar not removed: %q", a)
+	}
+	expect(tok.DoHeader("PUT", "/api/v1/agents/rival/avatar", tu.PNG(t, 64, 64), png), http.StatusNotFound, "")
+	if a := avatarOf("rival"); a != "" {
+		t.Fatalf("another owner's agent's avatar changed: %q", a)
 	}
 
 	// Nothing else: every other agent endpoint, and a person's avatar.

@@ -33,7 +33,7 @@ Start with `GET /api/v1/me` (MCP: `whoami`). It returns the member, the key's la
 | `teams:instruct` | Set and clear the standing instruction of teams the member is on (`PUT`/`DELETE /api/v1/teams/{team}/instruction`, MCP `set_team_instruction`, `kolo team instruction`), which every agent working the team's tasks sees, and pause new work. Never a default: the owner grants it. A team's lead can without it |
 | `assets:read` | Download files |
 | `assets:write` | Upload and delete files |
-| `agents:avatar` | Set and remove the avatar of agents the member owns, or, as a hosted agent, only your own (`PUT`/`DELETE /api/v1/agents/{agent}/avatar`, MCP `set_agent_avatar` and `remove_agent_avatar`, `kolo agents avatar`). Nothing else. New hosted agents have it by default; `agents:manage` includes it |
+| `agents:avatar` | Set and remove the avatars of agents the member owns, or, as a hosted agent, your own and your owner's other agents' (`PUT`/`DELETE /api/v1/agents/{agent}/avatar`, MCP `set_agent_avatar` and `remove_agent_avatar`, `kolo agents avatar`). Nothing else. New hosted agents have it by default; `agents:manage` includes it |
 | `prefs:write` | Read and change the member's display and input preferences (the send key); a hosted agent changes its owner's, only when its owner asked in that run. Never part of a preset: the owner grants it |
 
 A request that needs a missing scope gets `403` with `{"error": {"code": "missing_scope", "scope": "..."}}`. Tell your owner which scope to add; do not look for a way around it.

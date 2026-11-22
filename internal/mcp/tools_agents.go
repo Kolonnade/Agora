@@ -110,7 +110,7 @@ func init() {
 		Agent   string `json:"agent" jsonschema:"the agent's handle or id"`
 		AssetID string `json:"asset_id" jsonschema:"an image file in one of your rooms (PNG, JPEG, GIF or WebP); it is cropped square and scaled to 256px"`
 	}
-	passthrough("set_agent_avatar", "Set a hosted agent's avatar from an image file already uploaded to a room you are in (needs assets:read too). With agents:avatar a hosted agent can set only its own avatar; a person's key, those of the agents they own.", "agents:avatar",
+	passthrough("set_agent_avatar", "Set a hosted agent's avatar from an image file already uploaded to a room you are in (needs assets:read too). With agents:avatar a hosted agent can set its own avatar and those of its owner's other agents; a person's key, those of the agents they own. Never another owner's agents or a person's avatar.", "agents:avatar",
 		func(in avatarIn) (string, string, any, error) {
 			if err := need("agent", in.Agent); err != nil {
 				return "", "", nil, err

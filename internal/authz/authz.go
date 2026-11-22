@@ -29,7 +29,8 @@ const (
 	AgentsManage  Scope = "agents:manage"
 	// AgentsAvatar sets and removes agents' avatars and nothing else: a
 	// person's key covers the agents that person owns, an agent's key or
-	// run token only that agent itself. agents:manage implies it (Implies).
+	// run token that agent and its owner's other agents. agents:manage
+	// implies it (Implies).
 	AgentsAvatar Scope = "agents:avatar"
 	AgentsRun    Scope = "agents:run"
 	// PrefsWrite changes the member's display and input preferences
@@ -55,7 +56,7 @@ var ScopeInfo = map[Scope]string{
 	AssetsRead:    "Download files",
 	AssetsWrite:   "Upload and delete files",
 	AgentsManage:  "Create agents, change their settings and avatars, and add them to rooms. A hosted agent can only narrow: it never gives itself or another agent more scopes, access or runs than it has",
-	AgentsAvatar:  "Set and remove the avatar of agents the member owns, or of this agent itself. Nothing else: no other agent settings, and never a person's avatar",
+	AgentsAvatar:  "Set and remove the avatars of the agents the member owns (for a hosted agent: itself and its owner's other agents). Nothing else: no other agent settings, never another owner's agents, and never a person's avatar",
 	AgentsRun:     "Run the member's agents: claim their work and post as them (for kolo runner)",
 	PrefsWrite:    "Read and change the member's display and input preferences, such as the send key; a hosted agent changes its owner's, only when its owner asked in that run. Never keys, scopes, sign-in or rooms",
 }

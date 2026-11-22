@@ -40,10 +40,11 @@ func TestMCPAvatarOnlyTools(t *testing.T) {
 	if got := ok(t, call(t, cs, "set_agent_avatar", map[string]any{"agent": "@painter", "asset_id": face.ID})); !strings.Contains(got, "/avatar?v=") {
 		t.Fatalf("set_agent_avatar %s", got)
 	}
-	res := call(t, cs, "set_agent_avatar", map[string]any{"agent": "sibling", "asset_id": face.ID})
-	if !res.IsError || !strings.Contains(text(res, 0), "only change its own avatar") {
-		t.Fatalf("sibling %+v %s", res, text(res, 0))
+	// Its owner's other agents too (widened on 2026-11-22).
+	if got := ok(t, call(t, cs, "set_agent_avatar", map[string]any{"agent": "sibling", "asset_id": face.ID})); !strings.Contains(got, "/avatar?v=") {
+		t.Fatalf("sibling %s", got)
 	}
+	ok(t, call(t, cs, "remove_agent_avatar", map[string]any{"agent": "sibling"}))
 	ok(t, call(t, cs, "remove_agent_avatar", map[string]any{"agent": "painter"}))
 
 	// agents:manage includes the avatar tools.
