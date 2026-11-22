@@ -59,7 +59,11 @@
     };
     var fit = function () {
       var h = visibleHeight();
-      d.body.style.height = h > 0 && h < window.innerHeight - 1 ? h + 'px' : '';
+      // min-height too: body's min-height: 100% (the full window) would
+      // otherwise win over a shorter height.
+      var px = h > 0 && h < window.innerHeight - 1 ? h + 'px' : '';
+      d.body.style.height = px;
+      d.body.style.minHeight = px ? '0' : '';
       unshift();
     };
     window.addEventListener('scroll', unshift, false);
