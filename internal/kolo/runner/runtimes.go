@@ -52,11 +52,34 @@ func (d *Detector) Bin(rt string) string {
 	if p := d.Bins[rt]; p != "" {
 		return p
 	}
-	p, err := exec.LookPath(rt)
-	if err != nil {
-		return ""
+	if p, err := exec.LookPath(rt); err == nil {
+		return p
 	}
-	return p
+	// The runner often runs as a launchd or systemd service, whose PATH
+	// lacks the folders the CLIs' own installers use (OpenCode's
+	// ~/.opencode/bin, for one): look there too.
+	home := d.Home
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
+	for _, dir := range InstallDirs(home) {
+		p := filepath.Join(dir, rt)
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0 {
+			return p
+		}
+	}
+	return ""
+}
+
+// InstallDirs are where the CLIs' installers put them, besides PATH.
+func InstallDirs(home string) []string {
+	var dirs []string
+	if home != "" {
+		for _, d := range []string{".local/bin", ".opencode/bin", ".claude/local", ".bun/bin", ".npm-global/bin", ".volta/bin", ".cargo/bin", "go/bin"} {
+			dirs = append(dirs, filepath.Join(home, d))
+		}
+	}
+	return append(dirs, "/opt/homebrew/bin", "/usr/local/bin")
 }
 
 // Get returns the installed runtimes, detecting them again when the cache

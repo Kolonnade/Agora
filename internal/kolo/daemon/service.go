@@ -90,10 +90,10 @@ WantedBy=default.target
 }
 
 // ServicePath is a PATH for the service that finds common tool locations
-// (claude, batty, kolo itself) even though launchd and systemd start with a
+// (claude, opencode, batty, kolo itself) even though launchd and systemd start with a
 // minimal PATH.
 func ServicePath(home, exeDir string) string {
-	dirs := []string{exeDir, filepath.Join(home, ".local", "bin"), filepath.Join(home, "go", "bin"),
+	dirs := []string{exeDir, filepath.Join(home, ".local", "bin"), filepath.Join(home, ".opencode", "bin"), filepath.Join(home, ".bun", "bin"), filepath.Join(home, "go", "bin"),
 		"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"}
 	seen := map[string]bool{}
 	var out []string

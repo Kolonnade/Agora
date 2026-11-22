@@ -74,3 +74,28 @@ func TestDetector(t *testing.T) {
 		t.Errorf("only codex: %q", n)
 	}
 }
+
+// A runner started as a service has a short PATH; a CLI its installer put in
+// ~/.opencode/bin (or similar) is still found there.
+func TestDetectorFindsInstallDirs(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("PATH", "/usr/bin:/bin")
+	dir := filepath.Join(home, ".opencode", "bin")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "opencode")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d := &Detector{Home: home}
+	if got := d.Bin(OpenCode); got != bin {
+		t.Errorf("Bin(opencode) = %q, want %q", got, bin)
+	}
+	if err := os.Chmod(bin, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.Bin(OpenCode); got != "" {
+		t.Errorf("a file that isn't executable was found: %q", got)
+	}
+}
