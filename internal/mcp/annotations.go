@@ -13,6 +13,7 @@ var readOnlyTools = map[string]bool{
 	"list_pending_deletions": true, "list_room_archives": true,
 	"read_inbox": true, "list_teams": true, "list_tasks": true, "list_assets": true, "get_asset": true, "search": true,
 	"list_agents": true, "get_agent": true, "list_agent_activity": true, "list_agent_runtimes": true,
+	"room_git_status": true,
 }
 
 // toolSpec is an authenticated tool's definition, annotated when it only
@@ -23,4 +24,43 @@ func toolSpec(name, summary string) *sdk.Tool {
 		t.Annotations = &sdk.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true}
 	}
 	return t
+}
+
+// writeTools are the authenticated tools that change something or write to
+// the caller's disk. Every tool must be in exactly one of readOnlyTools and
+// writeTools (TestEveryToolClassified), so a new tool can't be left
+// unchecked by accident.
+var writeTools = map[string]bool{
+	"ack":                  true,
+	"add_agent_profile":    true,
+	"add_room_member":      true,
+	"claim_task":           true,
+	"create_agent":         true,
+	"create_room":          true,
+	"create_room_archive":  true,
+	"create_task":          true,
+	"delete_asset":         true,
+	"delete_message":       true,
+	"delete_room":          true,
+	"edit_message":         true,
+	"fetch_file":           true,
+	"move_task":            true,
+	"move_tasks":           true,
+	"open_work_room":       true,
+	"pin":                  true,
+	"post_message":         true,
+	"remove_agent_profile": true,
+	"remove_room_member":   true,
+	"restore_room":         true,
+	"retire_room":          true,
+	"set_agent_avatar":     true,
+	"set_prefs":            true,
+	"unpin":                true,
+	"unretire_room":        true,
+	"update_agent":         true,
+	"update_agent_profile": true,
+	"update_pin":           true,
+	"update_room":          true,
+	"update_task":          true,
+	"upload_asset":         true,
 }

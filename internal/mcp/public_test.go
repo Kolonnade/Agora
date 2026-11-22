@@ -241,3 +241,29 @@ func TestPublicMCPRateLimit(t *testing.T) {
 		t.Fatalf("other address: %v", err)
 	}
 }
+
+func TestEveryToolClassified(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	alex := e.Member("alex")
+	var all []string
+	for _, s := range authz.AllScopes {
+		all = append(all, string(s))
+	}
+	_, full := e.Key(alex, api.KeyRequest{Label: "full", Scopes: all})
+	res, err := connect(t, e, full).ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var missing []string
+	for _, tl := range res.Tools {
+		switch {
+		case mcp.ReadOnlyTools[tl.Name] && mcp.WriteTools[tl.Name]:
+			t.Errorf("%s is in both readOnlyTools and writeTools", tl.Name)
+		case !mcp.ReadOnlyTools[tl.Name] && !mcp.WriteTools[tl.Name]:
+			missing = append(missing, tl.Name)
+		}
+	}
+	if len(missing) > 0 {
+		t.Errorf("tools in neither readOnlyTools nor writeTools (internal/mcp/annotations.go): %q", missing)
+	}
+}
