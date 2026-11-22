@@ -131,7 +131,7 @@
   </form>{{end}}{{end}}
 
 {{/* A check Agora ran for the team (lull, idle, free, pipeline, run end):
-     not a chat message, just a marker. Its details open on click; the PM's
+     not a chat message, just a marker. Its details open on click; the lead's
      own reply is what the room reads (0062). */}}
 {{define "msg-check"}}<li class="msg msg-check{{if .Hit}} is-hit{{end}}" id="{{if .Panel}}tm{{else}}m{{end}}-{{.ID}}" data-id="{{.ID}}" data-seq="{{.Seq}}" data-day="{{.DayKey}}">
     <details class="check"{{if .Hit}} open{{end}}><summary class="check-dots" title="{{.Via}} · {{.TimeLabel}}" aria-label="Automatic {{.Via}} at {{.TimeLabel}}: show details">&#8943;</summary>

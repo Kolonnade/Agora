@@ -3,7 +3,7 @@
   <div class="page">
     <div class="page-inner stack-lg">
       {{template "notice" .Notice}}
-      {{with .Data}}{{$d := .}}{{template "pm-warning" .PMBanner}}{{template "team-instruction" .Instruction}}<div>
+      {{with .Data}}{{$d := .}}{{template "lead-warning" .LeadBanner}}{{template "team-instruction" .Instruction}}<div>
         <div class="page-head">
           <div>
             <h2 class="page-title">Tasks</h2>
@@ -55,11 +55,11 @@
             <div class="input-row"><button class="btn btn-primary" type="submit">{{if .Instruction}}Replace instruction{{else}}Set instruction{{end}}</button></div>
           </form>
           {{if .Instruction}}<form method="post" action="{{.URL}}/instruction/clear"><input type="hidden" name="back" value="{{.URL}}"><button class="btn" type="submit">Clear instruction</button></form>{{end}}
-          {{else}}<p class="hint">The team's owner, the people they allow, and the team's PM can set it.</p>{{end}}
+          {{else}}<p class="hint">The team's owner, the people they allow, and the team's lead can set it.</p>{{end}}
           {{if .Instructors}}<form class="stack-sm" method="post" action="{{.URL}}/instructors">
             <h3 class="label">Who else may set it</h3>
             {{range .Instructors}}<input type="hidden" name="member" value="{{.Handle}}"><label class="check"><input type="checkbox" name="allow" value="{{.Handle}}"{{if .Checked}} checked{{end}}><span class="check-text">{{.Name}} <span class="mono text-muted">@{{.Handle}}</span></span></label>
-            {{end}}<span class="hint">People on the team. The PM can always set it; another agent only with the <span class="mono">teams:instruct</span> scope from its owner.</span>
+            {{end}}<span class="hint">People on the team. The lead can always set it; another agent only with the <span class="mono">teams:instruct</span> scope from its owner.</span>
             <div><button class="btn" type="submit">Save</button></div>
           </form>{{end}}
           {{if .InstructionHistory}}<div class="stack-sm">
@@ -104,33 +104,34 @@
         </form>
       </section>
 
-      <section class="card" aria-labelledby="s-team-pm-title" id="s-team-pm">
-        <div class="card-head"><h2 class="card-title" id="s-team-pm-title">Project manager</h2></div>
+      <section class="card" aria-labelledby="s-team-lead-title" id="s-team-lead">
+        {{/* #s-team-pm was this card's anchor before 0069: old links still land here. */}}<span id="s-team-pm" aria-hidden="true"></span>
+        <div class="card-head"><h2 class="card-title" id="s-team-lead-title">Team lead</h2></div>
         <div class="card-body stack">
-          <p class="measure">{{if .PM}}<a href="{{.PM.AgentURL}}">{{.PM.Name}}</a> (<span class="mono">@{{.PM.Handle}}</span>) is this team's PM. {{if .Team.LullMinutes}}When the team's rooms have been quiet for {{.Team.LullMinutes}} minutes and tasks are waiting, Agora may wake it to hand them out; the message that wakes it is posted in the room.{{else}}Lull checks are off.{{end}} {{if .Team.IdleMinutes}}When an agent working a claimed task has been idle for {{.Team.IdleMinutes}} minutes, Agora wakes it to check on the task.{{else}}Idle checks are off.{{end}}{{else}}This team has no PM. A PM is an agent that hands out the team's tasks; Agora wakes it when the team's rooms go quiet with tasks waiting. Until there is one, stalled tasks, finished runs and quiet rooms go to the owner's inbox.{{end}}</p>
-          {{if and .PM .PMProblem}}<p class="measure field-error" role="status">The PM can't do the whole job: {{.PMProblem}}. It stays the PM until you choose another.</p>{{end}}
-          {{if .IsOwner}}<form class="stack" method="post" action="{{.URL}}/pm">
+          <p class="measure">{{if .Lead}}<a href="{{.Lead.AgentURL}}">{{.Lead.Name}}</a> (<span class="mono">@{{.Lead.Handle}}</span>) is this team's lead. {{if .Team.LullMinutes}}When the team's rooms have been quiet for {{.Team.LullMinutes}} minutes and tasks are waiting, Agora may wake it to hand them out; the message that wakes it is posted in the room.{{else}}Lull checks are off.{{end}} {{if .Team.IdleMinutes}}When an agent working a claimed task has been idle for {{.Team.IdleMinutes}} minutes, Agora wakes it to check on the task.{{else}}Idle checks are off.{{end}}{{else}}This team has no lead. A lead is an agent that hands out the team's tasks; Agora wakes it when the team's rooms go quiet with tasks waiting. Until there is one, stalled tasks, finished runs and quiet rooms go to the owner's inbox.{{end}}</p>
+          {{if and .Lead .LeadProblem}}<p class="measure field-error" role="status">The lead can't do the whole job: {{.LeadProblem}}. It stays the lead until you choose another.</p>{{end}}
+          {{if .IsOwner}}<form class="stack" method="post" action="{{.URL}}/lead">
             <div class="field">
-              <label class="label" for="team-pm">PM agent</label>
-              <select class="select" id="team-pm" name="pm" aria-describedby="team-pm-hint"><option value="">No PM</option>{{range .PMChoices}}<option value="{{.Slug}}"{{if .Selected}} selected{{end}}{{if .Disabled}} disabled{{end}}>{{.Name}}{{if .Disabled}} · can't be PM{{end}}</option>{{end}}</select>
-              <span class="hint" id="team-pm-hint">One of the team's agents with the <code>teams:manage</code> and <code>teams:instruct</code> scopes, which its owner grants on the agent's page. Another person's agent must also let anyone in the room wake it.</span>
-              {{if .PMIneligible}}<ul class="hint stack-sm" data-pm-ineligible>{{range .PMIneligible}}<li><span class="mono">@{{.Slug}}</span>: {{.Reason}}{{if .GrantURL}} · <a href="{{.GrantURL}}">grant the scopes</a>{{end}}</li>{{end}}</ul>{{end}}
+              <label class="label" for="team-lead">Lead agent</label>
+              <select class="select" id="team-lead" name="lead" aria-describedby="team-lead-hint"><option value="">No lead</option>{{range .LeadChoices}}<option value="{{.Slug}}"{{if .Selected}} selected{{end}}{{if .Disabled}} disabled{{end}}>{{.Name}}{{if .Disabled}} · can't be lead{{end}}</option>{{end}}</select>
+              <span class="hint" id="team-lead-hint">One of the team's agents with the <code>teams:manage</code> and <code>teams:instruct</code> scopes, which its owner grants on the agent's page. Another person's agent must also let anyone in the room wake it.</span>
+              {{if .LeadIneligible}}<ul class="hint stack-sm" data-lead-ineligible>{{range .LeadIneligible}}<li><span class="mono">@{{.Slug}}</span>: {{.Reason}}{{if .GrantURL}} · <a href="{{.GrantURL}}">grant the scopes</a>{{end}}</li>{{end}}</ul>{{end}}
             </div>
             <div class="field">
               <label class="label" for="team-lull">Quiet minutes before a lull check</label>
-              <input class="input" id="team-lull" name="lull_minutes" type="number" min="0" max="1440" value="{{.Lull}}"{{if .PMError}} aria-invalid="true" aria-describedby="team-pm-error"{{end}}>
-              {{if .PMError}}<span class="field-error" id="team-pm-error">{{.PMError}}</span>{{end}}
+              <input class="input" id="team-lull" name="lull_minutes" type="number" min="0" max="1440" value="{{.Lull}}"{{if .LeadError}} aria-invalid="true" aria-describedby="team-lead-error"{{end}}>
+              {{if .LeadError}}<span class="field-error" id="team-lead-error">{{.LeadError}}</span>{{end}}
               <span class="hint">0 turns lull checks off.</span>
             </div>
             <div class="field">
               <label class="label" for="team-idle">Idle minutes before an idle check</label>
               <input class="input" id="team-idle" name="idle_minutes" type="number" min="0" max="1440" value="{{.Idle}}" aria-describedby="team-idle-hint">
-              <span class="hint" id="team-idle-hint">When the agent working a claimed task has had no run, status note or message in the task's thread for this long, the PM is woken to check on it. 0 turns idle checks off.</span>
+              <span class="hint" id="team-idle-hint">When the agent working a claimed task has had no run, status note or message in the task's thread for this long, the lead is woken to check on it. 0 turns idle checks off.</span>
             </div>
             <div class="field">
               <label class="label" for="team-retire">Quiet days before a finished work room is retired</label>
               <input class="input" id="team-retire" name="retire_after_days" type="number" min="0" max="365" value="{{.Retire}}" aria-describedby="team-retire-hint">
-              <span class="hint" id="team-retire-hint">A work room the PM opened is retired (archived, read-only and kept) once every task it was opened for is done or cancelled and nothing has happened in it for this many days. 0 (the default) turns this off.</span>
+              <span class="hint" id="team-retire-hint">A work room the lead opened is retired (archived, read-only and kept) once every task it was opened for is done or cancelled and nothing has happened in it for this many days. 0 (the default) turns this off.</span>
             </div>
             <div class="field">
               <label class="label" for="team-ctx-days">Days of history in an agent's context</label>
@@ -149,12 +150,12 @@
       <section class="card" aria-labelledby="s-team-pipeline-title" id="s-team-pipeline">
         <div class="card-head"><h2 class="card-title" id="s-team-pipeline-title">Pipeline</h2>{{if .Team.Pipeline}}<span class="pill pill-done">on</span>{{else}}<span class="pill">off</span>{{end}}</div>
         <div class="card-body stack">
-          <p class="measure">With the pipeline on, a task's status moves it along: a coder implements it in its own worktree and sets <span class="mono">needs_build</span>; the coder's runner builds and tests it; a reviewer reviews the diff; the runner merges approved work into the main branch one task at a time. The PM hands out open tasks and handles stalls. The coders' owner's runner must take pipeline jobs: <code>kolo config set --runner-pipeline</code>, then <code>kolo runner reload</code>.</p>
+          <p class="measure">With the pipeline on, a task's status moves it along: a coder implements it in its own worktree and sets <span class="mono">needs_build</span>; the coder's runner builds and tests it; a reviewer reviews the diff; the runner merges approved work into the main branch one task at a time. The lead hands out open tasks and handles stalls. The coders' owner's runner must take pipeline jobs: <code>kolo config set --runner-pipeline</code>, then <code>kolo runner reload</code>.</p>
           <p class="measure"><a href="/docs/pipeline-setup">Pipeline setup</a> walks through it: the verify script and its approval, linking a repository, the roster, the runner and creating tasks from issues.</p>
           {{if .Duties}}<ul class="stack-sm">{{range .Duties}}<li><span class="mono">@{{.Handle}}</span> {{.Name}}: {{.Duty}}{{if .Runner}} <span class="text-muted">· {{.Runner}}</span>{{end}}</li>{{end}}</ul>{{end}}
           {{if and .IsOwner .DutyChoices}}<form class="stack" method="post" action="{{.URL}}/duties" id="team-duties">
             <h3 class="label">Duties</h3>
-            <p class="measure hint">Each agent's job on the pipeline: a reviewer is handed tasks whose build passed; the PM hands open tasks to coders. Duties are for hosted agents.</p>
+            <p class="measure hint">Each agent's job on the pipeline: a reviewer is handed tasks whose build passed; the lead hands open tasks to coders. Duties are for hosted agents.</p>
             {{if .DutyError}}<p class="field-error" role="alert">{{.DutyError}}</p>{{end}}
             {{range .DutyChoices}}<div class="field">{{$cur := .Duty}}
               <label class="label" for="duty-{{.Handle}}">{{.Name}} <span class="mono text-muted">@{{.Handle}}</span></label>
@@ -168,12 +169,12 @@
           </form>
           <form class="stack" method="post" action="{{.URL}}/roster">
             <h3 class="label">Create this team</h3>
-            <p class="measure hint">Creates the recommended roster as your agents: a PM, a planner, coders and a reviewer (Codex, for an independent opinion), with their role text, instructions, runtime and model; adds them to the team and its rooms, makes the PM this team's PM, and turns the pipeline on.</p>
+            <p class="measure hint">Creates the recommended roster as your agents: a lead, a planner, coders and a reviewer (Codex, for an independent opinion), with their role text, instructions, runtime and model; adds them to the team and its rooms, makes the lead this team's lead, and turns the pipeline on.</p>
             <div class="field">
               <label class="label" for="roster-prefix">Handle prefix</label>
               <input class="input" id="roster-prefix" name="prefix" type="text" maxlength="12" value="{{.RosterPrefix}}" autocomplete="off"{{if .RosterError}} aria-invalid="true" aria-describedby="roster-error"{{end}}>
               {{if .RosterError}}<span class="field-error" id="roster-error">{{.RosterError}}</span>{{end}}
-              <span class="hint">Handles are prefix-pm, prefix-planner, prefix-coder-1 … and prefix-reviewer.</span>
+              <span class="hint">Handles are prefix-lead, prefix-planner, prefix-coder-1 … and prefix-reviewer.</span>
             </div>
             <div class="field">
               <label class="label" for="roster-coders">Coders</label>

@@ -12,21 +12,21 @@ import (
 	"github.com/Kolonnade/Agora/internal/system1"
 )
 
-// The PM's lull and free checks see the team instruction (0048): its text
-// is quoted, inert, in the check that wakes the PM; an instruction asking
+// The lead's lull and free checks see the team instruction (0048): its text
+// is quoted, inert, in the check that wakes the lead; an instruction asking
 // to hold off rules a lull check out; and a pause stops both from handing
 // out work until it is lifted.
-func TestPMChecksSeeTeamInstruction(t *testing.T) {
+func TestLeadChecksSeeTeamInstruction(t *testing.T) {
 	laya := guardLaya(t)
 	defer laya.Close()
 	e, svc, brennan, rm, runner := lullSetup(t, laya.URL)
 	b := e.As(brennan)
 	ctx := context.Background()
-	b.Do("POST", "/api/v1/agents", map[string]any{"handle": "paige", "runtime": "claude", "role": "Project manager: hands out tasks."}).Expect(t, http.StatusCreated)
+	b.Do("POST", "/api/v1/agents", map[string]any{"handle": "paige", "runtime": "claude", "role": "Team lead: hands out tasks."}).Expect(t, http.StatusCreated)
 	b.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": "paige"}).Expect(t, http.StatusOK)
 	team := e.Team(brennan, rm)
-	e.GrantPM("paige")
-	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"pm": "paige", "lull_minutes": 30, "idle_minutes": 0}).Expect(t, http.StatusOK)
+	e.GrantLead("paige")
+	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"lead": "paige", "lull_minutes": 30, "idle_minutes": 0}).Expect(t, http.StatusOK)
 	b.Do("POST", "/api/v1/tasks", map[string]any{"room": rm.Slug, "title": "Fix the upload retry"}).Expect(t, http.StatusCreated)
 	b.Post(rm.Slug, "One task on the board. That's all from me today.")
 	ipath := "/api/v1/teams/" + team.Slug + "/instruction"
@@ -77,7 +77,7 @@ func TestPMChecksSeeTeamInstruction(t *testing.T) {
 	}
 
 	// Free checks: a pause holds the hand-out, not recorded, so lifting it
-	// lets the next check wake the PM.
+	// lets the next check wake the lead.
 	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"pipeline": true, "lull_minutes": 0, "duties": map[string]string{"elliot": "coder"}}).Expect(t, http.StatusOK)
 	frs, err := lulls.FreeTick(ctx)
 	if err != nil || len(frs) != 1 || frs[0].Message != nil || frs[0].Why != "new work is paused by the team instruction" {
@@ -102,7 +102,7 @@ func TestIdleBodyQuotesTeamInstruction(t *testing.T) {
 	now := time.Now()
 	k := store.IdleTask{Agent: "elliot", Since: now.Add(-time.Hour)}
 	k.ID, k.Title, k.Room, k.MessageID = "0d617f99-aaaa", "Ship it", "work", "m1"
-	tm := store.IdleTeam{Slug: "core", PM: store.RouteAgent{Handle: "paige"}, Minutes: 30, Tasks: []store.IdleTask{k}}
+	tm := store.IdleTeam{Slug: "core", Lead: store.RouteAgent{Handle: "paige"}, Minutes: 30, Tasks: []store.IdleTask{k}}
 	if body := system1.IdleBody(tm, now); strings.Contains(body, "team instruction") {
 		t.Fatalf("no instruction:\n%s", body)
 	}

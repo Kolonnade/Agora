@@ -14,7 +14,7 @@ import (
 // is, but the thread and the task's status note say why it waits and the
 // owner gets an inbox item: a person has to start the runner. A job that
 // waits anyway (a runner that stopped mid-job, a busy runner) is the job
-// check's (internal/system1/jobs.go), which wakes the PM.
+// check's (internal/system1/jobs.go), which wakes the lead.
 
 // waitingNote starts the status note of a task whose job no runner takes.
 func waitingNote(what string) string { return "Pipeline: " + what + " waiting" }

@@ -22,19 +22,24 @@ type Team struct {
 	Rooms       []TeamRoom `json:"rooms"`
 	MemberCount int        `json:"member_count"`
 	OpenTasks   int        `json:"open_tasks"`
-	// PM is the team's project manager agent (its handle), or nil. When
-	// the team's rooms have been quiet for LullMinutes while tasks wait,
-	// the server may wake it to hand them out (0 turns that off).
+	// Lead is the team's lead agent (its handle), or nil (0069; the
+	// column is still teams.pm_id). When the team's rooms have been quiet
+	// for LullMinutes while tasks wait, the server may wake it to hand
+	// them out (0 turns that off).
+	LeadID *string `json:"lead_id"`
+	Lead   *string `json:"lead"`
+	// PMID and PM are LeadID and Lead under their names before 0069,
+	// kept in the JSON for older clients (deprecated).
 	PMID        *string    `json:"pm_id"`
 	PM          *string    `json:"pm"`
 	LullMinutes int        `json:"lull_minutes"`
 	LullWokeAt  *time.Time `json:"lull_woke_at"`
 	// IdleMinutes: when the agent working a claimed task has had no run,
 	// and nobody has noted or written in the task's thread, for this long,
-	// the PM is woken to check on it (0 turns that off).
+	// the lead is woken to check on it (0 turns that off).
 	IdleMinutes int `json:"idle_minutes"`
 	// MaxContinues: automatic continue runs in a row on one task before
-	// the PM is woken instead; RunEndMinutes: how soon the idle check
+	// the lead is woken instead; RunEndMinutes: how soon the idle check
 	// looks at a task whose last run ended unfinished (0060).
 	MaxContinues  int `json:"max_continues"`
 	RunEndMinutes int `json:"run_end_minutes"`
@@ -98,8 +103,9 @@ func (s *Store) teamsWhere(ctx context.Context, q querier, where string, args ..
 	teams, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Team, error) {
 		var t Team
 		err := r.Scan(&t.ID, &t.Slug, &t.Name, &t.OwnerID, &t.CreatedAt, &t.Role, &t.MemberCount, &t.OpenTasks,
-			&t.PMID, &t.PM, &t.LullMinutes, &t.LullWokeAt, &t.IdleMinutes, &t.RetireAfterDays, &t.ContextDays, &t.ContextMessages, &t.Pipeline, &t.CanInstruct,
+			&t.LeadID, &t.Lead, &t.LullMinutes, &t.LullWokeAt, &t.IdleMinutes, &t.RetireAfterDays, &t.ContextDays, &t.ContextMessages, &t.Pipeline, &t.CanInstruct,
 			&t.MaxContinues, &t.RunEndMinutes)
+		t.PMID, t.PM = t.LeadID, t.Lead
 		t.Rooms = []TeamRoom{}
 		return t, err
 	})
@@ -258,11 +264,11 @@ func (s *Store) UpdateTeam(ctx context.Context, teamID, name string) error {
 	return nil
 }
 
-// SetTeamPM makes pmID (an agent on the team) the team's PM, or clears it
-// when pmID is "". Changing the PM starts lull checks afresh.
-func (s *Store) SetTeamPM(ctx context.Context, teamID, pmID string) error {
+// SetTeamLead makes leadID (an agent on the team) the team's lead, or clears it
+// when leadID is "". Changing the lead starts lull checks afresh.
+func (s *Store) SetTeamLead(ctx context.Context, teamID, leadID string) error {
 	tag, err := s.Pool.Exec(ctx, `UPDATE teams SET pm_id = NULLIF($2, '')::uuid, lull_state = '', lull_woke_at = NULL,
-		lull_checked_at = NULL, updated_at = now() WHERE id = $1`, teamID, pmID)
+		lull_checked_at = NULL, updated_at = now() WHERE id = $1`, teamID, leadID)
 	if err != nil {
 		return notFound(err)
 	}
@@ -272,7 +278,7 @@ func (s *Store) SetTeamPM(ctx context.Context, teamID, pmID string) error {
 	return nil
 }
 
-// SetTeamIdle sets how many idle minutes on a claimed task wake the PM (0:
+// SetTeamIdle sets how many idle minutes on a claimed task wake the lead (0:
 // never).
 func (s *Store) SetTeamIdle(ctx context.Context, teamID string, minutes int) error {
 	tag, err := s.Pool.Exec(ctx, `UPDATE teams SET idle_minutes = $2, updated_at = now() WHERE id = $1`, teamID, minutes)
@@ -357,8 +363,8 @@ func (s *Store) AddTeamMember(ctx context.Context, teamID, memberID string) erro
 	return notFound(err)
 }
 
-// RemoveTeamMember removes a member. The owner cannot be removed. A PM
-// that leaves the team is no longer its PM.
+// RemoveTeamMember removes a member. The owner cannot be removed. A lead
+// that leaves the team is no longer its lead.
 func (s *Store) RemoveTeamMember(ctx context.Context, teamID, memberID string) error {
 	return s.tx(ctx, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `DELETE FROM team_members WHERE team_id = $1 AND member_id = $2 AND role <> 'owner'`, teamID, memberID)

@@ -15,17 +15,17 @@ import (
 // takes task_job claims (kolo runner --pipeline). The runner says which
 // claim kinds it takes in its heartbeat (runners.kinds), so the server can
 // tell, when it queues a job, whether anyone will run it; and a job check
-// wakes the team's PM when a job has waited too long anyway.
+// wakes the team's lead when a job has waited too long anyway.
 
 // KindTaskJob is the claim kind of the pipeline's build and merge jobs.
 const KindTaskJob = "task_job"
 
-// JobLabel is the via label of the check that wakes the PM when a
+// JobLabel is the via label of the check that wakes the lead when a
 // pipeline job has waited too long (0050).
 const JobLabel = "job check"
 
 // JobWaitLimit is how long a job may wait for its runner before the job
-// check wakes the team's PM.
+// check wakes the team's lead.
 const JobWaitLimit = 10 * time.Minute
 
 // PipelineRunners says whether ownerID has a runner online (reported
@@ -63,13 +63,13 @@ type WaitingJob struct {
 	Home *HomeRunner
 }
 
-// JobTeam is a pipeline team with jobs waiting past the limit: its PM is
+// JobTeam is a pipeline team with jobs waiting past the limit: its lead is
 // woken about them, once per state.
 type JobTeam struct {
 	ID, Slug, Name, OwnerID string
-	PM                      RouteAgent
+	Lead                    RouteAgent
 	Jobs                    []WaitingJob
-	// State sums up Jobs; Before is what the PM was last woken about.
+	// State sums up Jobs; Before is what the lead was last woken about.
 	// Rooms, RunnerOnline and RunsLeft as for lull checks.
 	State, Before          string
 	Rooms                  []LullRoom
@@ -85,9 +85,9 @@ func waitingJobSQL(wait, lease string) string {
 	AND k.status = CASE j.kind WHEN 'merge' THEN 'approved' ELSE 'needs_build' END`
 }
 
-// JobTeams lists the teams with pipeline on and a PM that have jobs
+// JobTeams lists the teams with pipeline on and a lead that have jobs
 // waiting longer than wait (JobWaitLimit if 0), when that set of jobs is
-// not the one the PM was last woken about.
+// not the one the lead was last woken about.
 func (s *Store) JobTeams(ctx context.Context, wait time.Duration) ([]JobTeam, error) {
 	if wait <= 0 {
 		wait = JobWaitLimit
@@ -106,7 +106,7 @@ func (s *Store) JobTeams(ctx context.Context, wait time.Duration) ([]JobTeam, er
 	}
 	teams, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (JobTeam, error) {
 		var t JobTeam
-		err := r.Scan(&t.ID, &t.Slug, &t.Name, &t.OwnerID, &t.PM.ID, &t.PM.Handle, &t.PM.Name, &t.PM.Role, &t.Before)
+		err := r.Scan(&t.ID, &t.Slug, &t.Name, &t.OwnerID, &t.Lead.ID, &t.Lead.Handle, &t.Lead.Name, &t.Lead.Role, &t.Before)
 		return t, err
 	})
 	if err != nil {
@@ -165,10 +165,10 @@ func (s *Store) JobTeams(ctx context.Context, wait time.Duration) ([]JobTeam, er
 		if t.State == t.Before {
 			continue
 		}
-		if t.Rooms, err = s.checkRooms(ctx, t.ID, t.PM.ID, t.OwnerID, []string{"needs_build", "approved"}); err != nil {
+		if t.Rooms, err = s.checkRooms(ctx, t.ID, t.Lead.ID, t.OwnerID, []string{"needs_build", "approved"}); err != nil {
 			return nil, err
 		}
-		if t.RunnerOnline, t.RunsLeft, err = s.pmReady(ctx, t.PM.ID); err != nil {
+		if t.RunnerOnline, t.RunsLeft, err = s.leadReady(ctx, t.Lead.ID); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -176,7 +176,7 @@ func (s *Store) JobTeams(ctx context.Context, wait time.Duration) ([]JobTeam, er
 	return out, nil
 }
 
-// ClaimJobCheck records that the PM is being woken about state; false
+// ClaimJobCheck records that the lead is being woken about state; false
 // when another server recorded another state since Before was read.
 func (s *Store) ClaimJobCheck(ctx context.Context, teamID, before, state string) (bool, error) {
 	tag, err := s.Pool.Exec(ctx, `UPDATE teams SET job_state = $3 WHERE id = $1 AND job_state = $2`, teamID, before, state)

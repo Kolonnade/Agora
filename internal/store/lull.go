@@ -11,7 +11,7 @@ import (
 
 // Lull checks: when a team's rooms have been quiet for the team's
 // lull_minutes while it has tasks waiting, the server may wake the team's
-// PM agent to hand them out (internal/system1/lull.go decides). This file
+// Lead agent to hand them out (internal/system1/lull.go decides). This file
 // finds those teams, loads what the decision needs, and records it.
 
 // LullLabel is the via label of a lull check's message, which the server
@@ -22,7 +22,7 @@ const LullLabel = "lull check"
 // posted on the team owner's behalf.
 const IdleLabel = "idle check"
 
-// FreeLabel is the via label of the check that wakes the PM when a coder
+// FreeLabel is the via label of the check that wakes the lead when a coder
 // is free and the team has open tasks nobody is assigned (0018).
 const FreeLabel = "free check"
 
@@ -31,7 +31,7 @@ const FreeLabel = "free check"
 const PipelineLabel = "pipeline"
 
 // CheckLabels are the via labels of the server's checks. Their messages,
-// like the PM's own, are not news: they never count as a change.
+// like the lead's own, are not news: they never count as a change.
 var CheckLabels = []string{LullLabel, IdleLabel, FreeLabel, JobLabel, RunEndLabel}
 
 // WaitingStatuses are the task statuses that wait for someone to pick
@@ -43,7 +43,7 @@ var WaitingStatuses = []string{"open", "blocked", "needs_review", "in_review"}
 // LullTeam is a team due a lull check.
 type LullTeam struct {
 	ID, Slug, Name, OwnerID string
-	PM                      RouteAgent
+	Lead                    RouteAgent
 	Minutes                 int
 	// LastAt is when the latest message in any of the team's rooms was
 	// posted.
@@ -53,7 +53,7 @@ type LullTeam struct {
 	State     string
 }
 
-// LullTeams lists the teams due a lull check at now: a PM on the team,
+// LullTeams lists the teams due a lull check at now: a lead on the team,
 // lull checks on, at least one waiting task, every linked room quiet for
 // lull_minutes, and no check decided in the last lull_minutes.
 func (s *Store) LullTeams(ctx context.Context, now time.Time) ([]LullTeam, error) {
@@ -76,7 +76,7 @@ func (s *Store) LullTeams(ctx context.Context, now time.Time) ([]LullTeam, error
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (LullTeam, error) {
 		var t LullTeam
-		err := r.Scan(&t.ID, &t.Slug, &t.Name, &t.OwnerID, &t.PM.ID, &t.PM.Handle, &t.PM.Name, &t.PM.Role, &t.Minutes,
+		err := r.Scan(&t.ID, &t.Slug, &t.Name, &t.OwnerID, &t.Lead.ID, &t.Lead.Handle, &t.Lead.Name, &t.Lead.Role, &t.Minutes,
 			&t.LastAt, &t.CheckedAt, &t.WokeAt, &t.State)
 		return t, err
 	})
@@ -91,8 +91,8 @@ type LullRoom struct {
 // LullContext is what a lull decision needs to know about a team.
 type LullContext struct {
 	// Rooms are the team's linked rooms the check can be posted in: the
-	// team owner (who the check is posted for) and the PM are both members,
-	// and the PM's wake policy there lets the owner wake it. Most waiting
+	// team owner (who the check is posted for) and the lead are both members,
+	// and the lead's wake policy there lets the owner wake it. Most waiting
 	// tasks first.
 	Rooms []LullRoom
 	// Waiting are the team's waiting tasks, oldest first.
@@ -103,11 +103,11 @@ type LullContext struct {
 	// Working is how many agent runs are queued or running in the team's
 	// rooms.
 	Working int
-	// RunnerOnline: the PM's owner has a runner online for its runtime.
-	// RunsLeft: the PM has not used its daily runs.
+	// RunnerOnline: the lead's owner has a runner online for its runtime.
+	// RunsLeft: the lead has not used its daily runs.
 	RunnerOnline, RunsLeft bool
 	// State sums up the waiting tasks and the latest message that is
-	// neither the PM's nor a lull check: when it is the same as at the last
+	// neither the lead's nor a lull check: when it is the same as at the last
 	// wake, nothing changed.
 	State string
 }
@@ -116,7 +116,7 @@ type LullContext struct {
 func (s *Store) LullContext(ctx context.Context, t LullTeam, recent int) (LullContext, error) {
 	var lc LullContext
 	var err error
-	if lc.Rooms, err = s.checkRooms(ctx, t.ID, t.PM.ID, t.OwnerID, WaitingStatuses); err != nil {
+	if lc.Rooms, err = s.checkRooms(ctx, t.ID, t.Lead.ID, t.OwnerID, WaitingStatuses); err != nil {
 		return lc, err
 	}
 	ts, err := s.tasksWhere(ctx, s.Pool, `t.team_id = $1 AND t.status = ANY($2) AND r.status = 'active' AND r.retired_at IS NULL`, t.ID, WaitingStatuses)
@@ -144,12 +144,12 @@ func (s *Store) LullContext(ctx context.Context, t LullTeam, recent int) (LullCo
 		COALESCE((SELECT m.id::text FROM messages m JOIN rooms r ON r.id = m.room_id
 			WHERE r.team_id = $1 AND r.status = 'active' AND r.retired_at IS NULL AND m.author_id <> $2
 			  AND NOT (m.via_key_id IS NULL AND m.via_label = ANY($3))
-			ORDER BY m.created_at DESC LIMIT 1), '')`, t.ID, t.PM.ID, CheckLabels).
+			ORDER BY m.created_at DESC LIMIT 1), '')`, t.ID, t.Lead.ID, CheckLabels).
 		Scan(&lc.Working, &latest)
 	if err != nil {
 		return lc, notFound(err)
 	}
-	if lc.RunnerOnline, lc.RunsLeft, err = s.pmReady(ctx, t.PM.ID); err != nil {
+	if lc.RunnerOnline, lc.RunsLeft, err = s.leadReady(ctx, t.Lead.ID); err != nil {
 		return lc, err
 	}
 	h := sha256.New()
@@ -162,10 +162,10 @@ func (s *Store) LullContext(ctx context.Context, t LullTeam, recent int) (LullCo
 }
 
 // checkRooms lists the team's linked rooms a check can be posted in: the
-// team owner (who checks are posted for) and the PM are both members, and
-// the PM's wake policy there lets the owner wake it. Rooms with the most
+// team owner (who checks are posted for) and the lead are both members, and
+// the lead's wake policy there lets the owner wake it. Rooms with the most
 // tasks in one of statuses first.
-func (s *Store) checkRooms(ctx context.Context, teamID, pmID, ownerID string, statuses []string) ([]LullRoom, error) {
+func (s *Store) checkRooms(ctx context.Context, teamID, leadID, ownerID string, statuses []string) ([]LullRoom, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT r.id, r.slug, r.name,
 		(SELECT count(*) FROM tasks k WHERE k.room_id = r.id AND k.team_id = r.team_id AND k.status = ANY($4))
 		FROM rooms r
@@ -174,7 +174,7 @@ func (s *Store) checkRooms(ctx context.Context, teamID, pmID, ownerID string, st
 		JOIN members p ON p.id = $2 JOIN agents g ON g.member_id = p.id
 		WHERE r.team_id = $1 AND r.status = 'active' AND r.retired_at IS NULL
 		  AND (COALESCE(rp.wake_policy, g.mention_policy) = 'room' OR p.owner_id = $3)
-		ORDER BY 4 DESC, lower(r.name)`, teamID, pmID, ownerID, statuses)
+		ORDER BY 4 DESC, lower(r.name)`, teamID, leadID, ownerID, statuses)
 	if err != nil {
 		return nil, err
 	}
@@ -185,11 +185,11 @@ func (s *Store) checkRooms(ctx context.Context, teamID, pmID, ownerID string, st
 	})
 }
 
-// pmReady reports whether the PM's owner has a runner online for its
+// leadReady reports whether the lead's owner has a runner online for its
 // runtime, and whether it has runs left today.
-func (s *Store) pmReady(ctx context.Context, pmID string) (online, runsLeft bool, err error) {
+func (s *Store) leadReady(ctx context.Context, leadID string) (online, runsLeft bool, err error) {
 	err = s.Pool.QueryRow(ctx, `SELECT `+runnerOnlineSQL("p.owner_id", "g.runtime", "g.runner_key_id")+`, `+underLimitSQL("g")+`
-		FROM members p JOIN agents g ON g.member_id = p.id WHERE p.id = $1`, pmID).Scan(&online, &runsLeft)
+		FROM members p JOIN agents g ON g.member_id = p.id WHERE p.id = $1`, leadID).Scan(&online, &runsLeft)
 	return online, runsLeft, notFound(err)
 }
 
@@ -205,7 +205,7 @@ func (s *Store) ClaimLullCheck(ctx context.Context, teamID string, prev *time.Ti
 	return tag.RowsAffected() == 1, nil
 }
 
-// MarkLullWoke records that a lull check woke (or tried to wake) the PM
+// MarkLullWoke records that a lull check woke (or tried to wake) the lead
 // for this state of the team.
 func (s *Store) MarkLullWoke(ctx context.Context, teamID, state string, now time.Time) error {
 	_, err := s.Pool.Exec(ctx, `UPDATE teams SET lull_woke_at = $2, lull_state = $3 WHERE id = $1`, teamID, now, state)

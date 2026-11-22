@@ -28,7 +28,8 @@ type fakeAgora struct {
 	mu          sync.Mutex
 	pipeRunners []string
 	duties      map[string]string
-	pmWarning   string
+	leadWarning string
+	pmWarning   string // a server from before 0069 sends only this
 	methods     []string
 }
 
@@ -72,7 +73,7 @@ func (f *fakeAgora) serve(skillH http.Handler) http.HandlerFunc {
 		case "/api/v1/teams":
 			js(map[string]any{"teams": []any{map[string]any{"slug": "app", "role": "owner", "pipeline": true, "rooms": []any{map[string]any{"slug": "dev"}}}}})
 		case "/api/v1/teams/app":
-			js(map[string]any{"team": map[string]any{"slug": "app", "pipeline": true}, "duties": f.duties, "pm_warning": f.pmWarning})
+			js(map[string]any{"team": map[string]any{"slug": "app", "pipeline": true}, "duties": f.duties, "lead_warning": f.leadWarning, "pm_warning": f.pmWarning})
 		case "/api/v1/rooms":
 			js(map[string]any{"rooms": []any{map[string]any{"slug": "dev", "repo": map[string]any{"remote": "github.com/you/app"}}}})
 		case "/api/v1/agents/runtimes":
@@ -247,7 +248,7 @@ func TestDoctorFindings(t *testing.T) {
 	// No duties, saved settings not applied, a build behind, two kolos.
 	x.ta.do("broker", "allow", x.repo)
 	x.fa.duties = map[string]string{}
-	x.fa.pmWarning = "no_pm" // and a team without a PM (0063)
+	x.fa.pmWarning = "no_pm" // and a team without a lead (0063), from a server before 0069
 	f, _ := x.ta.store.Load()
 	f.Profiles["agora"].Runner.Flags["concurrency"] = []string{"6"}
 	x.ta.store.Save(f)
@@ -260,7 +261,7 @@ func TestDoctorFindings(t *testing.T) {
 	doctorEnv.pathEnv = func() string { return path + string(os.PathListSeparator) + other }
 	_, fs = x.run(t)
 	for check, fix := range map[string]string{"pipeline": "kolo team pipeline app --duty", "runner": "kolo runner reload", "build": "kolo update", "path": "rm ",
-		"pm": "/teams/app#s-team-pm"} {
+		"lead": "/teams/app#s-team-lead"} {
 		w := find(fs, check, statusWarn)
 		if w == nil || !strings.Contains(w.Fix, fix) {
 			t.Errorf("%s warn with fix %q: %+v", check, fix, w)

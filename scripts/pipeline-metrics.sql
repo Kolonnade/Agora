@@ -44,7 +44,7 @@ SELECT status, round(sum(extract(epoch FROM until - at)) / 60, 1) AS minutes, co
 FROM spans WHERE status NOT IN ('done', 'cancelled') GROUP BY status ORDER BY minutes DESC;
 
 \echo '== Runs per agent and duty (cost proxy: runs and run minutes)'
-SELECT m.handle, COALESCE(NULLIF(tmm.duty, ''), CASE WHEN tm.pm_id = m.id THEN 'pm' ELSE '' END) AS duty, g.runtime, g.model,
+SELECT m.handle, COALESCE(NULLIF(tmm.duty, ''), CASE WHEN tm.pm_id = m.id THEN 'lead' ELSE '' END) AS duty, g.runtime, g.model,
        count(*) AS runs, count(*) FILTER (WHERE x.status = 'failed') AS failed,
        round(sum(extract(epoch FROM x.finished_at - x.started_at)) / 60, 1) AS run_minutes,
        round(avg(extract(epoch FROM x.started_at - x.created_at)), 1) AS avg_wait_s
@@ -61,7 +61,7 @@ SELECT j.kind, j.status, count(*) AS jobs,
 FROM task_jobs j JOIN teams tm ON tm.id = j.team_id AND tm.slug = :'team'
 GROUP BY 1, 2 ORDER BY 1, 2;
 
-\echo '== Stalls: checks that woke the PM, and wakes held for a person'
+\echo '== Stalls: checks that woke the lead, and wakes held for a person'
 SELECT m.via_label AS check, count(*) AS messages, count(*) FILTER (WHERE m.needs_human) AS held
 FROM messages m JOIN rooms r ON r.id = m.room_id JOIN teams tm ON tm.id = r.team_id AND tm.slug = :'team'
 WHERE m.via_key_id IS NULL AND m.via_label IN ('lull check', 'idle check', 'free check', 'pipeline')

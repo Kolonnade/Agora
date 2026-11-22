@@ -11,7 +11,7 @@ var (
 	brenda = Turn{Author: "Brennan", Body: "@elliot build the retry button, then get rex to review it"}
 )
 
-// reviewLoop is a productive pm → worker → reviewer loop past the limit:
+// reviewLoop is a productive lead → worker → reviewer loop past the limit:
 // every round brings a new commit or a concrete finding.
 func reviewLoop(body string) Exchange {
 	return Exchange{AuthorID: "e", Author: "Elliot", Agent: true, Body: body, Targets: []Agent{rexA}, Prev: []Turn{brenda,

@@ -34,10 +34,10 @@ type RunEndFacts struct {
 	Pending bool
 	// AgentOwnerID is the agent's owner.
 	AgentOwnerID string
-	// The task's team: its owner, PM (nil: none), settings and pipeline.
+	// The task's team: its owner, lead (nil: none), settings and pipeline.
 	TeamOwnerID   string
 	TeamSlug      string
-	PMID, PM      *string
+	LeadID, Lead  *string
 	MaxContinues  int
 	RunEndMinutes int
 	Pipeline      bool
@@ -94,13 +94,13 @@ func (s *Store) RunEnd(ctx context.Context, run Run, t Task, root string) (RunEn
 				AND (o.task_id = k.id OR o.thread_id::text = $3))
 		FROM agent_runs x JOIN members m ON m.id = x.agent_id JOIN tasks k ON k.id = $2 JOIN teams tm ON tm.id = k.team_id
 		LEFT JOIN members pm ON pm.id = tm.pm_id AND pm.status = 'active'
-		WHERE x.id = $1`, run.ID, t.ID, root).Scan(&worker, &f.Next, &f.Final, &f.AgentOwnerID, &f.TeamOwnerID, &f.TeamSlug, &f.PMID, &f.PM,
+		WHERE x.id = $1`, run.ID, t.ID, root).Scan(&worker, &f.Next, &f.Final, &f.AgentOwnerID, &f.TeamOwnerID, &f.TeamSlug, &f.LeadID, &f.Lead,
 		&f.MaxContinues, &f.RunEndMinutes, &f.Pipeline, &f.Pending)
 	if err != nil {
 		return f, notFound(err)
 	}
-	if f.PM == nil {
-		f.PMID = nil
+	if f.Lead == nil {
+		f.LeadID = nil
 	}
 	f.Worker = worker
 	// The agent's earlier finished runs on the task, newest first.

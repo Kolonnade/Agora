@@ -38,7 +38,7 @@ type Room struct {
 	TeamID *string `json:"team_id"`
 	Team   *string `json:"team"`
 	// OpenedBy is set on a work room (0023): the handle of the member (the
-	// team's PM, or its owner) who opened it for a batch of the team's tasks.
+	// team's lead, or its owner) who opened it for a batch of the team's tasks.
 	OpenedBy *string `json:"opened_by,omitempty"`
 	// A retired room (0024) is archived: read-only, kept and readable.
 	// RetiredBy is who retired it (nil when it was retired automatically).

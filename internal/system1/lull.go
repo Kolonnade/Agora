@@ -9,22 +9,22 @@ import (
 
 // Lull checks. Agents wake on a mention, an assignment or a reply, so a
 // team's open tasks can sit untouched once its rooms go quiet. A lull check
-// is timer-driven: when a team with a PM agent has had no message in any of
+// is timer-driven: when a team with a lead agent has had no message in any of
 // its rooms for the team's lull minutes while tasks wait (open, blocked or
-// needs_review), it decides whether to wake the PM to hand them out.
+// needs_review), it decides whether to wake the lead to hand them out.
 //
 // Code rules out what it can be sure of: no tasks waiting, an agent still
-// working, nothing changed since the PM was last woken, the PM cannot be
+// working, nothing changed since the lead was last woken, the lead cannot be
 // woken, someone asked everyone to wait, or the latest turn asks a question
 // nobody has answered. Otherwise Laya judges from the
 // latest turn whether its writer is done or still busy or waiting for an
 // answer, and code decides. A lull that lasts StallAfter periods wakes the
-// PM without asking.
+// Lead without asking.
 
 // Lull is a team whose rooms went quiet.
 type Lull struct {
 	Team    string // the team's name
-	PM      Agent
+	Lead    Agent
 	Minutes int           // the team's lull setting
 	Quiet   time.Duration // since the latest message in the team's rooms
 	// Waiting tasks by status.
@@ -35,16 +35,16 @@ type Lull struct {
 	// Working is how many agent runs are queued or running in the team's
 	// rooms.
 	Working int
-	// Woke: an earlier lull check woke the PM. Changed: the waiting tasks,
-	// or the messages other than the PM's and the checks', changed since.
+	// Woke: an earlier lull check woke the lead. Changed: the waiting tasks,
+	// or the messages other than the lead's and the checks', changed since.
 	Woke, Changed bool
-	// CantWake says why the PM cannot be woken now ("" when it can): no
+	// CantWake says why the lead cannot be woken now ("" when it can): no
 	// room to post in, no runner online, no runs left today.
 	CantWake string
 	// At is when the check runs.
 	At time.Time
 	// Instruction is the team's instruction in force (0048), by
-	// InstructionBy (@handle); Paused: it pauses new work now, so the PM
+	// InstructionBy (@handle); Paused: it pauses new work now, so the lead
 	// is not woken to hand out tasks.
 	Instruction, InstructionBy string
 	Paused                     bool
@@ -67,7 +67,7 @@ type LullFacts struct {
 
 // LullSettings tune DecideLull. Zero values take the defaults.
 type LullSettings struct {
-	// Over is the least P(done) (the conversation is over) to wake the PM.
+	// Over is the least P(done) (the conversation is over) to wake the lead.
 	Over float64
 }
 
@@ -82,7 +82,7 @@ func (s LullSettings) withDefaults() LullSettings {
 	return d
 }
 
-// LullDecision is whether to wake the PM.
+// LullDecision is whether to wake the lead.
 type LullDecision struct {
 	Wake bool
 	Why  string
@@ -126,7 +126,7 @@ func lastTurn(l Lull) (Line, string, bool) {
 	return last, body, true
 }
 
-// RuleOutLull is code's verdict before asking: why not to wake the PM, or
+// RuleOutLull is code's verdict before asking: why not to wake the lead, or
 // "" to ask the model.
 func RuleOutLull(l Lull, f LullFacts) string {
 	switch {
@@ -139,7 +139,7 @@ func RuleOutLull(l Lull, f LullFacts) string {
 	case l.Working > 0:
 		return "an agent is still working"
 	case l.Woke && !l.Changed:
-		return "nothing changed since the PM was last woken"
+		return "nothing changed since the lead was last woken"
 	case l.CantWake != "":
 		return l.CantWake
 	case f.InstructionHold:
@@ -178,7 +178,7 @@ func sameLine(a, b Line) bool {
 
 // StallAfter is how many lull periods of quiet mean that whatever someone
 // said they were doing has stalled: the model is no longer asked, and the
-// PM is woken (unless code rules it out). Without it a "back in an hour"
+// Lead is woken (unless code rules it out). Without it a "back in an hour"
 // that never came back would keep the tasks waiting for ever, since the
 // same turn always gets the same answer.
 const StallAfter = 4
@@ -196,7 +196,7 @@ func LullPrompts(l Lull, f LullFacts) map[string]Prompt {
 }
 
 // DecideLull decides from the facts and the model's answers. Without
-// answers (no model configured), a lull code did not rule out wakes the PM.
+// answers (no model configured), a lull code did not rule out wakes the lead.
 func DecideLull(l Lull, f LullFacts, ans Answers, set LullSettings) LullDecision {
 	set = set.withDefaults()
 	if why := RuleOutLull(l, f); why != "" {

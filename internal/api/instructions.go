@@ -20,7 +20,7 @@ import (
 // pause new work. While paused, the server wakes no agent for new work of
 // the team: assignment wakes are held, new claims are refused, the
 // pipeline's next steps wait (routeTask), and lull and free checks don't
-// wake the PM (internal/system1). Runs in progress and replies in threads
+// wake the lead (internal/system1). Runs in progress and replies in threads
 // already underway go on. Lifting the pause (clearing, replacing, expiry)
 // takes up what it held.
 
@@ -28,19 +28,19 @@ import (
 const maxInstructionAhead = 90 * 24 * time.Hour
 
 // mayInstruct says whether the caller may set or clear team t's
-// instruction, and why not. A hosted agent may as the team's PM, or with
+// instruction, and why not. A hosted agent may as the team's lead, or with
 // teams:instruct (only its owner grants that, 0020). A person must be the
 // owner or allowed by them; with a key, it also needs teams:instruct or
 // teams:manage.
 func mayInstruct(p *authz.Principal, t store.Team) (bool, string) {
 	if p.IsAgent() {
-		if t.PMID != nil && *t.PMID == p.MemberID {
+		if t.LeadID != nil && *t.LeadID == p.MemberID {
 			return true, ""
 		}
 		if p.Has(authz.TeamsInstruct) {
 			return true, ""
 		}
-		return false, "an agent can set team " + t.Slug + "'s instruction only as its PM, or with the teams:instruct scope from its owner"
+		return false, "an agent can set team " + t.Slug + "'s instruction only as its lead, or with the teams:instruct scope from its owner"
 	}
 	if t.Role != "owner" && !t.CanInstruct {
 		return false, "only the owner of team " + t.Slug + ", and the people they allow, can set its instruction"

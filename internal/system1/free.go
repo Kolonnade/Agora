@@ -11,10 +11,10 @@ import (
 // Free checks (0018). In a team with the pipeline on, a coder that is
 // free (no run queued or running, no task of its own being worked, no open
 // task assigned to it) while open tasks wait unassigned is idle capacity:
-// the server wakes the PM to hand the tasks out. Like idle checks it is a
-// fact, not a judgment, so the model is not asked. The PM is woken once
+// the server wakes the lead to hand the tasks out. Like idle checks it is a
+// fact, not a judgment, so the model is not asked. The lead is woken once
 // per state (which coders are free, which tasks are open): its own
-// messages and the checks don't change that, so a PM that answers NO_REPLY
+// messages and the checks don't change that, so a lead that answers NO_REPLY
 // is not woken again until a coder frees up or a task opens or is taken.
 
 // FreeResult is one team's free check.
@@ -22,7 +22,7 @@ type FreeResult struct {
 	Team string
 	Free []string
 	Open int
-	// Why the PM was not woken ("" when it was).
+	// Why the lead was not woken ("" when it was).
 	Why     string
 	Message *store.Message
 	Runs    []store.Run
@@ -50,11 +50,11 @@ func (s *Lulls) free(ctx context.Context, t store.FreeTeam) (FreeResult, error) 
 	res := FreeResult{Team: t.Slug, Free: t.Free, Open: len(t.Open)}
 	switch {
 	case len(t.Rooms) == 0:
-		res.Why = "no room of the team where the team's owner can wake the PM"
+		res.Why = "no room of the team where the team's owner can wake the lead"
 	case !t.RunnerOnline:
-		res.Why = "the PM's runner is offline"
+		res.Why = "the lead's runner is offline"
 	case !t.RunsLeft:
-		res.Why = "the PM has used its runs for today"
+		res.Why = "the lead has used its runs for today"
 	}
 	if res.Why == "" {
 		// A pause by the team's instruction holds hand-outs (0048).
@@ -98,19 +98,19 @@ func (s *Lulls) free(ctx context.Context, t store.FreeTeam) (FreeResult, error) 
 	if res.Runs, err = s.Store.RunsForMessage(ctx, msg.ID); err != nil {
 		return res, err
 	}
-	s.log().Info("system1 free", "team", t.Slug, "pm", t.PM.Handle, "free", t.Free, "open", len(t.Open), "runs", len(res.Runs), "held", msg.NeedsHuman)
+	s.log().Info("system1 free", "team", t.Slug, "lead", t.Lead.Handle, "free", t.Free, "open", len(t.Open), "runs", len(res.Runs), "held", msg.NeedsHuman)
 	return res, nil
 }
 
-// FreeBody is the check's message: it wakes the PM, names the free coders
-// (without an @, so only the PM wakes) and the open tasks.
+// FreeBody is the check's message: it wakes the lead, names the free coders
+// (without an @, so only the lead wakes) and the open tasks.
 func FreeBody(t store.FreeTeam) string {
 	var b strings.Builder
 	who := "coder " + t.Free[0] + " is"
 	if len(t.Free) > 1 {
 		who = "coders " + strings.Join(t.Free, ", ") + " are"
 	}
-	fmt.Fprintf(&b, "@%s %s free and team %s has %s nobody is assigned:\n", t.PM.Handle, inert(who), t.Slug, count(len(t.Open), "open task", "open tasks"))
+	fmt.Fprintf(&b, "@%s %s free and team %s has %s nobody is assigned:\n", t.Lead.Handle, inert(who), t.Slug, count(len(t.Open), "open task", "open tasks"))
 	for i, k := range t.Open {
 		if i == 10 {
 			fmt.Fprintf(&b, "\n- … and %d more", len(t.Open)-10)
@@ -121,10 +121,10 @@ func FreeBody(t store.FreeTeam) string {
 			fmt.Fprintf(&b, ", issue %s", *k.Issue)
 		}
 	}
-	// 0049: haiku PMs also @mentioned each coder and posted a summary
+	// 0049: haiku leads also @mentioned each coder and posted a summary
 	// naming them, which woke every coder two more times; and with a
 	// planner on the team they still went straight to the coders.
-	b.WriteString("\n\nAs the team's PM, please give each free coder one task: update_task with the task's id and assignee " +
+	b.WriteString("\n\nAs the team's lead, please give each free coder one task: update_task with the task's id and assignee " +
 		"(that wakes the coder in the task's thread; do not also @mention it, and post no summary: when you only assigned tasks, answer exactly NO_REPLY). " +
 		"If the team has a planner, give a task with no plan yet to the planner instead: it plans it and hands it to a coder. " +
 		"Reply NO_REPLY if nothing should start now.")

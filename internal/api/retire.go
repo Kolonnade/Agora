@@ -13,11 +13,11 @@ import (
 // Retiring archives a room: it is read-only and kept for good, still
 // readable, searchable and downloadable. Nothing is deleted (deleting a
 // room is DELETE /api/v1/rooms/{room}). The room's owner may retire it,
-// and so may the team's PM for a work room it opened (0023; with
+// and so may the team's lead for a work room it opened (0023; with
 // rooms:create, which it opened it with). Only the owner may un-retire it.
 
 // mayRetire reports whether the caller may retire rm: its owner, or the
-// PM of its team that opened it as a work room.
+// Lead of its team that opened it as a work room.
 func (a *API) mayRetire(w http.ResponseWriter, r *http.Request, rm store.Room) bool {
 	p := principal(r)
 	if rm.Role == "owner" {
@@ -30,7 +30,7 @@ func (a *API) mayRetire(w http.ResponseWriter, r *http.Request, rm store.Room) b
 	opener := rm.OpenedBy != nil && *rm.OpenedBy == p.Handle && rm.TeamID != nil
 	if opener {
 		t, err := a.st.TeamFor(r.Context(), *rm.TeamID, p.MemberID)
-		opener = err == nil && t.PMID != nil && *t.PMID == p.MemberID
+		opener = err == nil && t.LeadID != nil && *t.LeadID == p.MemberID
 	}
 	if opener {
 		if !p.Has(authz.RoomsCreate) {
@@ -40,9 +40,9 @@ func (a *API) mayRetire(w http.ResponseWriter, r *http.Request, rm store.Room) b
 		return true
 	}
 	if p.IsAgent() {
-		return a.refuseAgent(w, r, p.Handle, "retire #"+rm.Slug, "an agent can retire only a work room it opened as its team's PM")
+		return a.refuseAgent(w, r, p.Handle, "retire #"+rm.Slug, "an agent can retire only a work room it opened as its team's lead")
 	}
-	writeErr(w, http.StatusForbidden, "owner_only", "only the room's owner (or the team's PM, for a work room it opened) can retire it")
+	writeErr(w, http.StatusForbidden, "owner_only", "only the room's owner (or the team's lead, for a work room it opened) can retire it")
 	return false
 }
 

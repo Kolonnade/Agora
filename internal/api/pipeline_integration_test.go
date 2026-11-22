@@ -13,7 +13,7 @@ import (
 )
 
 // pipeEnv is a team (#core, linked to github.com/acme/demo) with the
-// pipeline on: coders elliot and quinn, reviewer vera, PM paige, all
+// pipeline on: coders elliot and quinn, reviewer vera, lead paige, all
 // brennan's hosted agents, and brennan's runner.
 type pipeEnv struct {
 	e      *tu.Env
@@ -42,8 +42,8 @@ func newPipeEnv(t *testing.T) *pipeEnv {
 		Team   store.Team        `json:"team"`
 		Duties map[string]string `json:"duties"`
 	}
-	e.GrantPM("paige")
-	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"pipeline": true, "pm": "paige",
+	e.GrantLead("paige")
+	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"pipeline": true, "lead": "paige",
 		"duties": map[string]string{"elliot": "coder", "@quinn": "coder", "vera": "reviewer"}}).Expect(t, http.StatusOK).JSON(t, &out)
 	if !out.Team.Pipeline || out.Duties["elliot"] != "coder" || out.Duties["quinn"] != "coder" || out.Duties["vera"] != "reviewer" || len(out.Duties) != 3 {
 		t.Fatalf("team %+v duties %v", out.Team, out.Duties)
@@ -298,7 +298,7 @@ func TestPipelineMergesOneAtATime(t *testing.T) {
 		t.Fatalf("thread: %q", m.Body)
 	}
 	x.agentRun(t, "elliot", tasks[0])
-	// An error on the runner blocks the task for the PM.
+	// An error on the runner blocks the task for the lead.
 	got = x.task(t, tasks[1].ID)
 	if got.Status != "blocked" || !strings.HasPrefix(got.StatusNote, "Pipeline: the merge job failed on the runner: main is checked out") {
 		t.Fatalf("after a job error: %+v", got)
@@ -331,7 +331,7 @@ func TestPipelineOffRoutesNothing(t *testing.T) {
 }
 
 // "Create this team": the roster's agents, on the team and in its rooms,
-// with the PM, duties and pipeline set; a taken handle refuses it all.
+// with the lead, duties and pipeline set; a taken handle refuses it all.
 func TestRosterCreatesTheTeam(t *testing.T) {
 	e := tu.NewEnv(t, tu.Options{})
 	brennan, blake := e.Member("brennan"), e.Member("blake")
@@ -352,10 +352,10 @@ func TestRosterCreatesTheTeam(t *testing.T) {
 	for _, a := range out.Agents {
 		hs = append(hs, a.Role+":"+a.Handle)
 	}
-	if strings.Join(hs, " ") != "pm:acme-pm planner:acme-planner coder:acme-coder-1 coder:acme-coder-2 coder:acme-coder-3 reviewer:acme-reviewer" {
+	if strings.Join(hs, " ") != "lead:acme-lead planner:acme-planner coder:acme-coder-1 coder:acme-coder-2 coder:acme-coder-3 reviewer:acme-reviewer" {
 		t.Fatalf("agents %v", hs)
 	}
-	if !out.Team.Pipeline || out.Team.PM == nil || *out.Team.PM != "acme-pm" || out.Duties["acme-coder-3"] != "coder" || out.Duties["acme-reviewer"] != "reviewer" ||
+	if !out.Team.Pipeline || out.Team.Lead == nil || *out.Team.Lead != "acme-lead" || out.Duties["acme-coder-3"] != "coder" || out.Duties["acme-reviewer"] != "reviewer" ||
 		out.Duties["acme-planner"] != "planner" {
 		t.Fatalf("team %+v duties %v", out.Team, out.Duties)
 	}
@@ -366,25 +366,25 @@ func TestRosterCreatesTheTeam(t *testing.T) {
 	if ag.Agent.Runtime != "claude" || ag.Agent.Model != "claude-sonnet-5-5" || ag.Agent.Access != "workspace" || !strings.Contains(ag.Agent.Instructions, "reviewer") {
 		t.Fatalf("reviewer %+v", ag.Agent)
 	}
-	b.Do("GET", "/api/v1/agents/acme-pm", nil).Expect(t, http.StatusOK).JSON(t, &ag)
+	b.Do("GET", "/api/v1/agents/acme-lead", nil).Expect(t, http.StatusOK).JSON(t, &ag)
 	if ag.Agent.Access != "chat" || ag.Agent.MaxRunsPerDay == 0 || !slices.Contains(ag.Agent.Scopes, "rooms:create") ||
-		len(store.MissingPMScopes(ag.Agent.Scopes)) > 0 {
+		len(store.MissingLeadScopes(ag.Agent.Scopes)) > 0 {
 		t.Fatalf("pm %+v", ag.Agent)
 	}
-	// The roster's PM can be the PM (0063): the team has nothing to warn of.
+	// The roster's lead can be the lead (0063): the team has nothing to warn of.
 	var got struct {
-		PMWarning *string `json:"pm_warning"`
+		LeadWarning *string `json:"lead_warning"`
 	}
 	b.Do("GET", "/api/v1/teams/"+team.Slug, nil).Expect(t, http.StatusOK).JSON(t, &got)
-	if got.PMWarning == nil || *got.PMWarning != "" {
-		t.Fatalf("roster team pm_warning %v", got.PMWarning)
+	if got.LeadWarning == nil || *got.LeadWarning != "" {
+		t.Fatalf("roster team lead_warning %v", got.LeadWarning)
 	}
 	if in, _ := e.Store.IsRoomMember(context.Background(), core.ID, ag.Agent.ID); !in {
-		t.Fatal("the PM is not in the team's room")
+		t.Fatal("the lead is not in the team's room")
 	}
 	// Again with the same prefix: refused before anything is made.
 	r := b.Do("POST", "/api/v1/teams/"+team.Slug+"/roster", map[string]any{"prefix": "acme", "planner": false})
-	if r.Status != http.StatusConflict || !strings.Contains(r.Map(t)["error"].(map[string]any)["message"].(string), "@acme-pm is taken") {
+	if r.Status != http.StatusConflict || !strings.Contains(r.Map(t)["error"].(map[string]any)["message"].(string), "@acme-lead is taken") {
 		t.Fatalf("second roster: %d %v", r.Status, r.Map(t))
 	}
 }

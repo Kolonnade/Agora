@@ -15,7 +15,7 @@ import (
 // Run ends (0060). When a task run finishes, whatever way it ended, the
 // server decides once what happens next (system1.DecideRunEnd: the coder's
 // next step, the task's status, or Laya) and acts on it here: a continue
-// run of the same agent, the pipeline, a PM wake, an inbox item for the
+// run of the same agent, the pipeline, a lead wake, an inbox item for the
 // agent's owner, or nothing. It says what it did in a short line in the
 // task's thread, labelled "via run end", and records the decision on the
 // run (Agents → Activity shows it).
@@ -72,7 +72,7 @@ func (a *API) runEnded(ctx context.Context, run store.Run) {
 		return
 	}
 	if !f.Worker {
-		return // another agent's run in the task's thread (a reviewer, the PM)
+		return // another agent's run in the task's thread (a reviewer, the lead)
 	}
 	if f.Pending {
 		// Someone already woke it again on the task (the pipeline, a
@@ -124,7 +124,7 @@ func (x *runEnd) act(ctx context.Context) {
 		if why != "" {
 			what += ": " + inertText(why)
 		}
-		x.wakePM(ctx, what, x.d.Person)
+		x.wakeLead(ctx, what, x.d.Person)
 	case system1.NextWaiting:
 		what := "waiting"
 		if x.d.Step.Detail != "" {
@@ -133,8 +133,8 @@ func (x *runEnd) act(ctx context.Context) {
 		x.line(ctx, what+". Nothing to do now; the idle check looks at the task later.")
 	case system1.NextDone:
 		x.line(ctx, "done. Nothing to do.")
-	case system1.EndWakePM:
-		x.wakePM(ctx, inertText(x.d.Why), false)
+	case system1.EndWakeLead:
+		x.wakeLead(ctx, inertText(x.d.Why), false)
 	case system1.EndNotifyOwner:
 		if msg := x.line(ctx, "it needs a person ("+inertText(x.d.Why)+"); told "+x.ownerName(ctx)+"."); msg != nil {
 			x.attention(ctx, msg.ID)
@@ -269,11 +269,11 @@ func (x *runEnd) held(ctx context.Context, why string) {
 }
 
 // review hands the task on: to the pipeline's build (needs_build) when the
-// team has it on, else to the PM.
+// team has it on, else to the lead.
 func (x *runEnd) review(ctx context.Context) {
 	a, t := x.a, x.task
 	if !x.f.Pipeline {
-		x.wakePM(ctx, "ready for review", false)
+		x.wakeLead(ctx, "ready for review", false)
 		return
 	}
 	switch t.Status {
@@ -295,27 +295,27 @@ func (x *runEnd) review(ctx context.Context) {
 	a.routeTask(ctx, t, cur, "", "")
 }
 
-// wakePM wakes the team's PM in the task's thread about what happened
-// (a check, through the guard and the limits). With no PM, or one that
+// wakeLead wakes the team's lead in the task's thread about what happened
+// (a check, through the guard and the limits). With no lead, or one that
 // can't be woken, the agent's owner is told instead; person also tells
-// the owner (a blocked reason only a person can clear). With no PM the
-// notice, which is also the owner's inbox item, links to the team's PM
+// the owner (a blocked reason only a person can clear). With no lead the
+// notice, which is also the owner's inbox item, links to the team's lead
 // setting (0063).
-func (x *runEnd) wakePM(ctx context.Context, what string, person bool) {
+func (x *runEnd) wakeLead(ctx context.Context, what string, person bool) {
 	a := x.a
-	if x.f.PMID == nil || *x.f.PMID == x.run.AgentID {
-		line := what + ". The team's PM can't be woken about its own run; told " + x.ownerName(ctx) + "."
-		if x.f.PMID == nil {
-			line = what + ". The team has no PM to wake, so " + x.ownerName(ctx) + " was told instead; " +
-				"[set one](" + pmSettingURL(x.f.TeamSlug) + ") so the PM handles this next time."
+	if x.f.LeadID == nil || *x.f.LeadID == x.run.AgentID {
+		line := what + ". The team's lead can't be woken about its own run; told " + x.ownerName(ctx) + "."
+		if x.f.LeadID == nil {
+			line = what + ". The team has no lead to wake, so " + x.ownerName(ctx) + " was told instead; " +
+				"[set one](" + leadSettingURL(x.f.TeamSlug) + ") so the lead handles this next time."
 		}
 		if msg := x.line(ctx, line); msg != nil {
 			x.attention(ctx, msg.ID)
 		}
-		x.record(ctx, system1.EndNotifyOwner, x.d.Why+" (no PM)", x.d.By)
+		x.record(ctx, system1.EndNotifyOwner, x.d.Why+" (no lead)", x.d.By)
 		return
 	}
-	body := x.head() + what + ".\n\n@" + *x.f.PM + " as the team's PM, please look at this task: read its status note and thread, then " +
+	body := x.head() + what + ".\n\n@" + *x.f.Lead + " as the team's lead, please look at this task: read its status note and thread, then " +
 		"tell the agent what to do next in this thread (mentioning it wakes it), hand the task to someone else, or ask a person. " +
 		"Reply NO_REPLY if nothing is needed."
 	if person {
@@ -333,7 +333,7 @@ func (x *runEnd) wakePM(ctx context.Context, what string, person bool) {
 	}
 	msg, err := a.st.PostMessage(ctx, p, a.cfg.Limits)
 	if err != nil {
-		a.log.Warn("run end: wake the PM", "task", x.task.ID, "err", err)
+		a.log.Warn("run end: wake the lead", "task", x.task.ID, "err", err)
 		return
 	}
 	runs, _ := a.st.RunsForMessage(ctx, msg.ID)
@@ -359,9 +359,9 @@ func (x *runEnd) attention(ctx context.Context, msgID string) {
 	}
 }
 
-// pmSettingURL is the team page's PM setting.
-func pmSettingURL(teamSlug string) string {
-	return "/teams/" + url.PathEscape(teamSlug) + "#s-team-pm"
+// leadSettingURL is the team page's lead setting.
+func leadSettingURL(teamSlug string) string {
+	return "/teams/" + url.PathEscape(teamSlug) + "#s-team-lead"
 }
 
 // ownerName names the agent's owner without mentioning them.

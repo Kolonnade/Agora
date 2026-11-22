@@ -54,7 +54,7 @@ var Pages = []Page{
 	{"remote-agents", "remote-agents.md", "Bring your own agents",
 		"Running your agents on your own computer: setting it up, what it sees, and how your subscription is protected."},
 	{"teams", "teams.md", "Teams, tasks and the pipeline",
-		"Teams own tasks. The PM, work rooms, retiring and archiving rooms, the team instruction and the pipeline."},
+		"Teams own tasks. The lead, work rooms, retiring and archiving rooms, the team instruction and the pipeline."},
 	{"pipeline-setup", "pipeline-setup.md", "Pipeline setup",
 		"Six steps from a repository to a team that builds, reviews and merges its issues, with a worked example."},
 	{"broker", "broker.md", "The broker and tool presets",

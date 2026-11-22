@@ -27,10 +27,10 @@ func TestTeamRoster(t *testing.T) {
 		case r.Method == "POST" && r.URL.Path == "/api/v1/teams":
 			w.Write([]byte(`{"team":{"slug":"core","name":"Core"}}`))
 		case r.Method == "POST" && r.URL.Path == "/api/v1/teams/core/roster":
-			w.Write([]byte(`{"team":{"slug":"core","pipeline":true},"agents":[{"role":"pm","handle":"core-pm"},{"role":"coder","handle":"core-coder-1"},{"role":"reviewer","handle":"core-reviewer"}]}`))
+			w.Write([]byte(`{"team":{"slug":"core","pipeline":true},"agents":[{"role":"lead","handle":"core-lead"},{"role":"coder","handle":"core-coder-1"},{"role":"reviewer","handle":"core-reviewer"}]}`))
 		case r.Method == "GET" && r.URL.Path == "/api/v1/teams/core":
-			w.Write([]byte(`{"team":{"slug":"core","name":"Core","pm":null,"rooms":[{"slug":"dev"}]},"members":[{"handle":"brennan","kind":"person","role":"owner"},` +
-				`{"handle":"elliot","kind":"agent","role":"member"}],"duties":{"elliot":"coder"},"pm_warning":"no_pm"}`))
+			w.Write([]byte(`{"team":{"slug":"core","name":"Core","lead":null,"pm":null,"rooms":[{"slug":"dev"}]},"members":[{"handle":"brennan","kind":"person","role":"owner"},` +
+				`{"handle":"elliot","kind":"agent","role":"member"}],"duties":{"elliot":"coder"},"lead_warning":"no_lead","pm_warning":"no_pm"}`))
 		case r.Method == "PATCH" && r.URL.Path == "/api/v1/teams/core":
 			w.Write([]byte(`{"team":{"slug":"core","pipeline":false},"duties":{"elliot":"coder"}}`))
 		default:
@@ -70,14 +70,68 @@ func TestTeamRoster(t *testing.T) {
 	if code := ta.do("team", "pipeline", "core", "--on", "--off"); code == 0 {
 		t.Fatal("--on and --off together")
 	}
-	// team show prints the PM warning (0063).
+	// team show prints the lead warning (0063).
 	ta.out.Reset()
 	if code := ta.do("team", "show", "core"); code != 0 {
 		t.Fatalf("show: %d %s", code, ta.errb)
 	}
-	for _, want := range []string{"team core (Core)", "pm        none", "the team has no PM (no_pm)", "/teams/core#s-team-pm", "#dev", "@elliot (agent, coder)"} {
+	for _, want := range []string{"team core (Core)", "lead      none", "the team has no lead (no_lead)", "/teams/core#s-team-lead", "#dev", "@elliot (agent, coder)"} {
 		if !strings.Contains(ta.out.String(), want) {
 			t.Errorf("show: no %q in\n%s", want, ta.out)
+		}
+	}
+}
+
+// TestTeamLeadAliases (0069): kolo team pipeline --duty handle=lead, and
+// handle=pm (its name before 0069), sets the team's lead, sending lead
+// and pm so a server from before 0069 understands it too; team show
+// reads a server from before 0069, which sends only pm and pm_warning.
+func TestTeamLeadAliases(t *testing.T) {
+	var patches []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == "PATCH" && r.URL.Path == "/api/v1/teams/core":
+			patches = append(patches, body)
+			w.Write([]byte(`{"team":{"slug":"core","pipeline":true,"lead":"paige","pm":"paige"},"duties":{"elliot":"coder"}}`))
+		case r.Method == "GET" && r.URL.Path == "/api/v1/teams/old":
+			w.Write([]byte(`{"team":{"slug":"old","name":"Old","pm":"paige","rooms":[]},"members":[{"handle":"paige","kind":"agent","role":"member"}],` +
+				`"duties":{},"pm_warning":"pm_missing_scopes"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	ta := newTestApp(t)
+	ta.stdin = strings.NewReader(kolotest.Key + "\n")
+	if code := ta.do("config", "set", "--url", srv.URL, "--key", "-"); code != 0 {
+		t.Fatalf("config set: %d %s", code, ta.errb)
+	}
+	for _, duty := range []string{"lead", "pm"} {
+		ta.out.Reset()
+		if code := ta.do("team", "pipeline", "core", "--duty", "@paige="+duty, "--duty", "elliot=coder"); code != 0 ||
+			!strings.Contains(ta.out.String(), "@paige lead") || !strings.Contains(ta.out.String(), "@elliot coder") {
+			t.Fatalf("--duty paige=%s: %d %s %s", duty, code, ta.out, ta.errb)
+		}
+		last := patches[len(patches)-1]
+		d, _ := last["duties"].(map[string]any)
+		if last["lead"] != "paige" || last["pm"] != "paige" || len(d) != 1 || d["elliot"] != "coder" {
+			t.Fatalf("--duty paige=%s request %+v", duty, last)
+		}
+	}
+	n := len(patches)
+	if code := ta.do("team", "pipeline", "core", "--duty", "paige=lead", "--duty", "vera=pm"); code == 0 || len(patches) != n {
+		t.Fatalf("two leads: %d, %d requests", code, len(patches)-n)
+	}
+	ta.out.Reset()
+	if code := ta.do("team", "show", "old"); code != 0 {
+		t.Fatalf("show: %d %s", code, ta.errb)
+	}
+	for _, want := range []string{"lead      @paige", "the team's lead lacks teams:manage or teams:instruct (lead_missing_scopes)", "@paige (agent, lead)"} {
+		if !strings.Contains(ta.out.String(), want) {
+			t.Errorf("show (server before 0069): no %q in\n%s", want, ta.out)
 		}
 	}
 }

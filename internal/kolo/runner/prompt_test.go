@@ -127,7 +127,7 @@ func TestBuildPromptLullCheck(t *testing.T) {
 	if strings.Contains(p.User, "@mention it in the task's thread") {
 		t.Errorf("lull check still asks for an @mention to hand out an open task:\n%s", p.User)
 	}
-	for _, want := range []string{"Lull check: you are this team's PM", "list_tasks", "update_task with the task's id and assignee", "do not also @mention it", "when you only assigned tasks, answer exactly NO_REPLY", "Do not do the tasks yourself",
+	for _, want := range []string{"Lull check: you are this team's lead", "list_tasks", "update_task with the task's id and assignee", "do not also @mention it", "when you only assigned tasks, answer exactly NO_REPLY", "Do not do the tasks yourself",
 		"reply exactly NO_REPLY", "2 tasks waiting"} {
 		if !strings.Contains(p.User, want) {
 			t.Errorf("check prompt lacks %q:\n%s", want, p.User)
@@ -144,7 +144,7 @@ func TestBuildPromptIdleCheck(t *testing.T) {
 	r.Trigger.Body = "@fizz a claimed task has gone idle in team core: ..."
 	r.Trigger.Via = &client.Via{Label: "idle check"}
 	p := BuildPrompt(r, 0)
-	for _, want := range []string{"Idle check: you are this team's PM", "status note", "release the claim", "@mention that person",
+	for _, want := range []string{"Idle check: you are this team's lead", "status note", "release the claim", "@mention that person",
 		"do not ask it again", "reply exactly NO_REPLY", "gone idle in team core"} {
 		if !strings.Contains(p.User, want) {
 			t.Errorf("idle check prompt lacks %q:\n%s", want, p.User)

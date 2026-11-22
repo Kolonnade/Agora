@@ -7,7 +7,7 @@ import (
 )
 
 func lullBase() Lull {
-	return Lull{Team: "Core", PM: Agent{ID: "pm", Handle: "paige", Name: "Paige"}, Minutes: 30, Quiet: 45 * time.Minute,
+	return Lull{Team: "Core", Lead: Agent{ID: "lead", Handle: "paige", Name: "Paige"}, Minutes: 30, Quiet: 45 * time.Minute,
 		Open: 2, Blocked: 1, Woke: false, Changed: true,
 		Prev: []Line{
 			{AuthorID: "b", Author: "Brennan", Body: "@elliot please fix the upload retry"},
@@ -57,7 +57,7 @@ func TestRuleOutLull(t *testing.T) {
 		{"working", func(l *Lull) { l.Working = 1 }, "still working"},
 		{"woke, nothing changed", func(l *Lull) { l.Woke, l.Changed = true, false }, "nothing changed"},
 		{"woke, something changed", func(l *Lull) { l.Woke, l.Changed = true, true }, ""},
-		{"cannot wake", func(l *Lull) { l.CantWake = "the PM's runner is offline" }, "runner is offline"},
+		{"cannot wake", func(l *Lull) { l.CantWake = "the lead's runner is offline" }, "runner is offline"},
 		{"hold", func(l *Lull) { l.Prev = append(l.Prev, Line{Author: "Mina Ray", Body: "hold off until I'm back"}) }, "Mina asked to wait"},
 		{"question", func(l *Lull) { l.Prev = append(l.Prev, Line{Author: "Brennan", Body: "Kit, did the backup run?"}) }, "Brennan asked a question"},
 		{"question in a link", func(l *Lull) { l.Prev = append(l.Prev, Line{Author: "Brennan", Body: "Done: https://x.test/a?b=1"}) }, ""},
@@ -103,7 +103,7 @@ func TestDecideLull(t *testing.T) {
 		t.Fatalf("no model: %+v", d)
 	}
 	// Quiet for StallAfter lull periods: whatever was in progress stalled,
-	// so the model is not asked and its "busy" no longer holds the PM back.
+	// so the model is not asked and its "busy" no longer holds the lead back.
 	l.Quiet = StallAfter * 30 * time.Minute
 	if len(LullPrompts(l, f)) != 0 {
 		t.Fatal("asked about a stalled lull")

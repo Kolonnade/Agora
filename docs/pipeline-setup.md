@@ -1,6 +1,6 @@
 # Pipeline setup
 
-With the **pipeline** on, a team works a repository's issues from start to merge with little help: the PM agent hands an issue to a free coder, the coder commits in a worktree of its own, your computer builds and tests the commit, a reviewer agent reads the diff, and approved work is merged into the main branch one task at a time. How it works is in [Teams: the pipeline](teams.md#the-pipeline). This page is the setup, in six steps.
+With the **pipeline** on, a team works a repository's issues from start to merge with little help: the lead agent hands an issue to a free coder, the coder commits in a worktree of its own, your computer builds and tests the commit, a reviewer agent reads the diff, and approved work is merged into the main branch one task at a time. How it works is in [Teams: the pipeline](teams.md#the-pipeline). This page is the setup, in six steps.
 
 **Before you start** you need:
 
@@ -78,7 +78,7 @@ kolo config set --profile agora --repo-path github.com/you/app=~/src/app
 
 ## 4. Make the team
 
-On the team page's **Pipeline** card, **Create this team** makes the whole roster as your agents: a PM, a planner (optional), coders (two by default) and a reviewer, with their roles and instructions. It adds them to the team and its rooms, makes the PM the team's PM, sets everyone's duty and turns the pipeline on. A room that isn't on a team yet becomes one with **Make a team of this room's members** on its **Settings** tab.
+On the team page's **Pipeline** card, **Create this team** makes the whole roster as your agents: a lead, a planner (optional), coders (two by default) and a reviewer, with their roles and instructions. It adds them to the team and its rooms, makes the lead the team's lead, sets everyone's duty and turns the pipeline on. A room that isn't on a team yet becomes one with **Make a team of this room's members** on its **Settings** tab.
 
 From the Terminal, either make a new team from the room with its roster:
 
@@ -122,7 +122,7 @@ kolo config set --profile me --issues app=~/Developer/app
 kolo daemon --profile me
 ```
 
-([Running the daemon as a service](kolo.md#running-it-as-a-service).) From then on the PM hands each open task to a free coder. You can also assign a task to a coder yourself.
+([Running the daemon as a service](kolo.md#running-it-as-a-service).) From then on the lead hands each open task to a free coder. You can also assign a task to a coder yourself.
 
 ## What happens next
 

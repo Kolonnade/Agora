@@ -15,7 +15,7 @@ import (
 // it is busy), or running past its lease (the runner stopped mid-job),
 // leaves the task in needs_build or approved with nobody working it, which
 // lull checks don't count as waiting (a healthy build looks the same). The
-// server wakes the PM about those jobs, saying why each waits, once per
+// server wakes the lead about those jobs, saying why each waits, once per
 // state (which jobs wait); like idle and free checks it is a fact, so the
 // model is not asked.
 
@@ -23,7 +23,7 @@ import (
 type JobResult struct {
 	Team string
 	Jobs int
-	// Why the PM was not woken ("" when it was).
+	// Why the lead was not woken ("" when it was).
 	Why     string
 	Message *store.Message
 	Runs    []store.Run
@@ -51,11 +51,11 @@ func (s *Lulls) jobCheck(ctx context.Context, t store.JobTeam) (JobResult, error
 	res := JobResult{Team: t.Slug, Jobs: len(t.Jobs)}
 	switch {
 	case len(t.Rooms) == 0:
-		res.Why = "no room of the team where the team's owner can wake the PM"
+		res.Why = "no room of the team where the team's owner can wake the lead"
 	case !t.RunnerOnline:
-		res.Why = "the PM's runner is offline"
+		res.Why = "the lead's runner is offline"
 	case !t.RunsLeft:
-		res.Why = "the PM has used its runs for today"
+		res.Why = "the lead has used its runs for today"
 	}
 	if res.Why != "" {
 		return res, nil // tried again on a later pass
@@ -89,7 +89,7 @@ func (s *Lulls) jobCheck(ctx context.Context, t store.JobTeam) (JobResult, error
 	if res.Runs, err = s.Store.RunsForMessage(ctx, msg.ID); err != nil {
 		return res, err
 	}
-	s.log().Info("system1 jobs", "team", t.Slug, "pm", t.PM.Handle, "jobs", len(t.Jobs), "runs", len(res.Runs), "held", msg.NeedsHuman)
+	s.log().Info("system1 jobs", "team", t.Slug, "lead", t.Lead.Handle, "jobs", len(t.Jobs), "runs", len(res.Runs), "held", msg.NeedsHuman)
 	return res, nil
 }
 
@@ -114,11 +114,11 @@ func JobWhy(j store.WaitingJob) string {
 	}
 }
 
-// JobBody is the check's message: it wakes the PM (only: the other handles
+// JobBody is the check's message: it wakes the lead (only: the other handles
 // are written inert) and lists the waiting jobs and why each waits.
 func JobBody(t store.JobTeam, wait time.Duration) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "@%s team %s's pipeline has %s waiting longer than %s:\n", t.PM.Handle, t.Slug,
+	fmt.Fprintf(&b, "@%s team %s's pipeline has %s waiting longer than %s:\n", t.Lead.Handle, t.Slug,
 		count(len(t.Jobs), "job", "jobs"), wait.Round(time.Minute))
 	for i, j := range t.Jobs {
 		if i == 10 {
@@ -132,7 +132,7 @@ func JobBody(t store.JobTeam, wait time.Duration) string {
 		}
 		fmt.Fprintf(&b, ": %s for coder %s, %s", j.Kind, inert(j.Agent), JobWhy(j))
 	}
-	b.WriteString("\n\nAs the team's PM, tell the runner's owner in the task's thread (only a person can start a runner: `kolo runner --pipeline`), " +
+	b.WriteString("\n\nAs the team's lead, tell the runner's owner in the task's thread (only a person can start a runner: `kolo runner --pipeline`), " +
 		"or, if the task can't go on, set it blocked with a status note saying why (update_task). Reply NO_REPLY if nothing should be done now.")
 	return b.String()
 }

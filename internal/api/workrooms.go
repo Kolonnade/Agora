@@ -12,7 +12,7 @@ import (
 
 // --- work rooms (0023) ---
 //
-// A team's PM (or its owner) opens a work room for a batch of the team's
+// A team's lead (or its owner) opens a work room for a batch of the team's
 // tasks: a room linked to the team, owned by the team's owner, with the
 // agents (and people) who will do the work. The batch's tasks are announced
 // again there, so their threads, and the work, stay out of the team's main
@@ -36,8 +36,8 @@ func (a *API) openWorkRoom(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := principal(r)
-	if t.Role != "owner" && (t.PMID == nil || *t.PMID != p.MemberID) {
-		writeErr(w, http.StatusForbidden, "not_allowed", "only the owner of team "+t.Slug+" or its PM can open a work room for it")
+	if t.Role != "owner" && (t.LeadID == nil || *t.LeadID != p.MemberID) {
+		writeErr(w, http.StatusForbidden, "not_allowed", "only the owner of team "+t.Slug+" or its lead can open a work room for it")
 		return
 	}
 	if p.IsKey() && p.RoomIDs != nil {
@@ -72,7 +72,7 @@ func (a *API) openWorkRoom(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
 	// Members: the team's owner (who owns the room), the opener and the
-	// team's PM always; then the ones asked for.
+	// team's lead always; then the ones asked for.
 	members := []string{}
 	seen := map[string]bool{t.OwnerID: true}
 	add := func(id string) {
@@ -82,8 +82,8 @@ func (a *API) openWorkRoom(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	add(p.MemberID)
-	if t.PMID != nil {
-		add(*t.PMID)
+	if t.LeadID != nil {
+		add(*t.LeadID)
 	}
 	for _, ref := range in.Members {
 		ref = strings.TrimPrefix(strings.TrimSpace(ref), "@")

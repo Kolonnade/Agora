@@ -378,7 +378,7 @@ func TestMCPTools(t *testing.T) {
 	}
 	// Work rooms and status notes (0023): open one for the task (a key
 	// with rooms:create), note where it stands, move it back by room.
-	_, wsec := e.Key(alex, api.KeyRequest{Label: "pm", Scopes: []string{"rooms:read", "rooms:create", "messages:write", "tasks:write"}})
+	_, wsec := e.Key(alex, api.KeyRequest{Label: "lead", Scopes: []string{"rooms:read", "rooms:create", "messages:write", "tasks:write"}})
 	wcs := connect(t, e, wsec)
 	if s := ok(t, call(t, wcs, "open_work_room", map[string]any{"team": *ops.Team, "name": "Ops batch", "tasks": []string{task.Task.ID}})); !strings.Contains(s, `"opened_by": "alex"`) ||
 		!strings.Contains(s, `"room": "ops-batch"`) {

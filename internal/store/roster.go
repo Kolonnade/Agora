@@ -13,10 +13,10 @@ import (
 
 // RosterRole is one role of the roster.
 type RosterRole struct {
-	// Key is the role's name in handles and options: pm, planner, coder,
+	// Key is the role's name in handles and options: lead (pm before 0069), planner, coder,
 	// reviewer.
 	Key string
-	// Duty is the pipeline duty ("" for the PM, which is the team's pm).
+	// Duty is the pipeline duty ("" for the lead, which is the team's lead: teams.pm_id).
 	Duty    string
 	Name    string
 	Runtime string
@@ -30,8 +30,8 @@ type RosterRole struct {
 	Instructions  string
 }
 
-// PMInstructions are the pipeline PM's instructions.
-const PMInstructions = `You are the team's project manager. You do not write code or review it yourself.
+// LeadInstructions are the pipeline lead's instructions.
+const LeadInstructions = `You are the team's lead. You do not write code or review it yourself.
 The server moves tasks along the pipeline by their status: needs_build goes to the build runner, in_review
 to a reviewer, changes_requested back to the coder, approved to the merge. Your job is everything else:
 - When woken because coders are free or tasks are open, list the team's tasks (list_tasks with the team).
@@ -66,7 +66,7 @@ adds the issue's own "#NNNN Resolve: …" commit, so don't write one yourself. T
 did (update_task status needs_build, status_note). The runner builds and tests it; a reviewer reviews it.
 From then on the task is out of your hands until it comes back as changes_requested: do not rebase it,
 commit to it or change its status (the merge rebases onto main itself), and reply NO_REPLY when woken
-about it. The status change tells the reviewer and the PM; don't @mention them with a report.
+about it. The status change tells the reviewer and the lead; don't @mention them with a report.
 When it comes back (changes_requested), read why in the thread, fix it in the same worktree, commit, and
 set needs_build again. Keep the status note current when you stop or get stuck; if you are stuck, set the
 task to blocked with a note saying on what.`
@@ -78,16 +78,16 @@ tests, scope and quality, as a careful senior engineer would. A change that brea
 handled (a panic, an error or a wrong result for inputs that used to work) needs changes; don't approve it
 with a follow-up. If it is good, set the task to approved (update_task status approved) with a one-line
 note. If it needs changes, set it to changes_requested with a note listing exactly what to change; keep to
-what matters. The status change hands the task on; don't @mention the coder or the PM about it. When woken
+what matters. The status change hands the task on; don't @mention the coder or the lead about it. When woken
 about a task that is not in_review for you, reply NO_REPLY. You never edit the code yourself.`
 
-// Roster is the recommended roster, in order: PM, planner, coder,
+// Roster is the recommended roster, in order: lead, planner, coder,
 // reviewer. The reviewer runs on a different runtime from the coders, so
 // its opinion is independent.
 var Roster = []RosterRole{
-	{Key: "pm", Name: "PM", Runtime: "claude", Model: "claude-sonnet-5-5", Effort: "medium", Access: "chat",
-		Extra: append([]string{"rooms:create"}, PMScopes...), MaxRunsPerDay: 60,
-		Role: "Project manager: hands the team's open tasks to free agents and catches stalls.", Instructions: PMInstructions},
+	{Key: "lead", Name: "Lead", Runtime: "claude", Model: "claude-sonnet-5-5", Effort: "medium", Access: "chat",
+		Extra: append([]string{"rooms:create"}, LeadScopes...), MaxRunsPerDay: 60,
+		Role: "Team lead: hands the team's open tasks to free agents and catches stalls.", Instructions: LeadInstructions},
 	{Key: "planner", Duty: "planner", Name: "Planner", Runtime: "claude", Model: "claude-opus-5-5", Effort: "high", Access: "workspace",
 		MaxRunsPerDay: 60, Role: "Planner: turns an issue into a plan a coder can follow.", Instructions: PlannerInstructions},
 	{Key: "coder", Duty: "coder", Name: "Coder", Runtime: "claude", Model: "claude-opus-5-5", Effort: "high", Access: "workspace",
@@ -98,7 +98,7 @@ var Roster = []RosterRole{
 
 // RosterOptions shape CreateRoster.
 type RosterOptions struct {
-	// Prefix starts each handle: <prefix>-pm, <prefix>-coder-1, …
+	// Prefix starts each handle: <prefix>-lead, <prefix>-coder-1, …
 	Prefix string
 	// Coders is how many coders (1 to 4; 0 means 2).
 	Coders int
@@ -164,8 +164,8 @@ func RosterPlan(o RosterOptions) ([][2]string, []RosterRole, error) {
 }
 
 // CreateRoster makes the roster's agents for ownerID (the team's owner),
-// adds them to the team and to its active rooms, makes the PM the team's
-// PM, sets the duties and turns the pipeline on. It refuses (ErrConflict)
+// adds them to the team and to its active rooms, makes the lead the team's
+// lead, sets the duties and turns the pipeline on. It refuses (ErrConflict)
 // before making anything when a handle is taken.
 func (s *Store) CreateRoster(ctx context.Context, teamID, ownerID string, o RosterOptions) ([]RosterAgent, error) {
 	names, roles, err := RosterPlan(o)
@@ -213,8 +213,8 @@ func (s *Store) CreateRoster(ctx context.Context, teamID, ownerID string, o Rost
 				return out, err
 			}
 		}
-		if r.Key == "pm" {
-			if err := s.SetTeamPM(ctx, teamID, ag.ID); err != nil {
+		if r.Key == "lead" {
+			if err := s.SetTeamLead(ctx, teamID, ag.ID); err != nil {
 				return out, err
 			}
 		} else if err := s.SetMemberDuty(ctx, teamID, ag.ID, r.Duty); err != nil {

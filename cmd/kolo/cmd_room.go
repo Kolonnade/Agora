@@ -24,7 +24,7 @@ See kolo help git.
 retire archives a room: it becomes read-only (no new messages, replies,
 edits, uploads, pins, tasks, claims or invites, and no agent runs) and is
 kept, still readable and searchable. Nothing is deleted. The room's owner
-may retire it, and so may a team's PM for a work room it opened. Unless
+may retire it, and so may a team's lead for a work room it opened. Unless
 --no-archive is given, a zip archive of the room is prepared too (see
 archive).
 

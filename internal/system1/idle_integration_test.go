@@ -12,18 +12,18 @@ import (
 )
 
 // Idle checks against Postgres (0023): a claimed task whose agent has
-// stopped wakes the PM once, naming the task.
-func TestIdleWakesPM(t *testing.T) {
+// stopped wakes the lead once, naming the task.
+func TestIdleWakesLead(t *testing.T) {
 	laya := guardLaya(t)
 	defer laya.Close()
 	e, svc, brennan, rm, runner := lullSetup(t, laya.URL)
 	b := e.As(brennan)
 	ctx := context.Background()
-	b.Do("POST", "/api/v1/agents", map[string]any{"handle": "paige", "runtime": "claude", "role": "Project manager: hands out tasks."}).Expect(t, http.StatusCreated)
+	b.Do("POST", "/api/v1/agents", map[string]any{"handle": "paige", "runtime": "claude", "role": "Team lead: hands out tasks."}).Expect(t, http.StatusCreated)
 	b.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": "paige"}).Expect(t, http.StatusOK)
 	team := e.Team(brennan, rm)
-	e.GrantPM("paige")
-	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"pm": "paige", "lull_minutes": 0, "idle_minutes": 30}).Expect(t, http.StatusOK)
+	e.GrantLead("paige")
+	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"lead": "paige", "lull_minutes": 0, "idle_minutes": 30}).Expect(t, http.StatusOK)
 	var out struct {
 		Task store.Task `json:"task"`
 	}
@@ -108,7 +108,7 @@ func TestIdleWakesPM(t *testing.T) {
 		t.Fatalf("idle after a thread message: %+v", rs)
 	}
 
-	// Claimed, no run, nothing for 30 minutes: the PM is woken once, by a
+	// Claimed, no run, nothing for 30 minutes: the lead is woken once, by a
 	// message in the room naming the task, its agent and its note. The
 	// task a person claimed is never checked.
 	pass(25 * time.Minute)
@@ -129,8 +129,8 @@ func TestIdleWakesPM(t *testing.T) {
 	if pc == nil || pc.Run.Agent.Handle != "paige" || pc.Run.Reason != "check" || pc.Run.Trigger == nil || pc.Run.Trigger.ID != m.ID {
 		t.Fatalf("claimed %+v", pc)
 	}
-	// While the PM's check runs, and after: no second wake while nothing
-	// changes. The PM's own message in the task's thread is not a change.
+	// While the lead's check runs, and after: no second wake while nothing
+	// changes. The lead's own message in the task's thread is not a change.
 	pm := e.Bearer(pc.Run.Token)
 	pm.Post(rm.Slug, "Noted; looking into it.", map[string]any{"thread_id": task.MessageID})
 	finish(runner, pc)
@@ -142,7 +142,7 @@ func TestIdleWakesPM(t *testing.T) {
 	}
 
 	// Something changes (a new status note); once that goes idle too, the
-	// PM is woken again.
+	// Lead is woken again.
 	b.Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"status_note": "Blocked on the S3 credentials."}).Expect(t, http.StatusOK)
 	if rs := tick(); len(rs) != 0 {
 		t.Fatalf("idle right after a note: %+v", rs)
@@ -154,7 +154,7 @@ func TestIdleWakesPM(t *testing.T) {
 	}
 	finish(runner, openClaim(t, runner))
 
-	// Same limits as any agent wake: the PM out of runs today → not woken,
+	// Same limits as any agent wake: the lead out of runs today → not woken,
 	// and tried again later (not marked).
 	b.Do("PATCH", "/api/v1/agents/paige", map[string]any{"max_runs_per_day": 1}).Expect(t, http.StatusOK)
 	b.Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"status_note": "Still blocked."}).Expect(t, http.StatusOK)
@@ -198,11 +198,11 @@ func TestIdleCheckOnce(t *testing.T) {
 	e, svc, brennan, rm, runner := lullSetup(t, laya.URL)
 	b := e.As(brennan)
 	ctx := context.Background()
-	b.Do("POST", "/api/v1/agents", map[string]any{"handle": "paige", "runtime": "claude", "role": "Project manager: hands out tasks."}).Expect(t, http.StatusCreated)
+	b.Do("POST", "/api/v1/agents", map[string]any{"handle": "paige", "runtime": "claude", "role": "Team lead: hands out tasks."}).Expect(t, http.StatusCreated)
 	b.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": "paige"}).Expect(t, http.StatusOK)
 	team := e.Team(brennan, rm)
-	e.GrantPM("paige")
-	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"pm": "paige", "lull_minutes": 0, "idle_minutes": 30}).Expect(t, http.StatusOK)
+	e.GrantLead("paige")
+	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"lead": "paige", "lull_minutes": 0, "idle_minutes": 30}).Expect(t, http.StatusOK)
 	var out struct {
 		Task store.Task `json:"task"`
 	}
@@ -251,7 +251,7 @@ func TestIdleCheckOnce(t *testing.T) {
 		t.Fatalf("after unclaim: %+v %v", again, err)
 	}
 
-	// Two ticks at once: one check, one PM run.
+	// Two ticks at once: one check, one lead run.
 	lulls := []*system1.Lulls{{Store: e.Store, Guard: svc.GuardPost}, {Store: e.Store, Guard: svc.GuardPost}}
 	results := make(chan []system1.IdleResult, 2)
 	start := make(chan struct{})
@@ -282,6 +282,6 @@ func TestIdleCheckOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	if posted != 1 || checks != 1 || runs != 1 {
-		t.Fatalf("posted %d, checks %d, PM check runs %d; want 1 each", posted, checks, runs)
+		t.Fatalf("posted %d, checks %d, lead check runs %d; want 1 each", posted, checks, runs)
 	}
 }

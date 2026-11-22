@@ -67,7 +67,7 @@ func (x *assignEnv) agentToken(t *testing.T, handle string) (*tu.Client, string)
 }
 
 // Who may set a team's instruction (0048): the owner and the people they
-// allow; the PM; another agent only with teams:instruct from its owner
+// allow; the lead; another agent only with teams:instruct from its owner
 // (never by default); a person's key with teams:instruct or teams:manage.
 // Someone not on the team doesn't see it.
 func TestTeamInstructionPermissions(t *testing.T) {
@@ -112,7 +112,7 @@ func TestTeamInstructionPermissions(t *testing.T) {
 	_, scoped := e.Key(e.Member("brennan"), api.KeyRequest{Label: "instruct", Scopes: []string{"rooms:read", "teams:instruct"}})
 	e.Bearer(scoped).Do("PUT", path, set).Expect(t, http.StatusOK)
 
-	// Agents: not by default; the PM can; another with teams:instruct can.
+	// Agents: not by default; the lead can; another with teams:instruct can.
 	for _, s := range authz.DefaultAgentScopes {
 		if s == authz.TeamsInstruct {
 			t.Fatal("teams:instruct is a default agent scope")
@@ -123,8 +123,8 @@ func TestTeamInstructionPermissions(t *testing.T) {
 		t.Fatalf("agent without the scope: %d", r.Status)
 	}
 	x.runner.Do("POST", "/api/v1/runner/runs/"+elliotRun+"/finish", map[string]any{"status": "done"}).Expect(t, http.StatusOK)
-	e.GrantPM("paige")
-	b.Do("PATCH", "/api/v1/teams/"+x.team.Slug, map[string]any{"pm": "paige"}).Expect(t, http.StatusOK)
+	e.GrantLead("paige")
+	b.Do("PATCH", "/api/v1/teams/"+x.team.Slug, map[string]any{"lead": "paige"}).Expect(t, http.StatusOK)
 	paige, paigeRun := x.agentToken(t, "paige")
 	paige.Do("PUT", path, set).Expect(t, http.StatusOK)
 	paige.Do("DELETE", path, nil).Expect(t, http.StatusNoContent)

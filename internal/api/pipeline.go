@@ -30,7 +30,7 @@ import (
 //	open, blocked      → the task's queued jobs are cancelled
 //
 // Everything that is not a status change (handing open tasks to free
-// coders, stalls, exceptions) is the PM's: lull, idle and free checks wake
+// coders, stalls, exceptions) is the lead's: lull, idle and free checks wake
 // it (internal/system1). routeTask is the one place that decides a step,
 // so a team-wide pause (0048) can gate it here.
 
@@ -51,7 +51,7 @@ const maxDiffInThread = 20000
 // what sent it back to the coder (changes_requested), if the caller knows;
 // diff is the build's diff for a reviewer. It never fails the request that
 // made the change: problems are logged, and a step that can't be taken
-// leaves the task where it is for the PM's checks to find.
+// leaves the task where it is for the lead's checks to find.
 func (a *API) routeTask(ctx context.Context, prev, cur store.Task, why, diff string) {
 	if prev.Status == cur.Status {
 		return
@@ -152,7 +152,7 @@ func (a *API) route(ctx context.Context, tp store.TeamPipeline, t store.Task, wh
 
 // pipelineBlocked sets a task blocked with a status note saying why the
 // pipeline can't move it, and says so in its thread. Blocked tasks are
-// waiting tasks, so the next lull check wakes the PM about it.
+// waiting tasks, so the next lull check wakes the lead about it.
 func (a *API) pipelineBlocked(ctx context.Context, tp store.TeamPipeline, t store.Task, why string) error {
 	st, note := "blocked", "Pipeline: "+firstLine(why, 200)
 	cur, err := a.st.UpdateTask(ctx, t.ID, store.TaskUpdate{Status: &st, StatusNote: &note})

@@ -394,7 +394,7 @@ func init() {
 		Room    string `json:"room" jsonschema:"room slug (e.g. general) or id"`
 		Archive bool   `json:"archive,omitempty" jsonschema:"also ask for a zip archive of the room (see create_room_archive)"`
 	}
-	passthrough("retire_room", "Retire (archive) a room: it becomes read-only (no new messages, replies, edits, uploads, pins, tasks, claims or invites, and no agent runs) and is kept, still readable and searchable; nothing is deleted. Its owner can retire it, and a team's PM a work room it opened once its tasks are done or cancelled. Its owner can un-retire it. With archive, a zip archive of the room is prepared too.", "",
+	passthrough("retire_room", "Retire (archive) a room: it becomes read-only (no new messages, replies, edits, uploads, pins, tasks, claims or invites, and no agent runs) and is kept, still readable and searchable; nothing is deleted. Its owner can retire it, and a team's lead a work room it opened once its tasks are done or cancelled. Its owner can un-retire it. With archive, a zip archive of the room is prepared too.", "",
 		func(in retireIn) (string, string, any, error) {
 			var body any
 			if in.Archive {
@@ -572,7 +572,7 @@ func init() {
 		PauseNewWorkAt string `json:"pause_new_work_at,omitempty" jsonschema:"RFC 3339 time from which the server wakes no agent for new work of the team and refuses new claims (optional; a past time pauses now)"`
 		Clear          bool   `json:"clear,omitempty" jsonschema:"clear the instruction (and its pause) instead of setting one"`
 	}
-	def("set_team_instruction", "Set or clear the team's standing instruction (0048). Every agent run on the team's tasks, and in its rooms, sees it at the top of its prompt; setting one replaces the one in force, and a notice (it wakes nobody) is posted in the team's rooms. With pause_new_work_at, from that time no agent is woken for new work of the team and new claims are refused until it is cleared; runs in progress go on. The team's owner and the people they allow can set it, the team's PM can, and other agents only with the teams:instruct scope from their owner.", "",
+	def("set_team_instruction", "Set or clear the team's standing instruction (0048). Every agent run on the team's tasks, and in its rooms, sees it at the top of its prompt; setting one replaces the one in force, and a notice (it wakes nobody) is posted in the team's rooms. With pause_new_work_at, from that time no agent is woken for new work of the team and new claims are refused until it is cleared; runs in progress go on. The team's owner and the people they allow can set it, the team's lead can, and other agents only with the teams:instruct scope from their owner.", "",
 		func(k call, in setInstruction) (*sdk.CallToolResult, error) {
 			if err := need("team", in.Team); err != nil {
 				return nil, err
@@ -682,7 +682,7 @@ func init() {
 		Team   string `json:"team,omitempty" jsonschema:"the team to move it to (slug or id); leave out to move it to another room of its own team"`
 		Room   string `json:"room,omitempty" jsonschema:"with team: a room of that team to announce it in again, when its room is not linked to the team (default: the first of the team's rooms you are in); without team: the room of its own team (a work room) to announce it in again"`
 	}
-	passthrough("move_task", "Move a task to another team (you must be on both, and be the task's creator or the owner of its team; if its room is not linked to the new team it is announced again in one of that team's rooms; an assignee or claim by someone not on the new team is cleared), or with room alone to another room of its own team, such as a work room (the team's owner or PM, or the task's creator; its claim is kept).", "tasks:write",
+	passthrough("move_task", "Move a task to another team (you must be on both, and be the task's creator or the owner of its team; if its room is not linked to the new team it is announced again in one of that team's rooms; an assignee or claim by someone not on the new team is cleared), or with room alone to another room of its own team, such as a work room (the team's owner or lead, or the task's creator; its claim is kept).", "tasks:write",
 		func(in moveTask) (string, string, any, error) {
 			b := map[string]any{}
 			if in.Team != "" {
@@ -697,13 +697,13 @@ func init() {
 			return "PATCH", "/api/v1/tasks/" + esc(in.TaskID), b, need("task_id", in.TaskID)
 		})
 	type openWorkRoom struct {
-		Team    string   `json:"team" jsonschema:"the team (slug or id); you must be its PM or its owner"`
+		Team    string   `json:"team" jsonschema:"the team (slug or id); you must be its lead or its owner"`
 		Name    string   `json:"name" jsonschema:"room name, up to 80 characters"`
 		Topic   string   `json:"topic,omitempty" jsonschema:"one-line topic"`
 		Members []string `json:"members,omitempty" jsonschema:"handles of the team's members to add: the agents (and people) who will work the batch. Agents must be ones you can wake"`
 		Tasks   []string `json:"tasks,omitempty" jsonschema:"ids of the team's tasks the room is for; each is announced again in the room, which becomes its thread"`
 	}
-	passthrough("open_work_room", "Open a work room for a batch of your team's tasks (as the team's PM or owner): a room linked to the team, owned by the team's owner, with you, the PM and the members you name (only the team's members, and only agents you could wake). The tasks are announced again there, so the work and its discussion stay out of the team's main room; every room of the team still shows their status. Needs rooms:create.", "rooms:create",
+	passthrough("open_work_room", "Open a work room for a batch of your team's tasks (as the team's lead or owner): a room linked to the team, owned by the team's owner, with you, the lead and the members you name (only the team's members, and only agents you could wake). The tasks are announced again there, so the work and its discussion stay out of the team's main room; every room of the team still shows their status. Needs rooms:create.", "rooms:create",
 		func(in openWorkRoom) (string, string, any, error) {
 			if err := need("team", in.Team); err != nil {
 				return "", "", nil, err

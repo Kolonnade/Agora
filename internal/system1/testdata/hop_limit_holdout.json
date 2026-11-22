@@ -1,7 +1,7 @@
 {
  "limit": 4,
  "agents": [
-  {"handle": "paige", "name": "Paige", "role": "Project manager: hands out the team's tasks."},
+  {"handle": "paige", "name": "Paige", "role": "Team lead: hands out the team's tasks."},
   {"handle": "elliot", "name": "Elliot", "role": "Top engineer: code, bugs, tests and builds."},
   {"handle": "rex", "name": "Rex", "role": "Reviewer: reviews code and pull requests."},
   {"handle": "tyrell", "name": "Tyrell", "role": "Designer: images, icons and UI polish."},

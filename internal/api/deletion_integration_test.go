@@ -68,7 +68,7 @@ func TestRoomDeletionScheduled(t *testing.T) {
 		e.Pool.Exec(ctx, `UPDATE teams SET lull_checked_at = NULL`)
 	}
 
-	// Only the owner may delete; a member gets 403, the PM too.
+	// Only the owner may delete; a member gets 403, the lead too.
 	if r := bl.Do("DELETE", base+"?confirm="+slug, nil); r.Status != http.StatusForbidden || r.ErrCode() != "owner_only" {
 		t.Fatalf("member deletes: %d %s", r.Status, r.Body)
 	}

@@ -11,20 +11,20 @@ import (
 )
 
 // Free checks against Postgres (0018): in a pipeline team, a coder with
-// nothing to do while open tasks wait unassigned wakes the PM, once per
+// nothing to do while open tasks wait unassigned wakes the lead, once per
 // state; a busy coder, an assigned task or a team without the pipeline
 // wakes nobody.
-func TestFreeCoderWakesPM(t *testing.T) {
+func TestFreeCoderWakesLead(t *testing.T) {
 	laya := guardLaya(t)
 	defer laya.Close()
 	e, svc, brennan, rm, runner := lullSetup(t, laya.URL)
 	b := e.As(brennan)
 	ctx := context.Background()
-	b.Do("POST", "/api/v1/agents", map[string]any{"handle": "paige", "runtime": "claude", "role": "Project manager: hands out tasks."}).Expect(t, http.StatusCreated)
+	b.Do("POST", "/api/v1/agents", map[string]any{"handle": "paige", "runtime": "claude", "role": "Team lead: hands out tasks."}).Expect(t, http.StatusCreated)
 	b.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": "paige"}).Expect(t, http.StatusOK)
 	team := e.Team(brennan, rm)
-	e.GrantPM("paige")
-	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"pm": "paige", "lull_minutes": 0, "idle_minutes": 0,
+	e.GrantLead("paige")
+	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"lead": "paige", "lull_minutes": 0, "idle_minutes": 0,
 		"duties": map[string]string{"elliot": "coder"}}).Expect(t, http.StatusOK)
 	lulls := &system1.Lulls{Store: e.Store, Guard: svc.GuardPost}
 	tick := func() []system1.FreeResult {
@@ -55,7 +55,7 @@ func TestFreeCoderWakesPM(t *testing.T) {
 		!strings.Contains(body, first.ID[:8]) || !strings.Contains(body, "issue 12") || strings.Contains(body, "@blake") {
 		t.Fatalf("body: %s", body)
 	}
-	// 0049: the PM assigns without an extra @mention or summary, and
+	// 0049: the lead assigns without an extra @mention or summary, and
 	// sends an unplanned task to the planner when the team has one.
 	for _, want := range []string{"update_task with the task's id and assignee", "do not also @mention it", "post no summary", "when you only assigned tasks, answer exactly NO_REPLY", "planner"} {
 		if !strings.Contains(body, want) {
@@ -64,10 +64,10 @@ func TestFreeCoderWakesPM(t *testing.T) {
 	}
 	c := openClaim(t, runner)
 	if c == nil || c.Run.Agent.Handle != "paige" {
-		t.Fatalf("PM run: %+v", c)
+		t.Fatalf("Lead run: %+v", c)
 	}
 	finish(runner, c)
-	// The same state: not again, though the PM answered nothing.
+	// The same state: not again, though the lead answered nothing.
 	if rs := tick(); len(rs) != 0 {
 		t.Fatalf("repeat: %+v", rs)
 	}

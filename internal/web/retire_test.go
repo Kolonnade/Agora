@@ -66,11 +66,11 @@ func TestRetireRoomWeb(t *testing.T) {
 	}
 	// The team page: auto-retire days.
 	expect(t, e.get("/teams/"+core, e.alex), 200, `name="retire_after_days"`)
-	if w := e.post("/teams/"+core+"/pm", e.alex, url.Values{"pm": {""}, "lull_minutes": {"30"}, "idle_minutes": {"30"}, "retire_after_days": {"5"}}); w.Code != http.StatusSeeOther {
-		t.Fatalf("pm card: %d %s", w.Code, clip(w.Body.String()))
+	if w := e.post("/teams/"+core+"/lead", e.alex, url.Values{"lead": {""}, "lull_minutes": {"30"}, "idle_minutes": {"30"}, "retire_after_days": {"5"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("lead card: %d %s", w.Code, clip(w.Body.String()))
 	}
 	if b := e.get("/teams/"+core, e.alex).Body.String(); !strings.Contains(b, `name="retire_after_days" type="number" min="0" max="365" value="5"`) {
 		t.Fatalf("retire days not saved:\n%s", clip(b))
 	}
-	expect(t, e.post("/teams/"+core+"/pm", e.alex, url.Values{"pm": {""}, "lull_minutes": {"30"}, "retire_after_days": {"400"}}), 422, "must be 0 (off) to 365")
+	expect(t, e.post("/teams/"+core+"/lead", e.alex, url.Values{"lead": {""}, "lull_minutes": {"30"}, "retire_after_days": {"400"}}), 422, "must be 0 (off) to 365")
 }

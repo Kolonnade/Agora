@@ -164,7 +164,9 @@ func (a *API) getTeam(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	a.teamInstruction(r.Context(), &t)
-	writeJSON(w, http.StatusOK, map[string]any{"team": t, "members": ms, "duties": a.teamDuties(r.Context(), t.ID), "pm_warning": a.pmWarning(r.Context(), t)})
+	out := map[string]any{"team": t, "members": ms, "duties": a.teamDuties(r.Context(), t.ID)}
+	a.addLeadWarning(r.Context(), t, out)
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (a *API) updateTeam(w http.ResponseWriter, r *http.Request) {
@@ -173,12 +175,15 @@ func (a *API) updateTeam(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Name        *string `json:"name"`
-		PM          *string `json:"pm"` // an agent's handle; "" clears it
+		Name *string `json:"name"`
+		// Lead is an agent's handle; "" clears it. PM is its name before
+		// 0069, still accepted; sent together they must agree.
+		Lead        *string `json:"lead"`
+		PM          *string `json:"pm"`
 		LullMinutes *int    `json:"lull_minutes"`
 		IdleMinutes *int    `json:"idle_minutes"`
 		// MaxContinues and RunEndMinutes tune run ends (0060): automatic
-		// continues in a row on a task before the PM is woken instead, and
+		// continues in a row on a task before the lead is woken instead, and
 		// how soon a task left unfinished is checked.
 		MaxContinues  *int `json:"max_continues"`
 		RunEndMinutes *int `json:"run_end_minutes"`
@@ -230,10 +235,17 @@ func (a *API) updateTeam(w http.ResponseWriter, r *http.Request) {
 		bad(w, "retire_after_days must be 0 (off) to 365")
 		return
 	}
-	pmID := ""
-	if in.PM != nil && strings.TrimSpace(*in.PM) != "" {
+	if in.PM != nil {
+		if in.Lead != nil && !sameHandle(*in.Lead, *in.PM) {
+			writeErr(w, http.StatusBadRequest, "lead_conflict", "lead and pm (its old name) name different agents; send lead alone")
+			return
+		}
+		in.Lead = in.PM
+	}
+	leadID := ""
+	if in.Lead != nil && strings.TrimSpace(*in.Lead) != "" {
 		var ok bool
-		if pmID, ok = a.teamPM(w, r, t, strings.TrimSpace(*in.PM)); !ok {
+		if leadID, ok = a.teamLead(w, r, t, strings.TrimSpace(*in.Lead)); !ok {
 			return
 		}
 	}
@@ -247,8 +259,8 @@ func (a *API) updateTeam(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if in.PM != nil {
-		if err := a.st.SetTeamPM(r.Context(), t.ID, pmID); err != nil {
+	if in.Lead != nil {
+		if err := a.st.SetTeamLead(r.Context(), t.ID, leadID); err != nil {
 			a.fail(w, r, err)
 			return
 		}
@@ -296,7 +308,7 @@ func (a *API) updateTeam(w http.ResponseWriter, r *http.Request) {
 			case errors.Is(err, store.ErrNotFound):
 				bad(w, "instructors must be handles of people on team "+t.Slug)
 			case errors.Is(err, store.ErrConflict):
-				bad(w, "instructors are people; an agent sets the instruction as the team's PM, or with the teams:instruct scope from its owner")
+				bad(w, "instructors are people; an agent sets the instruction as the team's lead, or with the teams:instruct scope from its owner")
 			default:
 				a.fail(w, r, err)
 			}
@@ -306,7 +318,9 @@ func (a *API) updateTeam(w http.ResponseWriter, r *http.Request) {
 	a.audit(r, "team.update", "", t.Slug)
 	t, _ = a.st.TeamFor(r.Context(), t.ID, principal(r).MemberID)
 	a.teamInstruction(r.Context(), &t)
-	writeJSON(w, http.StatusOK, map[string]any{"team": t, "duties": a.teamDuties(r.Context(), t.ID), "pm_warning": a.pmWarning(r.Context(), t)})
+	out := map[string]any{"team": t, "duties": a.teamDuties(r.Context(), t.ID)}
+	a.addLeadWarning(r.Context(), t, out)
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (a *API) deleteTeam(w http.ResponseWriter, r *http.Request) {
@@ -403,21 +417,21 @@ func (a *API) removeTeamMember(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// teamPM checks that ref can be team t's PM (0063): an active agent on the
+// teamLead checks that ref can be team t's lead (0063): an active agent on the
 // team that the team's owner can wake, because the team's checks are
 // posted on the owner's behalf (the owner's own agents can; another
 // person's only if they let anyone in the room wake it), holding
-// teams:manage and teams:instruct. The team's current PM is kept as it is,
-// so saving other settings never fails over a PM set before the scopes
+// teams:manage and teams:instruct. The team's current lead is kept as it is,
+// so saving other settings never fails over a lead set before the scopes
 // were required; GET and the team page warn about it instead.
-func (a *API) teamPM(w http.ResponseWriter, r *http.Request, t store.Team, ref string) (string, bool) {
+func (a *API) teamLead(w http.ResponseWriter, r *http.Request, t store.Team, ref string) (string, bool) {
 	m, err := a.st.MemberByHandleOrEmail(r.Context(), strings.TrimPrefix(ref, "@"))
 	if err != nil || m.Status != "active" {
 		writeErr(w, http.StatusNotFound, "not_found", "no member with that handle")
 		return "", false
 	}
 	if m.Kind != "agent" {
-		writeErr(w, http.StatusBadRequest, "not_an_agent", "the PM must be an agent")
+		writeErr(w, http.StatusBadRequest, "not_an_agent", "the lead must be an agent")
 		return "", false
 	}
 	if in, err := a.st.IsTeamMember(r.Context(), t.ID, m.ID); err != nil {
@@ -427,7 +441,7 @@ func (a *API) teamPM(w http.ResponseWriter, r *http.Request, t store.Team, ref s
 		writeErr(w, http.StatusBadRequest, "not_on_team", "add @"+m.Handle+" to the team first")
 		return "", false
 	}
-	if t.PMID != nil && *t.PMID == m.ID {
+	if t.LeadID != nil && *t.LeadID == m.ID {
 		return m.ID, true
 	}
 	ag, err := a.st.AgentByRef(r.Context(), m.ID)
@@ -439,26 +453,36 @@ func (a *API) teamPM(w http.ResponseWriter, r *http.Request, t store.Team, ref s
 		writeErr(w, http.StatusForbidden, "cannot_wake", "@"+m.Handle+" answers only its owner, so the team's lull checks could not wake it; its owner can set its mention policy to room")
 		return "", false
 	}
-	if missing := store.MissingPMScopes(ag.Scopes); len(missing) > 0 {
+	if missing := store.MissingLeadScopes(ag.Scopes); len(missing) > 0 {
 		who := "its owner"
 		if ag.Owner.Handle != "" {
 			who += " @" + ag.Owner.Handle
 		}
-		writeErr(w, http.StatusBadRequest, "missing_scopes", "@"+m.Handle+" can't be the PM without the "+strings.Join(missing, " and ")+
+		writeErr(w, http.StatusBadRequest, "missing_scopes", "@"+m.Handle+" can't be the lead without the "+strings.Join(missing, " and ")+
 			" scope; "+who+" can grant it on the agent's page, /agents/"+m.Handle)
 		return "", false
 	}
 	return m.ID, true
 }
 
-// pmWarning is pm_warning in GET and PATCH /teams/{team} (0063): "",
-// no_pm, pm_missing_scopes or pm_inactive.
-func (a *API) pmWarning(ctx context.Context, t store.Team) string {
-	warn, _, err := a.st.TeamPMWarning(ctx, t)
+// addLeadWarning adds lead_warning to GET and PATCH /teams/{team}'s
+// answer (0063, 0069): "", no_lead, lead_missing_scopes or lead_inactive;
+// and, deprecated, pm_warning: the same as "", no_pm, pm_missing_scopes
+// or pm_inactive.
+func (a *API) addLeadWarning(ctx context.Context, t store.Team, out map[string]any) {
+	warn, _, err := a.st.TeamLeadWarning(ctx, t)
 	if err != nil {
-		a.log.Warn("team: pm warning", "team", t.Slug, "err", err)
+		a.log.Warn("team: lead warning", "team", t.Slug, "err", err)
 	}
-	return warn
+	out["lead_warning"] = warn
+	out["pm_warning"] = store.PMWarningValue(warn)
+}
+
+// sameHandle reports whether two references to a member (a handle, with
+// or without its @) are the same.
+func sameHandle(a, b string) bool {
+	norm := func(s string) string { return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(s), "@")) }
+	return norm(a) == norm(b)
 }
 
 // nullableInt reads an optional whole number from a JSON field: absent keeps

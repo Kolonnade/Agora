@@ -27,7 +27,7 @@ type Lulls struct {
 	// Now is the clock (tests move it on); nil is time.Now.
 	Now func() time.Time
 	// JobWait is how long a pipeline job may wait before a job check
-	// (jobs.go) wakes the PM; 0 is store.JobWaitLimit.
+	// (jobs.go) wakes the lead; 0 is store.JobWaitLimit.
 	JobWait time.Duration
 }
 
@@ -35,7 +35,7 @@ type Lulls struct {
 type LullResult struct {
 	Team     string
 	Decision LullDecision
-	// Message is the check posted in the room when the PM was woken; Runs
+	// Message is the check posted in the room when the lead was woken; Runs
 	// are the runs it started (none when a limit held the wake).
 	Message *store.Message
 	Runs    []store.Run
@@ -111,7 +111,7 @@ func (s *Lulls) check(ctx context.Context, t store.LullTeam, now time.Time) (*Lu
 	if err != nil {
 		return nil, err
 	}
-	l := Lull{Team: t.Name, PM: Agent{ID: t.PM.ID, Handle: t.PM.Handle, Name: orHandle(t.PM.Name, t.PM.Handle), Role: t.PM.Role},
+	l := Lull{Team: t.Name, Lead: Agent{ID: t.Lead.ID, Handle: t.Lead.Handle, Name: orHandle(t.Lead.Name, t.Lead.Handle), Role: t.Lead.Role},
 		Minutes: t.Minutes, Quiet: now.Sub(t.LastAt), Working: lc.Working, Woke: t.WokeAt != nil, Changed: lc.State != t.State, At: now}
 	// The team's instruction (0048): a pause rules the check out, and its
 	// text is weighed like a request to wait and quoted in the wake.
@@ -136,11 +136,11 @@ func (s *Lulls) check(ctx context.Context, t store.LullTeam, now time.Time) (*Lu
 	}
 	switch {
 	case len(lc.Rooms) == 0:
-		l.CantWake = "no room of the team where the team's owner can wake the PM"
+		l.CantWake = "no room of the team where the team's owner can wake the lead"
 	case !lc.RunnerOnline:
-		l.CantWake = "the PM's runner is offline"
+		l.CantWake = "the lead's runner is offline"
 	case !lc.RunsLeft:
-		l.CantWake = "the PM has used its runs for today"
+		l.CantWake = "the lead has used its runs for today"
 	}
 	f := AnalyzeLull(l)
 	// One decision per lull: a second server, or a tick that overlaps,
@@ -155,7 +155,7 @@ func (s *Lulls) check(ctx context.Context, t store.LullTeam, now time.Time) (*Lu
 		cancel()
 		if err != nil {
 			// A timer can wait: try again after another lull.
-			s.log().Warn("lull check: model not asked; not waking the PM", "team", t.Slug, "err", err)
+			s.log().Warn("lull check: model not asked; not waking the lead", "team", t.Slug, "err", err)
 			return &LullResult{Team: t.Slug, Decision: LullDecision{Why: "model not available", Over: -1}}, nil
 		}
 	}
@@ -174,16 +174,16 @@ func (s *Lulls) check(ctx context.Context, t store.LullTeam, now time.Time) (*Lu
 			return nil, err
 		}
 	}
-	s.log().Info("system1 lull", "team", t.Slug, "pm", t.PM.Handle, "wake", d.Wake, "why", d.Why, "over", round2(d.Over),
+	s.log().Info("system1 lull", "team", t.Slug, "lead", t.Lead.Handle, "wake", d.Wake, "why", d.Why, "over", round2(d.Over),
 		"quiet_min", int(l.Quiet.Minutes()), "open", l.Open, "blocked", l.Blocked, "review", l.Review,
 		"runs", len(res.Runs), "ms", time.Since(start).Milliseconds())
 	return res, nil
 }
 
 // wake posts the check in the room with the most waiting tasks, on the team
-// owner's behalf, @mentioning the PM. The post goes through the guard and
+// owner's behalf, @mentioning the lead. The post goes through the guard and
 // PostMessage's limits like an agent's; a held wake flags the message for
-// a person and tells the PM's owner, who can let it continue.
+// a person and tells the lead's owner, who can let it continue.
 func (s *Lulls) wake(ctx context.Context, t store.LullTeam, lc store.LullContext, l Lull) (store.Message, error) {
 	rm := lc.Rooms[0]
 	p := store.Post{RoomID: rm.ID, AuthorID: t.OwnerID, KeyLabel: store.LullLabel, Check: true, Body: LullBody(l, t.Slug)}
@@ -197,7 +197,7 @@ func (s *Lulls) wake(ctx context.Context, t store.LullTeam, lc store.LullContext
 	return s.Store.PostMessage(ctx, p, lim)
 }
 
-// LullBody is the check's message: it wakes the PM and says why, so
+// LullBody is the check's message: it wakes the lead and says why, so
 // everyone in the room sees what woke it.
 func LullBody(l Lull, team string) string {
 	var parts []string
@@ -211,13 +211,13 @@ func LullBody(l Lull, team string) string {
 		parts = append(parts, fmt.Sprintf("%d waiting for review", l.Review))
 	}
 	return fmt.Sprintf("@%s the team's rooms have been quiet for %s and team %s has %s waiting (%s). "+
-		"As the team's PM, please hand them out: list_tasks with team %q, then @mention the right agent in each task's thread.",
-		l.PM.Handle, minutes(l.Quiet), team, count(l.Open+l.Blocked+l.Review, "task", "tasks"), strings.Join(parts, ", "), team) +
+		"As the team's lead, please hand them out: list_tasks with team %q, then @mention the right agent in each task's thread.",
+		l.Lead.Handle, minutes(l.Quiet), team, count(l.Open+l.Blocked+l.Review, "task", "tasks"), strings.Join(parts, ", "), team) +
 		instructionLine(l.Instruction, l.InstructionBy)
 }
 
 // instructionLine quotes the team's instruction (0048) in a check's
-// message, so the PM weighs it before handing out work. It is made inert:
+// message, so the lead weighs it before handing out work. It is made inert:
 // the check is posted as the team's owner, and the instruction's text was
 // written by someone else.
 func instructionLine(text, by string) string {

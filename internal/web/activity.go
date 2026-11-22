@@ -59,7 +59,7 @@ type activityRunView struct {
 	CancelQuestion  string
 	ResultIsFailure bool
 	// Next and Decision are a task run's next step and what Agora did
-	// when it ended, with why (0060): "continue", "woke the PM (…)".
+	// when it ended, with why (0060): "continue", "woke the lead (…)".
 	Next, Decision string
 	// Progress is a running run's last report (0064).
 	Progress *progressView
@@ -106,8 +106,8 @@ func progressViewOf(p *store.RunProgress, now time.Time) *progressView {
 
 // endActions says what Agora did when a task run ended (0060).
 var endActions = map[string]string{
-	"continue": "queued a continue run", "review": "handed on for review", "blocked": "blocked: woke the PM",
-	"waiting": "waiting", "done": "done", "wake_pm": "woke the PM", "notify_owner": "told the owner", "leave": "left it for now",
+	"continue": "queued a continue run", "review": "handed on for review", "blocked": "blocked: woke the lead",
+	"waiting": "waiting", "done": "done", "wake_pm": "woke the lead", "notify_owner": "told the owner", "leave": "left it for now",
 }
 
 // decisionText is a run end's decision in words, with who decided and why.

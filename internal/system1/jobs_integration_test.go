@@ -11,21 +11,21 @@ import (
 )
 
 // Job checks against Postgres (0050): in a pipeline team, a build job
-// queued longer than the limit wakes the PM, once per state, saying why it
+// queued longer than the limit wakes the lead, once per state, saying why it
 // waits (the owner's runner doesn't take pipeline jobs, or none is online,
 // or the runner stopped mid-job); a job that has not waited long, a task
 // that moved on, or a team without the pipeline wakes nobody.
-func TestJobCheckWakesPM(t *testing.T) {
+func TestJobCheckWakesLead(t *testing.T) {
 	laya := guardLaya(t)
 	defer laya.Close()
 	e, svc, brennan, rm, runner := lullSetup(t, laya.URL)
 	b := e.As(brennan)
 	ctx := context.Background()
-	b.Do("POST", "/api/v1/agents", map[string]any{"handle": "paige", "runtime": "claude", "role": "Project manager: hands out tasks."}).Expect(t, http.StatusCreated)
+	b.Do("POST", "/api/v1/agents", map[string]any{"handle": "paige", "runtime": "claude", "role": "Team lead: hands out tasks."}).Expect(t, http.StatusCreated)
 	b.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": "paige"}).Expect(t, http.StatusOK)
 	team := e.Team(brennan, rm)
-	e.GrantPM("paige")
-	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"pm": "paige", "lull_minutes": 0, "idle_minutes": 0,
+	e.GrantLead("paige")
+	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"lead": "paige", "lull_minutes": 0, "idle_minutes": 0,
 		"duties": map[string]string{"elliot": "coder"}}).Expect(t, http.StatusOK)
 	lulls := &system1.Lulls{Store: e.Store, Guard: svc.GuardPost}
 	tick := func() []system1.JobResult {
@@ -89,7 +89,7 @@ func TestJobCheckWakesPM(t *testing.T) {
 	}
 	c := openClaim(t, runner)
 	if c == nil || c.Run.Agent.Handle != "paige" {
-		t.Fatalf("PM run: %+v", c)
+		t.Fatalf("Lead run: %+v", c)
 	}
 	finish(runner, c)
 	// The same state: not again.
@@ -98,14 +98,14 @@ func TestJobCheckWakesPM(t *testing.T) {
 	}
 
 	// The job was queued again (a new job) while the runner is offline:
-	// the PM's runner (the same) is offline too, so nothing is posted and
+	// the lead's runner (the same) is offline too, so nothing is posted and
 	// it is tried again later.
 	exec(`UPDATE task_jobs SET status = 'cancelled' WHERE id = $1`, job)
 	exec(`INSERT INTO task_jobs (task_id, team_id, kind, agent_id, owner_id, created_at) VALUES ($1, $2, 'build', $3, $4, now() - interval '30 minutes')`,
 		task.ID, team.ID, elliot, brennan.ID)
 	exec(`UPDATE runners SET seen_at = now() - interval '10 minutes'`)
-	if rs := tick(); len(rs) != 1 || rs[0].Message != nil || rs[0].Why != "the PM's runner is offline" {
-		t.Fatalf("PM offline: %+v", rs)
+	if rs := tick(); len(rs) != 1 || rs[0].Message != nil || rs[0].Why != "the lead's runner is offline" {
+		t.Fatalf("Lead offline: %+v", rs)
 	}
 	heartbeat(t, runner, "claude")
 	exec(`UPDATE runners SET kinds = '{task_job}'`)

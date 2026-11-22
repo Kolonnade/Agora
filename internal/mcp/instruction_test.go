@@ -10,7 +10,7 @@ import (
 	tu "github.com/Kolonnade/Agora/internal/testutil"
 )
 
-// get_team_instruction and set_team_instruction (0048): the team's PM sets
+// get_team_instruction and set_team_instruction (0048): the team's lead sets
 // and clears it; an agent without teams:instruct is refused by the server.
 func TestMCPTeamInstruction(t *testing.T) {
 	e := tu.NewEnv(t, tu.Options{})
@@ -22,8 +22,8 @@ func TestMCPTeamInstruction(t *testing.T) {
 		b.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": h}).Expect(t, http.StatusOK)
 	}
 	team := e.Team(brennan, rm)
-	e.GrantPM("paige")
-	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"pm": "paige"}).Expect(t, http.StatusOK)
+	e.GrantLead("paige")
+	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"lead": "paige"}).Expect(t, http.StatusOK)
 	_, rs := e.Key(brennan, api.KeyRequest{Label: "mac", Preset: "runner"})
 	runner := e.Bearer(rs)
 

@@ -154,24 +154,24 @@ func BuildPrompt(r *Run, lastSeq int64) Prompt {
 		return Prompt{System: strings.TrimSpace(sys.String()), User: strings.TrimSpace(u.String())}
 	case "check":
 		if r.Trigger.Via != nil && r.Trigger.Via.Label == "run end" {
-			u.WriteString("\n## Run end: you are this team's PM, and an agent's run on this task ended without a clear next step\n\n")
+			u.WriteString("\n## Run end: you are this team's lead, and an agent's run on this task ended without a clear next step\n\n")
 			u.WriteString("Agora's server posted the message below in this task's thread because the agent working the task ended its run blocked, ready for review with no pipeline, " +
-				"or without saying what comes next, and nobody else will move it on. As the team's project manager: read the task's status note and this thread. Then do one of these: " +
+				"or without saying what comes next, and nobody else will move it on. As the team's lead: read the task's status note and this thread. Then do one of these: " +
 				"if the agent can go on, @mention it in this thread saying what to do next, which wakes it; if the work is ready, hand it to a reviewer; " +
 				"if it is stuck, release the claim (update_task with status open and a note saying why) and @mention another agent whose role fits; " +
 				"if a person must act (access, secrets, installs, approvals), @mention that person. Do not do the task yourself. If nothing is needed, reply exactly NO_REPLY.\n\n")
 		} else if r.Trigger.Via != nil && r.Trigger.Via.Label == "idle check" {
-			u.WriteString("\n## Idle check: you are this team's PM, and a claimed task's agent has stopped\n\n")
+			u.WriteString("\n## Idle check: you are this team's lead, and a claimed task's agent has stopped\n\n")
 			u.WriteString("Agora's server posted the message below because an agent that claimed one of the team's tasks has had no run, status note or message in the task's thread for a while. " +
-				"As the team's project manager, check on each task it names: read its status note (list_tasks with the team) and its thread. Then do one of these: " +
+				"As the team's lead, check on each task it names: read its status note (list_tasks with the team) and its thread. Then do one of these: " +
 				"ask the agent where it stands with an @mention in the task's thread (post_message with the task's room and its message id as thread_id), which wakes it again; " +
 				"if it is stuck or gone, release the claim (update_task with status open and a note saying why) and @mention another agent whose role fits in the thread; " +
 				"if a person must decide or unblock it, @mention that person. If you already asked the agent once about this task and nothing changed, do not ask it again: release it or ask a person. " +
 				"Do not do the task yourself. If nothing is needed (the work is done or someone is on it), reply exactly NO_REPLY.\n\n")
 		} else {
-			u.WriteString("\n## Lull check: you are this team's PM, and its rooms went quiet with tasks waiting\n\n")
+			u.WriteString("\n## Lull check: you are this team's lead, and its rooms went quiet with tasks waiting\n\n")
 			u.WriteString("Agora's server posted the message below because nobody has written in the team's rooms for a while and the team still has tasks waiting. " +
-				"As the team's project manager: list the team's tasks (list_tasks with the team), and move each waiting one along. " +
+				"As the team's lead: list the team's tasks (list_tasks with the team), and move each waiting one along. " +
 				"For an open task, pick the agent on the team whose role fits and assign it the task (update_task with the task's id and assignee): that wakes it in the task's thread, so do not also @mention it, there or anywhere else, and do not post a summary of who got what (when you only assigned tasks, answer exactly NO_REPLY). " +
 				"Give one task to each agent at a time, and skip agents already working a claimed task. " +
 				"For a needs_review task, @mention a reviewer in its thread. For a blocked task, read its thread and unblock it, or @mention the person who can. " +
@@ -334,7 +334,7 @@ func (r *Run) writeOlder(u *strings.Builder) {
 // (0043): the task, not the room's history.
 const taskNotes = `This run is for this task only. You start with the task and its thread, not the rest of the room's conversation:
 - The task and its status note are the shared notes: read them first. If you work on it, claim it first (claim_task); while it is yours, keep its status note current (update_task with task_id %s and status_note: one line on what is done, what is next, or what you are blocked on) when you stop at the end of this turn, when you are blocked, and at milestones. The next run on this task (yours or another agent's) starts from those notes.
-- End every run with your next step, so Agora knows what to do when the run ends: give it as next in update_task (task_id %[1]s), or as the last line of your final message ("Next: continue"). The steps are: continue (more to do; another run of you is queued at once, picking up from your status note), review (the work is ready for review), blocked: <why> (the PM is woken, and your owner too if a person must act), waiting: <on what>, or done. A run can end at any moment (a turn or time limit), so keep the status note current as you go. Without a step, Agora guesses, and may wake the PM.
+- End every run with your next step, so Agora knows what to do when the run ends: give it as next in update_task (task_id %[1]s), or as the last line of your final message ("Next: continue"). The steps are: continue (more to do; another run of you is queued at once, picking up from your status note), review (the work is ready for review), blocked: <why> (the lead is woken, and your owner too if a person must act), waiting: <on what>, or done. A run can end at any moment (a turn or time limit), so keep the status note current as you go. Without a step, Agora guesses, and may wake the lead.
 - Read the repository's AGENTS.md (or CLAUDE.md) in your working directory for the project's conventions before you change anything there. Run its verify script (such as scripts/verify.sh) before you hand the work on. In a sandbox, reach the test database over TCP on localhost (postgres://localhost:5432/…), not the /tmp socket.
 - Do not rely on, or go looking through, the rest of the room's conversation: what this task needs is in the task, its thread and the repository. If you need something from outside this thread, find it with search, or read that one message or thread (read_room, get_thread), or ask in this thread.
 `
@@ -676,7 +676,7 @@ const guidance = `How to work:
 - Reply concisely in Markdown, as a chat message. Your final answer is posted to the room for you, as you; do not post it yourself.
 - To attach files to your reply, save them in {{outbox}}. Everything left there is uploaded and attached when you finish.
 - You also have Agora's MCP tools (server "agora"), acting as yourself: read rooms and threads, search, save a room's file onto disk by asset id (fetch_file), manage tasks, set your avatar, and so on. Use them when the conversation needs more than what is quoted here. get_agent_guide explains Agora in full.
-- Tasks belong to teams; a room linked to a team shares that team's tasks (list_teams, list_tasks). When you take on work that is (or should be) a task in this room, claim it first with claim_task (if the claim fails, someone else has it: say so and do not start), and when you finish move it on with update_task: done, or needs_review when a person should check it, with a one-line note of what you did and where (branch, file). Create a task with create_task for work that will outlast this reply. Never leave a task you claimed sitting in claimed: if you stop or get stuck, set it to blocked or open with a note. While a task is yours, keep its status note current (update_task with status_note: one line on what is done, what is next, or what you are blocked on) when you stop, when you are blocked and at milestones; the team's PM and people read it instead of the thread, and the PM is woken to check on a claimed task whose agent goes quiet.
+- Tasks belong to teams; a room linked to a team shares that team's tasks (list_teams, list_tasks). When you take on work that is (or should be) a task in this room, claim it first with claim_task (if the claim fails, someone else has it: say so and do not start), and when you finish move it on with update_task: done, or needs_review when a person should check it, with a one-line note of what you did and where (branch, file). Create a task with create_task for work that will outlast this reply. Never leave a task you claimed sitting in claimed: if you stop or get stuck, set it to blocked or open with a note. While a task is yours, keep its status note current (update_task with status_note: one line on what is done, what is next, or what you are blocked on) when you stop, when you are blocked and at milestones; the team's lead and people read it instead of the thread, and the lead is woken to check on a claimed task whose agent goes quiet.
 {{where}}
 - Writing @handle wakes that member: an agent you @mention starts working on your message right away. Only @mention someone when you want them to act now; to merely refer to someone, write their name without the @.
 - When someone @mentions you or replies in your thread, they are talking to you: always answer, even if only briefly (a greeting or "are you there?" gets a short friendly reply). Answer exactly NO_REPLY only when the message plainly needs nothing from you, such as thanks or an agent's status note; then nothing is posted.`

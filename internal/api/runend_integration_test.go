@@ -42,7 +42,7 @@ func (f *fakeLaya) Ask(_ context.Context, batch map[string]system1.Prompt) (syst
 	return system1.Answers{"run_end.next": {Type: "choice", Choice: f.choice, Probabilities: map[string]float64{f.choice: f.p}}}, nil
 }
 
-// runEndEnv is a team room (#core) with a coder (elliot), a PM (paige),
+// runEndEnv is a team room (#core) with a coder (elliot), a lead (paige),
 // the team's owner (brennan), a runner and a fake Laya.
 type runEndEnv struct {
 	e      *tu.Env
@@ -80,8 +80,8 @@ func newRunEndEnv(t *testing.T, lim store.Limits) *runEndEnv {
 		b.Do("POST", "/api/v1/rooms/"+core.Slug+"/members", map[string]string{"member": h}).Expect(t, http.StatusOK)
 	}
 	team := e.Team(brennan, core)
-	e.GrantPM("paige")
-	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"pm": "paige", "lull_minutes": 0}).Expect(t, http.StatusOK)
+	e.GrantLead("paige")
+	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"lead": "paige", "lull_minutes": 0}).Expect(t, http.StatusOK)
 	_, rs := e.Key(brennan, api.KeyRequest{Label: "mac", Preset: "runner"})
 	runner := e.Bearer(rs)
 	runner.Do("POST", "/api/v1/runner/heartbeat", map[string]any{"name": "mac", "runtimes": map[string]any{"claude": map[string]any{"version": "2"}}}).
@@ -177,7 +177,7 @@ func (x *runEndEnv) start(t *testing.T, title string) (store.Task, *tu.Client, *
 
 // Each explicit next step leads to its action (0060): continue queues a
 // continue run (and re-claims a task set back to open), review without a
-// pipeline and blocked wake the PM, blocked on access also tells the
+// pipeline and blocked wake the lead, blocked on access also tells the
 // owner, waiting and done do nothing but say so.
 func TestRunEndNextSteps(t *testing.T) {
 	x := newRunEndEnv(t, store.Limits{})
@@ -226,27 +226,27 @@ func TestRunEndNextSteps(t *testing.T) {
 	}
 	el, c = x.want(t, "elliot", "continue", task)
 
-	// review, as the final message's last line, with no pipeline: the PM
+	// review, as the final message's last line, with no pipeline: the lead
 	// is woken in the thread.
 	reply := el.Post(x.room.Slug, "All three milestones are in.\n\nNext: review", map[string]any{"thread_id": task.MessageID})
 	x.finish(t, c, map[string]any{"status": "done", "reply_message_id": reply.ID})
 	if a, by, _ := x.decision(t, c.Run.ID); a != "review" || by != "agent" {
 		t.Fatalf("decision %s by %s", a, by)
 	}
-	if body, _ := x.lastLine(t, task); !strings.Contains(body, "ready for review") || !strings.Contains(body, "@paige as the team's PM") {
+	if body, _ := x.lastLine(t, task); !strings.Contains(body, "ready for review") || !strings.Contains(body, "@paige as the team's lead") {
 		t.Fatalf("line %q", body)
 	}
 	_, pc := x.want(t, "paige", "check", task)
-	x.finish(t, pc, nil) // the PM is not the task's worker: no decision
+	x.finish(t, pc, nil) // the lead is not the task's worker: no decision
 	if a, _, _ := x.decision(t, pc.Run.ID); a != "" {
-		t.Fatalf("the PM's run end was decided: %s", a)
+		t.Fatalf("the lead's run end was decided: %s", a)
 	}
-	x.none(t, "the PM's run end")
+	x.none(t, "the lead's run end")
 	if n := x.attention(t); n != 0 {
 		t.Fatalf("owner told %d times", n)
 	}
 
-	// Dennis's case: blocked on access the sandbox doesn't have. The PM is
+	// Dennis's case: blocked on access the sandbox doesn't have. The lead is
 	// woken and the owner told.
 	task2, el, c := x.start(t, "Fix the flaky DB test")
 	el.Do("PATCH", path(task2), map[string]any{"status": "blocked", "status_note": "Sandbox can't reach Postgres over /tmp or read .env.dev.",
@@ -282,7 +282,7 @@ func TestRunEndNextSteps(t *testing.T) {
 }
 
 // With no step (or one that contradicts the task's status), Laya decides;
-// when it is down or unsure, the PM is woken. A run handed on by its
+// when it is down or unsure, the lead is woken. A run handed on by its
 // status, or with another run already queued, needs no decision.
 func TestRunEndLaya(t *testing.T) {
 	x := newRunEndEnv(t, store.Limits{})
@@ -304,7 +304,7 @@ func TestRunEndLaya(t *testing.T) {
 	_, c = x.want(t, "elliot", "continue", task)
 
 	// A contradicting step (done on a claimed task) goes to Laya; it is
-	// down: the PM is woken.
+	// down: the lead is woken.
 	x.laya.set("", 0, errors.New("down"))
 	el = x.e.Bearer(c.Run.Token)
 	el.Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"next": "done"}).Expect(t, http.StatusOK)
@@ -315,7 +315,7 @@ func TestRunEndLaya(t *testing.T) {
 	_, pc := x.want(t, "paige", "check", task)
 	x.finish(t, pc, nil)
 
-	// Unsure: the PM again.
+	// Unsure: the lead again.
 	x.laya.set("leave", 0.3, nil)
 	task2, _, c := x.start(t, "Small fix")
 	x.finish(t, c, nil)
@@ -378,7 +378,7 @@ func TestRunEndLaya(t *testing.T) {
 }
 
 // Limits (0060): the continue cap, two error ends in a row, the team
-// pause and the room budget turn a continue into a PM wake or hold it.
+// pause and the room budget turn a continue into a lead wake or hold it.
 func TestRunEndLimits(t *testing.T) {
 	x := newRunEndEnv(t, store.Limits{})
 	x.b.Do("PATCH", "/api/v1/teams/"+x.team.Slug, map[string]any{"max_continues": 2, "run_end_minutes": 5}).Expect(t, http.StatusOK)
@@ -387,7 +387,7 @@ func TestRunEndLimits(t *testing.T) {
 		el.Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"next": "continue"}).Expect(t, http.StatusOK)
 	}
 
-	// Two continues, then the PM.
+	// Two continues, then the lead.
 	task, el, c := x.start(t, "Long job")
 	for i := 0; i < 2; i++ {
 		cont(el, task)
@@ -402,7 +402,7 @@ func TestRunEndLimits(t *testing.T) {
 	_, pc := x.want(t, "paige", "check", task)
 	x.finish(t, pc, nil)
 
-	// Two error ends in a row: the PM, not another continue.
+	// Two error ends in a row: the lead, not another continue.
 	x.laya.set("continue", 0.9, nil)
 	task2, _, c := x.start(t, "Crashy job")
 	x.finish(t, c, map[string]any{"status": "failed", "error": "exit status 1"})
@@ -461,25 +461,25 @@ func TestRunEndPause(t *testing.T) {
 	x.none(t, "paused")
 }
 
-// With no PM, a run end that would wake the PM tells the agent's owner
-// instead, and the notice (their inbox item) links to the team's PM
+// With no lead, a run end that would wake the lead tells the agent's owner
+// instead, and the notice (their inbox item) links to the team's lead
 // setting and says to set one (0063).
-func TestRunEndNoPMLinksPMSetting(t *testing.T) {
+func TestRunEndNoLeadLinksLeadSetting(t *testing.T) {
 	x := newRunEndEnv(t, store.Limits{})
-	x.b.Do("PATCH", "/api/v1/teams/"+x.team.Slug, map[string]any{"pm": ""}).Expect(t, http.StatusOK)
+	x.b.Do("PATCH", "/api/v1/teams/"+x.team.Slug, map[string]any{"lead": ""}).Expect(t, http.StatusOK)
 	task, el, c := x.start(t, "Add the import")
 	reply := el.Post(x.room.Slug, "The import is in.\n\nNext: review", map[string]any{"thread_id": task.MessageID})
 	before := x.attention(t)
 	x.finish(t, c, map[string]any{"status": "done", "reply_message_id": reply.ID})
-	if a, _, why := x.decision(t, c.Run.ID); a != "notify_owner" || !strings.Contains(why, "(no PM)") {
+	if a, _, why := x.decision(t, c.Run.ID); a != "notify_owner" || !strings.Contains(why, "(no lead)") {
 		t.Fatalf("decision %s (%s)", a, why)
 	}
 	body, via := x.lastLine(t, task)
-	if via != store.RunEndLabel || !strings.Contains(body, "no PM to wake") || !strings.Contains(body, "[set one](/teams/"+x.team.Slug+"#s-team-pm)") {
+	if via != store.RunEndLabel || !strings.Contains(body, "no lead to wake") || !strings.Contains(body, "[set one](/teams/"+x.team.Slug+"#s-team-lead)") {
 		t.Fatalf("line %q via %q", body, via)
 	}
 	if x.attention(t) != before+1 {
 		t.Fatal("the owner has no inbox item")
 	}
-	x.none(t, "no PM")
+	x.none(t, "no lead")
 }

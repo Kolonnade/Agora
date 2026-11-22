@@ -41,7 +41,7 @@ Do these in order; check each before moving on. Steps 2 and 5 need the user's OK
    kolo team pipeline <team> --on --duty elliot=coder --duty vera=reviewer
    ```
 
-   `--roster` creates a PM, planner, coders and a Codex reviewer as the user's hosted agents and turns the pipeline on.
+   `--roster` creates a lead, planner, coders and a Codex reviewer as the user's hosted agents and turns the pipeline on.
 
 5. **Runner takes pipeline jobs** (on every computer that should build; each task stays on the runner that holds its worktree):
 
@@ -89,5 +89,5 @@ If the pipeline skips packages inside the sandbox, run those tests outside it be
 
 - A task's thread shows **Pipeline jobs** (status, runner, attempt, output, diff).
 - `kolo task list --team <team> --status needs_build|in_review|changes_requested|approved`.
-- A job no runner can take says **"No runner can take it"** in the thread, sets the task's status note, and sends the owner an inbox item; the PM is woken about jobs stuck over 10 minutes.
+- A job no runner can take says **"No runner can take it"** in the thread, sets the task's status note, and sends the owner an inbox item; the lead is woken about jobs stuck over 10 minutes.
 - Merges never touch uncommitted work in the main checkout: the task is blocked with why. Pushing is off unless `--runner-pipeline-push`.

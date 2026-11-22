@@ -6,7 +6,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Work rooms (0023): a room a team's PM (or its owner) opens for a batch of
+// Work rooms (0023): a room a team's lead (or its owner) opens for a batch of
 // the team's tasks, so the work and its discussion stay out of the team's
 // main room. It is linked to the team, owned by the team's owner, and
 // records who opened it and which tasks it was opened for (so it can be

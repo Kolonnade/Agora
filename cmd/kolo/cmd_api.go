@@ -539,7 +539,7 @@ someone not on the new team is cleared (a claimed task goes back to open).
 With --from, every task of team a (or those with --status) moves: with
 deleting the empty team, that merges two teams. With --room and no --team,
 the task moves to another room of its own team (a work room): the team's
-owner or PM, or the task's creator, may; it is announced again there and
+owner or lead, or the task's creator, may; it is announced again there and
 keeps its claim.
 
 move-worktree moves a pipeline task to another of your runners (kolo help
@@ -552,9 +552,9 @@ pushes it there after each build. With --from-main, or when the branch
 can't be fetched, the task starts again from main there, and its thread
 says so. The task id may be its first 8 characters.
 
-workroom opens a work room for a batch of a team's tasks (the team's PM or
+workroom opens a work room for a batch of a team's tasks (the team's lead or
 owner, with the rooms:create scope): a room linked to the team, owned by
-the team's owner, with the PM and the --member handles (only the team's
+the team's owner, with the lead and the --member handles (only the team's
 members, and only agents you could wake). The --task ids are announced
 again in it, so their threads and the work stay out of the team's main room.
 

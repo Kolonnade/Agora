@@ -88,17 +88,17 @@ func TestDecideRunEnd(t *testing.T) {
 		{"no step, laya continue", base, &fixedAsk{choice: NextContinue, p: 0.8}, NextContinue, ByLaya, false, true},
 		{"no step, laya owner", base, &fixedAsk{choice: EndNotifyOwner, p: 0.7}, EndNotifyOwner, ByLaya, false, true},
 		{"no step, laya leave", base, &fixedAsk{choice: EndLeave, p: 0.7}, EndLeave, ByLaya, false, true},
-		{"no step, laya down", base, &fixedAsk{err: ErrDown}, EndWakePM, ByFallback, false, true},
-		{"no step, laya unsure", base, &fixedAsk{choice: NextContinue, p: 0.4}, EndWakePM, ByFallback, false, true},
-		{"no step, no laya", base, nil, EndWakePM, ByFallback, false, false},
+		{"no step, laya down", base, &fixedAsk{err: ErrDown}, EndWakeLead, ByFallback, false, true},
+		{"no step, laya unsure", base, &fixedAsk{choice: NextContinue, p: 0.4}, EndWakeLead, ByFallback, false, true},
+		{"no step, no laya", base, nil, EndWakeLead, ByFallback, false, false},
 		{"malformed", with(func(e *RunEnd) { e.Final = "Next: tomorrow" }), &fixedAsk{choice: NextContinue, p: 0.9}, NextContinue, ByLaya, false, true},
-		{"contradicts done", with(func(e *RunEnd) { e.Next = "done" }), &fixedAsk{choice: EndWakePM, p: 0.9}, EndWakePM, ByLaya, false, true},
+		{"contradicts done", with(func(e *RunEnd) { e.Next = "done" }), &fixedAsk{choice: EndWakeLead, p: 0.9}, EndWakeLead, ByLaya, false, true},
 		{"contradicts continue", with(func(e *RunEnd) { e.Next = "continue"; e.Status = "cancelled" }), &fixedAsk{choice: EndLeave, p: 0.9}, EndLeave, ByLaya, false, true},
-		{"cap", with(func(e *RunEnd) { e.Next = "continue"; e.Continues = 6 }), nil, EndWakePM, ByLimit, false, false},
+		{"cap", with(func(e *RunEnd) { e.Next = "continue"; e.Continues = 6 }), nil, EndWakeLead, ByLimit, false, false},
 		{"under cap", with(func(e *RunEnd) { e.Next = "continue"; e.Continues = 5 }), nil, NextContinue, ByAgent, false, false},
-		{"cap 0", with(func(e *RunEnd) { e.Next = "continue"; e.MaxContinues = 0 }), nil, EndWakePM, ByLimit, false, false},
-		{"laya cap", with(func(e *RunEnd) { e.Continues = 6 }), &fixedAsk{choice: NextContinue, p: 0.9}, EndWakePM, ByLimit, false, true},
-		{"two errors", with(func(e *RunEnd) { e.End, e.Errors = EndError, 2 }), &fixedAsk{choice: NextContinue, p: 0.9}, EndWakePM, ByLimit, false, true},
+		{"cap 0", with(func(e *RunEnd) { e.Next = "continue"; e.MaxContinues = 0 }), nil, EndWakeLead, ByLimit, false, false},
+		{"laya cap", with(func(e *RunEnd) { e.Continues = 6 }), &fixedAsk{choice: NextContinue, p: 0.9}, EndWakeLead, ByLimit, false, true},
+		{"two errors", with(func(e *RunEnd) { e.End, e.Errors = EndError, 2 }), &fixedAsk{choice: NextContinue, p: 0.9}, EndWakeLead, ByLimit, false, true},
 		{"one error", with(func(e *RunEnd) { e.End, e.Errors = EndError, 1 }), &fixedAsk{choice: NextContinue, p: 0.9}, NextContinue, ByLaya, false, true},
 	} {
 		var ask Asker
@@ -123,7 +123,7 @@ func TestRunEndPrompt(t *testing.T) {
 		t.Fatalf("state %q", p.State)
 	}
 	q := p.Questions["next"]
-	for _, opt := range []string{NextContinue, EndWakePM, EndNotifyOwner, EndLeave} {
+	for _, opt := range []string{NextContinue, EndWakeLead, EndNotifyOwner, EndLeave} {
 		if q.Criteria[opt] == "" {
 			t.Errorf("no criterion for %s", opt)
 		}
@@ -134,7 +134,7 @@ func TestRunEndPrompt(t *testing.T) {
 // stopped mid-task on 2026-11-21 (elliot 0056, james 0053, dennis 0052)
 // and others. Cases labelled by code must be decided by code without a
 // model; cases labelled laya must go to Laya (and, without one, wake the
-// PM). With SYSTEM1_EVAL_URL set, the laya cases are scored against a
+// Lead). With SYSTEM1_EVAL_URL set, the laya cases are scored against a
 // live Laya server:
 //
 //	SYSTEM1_EVAL_URL=… SYSTEM1_EVAL_KEY=… go test ./internal/system1 -run RunEndEval -v
@@ -191,8 +191,8 @@ func TestRunEndEvalRules(t *testing.T) {
 			if ask.asked != 1 || d.Action != c.Want {
 				t.Errorf("%s: %+v (asked %d), want %s from Laya", c.ID, d, ask.asked, c.Want)
 			}
-			if d := DecideRunEnd(context.Background(), nil, c.runEnd(), RunEndSettings{}); d.Action != EndWakePM || d.By != ByFallback {
-				t.Errorf("%s without Laya: %+v, want the PM", c.ID, d)
+			if d := DecideRunEnd(context.Background(), nil, c.runEnd(), RunEndSettings{}); d.Action != EndWakeLead || d.By != ByFallback {
+				t.Errorf("%s without Laya: %+v, want the lead", c.ID, d)
 			}
 		default:
 			t.Errorf("%s: by %q", c.ID, c.By)

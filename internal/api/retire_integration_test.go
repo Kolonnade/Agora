@@ -22,7 +22,7 @@ func TestRetireRoom(t *testing.T) {
 	ctx := context.Background()
 	b, bl := e.As(brennan), e.As(e.Member("blake"))
 
-	// The PM opens a work room for two tasks.
+	// The lead opens a work room for two tasks.
 	var wr workRoomOut
 	pm.Do("POST", "/api/v1/teams/"+team.Slug+"/rooms", map[string]any{"name": "Batch", "members": []string{"elliot"},
 		"tasks": []string{tasks[0].ID, tasks[1].ID}}).Expect(t, http.StatusCreated).JSON(t, &wr)
@@ -48,7 +48,7 @@ func TestRetireRoom(t *testing.T) {
 		t.Fatalf("queued runs %+v", runs.Runs)
 	}
 
-	// Who may retire it: not a member who isn't the owner, nor the PM for
+	// Who may retire it: not a member who isn't the owner, nor the lead for
 	// a room it didn't open.
 	if r := bl.Do("POST", "/api/v1/rooms/"+core.Slug+"/retire", nil); r.Status != http.StatusForbidden || r.ErrCode() != "owner_only" {
 		t.Fatalf("blake retires core: %d %s", r.Status, r.Body)
@@ -57,7 +57,7 @@ func TestRetireRoom(t *testing.T) {
 		t.Fatalf("pm retires core: %d %s", r.Status, r.Body)
 	}
 
-	// The PM retires the work room it opened.
+	// The lead retires the work room it opened.
 	var out roomOut
 	pm.Do("POST", base+"/retire", nil).Expect(t, http.StatusOK).JSON(t, &out)
 	if out.Room.RetiredAt == nil || time.Since(*out.Room.RetiredAt) > time.Minute || out.Room.RetiredBy == nil || *out.Room.RetiredBy != "paige" {
@@ -127,7 +127,7 @@ func TestRetireRoom(t *testing.T) {
 	if r := b.DoHeader("PUT", "/api/v1/assets/"+pending+"/content", make([]byte, 10), http.Header{"Content-Type": {"image/png"}}); r.Status != http.StatusConflict {
 		t.Fatalf("finish upload: %d %s", r.Status, r.Body)
 	}
-	// The PM's run token is refused too.
+	// The lead's run token is refused too.
 	if r := pm.Do("POST", base+"/messages", map[string]any{"body": "done here"}); r.Status != http.StatusConflict {
 		t.Fatalf("pm posts: %d %s", r.Status, r.Body)
 	}
@@ -227,7 +227,7 @@ func TestRetiredRoomSkipsChecks(t *testing.T) {
 	var wr workRoomOut
 	pm.Do("POST", "/api/v1/teams/"+team.Slug+"/rooms", map[string]any{"name": "Batch", "members": []string{"elliot"},
 		"tasks": []string{tasks[0].ID}}).Expect(t, http.StatusCreated).JSON(t, &wr)
-	// Finish the PM's run; only the work room's task is waiting.
+	// Finish the lead's run; only the work room's task is waiting.
 	e.Pool.Exec(ctx, `UPDATE agent_runs SET status = 'done', finished_at = now()`)
 	for _, k := range tasks[1:] {
 		b.Do("PATCH", "/api/v1/tasks/"+k.ID, map[string]any{"status": "done"}).Expect(t, http.StatusOK)

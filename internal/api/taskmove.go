@@ -151,13 +151,13 @@ func (a *API) moveNotices(r *http.Request, mv store.TaskMoved) {
 }
 
 // mayMoveInTeam reports whether the caller may move t to another of its
-// team's rooms: the team's owner, its PM (who opens work rooms, 0023), or
+// team's rooms: the team's owner, its lead (who opens work rooms, 0023), or
 // the task's creator.
 func mayMoveInTeam(p *authz.Principal, t store.Task, team store.Team) *refusal {
-	if team.Role == "owner" || (team.PMID != nil && *team.PMID == p.MemberID) || t.CreatedBy == p.Handle {
+	if team.Role == "owner" || (team.LeadID != nil && *team.LeadID == p.MemberID) || t.CreatedBy == p.Handle {
 		return nil
 	}
-	return &refusal{http.StatusForbidden, "not_allowed", "only the task's creator, the owner of team " + t.Team + " or its PM can move it to another of the team's rooms"}
+	return &refusal{http.StatusForbidden, "not_allowed", "only the task's creator, the owner of team " + t.Team + " or its lead can move it to another of the team's rooms"}
 }
 
 // moveInTeam announces t again in rm, another room of its own team, and

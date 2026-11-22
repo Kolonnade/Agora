@@ -51,7 +51,7 @@ It checks:
   - the pipeline: your teams with it on, their coder and reviewer duties,
     and which of your runners take pipeline jobs (each task stays on the
     runner that holds its worktree, 0055);
-  - your teams with no PM, or a PM that can't do the job (0063): their
+  - your teams with no lead, or a lead that can't do the job (0063): their
     stalled tasks, finished runs and quiet rooms go to your inbox;
   - the Agora skill, if kolo skill install put it here: current or not;
   - kolo mcp registered with Claude Code, Codex or OpenCode (read from
@@ -698,18 +698,19 @@ func (d *doctorRun) checkServer() {
 			continue
 		}
 		var detail struct {
-			Duties    map[string]string `json:"duties"`
-			PMWarning string            `json:"pm_warning"`
+			Duties      map[string]string `json:"duties"`
+			LeadWarning string            `json:"lead_warning"`
+			PMWarning   string            `json:"pm_warning"` // lead_warning, from a server before 0069
 		}
 		if _, err := c.JSON(ctx, "GET", "/api/v1/teams/"+client.Esc(t.Slug), nil, &detail); err != nil {
 			d.add("pipeline", t.Slug, statusWarn, "cannot read the team: "+err.Error(), "", false)
 			continue
 		}
-		// A team the profile owns without a working PM (0063): stalled
+		// A team the profile owns without a working lead (0063): stalled
 		// tasks, finished runs and quiet rooms go to the owner's inbox.
-		if t.Role == "owner" && detail.PMWarning != "" {
-			d.add("pm", t.Slug, statusWarn, pmWarningText(detail.PMWarning)+": stalled tasks, finished runs and quiet rooms go to your inbox instead of a PM",
-				"choose a PM on the team page (/teams/"+t.Slug+"#s-team-pm): an agent on the team with teams:manage and teams:instruct; or kolo team roster "+t.Slug, false)
+		if warn := teamLeadWarning(detail.LeadWarning, detail.PMWarning); t.Role == "owner" && warn != "" {
+			d.add("lead", t.Slug, statusWarn, leadWarningText(warn)+": stalled tasks, finished runs and quiet rooms go to your inbox instead of a lead",
+				"choose a lead on the team page (/teams/"+t.Slug+"#s-team-lead): an agent on the team with teams:manage and teams:instruct; or kolo team roster "+t.Slug, false)
 		}
 		if !t.Pipeline {
 			continue

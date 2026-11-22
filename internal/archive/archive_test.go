@@ -365,7 +365,7 @@ func TestRoomArchiveLimits(t *testing.T) {
 		t.Fatalf("retry %+v", got)
 	}
 
-	// A requester who is not the owner (the PM that retired a work room):
+	// A requester who is not the owner (the lead that retired a work room):
 	// only while still a member.
 	bkt, _ := e.Assets.ExportsBucket(rm.ID)
 	z, created, err := e.Store.RequestArchive(ctx, rm.ID, blake.ID, bkt)

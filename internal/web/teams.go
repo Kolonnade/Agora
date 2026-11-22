@@ -86,21 +86,21 @@ type teamData struct {
 	AddValue, AddError string
 	ConfirmErr         string
 	TaskCount          string
-	// The PM card: the team's PM agent, the team's agents (those that
-	// can't be the PM disabled, with why: 0063), PMIneligible those, the
-	// current PM's problem (PMProblem) and the lull check minutes.
-	// PMBanner is the warning at the top of the page.
-	PM           *memberRow
-	PMChoices    []pmChoice
-	PMIneligible []pmChoice
-	PMProblem    string
-	PMBanner     *pmBanner
-	Lull         int
-	Idle         int
-	Retire       int // quiet days before a finished work room is retired (0024)
+	// The lead card: the team's lead agent, the team's agents (those that
+	// can't be the lead disabled, with why: 0063), LeadIneligible those, the
+	// current lead's problem (LeadProblem) and the lull check minutes.
+	// LeadBanner is the warning at the top of the page.
+	Lead           *memberRow
+	LeadChoices    []leadChoice
+	LeadIneligible []leadChoice
+	LeadProblem    string
+	LeadBanner     *leadBanner
+	Lull           int
+	Idle           int
+	Retire         int // quiet days before a finished work room is retired (0024)
 	// The team's context limits as typed ("" for the server's default).
 	CtxDays, CtxMsgs string
-	PMError          string
+	LeadError        string
 	// Moving every task (or those with a status) to another team.
 	MoveError string
 	// The pipeline card (0018): members' duties, and the roster form.
@@ -182,38 +182,38 @@ func (u *UI) renderTeam(w http.ResponseWriter, r *http.Request, v *viewer, statu
 			row.Action = d.URL + "/members/" + url.PathEscape(m.ID) + "/remove"
 		}
 		d.Members = append(d.Members, row)
-		if row.Agent && t.PMID != nil && *t.PMID == m.ID {
-			pm := row
-			d.PM = &pm
+		if row.Agent && t.LeadID != nil && *t.LeadID == m.ID {
+			lead := row
+			d.Lead = &lead
 		}
 	}
-	if warn, cands, err := u.st.TeamPMWarning(ctx, t); err == nil {
-		d.PMChoices = pmChoices(t, cands, v)
-		for _, ch := range d.PMChoices {
+	if warn, cands, err := u.st.TeamLeadWarning(ctx, t); err == nil {
+		d.LeadChoices = leadChoices(t, cands, v)
+		for _, ch := range d.LeadChoices {
 			if ch.Reason != "" {
-				d.PMIneligible = append(d.PMIneligible, ch)
+				d.LeadIneligible = append(d.LeadIneligible, ch)
 			}
 			if ch.Selected {
-				d.PMProblem = ch.Reason
+				d.LeadProblem = ch.Reason
 			}
 		}
-		if warn == store.PMWarnInactive && d.PMProblem == "" {
-			d.PMProblem = "not active or no longer on the team"
+		if warn == store.LeadWarnInactive && d.LeadProblem == "" {
+			d.LeadProblem = "not active or no longer on the team"
 		}
-		d.PMBanner = newPMBanner(v, t, warn, cands, d.URL)
+		d.LeadBanner = newLeadBanner(v, t, warn, cands, d.URL)
 	} else {
-		u.log.Warn("web: pm choices", "team", t.Slug, "err", err)
+		u.log.Warn("web: lead choices", "team", t.Slug, "err", err)
 	}
-	if d.Lull == 0 && d.PMError == "" {
+	if d.Lull == 0 && d.LeadError == "" {
 		d.Lull = t.LullMinutes
 	}
-	if d.Idle == 0 && d.PMError == "" {
+	if d.Idle == 0 && d.LeadError == "" {
 		d.Idle = t.IdleMinutes
 	}
-	if d.Retire == 0 && d.PMError == "" {
+	if d.Retire == 0 && d.LeadError == "" {
 		d.Retire = t.RetireAfterDays
 	}
-	if d.PMError == "" {
+	if d.LeadError == "" {
 		if t.ContextDays != nil {
 			d.CtxDays = strconv.Itoa(*t.ContextDays)
 		}
@@ -310,7 +310,7 @@ func (u *UI) renderTeam(w http.ResponseWriter, r *http.Request, v *viewer, statu
 }
 
 // createRoster is the pipeline card's "Create this team" form: the
-// recommended roster as the viewer's agents, the PM and duties set, and
+// recommended roster as the viewer's agents, the lead and duties set, and
 // the pipeline on (0018).
 func (u *UI) createRoster(w http.ResponseWriter, r *http.Request, v *viewer) {
 	prefix := strings.TrimSpace(r.PostFormValue("prefix"))
@@ -403,20 +403,23 @@ func (u *UI) updateTeam(w http.ResponseWriter, r *http.Request, v *viewer) {
 	http.Redirect(w, r, teamURL(r.PathValue("team"))+"?done=saved#s-team-settings", http.StatusSeeOther)
 }
 
-// updateTeamPM saves the PM card: the PM agent ("" for none) and the lull
+// updateTeamLead saves the lead card: the lead agent ("" for none) and the lull
 // check minutes.
-func (u *UI) updateTeamPM(w http.ResponseWriter, r *http.Request, v *viewer) {
-	pm := strings.TrimSpace(r.PostFormValue("pm"))
+func (u *UI) updateTeamLead(w http.ResponseWriter, r *http.Request, v *viewer) {
+	lead := strings.TrimSpace(r.PostFormValue("lead"))
+	if _, ok := r.PostForm["lead"]; !ok {
+		lead = strings.TrimSpace(r.PostFormValue("pm")) // the field's name before 0069
+	}
 	minutes, err := strconv.Atoi(strings.TrimSpace(r.PostFormValue("lull_minutes")))
 	if err != nil {
-		u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{PMError: "Enter the quiet time in minutes, 0 to 1440."}, taskForm{})
+		u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{LeadError: "Enter the quiet time in minutes, 0 to 1440."}, taskForm{})
 		return
 	}
-	body := map[string]any{"pm": pm, "lull_minutes": minutes}
+	body := map[string]any{"lead": lead, "lull_minutes": minutes}
 	idle := 0
 	if raw := strings.TrimSpace(r.PostFormValue("idle_minutes")); raw != "" {
 		if idle, err = strconv.Atoi(raw); err != nil {
-			u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{PMError: "Enter the idle time in minutes, 0 to 1440.", Lull: minutes}, taskForm{})
+			u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{LeadError: "Enter the idle time in minutes, 0 to 1440.", Lull: minutes}, taskForm{})
 			return
 		}
 		body["idle_minutes"] = idle
@@ -425,7 +428,7 @@ func (u *UI) updateTeamPM(w http.ResponseWriter, r *http.Request, v *viewer) {
 	// Agent context limits (0025): blank is the server's default.
 	cDays, cMsgs := strings.TrimSpace(r.PostFormValue("context_days")), strings.TrimSpace(r.PostFormValue("context_messages"))
 	failed := func(msg string) {
-		u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{PMError: msg, Lull: minutes, Idle: idle, Retire: retire, CtxDays: cDays, CtxMsgs: cMsgs}, taskForm{})
+		u.renderTeam(w, r, v, http.StatusUnprocessableEntity, &teamData{LeadError: msg, Lull: minutes, Idle: idle, Retire: retire, CtxDays: cDays, CtxMsgs: cMsgs}, taskForm{})
 	}
 	if raw := strings.TrimSpace(r.PostFormValue("retire_after_days")); raw != "" {
 		if retire, err = strconv.Atoi(raw); err != nil {
@@ -465,7 +468,7 @@ func (u *UI) updateTeamPM(w http.ResponseWriter, r *http.Request, v *viewer) {
 		failed(res.Message())
 		return
 	}
-	http.Redirect(w, r, teamURL(r.PathValue("team"))+"?done=saved#s-team-pm", http.StatusSeeOther)
+	http.Redirect(w, r, teamURL(r.PathValue("team"))+"?done=saved#s-team-lead", http.StatusSeeOther)
 }
 
 func (u *UI) addTeamMember(w http.ResponseWriter, r *http.Request, v *viewer) {

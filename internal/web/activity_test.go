@@ -128,7 +128,7 @@ func TestActivityRunEnd(t *testing.T) {
 		t.Fatalf("view %+v", v)
 	}
 	v = runView(store.ActivityRun{Status: "done", EndAction: "wake_pm", EndBy: "fallback", EndReason: "no next step, and Laya is not available"}, time.Now())
-	if v.Decision != "woke the PM (fallback: no next step, and Laya is not available)" {
+	if v.Decision != "woke the lead (fallback: no next step, and Laya is not available)" {
 		t.Fatalf("decision %q", v.Decision)
 	}
 	if v := runView(store.ActivityRun{Status: "done", EndAction: "none"}, time.Now()); v.Decision != "" {

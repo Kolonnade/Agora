@@ -11,11 +11,11 @@ import (
 
 // Idle checks (0023): a task claimed by a hosted agent whose agent has
 // stopped. When the agent has had no run queued or running, and nobody has
-// set a status note or written in the task's thread (the PM and the
+// set a status note or written in the task's thread (the lead and the
 // server's checks aside), for the team's idle_minutes, the server wakes the
-// team's PM with a check naming the task (internal/system1/idle.go). Each
-// task records what it looked like when the PM was last woken about it
-// (idle_state), so the PM is not woken again until something changes.
+// team's lead with a check naming the task (internal/system1/idle.go). Each
+// task records what it looked like when the lead was last woken about it
+// (idle_state), so the lead is not woken again until something changes.
 
 // IdleTask is a claimed task whose agent has gone idle.
 type IdleTask struct {
@@ -25,8 +25,8 @@ type IdleTask struct {
 	// Since is the task's last activity: its claim, its status note, the
 	// agent's last run, or the latest message in its thread.
 	Since time.Time
-	// State sums up the task and that activity; the PM is woken once per
-	// state. Before is the state recorded when the PM was last woken.
+	// State sums up the task and that activity; the lead is woken once per
+	// state. Before is the state recorded when the lead was last woken.
 	State, Before string
 	// RunEnd: the agent's last run ended with the task unfinished and
 	// nothing queued (0060), so the task is checked after the team's
@@ -34,14 +34,14 @@ type IdleTask struct {
 	RunEnd bool
 }
 
-// IdleTeam is a team with idle tasks the PM has not been woken about.
+// IdleTeam is a team with idle tasks the lead has not been woken about.
 type IdleTeam struct {
 	ID, Slug, Name, OwnerID string
-	PM                      RouteAgent
+	Lead                    RouteAgent
 	Minutes                 int
 	Tasks                   []IdleTask
 	// Rooms the check can be posted in (checkRooms), most claimed tasks
-	// first; RunnerOnline and RunsLeft are the PM's.
+	// first; RunnerOnline and RunsLeft are the lead's.
 	Rooms                  []LullRoom
 	RunnerOnline, RunsLeft bool
 	// Instruction is the team's instruction in force (0048), set by the
@@ -50,10 +50,10 @@ type IdleTeam struct {
 }
 
 // IdleTeams lists the teams with claimed tasks that have gone idle at now
-// and whose state changed since the PM was last woken about them: a PM on
+// and whose state changed since the lead was last woken about them: a lead on
 // the team, idle checks on, a task claimed by a hosted agent with no run
 // queued or running, and no claim, status note, run or thread message
-// (other than the PM's or a check's) for idle_minutes.
+// (other than the lead's or a check's) for idle_minutes.
 func (s *Store) IdleTeams(ctx context.Context, now time.Time) ([]IdleTeam, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT t.id, t.slug, t.name, t.owner_id, p.id, p.handle, p.name, g.role, t.idle_minutes,
 		k.id, a.id, a.handle, GREATEST(k.claimed_at, k.status_note_at, lr.at, lm.at),
@@ -92,8 +92,8 @@ func (s *Store) IdleTeams(ctx context.Context, now time.Time) ([]IdleTeam, error
 	}
 	rs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (row, error) {
 		var x row
-		err := r.Scan(&x.team.ID, &x.team.Slug, &x.team.Name, &x.team.OwnerID, &x.team.PM.ID, &x.team.PM.Handle, &x.team.PM.Name,
-			&x.team.PM.Role, &x.team.Minutes, &x.taskID, &x.agentID, &x.agent, &x.since, &x.run, &x.msg, &x.before, &x.runEnd)
+		err := r.Scan(&x.team.ID, &x.team.Slug, &x.team.Name, &x.team.OwnerID, &x.team.Lead.ID, &x.team.Lead.Handle, &x.team.Lead.Name,
+			&x.team.Lead.Role, &x.team.Minutes, &x.taskID, &x.agentID, &x.agent, &x.since, &x.run, &x.msg, &x.before, &x.runEnd)
 		return x, err
 	})
 	if err != nil {
@@ -111,7 +111,7 @@ func (s *Store) IdleTeams(ctx context.Context, now time.Time) ([]IdleTeam, error
 		k := IdleTask{Task: ts[0], AgentID: x.agentID, Agent: x.agent, Since: x.since, Before: x.before, RunEnd: x.runEnd}
 		k.State = idleState(k.Task, x.agentID, x.run, x.msg)
 		if k.State == x.before {
-			continue // the PM was woken about it, and nothing changed
+			continue // the lead was woken about it, and nothing changed
 		}
 		if n := len(out); n == 0 || out[n-1].ID != x.team.ID {
 			out = append(out, x.team)
@@ -120,10 +120,10 @@ func (s *Store) IdleTeams(ctx context.Context, now time.Time) ([]IdleTeam, error
 	}
 	for i := range out {
 		t := &out[i]
-		if t.Rooms, err = s.checkRooms(ctx, t.ID, t.PM.ID, t.OwnerID, WorkingStatuses); err != nil {
+		if t.Rooms, err = s.checkRooms(ctx, t.ID, t.Lead.ID, t.OwnerID, WorkingStatuses); err != nil {
 			return nil, err
 		}
-		if t.RunnerOnline, t.RunsLeft, err = s.pmReady(ctx, t.PM.ID); err != nil {
+		if t.RunnerOnline, t.RunsLeft, err = s.leadReady(ctx, t.Lead.ID); err != nil {
 			return nil, err
 		}
 	}
@@ -133,7 +133,7 @@ func (s *Store) IdleTeams(ctx context.Context, now time.Time) ([]IdleTeam, error
 // idleState sums up a claimed task for the no-repeat rule: who claimed it
 // (an agent claims with its run's token, so a new claim differs), its
 // status note, the agent's latest run and the latest message in its thread
-// that is neither the PM's nor a check. Ids and values, not times, so the
+// that is neither the lead's nor a check. Ids and values, not times, so the
 // same state always sums up the same.
 func idleState(t Task, agentID, run, msg string) string {
 	h := sha256.New()
@@ -151,7 +151,7 @@ func idleState(t Task, agentID, run, msg string) string {
 	return hex.EncodeToString(h.Sum(nil))[:24]
 }
 
-// ClaimIdle records, before the PM is woken, that it is being woken about
+// ClaimIdle records, before the lead is woken, that it is being woken about
 // these tasks as they are now, and returns those this caller claimed: a
 // task whose recorded state is no longer the one read (another server
 // claimed it meanwhile) is left out, so two servers never send the same

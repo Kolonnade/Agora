@@ -30,7 +30,7 @@ func TestPipelineDutiesAndJobs(t *testing.T) {
 		t.Fatalf("duties: %d %s", w.Code, clip(w.Body.String()))
 	}
 	expect(t, e.get("/teams/"+core, e.alex), 200, "@acme-coder-1</span> Coder 1: reviewer", "@acme-reviewer</span> Reviewer: coder")
-	expect(t, e.post("/teams/"+core+"/duties", e.alex, url.Values{"duty-acme-pm": {"boss"}}), 422, "A duty is planner, coder, reviewer", `role="alert"`)
+	expect(t, e.post("/teams/"+core+"/duties", e.alex, url.Values{"duty-acme-lead": {"boss"}}), 422, "A duty is planner, coder, reviewer", `role="alert"`)
 
 	// A task with two jobs: a failed build and a queued one.
 	var out struct {

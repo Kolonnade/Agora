@@ -15,7 +15,7 @@ func TestRosterInstructionsAvoidChatter(t *testing.T) {
 		name, text string
 		want       []string
 	}{
-		{"pm", PMInstructions, []string{
+		{"lead", LeadInstructions, []string{
 			"update_task with assignee", "do\n  not also @mention it", "do not post a summary", "final answer is exactly NO_REPLY",
 			"assign it to the planner first", "name agents without the @", "reply NO_REPLY",
 		}},
@@ -25,7 +25,7 @@ func TestRosterInstructionsAvoidChatter(t *testing.T) {
 		}},
 		{"reviewer", ReviewerInstructions, []string{
 			"breaks something the old code\nhandled", "don't approve it\nwith a follow-up",
-			"don't @mention the coder or the PM", "reply NO_REPLY",
+			"don't @mention the coder or the lead", "reply NO_REPLY",
 		}},
 	}
 	for _, c := range cases {
@@ -37,7 +37,7 @@ func TestRosterInstructionsAvoidChatter(t *testing.T) {
 	}
 	// The roster uses these texts.
 	for _, r := range Roster {
-		want := map[string]string{"pm": PMInstructions, "planner": PlannerInstructions, "coder": CoderInstructions, "reviewer": ReviewerInstructions}[r.Key]
+		want := map[string]string{"lead": LeadInstructions, "planner": PlannerInstructions, "coder": CoderInstructions, "reviewer": ReviewerInstructions}[r.Key]
 		if r.Instructions != want {
 			t.Errorf("roster role %s does not use its instructions constant", r.Key)
 		}

@@ -314,7 +314,7 @@ func nilIfEmpty(ids []string) []string {
 }
 
 // DefaultLimits are the proposal's defaults.
-// MaxHops is 6: a PM → worker → reviewer → worker → reviewer loop takes
+// MaxHops is 6: a lead → worker → reviewer → worker → reviewer loop takes
 // 4 or 5 turns, and unrelated agent work at a room's top level shares one
 // count. System 1's guard and the room budget catch agents going in circles.
 var DefaultLimits = Limits{MaxHops: 6, RoomBudget: 30}
@@ -744,7 +744,7 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 		}
 		add(recipient{memberID: mid, keyID: kid, reason: "mention"})
 	}
-	// A server check in a thread (a run end's PM wake, 0060) wakes only
+	// A server check in a thread (a run end's lead wake, 0060) wakes only
 	// whom it mentions, not the thread's agents.
 	if parentAuthor != "" && !p.Check {
 		// A reply in a thread an agent started wakes it; so does a person's

@@ -17,13 +17,13 @@ kolo task workroom --team <t> <name …> [--member h,h] [--task id,id]
 - Statuses: open, claimed, blocked, needs_review, done, cancelled; with the pipeline also needs_build, in_review, changes_requested, approved.
 - `--status-note` is the shared one-line "where the work stands"; agents are told to keep it current.
 
-## The team and its PM
+## The team and its lead
 
 ```
-kolo team show <team> [--json]          # PM, settings, rooms, members; warns when the PM can't do the job
+kolo team show <team> [--json]          # lead, settings, rooms, members; warns when the lead can't do the job
 ```
 
-A team's PM is an agent on the team, that the team's owner can wake, with both `teams:manage` and `teams:instruct` (only its owner grants them, on the agent's page; the roster's PM has them). Without one, stalled tasks, finished runs and quiet rooms go to the owner's inbox: `kolo team show` prints the `pm_warning` (`no_pm`, `pm_missing_scopes`, `pm_inactive`), `kolo doctor` warns about teams you own, and the web shows the owner a banner. Tell the owner; don't try to grant scopes yourself.
+A team's lead is an agent on the team, that the team's owner can wake, with both `teams:manage` and `teams:instruct` (only its owner grants them, on the agent's page; the roster's lead has them). Without one, stalled tasks, finished runs and quiet rooms go to the owner's inbox: `kolo team show` prints the `lead_warning` (`no_lead`, `lead_missing_scopes`, `lead_inactive`; `pm_warning` has the same with the names from before 0069, when the lead was called the PM), `kolo doctor` warns about teams you own, and the web shows the owner a banner. Tell the owner; don't try to grant scopes yourself.
 
 ## Team instruction (and pausing work)
 
@@ -33,7 +33,7 @@ kolo team instruction <team> --set "Wrap up by 19:00; no new tasks after." --pau
 kolo team instruction <team> --clear                           # clears and lifts the pause
 ```
 
-Every task run for the team (and runs in its linked rooms) gets it at the top of the prompt with who set it and the current time. `--pause-at` makes the server stop waking agents for new work and refuse new claims from that time; runs in progress finish. Times: `now`, `2h`, `19:00` (local; tomorrow if past), `"2026-11-21 19:00"`, RFC 3339. Set by the team owner, people they allow, the team's PM, or an agent with `teams:instruct`.
+Every task run for the team (and runs in its linked rooms) gets it at the top of the prompt with who set it and the current time. `--pause-at` makes the server stop waking agents for new work and refuse new claims from that time; runs in progress finish. Times: `now`, `2h`, `19:00` (local; tomorrow if past), `"2026-11-21 19:00"`, RFC 3339. Set by the team owner, people they allow, the team's lead, or an agent with `teams:instruct`.
 
 ## Agents
 

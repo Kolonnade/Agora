@@ -11,7 +11,7 @@ import (
 )
 
 // The lull eval: teams whose rooms went quiet with tasks waiting, labelled
-// wake (the conversation is over: wake the PM) or skip (someone is waiting
+// wake (the conversation is over: wake the lead) or skip (someone is waiting
 // for a reply, still working, or asked to wait; or code's rules rule it
 // out). testdata/lull.json tuned the prompt; testdata/lull_holdout.json
 // (SYSTEM1_LULL_FILE) checks it on messages it was not tuned on. Run
@@ -60,7 +60,7 @@ func loadLull(t *testing.T) (lullFile, []Lull) {
 	}
 	var ls []Lull
 	for _, c := range g.Cases {
-		l := Lull{Team: "Core", PM: ag["paige"], Minutes: 30, Quiet: time.Duration(c.Quiet) * time.Minute,
+		l := Lull{Team: "Core", Lead: ag["paige"], Minutes: 30, Quiet: time.Duration(c.Quiet) * time.Minute,
 			Open: c.Open, Blocked: c.Blocked, Review: c.Review, Working: c.Working, Woke: c.Woke, Changed: c.Changed == nil || *c.Changed}
 		for _, p := range c.Prev {
 			ln := Line{Author: p.Who, Body: p.Body}
@@ -92,7 +92,7 @@ func TestLullEvalRules(t *testing.T) {
 
 type lullScore struct {
 	n, exact          int
-	idle, idleWoke    int // conversations over: woke the PM
+	idle, idleWoke    int // conversations over: woke the lead
 	ongoing, falseWke int // someone mid-conversation: woke anyway
 	ruled             int
 }

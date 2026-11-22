@@ -11,28 +11,28 @@ import (
 
 // Idle checks (0023). A task claimed by a hosted agent whose agent has
 // stopped (no run queued or running, and no status note or message in the
-// task's thread, for the team's idle minutes) wakes the team's PM with a
+// task's thread, for the team's idle minutes) wakes the team's lead with a
 // check naming the task, so a claim never sits forgotten. Whether a task is
 // idle is a fact the store works out; there is nothing for the model to
 // judge, so Laya is not asked. The wake goes through the same limits as a
-// lull check's: the guard, the room's hop limit and budget, the PM's daily
-// runs and held wakes. The PM is woken once per state of a task: its own
+// lull check's: the guard, the room's hop limit and budget, the lead's daily
+// runs and held wakes. The lead is woken once per state of a task: its own
 // messages and the checks don't count as a change.
 
 // IdleResult is one team's idle check.
 type IdleResult struct {
 	Team  string
 	Tasks []store.IdleTask
-	// Why the PM was not woken ("" when it was).
+	// Why the lead was not woken ("" when it was).
 	Why string
-	// Message is the check posted when the PM was woken; Runs are the runs
+	// Message is the check posted when the lead was woken; Runs are the runs
 	// it started (none when a limit held the wake).
 	Message *store.Message
 	Runs    []store.Run
 }
 
 // IdleTick runs one pass of idle checks: one check for each team with
-// claimed tasks that went idle since the PM was last woken about them.
+// claimed tasks that went idle since the lead was last woken about them.
 func (s *Lulls) IdleTick(ctx context.Context) ([]IdleResult, error) {
 	now := s.now()
 	teams, err := s.Store.IdleTeams(ctx, now)
@@ -57,15 +57,15 @@ func (s *Lulls) idle(ctx context.Context, t store.IdleTeam, now time.Time) (Idle
 	for i, k := range t.Tasks {
 		ids[i] = shortID(k.ID)
 	}
-	// The PM can't be woken now: try again on a later tick, without
+	// The lead can't be woken now: try again on a later tick, without
 	// recording the wake, so the check is not lost.
 	switch {
 	case len(t.Rooms) == 0:
-		res.Why = "no room of the team where the team's owner can wake the PM"
+		res.Why = "no room of the team where the team's owner can wake the lead"
 	case !t.RunnerOnline:
-		res.Why = "the PM's runner is offline"
+		res.Why = "the lead's runner is offline"
 	case !t.RunsLeft:
-		res.Why = "the PM has used its runs for today"
+		res.Why = "the lead has used its runs for today"
 	}
 	if res.Why == "" {
 		in, err := s.Store.ActiveInstruction(ctx, t.ID, now)
@@ -75,7 +75,7 @@ func (s *Lulls) idle(ctx context.Context, t store.IdleTeam, now time.Time) (Idle
 		t.Instruction = in
 	}
 	if res.Why != "" {
-		s.log().Debug("system1 idle", "team", t.Slug, "pm", t.PM.Handle, "wake", false, "why", res.Why, "tasks", ids)
+		s.log().Debug("system1 idle", "team", t.Slug, "lead", t.Lead.Handle, "wake", false, "why", res.Why, "tasks", ids)
 		return res, nil
 	}
 	// Claim the tasks first: of two servers on the same pass, only the
@@ -112,7 +112,7 @@ func (s *Lulls) idle(ctx context.Context, t store.IdleTeam, now time.Time) (Idle
 	if res.Runs, err = s.Store.RunsForMessage(ctx, msg.ID); err != nil {
 		return res, err
 	}
-	s.log().Info("system1 idle", "team", t.Slug, "pm", t.PM.Handle, "wake", true, "room", rm.Slug, "tasks", ids,
+	s.log().Info("system1 idle", "team", t.Slug, "lead", t.Lead.Handle, "wake", true, "room", rm.Slug, "tasks", ids,
 		"runs", len(res.Runs), "held", msg.NeedsHuman)
 	return res, nil
 }
@@ -135,7 +135,7 @@ func idleRoom(t store.IdleTeam) store.LullRoom {
 	return best
 }
 
-// IdleBody is the check's message: it wakes the PM, names each idle task
+// IdleBody is the check's message: it wakes the lead, names each idle task
 // with its agent, thread and status note, and says what to do.
 func IdleBody(t store.IdleTeam, now time.Time) string {
 	var b strings.Builder
@@ -150,8 +150,8 @@ func IdleBody(t store.IdleTeam, now time.Time) string {
 		}
 	}
 	fmt.Fprintf(&b, "@%s %s gone idle in team %s: the agent working it has had no run, status note or message in the task's thread for %s.\n",
-		t.PM.Handle, what, t.Slug, since)
-	// The agents are named without an @: the check wakes only the PM.
+		t.Lead.Handle, what, t.Slug, since)
+	// The agents are named without an @: the check wakes only the lead.
 	for _, k := range t.Tasks {
 		who := "claimed by " + k.Agent
 		if k.RunEnd {
@@ -167,7 +167,7 @@ func IdleBody(t store.IdleTeam, now time.Time) string {
 			b.WriteString(". No status note")
 		}
 	}
-	b.WriteString("\n\nAs the team's PM, please check on each: read its status note and thread, then ask the agent in the task's thread " +
+	b.WriteString("\n\nAs the team's lead, please check on each: read its status note and thread, then ask the agent in the task's thread " +
 		"(mentioning it wakes it again), release the claim (update_task with status open) or hand the task to another agent, " +
 		"or mention a person if it needs one. Reply NO_REPLY if nothing is needed.")
 	if in := t.Instruction; in != nil {

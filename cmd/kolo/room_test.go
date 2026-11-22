@@ -32,7 +32,7 @@ func TestRoomRetire(t *testing.T) {
 			w.Write([]byte(`{"room":{"slug":"batch","name":"Batch"}}`))
 		case r.Method == "POST" && r.URL.Path == "/api/v1/rooms/core/retire":
 			w.WriteHeader(http.StatusForbidden)
-			w.Write([]byte(`{"error":{"code":"owner_only","message":"only the room's owner (or the team's PM, for a work room it opened) can retire it"}}`))
+			w.Write([]byte(`{"error":{"code":"owner_only","message":"only the room's owner (or the team's lead, for a work room it opened) can retire it"}}`))
 		case r.Method == "GET" && r.URL.Path == "/api/v1/rooms":
 			w.Write([]byte(`{"rooms":[{"slug":"core","name":"Core"},{"slug":"batch","name":"Batch","retired_at":"2026-11-21T10:00:00Z"}]}`))
 		default:

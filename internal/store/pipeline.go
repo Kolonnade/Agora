@@ -20,7 +20,7 @@ import (
 // work. This file stores the team's settings, the members' duties, the
 // jobs, the pipeline's hand-offs, and the "a coder is free" check.
 
-// Duties are a team member's jobs on the pipeline. The PM is the team's
+// Duties are a team member's jobs on the pipeline. The lead is the team's
 // pm_id; the build/test runner is kolo, not a member.
 var Duties = []string{"planner", "coder", "reviewer"}
 
@@ -47,13 +47,13 @@ const MaxJobAttempts = 3
 type TeamPipeline struct {
 	On      bool
 	OwnerID string
-	PMID    *string
+	LeadID  *string
 }
 
 // TeamPipelineOf reads a team's pipeline settings.
 func (s *Store) TeamPipelineOf(ctx context.Context, teamID string) (TeamPipeline, error) {
 	var p TeamPipeline
-	err := s.Pool.QueryRow(ctx, `SELECT pipeline, owner_id, pm_id::text FROM teams WHERE id = $1`, teamID).Scan(&p.On, &p.OwnerID, &p.PMID)
+	err := s.Pool.QueryRow(ctx, `SELECT pipeline, owner_id, pm_id::text FROM teams WHERE id = $1`, teamID).Scan(&p.On, &p.OwnerID, &p.LeadID)
 	return p, notFound(err)
 }
 
@@ -388,15 +388,15 @@ func (s *Store) PipelineHandoff(ctx context.Context, h Handoff, lim Limits) (*Me
 }
 
 // FreeTeam is a pipeline team with free coders and open tasks nobody is
-// assigned: the PM is woken to hand them out (0018).
+// assigned: the lead is woken to hand them out (0018).
 type FreeTeam struct {
 	ID, Slug, Name, OwnerID string
-	PM                      RouteAgent
+	Lead                    RouteAgent
 	// Free are the free coders' handles; Open the open, unassigned tasks
 	// (oldest first).
 	Free []string
 	Open []Task
-	// State sums up Free and Open; Before is what the PM was last woken
+	// State sums up Free and Open; Before is what the lead was last woken
 	// about. Rooms, RunnerOnline and RunsLeft as for lull checks.
 	State, Before          string
 	Rooms                  []LullRoom
@@ -406,11 +406,11 @@ type FreeTeam struct {
 	Instruction *TeamInstruction
 }
 
-// FreeTeams lists the teams with pipeline on and a PM where at least one
+// FreeTeams lists the teams with pipeline on and a lead where at least one
 // coder is free (an active hosted agent with the coder duty, no run queued
 // or running, no task it claimed still being worked, and no open task
 // assigned to it) while open tasks wait unassigned, and that state is not
-// the one the PM was last woken about.
+// the one the lead was last woken about.
 func (s *Store) FreeTeams(ctx context.Context) ([]FreeTeam, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT t.id, t.slug, t.name, t.owner_id, p.id, p.handle, p.name, g.role, t.free_state,
 		ARRAY(SELECT c.handle FROM team_members tc JOIN members c ON c.id = tc.member_id AND c.status = 'active' AND c.kind = 'agent'
@@ -433,7 +433,7 @@ func (s *Store) FreeTeams(ctx context.Context) ([]FreeTeam, error) {
 	}
 	teams, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (FreeTeam, error) {
 		var t FreeTeam
-		err := r.Scan(&t.ID, &t.Slug, &t.Name, &t.OwnerID, &t.PM.ID, &t.PM.Handle, &t.PM.Name, &t.PM.Role, &t.Before, &t.Free)
+		err := r.Scan(&t.ID, &t.Slug, &t.Name, &t.OwnerID, &t.Lead.ID, &t.Lead.Handle, &t.Lead.Name, &t.Lead.Role, &t.Before, &t.Free)
 		return t, err
 	})
 	if err != nil {
@@ -461,10 +461,10 @@ func (s *Store) FreeTeams(ctx context.Context) ([]FreeTeam, error) {
 		if t.State == t.Before {
 			continue
 		}
-		if t.Rooms, err = s.checkRooms(ctx, t.ID, t.PM.ID, t.OwnerID, []string{"open"}); err != nil {
+		if t.Rooms, err = s.checkRooms(ctx, t.ID, t.Lead.ID, t.OwnerID, []string{"open"}); err != nil {
 			return nil, err
 		}
-		if t.RunnerOnline, t.RunsLeft, err = s.pmReady(ctx, t.PM.ID); err != nil {
+		if t.RunnerOnline, t.RunsLeft, err = s.leadReady(ctx, t.Lead.ID); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -472,7 +472,7 @@ func (s *Store) FreeTeams(ctx context.Context) ([]FreeTeam, error) {
 	return out, nil
 }
 
-// ClaimFreeCheck records that the PM is being woken about state; false
+// ClaimFreeCheck records that the lead is being woken about state; false
 // when another server recorded another state since Before was read.
 func (s *Store) ClaimFreeCheck(ctx context.Context, teamID, before, state string) (bool, error) {
 	tag, err := s.Pool.Exec(ctx, `UPDATE teams SET free_state = $3 WHERE id = $1 AND free_state = $2`, teamID, before, state)

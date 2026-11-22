@@ -100,9 +100,9 @@ type roomView struct {
 	// Instruction is the room's team's instruction (0048), shown as a
 	// banner on every room page.
 	Instruction *instructionView
-	// PMWarning warns the team's owner that the team has no working PM
+	// LeadWarning warns the team's owner that the team has no working lead
 	// (0063), on every room page.
-	PMWarning *pmBanner
+	LeadWarning *leadBanner
 }
 
 // roomContext is what every room page loads: the room, its members and tasks.
@@ -212,7 +212,7 @@ func (u *UI) loadRoom(ctx context.Context, v *viewer, ref string) (*roomContext,
 	if rc.Team != nil {
 		rc.View.TeamName = rc.Team.Name
 		rc.View.Instruction = newInstructionView(rc.Team.Instruction, v, rc.Team.Role == "owner" || rc.Team.CanInstruct, "/r/"+url.PathEscape(rm.Slug))
-		rc.View.PMWarning = u.pmBanner(ctx, v, *rc.Team, "/r/"+url.PathEscape(rm.Slug))
+		rc.View.LeadWarning = u.leadBanner(ctx, v, *rc.Team, "/r/"+url.PathEscape(rm.Slug))
 	}
 	if err := u.loadSessions(ctx, rc, v); err != nil {
 		return nil, err

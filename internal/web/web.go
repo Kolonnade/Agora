@@ -287,7 +287,8 @@ func (u *UI) Register(mux *http.ServeMux) {
 	post("/teams/{team}", u.updateTeam)
 	post("/teams/{team}/tasks", u.createTeamTask)
 	post("/teams/{team}/move", u.moveTeamTasks)
-	post("/teams/{team}/pm", u.updateTeamPM)
+	post("/teams/{team}/lead", u.updateTeamLead)
+	post("/teams/{team}/pm", u.updateTeamLead) // its path before 0069
 	post("/teams/{team}/roster", u.createRoster)
 	post("/teams/{team}/pipeline", u.updatePipeline)
 	post("/teams/{team}/duties", u.updateDuties)
@@ -297,7 +298,8 @@ func (u *UI) Register(mux *http.ServeMux) {
 	post("/teams/{team}/members", u.addTeamMember)
 	post("/teams/{team}/members/{member}/remove", u.removeTeamMember)
 	post("/teams/{team}/delete", u.deleteTeam)
-	post("/teams/{team}/pm-warning/dismiss", u.dismissPMWarning)
+	post("/teams/{team}/lead-warning/dismiss", u.dismissLeadWarning)
+	post("/teams/{team}/pm-warning/dismiss", u.dismissLeadWarning) // its path before 0069
 	post("/r/{room}/team", u.roomTeam)
 
 	get("/r/{room}/settings", u.roomSettings)
@@ -448,9 +450,9 @@ type viewer struct {
 	M   store.Member
 	Loc *time.Location
 	Now time.Time
-	// PMDismissed maps a team's id to the PM warning the viewer dismissed
+	// LeadDismissed maps a team's id to the lead warning the viewer dismissed
 	// for it (0063), from the pmwarn- cookies.
-	PMDismissed map[string]string
+	LeadDismissed map[string]string
 }
 
 type viewerHandler func(w http.ResponseWriter, r *http.Request, v *viewer)
@@ -493,7 +495,7 @@ func (u *UI) signedIn(h viewerHandler) http.Handler {
 			http.Redirect(w, r, welcomeURL(r), http.StatusFound)
 			return
 		}
-		h(w, r, &viewer{M: m, Loc: viewerLocation(r), Now: time.Now(), PMDismissed: pmDismissed(r)})
+		h(w, r, &viewer{M: m, Loc: viewerLocation(r), Now: time.Now(), LeadDismissed: leadDismissed(r)})
 	})
 	if u.cfg.RP != nil && u.member == nil {
 		return u.cfg.RP.RequireUser(inner)

@@ -16,7 +16,7 @@ import (
 //   - The coder's explicit next step (update_task's next, or a last line
 //     "Next: …" in its final message) is acted on as given: continue
 //     queues another run of it on the task, review hands the task to the
-//     pipeline (or wakes the PM), blocked wakes the PM (and tells the
+//     pipeline (or wakes the lead), blocked wakes the lead (and tells the
 //     owner when it needs a person), waiting and done do nothing.
 //   - With no step, the task's status may say it: a task the run handed
 //     on (needs_build, in review, done…) needs nothing; a blocked one is
@@ -24,10 +24,10 @@ import (
 //   - Otherwise (no step, a malformed one, or one that contradicts the
 //     task's status) Laya reads the end reason, the status note and the
 //     final message and picks continue, wake_pm, notify_owner or leave.
-//     When Laya is unsure or unreachable, the PM is woken: never silence.
+//     When Laya is unsure or unreachable, the lead is woken: never silence.
 //
 // Code caps what Laya or the agent asks for: after MaxContinues automatic
-// continues in a row on one task, or a second error end in a row, the PM
+// continues in a row on one task, or a second error end in a row, the lead
 // is woken instead of another continue.
 
 // Next steps a coder can give.
@@ -41,7 +41,9 @@ const (
 
 // Run-end actions beyond the next steps (which are also actions).
 const (
-	EndWakePM      = "wake_pm"
+	// EndWakeLead keeps its value from before 0069: it is stored in run
+	// ends (agent_runs.end_action) and is the choice Laya was tuned with.
+	EndWakeLead    = "wake_pm"
 	EndNotifyOwner = "notify_owner"
 	EndLeave       = "leave"
 	// EndNone: nothing to decide (the task was handed on).
@@ -54,7 +56,7 @@ const (
 	ByStatus   = "status"   // the task's status
 	ByLaya     = "laya"     // Laya
 	ByFallback = "fallback" // Laya unsure, down or not configured
-	ByLimit    = "limit"    // a cap turned a continue into a PM wake
+	ByLimit    = "limit"    // a cap turned a continue into a lead wake
 )
 
 // How a run ended.
@@ -196,7 +198,7 @@ var DefaultRunEnd = RunEndSettings{Sure: 0.5}
 
 // DecideRunEnd decides what to do when a task run ends. Laya (ask) is
 // asked only when code cannot decide; a nil ask, an error or an unsure
-// answer wakes the PM. It never fails.
+// answer wakes the lead. It never fails.
 func DecideRunEnd(ctx context.Context, ask Asker, e RunEnd, set RunEndSettings) RunEndDecision {
 	d, unclear := RuleRunEnd(e)
 	if unclear != "" {
@@ -242,7 +244,7 @@ func RuleRunEnd(e RunEnd) (d RunEndDecision, unclear string) {
 
 // RunEndPrompt asks Laya what should happen after a run ended with no
 // clear next step. The state is the run's end, the status note and the
-// final message: what a PM reading the thread would look at.
+// final message: what a lead reading the thread would look at.
 func RunEndPrompt(e RunEnd) Prompt {
 	how := "finished its turn"
 	switch e.End {
@@ -270,7 +272,7 @@ func RunEndPrompt(e RunEnd) Prompt {
 		Instructions: "What should happen next with this task?",
 		Criteria: map[string]string{
 			NextContinue:   "the work is unfinished and the coder can go on by itself: it stopped at a limit, paused mid-way, or planned more runs",
-			EndWakePM:      "the project manager should look: the work seems finished or ready for review, or the coder is stuck or going in circles",
+			EndWakeLead:    "the team lead should look: the work seems finished or ready for review, or the coder is stuck or going in circles",
 			EndNotifyOwner: "a person must act first: access, secrets, an install, an approval or a decision only a person can make",
 			EndLeave:       "nothing now: the coder is waiting for an answer it already asked for",
 		}}}}
@@ -280,7 +282,7 @@ func askRunEnd(ctx context.Context, ask Asker, e RunEnd, set RunEndSettings, unc
 	if set.Sure <= 0 {
 		set.Sure = DefaultRunEnd.Sure
 	}
-	d := RunEndDecision{Action: EndWakePM, By: ByFallback, P: -1}
+	d := RunEndDecision{Action: EndWakeLead, By: ByFallback, P: -1}
 	if ask == nil {
 		d.Why = unclear + ", and System 1 is off"
 		return d
@@ -298,7 +300,7 @@ func askRunEnd(ctx context.Context, ask Asker, e RunEnd, set RunEndSettings, unc
 		return d
 	}
 	best, p := "", -1.0
-	for _, opt := range []string{NextContinue, EndWakePM, EndNotifyOwner, EndLeave} {
+	for _, opt := range []string{NextContinue, EndWakeLead, EndNotifyOwner, EndLeave} {
 		if q := a.P(opt); q > p {
 			best, p = opt, q
 		}
@@ -312,12 +314,12 @@ func askRunEnd(ctx context.Context, ask Asker, e RunEnd, set RunEndSettings, unc
 
 var layaWhy = map[string]string{
 	NextContinue:   "the work is unfinished and the coder can go on",
-	EndWakePM:      "the PM should look",
+	EndWakeLead:    "the lead should look",
 	EndNotifyOwner: "a person must act first",
 	EndLeave:       "the coder is waiting for an answer",
 }
 
-// limitRunEnd turns a continue past a cap into a PM wake.
+// limitRunEnd turns a continue past a cap into a lead wake.
 func limitRunEnd(e RunEnd, d RunEndDecision) RunEndDecision {
 	if d.Action != NextContinue {
 		return d
@@ -325,9 +327,9 @@ func limitRunEnd(e RunEnd, d RunEndDecision) RunEndDecision {
 	limit := max(e.MaxContinues, 0)
 	switch {
 	case e.Errors >= 2:
-		d.Action, d.By, d.Why = EndWakePM, ByLimit, fmt.Sprintf("the run failed %d times in a row on this task", e.Errors)
+		d.Action, d.By, d.Why = EndWakeLead, ByLimit, fmt.Sprintf("the run failed %d times in a row on this task", e.Errors)
 	case e.Continues >= limit:
-		d.Action, d.By, d.Why = EndWakePM, ByLimit, fmt.Sprintf("%d automatic continues in a row on this task (the team allows %d)", e.Continues, limit)
+		d.Action, d.By, d.Why = EndWakeLead, ByLimit, fmt.Sprintf("%d automatic continues in a row on this task (the team allows %d)", e.Continues, limit)
 	}
 	return d
 }

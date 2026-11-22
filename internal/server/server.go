@@ -63,7 +63,7 @@ type Server struct {
 	// System1 routes unmentioned messages to agents; nil when SYSTEM1_URL
 	// is unset.
 	System1 *system1.Service
-	// Lulls wakes teams' PM agents when their rooms go quiet with tasks
+	// Lulls wakes teams' lead agents when their rooms go quiet with tasks
 	// waiting (System 1 decides when it is on).
 	Lulls *system1.Lulls
 	// Archives builds rooms' zip archives and deletes them when they
@@ -199,7 +199,7 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 	}
 
 	s.Lulls = &system1.Lulls{Store: st, Log: log, Limits: store.DefaultLimits}
-	// Laya decides unclear run ends (0060); nil (System 1 off) wakes the PM.
+	// Laya decides unclear run ends (0060); nil (System 1 off) wakes the lead.
 	var runEndAsk system1.Asker
 	if s.System1 != nil {
 		s.Lulls.Ask, s.Lulls.Guard = s.System1.Router.Ask, s.System1.GuardPost

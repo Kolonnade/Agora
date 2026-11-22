@@ -70,23 +70,23 @@ func TestWorkRoomWeb(t *testing.T) {
 	expect(t, e.get("/r/"+wr.Room.Slug, e.alex), 200, `class="task-note"`, "Retry loop done; tests next.")
 	// The team page: the work room and the idle minutes.
 	expect(t, e.get("/teams/"+core, e.alex), 200, "(work room, opened by @alex)", `name="idle_minutes"`, `value="30"`)
-	if w := e.post("/teams/"+core+"/pm", e.alex, url.Values{"pm": {""}, "lull_minutes": {"30"}, "idle_minutes": {"45"}}); w.Code != http.StatusSeeOther {
-		t.Fatalf("pm card: %d %s", w.Code, clip(w.Body.String()))
+	if w := e.post("/teams/"+core+"/lead", e.alex, url.Values{"lead": {""}, "lull_minutes": {"30"}, "idle_minutes": {"45"}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("lead card: %d %s", w.Code, clip(w.Body.String()))
 	}
 	body := expect(t, e.get("/teams/"+core, e.alex), 200, `name="idle_minutes"`)
 	if !strings.Contains(body, `id="team-idle" name="idle_minutes" type="number" min="0" max="1440" value="45"`) {
 		t.Fatalf("idle minutes not saved:\n%s", clip(body))
 	}
-	expect(t, e.post("/teams/"+core+"/pm", e.alex, url.Values{"pm": {""}, "lull_minutes": {"30"}, "idle_minutes": {"x"}}), 422, "Enter the idle time in minutes")
+	expect(t, e.post("/teams/"+core+"/lead", e.alex, url.Values{"lead": {""}, "lull_minutes": {"30"}, "idle_minutes": {"x"}}), 422, "Enter the idle time in minutes")
 	// Agent context limits (0025): blank is the server's default.
 	expect(t, e.get("/teams/"+core, e.alex), 200, `name="context_days"`, `placeholder="Server default"`)
-	if w := e.post("/teams/"+core+"/pm", e.alex, url.Values{"pm": {""}, "lull_minutes": {"30"}, "idle_minutes": {"45"}, "context_days": {"3"}, "context_messages": {""}}); w.Code != http.StatusSeeOther {
+	if w := e.post("/teams/"+core+"/lead", e.alex, url.Values{"lead": {""}, "lull_minutes": {"30"}, "idle_minutes": {"45"}, "context_days": {"3"}, "context_messages": {""}}); w.Code != http.StatusSeeOther {
 		t.Fatalf("context limits: %d %s", w.Code, clip(w.Body.String()))
 	}
 	body = expect(t, e.get("/teams/"+core, e.alex), 200)
 	if !strings.Contains(body, `name="context_days" type="number" min="0" max="365" value="3"`) || !strings.Contains(body, `name="context_messages" type="number" min="1" max="200" value=""`) {
 		t.Fatalf("context limits not saved:\n%s", clip(body))
 	}
-	expect(t, e.post("/teams/"+core+"/pm", e.alex, url.Values{"pm": {""}, "lull_minutes": {"30"}, "context_days": {"400"}}), 422, "Enter the days of history as a whole number, 0 to 365")
-	expect(t, e.post("/teams/"+core+"/pm", e.alex, url.Values{"pm": {""}, "lull_minutes": {"30"}, "context_messages": {"0"}}), 422, "Enter the number of messages as a whole number, 1 to 200")
+	expect(t, e.post("/teams/"+core+"/lead", e.alex, url.Values{"lead": {""}, "lull_minutes": {"30"}, "context_days": {"400"}}), 422, "Enter the days of history as a whole number, 0 to 365")
+	expect(t, e.post("/teams/"+core+"/lead", e.alex, url.Values{"lead": {""}, "lull_minutes": {"30"}, "context_messages": {"0"}}), 422, "Enter the number of messages as a whole number, 1 to 200")
 }

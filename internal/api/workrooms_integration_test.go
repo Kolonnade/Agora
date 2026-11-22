@@ -30,7 +30,7 @@ func threadReplies(t *testing.T, c *tu.Client, id string) []store.Message {
 }
 
 // workRoomSetup: brennan owns team core (room #core, with blake), with his
-// agents paige (the PM, allowed to create rooms) and elliot, blake's
+// agents paige (the lead, allowed to create rooms) and elliot, blake's
 // owner-only bob and anyone-can-wake rex, three tasks, and paige woken
 // with a run token.
 func workRoomSetup(t *testing.T) (e *tu.Env, brennan store.Member, core store.Room, team store.Team, tasks []store.Task, pm, runner *tu.Client) {
@@ -40,7 +40,7 @@ func workRoomSetup(t *testing.T) (e *tu.Env, brennan store.Member, core store.Ro
 	e.Member("casey")
 	core = e.Room(brennan, "Core", blake)
 	b, bl := e.As(brennan), e.As(blake)
-	createAgent(t, b, map[string]any{"handle": "paige", "runtime": "claude", "role": "Project manager",
+	createAgent(t, b, map[string]any{"handle": "paige", "runtime": "claude", "role": "Team lead",
 		"scopes": []string{"rooms:read", "rooms:create", "messages:write", "tasks:write"}})
 	createAgent(t, b, map[string]any{"handle": "elliot", "runtime": "claude", "role": "Coder"})
 	createAgent(t, b, map[string]any{"handle": "solo", "runtime": "claude"})
@@ -53,8 +53,8 @@ func workRoomSetup(t *testing.T) (e *tu.Env, brennan store.Member, core store.Ro
 		bl.Do("POST", "/api/v1/rooms/"+core.Slug+"/members", map[string]string{"member": h}).Expect(t, http.StatusOK)
 	}
 	team = e.Team(brennan, core)
-	e.GrantPM("paige")
-	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"pm": "paige"}).Expect(t, http.StatusOK)
+	e.GrantLead("paige")
+	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"lead": "paige"}).Expect(t, http.StatusOK)
 	for _, title := range []string{"Fix the upload retry", "Add the empty state", "Write release notes"} {
 		tasks = append(tasks, newTask(t, b, map[string]any{"room": core.Slug, "title": title}))
 	}
@@ -68,18 +68,18 @@ func workRoomSetup(t *testing.T) (e *tu.Env, brennan store.Member, core store.Ro
 	return e, brennan, core, team, tasks, e.Bearer(c.Run.Token), runner
 }
 
-// The PM opens a work room for a batch of tasks, within the limits (0023).
+// The lead opens a work room for a batch of tasks, within the limits (0023).
 func TestWorkRoom(t *testing.T) {
 	e, brennan, core, team, tasks, pm, _ := workRoomSetup(t)
 	b, bl := e.As(brennan), e.As(e.Member("blake"))
 	path := "/api/v1/teams/" + team.Slug + "/rooms"
 	ids := []string{tasks[0].ID, tasks[1].ID}
 
-	// Only the team's owner or its PM.
+	// Only the team's owner or its lead.
 	if r := bl.Do("POST", path, map[string]any{"name": "Batch", "tasks": ids}); r.Status != http.StatusForbidden || r.ErrCode() != "not_allowed" {
 		t.Fatalf("blake: %d %s", r.Status, r.Body)
 	}
-	// Only the team's members, and only agents the PM could wake.
+	// Only the team's members, and only agents the lead could wake.
 	for _, tc := range []struct {
 		member string
 		status int
@@ -126,8 +126,8 @@ func TestWorkRoom(t *testing.T) {
 		t.Fatalf("no agent.refused for bob in %+v", audit.Entries)
 	}
 
-	// Opened: linked to the team, owned by its owner, opened by the PM,
-	// with the owner, the PM and the members asked for.
+	// Opened: linked to the team, owned by its owner, opened by the lead,
+	// with the owner, the lead and the members asked for.
 	var out workRoomOut
 	pm.Do("POST", path, map[string]any{"name": "Upload batch", "topic": "Tasks 1 and 2", "members": []string{"@elliot", "rex", "blake"}, "tasks": ids}).
 		Expect(t, http.StatusCreated).JSON(t, &out)
@@ -190,8 +190,8 @@ func TestWorkRoom(t *testing.T) {
 		t.Fatalf("team rooms %+v", tm.Team.Rooms)
 	}
 
-	// Later, the PM moves another task in (PATCH with room alone); blake,
-	// neither its creator nor the owner nor the PM, can't move it back.
+	// Later, the lead moves another task in (PATCH with room alone); blake,
+	// neither its creator nor the owner nor the lead, can't move it back.
 	moved := moveTask(t, pm, tasks[2].ID, map[string]any{"room": wr.Slug}, http.StatusOK)
 	if moved.Room != wr.Slug {
 		t.Fatalf("moved %+v", moved)
@@ -208,7 +208,7 @@ func TestWorkRoom(t *testing.T) {
 		t.Fatalf("no-op move re-announced: %+v", again)
 	}
 
-	// The owner may open one too; the PM is always in it.
+	// The owner may open one too; the lead is always in it.
 	b.Do("POST", path, map[string]any{"name": "Owner batch"}).Expect(t, http.StatusCreated).JSON(t, &out)
 	hs = nil
 	for _, m := range out.Members {
@@ -229,7 +229,7 @@ func TestStatusNotes(t *testing.T) {
 	pm.Do("POST", "/api/v1/teams/"+team.Slug+"/rooms", map[string]any{"name": "Batch", "members": []string{"elliot"}, "tasks": []string{tasks[0].ID}}).
 		Expect(t, http.StatusCreated).JSON(t, &out)
 	k := out.Tasks[0]
-	// The PM hands it to elliot in its thread; elliot claims it and notes
+	// The lead hands it to elliot in its thread; elliot claims it and notes
 	// where it stands.
 	pm.Post(out.Room.Slug, "@elliot please claim and do this task", map[string]any{"thread_id": k.MessageID})
 	c := claim(t, runner)

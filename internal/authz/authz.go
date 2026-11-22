@@ -21,7 +21,7 @@ const (
 	TeamsManage   Scope = "teams:manage"
 	// TeamsInstruct lets a hosted agent set and clear the instruction of
 	// the teams it is on (0048). Never in a preset or the default agent
-	// scopes: the owner grants it. A team's PM can without it, and people
+	// scopes: the owner grants it. A team's lead can without it, and people
 	// need to be the team's owner or allowed by them.
 	TeamsInstruct Scope = "teams:instruct"
 	AssetsRead    Scope = "assets:read"
@@ -51,7 +51,7 @@ var ScopeInfo = map[Scope]string{
 	MessagesWrite: "Post, reply, edit and delete the member's own messages; pin messages and notes; acknowledge inbox items",
 	TasksWrite:    "Create, claim and update tasks",
 	TeamsManage:   "Create teams; rename and delete teams the member owns; add and remove team members",
-	TeamsInstruct: "Set and clear the standing instruction of teams the member is on, which every agent working the team's tasks sees, and pause new work. A person also needs to be the team's owner or allowed by them; a hosted agent gets this only from its owner (a team's PM can without it)",
+	TeamsInstruct: "Set and clear the standing instruction of teams the member is on, which every agent working the team's tasks sees, and pause new work. A person also needs to be the team's owner or allowed by them; a hosted agent gets this only from its owner (a team's lead can without it)",
 	AssetsRead:    "Download files",
 	AssetsWrite:   "Upload and delete files",
 	AgentsManage:  "Create agents, change their settings and avatars, and add them to rooms. A hosted agent can only narrow: it never gives itself or another agent more scopes, access or runs than it has",

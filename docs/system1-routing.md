@@ -307,7 +307,7 @@ Still wrong:
 
 ### At the hop limit
 
-Past the hop limit every agent wake is held for a person, even in a review loop that is making progress (pm → worker → reviewer → worker → reviewer). A room's owner can turn on **"At the limit, let System 1 pass a hand-off that brings new work"** (`PATCH /api/v1/rooms/{room}` `{"agent_hops_check": true}`, or the settings page). Then a wake the hop limit would hold is judged first (0036):
+Past the hop limit every agent wake is held for a person, even in a review loop that is making progress (lead → worker → reviewer → worker → reviewer). A room's owner can turn on **"At the limit, let System 1 pass a hand-off that brings new work"** (`PATCH /api/v1/rooms/{room}` `{"agent_hops_check": true}`, or the settings page). Then a wake the hop limit would hold is judged first (0036):
 
 1. **The ceiling.** Past twice the room's hop limit (`store.HopCeiling`: 12 by default, 0 when the limit is 0) every wake is held, and the model is not asked. The store enforces this and the room setting itself, so no answer from System 1 can extend a chain further.
 2. **The guard** runs as on any agent wake; only a **wake** verdict can go on, and only when its P(circles) is below 0.55.
@@ -344,19 +344,19 @@ No cycle was let through in either set. Code holds most cycles; Laya's answer ma
 
 ## Lull checks
 
-Agents wake on a mention, an assignment or a reply, so a team's open tasks can sit untouched once its rooms go quiet. A **lull check** is the one System 1 decision that no message triggers: the server looks every `LULL_CHECK_EVERY` (1 minute) for teams with a PM agent whose rooms have all had no message for the team's `lull_minutes` (30 by default) while tasks wait (`open`, `blocked` or `needs_review`). For each it decides once per lull period whether to wake the PM. See [Teams](teams.md#the-pm-and-lull-checks) for the settings and the roster. The same pass runs **idle checks** (a claimed task whose agent has stopped, [Teams](teams.md#idle-tasks)); those are facts the store works out, so System 1 is not asked, but the wake goes through the guard like a lull check's.
+Agents wake on a mention, an assignment or a reply, so a team's open tasks can sit untouched once its rooms go quiet. A **lull check** is the one System 1 decision that no message triggers: the server looks every `LULL_CHECK_EVERY` (1 minute) for teams with a lead agent whose rooms have all had no message for the team's `lull_minutes` (30 by default) while tasks wait (`open`, `blocked` or `needs_review`). For each it decides once per lull period whether to wake the lead. See [Teams](teams.md#the-lead-and-lull-checks) for the settings and the roster. The same pass runs **idle checks** (a claimed task whose agent has stopped, [Teams](teams.md#idle-tasks)); those are facts the store works out, so System 1 is not asked, but the wake goes through the guard like a lull check's.
 
 **Code rules out, in this order** (`RuleOutLull`), without asking Laya:
 
 1. no tasks waiting;
 2. not quiet for `lull_minutes` yet;
 3. an agent run is queued or running in the team's rooms (someone is working);
-4. the PM was woken before and nothing changed since: the same waiting tasks (id, status, last update) and the same latest message, not counting the PM's own messages and the checks;
-5. the PM can't be woken: no linked room where both the team's owner and the PM are members and the owner may wake it, no runner online for its runtime, or no runs left today;
+4. the lead was woken before and nothing changed since: the same waiting tasks (id, status, last update) and the same latest message, not counting the lead's own messages and the checks;
+5. the lead can't be woken: no linked room where both the team's owner and the lead are members and the owner may wake it, no runner online for its runtime, or no runs left today;
 6. the latest person's message asks everyone to wait ("hold off", "don't start", "stand by", "wait until …", "let's pause");
 7. the latest turn asks a question (a `?` outside links and code): its writer is waiting for an answer.
 
-A lull that has lasted 4 lull periods (`StallAfter`) skips the model and wakes the PM (rules 1–6 still apply): whatever someone said they were doing has stalled. Without it, "results in about 90 minutes" that never came would hold the tasks for ever, since the same turn always gets the same answer.
+A lull that has lasted 4 lull periods (`StallAfter`) skips the model and wakes the lead (rules 1–6 still apply): whatever someone said they were doing has stalled. Without it, "results in about 90 minutes" that never came would hold the tasks for ever, since the same turn always gets the same answer.
 
 **The question to Laya** (`LullPrompts`), when nothing ruled it out:
 
@@ -364,13 +364,13 @@ A lull that has lasted 4 lull periods (`StallAfter`) skips the model and wakes t
 |---|---|---|---|
 | `lull.done` | the latest turn (its writer's messages since anyone else wrote): `Agent Kit: Running the full load test now, results in about 90 minutes.` | Is the writer still busy or waiting for something? | "done: finished, thanked, or reported finished work" / "still busy, working on something, or waiting for an answer" |
 
-The PM is woken when P(done) ≥ 0.5. If System 1 is configured but Laya can't be asked, the check waits for the next lull period; with System 1 off (`SYSTEM1_URL` empty), code's rules alone decide. Each decision is logged as `system1 lull` with the team, the verdict, the reason, P(done), the quiet minutes and the waiting counts.
+The lead is woken when P(done) ≥ 0.5. If System 1 is configured but Laya can't be asked, the check waits for the next lull period; with System 1 off (`SYSTEM1_URL` empty), code's rules alone decide. Each decision is logged as `system1 lull` with the team, the verdict, the reason, P(done), the quiet minutes and the waiting counts.
 
-**The wake.** The server posts a message in the linked room with the most waiting tasks, on the team owner's behalf, labelled `via lull check`, that @mentions the PM and says why ("the team's rooms have been quiet for 45 minutes and team core has 2 tasks waiting (2 open) …"). Everyone in the room sees what woke the PM. The post goes through the guard and through `PostMessage` like an agent's: it starts a new agent chain (hop 1), the room's hop limit and budget apply, the PM's daily runs apply, and a held wake flags the message for a person and tells the PM's owner, who can let it continue. The run's reason is `check`, and the runner's prompt tells the PM to hand out the waiting tasks by @mentioning the right agent in each task's thread, or answer `NO_REPLY`.
+**The wake.** The server posts a message in the linked room with the most waiting tasks, on the team owner's behalf, labelled `via lull check`, that @mentions the lead and says why ("the team's rooms have been quiet for 45 minutes and team core has 2 tasks waiting (2 open) …"). Everyone in the room sees what woke the lead. The post goes through the guard and through `PostMessage` like an agent's: it starts a new agent chain (hop 1), the room's hop limit and budget apply, the lead's daily runs apply, and a held wake flags the message for a person and tells the lead's owner, who can let it continue. The run's reason is `check`, and the runner's prompt tells the lead to hand out the waiting tasks by @mentioning the right agent in each task's thread, or answer `NO_REPLY`.
 
 ### Measuring it
 
-`testdata/lull.json` has 33 lulls in a team with Brennan, Mina and the agents Paige (PM), Elliot, Tyrell, Kit and Vera: 15 where the conversation is over (finished work, thanks, goodbyes, new tasks filed), 12 where someone is still busy or waiting (work in progress, "back in a few minutes", unanswered questions), 3 holds, and 3 for code's other rules. `testdata/lull_holdout.json` has 16 more, written after tuning. `TestLullEvalRules` checks without a model that every lull code rules out is labelled skip.
+`testdata/lull.json` has 33 lulls in a team with Brennan, Mina and the agents Paige (lead), Elliot, Tyrell, Kit and Vera: 15 where the conversation is over (finished work, thanks, goodbyes, new tasks filed), 12 where someone is still busy or waiting (work in progress, "back in a few minutes", unanswered questions), 3 holds, and 3 for code's other rules. `testdata/lull_holdout.json` has 16 more, written after tuning. `TestLullEvalRules` checks without a model that every lull code rules out is labelled skip.
 
 ```sh
 SYSTEM1_EVAL_URL=… SYSTEM1_EVAL_KEY=… go test ./internal/system1 -run LullEval -v
@@ -401,8 +401,8 @@ The unanswered-question rule (7) moved one held-out case ("Kit, can you check wh
 
 Still wrong:
 
-- "Running the full load test now, results in about 90 minutes." reads as done (P 0.56), so the PM is woken; it answers `NO_REPLY` or hands out other tasks.
-- "Added two tasks for next week: …" reads as busy (P 0.10), so the PM waits until the lull has lasted 4 periods.
+- "Running the full load test now, results in about 90 minutes." reads as done (P 0.56), so the lead is woken; it answers `NO_REPLY` or hands out other tasks.
+- "Added two tasks for next week: …" reads as busy (P 0.10), so the lead waits until the lull has lasted 4 periods.
 
 ## Choosing an agent's context
 

@@ -188,7 +188,7 @@ type Options struct {
 	// OnCleared hears Clear of pushed items.
 	PushKey   string
 	OnCleared func(memberID string)
-	// RunEndAsk is Laya for run ends (0060); nil wakes the PM.
+	// RunEndAsk is Laya for run ends (0060); nil wakes the lead.
 	RunEndAsk system1.Asker
 }
 
@@ -486,18 +486,18 @@ func (e *Env) Team(owner store.Member, room store.Room) store.Team {
 	return out.Team
 }
 
-// GrantPM gives the agents with these handles the scopes a team's PM
-// needs (store.PMScopes, 0063), as their owner would on the agent's page.
-func (e *Env) GrantPM(handles ...string) {
+// GrantLead gives the agents with these handles the scopes a team's lead
+// needs (store.LeadScopes, 0063), as their owner would on the agent's page.
+func (e *Env) GrantLead(handles ...string) {
 	e.T.Helper()
 	for _, h := range handles {
 		tag, err := e.Pool.Exec(context.Background(), `UPDATE agents SET scopes = ARRAY(SELECT DISTINCT unnest(scopes || $2::text[]))
-			WHERE member_id = (SELECT id FROM members WHERE handle = $1)`, h, store.PMScopes)
+			WHERE member_id = (SELECT id FROM members WHERE handle = $1)`, h, store.LeadScopes)
 		if err != nil {
 			e.T.Fatal(err)
 		}
 		if tag.RowsAffected() != 1 {
-			e.T.Fatalf("GrantPM: no agent @%s", h)
+			e.T.Fatalf("GrantLead: no agent @%s", h)
 		}
 	}
 }

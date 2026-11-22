@@ -12,15 +12,15 @@ import (
 
 // RosterRequest is the body of POST /api/v1/teams/{team}/roster.
 type RosterRequest struct {
-	// Prefix starts every handle (<prefix>-pm, <prefix>-coder-1, …);
+	// Prefix starts every handle (<prefix>-lead, <prefix>-coder-1, …);
 	// default the team's slug, cut to 12 characters.
 	Prefix string `json:"prefix"`
 	// Coders: 1 to 4, default 2.
 	Coders int `json:"coders"`
 	// Planner: include the planner (default true).
 	Planner *bool `json:"planner"`
-	// Runtimes overrides a role's runtime, model or effort, by role (pm,
-	// planner, coder, reviewer).
+	// Runtimes overrides a role's runtime, model or effort, by role (lead,
+	// planner, coder, reviewer; pm is lead's name before 0069).
 	Runtimes map[string]struct {
 		Runtime string `json:"runtime"`
 		Model   string `json:"model"`
@@ -40,8 +40,11 @@ func RosterOptions(in RosterRequest, teamSlug string) (store.RosterOptions, stri
 		}
 	}
 	for role, ov := range in.Runtimes {
+		if role == "pm" {
+			role = "lead" // its name before 0069
+		}
 		if !slices.ContainsFunc(store.Roster, func(r store.RosterRole) bool { return r.Key == role }) {
-			return o, "runtimes: unknown role " + role + " (pm, planner, coder or reviewer)"
+			return o, "runtimes: unknown role " + role + " (lead, planner, coder or reviewer)"
 		}
 		if ov.Runtime != "" {
 			if _, ok := runtimeByID(ov.Runtime); !ok {
@@ -61,7 +64,7 @@ func RosterOptions(in RosterRequest, teamSlug string) (store.RosterOptions, stri
 
 // createRoster makes the recommended roster on a team (owner only, a
 // person): the agents, owned by the caller, on the team and in its rooms,
-// with the PM set, duties set and the pipeline on.
+// with the lead set, duties set and the pipeline on.
 func (a *API) createRoster(w http.ResponseWriter, r *http.Request) {
 	t, ok := a.team(w, r, r.PathValue("team"))
 	if !ok || !teamOwnerOnly(w, t) {
