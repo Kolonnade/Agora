@@ -211,6 +211,19 @@ try {
   check(await listHas('Message 40.'), 'the busy room shows its newest message', null);
   await shot('desktop-room');
 
+  // Hovering the member count shows the members over the room (0083).
+  const hoverAt = await ev(`(() => { const b = document.querySelector('[data-members-peek] .side-count').getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`);
+  const peekShown = `(() => { const l = document.querySelector('.members-peek-list'); const cs = getComputedStyle(l); const b = l.getBoundingClientRect();
+    const top = document.elementFromPoint(b.left + 20, b.top + 20);
+    return cs.visibility === 'visible' && cs.opacity === '1' && b.height > 40 && !!top && l.contains(top); })()`;
+  check(!(await ev(peekShown)), 'the member list is hidden at first', null);
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: hoverAt.x, y: hoverAt.y });
+  check(await waitFor(peekShown, 3000), 'hovering the member count shows the members over the room', null);
+  check(await ev(`document.querySelector('.members-peek-list').textContent.includes('(you)')`), 'the list names you', null);
+  await shot('desktop-members-peek');
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 600, y: 500 });
+  check(await waitFor(`getComputedStyle(document.querySelector('.members-peek-list')).visibility === 'hidden'`, 3000), 'moving away hides it', null);
+
   // ---- a stale tab after a deploy (0080) ---------------------------------
   console.log('desktop: an open tab moves to a new build');
   const build = await ev(`document.querySelector('meta[name="agora-build"]').content`);

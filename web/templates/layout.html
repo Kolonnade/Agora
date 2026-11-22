@@ -101,6 +101,18 @@
      post) the agent chip. Agent members and key posts are clay. */}}
 {{define "avatar"}}<span class="avatar{{if .Size}} avatar-{{.Size}}{{end}}{{if .Agent}} avatar-agent{{end}}" aria-hidden="true">{{if .URL}}<img src="{{.URL}}" alt="" loading="lazy">{{else if .Initials}}{{.Initials}}{{else}}{{icon "agent"}}{{end}}</span>{{end}}
 
+{{/* The room's members, shown over the room while the pointer is on the
+     header's member count or it has keyboard focus (0083). The count's
+     link still opens the full list in the room's settings. */}}
+{{define "members-peek"}}<div class="members-peek-list" role="group" aria-label="Members of #{{.Slug}}">
+  {{if .People}}<p class="members-peek-head">People · {{len .People}}</p>
+  <ul>{{range .People}}<li class="members-peek-row">{{template "avatar" (av .AvatarURL .Initials false "sm")}}<span class="members-peek-name truncate">{{.Name}}{{if .Me}} <span class="text-faint">(you)</span>{{end}}</span><span class="members-peek-meta mono truncate">@{{.Handle}}</span>{{if .Owner}}<span class="pill">owner</span>{{end}}</li>{{end}}</ul>{{end}}
+  {{if .Agents}}<p class="members-peek-head">Agents · {{len .Agents}}</p>
+  <ul>{{range .Agents}}<li class="members-peek-row">{{template "avatar" (av .AvatarURL .Initials true "sm")}}<span class="members-peek-name truncate">{{.Name}}</span><span class="members-peek-meta mono truncate">@{{.Handle}}</span></li>{{end}}</ul>{{end}}
+  {{if .MembersMore}}<p class="members-peek-more text-muted">and {{.MembersMore}} more</p>{{end}}
+  <a class="members-peek-all" href="/r/{{pathEscape .Slug}}/settings#s-members">Manage members</a>
+</div>{{end}}
+
 {{/* The room list, also served alone at /sidebar for live refresh. */}}
 {{define "room-list"}}<div id="room-list-wrap">
       <div class="sidebar-label"><span id="rooms-label">Rooms</span><a class="icon-btn icon-btn-sm" href="/rooms/new" aria-label="New room" title="New room"{{if eq .Section "new"}} aria-current="page"{{end}}>{{icon "plus"}}</a></div>
@@ -145,7 +157,7 @@
       <a class="icon-btn only-phone" href="#sidebar" aria-label="Rooms" title="Rooms" data-open-sidebar>{{icon "menu"}}</a>
       <h1 class="room-title">{{icon "hash"}}<span data-room-name>{{.Room.Name}}</span></h1>
       <p class="room-topic" data-room-topic>{{if .Room.Topic}}{{.Room.Topic}}{{else}}No topic yet.{{end}}</p>
-      <div class="room-head-side hide-phone"><a class="side-count" href="/r/{{pathEscape .Room.Slug}}/settings#s-members">{{icon "users"}}{{plural (int64 .Room.Members) "member" "members"}}</a>{{if not .Room.Retired}}<a class="btn btn-sm" href="/r/{{pathEscape .Room.Slug}}/settings#s-agents">{{icon "agent"}}Add agent</a>{{end}}</div>
+      <div class="room-head-side hide-phone"><div class="members-peek" data-members-peek><a class="side-count" href="/r/{{pathEscape .Room.Slug}}/settings#s-members">{{icon "users"}}{{plural (int64 .Room.Members) "member" "members"}}</a>{{template "members-peek" .Room}}</div>{{if not .Room.Retired}}<a class="btn btn-sm" href="/r/{{pathEscape .Room.Slug}}/settings#s-agents">{{icon "agent"}}Add agent</a>{{end}}</div>
       <a class="icon-btn only-phone room-head-members" href="/r/{{pathEscape .Room.Slug}}/settings#s-members" aria-label="Members and agents" title="Members and agents">{{icon "users"}}</a>
     </div>
     {{if or .Room.Sessions .Room.Approvals}}<div class="session-strip" role="group" aria-label="Live sessions">

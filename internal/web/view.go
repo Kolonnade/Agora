@@ -73,12 +73,17 @@ func (u *UI) sidebar(ctx context.Context, v *viewer, current, section string) (*
 type roomView struct {
 	ID, Slug, Name, Topic string
 	Members               int
-	OpenTasks             int
-	IsOwner               bool
-	Bucket                string
-	BytesUsed             int64
-	LastSeq               int64
-	TotalTasks            int
+	// People and Agents list the members for the header's hover list
+	// (0083), at most memberPeek of them in all; MembersMore counts the
+	// rest.
+	People, Agents []memberPeek
+	MembersMore    int
+	OpenTasks      int
+	IsOwner        bool
+	Bucket         string
+	BytesUsed      int64
+	LastSeq        int64
+	TotalTasks     int
 	// The room's team, if it is linked to one; HasTasks when the viewer is
 	// on it, so the room has a Tasks tab for them.
 	Team, TeamName string
@@ -197,6 +202,22 @@ func (u *UI) loadRoom(ctx context.Context, v *viewer, ref string) (*roomContext,
 		HasRepo: rm.Repo != nil}
 	if rm.Team != nil {
 		rc.View.Team = *rm.Team
+	}
+	for _, m := range ms {
+		if len(rc.View.People)+len(rc.View.Agents) >= memberPeekMax {
+			rc.View.MembersMore++
+			continue
+		}
+		mp := memberPeek{Name: m.Name, Handle: m.Handle, Initials: initials(m.Name, m.Handle), AvatarURL: localAvatar(m.Avatar), Owner: m.Role == "owner", Me: m.ID == v.M.ID}
+		if mp.Name == "" {
+			mp.Name = "@" + m.Handle
+		}
+		if m.Kind == "agent" {
+			mp.Agent = true
+			rc.View.Agents = append(rc.View.Agents, mp)
+		} else {
+			rc.View.People = append(rc.View.People, mp)
+		}
 	}
 	if rm.Retired() {
 		rc.View.Retired = true
@@ -353,6 +374,16 @@ func firstName(s string) string {
 	}
 	return s
 }
+
+// memberPeek is one member in the room header's hover list (0083).
+type memberPeek struct {
+	Name, Handle, Initials, AvatarURL string
+	Agent, Owner, Me                  bool
+}
+
+// memberPeekMax is how many members the hover list shows; the rest are a
+// count and a link to the full list.
+const memberPeekMax = 40
 
 func initials(name, handle string) string {
 	var out []rune

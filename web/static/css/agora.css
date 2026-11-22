@@ -1881,3 +1881,22 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 @media (max-width: 800px) {
   .artifact-frame { height: 60vh; min-height: 300px; }
 }
+
+/* The room's members over the room, from the header's count (0083): on
+   hover after a short pause, or while it has keyboard focus. The list
+   starts flush with the count so the pointer can move onto it. */
+.members-peek { position: relative; }
+.members-peek-list { position: absolute; top: 100%; right: 0; z-index: 45; width: 300px; max-height: min(60vh, 440px); overflow-y: auto; margin-top: 4px; padding: var(--space-2) 0; border: var(--border-w) solid var(--border); border-radius: var(--radius); background: var(--bg-panel); box-shadow: 0 8px 24px rgba(0, 0, 0, .18); text-align: left; opacity: 0; visibility: hidden; transition: opacity .12s ease, visibility 0s linear .12s; }
+.members-peek-list::before { content: ""; position: absolute; top: -6px; left: 0; right: 0; height: 6px; }
+.members-peek:focus-within .members-peek-list { opacity: 1; visibility: visible; transition-delay: 0s; }
+@media (hover: hover) {
+  .members-peek:hover .members-peek-list { opacity: 1; visibility: visible; transition: opacity .12s ease .25s, visibility 0s linear .25s; }
+}
+.members-peek-list ul { margin: 0; padding: 0; list-style: none; }
+.members-peek-head { margin: var(--space-2) var(--space-3) var(--space-1); color: var(--text-muted); font-size: var(--fs-sm); font-weight: 600; }
+.members-peek-head:first-child { margin-top: 0; }
+.members-peek-row { display: flex; gap: var(--space-2); align-items: center; padding: 4px var(--space-3); font-size: var(--fs-sm); }
+.members-peek-name { min-width: 0; color: var(--text); }
+.members-peek-meta { min-width: 0; margin-left: auto; color: var(--text-faint); font-size: var(--fs-sm); }
+.members-peek-more { margin: var(--space-1) var(--space-3) 0; font-size: var(--fs-sm); }
+.members-peek-all { display: block; margin-top: var(--space-2); padding: var(--space-2) var(--space-3) 0; border-top: var(--border-w) solid var(--border); font-size: var(--fs-sm); }
