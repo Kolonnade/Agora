@@ -21,6 +21,13 @@ type RuntimeInfo struct {
 	// Efforts are the reasoning efforts the runtime accepts (empty when it
 	// has no fixed list).
 	Efforts []string `json:"efforts,omitempty"`
+	// ModelInfo details some of Models (OpenCode's OpenRouter models:
+	// name, limits, price), 0093. Models still lists every ID, for an
+	// Agora from before 0093.
+	ModelInfo []ModelInfo `json:"model_info,omitempty"`
+	// ModelsStale: listing the models failed, and Models is the last
+	// good list, from the runner's folder.
+	ModelsStale bool `json:"models_stale,omitempty"`
 }
 
 // ClaudeModels are suggestions; Claude Code accepts any model name or alias.
@@ -41,6 +48,11 @@ type Detector struct {
 	// Home is the home directory (for ~/.codex); default os.UserHomeDir.
 	Home string
 	Env  []string
+	// CacheDir is where the last good OpenCode model list is kept (the
+	// runner's folder); "" keeps none.
+	CacheDir string
+	// Logf, when set, gets the detector's warnings.
+	Logf func(format string, args ...any)
 
 	mu    sync.Mutex
 	at    time.Time
@@ -158,9 +170,7 @@ func (d *Detector) detect(ctx context.Context, rt string) (RuntimeInfo, bool) {
 	case Codex:
 		info.Models, info.Efforts = CodexModels(codexHome(d.home(), d.Env))
 	case OpenCode:
-		if out, err := d.output(ctx, 60*time.Second, bin, "models"); err == nil {
-			info.Models = ParseOpenCodeModels(out)
-		}
+		d.detectOpenCode(ctx, bin, &info)
 	}
 	return info, true
 }

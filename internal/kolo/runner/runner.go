@@ -69,6 +69,9 @@ type Runner struct {
 	// Dir is the runner's directory (default ~/.local/share/agora-runner).
 	Dir      string
 	Detector *Detector
+	// NoModelRefresh skips the `opencode models --refresh` a runner runs
+	// once when it starts (0093).
+	NoModelRefresh bool
 	// ExtraEnv names more environment variables to pass to the CLIs
 	// (non-secret names only; see SecretName).
 	ExtraEnv []string
@@ -272,6 +275,12 @@ func (r *Runner) Run(ctx context.Context) error {
 	if err := os.MkdirAll(r.Dir, 0o700); err != nil {
 		return err
 	}
+	if r.Detector.CacheDir == "" {
+		r.Detector.CacheDir = r.Dir
+	}
+	if r.Detector.Logf == nil {
+		r.Detector.Logf = r.logf
+	}
 	// Work directories hold agents' files and sessions: only this user.
 	_ = os.Chmod(r.Dir, 0o700)
 	// Files folders of runs that crashed (a live run's is locked).
@@ -341,6 +350,18 @@ func (r *Runner) Run(ctx context.Context) error {
 		go func() {
 			defer wg.Done()
 			r.watchUpdates(claimCtx)
+		}()
+	}
+	if _, ok := rts[OpenCode]; ok && !r.NoModelRefresh {
+		// OpenCode's catalog from models.dev, once per start (0093): in
+		// the background, as it needs the network; the next report has
+		// the refreshed list.
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := r.Detector.RefreshOpenCode(claimCtx); err != nil && claimCtx.Err() == nil {
+				r.logf("opencode models --refresh: %v (the model list is OpenCode's cached one)", err)
+			}
 		}()
 	}
 	wg.Add(1)

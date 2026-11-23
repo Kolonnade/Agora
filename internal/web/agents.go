@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -104,6 +105,10 @@ type runtimeInfo struct {
 	DefaultModel  string
 	DefaultEffort string
 	Online        bool
+	// ModelInfo details some of Models (OpenCode's OpenRouter models), and
+	// ModelsStale says a runner reported its last good list (0093).
+	ModelInfo   map[string]api.ModelInfo
+	ModelsStale bool
 }
 
 // fallbackRuntimes is used when the runtimes endpoint does not answer, so
@@ -149,7 +154,13 @@ func decodeRuntimes(body []byte) []runtimeInfo {
 	var rs []runtimeInfo
 	for _, rt := range out.Runtimes {
 		ri := runtimeInfo{Name: rt.ID, Label: rt.Name, Models: rt.Models, Efforts: rt.Efforts, ModelHint: rt.ModelHint,
-			DefaultModel: rt.DefaultModel, DefaultEffort: rt.DefaultEffort, Online: online[rt.ID]}
+			DefaultModel: rt.DefaultModel, DefaultEffort: rt.DefaultEffort, Online: online[rt.ID], ModelsStale: rt.ModelsStale}
+		if len(rt.ModelInfo) > 0 {
+			ri.ModelInfo = map[string]api.ModelInfo{}
+			for _, m := range rt.ModelInfo {
+				ri.ModelInfo[m.ID] = m
+			}
+		}
 		if ri.Label == "" {
 			ri.Label = ri.Name
 		}
@@ -508,8 +519,8 @@ func (f *agentForm) fillRunners(rs []apiRunner, runtime string) {
 	}
 }
 
-// modelGroup is an <optgroup> of models from one provider, or the ungrouped
-// models when Label is empty.
+// modelGroup is an <optgroup> of models from one provider (or, for
+// OpenRouter, one author), or the ungrouped models when Label is empty.
 type modelGroup struct {
 	Label  string
 	Models []modelOpt
@@ -517,52 +528,123 @@ type modelGroup struct {
 
 type modelOpt struct {
 	Value    string
+	Label    string // the name, context and price when the runner gave them
 	Selected bool
+	info     *api.ModelInfo
 }
 
-// groupModels groups models by provider (the part before "/"), with
-// lmstudio first and the rest by name; models with no provider come first,
-// ungrouped, in their given order.
-func groupModels(models []string, selected string) []modelGroup {
+// groupModels groups models by provider (the part before "/"): models with
+// no provider first, ungrouped, in their given order; then lmstudio, the
+// other providers by name, and OpenRouter's models by author
+// ("OpenRouter · anthropic", with the ~ of its "latest" aliases dropped),
+// authors by name. Within an author the newest come first, then by name;
+// other providers' models are by ID.
+func groupModels(models []string, info map[string]api.ModelInfo, selected string) []modelGroup {
 	var plain modelGroup
-	byProvider := map[string]*modelGroup{}
-	var providers []string
+	byKey := map[string]*modelGroup{}
+	var keys []string
 	for _, m := range models {
-		o := modelOpt{Value: m, Selected: m == selected}
-		prov, _, ok := strings.Cut(m, "/")
+		o := modelOpt{Value: m, Label: m, Selected: m == selected}
+		prov, rest, ok := strings.Cut(m, "/")
 		if !ok {
 			plain.Models = append(plain.Models, o)
 			continue
 		}
-		g := byProvider[prov]
+		key, label := "1"+prov, prov
+		switch {
+		case prov == "lmstudio":
+			key = "0"
+		case prov == "openrouter":
+			author, _, _ := strings.Cut(rest, "/")
+			author = strings.TrimPrefix(author, "~")
+			key, label = "2"+author, "OpenRouter · "+author
+			if d, ok := info[m]; ok {
+				o.info = &d
+				o.Label = modelLabel(d, m)
+			}
+		}
+		g := byKey[key]
 		if g == nil {
-			g = &modelGroup{Label: prov}
-			byProvider[prov] = g
-			providers = append(providers, prov)
+			g = &modelGroup{Label: label}
+			byKey[key] = g
+			keys = append(keys, key)
 		}
 		g.Models = append(g.Models, o)
 	}
-	slices.SortFunc(providers, func(a, b string) int {
-		switch {
-		case a == b:
-			return 0
-		case a == "lmstudio":
-			return -1
-		case b == "lmstudio":
-			return 1
-		}
-		return strings.Compare(a, b)
-	})
+	slices.Sort(keys)
 	var out []modelGroup
 	if len(plain.Models) > 0 {
 		out = append(out, plain)
 	}
-	for _, p := range providers {
-		g := byProvider[p]
-		slices.SortStableFunc(g.Models, func(a, b modelOpt) int { return strings.Compare(a.Value, b.Value) })
+	for _, k := range keys {
+		g := byKey[k]
+		slices.SortStableFunc(g.Models, compareModels)
 		out = append(out, *g)
 	}
 	return out
+}
+
+// compareModels orders described models newest first, then by name, before
+// the others by ID.
+func compareModels(a, b modelOpt) int {
+	switch {
+	case a.info != nil && b.info == nil:
+		return -1
+	case a.info == nil && b.info != nil:
+		return 1
+	case a.info != nil:
+		if c := strings.Compare(b.info.Released, a.info.Released); c != 0 {
+			return c
+		}
+		if c := strings.Compare(strings.ToLower(a.info.Name), strings.ToLower(b.info.Name)); c != 0 {
+			return c
+		}
+	}
+	return strings.Compare(a.Value, b.Value)
+}
+
+// modelLabel is "Claude Fable Latest — 1M ctx · $8/$40": the model's name,
+// context and price in US dollars per million input/output tokens.
+func modelLabel(m api.ModelInfo, id string) string {
+	name := m.Name
+	if name == "" {
+		name = id[strings.LastIndexByte(id, '/')+1:]
+	}
+	var parts []string
+	if m.Context > 0 {
+		parts = append(parts, tokenCount(m.Context)+" ctx")
+	}
+	if m.Cost != nil {
+		if m.Cost.Input == 0 && m.Cost.Output == 0 {
+			parts = append(parts, "free")
+		} else {
+			parts = append(parts, dollars(m.Cost.Input)+"/"+dollars(m.Cost.Output))
+		}
+	}
+	if len(parts) == 0 {
+		return name
+	}
+	return name + " — " + strings.Join(parts, " · ")
+}
+
+// tokenCount is 1000000 as "1M", 1048576 as "1M", 262144 as "262K".
+func tokenCount(n int64) string {
+	switch {
+	case n >= 1_000_000:
+		return strconv.FormatFloat(math.Round(float64(n)/100_000)/10, 'f', -1, 64) + "M"
+	case n >= 1000:
+		return strconv.FormatInt((n+500)/1000, 10) + "K"
+	}
+	return strconv.FormatInt(n, 10)
+}
+
+// dollars is a price with at most two decimals, or two significant digits
+// under 10 cents: $8, $0.25, $0.07.
+func dollars(v float64) string {
+	if v >= 0.1 {
+		return "$" + strconv.FormatFloat(math.Round(v*100)/100, 'f', -1, 64)
+	}
+	return "$" + strconv.FormatFloat(v, 'g', 2, 64)
 }
 
 type runtimeOption struct {
@@ -583,13 +665,17 @@ func (f *agentForm) fill(rs []runtimeInfo) {
 	}
 	f.Runtimes = nil
 	for _, ri := range rs {
-		o := runtimeOption{Name: ri.Name, Label: ri.Label, Models: ri.Models, Efforts: strings.Join(ri.Efforts, " "), ModelHint: sentence(ri.ModelHint),
+		hint := sentence(ri.ModelHint)
+		if ri.ModelsStale {
+			hint += " A runner couldn't list the models just now, so this is the last list it had."
+		}
+		o := runtimeOption{Name: ri.Name, Label: ri.Label, Models: ri.Models, Efforts: strings.Join(ri.Efforts, " "), ModelHint: strings.TrimSpace(hint),
 			DefaultModel: ri.DefaultModel, DefaultEffort: ri.DefaultEffort, Online: ri.Online, Selected: ri.Name == f.Runtime,
-			Groups: groupModels(ri.Models, "")}
+			Groups: groupModels(ri.Models, ri.ModelInfo, "")}
 		if o.Selected {
 			f.Efforts = ri.Efforts
 			f.Current = o
-			f.ModelGroups = groupModels(ri.Models, f.Model)
+			f.ModelGroups = groupModels(ri.Models, ri.ModelInfo, f.Model)
 			if f.Model != "" && !slices.Contains(ri.Models, f.Model) {
 				// Keep a model the list does not know, so saving does not drop it.
 				f.CustomModel = f.Model

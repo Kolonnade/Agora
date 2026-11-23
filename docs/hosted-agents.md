@@ -77,7 +77,7 @@ Every change of status emits an `agent.run` event to the room (with the run's `r
 |---|---|---|---|
 | GET | `/api/v1/agents` | rooms:read | Agents the caller can see (own, and shared) |
 | POST | `/api/v1/agents` | agents:manage | Create an agent |
-| GET | `/api/v1/agents/runtimes` | rooms:read | Runtimes, suggested models and efforts, and which runners are online |
+| GET | `/api/v1/agents/runtimes` | rooms:read | Runtimes, suggested models and efforts, and which runners are online; `model_info` details the models runners describe (OpenCode's OpenRouter models: `id`, `name`, `context`, `output`, `cost` `{input, output}` in USD per million tokens, `reasoning`, `released`), and `models_stale` says a runner reported its last good list |
 | GET | `/api/v1/agents/{agent}` | rooms:read | One agent (by handle or id) |
 | PATCH | `/api/v1/agents/{agent}` | agents:manage | Change settings, set `status` to `active`/`disabled`, or pin it to a runner with `runner` ([runner pin](#runner-pin)) |
 | DELETE | `/api/v1/agents/{agent}` | agents:manage | Disable the agent and remove it from every room |

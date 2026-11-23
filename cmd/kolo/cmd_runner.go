@@ -44,6 +44,7 @@ const helpRunner = `usage: kolo runner [--profile name] [--name NAME] [--notes T
        kolo runner disconnect [--yes] [--dry-run] [--drain-timeout 10m | --now] [--purge]
        kolo runner list [--json]
        kolo runner remove <name|id> [--yes]
+       kolo runner models [--refresh] [--json]
 
 Switches (--pipeline, --broker, ...) take no value, or =true/=false;
 "--pipeline true" works too.
@@ -481,6 +482,8 @@ func cmdRunner(a *app, args []string) error {
 			return runnerList(a, args[1:])
 		case "remove":
 			return runnerRemove(a, args[1:])
+		case "models":
+			return runnerModels(a, args[1:])
 		}
 	}
 	f, o := newRunnerFlags()

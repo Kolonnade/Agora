@@ -30,6 +30,80 @@ type Runtime struct {
 	ModelHint     string   `json:"model_hint"`
 	DefaultModel  string   `json:"default_model"`
 	DefaultEffort string   `json:"default_effort"`
+	// ModelInfo details the models runners describe (OpenCode's
+	// OpenRouter models: name, limits, price), 0093.
+	ModelInfo []ModelInfo `json:"model_info"`
+	// ModelsStale: a runner could not list this runtime's models and
+	// reported the last good list.
+	ModelsStale bool `json:"models_stale,omitempty"`
+}
+
+// ModelInfo is what a runner says about one model (0093).
+type ModelInfo struct {
+	ID      string `json:"id"`
+	Name    string `json:"name,omitempty"`
+	Context int64  `json:"context,omitempty"`
+	Output  int64  `json:"output,omitempty"`
+	// Cost is US dollars per million tokens; nil when unknown.
+	Cost      *ModelCost `json:"cost,omitempty"`
+	Reasoning bool       `json:"reasoning,omitempty"`
+	Released  string     `json:"released,omitempty"`
+}
+
+// ModelCost is a model's price in US dollars per million tokens.
+type ModelCost struct {
+	Input  float64 `json:"input"`
+	Output float64 `json:"output"`
+}
+
+// reportedRuntime is one runtime in a runner's report. Models are IDs, or
+// (accepted too) objects with an id and details.
+type reportedRuntime struct {
+	Models      []json.RawMessage `json:"models"`
+	ModelInfo   []ModelInfo       `json:"model_info"`
+	ModelsStale bool              `json:"models_stale"`
+}
+
+// maxRuntimeModels caps the models merged for one runtime.
+const maxRuntimeModels = 2000
+
+// modelsOf reads a reported runtime's model IDs and details, dropping
+// malformed entries.
+func (rr reportedRuntime) modelsOf() ([]string, map[string]ModelInfo) {
+	var ids []string
+	info := map[string]ModelInfo{}
+	add := func(m ModelInfo) {
+		if _, ok := info[m.ID]; ok || (m.Name == "" && m.Context == 0 && m.Cost == nil) {
+			return
+		}
+		m.Name = strings.ToValidUTF8(trunc(m.Name, 120), "")
+		m.Released = trunc(m.Released, 10)
+		m.Context, m.Output = max(m.Context, 0), max(m.Output, 0)
+		if m.Cost != nil && (m.Cost.Input < 0 || m.Cost.Output < 0) {
+			m.Cost = nil
+		}
+		info[m.ID] = m
+	}
+	for _, raw := range rr.Models {
+		var m ModelInfo
+		if json.Unmarshal(raw, &m.ID) != nil && json.Unmarshal(raw, &m) != nil {
+			continue
+		}
+		if m.ID = strings.TrimSpace(m.ID); validModelID(m.ID) {
+			ids = append(ids, m.ID)
+			add(m)
+		}
+	}
+	for _, m := range rr.ModelInfo {
+		if m.ID = strings.TrimSpace(m.ID); validModelID(m.ID) {
+			add(m)
+		}
+	}
+	return ids, info
+}
+
+func validModelID(id string) bool {
+	return id != "" && len(id) <= 120 && !strings.ContainsAny(id, " \t\r\n")
 }
 
 // Runtimes are the CLIs a runner can drive. Models listed here are
@@ -43,9 +117,8 @@ var Runtimes = []Runtime{
 		Efforts:   []string{"minimal", "low", "medium", "high", "xhigh"},
 		ModelHint: "Default uses Codex's own default model; the list comes from the runner's Codex"},
 	{ID: "opencode", Name: "OpenCode",
-		Models:    []string{"lmstudio/qwen/qwen3.6-27b", "lmstudio/openai/gpt-oss-20b", "openrouter/~anthropic/claude-haiku-latest"},
 		Efforts:   []string{"minimal", "low", "medium", "high", "max"},
-		ModelHint: "lmstudio/… models run locally in LM Studio; openrouter/… run through OpenRouter"},
+		ModelHint: "Default uses OpenCode's own default model; the list comes from the runner's OpenCode: lmstudio/… models run locally in LM Studio, openrouter/… through OpenRouter (those that can call tools)"},
 }
 
 func runtimeByID(id string) (Runtime, bool) {
@@ -695,25 +768,38 @@ func (a *API) agentRuntimes(w http.ResponseWriter, r *http.Request) {
 	if runners == nil {
 		runners = []store.Runner{}
 	}
-	// Merge what online runners report into the suggestions.
+	// Merge what online runners report into the suggestions. Runners come
+	// most recently seen first, so their details win.
 	out := make([]Runtime, len(Runtimes))
 	for i, rt := range Runtimes {
 		rt.Models = slices.Clone(rt.Models)
 		rt.Efforts = slices.Clone(rt.Efforts)
+		rt.ModelInfo = []ModelInfo{}
+		described := map[string]bool{}
 		for _, u := range runners {
 			if !u.Online {
 				continue
 			}
-			var rep map[string]struct {
-				Models  []string `json:"models"`
-				Efforts []string `json:"efforts"`
-			}
+			var rep map[string]reportedRuntime
 			if json.Unmarshal(u.Runtimes, &rep) != nil {
 				continue
 			}
-			for _, m := range rep[rt.ID].Models {
-				if !slices.Contains(rt.Models, m) && len(rt.Models) < 2000 {
+			rr, ok := rep[rt.ID]
+			if !ok {
+				continue
+			}
+			ids, info := rr.modelsOf()
+			rt.ModelsStale = rt.ModelsStale || rr.ModelsStale
+			for _, m := range ids {
+				if len(rt.Models) >= maxRuntimeModels {
+					break
+				}
+				if !slices.Contains(rt.Models, m) {
 					rt.Models = append(rt.Models, m)
+				}
+				if d, ok := info[m]; ok && !described[m] {
+					described[m] = true
+					rt.ModelInfo = append(rt.ModelInfo, d)
 				}
 			}
 		}

@@ -977,17 +977,20 @@
       return runtime ? runtime.value : '';
     }
 
-    function addOption(parent, value, label, selected) {
+    function addOption(parent, value, label, selected, title) {
       var o = d.createElement('option');
       o.value = value;
       o.textContent = label;
+      if (title) { o.title = title; }
       if (selected) { o.selected = true; }
       parent.appendChild(o);
       return o;
     }
 
     // rebuildModels fills the model select with the runtime's models that
-    // contain q, keeping Default, a custom model and the current choice.
+    // match q, keeping Default, a custom model and the current choice. A
+    // model matches when each word of q is in its ID, its label (name,
+    // context, price) or its group ("OpenRouter · anthropic").
     function rebuildModels(q) {
       if (!model) { return; }
       var want = model.value;
@@ -996,6 +999,7 @@
       while (first && first.nextSibling) { model.removeChild(first.nextSibling); }
       if (customOpt) { model.appendChild(customOpt); }
       q = (q || '').toLowerCase();
+      var words = q.split(/\s+/).filter(function (w) { return w !== ''; });
       var total = 0, shown = 0, haveWant = want === '' || (customOpt && customOpt.value === want);
       if (src) {
         each(src.children, function (c) {
@@ -1005,7 +1009,8 @@
           each(opts, function (o) {
             total++;
             var v = o.value;
-            var match = !q || v.toLowerCase().indexOf(q) !== -1;
+            var hay = (v + ' ' + o.textContent + ' ' + (isGroup ? c.label : '')).toLowerCase();
+            var match = words.every(function (w) { return hay.indexOf(w) !== -1; });
             if (!match && v !== want) { return; }
             if (isGroup && !group) {
               group = d.createElement('optgroup');
@@ -1013,7 +1018,7 @@
               model.appendChild(group);
             }
             target = group || model;
-            addOption(target, v, o.textContent, v === want);
+            addOption(target, v, o.textContent, v === want, o.title);
             if (v === want) { haveWant = true; }
             if (match) { shown++; }
           });

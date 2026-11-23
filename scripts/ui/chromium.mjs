@@ -14,7 +14,9 @@
 //            it loads a script from an allowed CDN, not from elsewhere (0085);
 //            a message linking to it shows its card; the sidebar opens /a (0078);
 //            an avatar copied into an artifact renders in its frame, and the
-//            Agents page enables artifacts for agents without them (0090)
+//            Agents page enables artifacts for agents without them (0090);
+//            OpenCode's model picker groups a runner's OpenRouter models by
+//            author with names and prices, and the filter matches names (0093)
 //   phone    open a room from the menu, type, send; the page fits the
 //            screen; a stand-in on-screen keyboard (0072); the artifact
 //            viewer fills the screen below its bar, signed in and out (0092)
@@ -645,6 +647,76 @@ try {
   await press('[data-runner-remove][open] button[type=submit]');
   check(await waitFor(`location.pathname === '/agents/runners' && document.body.textContent.includes('Runner removed.') && !${runnerRow}`, 10000),
     'after Remove the runner is gone from the list, with a notice', await ev(`location.pathname + location.search`));
+
+  // ---- OpenCode's model picker (0093) ---------------------------------------
+  console.log('desktop: OpenCode models from a runner, grouped by author with names and prices');
+  // A runner of this account reports OpenCode with lmstudio models and
+  // OpenRouter models with their details, as kolo from 0093 does.
+  const models = await ev(`(async () => {
+    const k = await (await fetch('/api/v1/keys', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ label: 'models-${stamp}', preset: 'runner' }) })).json();
+    const info = [
+      ['openrouter/~anthropic/claude-fable-latest', 'Claude Fable Latest', 1000000, 8, 40, '2026-06-09'],
+      ['openrouter/anthropic/claude-sonnet-5.5', 'Claude Sonnet 5.5', 1000000, 2, 10, '2026-09-28'],
+      ['openrouter/anthropic/claude-haiku-5.5', 'Claude Haiku 5.5', 1000000, 0.1, 0.5, '2026-10-07'],
+      ['openrouter/deepseek/deepseek-v4-pro', 'DeepSeek V4 Pro', 1048576, 0.9, 1.5, '2026-04-24'],
+      ['openrouter/google/gemini-3.1-pro-preview', 'Gemini 3.1 Pro Preview', 1048576, 2, 12, '2026-02-19'],
+      ['openrouter/google/gemma-4-31b-it:free', 'Gemma 4 31B (free)', 262144, 0, 0, '2026-04-02'],
+      ['openrouter/~openai/gpt-sol-latest', 'GPT Sol Latest', 1050000, 2, 10, '2026-09-11'],
+      ['openrouter/qwen/qwen3.6-27b', 'Qwen3.6 27B', 262144, 0.32, 3.2, '2026-04-22'],
+      ['openrouter/mistralai/devstral-2512', 'Devstral 2', 262144, 0.4, 2, '2025-12-09'],
+      ['openrouter/~z-ai/glm-latest', 'GLM Latest', 1048576, 0.0699, 1.4, '2026-08-19'],
+      ['openrouter/~moonshotai/kimi-latest', 'Kimi Latest', 1048576, 0.1824, 11.0055, '2026-04-27'],
+      ['openrouter/openrouter/auto', 'Auto Router', 2000000, 0, 0, '2023-11-08'],
+      ['openrouter/x-ai/grok-4.3', 'Grok 4.3', 2000000, 1.25, 2.5, '2026-07-14'],
+      ['openrouter/deepseek/deepseek-v4-flash', 'DeepSeek V4 Flash', 1048576, 0.14, 0.28, '2026-04-24'],
+      ['openrouter/openai/gpt-6-astra', 'GPT-6 Astra', 1050000, 5, 30, '2026-10-01'],
+      ['openrouter/meta-llama/llama-4-maverick', 'Llama 4 Maverick', 1048576, 0.15, 0.6, '2025-04-05'],
+    ].map(([id, name, context, input, output, released]) => ({ id, name, context, cost: { input, output }, released }));
+    const models = ['lmstudio/qwen/qwen3.6-27b', 'lmstudio/openai/gpt-oss-20b', 'opencode/big-pickle', ...info.map(m => m.id)];
+    const r = await fetch('/api/v1/runner/heartbeat', { method: 'POST', credentials: 'omit',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + k.secret },
+      body: JSON.stringify({ name: 'models-${stamp}', hostname: 'models-${stamp}.lan', version: 'kolo ui',
+        runtimes: { opencode: { version: '1.19.6', models, model_info: info } } }) });
+    return r.status;
+  })()`);
+  check(models === 200, 'a runner reports OpenCode models with details', models);
+  await go('/agents/new');
+  check(await waitFor(`!!document.querySelector('#agent-runtime option[value=opencode]')`), 'the new-agent form offers OpenCode', null);
+  await ev(`(() => { const s = document.querySelector('#agent-runtime'); s.value = 'opencode'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  const picker = () => ev(`(() => {
+    const m = document.querySelector('#agent-model');
+    const groups = [...m.querySelectorAll('optgroup')].map(g => ({ label: g.label, options: [...g.querySelectorAll('option')].map(o => o.textContent) }));
+    const fable = m.querySelector('option[value="openrouter/~anthropic/claude-fable-latest"]');
+    const f = document.querySelector('#agent-model-filter');
+    return { groups, fable: fable && fable.textContent, fableTitle: fable && fable.title, filter: !!f && !f.closest('[hidden]'),
+      count: (document.querySelector('.model-filter-count') || {}).textContent };
+  })()`);
+  let pk = await picker();
+  const labels = pk.groups.map(g => g.label);
+  check(labels.includes('lmstudio') && labels.includes('opencode') && labels.includes('OpenRouter · anthropic') && labels.includes('OpenRouter · google'),
+    'the picker has lmstudio, opencode and OpenRouter author groups', labels);
+  check(labels.indexOf('lmstudio') === 0 && labels.indexOf('OpenRouter · anthropic') < labels.indexOf('OpenRouter · z-ai'),
+    'lmstudio first, then the authors in order', labels);
+  check(pk.fable === 'Claude Fable Latest — 1M ctx · $8/$40' && pk.fableTitle === 'openrouter/~anthropic/claude-fable-latest',
+    'an OpenRouter model shows its name, context and price, its ID as the title', pk);
+  const anthropic = (pk.groups.find(g => g.label === 'OpenRouter · anthropic') || {}).options || [];
+  check(anthropic.join('|') === 'Claude Haiku 5.5 — 1M ctx · $0.1/$0.5|Claude Sonnet 5.5 — 1M ctx · $2/$10|Claude Fable Latest — 1M ctx · $8/$40',
+    'within an author the newest come first', anthropic);
+  check(((pk.groups.find(g => g.label === 'OpenRouter · google') || {}).options || []).includes('Gemma 4 31B (free) — 262K ctx · free'), 'a free model says free', pk.groups);
+  check(pk.filter && /^\d+ models$/.test(pk.count || ''), 'the long list gets a filter box', pk);
+  // Show the list open for the screenshot (a native dropdown isn't captured).
+  await ev(`(() => { const m = document.querySelector('#agent-model'); m.size = 16; m.scrollIntoView({ block: 'center' }); })()`);
+  await settle();
+  await shot('desktop-agent-models');
+  await press('#agent-model-filter');
+  await send('Input.insertText', { text: 'claude latest' });
+  await settle();
+  pk = await picker();
+  const shown = pk.groups.flatMap(g => g.options);
+  check(shown.length === 1 && shown[0].startsWith('Claude Fable Latest') && /^1 of \d+ models$/.test(pk.count || ''), 'the filter matches words of the name', { shown, count: pk.count });
+  await shot('desktop-agent-models-filtered');
+  await ev(`(() => { const m = document.querySelector('#agent-model'); m.size = 0; })()`);
 
   // ---- avatars in an artifact (0090) ----------------------------------------
   console.log('desktop: an artifact with an avatar copied in by Agora shows the image');

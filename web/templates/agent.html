@@ -61,7 +61,7 @@
           </div>
 
           {{if not $f.New}}<p class="hint">Runtime, model and effort belong to its <a href="#profiles">profiles</a>{{with $.Data.Agent.Profile}}; profile <strong>{{.}}</strong> is active{{end}}.</p>{{else}}
-          <div class="form-grid form-grid-3">
+          <div class="form-grid form-grid-model">
             <div class="field">
               <label class="label" for="agent-runtime">Runtime</label>
               <select class="select" id="agent-runtime" name="runtime" data-runtime{{if eq $f.Field "runtime"}} aria-invalid="true" aria-describedby="agent-runtime-error"{{end}}>
@@ -351,4 +351,4 @@
 </form>{{end}}
 
 {{/* The model <option>s, grouped by provider. */}}
-{{define "model-options"}}{{range .}}{{if .Label}}<optgroup label="{{.Label}}">{{range .Models}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Value}}</option>{{end}}</optgroup>{{else}}{{range .Models}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Value}}</option>{{end}}{{end}}{{end}}{{end}}
+{{define "model-options"}}{{range .}}{{if .Label}}<optgroup label="{{.Label}}">{{range .Models}}<option value="{{.Value}}"{{if ne .Label .Value}} title="{{.Value}}"{{end}}{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</optgroup>{{else}}{{range .Models}}<option value="{{.Value}}"{{if ne .Label .Value}} title="{{.Value}}"{{end}}{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}{{end}}{{end}}{{end}}

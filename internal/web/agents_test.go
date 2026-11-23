@@ -10,10 +10,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Kolonnade/Agora/internal/api"
 	"github.com/Kolonnade/Agora/internal/store"
 )
 
@@ -63,7 +65,7 @@ func TestAgents(t *testing.T) {
 	expect(t, e.get("/agents", e.alex), 200, "You have no agents yet.", `href="/agents/new"`)
 	body := expect(t, e.get("/agents/new", e.alex), 200, "New agent", `name="runtime"`, `<option value="claude"`, `<option value="codex"`,
 		`<select class="select select-mono" id="agent-model" name="model"`, `<option value="">Default</option>`, `<option value="claude-opus-5-5">`,
-		`data-models-for="opencode"><optgroup label="lmstudio">`, `name="role"`, "The router uses it to pick who answers", `<option value="xhigh">`, `value="agents:manage"`, "Full access runs every command")
+		`data-models-for="opencode"></select>`, `name="role"`, "The router uses it to pick who answers", `<option value="xhigh">`, `value="agents:manage"`, "Full access runs every command")
 	if strings.Contains(body, `value="agents:run"`) {
 		t.Error("agents:run offered as an agent scope")
 	}
@@ -233,7 +235,7 @@ func TestDecodeRuntimes(t *testing.T) {
 }
 
 func TestGroupModels(t *testing.T) {
-	gs := groupModels([]string{"opus", "openrouter/b", "lmstudio/z", "anthropic/x", "lmstudio/a", "sonnet"}, "lmstudio/z")
+	gs := groupModels([]string{"opus", "openrouter/b", "lmstudio/z", "anthropic/x", "lmstudio/a", "sonnet"}, nil, "lmstudio/z")
 	var got []string
 	for _, g := range gs {
 		var ms []string
@@ -246,9 +248,101 @@ func TestGroupModels(t *testing.T) {
 		}
 		got = append(got, g.Label+":"+strings.Join(ms, ","))
 	}
-	want := ":opus,sonnet|lmstudio:lmstudio/a,lmstudio/z*|anthropic:anthropic/x|openrouter:openrouter/b"
+	want := ":opus,sonnet|lmstudio:lmstudio/a,lmstudio/z*|anthropic:anthropic/x|OpenRouter · b:openrouter/b"
 	if strings.Join(got, "|") != want {
 		t.Errorf("got %s", strings.Join(got, "|"))
+	}
+}
+
+// OpenRouter models are grouped by author, newest first, labelled with name,
+// context and price (0093).
+func TestGroupOpenRouterModels(t *testing.T) {
+	cost := func(in, out float64) *api.ModelCost { return &api.ModelCost{Input: in, Output: out} }
+	info := map[string]api.ModelInfo{
+		"openrouter/~anthropic/claude-fable-latest": {Name: "Claude Fable Latest", Context: 1000000, Cost: cost(8, 40), Released: "2026-06-09"},
+		"openrouter/anthropic/claude-haiku-5.5":     {Name: "Claude Haiku 5.5", Context: 1000000, Cost: cost(0.1, 0.5), Released: "2026-10-07"},
+		"openrouter/anthropic/claude-sonnet-5.5":    {Name: "Claude Sonnet 5.5", Context: 1000000, Cost: cost(2, 10), Released: "2026-09-28"},
+		"openrouter/~z-ai/glm-latest":               {Name: "GLM Latest", Context: 1048576, Cost: cost(0.0699, 1.4), Released: "2026-08-19"},
+		"openrouter/google/gemma-4-31b-it:free":     {Name: "Gemma 4 31B (free)", Context: 262144, Cost: cost(0, 0), Released: "2026-04-02"},
+		"openrouter/qwen/qwen3.6-27b":               {Name: "Qwen3.6 27B", Context: 262144, Cost: cost(0.32, 3.2)},
+	}
+	models := []string{"openrouter/~z-ai/glm-latest", "openrouter/anthropic/claude-sonnet-5.5", "lmstudio/qwen/qwen3.6-27b", "openrouter/qwen/qwen3.6-27b",
+		"openrouter/anthropic/claude-haiku-5.5", "openrouter/google/gemma-4-31b-it:free", "openrouter/~anthropic/claude-fable-latest",
+		"openrouter/anthropic/unknown", "opencode/big-pickle"}
+	var got []string
+	for _, g := range groupModels(models, info, "openrouter/anthropic/claude-sonnet-5.5") {
+		var ms []string
+		for _, m := range g.Models {
+			v := m.Label
+			if m.Selected {
+				v += "*"
+			}
+			ms = append(ms, v)
+		}
+		got = append(got, g.Label+": "+strings.Join(ms, ", "))
+	}
+	want := []string{
+		"lmstudio: lmstudio/qwen/qwen3.6-27b",
+		"opencode: opencode/big-pickle",
+		"OpenRouter · anthropic: Claude Haiku 5.5 — 1M ctx · $0.1/$0.5, Claude Sonnet 5.5 — 1M ctx · $2/$10*, Claude Fable Latest — 1M ctx · $8/$40, openrouter/anthropic/unknown",
+		"OpenRouter · google: Gemma 4 31B (free) — 262K ctx · free",
+		"OpenRouter · qwen: Qwen3.6 27B — 262K ctx · $0.32/$3.2",
+		"OpenRouter · z-ai: GLM Latest — 1M ctx · $0.07/$1.4",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	for in, want := range map[int64]string{1000000: "1M", 1048576: "1M", 2000000: "2M", 1050000: "1.1M", 262144: "262K", 131072: "131K", 512: "512"} {
+		if got := tokenCount(in); got != want {
+			t.Errorf("tokenCount(%d) = %s, want %s", in, got, want)
+		}
+	}
+	for in, want := range map[float64]string{8: "$8", 0.25: "$0.25", 11.0055: "$11.01", 0.0699: "$0.07", 0.044: "$0.044", 0.0025: "$0.0025"} {
+		if got := dollars(in); got != want {
+			t.Errorf("dollars(%v) = %s, want %s", in, got, want)
+		}
+	}
+}
+
+// The new-agent form shows the models a runner reports for OpenCode:
+// lmstudio as before, OpenRouter grouped by author with names and prices
+// (0093); with no runner there are no hardcoded OpenCode models.
+func TestAgentFormOpenRouterModels(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	body := expect(t, e.get("/agents/new", e.alex), 200, `data-models-for="opencode"></select>`)
+	if strings.Contains(body, `value="openrouter/`) {
+		t.Error("OpenRouter models without a runner")
+	}
+	k, err := e.st.CreateKey(ctx, store.NewKey{MemberID: e.alex.ID, Label: "yoyo", Hash: []byte("h-yoyo-0123456789abcdef0123456789"),
+		Hint: "agora_y", Scopes: []string{"agents:run"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.RunnerReport(ctx, k.ID, e.alex.ID, "yoyo", "yoyo.lan", "kolo v1", []byte(`{"opencode":{"version":"1.19.6","models_stale":true,
+		"models":["lmstudio/qwen/qwen3.6-27b","openrouter/~anthropic/claude-fable-latest","openrouter/deepseek/deepseek-v4-pro"],
+		"model_info":[{"id":"openrouter/~anthropic/claude-fable-latest","name":"Claude Fable Latest","context":1000000,"cost":{"input":8,"output":40}},
+			{"id":"openrouter/deepseek/deepseek-v4-pro","name":"DeepSeek V4 Pro","context":1048576,"cost":{"input":0.9,"output":1.5}}]}}`),
+		store.RunnerLoad{}); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, e.get("/agents/new", e.alex), 200,
+		`data-models-for="opencode"><optgroup label="lmstudio"><option value="lmstudio/qwen/qwen3.6-27b">lmstudio/qwen/qwen3.6-27b</option></optgroup>`,
+		`<optgroup label="OpenRouter · anthropic"><option value="openrouter/~anthropic/claude-fable-latest" title="openrouter/~anthropic/claude-fable-latest">Claude Fable Latest — 1M ctx · $8/$40</option></optgroup>`,
+		`<optgroup label="OpenRouter · deepseek"><option value="openrouter/deepseek/deepseek-v4-pro" title="openrouter/deepseek/deepseek-v4-pro">DeepSeek V4 Pro — 1M ctx · $0.9/$1.5</option></optgroup>`,
+		"the last list it had")
+	// The chosen ID is saved unchanged, and selected again on edit.
+	w := e.post("/agents", e.alex, url.Values{"name": {"Orbit"}, "handle": {"orbit"}, "runtime": {"opencode"}, "model": {"openrouter/~anthropic/claude-fable-latest"},
+		"scopes": {"rooms:read", "messages:write"}})
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("create: %d %s", w.Code, w.Body.String())
+	}
+	a, err := e.st.AgentByRef(ctx, "orbit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Model != "openrouter/~anthropic/claude-fable-latest" {
+		t.Errorf("model %q", a.Model)
 	}
 }
 

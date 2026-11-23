@@ -64,6 +64,8 @@ func init() {
 		{args: []string{"runner", "disconnect"}, help: helpRunnerDisconnect},
 		{args: []string{"runner", "list"}, help: helpRunnerList, state: true},
 		{args: []string{"runner", "remove"}, help: helpRunnerRemove},
+		{args: []string{"runner", "models"}, help: helpRunnerModels, state: true},
+		{args: []string{"runner", "models"}, help: helpRunnerModels, state: true},
 		inv(false, "broker", "allow"), inv(false, "broker", "revoke"), inv(true, "broker", "list"), inv(true, "broker", "log"),
 		inv(true, "pipeline", "check"),
 		inv(true, "agents", "activity"), inv(true, "agents", "profiles"), inv(false, "agents", "use"), inv(false, "agents", "update"), inv(false, "agents", "avatar"),
