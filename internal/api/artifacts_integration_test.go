@@ -358,7 +358,7 @@ func TestArtifactContent(t *testing.T) {
 	own := e.URL + "/ac/" + tok + "/"
 	for _, want := range []string{
 		"sandbox allow-scripts allow-forms allow-popups allow-modals;",
-		"default-src " + own + " 'unsafe-inline' data: blob:;",
+		"default-src 'none';",
 		"connect-src " + own + ";",
 		"form-action " + own + ";",
 		"frame-ancestors " + e.URL,

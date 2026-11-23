@@ -22,7 +22,7 @@ type artifactFile struct {
 	ContentType   string  `json:"content_type,omitempty" jsonschema:"MIME type; default from the extension (.html text/html, .css text/css, .js text/javascript, .png image/png)"`
 }
 
-const artifactSandbox = " The page runs sandboxed in the viewer's browser: its scripts work, but it has no cookies, cannot call Agora, and can load and fetch only its own files (relative links such as css/site.css or data.json), so put everything it needs in its files, with no CDN links."
+const artifactSandbox = " The page runs sandboxed in the viewer's browser: its scripts work, but it has no cookies and cannot call Agora. Scripts, styles, fonts and images may come from its own files (relative links such as css/site.css) or from these CDNs only: https://cdnjs.cloudflare.com, https://cdn.jsdelivr.net, https://unpkg.com, and Google Fonts (https://fonts.googleapis.com, https://fonts.gstatic.com); use a versioned URL. Anything else (another CDN, an image or font hosted elsewhere) must be included as a file. It can make no network calls: fetch, XHR and WebSocket reach only its own files (such as data.json), so put the data it needs in its files."
 
 func init() {
 	type createIn struct {

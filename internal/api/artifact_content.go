@@ -23,8 +23,9 @@ import (
 // and nothing else is needed to read them. Every content response carries a
 // CSP sandbox without allow-same-origin: the page always runs in an opaque
 // origin, even when opened on its own, so it cannot read Agora's cookies or
-// call Agora as the viewer, and its sources and connections are limited to
-// its own files.
+// call Agora as the viewer. It loads its own files and, for scripts, styles,
+// fonts and images, a few fixed CDNs (0085); it connects only to its own
+// files.
 
 // DefaultArtifactTokenTTL is how long a content link works. Reloading the
 // artifact's page makes a new one.
@@ -127,19 +128,45 @@ func (a *API) contentOrigin() string {
 	return u.Scheme + "://" + u.Host
 }
 
+// ArtifactCDNs are the CDNs an artifact may load scripts, styles, fonts and
+// images from (0085), so pages that use Chart.js, React, D3 and the like
+// from a CDN work. The page still cannot fetch, send or connect anywhere
+// but its own files.
+var ArtifactCDNs = []string{"https://cdnjs.cloudflare.com", "https://cdn.jsdelivr.net", "https://unpkg.com"}
+
+// ArtifactFontHosts are Google Fonts' stylesheets and font files, allowed
+// for styles and fonts only.
+var ArtifactFontHosts = []string{"https://fonts.googleapis.com", "https://fonts.gstatic.com"}
+
 // ArtifactContentCSP is the policy on every content response for token.
 // sandbox without allow-same-origin gives the page an opaque origin;
 // scripts, forms, pop-ups (themselves sandboxed) and dialogs still work.
-// Every fetch, script, style, image, frame and form target must be one of
-// the artifact's own files under this token, so it cannot load or send
-// anything elsewhere; inline code, data: and blob: are allowed. Only Agora
-// may frame it.
+// Scripts, styles, fonts and images come from the artifact's own files
+// under this token, inline code, data: and blob:, and the fixed CDNs
+// (ArtifactCDNs; Google Fonts for styles and fonts). Everything that sends
+// data and reads an answer is limited to its own files: fetch, XHR,
+// WebSocket, EventSource and beacons (connect-src), form targets and
+// <base>. Frames are its own files, workers its own files or blob:, and
+// plugins (object-src) none. Anything not named falls to default-src
+// 'none'. Only Agora may frame it.
 func (a *API) ArtifactContentCSP(token string) string {
 	o := a.contentOrigin()
 	own := o + ArtifactContentPrefix + token + "/"
+	cdns := strings.Join(ArtifactCDNs, " ")
+	fonts := strings.Join(ArtifactFontHosts, " ")
+	local := own + " data: blob:"
 	return "sandbox allow-scripts allow-forms allow-popups allow-modals; " +
-		"default-src " + own + " 'unsafe-inline' data: blob:; " +
-		"connect-src " + own + "; form-action " + own + "; base-uri " + own + "; " +
+		"default-src 'none'; " +
+		"script-src " + own + " 'unsafe-inline' data: blob: " + cdns + "; " +
+		"style-src " + own + " 'unsafe-inline' data: blob: " + cdns + " " + fonts + "; " +
+		"font-src " + local + " " + cdns + " " + fonts + "; " +
+		"img-src " + local + " " + cdns + "; " +
+		"media-src " + local + "; " +
+		"connect-src " + own + "; " +
+		"frame-src " + own + "; child-src " + own + "; " +
+		"worker-src " + own + " blob:; " +
+		"object-src 'none'; manifest-src 'none'; " +
+		"form-action " + own + "; base-uri " + own + "; " +
 		"frame-ancestors " + o
 }
 

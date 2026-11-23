@@ -4,7 +4,8 @@
 //
 //   desktop  open rooms from the sidebar, type, send, see the message;
 //            publish an artifact and check its frame is sandboxed (0075);
-//            share it with a room: a member opens it, an outsider can't (0076)
+//            share it with a room: a member opens it, an outsider can't (0076);
+//            it loads a script from an allowed CDN, not from elsewhere (0085)
 //   phone    open a room from the menu, type, send; the page fits the
 //            screen; a stand-in on-screen keyboard (0072)
 //
@@ -354,6 +355,46 @@ try {
   } finally {
     await asSeeded(seed);
   }
+
+  // ---- CDNs (0085) -----------------------------------------------------------
+  console.log('desktop: an artifact loads a script from an allowed CDN, not from elsewhere');
+  // Version 3: a small, versioned script from cdnjs (allowed) and one from
+  // ajax.googleapis.com (not on the list). A securitypolicyviolation event
+  // tells a CSP block apart from a network failure.
+  const CDN_OK = 'https://cdnjs.cloudflare.com/ajax/libs/dayjs/1.11.10/dayjs.min.js'; // 7 KB, UMD: defines dayjs
+  const CDN_NO = 'https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js';
+  const cdnProbe = `
+    const report = { origin: self.origin, text: 'script ran', ok: cdn.ok, no: cdn.no,
+      lib: typeof dayjs === 'function' ? dayjs('2026-01-02').format('D MMM YYYY') : 'missing', jquery: typeof jQuery };
+    const done = Promise.all([
+      fetch(${JSON.stringify(CDN_OK)}).then(() => { report.fetch = 'reached'; }, () => { report.fetch = 'blocked'; }),
+      new Promise(r => setTimeout(r, 300)),
+    ]).then(() => { report.violations = cdn.violations.slice(); });
+    addEventListener('message', ev => { if (ev.data === 'report?') done.then(() => ev.source.postMessage({ artifactReport: report }, '*')); });`;
+  const v3 = await ev(`fetch('/api/v1/artifacts/${artId}/versions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+    base_version: 2, replace: true, files: [
+      { path: 'index.html', content: ${JSON.stringify(`<!doctype html><p id="out">cdn</p>
+<script>window.cdn = { violations: [] }; addEventListener('securitypolicyviolation', e => cdn.violations.push(e.effectiveDirective + ' ' + e.blockedURI));</script>
+<script src="${CDN_OK}" onload="cdn.ok = 'loaded'" onerror="cdn.ok = 'error'"></script>
+<script src="${CDN_NO}" onload="cdn.no = 'loaded'" onerror="cdn.no = 'error'"></script>
+<script src="app.js"></script>`)} },
+      { path: 'app.js', content: ${JSON.stringify(cdnProbe)} },
+    ] }) }).then(r => r.status)`);
+  check(v3 === 200, 'version 3, with CDN scripts, publishes', v3);
+  await go(artPath);
+  rep = await askFrame();
+  const blocked = (rep && rep.violations || []);
+  const blockedOk = blocked.some(v => v.includes('cdnjs.cloudflare.com') && v.startsWith('script'));
+  if (rep && rep.ok === 'error' && !blockedOk) {
+    // Not the policy: the browser couldn't fetch it. Say so plainly.
+    check(false, `the allowed CDN script loads: NETWORK FAILURE fetching ${CDN_OK} (no CSP violation; the CSP did not block it, but this run could not verify it loads)`, rep);
+  } else {
+    check(rep && rep.ok === 'loaded' && rep.lib === '2 Jan 2026' && !blockedOk, 'a script from cdnjs.cloudflare.com loads and runs', rep);
+  }
+  check(rep && rep.no !== 'loaded' && rep.jquery === 'undefined' && blocked.some(v => v.includes('ajax.googleapis.com')),
+    'a script from ajax.googleapis.com (not on the list) is blocked by the CSP', rep);
+  check(rep && rep.fetch === 'blocked' && blocked.some(v => v.startsWith('connect-src')), 'the page still cannot fetch from the CDN (connect-src)', rep);
+  await shot('desktop-artifact-cdn');
 
   // ---- phone -------------------------------------------------------------
   console.log('phone: open a room from the menu, type and send');
