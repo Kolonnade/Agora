@@ -13,6 +13,7 @@ var readOnlyTools = map[string]bool{
 	"list_pending_deletions": true, "list_room_archives": true,
 	"read_inbox": true, "list_teams": true, "get_team_instruction": true, "list_tasks": true, "list_assets": true, "get_asset": true, "search": true,
 	"list_agents": true, "get_agent": true, "list_agent_activity": true, "list_agent_runtimes": true,
+	"list_models": true, "get_model": true,
 	"room_git_status": true,
 	"list_sessions":   true, "list_session_actions": true, "get_session_request": true,
 	"check_messages": true,

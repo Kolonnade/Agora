@@ -112,6 +112,8 @@ var Routes = []Route{
 	{"GET", "/api/v1/agents", authz.RoomsRead, false, "Hosted agents the caller can see: their own, and shared ones (?all=1 for the admin)"},
 	{"POST", "/api/v1/agents", authz.AgentsManage, false, "Create a hosted agent: {handle, name, runtime, model, effort, role, instructions, scopes, access, mention_policy (default owner), shared, max_runs_per_day}"},
 	{"GET", "/api/v1/agents/runtimes", authz.RoomsRead, false, "Runtimes (claude, codex, opencode) with suggested models and efforts, and the caller's runners"},
+	{"GET", "/api/v1/models", authz.RoomsRead, false, "Models your runners can run, to choose one for an agent (0094): ?runtime=opencode|claude|codex, runner (name, hostname or key id; default all of yours, or a hosted agent's owner's), agent (the runner that agent is pinned to), author (or provider: anthropic, openai, openrouter, lmstudio…), tools, reasoning (true|false), min_context (tokens), max_input_price and max_output_price (US dollars per million tokens), q (words in the ID or name), include_catalog (true adds OpenRouter catalogue models OpenCode doesn't list, runnable false), sort default|newest|price|context|name, limit (default 50, max 200), offset. Each model: id (what an agent's model takes), runtime, provider, author, name, context and output limits, price {input, output} per million tokens, reasoning, tools, released, runnable, source runner|suggested|catalog, and the runners that offer it. The answer has total, next_offset, order and, when OpenRouter couldn't be reached, a warning"},
+	{"GET", "/api/v1/models/{id}", authz.RoomsRead, false, "One model by ID (slashes allowed: /api/v1/models/openrouter/~anthropic/claude-fable-latest; an OpenRouter ID without openrouter/ works too): everything list_models gives, plus OpenRouter's description, supported_parameters, modalities and endpoints (each provider's price, context, output limit, status and, when OpenRouter gives them, uptime, latency and throughput over the last 30 minutes). Same runner, agent and runtime parameters as the list"},
 	{"GET", "/api/v1/agents/activity", authz.RoomsRead, false, "What the agents the caller can see are doing now: each one's state (running, queued, idle, offline, disabled; someone else's shared agent only busy or idle), its run in progress (room, thread, trigger, started, runner and worker), its queued runs and why each waits (no_slot, agent_busy, no_runner, claiming), and its last finished run (done, NO_REPLY, failed, cancelled); with the caller's runners, each with its concurrency, runs in progress and workers (active, draining). Use it to find idle agents, or to check that no runs are in progress before a deploy or a runner restart"},
 	{"GET", "/api/v1/agents/{agent}", authz.RoomsRead, false, "One agent, by handle or id"},
 	{"PATCH", "/api/v1/agents/{agent}", authz.AgentsManage, false, "Change an agent's settings, or set status active/disabled (owner only). active_profile (a profile's name or id) switches profiles from the agent's next run; runtime, model and effort change the active profile"},
@@ -249,6 +251,8 @@ func (a *API) routes() {
 		"POST /api/v1/agents":                          a.createAgent,
 		"GET /api/v1/agents/runtimes":                  a.agentRuntimes,
 		"GET /api/v1/agents/activity":                  a.agentActivity,
+		"GET /api/v1/models":                           a.listModels,
+		"GET /api/v1/models/{id}":                      a.getModel,
 		"POST /api/v1/runs/{id}/cancel":                a.cancelRun,
 		"POST /api/v1/runs/{id}/progress":              a.reportProgress,
 		"GET /api/v1/agents/{agent}":                   a.getAgent,
@@ -337,10 +341,17 @@ func (a *API) routes() {
 		case rt.Scope != "":
 			fn = need(rt.Scope, fn)
 		}
+		if tail, ok := pathTails[pat]; ok {
+			pat = tail
+		}
 		a.mux.HandleFunc(pat, fn)
 	}
 	a.mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) { notFound(w) })
 }
+
+// pathTails are routes whose last parameter may hold slashes; the docs show
+// it as {id}, the mux matches the rest of the path.
+var pathTails = map[string]string{"GET /api/v1/models/{id}": "GET /api/v1/models/{id...}"}
 
 // SetStream mounts the WebSocket stream handler.
 func (a *API) SetStream(h http.Handler) {

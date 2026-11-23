@@ -194,6 +194,9 @@ type Options struct {
 	// (0075); 0 is the server default.
 	ArtifactMaxFiles int
 	ArtifactMaxBytes int64
+	// OpenRouterURL is the fake OpenRouter model lookups read (0094).
+	// Empty points at a closed port, so tests never reach the network.
+	OpenRouterURL string
 }
 
 // Env is one wired-up Agora API over a fresh database.
@@ -260,6 +263,7 @@ func NewEnv(t testing.TB, o Options) *Env {
 		OnCleared:         o.OnCleared,
 		ArtifactMaxFiles:  o.ArtifactMaxFiles,
 		ArtifactMaxBytes:  o.ArtifactMaxBytes,
+		OpenRouterURL:     closedIfEmpty(o.OpenRouterURL),
 	})
 	e.API.SetStream(e.Hub.Handler())
 	mux := http.NewServeMux()
@@ -273,6 +277,14 @@ func NewEnv(t testing.TB, o Options) *Env {
 	// live delivery in the first moments of a test is lost.
 	e.waitListening()
 	return e
+}
+
+// closedIfEmpty is u, or a closed local port: tests never reach OpenRouter.
+func closedIfEmpty(u string) string {
+	if u == "" {
+		return "http://127.0.0.1:1/api/v1"
+	}
+	return u
 }
 
 func (e *Env) waitListening() {

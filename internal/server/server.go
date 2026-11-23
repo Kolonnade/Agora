@@ -259,6 +259,7 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 
 		ArtifactDeleteAfter: c.ArtifactDeleteAfter,
 		OnArtifactDeleted:   s.Wake,
+		OpenRouterURL:       c.OpenRouterURL,
 	})
 	s.API.SetStream(hub.Handler())
 

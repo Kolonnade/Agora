@@ -1,5 +1,11 @@
 package mcp
 
+import (
+	"net/url"
+	"strconv"
+	"strings"
+)
+
 func init() {
 	passthrough("list_agents", "List hosted agents you can see: your own (or your owner's, if you are an agent) and shared ones, with runtime, model, effort, rooms and whether a runner is online.", "rooms:read",
 		func(none) (string, string, any, error) { return "GET", "/api/v1/agents", nil, nil })
@@ -17,6 +23,67 @@ func init() {
 
 	passthrough("list_agent_runtimes", "The runtimes an agent can use (claude, codex, opencode), with model suggestions and effort levels, and which runners are online.", "rooms:read",
 		func(none) (string, string, any, error) { return "GET", "/api/v1/agents/runtimes", nil, nil })
+
+	// Choosing a model (0094).
+	type modelFilters struct {
+		Runtime string `json:"runtime,omitempty" jsonschema:"opencode, claude or codex; default all"`
+		Runner  string `json:"runner,omitempty" jsonschema:"only this runner's models (its name, hostname or key id); default all of your (or your owner's) runners"`
+		Agent   string `json:"agent,omitempty" jsonschema:"only the models of the runner this agent is pinned to (its handle); all runners when it isn't pinned"`
+	}
+	type listModelsIn struct {
+		modelFilters
+		Author         string   `json:"author,omitempty" jsonschema:"who made or serves it: anthropic, openai, google, deepseek, qwen, openrouter, lmstudio…"`
+		Tools          *bool    `json:"tools,omitempty" jsonschema:"true: only models that can call tools (an agent needs them to use Agora's tools)"`
+		Reasoning      *bool    `json:"reasoning,omitempty" jsonschema:"true: only reasoning (thinking) models; false: only those that don't"`
+		MinContext     int64    `json:"min_context,omitempty" jsonschema:"least context window in tokens, e.g. 128000"`
+		MaxInputPrice  *float64 `json:"max_input_price,omitempty" jsonschema:"most US dollars per million input tokens; models with no known price are left out"`
+		MaxOutputPrice *float64 `json:"max_output_price,omitempty" jsonschema:"most US dollars per million output tokens; models with no known price are left out"`
+		Q              string   `json:"q,omitempty" jsonschema:"words that must all appear in the ID, name or author"`
+		IncludeCatalog bool     `json:"include_catalog,omitempty" jsonschema:"also list OpenRouter catalogue models OpenCode doesn't know yet, marked runnable false: no agent can use them until a runner lists them"`
+		Sort           string   `json:"sort,omitempty" jsonschema:"default (runnable first, then newest, then name), newest, price (cheapest first), context (largest first) or name"`
+		Limit          int      `json:"limit,omitempty" jsonschema:"models per page (default 50, max 200)"`
+		Offset         int      `json:"offset,omitempty" jsonschema:"skip this many (the answer's next_offset)"`
+	}
+	opt := func(b *bool) string {
+		if b == nil {
+			return ""
+		}
+		return strconv.FormatBool(*b)
+	}
+	price := func(f *float64) string {
+		if f == nil {
+			return ""
+		}
+		if *f == 0 {
+			return "0.0" // query drops "0"
+		}
+		return strconv.FormatFloat(*f, 'f', -1, 64)
+	}
+	passthrough("list_models", "List the models your (or your owner's) runners can run, to choose one for a hosted agent: id (what update_agent model takes), name, author, context and output limits, price per million input/output tokens, reasoning, tools, release date, runnable, and which runners offer it. "+
+		"Runner-reported models are the ones that work; details come from the runners and OpenRouter's public catalogue. Filter by runtime, runner, agent, author, tools, reasoning, min_context, max prices and q; sorted (see order) and paged (next_offset). "+
+		"include_catalog adds OpenRouter models OpenCode doesn't list yet (runnable false). Before setting a model with update_agent, check it is runnable and has tools true; get_model gives one model's providers.", "rooms:read",
+		func(in listModelsIn) (string, string, any, error) {
+			return "GET", "/api/v1/models" + query("runtime", in.Runtime, "runner", in.Runner, "agent", trimAt(in.Agent), "author", in.Author,
+				"tools", opt(in.Tools), "reasoning", opt(in.Reasoning), "min_context", strconv.FormatInt(in.MinContext, 10),
+				"max_input_price", price(in.MaxInputPrice), "max_output_price", price(in.MaxOutputPrice), "q", in.Q,
+				"include_catalog", strconv.FormatBool(in.IncludeCatalog), "sort", in.Sort, "limit", strconv.Itoa(in.Limit), "offset", strconv.Itoa(in.Offset)), nil, nil
+		})
+
+	type getModelIn struct {
+		ID string `json:"id" jsonschema:"the model's ID as list_models gives it (e.g. openrouter/~anthropic/claude-fable-latest), or an OpenRouter ID (anthropic/claude-sonnet-5.5)"`
+		modelFilters
+	}
+	passthrough("get_model", "One model in full: what list_models gives, plus OpenRouter's description, supported parameters, modalities and providers (each one's price, context, output limit, status, and uptime, latency and throughput when OpenRouter has them). Use it to compare a shortlist before recommending one; only a model with runnable true (and tools true) works for an agent.", "rooms:read",
+		func(in getModelIn) (string, string, any, error) {
+			if err := need("id", in.ID); err != nil {
+				return "", "", nil, err
+			}
+			segs := strings.Split(strings.Trim(strings.TrimSpace(in.ID), "/"), "/")
+			for i, s := range segs {
+				segs[i] = url.PathEscape(s)
+			}
+			return "GET", "/api/v1/models/" + strings.Join(segs, "/") + query("runtime", in.Runtime, "runner", in.Runner, "agent", trimAt(in.Agent)), nil, nil
+		})
 
 	type agentSettings struct {
 		Handle        *string   `json:"handle,omitempty" jsonschema:"mention handle: lowercase letters, digits, - or _"`

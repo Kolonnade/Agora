@@ -19,6 +19,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/assets"
 	"github.com/Kolonnade/Agora/internal/authz"
 	"github.com/Kolonnade/Agora/internal/keys"
+	"github.com/Kolonnade/Agora/internal/openrouter"
 	"github.com/Kolonnade/Agora/internal/store"
 	"github.com/Kolonnade/Agora/internal/system1"
 )
@@ -116,6 +117,10 @@ type Config struct {
 	// pushed, so Web Push can close the notification on the person's
 	// devices. It must not block.
 	OnCleared func(memberID string)
+	// OpenRouterURL is OpenRouter's API, read for model details (0094;
+	// OPENROUTER_URL); empty is openrouter.DefaultBaseURL. Tests point it
+	// at a fake server.
+	OpenRouterURL string
 }
 
 // API is the REST handler.
@@ -134,6 +139,8 @@ type API struct {
 	// tickets are the one-time passes that let an artifact's frame load its
 	// page (0091).
 	tickets frameTickets
+	// openRouter reads OpenRouter's model catalogue (0094).
+	openRouter *openrouter.Client
 }
 
 // SetNow replaces the clock team instructions and their pause are judged
@@ -194,7 +201,8 @@ func New(cfg Config) *API {
 	if cfg.ArtifactTokenTTL <= 0 {
 		cfg.ArtifactTokenTTL = DefaultArtifactTokenTTL
 	}
-	a := &API{cfg: cfg, st: cfg.Store, log: cfg.Log, mux: http.NewServeMux(), rate: newLimiter(cfg.RatePerMinute), pubRate: newLimiter(cfg.PublicRatePerMinute)}
+	a := &API{cfg: cfg, st: cfg.Store, log: cfg.Log, mux: http.NewServeMux(), rate: newLimiter(cfg.RatePerMinute), pubRate: newLimiter(cfg.PublicRatePerMinute),
+		openRouter: openrouter.New(cfg.OpenRouterURL)}
 	a.routes()
 	a.publicRoutes()
 	return a

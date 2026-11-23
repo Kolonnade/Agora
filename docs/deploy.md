@@ -508,6 +508,7 @@ sudo journalctl -u agora --since '-10 min' -o cat | grep -ciE 'level=error|panic
 | Database shell | `cd /tmp && sudo -u postgres psql -d agora` (the provider's tables: `SET search_path = portiko;`) |
 | Ports and vhosts agree | `sudo photon-ports check` |
 | Log level | `LOG_LEVEL=debug` in `/etc/agora/agora.env`, then restart |
+| Outbound to OpenRouter (0094) | `list_models` / `get_model` read `https://openrouter.ai/api/v1/models` without a key. Nothing needs opening: the `web-2026` security group allows all outbound (Terraform `main.tf`), and `agora.service` has no `IPAddressDeny` and allows `AF_INET`/`AF_INET6`, as for S3 and SES. Check from photon with `curl -sS -o /dev/null -w '%{http_code}\n' https://openrouter.ai/api/v1/models` (200). If it fails, the runners' models are still listed, with a `warning`. |
 
 Disable a member:
 

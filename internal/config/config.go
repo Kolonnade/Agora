@@ -95,6 +95,10 @@ type Config struct {
 	// FeedReadTTL is how long a read entry stays in the notifications
 	// feed (FEED_READ_TTL, default 10m; docs/notifications.md#feed).
 	FeedReadTTL time.Duration
+
+	// OpenRouterURL is OpenRouter's API, read (without a key) for model
+	// details (OPENROUTER_URL, default https://openrouter.ai/api/v1; 0094).
+	OpenRouterURL string
 }
 
 // Load reads and validates the environment.
@@ -188,6 +192,12 @@ func Load() (*Config, error) {
 	}
 	if c.AllowSharedAgents, err = envBool("ALLOW_SHARED_AGENTS"); err != nil {
 		errs = append(errs, err.Error())
+	}
+	c.OpenRouterURL = strings.TrimSuffix(strings.TrimSpace(os.Getenv("OPENROUTER_URL")), "/")
+	if c.OpenRouterURL != "" {
+		if u, err := url.Parse(c.OpenRouterURL); err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+			errs = append(errs, "OPENROUTER_URL must be http(s)://host[:port][/path]")
+		}
 	}
 	c.System1URL = strings.TrimSpace(os.Getenv("SYSTEM1_URL"))
 	c.System1Key = os.Getenv("SYSTEM1_KEY")
