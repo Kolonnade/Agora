@@ -45,11 +45,16 @@ final class AgoraSafariUITests: XCTestCase {
         dismissSafariSheets()
     }
 
-    /// First-run sheets and prompts that would sit over the page.
+    /// First-run sheets and prompts that would sit over the page. A sheet
+    /// can go away on its own between finding its button and tapping it,
+    /// and asking a vanished element anything fails the test, so this reads
+    /// a snapshot (a thrown error, not a failure) and taps by coordinate.
     func dismissSafariSheets() {
         for label in ["Continue", "Not Now", "Close", "Done"] {
             let b = safari.buttons[label]
-            if b.waitForExistence(timeout: 1), b.isHittable { b.tap() }
+            guard b.waitForExistence(timeout: 1), let snap = try? b.snapshot(), snap.isEnabled, !snap.frame.isEmpty else { continue }
+            let origin = safari.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+            origin.withOffset(CGVector(dx: snap.frame.midX, dy: snap.frame.midY)).tap()
         }
     }
 

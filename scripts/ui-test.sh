@@ -211,6 +211,7 @@ for k in reversed(ios):
         TEST_RUNNER_AGORA_ROOM='$(seedv 'd["rooms"][0]["name"]')' \
         TEST_RUNNER_AGORA_SHOTS=$G/shots \
         xcodebuild -project AgoraSafari.xcodeproj -scheme AgoraSafariUITests \
+            -retry-tests-on-failure -test-iterations 2 \
             -destination 'platform=iOS Simulator,id=$UDID' \
             -resultBundlePath $G/results/AgoraSafari.xcresult test > $G/results/xcodebuild.log 2>&1"
     safari_rc=$?

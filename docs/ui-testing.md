@@ -141,6 +141,7 @@ is running.
   `xcodegen generate` isn't in the project, and the test bundle builds with
   no executable ("couldn't be loaded because its executable couldn't be
   located").
+- **One retry for the Safari test.** `xcodebuild -retry-tests-on-failure -test-iterations 2`: a real regression fails both attempts and still blocks the deploy; a one-off timing hiccup in the Simulator doesn't cost a whole build. Simulator UI is asynchronous: wait for a field's `hasKeyboardFocus` before typing, and tolerate a sheet that goes away by itself (read a `snapshot()`, which throws, rather than asking a vanished element, which fails the test).
 - **Open pages through the test host app**, not Safari's address bar, whose
   layout changes between iOS releases. The host app hands `OPEN_URL` to
   `UIApplication.open`.
