@@ -151,6 +151,9 @@ func (run *Run) repoNote() string {
 		return ""
 	}
 	s := fmt.Sprintf("This room's repository: `%s` (default branch `%s`).", run.Repo.Remote, orStr(run.Repo.Branch, "main"))
+	if run.startDir != "" {
+		return s + fmt.Sprintf(" You are working in your checkout of it: `%s`. Read its AGENTS.md (or CLAUDE.md) for the project's conventions before you change anything there; the rest of your workspace is still yours to use.", run.startDir)
+	}
 	if run.repoDir != "" {
 		return s + fmt.Sprintf(" Your checkout: `%s`.", run.repoDir)
 	}

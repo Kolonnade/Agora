@@ -46,6 +46,11 @@ type Job struct {
 	// NetHosts are the hosts the CLI's own sandbox may reach (Claude Code,
 	// without the outer sandbox).
 	NetHosts []string
+	// StartDir is where the CLI starts, when that isn't WorkDir: a chat
+	// run in a room linked to a repository starts in the agent's checkout
+	// inside its workspace, so the CLI loads the repository's AGENTS.md or
+	// CLAUDE.md (0098). WorkDir stays reachable as before.
+	StartDir string
 	// Skills is the owner's Claude Code skills folder (~/.claude/skills).
 	// --restricted skips it, so chat and workspace runs load it as a
 	// skills-only plugin instead. "" or a missing folder loads none.
@@ -60,6 +65,28 @@ func (j *Job) scratch() string {
 }
 
 func (j *Job) shared() bool { return j.scratch() != j.WorkDir }
+
+// start is the CLI's working directory.
+func (j *Job) start() string {
+	if j.StartDir != "" {
+		return j.StartDir
+	}
+	return j.WorkDir
+}
+
+// extraDirs are the directories besides start() the CLI must reach: the
+// workspace when the run starts in a checkout inside it (0098), and the
+// scratch directory of a shared workspace.
+func (j *Job) extraDirs() []string {
+	var d []string
+	if j.start() != j.WorkDir {
+		d = append(d, j.WorkDir)
+	}
+	if j.shared() {
+		d = append(d, j.scratch())
+	}
+	return d
+}
 
 // claudeSettings is the --settings JSON: deny rules for the file tools,
 // cross-session messaging refused, and, without the outer sandbox, Claude
@@ -78,13 +105,13 @@ func claudeSettings(j *Job, sandbox bool) string {
 	if len(deny) > 0 {
 		perms["deny"] = deny
 	}
-	if j.shared() {
-		// The scratch directory is also passed with --add-dir. Reads
+	if extra := j.extraDirs(); len(extra) > 0 {
+		// These are also passed with --add-dir. Reads
 		// outside the working directories are refused by the sandbox
 		// (outer, or Claude Code's own via denyRead), not by
 		// blockReadsOutsideWorkingDirectories, which also refuses shell
 		// commands that merely name /dev/null.
-		perms["additionalDirectories"] = []string{j.scratch()}
+		perms["additionalDirectories"] = extra
 	}
 	if len(perms) > 0 {
 		set["permissions"] = perms
@@ -205,7 +232,7 @@ func claudeMCPConfig(j *Job) (string, error) {
 }
 
 func buildClaude(bin string, j *Job) (*Invocation, error) {
-	inv := &Invocation{Bin: bin, Dir: j.WorkDir}
+	inv := &Invocation{Bin: bin, Dir: j.start()}
 	// stream-json (which needs --verbose with -p) prints an event per step,
 	// so the runner sees progress (0064); the result event is the reply.
 	a := []string{"-p", j.Prompt.User, "--output-format", "stream-json", "--verbose"}
@@ -218,8 +245,8 @@ func buildClaude(bin string, j *Job) (*Invocation, error) {
 	if j.SessionID != "" {
 		a = append(a, "--resume", j.SessionID)
 	}
-	if j.shared() {
-		a = append(a, "--add-dir", j.scratch())
+	for _, d := range j.extraDirs() {
+		a = append(a, "--add-dir", d)
 	}
 	// The MCP config names the token by variable; Claude Code expands it.
 	mcp, err := claudeMCPConfig(j)
@@ -297,7 +324,7 @@ func codexUserMCPServers(codexHome string) []string {
 }
 
 func buildCodex(bin string, j *Job) (*Invocation, error) {
-	inv := &Invocation{Bin: bin, Dir: j.WorkDir, LastMessage: filepath.Join(j.StateDir, "last-message.txt")}
+	inv := &Invocation{Bin: bin, Dir: j.start(), LastMessage: filepath.Join(j.StateDir, "last-message.txt")}
 	var a []string
 	if j.SessionID != "" {
 		a = append(a, "exec", "resume")
@@ -306,7 +333,7 @@ func buildCodex(bin string, j *Job) (*Invocation, error) {
 	}
 	a = append(a, "--json", "--skip-git-repo-check", "-o", inv.LastMessage)
 	if j.SessionID == "" {
-		a = append(a, "-C", j.WorkDir)
+		a = append(a, "-C", j.start())
 	}
 	if m := strings.TrimSpace(j.Run.Agent.Model); m != "" {
 		a = append(a, "-m", m)
@@ -339,8 +366,8 @@ func buildCodex(bin string, j *Job) (*Invocation, error) {
 		} else {
 			a = append(a, "-c", `sandbox_mode="workspace-write"`)
 		}
-		if j.shared() {
-			roots, _ := json.Marshal([]string{j.scratch()})
+		if extra := j.extraDirs(); len(extra) > 0 {
+			roots, _ := json.Marshal(extra)
 			a = append(a, "-c", "sandbox_workspace_write.writable_roots="+string(roots))
 		}
 		if j.CodexNetwork {
@@ -357,7 +384,7 @@ func buildCodex(bin string, j *Job) (*Invocation, error) {
 }
 
 func buildOpenCode(bin string, j *Job) (*Invocation, error) {
-	inv := &Invocation{Bin: bin, Dir: j.WorkDir}
+	inv := &Invocation{Bin: bin, Dir: j.start()}
 	cfg := map[string]any{
 		"$schema": "https://opencode.ai/config.json",
 		"mcp": map[string]any{"agora": map[string]any{
@@ -372,11 +399,15 @@ func buildOpenCode(bin string, j *Job) (*Invocation, error) {
 		}
 		cfg["instructions"] = []string{p}
 	}
-	a := []string{"run", "--format", "json", "--dir", j.WorkDir}
+	a := []string{"run", "--format", "json", "--dir", j.start()}
 	// Files outside the workspace: only the agent's scratch directory.
 	var external any = "deny"
-	if j.shared() {
-		external = map[string]string{"*": "deny", j.scratch(): "allow", j.scratch() + "/*": "allow", j.scratch() + "/**": "allow"}
+	if extra := j.extraDirs(); len(extra) > 0 {
+		m := map[string]string{"*": "deny"}
+		for _, d := range extra {
+			m[d], m[d+"/*"], m[d+"/**"] = "allow", "allow", "allow"
+		}
+		external = m
 	}
 	fileRule := func() any {
 		if len(j.Deny) == 0 {

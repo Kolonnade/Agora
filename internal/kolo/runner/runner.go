@@ -1171,6 +1171,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		}
 	}
 	run.ws = ws
+	run.startDir = chatStartDir(run, ws.Dir)
 	run.tasksDir = r.syncTasks(ctx, run, work)
 	run.envNote = r.environmentNote(ctx, run, rt)
 
@@ -1302,7 +1303,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 			usage.PromptChars = len(prompt.System) + len(prompt.User)
 			usage.Prompt = PromptParts(run, last, prompt)
 		}
-		job := &Job{Run: run, WorkDir: ws.Dir, Scratch: work, StateDir: stateDir, Prompt: prompt, MCPURL: mcpURL, CodexHome: codexHome,
+		job := &Job{Run: run, WorkDir: ws.Dir, StartDir: run.startDir, Scratch: work, StateDir: stateDir, Prompt: prompt, MCPURL: mcpURL, CodexHome: codexHome,
 			Deny: ws.Deny, Outer: r.Outer != "", CodexNetwork: r.CodexNetwork, NetHosts: r.netHosts(run, rt)}
 		if r.Home != "" {
 			job.Skills = filepath.Join(r.Home, ".claude", "skills")
@@ -2063,5 +2064,35 @@ func sessionFingerprint(run *Run) string {
 	}
 	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s", run.Agent.Instructions, run.Agent.Owner.ID+"/"+run.Agent.Owner.Handle,
 		security, who, run.Agent.Model, run.Agent.Effort, run.access(), run.Agent.Runtime)
+	if run.startDir != "" {
+		// A CLI's sessions belong to the directory it started in (0098).
+		fmt.Fprintf(h, "\x00start=%s", run.startDir)
+	}
 	return fmt.Sprintf("%x", h.Sum(nil))[:16]
+}
+
+// chatStartDir is where a run's CLI starts when that isn't its workspace
+// (0098): the agent's checkout of the room's repository, when the runner
+// found one inside the workspace, so the CLI loads the repository's
+// AGENTS.md or CLAUDE.md. A task worktree run already starts in its
+// worktree. "" starts in the workspace, as before.
+func chatStartDir(run *Run, ws string) string {
+	if run.worktree != "" || run.repoDir == "" || ws == "" {
+		return ""
+	}
+	real := func(p string) string {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return r
+		}
+		return filepath.Clean(p)
+	}
+	dir, root := real(run.repoDir), real(ws)
+	rel, err := filepath.Rel(root, dir)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return ""
+	}
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return ""
+	}
+	return dir
 }

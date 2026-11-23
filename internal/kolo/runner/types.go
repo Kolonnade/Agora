@@ -128,6 +128,7 @@ type Run struct {
 	fetched    map[string]string // trigger attachment id → local path, or why it was not downloaded
 	noFetch    bool              // fetch_file cannot save files (no local MCP)
 	repoDir    string            // the agent's checkout of Repo ("" when none was found)
+	startDir   string            // where the CLI starts when not the workspace: repoDir inside it (0098)
 	worktree   string            // the task's worktree, for a pipeline coder ("" otherwise)
 	wtNote     string            // why a pipeline coder has no worktree ("" when it has one)
 	wtStart    string            // how a moved task's worktree was made here, for the coder ("" when not moved)

@@ -116,7 +116,9 @@ func TestRunnerRelaysGitStatus(t *testing.T) {
 		t.Fatalf("finish %v", fin)
 	}
 	args, _ := os.ReadFile(s.argsF)
-	if !strings.Contains(string(args), "Your checkout: `"+repo+"`") {
+	// A chat run starts in the checkout and is told so (0098).
+	realRepo, _ := filepath.EvalSymlinks(repo)
+	if !strings.Contains(string(args), "working in your checkout of it: `"+realRepo+"`") {
 		t.Errorf("prompt lacks the checkout:\n%s", args)
 	}
 	reps := gitReports(s.f)
