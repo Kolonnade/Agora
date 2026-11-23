@@ -80,7 +80,14 @@ if (( SAFARI )); then
     command -v tart >/dev/null || fail "Tart is not installed (brew install cirruslabs/cli/tart); or run with --chromium"
     command -v xcodegen >/dev/null || fail "xcodegen is not installed (brew install xcodegen)"
     if command -v tart-golden >/dev/null; then
-        GOLDEN="$(tart-golden require --xcode 27.0)"
+        # While another run clones the golden, tart-golden can briefly not
+        # see it ("no golden image"): ask again for a minute before failing.
+        GOLDEN=""
+        for _ in 1 2 3 4 5 6; do
+            GOLDEN="$(tart-golden require --xcode 27.0 2>/dev/null)" && break
+            GOLDEN=""; sleep 10
+        done
+        [[ -n "$GOLDEN" ]] || GOLDEN="$(tart-golden require --xcode 27.0)" || fail "no usable Tart golden image (tart-golden require)"
     else
         GOLDEN="${TART_GOLDEN:-uitest-golden}"
     fi
