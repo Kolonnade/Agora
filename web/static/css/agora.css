@@ -1537,7 +1537,11 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
   max-width: 100%; color: var(--text-muted); font-size: var(--fs-sm); line-height: var(--lh);
 }
-.agent-card-meta { display: flex; flex-direction: column; align-items: center; margin-top: var(--space-2); }
+.agent-card-meta { display: flex; flex-direction: column; align-items: center; max-width: 100%; margin-top: var(--space-2); }
+/* A card is narrow: the runner line ("pinned to brennan-mac-mini-m4,
+   online") wraps, centred, instead of running into the next card (0089). */
+.agent-card-meta .runner { display: inline-block; max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: center; }
+.agent-card-meta .runner .dot { vertical-align: 1px; }
 .agent-card-meta > * + * { margin-top: var(--space-1); }
 .agent-card.is-disabled .agent-card-name { color: var(--text-muted); }
 @media (min-width: 1101px) {

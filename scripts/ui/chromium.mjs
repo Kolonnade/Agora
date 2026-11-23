@@ -442,6 +442,33 @@ try {
   await press(`[data-artifact-pending-list] [data-artifact="${delId}"] button[type=submit]`);
   check(await waitFor(`location.pathname === '/a/${delId}' && !!document.querySelector('[data-artifact-frame]')`, 10000), 'Restore brings it back, framed', await ev('location.pathname'));
 
+  // ---- agent cards keep their content inside (0089) ------------------------
+  console.log('desktop: agent cards hold their text');
+  const agentRes = await ev(`fetch('/api/v1/agents', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Layout Probe', handle: 'probe-${stamp}', runtime: 'claude',
+      role: 'Engineer: a role long enough to need clamping on a narrow card in the grid view of the agents page.' }) }).then(r => r.status)`);
+  check(agentRes === 201, 'a test agent is created', agentRes);
+  await go('/agents?view=grid');
+  // The longest runner line there is: a pinned runner with a long name.
+  const spill = await ev(`(() => {
+    for (const r of document.querySelectorAll('.agent-card .runner')) {
+      const dot = r.querySelector('.dot');
+      r.textContent = 'pinned to brennan-mac-mini-m4-with-a-long-hostname.local, online';
+      if (dot) r.prepend(dot);
+    }
+    const out = [];
+    for (const card of document.querySelectorAll('.agent-card')) {
+      const c = card.getBoundingClientRect();
+      for (const el of card.querySelectorAll('*')) {
+        const b = el.getBoundingClientRect();
+        if (b.width && (b.left < c.left - 1 || b.right > c.right + 1)) out.push(el.className || el.tagName);
+      }
+    }
+    return out;
+  })()`);
+  check(Array.isArray(spill) && spill.length === 0, 'nothing on an agent card spills outside it, even a long runner line', spill);
+  await shot('desktop-agents-grid');
+
   // ---- phone -------------------------------------------------------------
   console.log('phone: open a room from the menu, type and send');
   await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 3, mobile: true });

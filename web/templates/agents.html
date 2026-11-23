@@ -83,7 +83,7 @@
             {{if .Role}}<span class="agent-card-role">{{.Role}}</span>{{end}}
             {{if .Busy.State}}<span class="pill pill-{{.Busy.State}}">{{template "busy-text" .Busy}}</span>{{end}}
             <span class="agent-card-meta">
-              <span class="runner{{if .Online}} is-online{{end}}"><span class="dot" aria-hidden="true"></span>{{.RunnerText}}</span>
+              <span class="runner{{if .Online}} is-online{{end}}" title="{{.RunnerText}}"><span class="dot" aria-hidden="true"></span>{{if .Online}}online{{else}}offline{{end}}</span>
               <span class="tag-list"><span class="tag">{{if .Status}}{{.Status}}{{else}}active{{end}}</span>{{if .Shared}}<span class="tag">shared</span>{{end}}</span>
             </span>
           </a></li>
