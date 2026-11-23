@@ -122,6 +122,8 @@ tart stop uitest-golden
 
 ### Sharing a host
 
+Only one Agora UI-test VM runs at a time on a host, deploys included: a run queues on a lock (`~/.local/state/agora-uitest-vm.lock`, taken with `shlock`, so a killed run's lock is taken over) before it asks `tart-lease` for a slot. Every way a run ends cleans up: a normal exit, a failure, Ctrl-C, kill, or a closed Pane or terminal (HUP). The cleanup stops and deletes the clone, the local Agora, its database, and the relays. Only a SIGKILL skips it, and the next run's sweep removes the clone it leaves behind.
+
 Apple allows two macOS guests at a time per host, and each takes the memory
 it's given plus ~3 GB. If a `tart-lease` helper is on `PATH`, the run waits
 for a slot before cloning; otherwise it refuses to start while another VM

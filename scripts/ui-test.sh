@@ -34,10 +34,14 @@ mkdir -p "$OUT"
 say()  { printf '==> %s\n' "$*"; }
 fail() { printf '!! %s\n' "$*" >&2; exit 1; }
 
-FWD_PID="" TART_PID="" LEASE_ID="" VM_UP=0 DB_MADE=0 OR_PID=""
+FWD_PID="" TART_PID="" LEASE_ID="" VM_UP=0 DB_MADE=0 OR_PID="" VM_LOCKED=0
+# One Agora VM at a time on this host, deploys included (Homelab's request):
+# runs queue on this lock before taking a tart-lease slot. shlock writes our
+# pid and breaks a lock whose pid is dead, so a killed run can't wedge it.
+VM_LOCK="${XDG_STATE_HOME:-$HOME/.local/state}/agora-uitest-vm.lock"
 cleanup() {
     local rc=$?
-    trap - EXIT INT TERM
+    trap - EXIT INT TERM HUP
     [[ -n "$LEASE_ID" ]] && { tart-lease release --id "$LEASE_ID" >/dev/null 2>&1 || true; }
     if (( VM_UP )); then
         tart stop "$CLONE" >/dev/null 2>&1 || true
@@ -48,12 +52,14 @@ cleanup() {
     [[ -n "$OR_PID" ]] && { kill "$OR_PID" 2>/dev/null || true; wait "$OR_PID" 2>/dev/null || true; }
     [[ -f "$WORK/agora.pid" ]] && { kill "$(cat "$WORK/agora.pid")" 2>/dev/null || true; sleep 0.3; }
     (( DB_MADE )) && { dropdb --if-exists "$DB" >/dev/null 2>&1 || true; }
+    (( VM_LOCKED )) && [[ "$(cat "$VM_LOCK" 2>/dev/null)" == "$$" ]] && rm -f "$VM_LOCK"
     cp "$WORK/agora.log" "$OUT/agora.log" 2>/dev/null || true
     rm -rf "$WORK"
     exit "$rc"
 }
 trap cleanup EXIT
-trap 'exit 130' INT TERM
+# Ctrl-C, kill, and a closed Pane or terminal (HUP) all clean up.
+trap 'exit 130' INT TERM HUP
 
 # ---- preflight --------------------------------------------------------------
 
@@ -167,6 +173,13 @@ if (( SAFARI )); then
         tart stop "$old" >/dev/null 2>&1 || true
         tart delete "$old" >/dev/null 2>&1 || true
     done
+    mkdir -p "$(dirname "$VM_LOCK")"
+    waited=0
+    until shlock -p $$ -f "$VM_LOCK" 2>/dev/null; do
+        (( waited % 60 == 0 )) && say "waiting for the other Agora UI-test VM (pid $(cat "$VM_LOCK" 2>/dev/null)) to finish"
+        sleep 5; waited=$(( waited + 5 ))
+    done
+    VM_LOCKED=1
     if command -v tart-lease >/dev/null; then
         LEASE_ID=$(tart-lease acquire --label agora --pid $$)
     else
