@@ -239,10 +239,17 @@ func (u *UI) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /sw.js", u.serveServiceWorker)
 	mux.HandleFunc("GET /manifest.webmanifest", u.serveManifest)
 	mux.HandleFunc("GET /{$}", u.root)
-	// Artifact content (0075): no session, the signed link in the path is
-	// the authority, and every answer is sandboxed.
+	// Artifact content (0075): the signed link in the path is the
+	// authority, and every answer is sandboxed. A page load also needs its
+	// viewer (0091): the frame's one-time ticket, or the viewer's session in
+	// a tab, so the session is read when there is one (OptionalUser), never
+	// required: a sandboxed frame sends none.
 	if u.cfg.API != nil {
-		mux.HandleFunc(api.ArtifactContentPrefix, u.cfg.API.ArtifactContent)
+		var h http.Handler = http.HandlerFunc(u.cfg.API.ArtifactContent)
+		if u.cfg.RP != nil {
+			h = u.cfg.RP.OptionalUser(h)
+		}
+		mux.Handle(api.ArtifactContentPrefix, h)
 	}
 	// The evening email's unsubscribe link (0029, unsubscribe.go): no
 	// session, the signed token is the authority.

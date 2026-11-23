@@ -312,7 +312,13 @@ try {
   const lf = await leak(links.frame), lt = await leak(links.tab);
   check(lf.status === 404, 'the frame\'s link, copied after it loaded, opens nothing signed out', lf);
   check(lt.status === 404, '"Open on its own"\'s link opens nothing signed out', lt);
-  check(await ev(`fetch(${JSON.stringify(links.tab)}, { credentials: 'include' }).then(r => r.status)`) === 200, '"Open on its own" works for the signed-in viewer', null);
+  // A real top-level navigation, as the button opens it in a tab: the
+  // session must reach /ac/ (it once didn't: no session was read there).
+  await send('Page.navigate', { url: links.tab });
+  await waitFor(`document.readyState === 'complete'`, 10000);
+  const tabText = await ev(`document.body ? document.body.innerText.slice(0, 200) : ''`);
+  check(!/Not found/.test(tabText) && tabText.length > 0, '"Open on its own" opens the page in a tab for the signed-in viewer', tabText);
+  await go(artPath);
   await shot('desktop-artifact');
 
   // Version 2 through the API: files linked by relative paths load from
