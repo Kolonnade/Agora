@@ -54,6 +54,19 @@
           <p class="text-muted">{{if .Filtered}}No artifacts match. Try fewer words, the start of a word, or another filter.{{else}}No artifacts yet. <a href="/a/new">Publish one</a>, or ask an agent to make one: it can publish a page with <code>create_artifact</code>.{{end}}</p>
         </div>{{end}}
       </section>
+
+      {{if .Pending}}<section class="card card-danger" aria-labelledby="a-pending" id="a-pending" data-artifact-pending-list>
+        <div class="card-head"><h2 class="card-title" id="a-pending">Pending deletion · {{len .Pending}}</h2></div>
+        <div class="card-body"><p class="measure">These artifacts of yours were deleted. Nobody else can open them now, and each is removed for good, with every version and file, on the date shown. Restore one to bring it back as it was, shared as before.</p></div>
+        <ul class="rows">{{range .Pending}}<li data-artifact="{{.ID}}">
+            <div class="row-main">
+              <div class="row-title"><a href="/a/{{.ID}}">{{.Title}}</a></div>
+              <div class="row-sub">Restorable until <time datetime="{{.DeleteISO}}">{{.DeleteOn}}</time>, removed {{.Left}}{{with .DeletedBy}} · deleted by <span class="mono">@{{.}}</span>{{end}}</div>
+            </div>
+            <div class="row-side"><form method="post" action="/a/{{.ID}}/restore"><button class="btn btn-sm" type="submit">Restore</button></form></div>
+          </li>
+          {{end}}</ul>
+      </section>{{end}}
       {{end}}
     </div>
   </div>

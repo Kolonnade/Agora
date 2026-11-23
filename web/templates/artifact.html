@@ -1,7 +1,15 @@
 {{define "main"}}<main class="main" id="main">
   {{template "plain-head" .}}
   <div class="page">
-    {{with .Data}}<div class="page-inner stack-lg">
+    {{with .Data}}{{with .Pending}}<div class="page-inner stack-lg">
+      <section class="card card-danger" aria-labelledby="artifact-pending" data-artifact-pending>
+        <div class="card-head"><h2 class="card-title" id="artifact-pending">Deleted, restorable until <time datetime="{{.DeleteISO}}">{{.DeleteOn}}</time></h2></div>
+        <div class="card-body stack">
+          <p class="measure">This artifact was deleted{{with .DeletedBy}} by <span class="mono">@{{.}}</span>{{end}}. Only you can see this page: for everyone it was shared with it is gone, and its links no longer open. It will be removed for good, with every version and file, {{.Left}}. Until then you can restore it, with its versions and sharing as they were.</p>
+          <form method="post" action="/a/{{.ID}}/restore"><button class="btn btn-primary" type="submit">Restore artifact</button></form>
+        </div>
+      </section>
+    </div>{{else}}<div class="page-inner stack-lg">
       <div class="page-head page-head-flush">
         <div class="stack-sm">
           <p class="text-muted text-sm" data-artifact-meta>Version {{.Version}}{{if not .Current}} of {{.A.Version}}{{end}} · {{.A.Owner.Name}} · updated {{.Updated}}{{if ne .A.UpdatedBy.ID .A.Owner.ID}} by {{.A.UpdatedBy.Name}}{{end}}</p>
@@ -73,6 +81,20 @@
         <div class="card-head"><h2 class="card-title" id="artifact-publish">Publish a new version</h2></div>
         {{template "artifact-form" .Form}}
       </section>{{end}}
-    </div>{{end}}
+
+      {{if .CanDelete}}<section class="card card-danger" aria-labelledby="artifact-danger" id="danger" data-artifact-danger>
+        <div class="card-head"><h2 class="card-title" id="artifact-danger">Danger zone</h2></div>
+        <div class="card-body row spread">
+          <p class="measure">Deleting this artifact takes it away at once: it leaves every list, search and room card, and its links stop working for everyone it is shared with. In {{.DeleteAfter}}, it is removed for good with every version and file. Until then you can restore it, from here or from <a href="/a#a-pending">Artifacts</a>.</p>
+          <details class="confirm">
+            <summary class="btn btn-danger">{{icon "trash"}}Delete artifact</summary>
+            <form class="confirm-body" method="post" action="/a/{{.A.ID}}/delete">
+              <p>Delete {{.A.Title}}?</p>
+              <button class="btn btn-sm btn-danger-solid" type="submit">Delete artifact</button>
+            </form>
+          </details>
+        </div>
+      </section>{{end}}
+    </div>{{end}}{{end}}
   </div>
 </main>{{end}}

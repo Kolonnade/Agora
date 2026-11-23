@@ -326,6 +326,9 @@ func (u *UI) Register(mux *http.ServeMux) {
 	post("/a/{id}/access", u.shareArtifact)
 	post("/a/{id}/access/{grant}/remove", u.unshareArtifact)
 	post("/a/{id}/settings", u.artifactSettings)
+	// Deleting and restoring them (0077, artifact_deletion.go).
+	post("/a/{id}/delete", u.deleteArtifact)
+	post("/a/{id}/restore", u.restoreArtifact)
 
 	get("/r/{room}/settings", u.roomSettings)
 	post("/r/{room}/settings", u.updateRoom)

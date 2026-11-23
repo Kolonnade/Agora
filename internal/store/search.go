@@ -592,7 +592,7 @@ func (s *Store) searchUnion(b *searchSQL, sc SearchScope, q SearchQuery, tsq str
 	LEFT JOIN LATERAL (SELECT r.id, r.slug, rt.slug AS team FROM artifact_grants g JOIN rooms r ON r.id = g.room_id AND r.status = 'active'
 		LEFT JOIN teams rt ON rt.id = r.team_id
 		WHERE g.artifact_id = x.id AND r.id = ANY(`+rooms()+`::uuid[])`+inRoom+` ORDER BY g.created_at, r.slug LIMIT 1) ar ON true
-	WHERE (`+artifactRoleExpr(member, person)+`) IS NOT NULL`+match("x.search", "english")+cond)
+	WHERE x.status = 'active' AND (`+artifactRoleExpr(member, person)+`) IS NOT NULL`+match("x.search", "english")+cond)
 	}
 	if len(branches) == 0 {
 		return ""

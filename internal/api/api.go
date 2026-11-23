@@ -106,6 +106,12 @@ type Config struct {
 	ArtifactMaxBytes int64
 	ArtifactKey      []byte
 	ArtifactTokenTTL time.Duration
+	// ArtifactDeleteAfter is how long a deleted artifact waits, hidden and
+	// restorable by its owner, before it is removed (0077;
+	// ARTIFACT_DELETE_AFTER_DAYS). 0 means RoomDeleteAfter.
+	ArtifactDeleteAfter time.Duration
+	// OnArtifactDeleted wakes the deletion worker.
+	OnArtifactDeleted func()
 	// OnCleared, if set, is told when Clear cleared items that had been
 	// pushed, so Web Push can close the notification on the person's
 	// devices. It must not block.
@@ -166,6 +172,9 @@ func New(cfg Config) *API {
 	}
 	if cfg.RoomDeleteAfter <= 0 {
 		cfg.RoomDeleteAfter = DefaultRoomDeleteAfter
+	}
+	if cfg.ArtifactDeleteAfter <= 0 {
+		cfg.ArtifactDeleteAfter = cfg.RoomDeleteAfter
 	}
 	if cfg.PublicRatePerMinute == 0 {
 		cfg.PublicRatePerMinute = DefaultPublicRate

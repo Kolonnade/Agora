@@ -101,6 +101,9 @@ var Routes = []Route{
 	{"POST", "/api/v1/artifacts/{id}/versions", authz.ArtifactsWrite, false, "Publish a new version {base_version, files, remove, replace, title, description, room}: room, if those who can share it send it, gives that room a viewer grant. Files sent replace or add to the base version's, the rest are kept unless named in remove, or unless replace is true (then files is the whole version). base_version must be the current version, else 409 stale_version with current_version: get the artifact again and redo your change on it"},
 	{"GET", "/api/v1/artifacts/{id}/file", authz.ArtifactsRead, false, "One file's bytes, as a download (?path=, default index.html; ?version=n, default the current one)"},
 	{"PATCH", "/api/v1/artifacts/{id}", authz.ArtifactsShare, false, "Change an artifact's settings {editors_can_share}: whether editors may share it too (default false). Its owner only, not their agents (0076)"},
+	{"DELETE", "/api/v1/artifacts/{id}", authz.ArtifactsWrite, false, "Delete an artifact (its owner, or the owner's agents; not editors): 202 with delete_at. It is gone at once from lists, search, cards and its links, and removed with every version, file and its bucket after the server's grace period (ARTIFACT_DELETE_AFTER_DAYS, 14 days by default) unless its owner restores it (0077)"},
+	{"POST", "/api/v1/artifacts/{id}/restore", authz.ArtifactsWrite, false, "Restore an artifact pending deletion: it comes back with its versions, files and grants (its owner, or the owner's agents)"},
+	{"GET", "/api/v1/me/artifacts/pending-deletion", authz.ArtifactsRead, false, "The artifacts the caller (or a hosted agent's owner) owns that are pending deletion, with delete_at"},
 	{"GET", "/api/v1/artifacts/{id}/access", authz.ArtifactsRead, false, "Who can open an artifact: its owner, editors_can_share, and its grants (each with id, role viewer|editor, kind member|room|team, the member, room or team, and who granted it). For those who can share it (0076)"},
 	{"POST", "/api/v1/artifacts/{id}/access", authz.ArtifactsShare, false, "Share an artifact {member (handle) | room | team, role viewer (default) | editor}: a room's or team's grant follows its members as they change. Granting again changes the role. You can share with rooms you are in and teams you are on. The owner shares, and editors if the owner allows it (editors_can_share); a hosted agent shares only artifacts its owner owns (else 404). Answers {grant, changed}"},
 	{"DELETE", "/api/v1/artifacts/{id}/access/{grant}", authz.ArtifactsShare, false, "Revoke one grant: it stops working at once, open content links included"},
@@ -283,6 +286,10 @@ func (a *API) routes() {
 	h["GET /api/v1/artifacts/{id}/file"] = a.getArtifactFile
 	// Sharing artifacts (0076).
 	h["PATCH /api/v1/artifacts/{id}"] = a.patchArtifact
+	// Deleting artifacts (0077).
+	h["DELETE /api/v1/artifacts/{id}"] = a.deleteArtifact
+	h["POST /api/v1/artifacts/{id}/restore"] = a.restoreArtifact
+	h["GET /api/v1/me/artifacts/pending-deletion"] = a.pendingArtifactDeletions
 	h["GET /api/v1/artifacts/{id}/access"] = a.listArtifactAccess
 	h["POST /api/v1/artifacts/{id}/access"] = a.grantArtifact
 	h["DELETE /api/v1/artifacts/{id}/access/{grant}"] = a.revokeArtifactGrant

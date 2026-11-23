@@ -256,6 +256,9 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 		ArtifactMaxFiles:  c.ArtifactMaxFiles,
 		ArtifactMaxBytes:  c.ArtifactMaxBytes,
 		ArtifactKey:       api.ArtifactContentKey(c.CookieKey),
+
+		ArtifactDeleteAfter: c.ArtifactDeleteAfter,
+		OnArtifactDeleted:   s.Wake,
 	})
 	s.API.SetStream(hub.Handler())
 
@@ -473,7 +476,8 @@ func (s *Server) ExpireRuns(ctx context.Context, ttl time.Duration) {
 // restart resumes where it left off. Each pass also retires finished work
 // rooms (RetireRooms), reminds owners a day before their rooms are deleted
 // (RemindDeletions) and begins the deletion of rooms past their delete_at
-// (BeginDueDeletions, 0032), deletes room archives that have expired
+// (BeginDueDeletions, 0032), deletes artifacts past theirs (DeleteArtifacts,
+// 0077), deletes room archives that have expired
 // (0033), and clears team instructions past their expiry (0048).
 func (s *Server) deletionWorker(ctx context.Context) {
 	tick := time.NewTicker(time.Minute)
@@ -483,6 +487,7 @@ func (s *Server) deletionWorker(ctx context.Context) {
 		s.RemindDeletions(ctx, time.Now())
 		s.BeginDueDeletions(ctx, time.Now())
 		s.DeleteRooms(ctx)
+		s.DeleteArtifacts(ctx, time.Now())
 		if s.Archives != nil {
 			s.Archives.Expire(ctx, time.Now())
 		}

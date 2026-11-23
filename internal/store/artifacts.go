@@ -115,9 +115,11 @@ func scanArtifact(row pgx.Row) (Artifact, error) {
 }
 
 // GetArtifact loads one artifact by id. It does not check access: callers
-// decide who may see it (api.ArtifactAccess).
+// decide who may see it (api.ArtifactAccess). An artifact pending deletion
+// (0077) is ErrNotFound here, as everywhere it would be served or listed;
+// ArtifactToDelete finds it.
 func (s *Store) GetArtifact(ctx context.Context, id string) (Artifact, error) {
-	return scanArtifact(s.Pool.QueryRow(ctx, `SELECT `+artifactCols+artifactFrom+` WHERE x.id = $1`, id))
+	return scanArtifact(s.Pool.QueryRow(ctx, `SELECT `+artifactCols+artifactFrom+` WHERE x.id = $1 AND x.status = 'active'`, id))
 }
 
 // ArtifactsOwnedBy lists a person's artifacts, the most recently updated
@@ -127,7 +129,7 @@ func (s *Store) ArtifactsOwnedBy(ctx context.Context, ownerID string, limit int)
 		limit = 100
 	}
 	rows, err := s.Pool.Query(ctx, `SELECT `+artifactCols+artifactFrom+`
-		WHERE x.owner_id = $1 ORDER BY x.updated_at DESC, x.id LIMIT $2`, ownerID, limit)
+		WHERE x.owner_id = $1 AND x.status = 'active' ORDER BY x.updated_at DESC, x.id LIMIT $2`, ownerID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -219,7 +221,7 @@ func (s *Store) CreateArtifact(ctx context.Context, w ArtifactWrite, put func() 
 func (s *Store) UpdateArtifact(ctx context.Context, w ArtifactWrite, put func() error) (Artifact, error) {
 	err := s.tx(ctx, func(tx pgx.Tx) error {
 		var cur int
-		if err := tx.QueryRow(ctx, `SELECT version FROM artifacts WHERE id = $1 FOR UPDATE`, w.ID).Scan(&cur); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT version FROM artifacts WHERE id = $1 AND status = 'active' FOR UPDATE`, w.ID).Scan(&cur); err != nil {
 			return notFound(err)
 		}
 		if cur != w.Base {

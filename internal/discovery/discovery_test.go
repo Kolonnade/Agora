@@ -131,6 +131,7 @@ func TestToolsCoverProposal(t *testing.T) {
 		"create_artifact": "artifacts:write", "update_artifact": "artifacts:write", "get_artifact": "artifacts:read",
 		"list_artifacts": "artifacts:read", "read_artifact_file": "artifacts:read",
 		"share_artifact": "artifacts:share", "unshare_artifact": "artifacts:share", "list_artifact_access": "artifacts:read",
+		"delete_artifact": "artifacts:write", "restore_artifact": "artifacts:write", "list_pending_artifact_deletions": "artifacts:read",
 	}
 	for name, sc := range want {
 		got, ok := scopes[name]

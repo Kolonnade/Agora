@@ -52,6 +52,9 @@ type Config struct {
 	// have.
 	ArtifactMaxFiles int   // ARTIFACT_MAX_FILES (default 50)
 	ArtifactMaxBytes int64 // ARTIFACT_MAX_BYTES (default 25 MiB)
+	// ArtifactDeleteAfter is how long a deleted artifact waits, hidden and
+	// restorable by its owner, before it is removed (0077).
+	ArtifactDeleteAfter time.Duration // ARTIFACT_DELETE_AFTER_DAYS (default: ROOM_DELETE_AFTER_DAYS)
 
 	// Development.
 	Insecure bool // INSECURE=1 allows http:// and drops Secure cookies
@@ -159,6 +162,15 @@ func Load() (*Config, error) {
 		errs = append(errs, "ROOM_DELETE_AFTER_DAYS must be a whole number of days from 1 to 365")
 	} else {
 		c.RoomDeleteAfter = time.Duration(n) * 24 * time.Hour
+	}
+	roomDays := int64(c.RoomDeleteAfter / (24 * time.Hour))
+	if roomDays < 1 {
+		roomDays = 14
+	}
+	if n, err := envInt("ARTIFACT_DELETE_AFTER_DAYS", roomDays); err != nil || n > 365 {
+		errs = append(errs, "ARTIFACT_DELETE_AFTER_DAYS must be a whole number of days from 1 to 365")
+	} else {
+		c.ArtifactDeleteAfter = time.Duration(n) * 24 * time.Hour
 	}
 	if n, err := envInt("ROOM_ARCHIVE_HOURS", 48); err != nil || n > 24*30 {
 		errs = append(errs, "ROOM_ARCHIVE_HOURS must be a whole number of hours from 1 to 720")

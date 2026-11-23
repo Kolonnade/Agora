@@ -149,6 +149,9 @@ type artifactListData struct {
 	Teams               []searchOption
 	Rows                []artifactRow
 	Filtered            bool // a filter or words are set: the empty text says so
+	// Pending are the viewer's artifacts pending deletion (0077), with
+	// Restore.
+	Pending []pendingArtifactView
 }
 
 // artifactRow is one artifact on /a.
@@ -196,6 +199,10 @@ func (u *UI) artifactList(w http.ResponseWriter, r *http.Request, v *viewer) {
 	}
 	teams, err := u.st.TeamsFor(ctx, v.M.ID)
 	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	if d.Pending, err = u.pendingArtifacts(ctx, v); err != nil {
 		u.serverError(w, r, err)
 		return
 	}

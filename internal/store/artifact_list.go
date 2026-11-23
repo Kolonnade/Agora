@@ -70,7 +70,7 @@ func (s *Store) ListArtifacts(ctx context.Context, q ArtifactListQuery) ([]Share
 	}
 	b := &searchSQL{}
 	member, person := b.arg(q.MemberID)+"::uuid", b.arg(q.PersonID)+"::uuid"
-	var where []string
+	where := []string{`x.status = 'active'`}
 	switch q.Show {
 	case ArtifactsMine:
 		where = append(where, `x.owner_id = `+person)

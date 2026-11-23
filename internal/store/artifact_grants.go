@@ -158,7 +158,7 @@ func (s *Store) ArtifactRoleFor(ctx context.Context, artifactID, memberID string
 
 // SetArtifactEditorsCanShare turns sharing by editors on or off.
 func (s *Store) SetArtifactEditorsCanShare(ctx context.Context, artifactID string, on bool) error {
-	tag, err := s.Pool.Exec(ctx, `UPDATE artifacts SET editors_can_share = $2 WHERE id = $1`, artifactID, on)
+	tag, err := s.Pool.Exec(ctx, `UPDATE artifacts SET editors_can_share = $2 WHERE id = $1 AND status = 'active'`, artifactID, on)
 	if err == nil && tag.RowsAffected() == 0 {
 		err = ErrNotFound
 	}
@@ -185,7 +185,7 @@ func (s *Store) ArtifactsSharedWith(ctx context.Context, memberID, ownerID strin
 			OR g.room_id IN (SELECT rm.room_id FROM room_members rm JOIN rooms r ON r.id = rm.room_id AND r.status = 'active' WHERE rm.member_id = $1)
 			OR g.team_id IN (SELECT tm.team_id FROM team_members tm WHERE tm.member_id = $1)
 			GROUP BY g.artifact_id) s ON s.artifact_id = x.id
-		WHERE x.owner_id <> $2 ORDER BY x.updated_at DESC, x.id LIMIT $3`, memberID, ownerID, limit)
+		WHERE x.owner_id <> $2 AND x.status = 'active' ORDER BY x.updated_at DESC, x.id LIMIT $3`, memberID, ownerID, limit)
 	if err != nil {
 		return nil, err
 	}

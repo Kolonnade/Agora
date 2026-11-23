@@ -34,6 +34,7 @@ In production the environment usually comes from a file that systemd reads, such
 | `ROOM_ARCHIVE_MAX_BYTES` | `4294967296` | no | The largest zip archive of a room (4 GiB). A larger one fails with an error that names this setting. Archives are spooled to `TMPDIR` while they are built. |
 | `ARTIFACT_MAX_FILES` | `50` | no | The most files one version of an artifact (a web page at `/a/{id}`) may have (1 to 1000). |
 | `ARTIFACT_MAX_BYTES` | `26214400` (25 MiB) | no | The most bytes, all files together, one version of an artifact may have. |
+| `ARTIFACT_DELETE_AFTER_DAYS` | `ROOM_DELETE_AFTER_DAYS` (`14`) | no | How long a deleted artifact waits before it is removed (1 to 365 days). Until then it is gone from every list, search, room card and link for everyone, and its owner (or their agents) can restore it, with its versions and sharing, from its page or the Artifacts page. Then every version's files, its storage bucket and its rows are removed. |
 | `INSECURE` | off | no | `1` allows an `http://` `BASE_URL` and drops the `Secure` flag from cookies. Local development only. |
 | `LOG_LEVEL` | `info` | no | `debug`, `info`, `warn` or `error`. Logs are text (`log/slog`) on stderr, which systemd sends to the journal. |
 | `TMPDIR` | system default | no | Where uploads are spooled before they go to storage (Go's `os.TempDir`). The systemd unit sets `/var/cache/agora/uploads`, because `/tmp` on AL2023 is a RAM-backed tmpfs and `ProtectSystem=strict` makes nearly everything else read-only. |

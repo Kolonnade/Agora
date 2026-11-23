@@ -77,6 +77,13 @@ type artifactData struct {
 	Role     string              // owner, editor or viewer
 	Access   *artifactAccessView // nil: the viewer cannot share it
 	Notice   string              // a refused share, for one who cannot share
+	// CanDelete shows the danger zone (the owner); DeleteAfter says when a
+	// deletion now would be final (0077).
+	CanDelete   bool
+	DeleteAfter string
+	// Pending, when set, is the whole page: the owner's artifact pending
+	// deletion, with Restore (0077). Nothing else is set then.
+	Pending *pendingArtifactView
 }
 
 func (u *UI) newArtifactForm(action string) artifactForm {
@@ -189,6 +196,9 @@ func (u *UI) artifactFor(r *http.Request, v *viewer) (store.Artifact, api.Artifa
 
 func (u *UI) artifactPage(w http.ResponseWriter, r *http.Request, v *viewer) {
 	art, acc, err := u.artifactFor(r, v)
+	if isNotFound(err) && u.pendingArtifactPage(w, r, v) {
+		return
+	}
 	if err != nil {
 		u.serverError(w, r, err)
 		return
@@ -230,7 +240,8 @@ func (u *UI) renderArtifact(w http.ResponseWriter, r *http.Request, v *viewer, s
 		return
 	}
 	d := artifactData{A: art, Version: ver, Current: ver == art.Version, Files: files,
-		Frame: u.cfg.API.ArtifactContentURL(art.ID, ver, v.M.ID), Updated: instructionTime(art.UpdatedAt, v), CanEdit: acc.Edit, Form: f, Role: acc.Role}
+		Frame: u.cfg.API.ArtifactContentURL(art.ID, ver, v.M.ID), Updated: instructionTime(art.UpdatedAt, v), CanEdit: acc.Edit, Form: f, Role: acc.Role,
+		CanDelete: acc.Owner, DeleteAfter: u.artifactDeleteAfter(v)}
 	for _, x := range versions {
 		d.Versions = append(d.Versions, artifactVersionView{N: x.Version, By: x.CreatedBy, At: instructionTime(x.CreatedAt, v), Files: x.Files, Size: x.Size, Shown: x.Version == ver})
 	}

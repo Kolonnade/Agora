@@ -203,3 +203,67 @@ func TestMCPArtifactSharing(t *testing.T) {
 		t.Errorf("artifacts:read/write key tools %v", names)
 	}
 }
+
+// A hosted agent deletes, lists and restores its owner's artifact through
+// MCP (0077); delete and restore are write tools, the list read-only.
+func TestMCPArtifactDeletion(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	brennan := e.Member("brennan")
+	rm := e.Room(brennan, "Studio")
+	b := e.As(brennan)
+	b.Do("POST", "/api/v1/agents", map[string]any{"handle": "elliot", "runtime": "claude", "mention_policy": "room"}).Expect(t, http.StatusCreated)
+	b.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": "elliot"}).Expect(t, http.StatusOK)
+	_, rs := e.Key(brennan, api.KeyRequest{Label: "mac", Preset: "runner"})
+	tok, _ := runToken(t, e.Bearer(rs), b, rm.Slug, "elliot")
+	cs := connect(t, e, tok)
+
+	res, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, tl := range res.Tools {
+		ro := tl.Annotations != nil && tl.Annotations.ReadOnlyHint
+		switch tl.Name {
+		case "list_pending_artifact_deletions":
+			seen++
+			if !ro {
+				t.Errorf("%s is not annotated read-only", tl.Name)
+			}
+		case "delete_artifact", "restore_artifact":
+			seen++
+			if ro {
+				t.Errorf("%s is annotated read-only", tl.Name)
+			}
+		}
+	}
+	if seen != 3 {
+		t.Fatalf("deletion tools offered: %d of 3", seen)
+	}
+
+	var made struct {
+		Artifact store.Artifact `json:"artifact"`
+	}
+	if err := json.Unmarshal([]byte(ok(t, call(t, cs, "create_artifact", map[string]any{"title": "Old page", "files": []any{
+		map[string]any{"path": "index.html", "content": "<h1>Old</h1>"}}}))), &made); err != nil {
+		t.Fatal(err)
+	}
+	id := made.Artifact.ID
+	if out := ok(t, call(t, cs, "delete_artifact", map[string]any{"artifact_id": id})); !strings.Contains(out, `"delete_at"`) || !strings.Contains(out, "pending_delete") {
+		t.Fatalf("delete_artifact %s", out)
+	}
+	if r := call(t, cs, "get_artifact", map[string]any{"artifact_id": id}); !r.IsError {
+		t.Fatal("get_artifact finds a pending artifact")
+	}
+	if out := ok(t, call(t, cs, "list_pending_artifact_deletions", map[string]any{})); !strings.Contains(out, id) {
+		t.Fatalf("pending list %s", out)
+	}
+	if out := ok(t, call(t, cs, "list_artifacts", map[string]any{})); strings.Contains(out, id) {
+		t.Fatalf("list_artifacts still lists it: %s", out)
+	}
+	ok(t, call(t, cs, "restore_artifact", map[string]any{"artifact_id": id}))
+	ok(t, call(t, cs, "get_artifact", map[string]any{"artifact_id": id}))
+	if r := call(t, cs, "restore_artifact", map[string]any{"artifact_id": id}); !r.IsError || !strings.Contains(text(r, 0), "not_pending") {
+		t.Fatalf("restore again: %v", r)
+	}
+}

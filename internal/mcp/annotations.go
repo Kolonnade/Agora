@@ -17,6 +17,7 @@ var readOnlyTools = map[string]bool{
 	"list_sessions":   true, "list_session_actions": true, "get_session_request": true,
 	"check_messages": true,
 	"list_artifacts": true, "get_artifact": true, "read_artifact_file": true, "list_artifact_access": true,
+	"list_pending_artifact_deletions": true,
 }
 
 // toolSpec is an authenticated tool's definition, annotated when it only
@@ -43,6 +44,7 @@ var writeTools = map[string]bool{
 	"create_room":          true,
 	"create_room_archive":  true,
 	"create_task":          true,
+	"delete_artifact":      true,
 	"delete_asset":         true,
 	"delete_message":       true,
 	"delete_room":          true,
@@ -58,6 +60,7 @@ var writeTools = map[string]bool{
 	"remove_room_member":   true,
 	"reply":                true,
 	"report_progress":      true,
+	"restore_artifact":     true,
 	"restore_room":         true,
 	"retire_room":          true,
 	"run_session_action":   true,

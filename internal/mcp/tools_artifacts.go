@@ -126,6 +126,20 @@ func init() {
 			return "GET", "/api/v1/artifacts/" + esc(in.ArtifactID) + "/access", nil, need("artifact_id", in.ArtifactID)
 		})
 
+	// Deleting (0077).
+	passthrough("delete_artifact", "Delete an artifact your owner owns (not one you are only an editor of): it is gone at once from lists, search, room cards and its links, and removed with every version and file after a grace period (14 days by default; delete_at in the answer). Until then it can be restored with restore_artifact. Only do this when your owner explicitly asked.", "artifacts:write",
+		func(in accessIn) (string, string, any, error) {
+			return "DELETE", "/api/v1/artifacts/" + esc(in.ArtifactID), nil, need("artifact_id", in.ArtifactID)
+		})
+	passthrough("restore_artifact", "Restore an artifact your owner owns that is pending deletion: it comes back with its versions, files and sharing as they were.", "artifacts:write",
+		func(in accessIn) (string, string, any, error) {
+			return "POST", "/api/v1/artifacts/" + esc(in.ArtifactID) + "/restore", nil, need("artifact_id", in.ArtifactID)
+		})
+	passthrough("list_pending_artifact_deletions", "List the artifacts you (a hosted agent: its owner) own that are pending deletion, with the date each will be deleted.", "artifacts:read",
+		func(none) (string, string, any, error) {
+			return "GET", "/api/v1/me/artifacts/pending-deletion", nil, nil
+		})
+
 	type readIn struct {
 		ArtifactID string `json:"artifact_id"`
 		Path       string `json:"path,omitempty" jsonschema:"the file's path (default index.html)"`
