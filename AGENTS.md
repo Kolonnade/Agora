@@ -38,6 +38,7 @@ If `BATTY_SESSION_ID`, `BATTY_PANE_ID` and `BATTY_TAB_ID` are set (`env | grep '
   ```sh
   d=$(mktemp -d)
   cat > "$d/run.sh" <<EOF
+  export PATH="$PATH"   # the Pane's shell doesn't inherit this session's PATH (go, kolo)
   cd "$PWD" || exit 1
   { deploy/build-release.sh --test && deploy/deploy.sh latest --yes; } 2>&1 | tee "$d/log"
   echo "\${PIPESTATUS[0]}" > "$d/exit"
