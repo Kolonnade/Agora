@@ -317,6 +317,15 @@
           <input class="input" id="artifact-files" name="files" type="file" multiple aria-describedby="artifact-files-hint">
           <span class="hint" id="artifact-files-hint">The page links to them by name, like style.css. Up to {{.MaxFiles}} files and {{size .MaxBytes}} in all.{{if .BaseVersion}} Files you upload replace those with the same name; the rest are kept.{{end}}</span>
         </div>
+        {{if and (not .BaseVersion) .Rooms}}<div class="field">
+          <label class="label" for="artifact-room">Room <span class="optional">(optional)</span></label>
+          <select class="select select-narrow" id="artifact-room" name="room" aria-describedby="artifact-room-hint">
+            <option value="">No room: only you</option>
+            {{range .Rooms}}<option value="{{.ID}}"{{if or (eq $.Room .ID) (eq $.Room .Slug)}} selected{{end}}>#{{.Slug}}</option>
+            {{end}}
+          </select>
+          <span class="hint" id="artifact-room-hint">Everyone in the room, now and later, can view it. You can share it further on its page.</span>
+        </div>{{end}}
         <p class="hint">The page runs sandboxed: its scripts work, but it can't see your Agora account or load anything from other sites, so include everything it needs.</p>
         <button class="btn btn-primary" type="submit">{{icon "send"}}{{if .BaseVersion}}Publish version {{.Next}}{{else}}Publish{{end}}</button>
       </form>{{end}}

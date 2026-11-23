@@ -8,7 +8,10 @@ makes rooms with enough messages that the message list has to scroll.
   AGORA=http://localhost:8097 PORTIKO_LOG=/path/to/agora.log scripts/ui/seed.py > seed.json
 
 Output: {"email", "password", "cookies": [{name, value}],
-         "rooms": [{"name", "slug"}]}. The first room is the busy one.
+         "rooms": [{"name", "slug"}], "share_room": {"name", "slug"},
+         "member": {"handle", "cookies"}, "outsider": {"handle", "cookies"}}.
+The first room is the busy one. "member" is a second account in
+share_room; "outsider" is a third, in no room of the first's (0076).
 """
 import json, os, secrets, sys
 
@@ -37,11 +40,30 @@ def main():
         s, v, _ = e2e.api(b, "POST", f"/api/v1/rooms/{busy}/messages", {"body": body})
         if s != 201:
             sys.exit(f"message not posted: {s} {v}")
+    # Sharing artifacts (0076): a room the account shares an artifact with,
+    # a second account in it, and a third that is not.
+    others = {}
+    for who in ("member", "outsider"):
+        ob = e2e.signup(f"ui-{who}-{run}@example.test", password)
+        s, v, _ = e2e.api(ob, "GET", "/api/v1/me")
+        if s != 200:
+            sys.exit(f"{who} not signed up: {s} {v}")
+        others[who] = {"handle": v["member"]["handle"], "cookies": [{"name": c.name, "value": c.value} for c in ob.jar]}
+    s, v, _ = e2e.api(b, "POST", "/api/v1/rooms", {"name": f"Shared {run}", "topic": "Artifacts shared with this room"})
+    if s != 201:
+        sys.exit(f"room not created: {s} {v}")
+    share_room = {"name": f"Shared {run}", "slug": v["room"]["slug"]}
+    s, v, _ = e2e.api(b, "POST", f"/api/v1/rooms/{share_room['slug']}/members", {"member": others["member"]["handle"]})
+    if s != 200:
+        sys.exit(f"member not added: {s} {v}")
     json.dump({
         "email": email,
         "password": password,
         "cookies": [{"name": c.name, "value": c.value} for c in b.jar],
         "rooms": rooms,
+        "share_room": share_room,
+        "member": others["member"],
+        "outsider": others["outsider"],
     }, sys.stdout)
     print()
 

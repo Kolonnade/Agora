@@ -2,10 +2,12 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"html"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -90,4 +92,60 @@ func TestArtifactPages(t *testing.T) {
 	expect(t, e.postArtifactForm(page, e.alex, map[string]string{"base_version": "2", "title": "Roadmap 3"}, nil, testBase), http.StatusSeeOther)
 	expect(t, e.postArtifactForm(page, e.alex, map[string]string{"base_version": "2", "html": "late"}, nil, testBase), http.StatusUnprocessableEntity,
 		"Someone published a new version", "Publish version 4")
+}
+
+var grantRow = regexp.MustCompile(`data-grant="([^"]+)"`)
+
+// TestArtifactSharingPages publishes in a room from /a/new, then shares
+// and unshares from the Access card on /a/{id}, which only those who can
+// share see (0076).
+func TestArtifactSharingPages(t *testing.T) {
+	e := newEnv(t)
+	studio := e.createRoom(e.alex, "Studio")
+	e.addMember(studio, e.alex, e.mina)
+	expect(t, e.get("/a/new?room="+studio, e.alex), 200, `name="room"`, `#`+studio+`</option>`, " selected>#"+studio)
+
+	w := e.postArtifactForm("/a", e.alex, map[string]string{"title": "Board", "html": "<h1>Board</h1>", "room": studio}, nil, testBase)
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("publish in room: %d %s", w.Code, clip(w.Body.String()))
+	}
+	page := w.Header().Get("Location")
+	body := expect(t, e.get(page, e.alex), 200, `id="access"`, "#"+studio, "everyone in the room", `name="member"`, "Editors can share it too")
+	if grantRow.FindStringSubmatch(body) == nil {
+		t.Fatal("no grant row")
+	}
+	// Mina is in the room: she sees it, with its owner, and no Access card.
+	viewer := expect(t, e.get(page, e.mina), 200, "Board", "Alex Rivera")
+	if strings.Contains(viewer, `id="access"`) || strings.Contains(viewer, "Publish version 2") {
+		t.Fatal("a viewer sees the Access card or the publish form")
+	}
+	expect(t, e.get(page, e.jonas), 404)
+	// She can't share it.
+	expect(t, e.post(page+"/access", e.mina, url.Values{"member": {"@" + e.jonas.Handle}}), 422, "owner can share")
+
+	// Alex shares with Jonas as editor, then removes it.
+	expect(t, e.post(page+"/access", e.alex, url.Values{"member": {"@" + e.jonas.Handle}, "role": {"editor"}}), http.StatusSeeOther)
+	body = expect(t, e.get(page, e.jonas), 200, "Publish version 2")
+	if strings.Contains(body, `id="access"`) {
+		t.Fatal("an editor sees the Access card without editors_can_share")
+	}
+	expect(t, e.post(page+"/settings", e.alex, url.Values{"editors_can_share": {"on"}}), http.StatusSeeOther)
+	expect(t, e.get(page, e.jonas), 200, `id="access"`)
+	body = expect(t, e.get(page, e.alex), 200, "@"+e.jonas.Handle, "checked")
+	expect(t, e.post(page+"/access", e.alex, url.Values{}), 422, "Choose a person or agent")
+	expect(t, e.post(page+"/access", e.alex, url.Values{"member": {"@nobody"}}), 422, "no one has the handle", `value="@nobody"`)
+	var jonasGrant string
+	for _, m := range grantRow.FindAllStringSubmatch(body, -1) {
+		if g, err := e.st.GetArtifactGrant(context.Background(), strings.TrimPrefix(page, "/a/"), m[1]); err == nil && g.Member != nil && g.Member.ID == e.jonas.ID {
+			jonasGrant = m[1]
+		}
+	}
+	if jonasGrant == "" {
+		t.Fatal("no row for jonas's grant")
+	}
+	expect(t, e.post(page+"/access/"+jonasGrant+"/remove", e.alex, url.Values{}), http.StatusSeeOther)
+	expect(t, e.get(page, e.jonas), 404)
+
+	// A new agent's form offers artifacts:share, unticked.
+	expect(t, e.get("/agents/new", e.alex), 200, `value="artifacts:share">`, `value="artifacts:write" checked>`)
 }

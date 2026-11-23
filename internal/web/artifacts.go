@@ -32,6 +32,23 @@ type artifactForm struct {
 	Error       string
 	MaxFiles    int
 	MaxBytes    int64
+	// Rooms the viewer is in, to publish a new artifact in one (0076): its
+	// members can then view it. Room is the one chosen (an id or slug).
+	Rooms []store.Room
+	Room  string
+}
+
+// artifactAccessView is the Access card on /a/{id} (0076), for those who
+// can share the artifact.
+type artifactAccessView struct {
+	Action          string // the artifact's page, /a/{id}
+	Grants          []store.ArtifactGrant
+	Rooms           []store.Room
+	Teams           []store.Team
+	IsOwner         bool // may change editors_can_share
+	EditorsCanShare bool
+	Error           string
+	Member          string // the handle typed, kept on an error
 }
 
 // Next is the version the form publishes.
@@ -58,6 +75,9 @@ type artifactData struct {
 	Updated  string
 	CanEdit  bool
 	Form     artifactForm
+	Role     string              // owner, editor or viewer
+	Access   *artifactAccessView // nil: the viewer cannot share it
+	Notice   string              // a refused share, for one who cannot share
 }
 
 func (u *UI) newArtifactForm(action string) artifactForm {
@@ -66,12 +86,18 @@ func (u *UI) newArtifactForm(action string) artifactForm {
 }
 
 func (u *UI) artifactNew(w http.ResponseWriter, r *http.Request, v *viewer) {
-	u.renderArtifactNew(w, r, v, http.StatusOK, u.newArtifactForm("/a"))
+	f := u.newArtifactForm("/a")
+	f.Room = r.URL.Query().Get("room")
+	u.renderArtifactNew(w, r, v, http.StatusOK, f)
 }
 
 func (u *UI) renderArtifactNew(w http.ResponseWriter, r *http.Request, v *viewer, status int, f artifactForm) {
 	side, _, err := u.sidebar(r.Context(), v, "", "artifacts")
 	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	if f.Rooms, err = u.st.RoomsFor(r.Context(), v.M.ID); err != nil {
 		u.serverError(w, r, err)
 		return
 	}
@@ -94,6 +120,7 @@ func (u *UI) readArtifactForm(w http.ResponseWriter, r *http.Request, f *artifac
 	f.Title = strings.TrimSpace(r.FormValue("title"))
 	f.Description = strings.TrimSpace(r.FormValue("description"))
 	f.HTML = r.FormValue("html")
+	f.Room = strings.TrimSpace(r.FormValue("room"))
 	f.BaseVersion, _ = strconv.Atoi(r.FormValue("base_version"))
 	var files []map[string]any
 	if strings.TrimSpace(f.HTML) != "" {
@@ -131,7 +158,11 @@ func (u *UI) createArtifact(w http.ResponseWriter, r *http.Request, v *viewer) {
 		u.renderArtifactNew(w, r, v, http.StatusUnprocessableEntity, f)
 		return
 	}
-	res := u.apiCall(r, "POST", "/api/v1/artifacts", map[string]any{"title": f.Title, "description": f.Description, "files": files})
+	body := map[string]any{"title": f.Title, "description": f.Description, "files": files}
+	if f.Room != "" {
+		body["room"] = f.Room
+	}
+	res := u.apiCall(r, "POST", "/api/v1/artifacts", body)
 	if !res.OK() {
 		f.Error = res.Message()
 		u.renderArtifactNew(w, r, v, http.StatusUnprocessableEntity, f)
@@ -165,10 +196,16 @@ func (u *UI) artifactPage(w http.ResponseWriter, r *http.Request, v *viewer) {
 	}
 	f := u.newArtifactForm("/a/" + art.ID)
 	f.BaseVersion, f.Title, f.Description = art.Version, art.Title, art.Description
-	u.renderArtifact(w, r, v, http.StatusOK, art, acc, f)
+	u.renderArtifact(w, r, v, http.StatusOK, art, acc, f, artifactShareForm{})
 }
 
-func (u *UI) renderArtifact(w http.ResponseWriter, r *http.Request, v *viewer, status int, art store.Artifact, acc api.ArtifactAccess, f artifactForm) {
+// artifactShareForm is what an Access form sent, kept when it fails.
+type artifactShareForm struct {
+	Error  string
+	Member string
+}
+
+func (u *UI) renderArtifact(w http.ResponseWriter, r *http.Request, v *viewer, status int, art store.Artifact, acc api.ArtifactAccess, f artifactForm, sf artifactShareForm) {
 	ver := art.Version
 	if s := r.URL.Query().Get("version"); s != "" {
 		n, err := strconv.Atoi(s)
@@ -194,9 +231,24 @@ func (u *UI) renderArtifact(w http.ResponseWriter, r *http.Request, v *viewer, s
 		return
 	}
 	d := artifactData{A: art, Version: ver, Current: ver == art.Version, Files: files,
-		Frame: u.cfg.API.ArtifactContentURL(art.ID, ver, v.M.ID), Updated: instructionTime(art.UpdatedAt, v), CanEdit: acc.Edit, Form: f}
+		Frame: u.cfg.API.ArtifactContentURL(art.ID, ver, v.M.ID), Updated: instructionTime(art.UpdatedAt, v), CanEdit: acc.Edit, Form: f, Role: acc.Role}
 	for _, x := range versions {
 		d.Versions = append(d.Versions, artifactVersionView{N: x.Version, By: x.CreatedBy, At: instructionTime(x.CreatedAt, v), Files: x.Files, Size: x.Size, Shown: x.Version == ver})
+	}
+	if acc.Share {
+		av := &artifactAccessView{Action: "/a/" + art.ID, IsOwner: acc.Owner, EditorsCanShare: art.EditorsCanShare, Error: sf.Error, Member: sf.Member}
+		if av.Grants, err = u.st.ArtifactGrants(r.Context(), art.ID); err == nil {
+			if av.Rooms, err = u.st.RoomsFor(r.Context(), v.M.ID); err == nil {
+				av.Teams, err = u.st.TeamsFor(r.Context(), v.M.ID)
+			}
+		}
+		if err != nil {
+			u.serverError(w, r, err)
+			return
+		}
+		d.Access = av
+	} else {
+		d.Notice = sf.Error
 	}
 	u.render(w, r, status, "artifact", &page{Title: art.Title + " · Agora", Me: &v.M, Side: side, Heading: art.Title, Data: d})
 }
@@ -214,7 +266,7 @@ func (u *UI) updateArtifact(w http.ResponseWriter, r *http.Request, v *viewer) {
 	}
 	if err != nil {
 		f.Error = err.Error()
-		u.renderArtifact(w, r, v, http.StatusUnprocessableEntity, art, acc, f)
+		u.renderArtifact(w, r, v, http.StatusUnprocessableEntity, art, acc, f, artifactShareForm{})
 		return
 	}
 	body := map[string]any{"base_version": f.BaseVersion, "files": files}
@@ -234,8 +286,71 @@ func (u *UI) updateArtifact(w http.ResponseWriter, r *http.Request, v *viewer) {
 			}
 		}
 		f.BaseVersion = art.Version
-		u.renderArtifact(w, r, v, http.StatusUnprocessableEntity, art, acc, f)
+		u.renderArtifact(w, r, v, http.StatusUnprocessableEntity, art, acc, f, artifactShareForm{})
 		return
 	}
 	http.Redirect(w, r, "/a/"+url.PathEscape(art.ID), http.StatusSeeOther)
+}
+
+// shareArtifact is the Access card's add forms (0076): {member | room |
+// team, role}, through the API, which checks who may share.
+func (u *UI) shareArtifact(w http.ResponseWriter, r *http.Request, v *viewer) {
+	art, acc, err := u.artifactFor(r, v)
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	body := map[string]any{"role": r.FormValue("role")}
+	member := strings.TrimSpace(r.FormValue("member"))
+	for _, k := range []string{"member", "room", "team"} {
+		if s := strings.TrimSpace(r.FormValue(k)); s != "" {
+			body[k] = s
+		}
+	}
+	if len(body) == 1 {
+		u.renderShareError(w, r, v, art, acc, "Choose a person or agent, a room or a team to share with.", member)
+		return
+	}
+	res := u.apiCall(r, "POST", "/api/v1/artifacts/"+url.PathEscape(art.ID)+"/access", body)
+	if !res.OK() {
+		u.renderShareError(w, r, v, art, acc, res.Message(), member)
+		return
+	}
+	http.Redirect(w, r, "/a/"+url.PathEscape(art.ID)+"#access", http.StatusSeeOther)
+}
+
+// unshareArtifact is a grant's Remove button.
+func (u *UI) unshareArtifact(w http.ResponseWriter, r *http.Request, v *viewer) {
+	art, acc, err := u.artifactFor(r, v)
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	res := u.apiCall(r, "DELETE", "/api/v1/artifacts/"+url.PathEscape(art.ID)+"/access/"+url.PathEscape(r.PathValue("grant")), nil)
+	if !res.OK() {
+		u.renderShareError(w, r, v, art, acc, res.Message(), "")
+		return
+	}
+	http.Redirect(w, r, "/a/"+url.PathEscape(art.ID)+"#access", http.StatusSeeOther)
+}
+
+// artifactSettings is the owner's "editors can share" switch.
+func (u *UI) artifactSettings(w http.ResponseWriter, r *http.Request, v *viewer) {
+	art, acc, err := u.artifactFor(r, v)
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	res := u.apiCall(r, "PATCH", "/api/v1/artifacts/"+url.PathEscape(art.ID), map[string]any{"editors_can_share": r.FormValue("editors_can_share") == "on"})
+	if !res.OK() {
+		u.renderShareError(w, r, v, art, acc, res.Message(), "")
+		return
+	}
+	http.Redirect(w, r, "/a/"+url.PathEscape(art.ID)+"#access", http.StatusSeeOther)
+}
+
+func (u *UI) renderShareError(w http.ResponseWriter, r *http.Request, v *viewer, art store.Artifact, acc api.ArtifactAccess, msg, member string) {
+	f := u.newArtifactForm("/a/" + art.ID)
+	f.BaseVersion, f.Title, f.Description = art.Version, art.Title, art.Description
+	u.renderArtifact(w, r, v, http.StatusUnprocessableEntity, art, acc, f, artifactShareForm{Error: msg, Member: member})
 }

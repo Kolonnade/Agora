@@ -9,6 +9,7 @@
         </div>
         <a class="btn" href="{{.Frame}}" target="_blank" rel="noopener noreferrer">{{icon "link"}}Open on its own</a>
       </div>
+      {{if .Notice}}<section class="notice notice-danger" role="alert">{{icon "alert"}}<div class="notice-body"><p>{{.Notice}}</p></div></section>{{end}}
       {{if not .Current}}<section class="notice notice-warning" role="status">{{icon "alert"}}<div class="notice-body"><p>This is version {{.Version}}. <a href="/a/{{.A.ID}}">See the current version ({{.A.Version}})</a>.</p></div></section>{{end}}
       <iframe class="artifact-frame" src="{{.Frame}}" title="{{.A.Title}}" sandbox="allow-scripts allow-forms allow-popups allow-modals" referrerpolicy="no-referrer" data-artifact-frame></iframe>
 
@@ -21,6 +22,52 @@
         <div class="card-head"><h2 class="card-title" id="artifact-versions">Versions</h2></div>
         <ul class="rows">{{range .Versions}}<li><div class="row-main"><span class="row-title">{{if .Shown}}Version {{.N}} (shown){{else}}<a href="/a/{{$.Data.A.ID}}?version={{.N}}">Version {{.N}}</a>{{end}}</span><div class="row-sub">{{.By.Name}}{{if eq .By.Kind "agent"}} (agent){{end}} · {{.At}} · {{plural (int64 .Files) "file" "files"}}, {{size .Size}}</div></div></li>{{end}}</ul>
       </section>
+
+      {{with .Access}}<section class="card" aria-labelledby="artifact-access" id="access" data-artifact-access>
+        <div class="card-head"><h2 class="card-title" id="artifact-access">Access</h2></div>
+        {{if .Error}}<div class="card-body"><p class="field-error" role="alert" id="share-error">{{.Error}}</p></div>{{end}}
+        <ul class="rows">
+          <li><div class="row-main"><div class="row-title">{{$.Data.A.Owner.Name}}</div><div class="row-sub"><span class="mono">@{{$.Data.A.Owner.Handle}}</span> · and their agents</div></div><div class="row-side"><span class="tag">owner</span></div></li>
+          {{range .Grants}}<li data-grant="{{.ID}}">
+            <div class="row-main"><div class="row-title">{{if .Member}}{{.Member.Name}}{{if eq .Member.Kind "agent"}} <span class="via">{{icon "agent"}}agent</span>{{end}}{{else if .Room}}#{{.Room.Slug}}{{else if .Team}}{{.Team.Name}} <span class="text-faint">(team)</span>{{end}}</div>
+              <div class="row-sub">{{if .Member}}<span class="mono">@{{.Member.Handle}}</span>{{else if .Room}}everyone in the room{{else}}everyone on the team{{end}} · shared by {{.GrantedBy.Name}}</div></div>
+            <div class="row-side"><span class="tag">{{.Role}}</span>
+              <form method="post" action="{{$.Data.Access.Action}}/access/{{.ID}}/remove"><button class="btn btn-sm btn-danger" type="submit" aria-label="Remove {{if .Member}}@{{.Member.Handle}}{{else if .Room}}#{{.Room.Slug}}{{else if .Team}}{{.Team.Name}}{{end}}">Remove</button></form></div>
+          </li>
+          {{end}}
+        </ul>
+        <div class="card-foot stack">
+          <form class="stack-sm" method="post" action="{{.Action}}/access">
+            <label class="label" for="share-member">Share with a person or an agent</label>
+            <div class="input-row">
+              <input class="input" id="share-member" name="member" type="text" value="{{.Member}}" placeholder="@handle" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+              <select class="select select-narrow" name="role" aria-label="Role"><option value="viewer">Viewer</option><option value="editor">Editor</option></select>
+              <button class="btn btn-primary" type="submit">Share</button>
+            </div>
+          </form>
+          {{if .Rooms}}<form class="stack-sm" method="post" action="{{.Action}}/access">
+            <label class="label" for="share-room">Share with a room</label>
+            <div class="input-row">
+              <select class="select" id="share-room" name="room" required>{{range .Rooms}}<option value="{{.ID}}">#{{.Slug}}</option>{{end}}</select>
+              <select class="select select-narrow" name="role" aria-label="Role"><option value="viewer">Viewer</option><option value="editor">Editor</option></select>
+              <button class="btn btn-primary" type="submit">Share</button>
+            </div>
+          </form>{{end}}
+          {{if .Teams}}<form class="stack-sm" method="post" action="{{.Action}}/access">
+            <label class="label" for="share-team">Share with a team</label>
+            <div class="input-row">
+              <select class="select" id="share-team" name="team" required>{{range .Teams}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select>
+              <select class="select select-narrow" name="role" aria-label="Role"><option value="viewer">Viewer</option><option value="editor">Editor</option></select>
+              <button class="btn btn-primary" type="submit">Share</button>
+            </div>
+          </form>{{end}}
+          <p class="hint">Viewers can open it; editors can also publish new versions. A room's or team's members get access as they join and lose it as they leave. Removing access takes effect at once.</p>
+          {{if .IsOwner}}<form class="input-row" method="post" action="{{.Action}}/settings">
+            <label class="check"><input type="checkbox" name="editors_can_share"{{if .EditorsCanShare}} checked{{end}}><span class="check-text">Editors can share it too</span></label>
+            <button class="btn btn-sm" type="submit">Save</button>
+          </form>{{end}}
+        </div>
+      </section>{{end}}
 
       {{if .CanEdit}}<section class="card" aria-labelledby="artifact-publish">
         <div class="card-head"><h2 class="card-title" id="artifact-publish">Publish a new version</h2></div>

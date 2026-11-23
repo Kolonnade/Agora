@@ -3,7 +3,8 @@
 // screen. Real input events: mouse clicks and taps, inserted text.
 //
 //   desktop  open rooms from the sidebar, type, send, see the message;
-//            publish an artifact and check its frame is sandboxed (0075)
+//            publish an artifact and check its frame is sandboxed (0075);
+//            share it with a room: a member opens it, an outsider can't (0076)
 //   phone    open a room from the menu, type, send; the page fits the
 //            screen; a stand-in on-screen keyboard (0072)
 //
@@ -287,7 +288,9 @@ try {
   await ev(`(() => {
     document.querySelector('#artifact-title').value = ${JSON.stringify(`UI artifact ${stamp}`)};
     document.querySelector('#artifact-html').value = ${JSON.stringify(`<!doctype html><p id="out">waiting</p><script>${probe}</script>`)};
+    document.querySelector('form[action="/a"] button[type=submit]').scrollIntoView({ block: 'center' });
     return true; })()`);
+  await settle();
   await press('form[action="/a"] button[type=submit]');
   const artPath = await waitFor(`/^\\/a\\/[0-9a-f-]{36}$/.test(location.pathname) && !!document.querySelector('[data-artifact-frame]') && location.pathname`, 10000);
   check(!!artPath, 'publishing opens the artifact page', await ev('location.pathname'));
@@ -318,6 +321,39 @@ try {
   check(rep && rep.text === 'script ran' && rep.color === 'rgb(1, 2, 3)', 'its script and stylesheet load from relative paths', rep);
   check(rep && rep.data === 42, 'it can fetch its own data file', rep && rep.data);
   check(rep && rep.api === 'blocked' && rep.origin === 'null', 'and still cannot call Agora', rep);
+
+  // ---- sharing artifacts (0076) ---------------------------------------------
+  console.log('desktop: share the artifact with a room; its member opens it, an outsider cannot');
+  const SHARE = seed.share_room;
+  check(await waitFor(`!!document.querySelector('#access #share-room')`), 'the owner sees the Access card with a room choice', null);
+  await ev(`(() => { const s = document.querySelector('#share-room');
+    s.value = [...s.options].find(o => o.textContent === ${JSON.stringify('#' + SHARE.slug)}).value;
+    s.scrollIntoView({ block: 'center' }); return true; })()`);
+  await settle();
+  await press('form:has(#share-room) button[type=submit]');
+  check(await waitFor(`location.pathname === ${JSON.stringify(artPath)} && [...document.querySelectorAll('#access [data-grant]')].some(li => li.textContent.includes(${JSON.stringify('#' + SHARE.slug)}))`, 10000),
+    `the Access card lists #${SHARE.slug}`, await ev(`(document.querySelector('#access') || {}).textContent`));
+  await shot('desktop-artifact-access');
+  const asSeeded = async who => {
+    await send('Network.clearBrowserCookies');
+    for (const c of who.cookies) await send('Network.setCookie', { name: c.name, value: c.value, url: BASE });
+  };
+  try {
+    await asSeeded(seed.member);
+    await go(artPath);
+    rep = await askFrame();
+    check(rep && rep.text === 'script ran', `@${seed.member.handle}, in #${SHARE.slug}, opens the artifact`, rep);
+    check(!(await ev(`!!document.querySelector('#access')`)), 'a viewer sees no Access card', null);
+    check(await ev(`document.querySelector('[data-artifact-meta]').textContent.includes(${JSON.stringify(seed.email.split('@')[0].replace(/^./, c => c.toUpperCase()))})`),
+      'a viewer sees who owns it', await ev(`document.querySelector('[data-artifact-meta]').textContent`));
+    await asSeeded(seed.outsider);
+    const status = await ev(`fetch(${JSON.stringify(artPath)}).then(r => r.status)`);
+    await go(artPath);
+    check(status === 404 && !(await ev(`!!document.querySelector('[data-artifact-frame]')`)), `@${seed.outsider.handle}, not in the room, gets not found`, status);
+    await shot('desktop-artifact-outsider');
+  } finally {
+    await asSeeded(seed);
+  }
 
   // ---- phone -------------------------------------------------------------
   console.log('phone: open a room from the menu, type and send');

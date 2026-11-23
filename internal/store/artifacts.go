@@ -22,6 +22,9 @@ type Artifact struct {
 	UpdatedBy   ArtifactMember `json:"updated_by"`
 	CreatedAt   time.Time      `json:"created_at"`
 	UpdatedAt   time.Time      `json:"updated_at"`
+	// EditorsCanShare lets editors share it too (0076); only the owner
+	// changes it.
+	EditorsCanShare bool `json:"editors_can_share"`
 	// Bucket is the artifact's own Poikile bucket (kind "ar").
 	Bucket string `json:"-"`
 }
@@ -71,6 +74,20 @@ type ArtifactWrite struct {
 	Base int
 	// Files is the new version's complete file list, objects already named.
 	Files []ArtifactFile
+	// RoomID, if set, is a room the version was published in (0076): the
+	// room gets a viewer grant, and a grant it already has is kept.
+	RoomID string
+}
+
+// grantPublishedRoom gives w's room, if any, a viewer grant, keeping one it
+// already has.
+func grantPublishedRoom(ctx context.Context, tx pgx.Tx, w ArtifactWrite) error {
+	if w.RoomID == "" {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO artifact_grants (id, artifact_id, role, room_id, granted_by)
+		VALUES ($1, $2, 'viewer', $3, $4) ON CONFLICT (artifact_id, grantee) DO NOTHING`, NewUUID(), w.ID, w.RoomID, w.By)
+	return err
 }
 
 // StaleVersionError is an update whose base version is no longer current.
@@ -82,7 +99,7 @@ func (e *StaleVersionError) Error() string {
 
 // artifactCols selects an artifact with its owner and authors, from
 // artifacts x joined to members o (owner), c (created_by), u (updated_by).
-const artifactCols = `x.id, x.title, x.description, x.bucket, x.version, x.created_at, x.updated_at,
+const artifactCols = `x.id, x.title, x.description, x.bucket, x.version, x.created_at, x.updated_at, x.editors_can_share,
 	o.id, o.handle, o.name, o.kind, c.id, c.handle, c.name, c.kind, u.id, u.handle, u.name, u.kind`
 
 const artifactFrom = ` FROM artifacts x JOIN members o ON o.id = x.owner_id
@@ -90,7 +107,7 @@ const artifactFrom = ` FROM artifacts x JOIN members o ON o.id = x.owner_id
 
 func scanArtifact(row pgx.Row) (Artifact, error) {
 	var a Artifact
-	err := row.Scan(&a.ID, &a.Title, &a.Description, &a.Bucket, &a.Version, &a.CreatedAt, &a.UpdatedAt,
+	err := row.Scan(&a.ID, &a.Title, &a.Description, &a.Bucket, &a.Version, &a.CreatedAt, &a.UpdatedAt, &a.EditorsCanShare,
 		&a.Owner.ID, &a.Owner.Handle, &a.Owner.Name, &a.Owner.Kind,
 		&a.CreatedBy.ID, &a.CreatedBy.Handle, &a.CreatedBy.Name, &a.CreatedBy.Kind,
 		&a.UpdatedBy.ID, &a.UpdatedBy.Handle, &a.UpdatedBy.Name, &a.UpdatedBy.Kind)
@@ -184,7 +201,10 @@ func (s *Store) CreateArtifact(ctx context.Context, w ArtifactWrite, put func() 
 		if err := put(); err != nil {
 			return err
 		}
-		return insertArtifactVersion(ctx, tx, w, 1)
+		if err := insertArtifactVersion(ctx, tx, w, 1); err != nil {
+			return err
+		}
+		return grantPublishedRoom(ctx, tx, w)
 	})
 	if err != nil {
 		return Artifact{}, err
@@ -214,7 +234,10 @@ func (s *Store) UpdateArtifact(ctx context.Context, w ArtifactWrite, put func() 
 			w.ID, next, w.By, w.Title, w.Description); err != nil {
 			return err
 		}
-		return insertArtifactVersion(ctx, tx, w, next)
+		if err := insertArtifactVersion(ctx, tx, w, next); err != nil {
+			return err
+		}
+		return grantPublishedRoom(ctx, tx, w)
 	})
 	if err != nil {
 		return Artifact{}, err

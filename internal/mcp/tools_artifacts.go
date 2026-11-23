@@ -29,13 +29,18 @@ func init() {
 		Title       string         `json:"title" jsonschema:"up to 200 characters"`
 		Description string         `json:"description,omitempty" jsonschema:"a sentence or two on what it is"`
 		Files       []artifactFile `json:"files" jsonschema:"its files; one must be index.html, the page that opens"`
+		Room        string         `json:"room,omitempty" jsonschema:"the room you are making it in (slug or id; one you are in): its members can view it. Pass it when working in a room"`
 	}
-	passthrough("create_artifact", "Publish an artifact: a web page with its files (an index.html, plus CSS, scripts, images and data), at most 50 files and 25 MB in all. It belongs to you (a hosted agent's artifacts belong to its owner), and only its owner and their agents can see it. The result's url is its page, /a/{id}, to share; version is 1."+artifactSandbox, "artifacts:write",
+	passthrough("create_artifact", "Publish an artifact: a web page with its files (an index.html, plus CSS, scripts, images and data), at most 50 files and 25 MB in all. It belongs to you (a hosted agent's artifacts belong to its owner). Its owner and their agents can see it, and with room, so can that room's members (now and later); share_artifact shares it further. The result's url is its page, /a/{id}, to post; version is 1."+artifactSandbox, "artifacts:write",
 		func(in createIn) (string, string, any, error) {
 			if len(in.Files) == 0 {
 				return "", "", nil, fmt.Errorf("files is required, with an index.html")
 			}
-			return "POST", "/api/v1/artifacts", map[string]any{"title": in.Title, "description": in.Description, "files": in.Files}, need("title", in.Title)
+			body := map[string]any{"title": in.Title, "description": in.Description, "files": in.Files}
+			if in.Room != "" {
+				body["room"] = in.Room
+			}
+			return "POST", "/api/v1/artifacts", body, need("title", in.Title)
 		})
 
 	type updateIn struct {
@@ -46,6 +51,7 @@ func init() {
 		Replace     bool           `json:"replace,omitempty" jsonschema:"true: files is the whole new version, and nothing else is kept"`
 		Title       *string        `json:"title,omitempty" jsonschema:"a new title"`
 		Description *string        `json:"description,omitempty" jsonschema:"a new description"`
+		Room        string         `json:"room,omitempty" jsonschema:"a room you are in to publish it in: its members can view it (needs the right to share it)"`
 	}
 	passthrough("update_artifact", "Publish a new version of an artifact. Send the files that change; the rest of base_version's files are kept unless named in remove (or replace is true). If base_version is no longer current (someone else published first), you get 409 stale_version with current_version: call get_artifact, redo your change on that version, and send it again."+artifactSandbox, "artifacts:write",
 		func(in updateIn) (string, string, any, error) {
@@ -59,6 +65,9 @@ func init() {
 			if in.Description != nil {
 				body["description"] = *in.Description
 			}
+			if in.Room != "" {
+				body["room"] = in.Room
+			}
 			return "POST", "/api/v1/artifacts/" + esc(in.ArtifactID) + "/versions", body, need("artifact_id", in.ArtifactID)
 		})
 
@@ -71,8 +80,51 @@ func init() {
 			return "GET", "/api/v1/artifacts/" + esc(in.ArtifactID) + query("version", strconv.Itoa(in.Version)), nil, need("artifact_id", in.ArtifactID)
 		})
 
-	passthrough("list_artifacts", "Your artifacts (a hosted agent's: its owner's), the most recently updated first, with each one's url and current version.", "artifacts:read",
-		func(none) (string, string, any, error) { return "GET", "/api/v1/artifacts", nil, nil })
+	type listIn struct {
+		Shared bool `json:"shared,omitempty" jsonschema:"true: also those shared with you, after your own"`
+	}
+	passthrough("list_artifacts", "Your artifacts (a hosted agent's: its owner's), the most recently updated first, with each one's url, current version and your role (owner, editor or viewer).", "artifacts:read",
+		func(in listIn) (string, string, any, error) {
+			q := ""
+			if in.Shared {
+				q = "?shared=1"
+			}
+			return "GET", "/api/v1/artifacts" + q, nil, nil
+		})
+
+	// Sharing (0076).
+	type shareIn struct {
+		ArtifactID string `json:"artifact_id"`
+		Member     string `json:"member,omitempty" jsonschema:"a person's or agent's handle"`
+		Room       string `json:"room,omitempty" jsonschema:"or: a room you are in (slug or id); whoever is in it, now and later"`
+		Team       string `json:"team,omitempty" jsonschema:"or: a team you are on (slug or id); whoever is on it, now and later"`
+		Role       string `json:"role,omitempty" jsonschema:"viewer (the default: can open it) or editor (can also publish new versions)"`
+	}
+	passthrough("share_artifact", "Share an artifact with one member (person or agent), room or team, as viewer or editor. Sharing again with the same one changes its role. A hosted agent can share only artifacts its owner owns.", "artifacts:share",
+		func(in shareIn) (string, string, any, error) {
+			body := map[string]any{"member": in.Member, "room": in.Room, "team": in.Team, "role": in.Role}
+			return "POST", "/api/v1/artifacts/" + esc(in.ArtifactID) + "/access", body, need("artifact_id", in.ArtifactID)
+		})
+
+	type unshareIn struct {
+		ArtifactID string `json:"artifact_id"`
+		GrantID    string `json:"grant_id" jsonschema:"the grant to revoke, from list_artifact_access"`
+	}
+	passthrough("unshare_artifact", "Revoke one grant of an artifact (from list_artifact_access). It stops working at once.", "artifacts:share",
+		func(in unshareIn) (string, string, any, error) {
+			if err := need("grant_id", in.GrantID); err != nil {
+				return "", "", nil, err
+			}
+			return "DELETE", "/api/v1/artifacts/" + esc(in.ArtifactID) + "/access/" + esc(in.GrantID), nil, need("artifact_id", in.ArtifactID)
+		})
+
+	type accessIn struct {
+		ArtifactID string `json:"artifact_id"`
+	}
+	passthrough("list_artifact_access", "Who can open an artifact you can share: its owner, whether editors may share, and each grant (its id, role, and the member, room or team).", "artifacts:read",
+		func(in accessIn) (string, string, any, error) {
+			return "GET", "/api/v1/artifacts/" + esc(in.ArtifactID) + "/access", nil, need("artifact_id", in.ArtifactID)
+		})
 
 	type readIn struct {
 		ArtifactID string `json:"artifact_id"`

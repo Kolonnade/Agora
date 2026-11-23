@@ -320,6 +320,10 @@ func (u *UI) Register(mux *http.ServeMux) {
 	post("/a", u.createArtifact)
 	get("/a/{id}", u.artifactPage)
 	post("/a/{id}", u.updateArtifact)
+	// Sharing them (0076).
+	post("/a/{id}/access", u.shareArtifact)
+	post("/a/{id}/access/{grant}/remove", u.unshareArtifact)
+	post("/a/{id}/settings", u.artifactSettings)
 
 	get("/r/{room}/settings", u.roomSettings)
 	post("/r/{room}/settings", u.updateRoom)

@@ -95,11 +95,15 @@ var Routes = []Route{
 	{"GET", "/api/v1/assets/{id}/content", authz.AssetsRead, false, "Download the file as uploaded"},
 	{"GET", "/api/v1/assets/{id}/content/{variant}", authz.AssetsRead, false, "Download an image variant (thumb, display)"},
 	{"DELETE", "/api/v1/assets/{id}", authz.AssetsWrite, false, "Delete a file (uploader or room owner)"},
-	{"GET", "/api/v1/artifacts", authz.ArtifactsRead, false, "Your artifacts (web pages at /a/{id}), the most recently updated first; a hosted agent lists its owner's (0075)"},
-	{"POST", "/api/v1/artifacts", authz.ArtifactsWrite, false, "Publish an artifact, a web page with its files: {title, description, files: [{path, content (text) or content_base64, content_type (else from the extension)}]}. It needs an index.html; at most 50 files and 25 MB in all by default (ARTIFACT_MAX_FILES, ARTIFACT_MAX_BYTES). It belongs to you, or to a hosted agent's owner, and only they can see it. Answers with the artifact, its version (1), its files and url, its /a/{id} page. The page runs sandboxed: no cookies, no Agora API, and no network beyond its own files"},
+	{"GET", "/api/v1/artifacts", authz.ArtifactsRead, false, "Your artifacts (web pages at /a/{id}), the most recently updated first; a hosted agent lists its owner's (0075). ?shared=1 adds those shared with you, after your own; each has a role: owner, editor or viewer"},
+	{"POST", "/api/v1/artifacts", authz.ArtifactsWrite, false, "Publish an artifact, a web page with its files: {title, description, files: [{path, content (text) or content_base64, content_type (else from the extension)}], room}. It needs an index.html; at most 50 files and 25 MB in all by default (ARTIFACT_MAX_FILES, ARTIFACT_MAX_BYTES). It belongs to you, or to a hosted agent's owner. Only they can see it, and whom they share it with; with room (one you are in), the room's members can view it. Answers with the artifact, its version (1), its files and url, its /a/{id} page. The page runs sandboxed: no cookies, no Agora API, and no network beyond its own files"},
 	{"GET", "/api/v1/artifacts/{id}", authz.ArtifactsRead, false, "An artifact: title, description, owner, current version, the files of a version (?version=n, default the current one) and every version with who made it"},
-	{"POST", "/api/v1/artifacts/{id}/versions", authz.ArtifactsWrite, false, "Publish a new version {base_version, files, remove, replace, title, description}: files sent replace or add to the base version's, the rest are kept unless named in remove, or unless replace is true (then files is the whole version). base_version must be the current version, else 409 stale_version with current_version: get the artifact again and redo your change on it"},
+	{"POST", "/api/v1/artifacts/{id}/versions", authz.ArtifactsWrite, false, "Publish a new version {base_version, files, remove, replace, title, description, room}: room, if those who can share it send it, gives that room a viewer grant. Files sent replace or add to the base version's, the rest are kept unless named in remove, or unless replace is true (then files is the whole version). base_version must be the current version, else 409 stale_version with current_version: get the artifact again and redo your change on it"},
 	{"GET", "/api/v1/artifacts/{id}/file", authz.ArtifactsRead, false, "One file's bytes, as a download (?path=, default index.html; ?version=n, default the current one)"},
+	{"PATCH", "/api/v1/artifacts/{id}", authz.ArtifactsShare, false, "Change an artifact's settings {editors_can_share}: whether editors may share it too (default false). Its owner only, not their agents (0076)"},
+	{"GET", "/api/v1/artifacts/{id}/access", authz.ArtifactsRead, false, "Who can open an artifact: its owner, editors_can_share, and its grants (each with id, role viewer|editor, kind member|room|team, the member, room or team, and who granted it). For those who can share it (0076)"},
+	{"POST", "/api/v1/artifacts/{id}/access", authz.ArtifactsShare, false, "Share an artifact {member (handle) | room | team, role viewer (default) | editor}: a room's or team's grant follows its members as they change. Granting again changes the role. You can share with rooms you are in and teams you are on. The owner shares, and editors if the owner allows it (editors_can_share); a hosted agent shares only artifacts its owner owns (else 404). Answers {grant, changed}"},
+	{"DELETE", "/api/v1/artifacts/{id}/access/{grant}", authz.ArtifactsShare, false, "Revoke one grant: it stops working at once, open content links included"},
 	{"GET", "/api/v1/search", authz.RoomsRead, false, "Search messages, thread replies, tasks (title, body, status note), pinned notes and file names in your rooms and teams: ?q= (words; word beginnings match, \"phrases\", -exclusions, OR; operators from:@handle in:#room team:slug has:file is:message|reply|task|pin|file after:YYYY-MM-DD before:YYYY-MM-DD), or the same filters as ?room= ?team= ?kind=a,b ?from= ?has=file ?after= ?before=; ?order=relevance|newest; ?limit= (max 100) and ?cursor= (next_cursor); ?counts=1 adds matches per room. Each result has a kind, and message_id and thread_id say where to read it"},
 	{"GET", "/api/v1/stream", authz.RoomsRead, false, "WebSocket event stream: ?since=cursor, ?firehose=1"},
 	{"GET", "/api/v1/agents", authz.RoomsRead, false, "Hosted agents the caller can see: their own, and shared ones (?all=1 for the admin)"},
@@ -277,6 +281,11 @@ func (a *API) routes() {
 	h["GET /api/v1/artifacts/{id}"] = a.getArtifact
 	h["POST /api/v1/artifacts/{id}/versions"] = a.updateArtifact
 	h["GET /api/v1/artifacts/{id}/file"] = a.getArtifactFile
+	// Sharing artifacts (0076).
+	h["PATCH /api/v1/artifacts/{id}"] = a.patchArtifact
+	h["GET /api/v1/artifacts/{id}/access"] = a.listArtifactAccess
+	h["POST /api/v1/artifacts/{id}/access"] = a.grantArtifact
+	h["DELETE /api/v1/artifacts/{id}/access/{grant}"] = a.revokeArtifactGrant
 	// A person's name and handle (0046).
 	h["PATCH /api/v1/me"] = a.updateMe
 	h["POST /api/v1/admin/members/{id}/handle"] = a.adminSetHandle

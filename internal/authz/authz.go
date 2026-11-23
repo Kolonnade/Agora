@@ -43,10 +43,15 @@ const (
 	// agent makes belongs to its owner.
 	ArtifactsRead  Scope = "artifacts:read"
 	ArtifactsWrite Scope = "artifacts:write"
+	// ArtifactsShare grants and revokes access to artifacts (0076): on a
+	// person's key, artifacts that person owns; on a hosted agent's run
+	// token, artifacts its owner owns, never anyone else's. Never in a
+	// preset or the default agent scopes: the owner grants it.
+	ArtifactsShare Scope = "artifacts:share"
 )
 
 // AllScopes lists every scope, in the order the UI shows them.
-var AllScopes = []Scope{RoomsRead, RoomsCreate, RoomsManage, RoomsDelete, MessagesWrite, TasksWrite, TeamsManage, TeamsInstruct, AssetsRead, AssetsWrite, ArtifactsRead, ArtifactsWrite, AgentsManage, AgentsAvatar, AgentsRun, PrefsWrite}
+var AllScopes = []Scope{RoomsRead, RoomsCreate, RoomsManage, RoomsDelete, MessagesWrite, TasksWrite, TeamsManage, TeamsInstruct, AssetsRead, AssetsWrite, ArtifactsRead, ArtifactsWrite, ArtifactsShare, AgentsManage, AgentsAvatar, AgentsRun, PrefsWrite}
 
 // ScopeInfo describes a scope for people choosing them.
 var ScopeInfo = map[Scope]string{
@@ -63,6 +68,8 @@ var ScopeInfo = map[Scope]string{
 	ArtifactsRead: "List and open the member's artifacts (web pages at /a/…) and read their files; a hosted agent reaches its owner's",
 	ArtifactsWrite: "Publish artifacts and new versions of them. An artifact always belongs to a person: one a hosted agent makes is its owner's. " +
 		"Its content runs sandboxed, never as the person viewing it",
+	ArtifactsShare: "Share the member's artifacts with people, agents, rooms and teams, as viewers or editors, and revoke that. " +
+		"A hosted agent shares only artifacts its owner owns, never anyone else's",
 	AgentsManage: "Create agents, change their settings and avatars, and add them to rooms. A hosted agent can only narrow: it never gives itself or another agent more scopes, access or runs than it has",
 	AgentsAvatar: "Set and remove the avatars of the agents the member owns (for a hosted agent: itself and its owner's other agents). Nothing else: no other agent settings, never another owner's agents, and never a person's avatar",
 	AgentsRun:    "Run the member's agents: claim their work and post as them (for kolo runner)",

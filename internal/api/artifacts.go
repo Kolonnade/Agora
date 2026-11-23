@@ -19,6 +19,7 @@ import (
 	"mime"
 	"net/http"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -41,22 +42,45 @@ const ArtifactEntry = "index.html"
 
 // ArtifactAccess is what a caller may do with one artifact.
 type ArtifactAccess struct {
-	View bool // see it, its files and its versions
-	Edit bool // publish a new version
+	View  bool // see it, its files and its versions
+	Edit  bool // publish a new version
+	Share bool // grant and revoke access (0076); a key also needs artifacts:share
+	Owner bool // the owner, or one of the owner's hosted agents
+	// Role is "owner", or the best role the caller's grants give: "editor"
+	// or "viewer". "" is no access.
+	Role string
 }
 
-// ArtifactAccessFor decides what p may do with art. For now only its owner
-// may do anything: the person who owns it, or one of their hosted agents
-// (whose Person is the owner). Sharing with people, agents, rooms and teams
-// (0076) adds its grants here, so every check (API, MCP, the /a page and
-// the content links) follows them. A key limited to particular rooms reaches
-// no artifacts: they are not in a room.
+// ArtifactAccessFor decides what p may do with art. This is the one check
+// the API, MCP, the /a page and the content links all call.
+//
+//   - The owner may do anything: the person who owns it, through their
+//     session or keys, or one of their hosted agents (whose Person is the
+//     owner).
+//   - Otherwise the grants decide (0076): a viewer grant gives View, an
+//     editor grant View and Edit. Grants count for p's member itself (a
+//     person, or an agent as itself, not its owner's grants), the rooms it
+//     is in and the teams it is on, as they are now.
+//   - Editors also Share when the owner allows it (editors_can_share);
+//     never a hosted agent, which shares only its owner's artifacts.
+//
+// A key limited to particular rooms reaches no artifacts.
 func (a *API) ArtifactAccessFor(ctx context.Context, p *authz.Principal, art store.Artifact) (ArtifactAccess, error) {
 	if p == nil || (p.IsKey() && p.RoomIDs != nil) {
 		return ArtifactAccess{}, nil
 	}
 	if p.Person() == art.OwnerID() {
-		return ArtifactAccess{View: true, Edit: true}, nil
+		return ArtifactAccess{View: true, Edit: true, Share: true, Owner: true, Role: "owner"}, nil
+	}
+	role, err := a.st.ArtifactRoleFor(ctx, art.ID, p.MemberID)
+	if err != nil {
+		return ArtifactAccess{}, err
+	}
+	switch role {
+	case store.ArtifactEditor:
+		return ArtifactAccess{View: true, Edit: true, Share: art.EditorsCanShare && !p.IsAgent(), Role: role}, nil
+	case store.ArtifactViewer:
+		return ArtifactAccess{View: true, Role: role}, nil
 	}
 	return ArtifactAccess{}, nil
 }
@@ -120,7 +144,19 @@ func (a *API) listArtifacts(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]map[string]any, 0, len(list))
 	for _, art := range list {
-		out = append(out, map[string]any{"artifact": art, "url": a.ArtifactURL(art.ID)})
+		out = append(out, map[string]any{"artifact": art, "url": a.ArtifactURL(art.ID), "role": "owner"})
+	}
+	// ?shared=1 adds the artifacts shared with the caller (0076), after its
+	// own, each with the role its grants give.
+	if s := r.URL.Query().Get("shared"); s == "1" || s == "true" {
+		shared, err := a.st.ArtifactsSharedWith(r.Context(), p.MemberID, p.Person(), int(qint(r, "limit")))
+		if err != nil {
+			a.fail(w, r, err)
+			return
+		}
+		for _, sa := range shared {
+			out = append(out, map[string]any{"artifact": sa.Artifact, "url": a.ArtifactURL(sa.ID), "role": sa.Role})
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"artifacts": out})
 }
@@ -396,8 +432,13 @@ func (a *API) createArtifact(w http.ResponseWriter, r *http.Request) {
 		Title       *string          `json:"title"`
 		Description *string          `json:"description"`
 		Files       []artifactFileIn `json:"files"`
+		Room        string           `json:"room"`
 	}
 	if !a.decodeArtifact(w, r, &in) || !checkArtifactText(w, in.Title, in.Description, true) {
+		return
+	}
+	rm, ok := a.artifactRoom(w, r, in.Room)
+	if !ok {
 		return
 	}
 	files, why := readArtifactFiles(in.Files)
@@ -431,7 +472,7 @@ func (a *API) createArtifact(w http.ResponseWriter, r *http.Request) {
 	}
 	art, err := a.st.CreateArtifact(r.Context(), store.ArtifactWrite{
 		ID: id, OwnerID: p.Person(), Bucket: bkt, Title: in.Title, Description: in.Description,
-		By: p.MemberID, KeyID: p.KeyID, Files: list,
+		By: p.MemberID, KeyID: p.KeyID, Files: list, RoomID: rm.ID,
 	}, put)
 	if err != nil {
 		a.dropObjects(r.Context(), bkt, keys)
@@ -442,7 +483,31 @@ func (a *API) createArtifact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.audit(r, "artifact.create", "", art.ID)
+	if rm.ID != "" {
+		a.audit(r, "artifact.share", rm.ID, art.ID+" #"+rm.Slug+" viewer (published in the room)")
+	}
 	writeJSON(w, http.StatusCreated, a.artifactView(art, list, 1))
+}
+
+// artifactRoom resolves the room an artifact is published in (0076), which
+// gets a viewer grant: one the caller is in. No room is fine; a room the
+// caller is not in is a 404.
+func (a *API) artifactRoom(w http.ResponseWriter, r *http.Request, ref string) (store.Room, bool) {
+	ref = strings.TrimPrefix(strings.TrimSpace(ref), "#")
+	if ref == "" {
+		return store.Room{}, true
+	}
+	p := principal(r)
+	rm, err := a.st.RoomFor(r.Context(), ref, p.MemberID)
+	if err != nil || !p.AllowsRoom(rm.ID) {
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			a.fail(w, r, err)
+			return rm, false
+		}
+		writeErr(w, http.StatusNotFound, "not_found", fmt.Sprintf("room: you are not in a room %q", ref))
+		return rm, false
+	}
+	return rm, true
 }
 
 // artifactWriteFailed answers a create or update that was not recorded.
@@ -486,9 +551,29 @@ func (a *API) updateArtifact(w http.ResponseWriter, r *http.Request) {
 		Files       []artifactFileIn `json:"files"`
 		Remove      []string         `json:"remove"`
 		Replace     bool             `json:"replace"`
+		Room        string           `json:"room"`
 	}
 	if !a.decodeArtifact(w, r, &in) || !checkArtifactText(w, in.Title, in.Description, false) {
 		return
+	}
+	// Publishing in a room shares the artifact with it, so it takes the
+	// right to share (an editor without it publishes without the room).
+	if strings.TrimSpace(in.Room) != "" && !acc.Share {
+		writeErr(w, http.StatusForbidden, "forbidden", "room: only those who can share this artifact can publish it in a room; leave room out")
+		return
+	}
+	rm, ok := a.artifactRoom(w, r, in.Room)
+	if !ok {
+		return
+	}
+	newRoom := false
+	if rm.ID != "" {
+		grants, err := a.st.ArtifactGrants(r.Context(), art.ID)
+		if err != nil {
+			a.fail(w, r, err)
+			return
+		}
+		newRoom = !slices.ContainsFunc(grants, func(g store.ArtifactGrant) bool { return g.Room != nil && g.Room.ID == rm.ID })
 	}
 	if in.BaseVersion < 1 {
 		bad(w, fmt.Sprintf("base_version is required: the version your change starts from (now %d)", art.Version))
@@ -551,7 +636,7 @@ func (a *API) updateArtifact(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := a.st.UpdateArtifact(r.Context(), store.ArtifactWrite{
 		ID: art.ID, Title: in.Title, Description: in.Description,
-		By: p.MemberID, KeyID: p.KeyID, Base: in.BaseVersion, Files: list,
+		By: p.MemberID, KeyID: p.KeyID, Base: in.BaseVersion, Files: list, RoomID: rm.ID,
 	}, put)
 	if err != nil {
 		a.dropObjects(r.Context(), art.Bucket, keys)
@@ -559,6 +644,9 @@ func (a *API) updateArtifact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.audit(r, "artifact.update", "", art.ID+" v"+strconv.Itoa(out.Version))
+	if newRoom {
+		a.audit(r, "artifact.share", rm.ID, art.ID+" #"+rm.Slug+" viewer (published in the room)")
+	}
 	files2, err := a.st.ArtifactFiles(r.Context(), art.ID, out.Version)
 	if err != nil {
 		a.fail(w, r, err)

@@ -808,6 +808,9 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .input-row { display: flex; }
 .input-row > .input { flex: 1 1 0; }
 .input-row > .btn { flex: none; margin-left: var(--space-2); }
+.input-row > .select { flex: none; width: auto; margin-left: var(--space-2); }
+.input-row > .select:first-child { flex: 1 1 0; min-width: 0; margin-left: 0; }
+.input-row > .check { flex: 1 1 auto; }
 
 /* Checkbox or radio with a text block. Native control, so it works anywhere. */
 .check { display: flex; align-items: flex-start; padding: var(--space-2) 0; cursor: pointer; }

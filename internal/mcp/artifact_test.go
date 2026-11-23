@@ -115,3 +115,91 @@ func TestMCPArtifactTools(t *testing.T) {
 		t.Errorf("artifacts:read key tools %v", names)
 	}
 }
+
+// A hosted agent with artifacts:share publishes in its room and shares,
+// lists and revokes access to its owner's artifacts through MCP; another
+// owner's artifact is not found. Without the scope it isn't offered the
+// share tools (0076).
+func TestMCPArtifactSharing(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	brennan, blake, casey := e.Member("brennan"), e.Member("blake"), e.Member("casey")
+	rm := e.Room(brennan, "Studio", blake)
+	b := e.As(brennan)
+	b.Do("POST", "/api/v1/agents", map[string]any{"handle": "elliot", "runtime": "claude", "mention_policy": "room",
+		"scopes": []string{"rooms:read", "messages:write", "artifacts:read", "artifacts:write", "artifacts:share"}}).Expect(t, http.StatusCreated)
+	b.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": "elliot"}).Expect(t, http.StatusOK)
+	_, rs := e.Key(brennan, api.KeyRequest{Label: "mac", Preset: "runner"})
+	tok, _ := runToken(t, e.Bearer(rs), b, rm.Slug, "elliot")
+	cs := connect(t, e, tok)
+
+	res, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, tl := range res.Tools {
+		ro := tl.Annotations != nil && tl.Annotations.ReadOnlyHint
+		seen[tl.Name] = true
+		switch tl.Name {
+		case "list_artifact_access":
+			if !ro {
+				t.Errorf("%s is not annotated read-only", tl.Name)
+			}
+		case "share_artifact", "unshare_artifact":
+			if ro {
+				t.Errorf("%s is annotated read-only", tl.Name)
+			}
+		}
+	}
+	for _, w := range []string{"share_artifact", "unshare_artifact", "list_artifact_access"} {
+		if !seen[w] {
+			t.Fatalf("agent with artifacts:share misses %s", w)
+		}
+	}
+
+	var made struct {
+		Artifact store.Artifact `json:"artifact"`
+	}
+	if err := json.Unmarshal([]byte(ok(t, call(t, cs, "create_artifact", map[string]any{"title": "Board", "room": rm.Slug,
+		"files": []any{map[string]any{"path": "index.html", "content": "<h1>Board</h1>"}}}))), &made); err != nil {
+		t.Fatal(err)
+	}
+	id := made.Artifact.ID
+	// Made in the room: its members can open it.
+	e.As(blake).Do("GET", "/api/v1/artifacts/"+id, nil).Expect(t, http.StatusOK)
+	e.As(casey).Do("GET", "/api/v1/artifacts/"+id, nil).Expect(t, http.StatusNotFound)
+
+	var g struct {
+		Grant store.ArtifactGrant `json:"grant"`
+	}
+	if err := json.Unmarshal([]byte(ok(t, call(t, cs, "share_artifact", map[string]any{"artifact_id": id, "member": "casey", "role": "editor"}))), &g); err != nil {
+		t.Fatal(err)
+	}
+	if g.Grant.Role != "editor" || g.Grant.Member == nil || g.Grant.Member.ID != casey.ID {
+		t.Fatalf("share_artifact %+v", g)
+	}
+	e.As(casey).Do("GET", "/api/v1/artifacts/"+id, nil).Expect(t, http.StatusOK)
+	if got := ok(t, call(t, cs, "list_artifact_access", map[string]any{"artifact_id": id})); !strings.Contains(got, g.Grant.ID) || !strings.Contains(got, `"kind": "room"`) {
+		t.Fatalf("list_artifact_access %s", got)
+	}
+	ok(t, call(t, cs, "unshare_artifact", map[string]any{"artifact_id": id, "grant_id": g.Grant.ID}))
+	e.As(casey).Do("GET", "/api/v1/artifacts/"+id, nil).Expect(t, http.StatusNotFound)
+
+	// Someone else's artifact: not found.
+	var theirs struct {
+		Artifact store.Artifact `json:"artifact"`
+	}
+	e.As(blake).Do("POST", "/api/v1/artifacts", map[string]any{"title": "Blake's", "files": []any{map[string]any{"path": "index.html", "content": "b"}}}).
+		Expect(t, http.StatusCreated).JSON(t, &theirs)
+	nf := call(t, cs, "share_artifact", map[string]any{"artifact_id": theirs.Artifact.ID, "member": "casey"})
+	if !nf.IsError || !strings.Contains(text(nf, 0), "404") && !strings.Contains(text(nf, 0), "not_found") {
+		t.Fatalf("share someone else's: %s", text(nf, 0))
+	}
+
+	// The default agent scopes don't include artifacts:share.
+	_, key := e.Key(brennan, api.KeyRequest{Label: "rw", Scopes: []string{"artifacts:read", "artifacts:write"}})
+	names := toolNames(t, connect(t, e, key))
+	if slices.Contains(names, "share_artifact") || slices.Contains(names, "unshare_artifact") || !slices.Contains(names, "list_artifact_access") {
+		t.Errorf("artifacts:read/write key tools %v", names)
+	}
+}
