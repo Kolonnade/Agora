@@ -3,6 +3,16 @@
 Read [issues/Issues.md](issues/Issues.md) for the issue workflow and
 [docs/handoff.md](docs/handoff.md) for where things stand.
 
+## Batty
+
+If `BATTY_SESSION_ID`, `BATTY_PANE_ID` and `BATTY_TAB_ID` are set (`env | grep '^BATTY'`), you're running in a Pane of Batty, a macOS terminal multiplexer, and can drive it with the `batty` CLI. If they aren't set, ignore this section.
+
+- **Check first.** Run `batty capabilities` before using a verb, and don't assume newer features exist: this build (1.4.x) has no `batty mcp`, `batty server` or `batty agent`. `batty help <verb>` (or `batty <verb> <sub> --help`) shows the real flags.
+- **Run what the owner should see in its own Pane.** Use this for dev servers, watchers, and anything long-running or needing input, instead of backgrounding it out of sight: `batty pane split [-v] --command "<cmd>"` prints the new Pane's id. Keep that id. `--view git-status --path <dir>`, `--view process-status` and `--view system-metrics` open status Panes, and `--unique` reuses one that's already open.
+- **Say when something is done or needs attention:** `batty notify --title "<title>" [--body "<text>"] [--sound]`.
+- **Look around:** `batty list [sessions|panes|tabs]` and `batty status` (both take `--json`). `batty id` prints your own Session, Pane and Tab ids.
+- **Clean up what you created, by id.** `batty pane close --pane <id>` and `batty session close --session <id>` fall back to *your own* Pane or Session when the id is left out, so always pass the id of the one you created.
+
 ## Deploying
 
 - **Only when the owner asks.** Deploy only with the owner present and
@@ -23,6 +33,21 @@ Read [issues/Issues.md](issues/Issues.md) for the issue workflow and
   journal, and any failure with its output. It never retries a failed
   deploy, rolls back, or changes anything else on photon by itself; it
   reports and stops.
+- **In Batty, deploy where the owner can watch.** When the `BATTY_*` variables are set (see Batty above), the subagent runs the build and deploy in a new Pane instead of in the background. It records the outcome to files it can wait on, and notifies when done:
+
+  ```sh
+  d=$(mktemp -d)
+  cat > "$d/run.sh" <<EOF
+  cd "$PWD" || exit 1
+  { deploy/build-release.sh --test && deploy/deploy.sh latest --yes; } 2>&1 | tee "$d/log"
+  echo "\${PIPESTATUS[0]}" > "$d/exit"
+  EOF
+  pane=$(batty pane split -v --command "bash $d/run.sh")
+  # wait for $d/exit (0 = shipped), then read $d/log for the release, health and journal lines
+  batty notify --title "Agora deploy: <done|failed>" --body "<version or failing step>" --sound
+  ```
+
+  Leave the Pane open on failure, so the owner can read it. On success, close it once the report is relayed: `batty pane close --pane $pane`, always with the Pane's id. Without Batty, run the same commands in the background as above.
 - **One at a time.** Don't start a deploy while another is running, and
   don't commit to `main` in between: the build is of what `main` was when
   it started, and a dirty checkout can't be deployed.
