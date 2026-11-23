@@ -1175,10 +1175,14 @@ func (a *API) writeClaim(w http.ResponseWriter, r *http.Request, c *store.Claime
 		a.pinCoderRun(ctx, task, pl, p.KeyID, p.MemberID)
 	}
 	base := strings.TrimSuffix(a.cfg.BaseURL, "/")
+	// The run's instructions carry the note on artifacts (0090), which
+	// reaches the agent without a kolo update.
+	ag := a.view(c.Agent)
+	ag.Instructions = runInstructions(ag)
 	writeJSON(w, http.StatusOK, map[string]any{"run": map[string]any{
 		"kind": "agent", "repo": repo,
 		"id": c.Run.ID, "attempt": c.Attempt, "lease_seconds": int(store.LeaseFor.Seconds()),
-		"agent": a.view(c.Agent), "room": room, "trigger": trigger, "reason": c.Run.Reason, "thread_id": threadID,
+		"agent": ag, "room": room, "trigger": trigger, "reason": c.Run.Reason, "thread_id": threadID,
 		"task_id": taskID, "task": task, "pipeline": pl,
 		"context": sel.Messages, "context_selection": sel.Info, "pins": pins, "tasks": sel.Tasks,
 		"team_instruction": a.runTeamInstruction(ctx, c.Run.RoomID, task),

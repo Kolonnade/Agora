@@ -328,6 +328,9 @@ type agentsData struct {
 	Offline bool
 	// View is "list" or "grid" (0039): the viewer's agents_view pref.
 	View string
+	// NoArtifacts counts the viewer's active agents without artifact
+	// scopes, which "Enable artifacts for all my agents" would give (0090).
+	NoArtifacts int
 }
 
 func (u *UI) agentsPage(w http.ResponseWriter, r *http.Request, v *viewer) {
@@ -362,6 +365,9 @@ func (u *UI) agentsPage(w http.ResponseWriter, r *http.Request, v *viewer) {
 	for _, a := range agents {
 		row := agentRowOf(a, v.M.ID)
 		row.Busy = busy[a.Handle]
+		if lacksArtifacts(a, row) {
+			d.NoArtifacts++
+		}
 		if a.DeletedAt != nil {
 			// Deleted agents (0081) wait out of the way, restorable.
 			if row.Mine {
@@ -397,6 +403,8 @@ func agentNotice(r *http.Request) *notice {
 		return &notice{Kind: "success", Title: "Agent deleted.", Text: "It was disabled and removed from every room, and is listed under Deleted at the bottom of this page. Its messages stay."}
 	case "avatar":
 		return &notice{Kind: "success", Title: "Avatar updated."}
+	case "artifacts":
+		return artifactsNotice(r)
 	case "prefs":
 		return &notice{Kind: "success", Title: "Saved.", Text: "Message boxes use your send key once their page reloads."}
 	case "details":

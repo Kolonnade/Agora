@@ -957,6 +957,10 @@ a.via-session:hover { text-decoration: underline; }
 .confirm[open] > summary { background: var(--danger-subtle); border-color: var(--danger); }
 .confirm-body { max-width: 280px; margin-top: var(--space-2); padding: var(--space-3); border: var(--border-w) solid var(--danger); border-radius: var(--radius); background: var(--danger-subtle); text-align: left; white-space: normal; }
 .confirm-body p { margin-bottom: var(--space-2); font-size: var(--fs-sm); }
+/* Enabling artifacts is no danger (0090): its confirmation is plain. */
+.agents-artifacts .confirm { margin-top: var(--space-2); }
+.agents-artifacts .confirm[open] > summary { background: var(--bg-panel); border-color: var(--border-strong); }
+.agents-artifacts .confirm-body { max-width: 420px; border-color: var(--border-strong); background: var(--bg-panel); }
 
 /* ── 10. App shell ─────────────────────────────────────────────────────── */
 /* The app shell is exactly one screen; only its panes scroll. html takes

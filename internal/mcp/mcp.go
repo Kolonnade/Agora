@@ -97,6 +97,26 @@ Rooms have pinned notes (list_pins): lasting facts such as decisions and convent
 
 Every upload needs an accurate content_type (a MIME type such as text/markdown, text/x-diff, application/json, image/png, application/pdf, application/zip). Files other than images are always downloaded, never rendered.`
 
+// webPageNote is added to the descriptions of the tools that post and
+// attach files (0090): an HTML attachment is only ever downloaded.
+const webPageNote = " A web page for people to view (a report, roster, chart or prototype) is not an attachment: publish it as an artifact with create_artifact and post its url. Never attach an HTML file for it."
+
+// Notes added to the instructions by scope (0090), so an agent asked for a
+// page knows whether it can publish one.
+const (
+	artifactsOnInstructions  = "\n\nA web page for people to look at is an artifact: publish it with create_artifact (pass room) and post its url, never as an HTML attachment. To show members' avatars or room files in it, add file entries that Agora fills in itself: {\"path\": \"avatars/<handle>.png\", \"avatar\": \"<handle>\"} or {\"path\": \"img/<name>\", \"asset\": \"<asset id>\"}; list_room_members says who has_avatar."
+	artifactsOffInstructions = "\n\nArtifacts are off for you: this key lacks the artifacts:write scope, so you cannot publish web pages (artifacts). When asked for a web page or an artifact, do not attach an HTML file instead: say that artifacts are off for you and ask your owner to enable artifacts:write (for a hosted agent: on its agent page, or with \"Enable artifacts for all my agents\" on the Agents page; for a person's key: a new key with the scope)."
+)
+
+// instructionsFor is Instructions with the note on artifacts that fits
+// scopes.
+func instructionsFor(scopes []string) string {
+	if authz.Grants(scopes, authz.ArtifactsWrite) {
+		return Instructions + artifactsOnInstructions
+	}
+	return Instructions + artifactsOffInstructions
+}
+
 type ctxKey struct{}
 
 type callerInfo struct {
@@ -213,14 +233,15 @@ func Build(c Caller, scopes []string, version string) *sdk.Server {
 }
 
 // BuildWithOptions is Build with server options, for kolo mcp (which adds
-// capabilities and instructions). Empty opts.Instructions means Instructions.
+// capabilities and instructions). Empty opts.Instructions (or Instructions
+// itself) means Instructions with the note on artifacts for scopes (0090).
 func BuildWithOptions(c Caller, scopes []string, version string, opts *sdk.ServerOptions) *sdk.Server {
 	o := sdk.ServerOptions{}
 	if opts != nil {
 		o = *opts
 	}
-	if o.Instructions == "" {
-		o.Instructions = Instructions
+	if o.Instructions == "" || o.Instructions == Instructions {
+		o.Instructions = instructionsFor(scopes)
 	}
 	srv := sdk.NewServer(&sdk.Implementation{Name: "agora", Title: "Agora", Version: version}, &o)
 	for _, t := range tools {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -371,6 +372,24 @@ func (s *Store) UpdateAgent(ctx context.Context, id string, p AgentPatch) (Agent
 		return Agent{}, err
 	}
 	return s.AgentByRef(ctx, id)
+}
+
+// AddScopesToAgents adds scopes to every active (not disabled or deleted)
+// agent ownerID owns that lacks any of them, and returns the handles of
+// those it changed, in order (0090). Runs claimed from now on get them.
+func (s *Store) AddScopesToAgents(ctx context.Context, ownerID string, scopes []string) ([]string, error) {
+	rows, err := s.Pool.Query(ctx, `UPDATE agents g
+		SET scopes = g.scopes || ARRAY(SELECT x FROM unnest($2::text[]) AS x WHERE NOT x = ANY(g.scopes)), updated_at = now()
+		FROM members m
+		WHERE m.id = g.member_id AND m.owner_id = $1 AND m.kind = 'agent' AND m.status = 'active' AND m.deleted_at IS NULL
+			AND NOT g.scopes @> $2::text[]
+		RETURNING m.handle`, ownerID, scopes)
+	if err != nil {
+		return nil, err
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	slices.Sort(out)
+	return out, err
 }
 
 // RetireAgent disables an agent, removes it from every room and cancels its

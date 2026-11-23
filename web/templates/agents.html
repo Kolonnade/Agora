@@ -27,6 +27,17 @@
 
       {{if .Offline}}<section class="notice notice-warning" role="status">{{icon "alert"}}<div class="notice-body"><p>Some of your agents have no runner online, so mentions of them wait and then give up. <a href="/agents/runners">Start a runner</a> on the computer where their CLI is signed in.</p></div></section>{{end}}
 
+      {{if .NoArtifacts}}<section class="notice agents-artifacts" role="status" data-enable-artifacts>{{icon "alert"}}<div class="notice-body">
+        <p>{{if eq .NoArtifacts 1}}One of your agents can't{{else}}{{.NoArtifacts}} of your agents can't{{end}} publish artifacts (web pages at <span class="mono">/a/…</span>): {{if eq .NoArtifacts 1}}it was{{else}}they were{{end}} made before artifacts, without <span class="mono">artifacts:read</span> and <span class="mono">artifacts:write</span>. Asked for a page, {{if eq .NoArtifacts 1}}it says{{else}}they say{{end}} artifacts are off.</p>
+        <details class="confirm">
+          <summary class="btn btn-sm">Enable artifacts for all my agents</summary>
+          <form class="confirm-body" method="post" action="/agents/enable-artifacts">
+            <p>Give {{if eq .NoArtifacts 1}}that agent{{else}}those {{.NoArtifacts}} agents{{end}} artifacts:read and artifacts:write from {{if eq .NoArtifacts 1}}its{{else}}their{{end}} next run? Artifacts {{if eq .NoArtifacts 1}}it publishes{{else}}they publish{{end}} belong to you. Disabled and deleted agents are left as they are.</p>
+            <button class="btn btn-sm btn-primary" type="submit">Enable artifacts</button>
+          </form>
+        </details>
+      </div></section>{{end}}
+
       {{if .Error}}<section class="notice notice-danger" role="alert">{{icon "alert"}}<div class="notice-body"><p>{{.Error}}</p></div></section>{{end}}
 
       <div class="stack-lg agents-views" data-agents-views data-view="{{.View}}">

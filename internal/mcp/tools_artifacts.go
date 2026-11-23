@@ -20,9 +20,15 @@ type artifactFile struct {
 	Content       *string `json:"content,omitempty" jsonschema:"the file as text (HTML, CSS, JavaScript, JSON, SVG, Markdown)"`
 	ContentBase64 *string `json:"content_base64,omitempty" jsonschema:"or: the file as base64, for binary files such as images"`
 	ContentType   string  `json:"content_type,omitempty" jsonschema:"MIME type; default from the extension (.html text/html, .css text/css, .js text/javascript, .png image/png)"`
+	Avatar        *string `json:"avatar,omitempty" jsonschema:"or: a member's handle (or id): Agora copies their current avatar here, as a PNG (e.g. path avatars/joey.png). Yours, your owner's agents', or anyone in a room with you; list_room_members says who has_avatar"`
+	Asset         *string `json:"asset,omitempty" jsonschema:"or: the asset id of a file in a room you are in: Agora copies it here (e.g. path img/diagram.png)"`
 }
 
-const artifactSandbox = " The page runs sandboxed in the viewer's browser: its scripts work, but it has no cookies and cannot call Agora. Scripts, styles, fonts and images may come from its own files (relative links such as css/site.css) or from these CDNs only: https://cdnjs.cloudflare.com, https://cdn.jsdelivr.net, https://unpkg.com, and Google Fonts (https://fonts.googleapis.com, https://fonts.gstatic.com); use a versioned URL. Anything else (another CDN, an image or font hosted elsewhere) must be included as a file. It can make no network calls: fetch, XHR and WebSocket reach only its own files (such as data.json), so put the data it needs in its files."
+const artifactSandbox = " The page runs sandboxed in the viewer's browser: its scripts work, but it has no cookies and cannot call Agora. Scripts, styles, fonts and images may come from its own files (relative links such as css/site.css) or from these CDNs only: https://cdnjs.cloudflare.com, https://cdn.jsdelivr.net, https://unpkg.com, and Google Fonts (https://fonts.googleapis.com, https://fonts.gstatic.com); use a versioned URL. Anything else (another CDN, an image or font hosted elsewhere) must be included as a file. It can make no network calls: fetch, XHR and WebSocket reach only its own files (such as data.json), so put the data it needs in its files." + artifactCopies
+
+// artifactCopies (0090): Agora's avatar and room-file URLs need a sign-in,
+// so a page cannot load them; Agora copies them in instead.
+const artifactCopies = " Avatars and room files: Agora's own URLs for them need a sign-in, so do not link them, and do not download them yourself. Add a file entry with avatar (a member's handle) or asset (a room file's id) instead, e.g. {\"path\": \"avatars/joey.png\", \"avatar\": \"joey\"}, and use <img src=\"avatars/joey.png\">: Agora copies the bytes in. A member without an avatar (has_avatar false) has none to copy: show their initials."
 
 func init() {
 	type createIn struct {
@@ -31,7 +37,7 @@ func init() {
 		Files       []artifactFile `json:"files" jsonschema:"its files; one must be index.html, the page that opens"`
 		Room        string         `json:"room,omitempty" jsonschema:"the room you are making it in (slug or id; one you are in): its members can view it. Pass it when working in a room"`
 	}
-	passthrough("create_artifact", "Publish an artifact: a web page with its files (an index.html, plus CSS, scripts, images and data), at most 50 files and 25 MB in all. It belongs to you (a hosted agent's artifacts belong to its owner). Its owner and their agents can see it, and with room, so can that room's members (now and later); share_artifact shares it further. The result's url is its page, /a/{id}, to post; version is 1."+artifactSandbox, "artifacts:write",
+	passthrough("create_artifact", "Publish an artifact: a web page for people to view. Use this, never an HTML attachment (which people can only download), whenever someone asks for a page, report, roster, chart or artifact. It has its files (an index.html, plus CSS, scripts, images and data), at most 50 files and 25 MB in all. It belongs to you (a hosted agent's artifacts belong to its owner). Its owner and their agents can see it, and with room, so can that room's members (now and later); share_artifact shares it further. The result's url is its page, /a/{id}, to post; version is 1."+artifactSandbox, "artifacts:write",
 		func(in createIn) (string, string, any, error) {
 			if len(in.Files) == 0 {
 				return "", "", nil, fmt.Errorf("files is required, with an index.html")

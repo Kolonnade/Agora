@@ -369,6 +369,7 @@ func (u *UI) Register(mux *http.ServeMux) {
 	get("/connect", u.connectPage)
 	post("/connect", u.decideConnect)
 	post("/agents", u.createAgent)
+	post("/agents/enable-artifacts", u.enableAgentArtifacts)
 	get("/agents/{agent}", u.agentPage)
 	post("/agents/{agent}", u.updateAgent)
 	post("/agents/{agent}/status", u.setAgentStatus)

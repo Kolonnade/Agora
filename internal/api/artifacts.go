@@ -248,12 +248,19 @@ type artifactFileIn struct {
 	Content       *string `json:"content"`
 	ContentBase64 *string `json:"content_base64"`
 	ContentType   string  `json:"content_type"`
+	// Avatar and Asset are copies Agora makes itself (0090): a member's
+	// current avatar (handle or id), or a room file the caller can read
+	// (asset id). The bytes never pass through the caller.
+	Avatar *string `json:"avatar"`
+	Asset  *string `json:"asset"`
 }
 
 // newArtifactFile is a checked file of a create or update, ready to store.
 type newArtifactFile struct {
 	store.ArtifactFile
 	data []byte
+	// avatar or asset: a copy still to fill in (fillArtifactCopies).
+	avatar, asset string
 }
 
 // decodeArtifact reads a create or update body. Files come base64-encoded,
@@ -318,10 +325,32 @@ func readArtifactFiles(in []artifactFileIn) ([]newArtifactFile, string) {
 			return nil, fmt.Sprintf("path %q appears twice", f.Path)
 		}
 		seen[f.Path] = true
+		sources := 0
+		for _, set := range []bool{f.Content != nil, f.ContentBase64 != nil, f.Avatar != nil, f.Asset != nil} {
+			if set {
+				sources++
+			}
+		}
+		if sources > 1 {
+			return nil, fmt.Sprintf("%s: send one of content, content_base64, avatar or asset", f.Path)
+		}
+		if f.Avatar != nil || f.Asset != nil {
+			if f.ContentType != "" {
+				return nil, fmt.Sprintf("%s: a copied avatar or asset keeps its own type; leave content_type out", f.Path)
+			}
+			nf := newArtifactFile{ArtifactFile: store.ArtifactFile{Path: f.Path}}
+			if f.Avatar != nil {
+				if nf.avatar = strings.TrimPrefix(strings.TrimSpace(*f.Avatar), "@"); nf.avatar == "" {
+					return nil, fmt.Sprintf("%s: avatar is a member's handle or id", f.Path)
+				}
+			} else if nf.asset = strings.TrimSpace(*f.Asset); nf.asset == "" {
+				return nil, fmt.Sprintf("%s: asset is a room file's asset id", f.Path)
+			}
+			out = append(out, nf)
+			continue
+		}
 		var data []byte
 		switch {
-		case f.Content != nil && f.ContentBase64 != nil:
-			return nil, fmt.Sprintf("%s: send content or content_base64, not both", f.Path)
 		case f.Content != nil:
 			data = []byte(*f.Content)
 		case f.ContentBase64 != nil:
@@ -331,7 +360,7 @@ func readArtifactFiles(in []artifactFileIn) ([]newArtifactFile, string) {
 			}
 			data = b
 		default:
-			return nil, fmt.Sprintf("%s: content (text) or content_base64 is required", f.Path)
+			return nil, fmt.Sprintf("%s: content (text), content_base64, avatar (a member's handle) or asset (a room file's asset id) is required", f.Path)
 		}
 		ct := mime.TypeByExtension(path.Ext(f.Path))
 		if f.ContentType != "" {
@@ -444,6 +473,9 @@ func (a *API) createArtifact(w http.ResponseWriter, r *http.Request) {
 	files, why := readArtifactFiles(in.Files)
 	if why != "" {
 		bad(w, why)
+		return
+	}
+	if !a.fillArtifactCopies(w, r, files) {
 		return
 	}
 	list := make([]store.ArtifactFile, len(files))
@@ -586,6 +618,9 @@ func (a *API) updateArtifact(w http.ResponseWriter, r *http.Request) {
 	files, why := readArtifactFiles(in.Files)
 	if why != "" {
 		bad(w, why)
+		return
+	}
+	if !a.fillArtifactCopies(w, r, files) {
 		return
 	}
 	// The new version: the files sent, and, unless replace, the base

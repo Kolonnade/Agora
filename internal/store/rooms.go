@@ -246,7 +246,19 @@ type RoomMember struct {
 	// For an agent: who in this room may wake it ("room" or "owner"); nil
 	// falls back to the agent's mention_policy.
 	WakePolicy *string `json:"wake_policy,omitempty"`
+	// HasAvatar: the member uploaded an avatar, which an artifact can copy
+	// with {"path", "avatar": handle} (0090). A sign-in provider's picture
+	// does not count.
+	HasAvatar bool `json:"has_avatar"`
 }
+
+// UploadedAvatar reports whether a member's avatar URL is an image
+// uploaded to Agora (avatarExpr), not the sign-in provider's picture.
+func UploadedAvatar(avatarURL string) bool {
+	return len(avatarURL) > len(avatarPrefix) && avatarURL[:len(avatarPrefix)] == avatarPrefix
+}
+
+const avatarPrefix = "/api/v1/members/"
 
 // RoomMembers lists a room's members.
 func (s *Store) RoomMembers(ctx context.Context, roomID string) ([]RoomMember, error) {
@@ -259,6 +271,7 @@ func (s *Store) RoomMembers(ctx context.Context, roomID string) ([]RoomMember, e
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (RoomMember, error) {
 		var m RoomMember
 		err := r.Scan(&m.ID, &m.Subject, &m.Email, &m.Name, &m.Avatar, &m.Handle, &m.Status, &m.IsAdmin, &m.CreatedAt, &m.Kind, &m.OwnerID, &m.Role, &m.JoinedAt, &m.WakePolicy)
+		m.HasAvatar = UploadedAvatar(m.Avatar)
 		return m, err
 	})
 }
@@ -267,6 +280,16 @@ func (s *Store) RoomMembers(ctx context.Context, roomID string) ([]RoomMember, e
 func (s *Store) IsRoomMember(ctx context.Context, roomID, memberID string) (bool, error) {
 	var ok bool
 	err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM room_members WHERE room_id = $1 AND member_id = $2)`, roomID, memberID).Scan(&ok)
+	return ok, err
+}
+
+// SharesRoom reports whether members a and b are both in some active room.
+func (s *Store) SharesRoom(ctx context.Context, a, b string) (bool, error) {
+	var ok bool
+	err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM room_members x
+		JOIN room_members y ON y.room_id = x.room_id AND y.member_id = $2
+		JOIN rooms r ON r.id = x.room_id AND r.status = 'active'
+		WHERE x.member_id = $1)`, a, b).Scan(&ok)
 	return ok, err
 }
 

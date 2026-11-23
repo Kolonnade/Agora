@@ -6,7 +6,9 @@
 //            publish an artifact and check its frame is sandboxed (0075);
 //            share it with a room: a member opens it, an outsider can't (0076);
 //            it loads a script from an allowed CDN, not from elsewhere (0085);
-//            a message linking to it shows its card; the sidebar opens /a (0078)
+//            a message linking to it shows its card; the sidebar opens /a (0078);
+//            an avatar copied into an artifact renders in its frame, and the
+//            Agents page enables artifacts for agents without them (0090)
 //   phone    open a room from the menu, type, send; the page fits the
 //            screen; a stand-in on-screen keyboard (0072)
 //
@@ -498,6 +500,62 @@ try {
   await press('[data-runner-remove][open] button[type=submit]');
   check(await waitFor(`location.pathname === '/agents/runners' && document.body.textContent.includes('Runner removed.') && !${runnerRow}`, 10000),
     'after Remove the runner is gone from the list, with a notice', await ev(`location.pathname + location.search`));
+
+  // ---- avatars in an artifact (0090) ----------------------------------------
+  console.log('desktop: an artifact with an avatar copied in by Agora shows the image');
+  // The seed account sets its own avatar (a canvas drawn here), then
+  // publishes a page whose avatars/me.png is an avatar entry: Agora copies
+  // the bytes, and the sandboxed page loads them by their relative path.
+  const avatarSet = await ev(`(async () => {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const g = c.getContext('2d'); g.fillStyle = '#c33'; g.fillRect(0, 0, 64, 64); g.fillStyle = '#fff'; g.fillRect(16, 16, 32, 32);
+    const png = await new Promise(r => c.toBlob(r, 'image/png'));
+    return (await fetch('/api/v1/me/avatar', { method: 'PUT', headers: { 'Content-Type': 'image/png' }, body: png })).status;
+  })()`);
+  check(avatarSet === 200, 'the account sets its own avatar', avatarSet);
+  const avatarProbe = `
+    const report = { origin: self.origin, text: 'script ran' };
+    const img = document.getElementById('av');
+    const done = new Promise(r => { if (img.complete) r(); else { img.onload = r; img.onerror = r; } })
+      .then(() => { report.w = img.naturalWidth; report.h = img.naturalHeight; report.shown = img.getBoundingClientRect().width; });
+    addEventListener('message', ev => { if (ev.data === 'report?') done.then(() => ev.source.postMessage({ artifactReport: report }, '*')); });`;
+  const roster = await ev(`(async () => {
+    const me = await (await fetch('/api/v1/me')).json();
+    const r = await fetch('/api/v1/artifacts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+      title: 'Hackers ${stamp}', files: [
+        { path: 'index.html', content: ${JSON.stringify(`<!doctype html><h1>Hackers</h1><img id="av" src="avatars/me.png" alt="me" width="64" height="64"><script src="app.js"></script>`)} },
+        { path: 'app.js', content: ${JSON.stringify(avatarProbe)} },
+        { path: 'avatars/me.png', avatar: me.member.handle },
+      ] }) });
+    const j = await r.json();
+    return { status: r.status, id: j.artifact && j.artifact.id, png: (j.files || []).filter(f => f.path === 'avatars/me.png').map(f => f.content_type + ' ' + f.size)[0] };
+  })()`);
+  check(roster && roster.status === 201 && /^image\/png [1-9]/.test(roster.png || ''), 'an artifact with an avatar entry publishes, the avatar copied as a PNG', roster);
+  if (roster && roster.id) {
+    await go('/a/' + roster.id);
+    rep = await askFrame();
+    check(rep && rep.text === 'script ran' && rep.origin === 'null', 'the roster page runs in its sandboxed frame', rep);
+    check(rep && rep.w > 0 && rep.h > 0 && rep.shown > 0, 'the copied avatar renders in the frame', rep);
+    await shot('desktop-artifact-avatar');
+  }
+
+  // ---- enable artifacts for all my agents (0090) -----------------------------
+  console.log('desktop: the Agents page enables artifacts for agents made without them');
+  const oldAgent = await ev(`fetch('/api/v1/agents', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Old Agent', handle: 'old-${stamp}', runtime: 'claude', scopes: ['rooms:read', 'messages:write'] }) }).then(r => r.status)`);
+  check(oldAgent === 201, 'an agent without artifact scopes is created', oldAgent);
+  await go('/agents');
+  check(await waitFor(`!!document.querySelector('[data-enable-artifacts] details.confirm summary')`), 'the Agents page offers to enable artifacts', null);
+  await ev(`document.querySelector('[data-enable-artifacts] summary').scrollIntoView({ block: 'center' })`);
+  await settle();
+  await press('[data-enable-artifacts] summary');
+  check(await waitFor(`!!document.querySelector('[data-enable-artifacts] details[open] button[type=submit]')`), 'it asks to confirm', null);
+  await shot('desktop-enable-artifacts');
+  await press('[data-enable-artifacts] details[open] button[type=submit]');
+  check(await waitFor(`location.search.includes('done=artifacts') && document.body.textContent.includes('Artifacts enabled for 1 agent') && !document.querySelector('[data-enable-artifacts]')`, 10000),
+    'enabling says so, and the offer is gone', await ev(`location.pathname + location.search`));
+  const oldScopes = await ev(`fetch('/api/v1/agents/old-${stamp}').then(r => r.json()).then(j => j.agent.scopes.join(' '))`);
+  check(/artifacts:read/.test(oldScopes || '') && /artifacts:write/.test(oldScopes || ''), 'the agent now has artifacts:read and artifacts:write', oldScopes);
 
   // ---- phone -------------------------------------------------------------
   console.log('phone: open a room from the menu, type and send');

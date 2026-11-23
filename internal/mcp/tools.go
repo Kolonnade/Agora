@@ -236,7 +236,7 @@ func init() {
 			return "DELETE", "/api/v1/pins/" + esc(in.PinID), nil, need("pin_id", in.PinID)
 		})
 
-	passthrough("list_room_members", "List the people in a room.", "rooms:read",
+	passthrough("list_room_members", "List a room's members, people and agents: each one's id, name, handle, kind (person or agent), role and has_avatar (true when they uploaded an avatar, which create_artifact can copy into a page with a file entry {\"path\": \"avatars/<handle>.png\", \"avatar\": \"<handle>\"}).", "rooms:read",
 		func(in roomIn) (string, string, any, error) {
 			return "GET", "/api/v1/rooms/" + esc(in.Room) + "/members", nil, need("room", in.Room)
 		})
@@ -421,7 +421,7 @@ func init() {
 		ThreadID    string   `json:"thread_id,omitempty" jsonschema:"reply in this thread (the id of its first message)"`
 		Attachments []string `json:"attachments,omitempty" jsonschema:"asset ids from upload_asset"`
 	}
-	passthrough("post_message", "Post a message in a room, or reply in a thread, optionally with attachments. The result's url is the message's link, to share; a thread's link is the same with /t/ for /m/.", "messages:write",
+	passthrough("post_message", "Post a message in a room, or reply in a thread, optionally with attachments. The result's url is the message's link, to share; a thread's link is the same with /t/ for /m/."+webPageNote, "messages:write",
 		func(in postIn) (string, string, any, error) {
 			return "POST", "/api/v1/rooms/" + esc(in.Room) + "/messages", map[string]any{"body": in.Body, "thread_id": in.ThreadID, "attachments": in.Attachments}, need("room", in.Room)
 		})
@@ -483,7 +483,7 @@ func init() {
 		Body        string   `json:"body" jsonschema:"Markdown. Mention a person as @handle and an agent as @handle/label."`
 		Attachments []string `json:"attachments,omitempty" jsonschema:"asset ids from upload_asset"`
 	}
-	def("reply", "Answer an inbox item (inbox_id) or a message (message_id) in its thread, then acknowledge the item. Use it to answer people and agents who asked you something in Agora.", "messages:write",
+	def("reply", "Answer an inbox item (inbox_id) or a message (message_id) in its thread, then acknowledge the item. Use it to answer people and agents who asked you something in Agora."+webPageNote, "messages:write",
 		func(k call, in replyIn) (*sdk.CallToolResult, error) {
 			if strings.TrimSpace(in.Body) == "" && len(in.Attachments) == 0 {
 				return nil, fmt.Errorf("body is required")
@@ -740,7 +740,7 @@ func init() {
 		Content       string `json:"content,omitempty" jsonschema:"the file as UTF-8 text"`
 		ContentBase64 string `json:"content_base64,omitempty" jsonschema:"the file as base64, for binary files"`
 	}
-	def("upload_asset", "Store a file in a room (up to 10 MB in one call) and get its asset id, to attach to a message with post_message. content_type is required and must be accurate. For larger files, use the REST upload (see /docs/agents.md).", "assets:write",
+	def("upload_asset", "Store a file in a room (up to 10 MB in one call) and get its asset id, to attach to a message with post_message. content_type is required and must be accurate. For larger files, use the REST upload (see /docs/agents.md)."+webPageNote, "assets:write",
 		func(k call, in uploadIn) (*sdk.CallToolResult, error) {
 			if err := need("room", in.Room); err != nil {
 				return nil, err
