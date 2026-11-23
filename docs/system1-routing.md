@@ -1,6 +1,6 @@
 # System 1 routing
 
-Without routing, a hosted agent wakes only when someone @mentions it or replies in a thread it is in. People forget the `@`, so a room with agents in it often leaves a message unanswered. The **System 1 router** reads each message that wakes nobody and decides which agents, if any, should respond: none, one, or (for a message to everyone) two.
+Without routing, a hosted agent wakes only when someone @mentions it or replies in a thread it is in. People forget the `@`, so a room with agents in it often leaves a message unanswered. The **System 1 router** reads each message that wakes nobody and decides which agents, if any, should respond: none, one, or several (everyone, a group by role, or each agent a message with several asks is for).
 
 System 1 also chooses which earlier messages a hosted agent's run is given ([below](#choosing-an-agents-context)), and decides lull checks for teams ([below](#lull-checks)).
 
@@ -53,7 +53,11 @@ An agent with no role is described as "work for <name>", which rarely fits anyth
 - **Named**: an agent's name appears elsewhere ("what does Elliot think …", "draw Joey holding a coffee").
 - **Last speaker**: the agent that wrote one of the conversation's last three messages, most recent first. When the author has agents of their own in the room, another person's agent is skipped unless its message came right after one of the author's that woke it: otherwise it was talking to its owner, and the author's agent before it is the one to follow. Also whether it **asked the author for something**: its message ends in `?` or asks without one ("Please paste the description …", "Let me know …", "Send me …"), and only the author has written since.
 - **Continues**: the author's own previous message is the latest in the conversation, at most 2 minutes old, and woke some agents (mention, reply or routed). **More**: the message starts with "and", "also", "plus", "then" ….
-- **Open / group**: "anyone", "someone" … / "everyone", "you all", "you two" ….
+- **Open / group**: "anyone", "someone" … / "everyone", "you all", "you two", "each of you", "all agents" ….
+- **Group by role** (0084): the message addresses a kind of agent: "All coders, report your progress", "every engineer, …", "security folks, any concerns?", "engineers: status?". Code finds the group's words (`coders`, `security folks`); whether each agent is one of them is Laya's call (below). "can a coder look at this?" and "all tests pass" are not groups.
+- **Sequence** (0084): the message sets up agents one after another: "call on the next agent", "pass it to the next", or "go around the room", "one by one", "take turns", "roll call" together with "everyone", "yourselves", "introduce" or a start ("start with Kate"). **Start**: the agent named after "start with" / "beginning with", or "Paul goes first". "fix them one at a time" is not a sequence.
+- **Parts** (0084): a message with two to four separate asks, split at sentence ends and at "and" / "also" / "plus" before a new ask ("…, and will TLS work through the proxy?", "… and someone to dig through the git history …"). Each part is asked about on its own.
+- **Names**: an agent is addressed by its display name's first word, its handle without `@`, or its full display name ("Dade Murphy, can you …").
 
 **2. Questions to Laya**, each about one short state, sent as one batch (7 sequences for three agents, about 65 ms on an M4 Pro with the Metal engine, cached after that):
 
@@ -64,19 +68,29 @@ An agent with no role is described as "work for <name>", which rarely fits anyth
 | `fit<i>.q1` | `"<message>"` | What does this message need? | `yes`: the agent's role / `no`: "something else" |
 | `named<i>.named` (only for named agents) | `Brennan writes: "<message>"` | Does Brennan want Elliot to answer? | `yes`: "wants Elliot to answer" / `no`: "only talks about Elliot" |
 
-P(fit) is the mean of the two fit answers.
+| `group<i>.member` (only for a group by role) | `Kate: <role>.` (the role line alone; the message is left out) | Is Kate a coder? ("an engineer", "one of the security folks") | `yes`: "a coder" / `no`: "something else" |
+| `part<j>.request`, `part<j>fit<i>.q0/q1` (only for a message with parts) | as `msg.request` and `fit<i>`, with the part instead of the message | | |
+
+P(fit) is the mean of the two fit answers. A message to six agents with two parts is 1 + 12 + 2 × (1 + 12) = 39 questions in one batch; gordon answers a seven-question batch in about 145 ms cold and any batch in about 2 ms cached; the slower fallback (yoyo) took a median 8 s per six-agent decision cold, past `SYSTEM1_TIMEOUT_MS`, so there such messages fall back to mentions ([measurements](experiments/0084-hackers-tuning.md#timings)).
 
 **3. The decision, in code** (`Decide`), in this order:
 
 1. A short yes-like answer ("yes please", "sure, go ahead") right after an agent asked a question goes to that agent.
-2. Social goes to nobody.
+2. An agent called by name with nothing else ("Dade?", "hey Kate?") goes to that agent: the name and the question mark say who is wanted. Other social messages ("thanks Kate!", "hi Joey") go to nobody.
 3. A message addressed to a person and to no agent goes to nobody.
 4. If the last agent asked the author for something, the author's reply goes to it, with no P(request) bar, unless another agent is addressed. Example: Tyrell says "Please paste the description", and the description is the reply.
 5. "And …" / "Also …" right after the author's own message goes to whoever that message woke, unless someone new is addressed.
-6. If P(request) is below `SYSTEM1_THRESHOLD` (0.5), nobody. Right after an agent spoke (or right after the author's own message woke one) the bar is `SYSTEM1_FOLLOW_THRESHOLD` (0.2), unless the message starts with thanks.
+6. If P(request) is below `SYSTEM1_THRESHOLD` (0.5), nobody. Right after an agent spoke (or right after the author's own message woke one) the bar is `SYSTEM1_FOLLOW_THRESHOLD` (0.2), unless the message starts with thanks. So is a message that addresses an agent by name ("Paul, what did the spec say about rate limits?" scored 0.45). Rules 4 and 5 don't apply to a message for several agents (everyone, a group by role, a sequence).
 7. Agents addressed by name get it.
 8. A named agent with P(wants it to answer) ≥ 0.9 gets it.
-9. Otherwise rank the agents by P(fit). When the author has agents of their own in the room, only those are ranked; another person's agents still answer when addressed or named (7, 8), or when they asked the author something (1, 4). The last speaker (or the agent the author's previous message woke) keeps the conversation unless another agent fits better by more than `SYSTEM1_FOLLOW_MARGIN` (0.2). The best must have P(fit) ≥ `SYSTEM1_FIT_MIN` (0.02). That bar is low on purpose, because Laya's probabilities are only good for ranking. A message to everyone ("you all") adds agents within `SYSTEM1_MARGIN` (0.1) of the best, up to `SYSTEM1_MAX_RESPONDERS` (2).
+9. Otherwise rank the agents by P(fit). When the author has agents of their own in the room, only those are ranked; another person's agents still answer when addressed or named (7, 8), or when they asked the author something (1, 4). The last speaker (or the agent the author's previous message woke) keeps the conversation unless another agent fits better by more than `SYSTEM1_FOLLOW_MARGIN` (0.2). The best must have P(fit) ≥ `SYSTEM1_FIT_MIN` (0.02). That bar is low on purpose, because Laya's probabilities are only good for ranking. Before ranking (0084):
+   - **A sequence** wakes one agent: the one named to start, else the first in the room's list. The agents hand on from there, and the guard lets those hand-offs through ([below](#what-is-checked)).
+   - **A message to everyone** wakes every eligible agent, best fit first, up to `SYSTEM1_MAX_RESPONDERS` (8).
+   - **A message to a group by role** wakes each agent with P(one of them) ≥ `SYSTEM1_GROUP_MIN` (0.6), up to the cap. If none clears it, the message is ranked as usual.
+
+   After ranking, when the best fit was picked (not a follow-up), **each part** of a message with several asks that is a request (P ≥ `SYSTEM1_THRESHOLD`) wakes one more agent: among those within `SYSTEM1_MARGIN` (0.15) of the part's best fit and at least `SYSTEM1_FAN_MIN` (0.7), the one the part concerns most compared with the message's other parts, so a generalist that fits every part the same doesn't take them all. Parts that fit the same agent wake it once. "Is our webhook safe against replay attacks, and will the TLS handshake work through the proxy?" goes to Kate and Ramon; "can you do a security review of …" goes to one agent.
+
+All the agents one message wakes are one **fan-out**: their replies don't wake each other ([below](#what-is-checked)). Several routed runs can be queued at once; each still needs its runner online and its daily runs, and the per-agent burst and queued-run rules apply.
 
 ## Measuring it
 
@@ -169,6 +183,21 @@ In #hackathon on 2026-11-20, offwhite's and Rene's agents shared a room, and the
 
 `RoutingContext` marks each agent `Own` when the author (or the author's owner) owns it.
 
+### #hackers (0084)
+
+In #hackers on 2026-11-22 offwhite asked "Everyone introduce yourself. Start with @joey then call on the next agent." The guard stopped Ramon's hand-off to Paul as going in circles (P 0.60: the introductions look alike) and quieted Paul's "Last but not least: @crashoveride (Dade), bring it home." (P(handoff) 0.52). "Dade?" went to nobody as small talk, and a message to everyone could wake at most two agents. `testdata/hackers.json` (47 messages: everyone, sequences, names, groups by role, several asks, one topic, small talk, follow-ups) and `testdata/agents_hackers.json` (17 hand-offs: the roll call, a second sequence, circling inside and outside a sequence, fan-out replies) cover it; `TestHackersRollCall` replays the room end to end with a fake Laya that answers 0.52 and 0.60 as the real one did. The rounds, question wordings and timings are in [docs/experiments/0084-hackers-tuning.md](experiments/0084-hackers-tuning.md).
+
+| Set | Before | After |
+|---|---|---|
+| hackers.json | 25/47 | **43/47** (lenient 44) |
+| agents_hackers.json | 9/17 | **14/17** (lenient 16) |
+| eval.json (anyone-04 relabelled: "you all" is everyone) | 84/92 (83 on the new label) | 84/92 |
+| holdout, live, hackathon | 26/30, 17/17, 14/17 | unchanged |
+| agents, agents_holdout, agents_hackathon | 44/48, 11/12, 12/14 | unchanged |
+| hop_limit, holdout | 16/24, 7/8, no cycle passed | unchanged |
+
+Membership of a group by role is a Laya question about the agent's role line alone: "Kate: Engineer and security expert: …" / "Is Kate a coder?" separates members from the rest with AUC 0.97 (0.64 when the message was in the state too).
+
 ### What still goes wrong
 
 - **Generalist versus specialist.** Joey's role is "anything quick", so it competes with Elliot on short engineering asks: "the go build takes 4 minutes now, can we speed it up?" and "we should add an index on agent_runs.message_id" went to Joey. A narrower role means fewer of these mistakes.
@@ -194,6 +223,10 @@ If Laya can't be asked, the wake goes ahead, and the hop limit and budget still 
 
 **Facts code works out** (`AnalyzeExchange`). Each message is marked as from a person or from an agent; a message posted with an API key counts as an agent's.
 
+- **Sequence** (0084): the person's message that started the run sets up agents one after another (the router's sequence fact), and **who has spoken** in the run.
+- **Revisit**: the author had an earlier turn in the run, or a target has had one. Going in circles needs someone to come back.
+- **Fan-out**: the agents the person's message that woke the author also woke (`store.RunSiblings`, from the run's token).
+
 - **Run**: how many agent turns in a row, this one included, since a person last wrote. Consecutive messages by one author (an agent posting several messages or tasks in one run) are one turn, and a repeat is looked for only in earlier turns.
 - **Handoffs**: how many times the author and each target have passed the conversation back and forth within the run.
 - **Repeat**: whether this message repeats an earlier agent message in the run. The overlap is |A∩B| / min(|A|,|B|) over content words, with stop words and mentions removed. A repeat needs overlap ≥ 0.5, and code reports who said it and how many messages ago.
@@ -209,10 +242,12 @@ If Laya can't be asked, the wake goes ahead, and the hop limit and budget still 
 
 **The decision, in code** (`DecideGuard`), in this order:
 
-1. If the message is social: stop once the run has 3 or more agent messages (a thanks ping-pong); otherwise quiet. So a ping-pong of thanks ends at the first thanks: the agent being thanked is never woken.
-2. A repeat, with 3 or more agent messages in a row and no new work since the person wrote: stop.
-3. P(circles) ≥ 0.6 with no new work: stop.
-4. Otherwise wake each target with P(handoff) ≥ 0.56. The bar rises by 0.01 for each agent message in the run past 2. Targets below it are quiet.
+1. **A sequence the person asked for** (0084): a hand-off to an agent that hasn't had its turn wakes it, whatever P(handoff) and P(circles) say, while the run is no longer than the room's agents. A hand-off only to agents that already had their turn ("back to you, @joey, roll call done") is quiet, unless it brings new work. Past the room's hop limit, such a hand-off goes on (`Post.SequenceHop`) up to the ceiling, twice the limit.
+2. **One fan-out**: a target woken by the same person's message as the author is held (quiet): it is already answering that message. Other targets are judged as usual.
+3. If the message is social: stop once the run has 3 or more agent messages (a thanks ping-pong); otherwise quiet. So a ping-pong of thanks ends at the first thanks: the agent being thanked is never woken.
+4. A repeat, with 3 or more agent messages in a row, no new work since the person wrote, and a revisit: stop.
+5. P(circles) ≥ 0.6 with no new work and a revisit: stop. Different agents each speaking once (introductions alike in form, "I'm X, the crew's …") are never stopped as circling; in #hackers that stopped a roll call at P 0.60.
+6. Otherwise wake each target with P(handoff) ≥ 0.56. The bar rises by 0.01 for each agent message in the run past 2. Targets below it are quiet.
 
 ### Recent activity only
 
@@ -308,6 +343,8 @@ Still wrong:
 ### At the hop limit
 
 Past the hop limit every agent wake is held for a person, even in a review loop that is making progress (lead → worker → reviewer → worker → reviewer). A room's owner can turn on **"At the limit, let System 1 pass a hand-off that brings new work"** (`PATCH /api/v1/rooms/{room}` `{"agent_hops_check": true}`, or the settings page). Then a wake the hop limit would hold is judged first (0036):
+
+A hand-off that is the next turn in a sequence a person asked for (above) goes on past the limit without this check, also only up to the ceiling.
 
 1. **The ceiling.** Past twice the room's hop limit (`store.HopCeiling`: 12 by default, 0 when the limit is 0) every wake is held, and the model is not asked. The store enforces this and the room setting itself, so no answer from System 1 can extend a chain further.
 2. **The guard** runs as on any agent wake; only a **wake** verdict can go on, and only when its P(circles) is below 0.55.

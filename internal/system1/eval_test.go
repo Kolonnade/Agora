@@ -44,7 +44,12 @@ type evalCase struct {
 
 func loadEval(t *testing.T) (evalFile, []Situation) {
 	t.Helper()
-	b, err := os.ReadFile(evalPath())
+	return loadEvalFile(t, evalPath())
+}
+
+func loadEvalFile(t *testing.T, path string) (evalFile, []Situation) {
+	t.Helper()
+	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +166,10 @@ func evaluate(e evalFile, sits []Situation, facts []Facts, ans []Answers, set Se
 			fits := []string{}
 			for _, a := range sits[i].Agents {
 				if p, ok := d.Fit[a.Handle]; ok {
-					fits = append(fits, fmt.Sprintf("%s=%.2f", a.Handle[:1], p))
+					fits = append(fits, fmt.Sprintf("%s=%.2f", a.Handle[:min(4, len(a.Handle))], p))
+				}
+				if p, ok := d.Member[a.Handle]; ok {
+					fits = append(fits, fmt.Sprintf("m:%s=%.2f", a.Handle[:min(4, len(a.Handle))], p))
 				}
 			}
 			log(fmt.Sprintf("%s %-10s want %-15v got %-15v req=%.2f %s | %s | %q", mark, c.ID, c.Want, got, d.Request, strings.Join(fits, " "), d.Why, c.Body))
@@ -287,7 +295,7 @@ func grid() []Settings {
 				for _, mg := range []float64{0.05, 0.1, 0.2} {
 					for _, fo := range []float64{0.1, 0.2, 0.3, 0.4} {
 						for _, nm := range []float64{0.6, 0.7, 0.8, 0.9} {
-							out = append(out, Settings{Threshold: th, FollowThreshold: ft, FitMin: fm, Margin: mg, MaxResponders: 2, NamedMin: nm, FollowMargin: fo})
+							out = append(out, Settings{Threshold: th, FollowThreshold: ft, FitMin: fm, Margin: mg, MaxResponders: 8, NamedMin: nm, FollowMargin: fo})
 						}
 					}
 				}

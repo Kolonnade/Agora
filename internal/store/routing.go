@@ -253,6 +253,47 @@ func (s *Store) WakeTargets(ctx context.Context, p Post) ([]RouteAgent, error) {
 	})
 }
 
+// RunSiblings returns, for the run whose token is keyID, the other agents
+// that the same message woke, when a person wrote that message themselves
+// (not through an API key): one fan-out, such as "everyone introduce
+// yourself" routed to every agent. Their replies don't wake each other
+// (0084). Empty when the key is not a run token or an agent's message woke
+// the run.
+func (s *Store) RunSiblings(ctx context.Context, keyID string) (map[string]bool, error) {
+	if keyID == "" {
+		return nil, nil
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT DISTINCT o.agent_id::text FROM agent_runs x
+		JOIN messages t ON t.id = x.message_id
+		JOIN members a ON a.id = t.author_id
+		JOIN agent_runs o ON o.message_id = t.id
+		WHERE x.token_key_id = $1 AND a.kind = 'person' AND t.via_key_id IS NULL AND t.via_label = ''
+		  AND o.agent_id <> x.agent_id`, keyID)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, nil
+}
+
+// RoomAgentCount is how many active agents (with active owners) are in a
+// room: a sequence a person asks for ("go around the room") runs at most
+// that many turns.
+func (s *Store) RoomAgentCount(ctx context.Context, roomID string) (int, error) {
+	var n int
+	err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM members m JOIN agents g ON g.member_id = m.id
+		JOIN members o ON o.id = m.owner_id JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $1
+		WHERE m.status = 'active' AND o.status = 'active'`, roomID).Scan(&n)
+	return n, err
+}
+
 // ConversationTail returns the latest messages of a conversation, oldest
 // first: a thread (its root first) or the room's top level.
 func (s *Store) ConversationTail(ctx context.Context, roomID, threadID string, limit int) ([]Message, error) {

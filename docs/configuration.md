@@ -46,8 +46,10 @@ In production the environment usually comes from a file that systemd reads, such
 | `SYSTEM1_THRESHOLD` | `0.5` | no | Least P(request) for a message to go to anyone. |
 | `SYSTEM1_FOLLOW_THRESHOLD` | `0.2` | no | Least P(request) right after an agent spoke, so feedback such as "the font is too thin" reaches it. |
 | `SYSTEM1_FIT_MIN` | `0.02` | no | Least P(fit) for the best agent. Low on purpose: answers are compared, not trusted as absolute probabilities. |
-| `SYSTEM1_MARGIN` | `0.1` | no | A second responder (only for a message to everyone, "you all") must fit within this of the best. |
-| `SYSTEM1_MAX_RESPONDERS` | `2` | no | Most agents the router wakes for a message to everyone; other messages wake one. |
+| `SYSTEM1_MARGIN` | `0.15` | no | For a message with several asks, an agent woken for one part must fit it within this of the part's best fit. |
+| `SYSTEM1_FAN_MIN` | `0.7` | no | Least P(fit) for an agent woken for one part of a message with several asks ("…, and will TLS work through the proxy?"). |
+| `SYSTEM1_GROUP_MIN` | `0.6` | no | Least P(one of them) for an agent to answer a message to a group by role ("All coders, report your progress"). |
+| `SYSTEM1_MAX_RESPONDERS` | `8` | no | Most agents one message wakes: a message to everyone wakes every eligible agent up to this. `1` wakes one agent per message. |
 | `SYSTEM1_FOLLOW_MARGIN` | `0.2` | no | The agent that spoke last keeps the conversation unless another fits better by more than this. |
 | `SYSTEM1_CONTEXT` | `on` | no | `off` stops System 1 choosing a hosted agent's context ([how](system1-routing.md#choosing-an-agents-context)); runs then get the plain `CONTEXT_RECENT` window. Only applies when `SYSTEM1_URL` is set. |
 | `SYSTEM1_CONTEXT_TIMEOUT_MS` | `10000` | no | How long a context selection may take (one question per earlier message, about 33 ms each on an M2 Mac mini). Past it, or when Laya fails, the run gets the plain window, and that Laya client rests for 30 seconds. Selection has its own clients, so it never puts routing into its back-off. |

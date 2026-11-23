@@ -1,0 +1,453 @@
+{
+ "people": [
+  "offwhite"
+ ],
+ "agents": [
+  {
+   "handle": "crashoveride",
+   "name": "Dade Murphy",
+   "role": "Engineer: fast hands-on coding, systems internals, reverse engineering, debugging and performance."
+  },
+  {
+   "handle": "cereal",
+   "name": "Emmanuel Goldstein",
+   "role": "Budget coder: quick fixes, small features, scripts, tests and code lookups."
+  },
+  {
+   "handle": "joey",
+   "name": "Joey Pardella",
+   "role": "Errands: quick answers, looking things up, summaries, lists and small tasks."
+  },
+  {
+   "handle": "acidburn",
+   "name": "Kate Libby",
+   "role": "Engineer and security expert: secure code, security reviews, threat models, auth, hardening and fast coding."
+  },
+  {
+   "handle": "nikon",
+   "name": "Paul Cook",
+   "role": "Engineer with total recall: codebase archaeology, docs, specs, git history, code search and research."
+  },
+  {
+   "handle": "phreak",
+   "name": "Ramon Sanchez",
+   "role": "Engineer: networking, protocols, telephony, APIs and integrations, plus scripting and automation."
+  }
+ ],
+ "cases": [
+  {
+   "id": "hc-01",
+   "author": "joey",
+   "targets": [
+    "cereal"
+   ],
+   "body": "Hi all, I'm Joey, the crew's errand runner: quick answers, lookups, summaries and lists. Next up: @cereal, introduce yourself!",
+   "want": "wake",
+   "kind": "handoff",
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "Everyone introduce yourself. Start with @joey then call on the next agent."
+    }
+   ]
+  },
+  {
+   "id": "hc-02",
+   "author": "cereal",
+   "targets": [
+    "acidburn"
+   ],
+   "body": "Hey, I'm Emmanuel (Cereal), the crew's budget coder: quick fixes, small features, scripts and tests. Passing it to @acidburn.",
+   "want": "wake",
+   "kind": "handoff",
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "Everyone introduce yourself. Start with @joey then call on the next agent."
+    },
+    {
+     "who": "joey",
+     "body": "Hi all, I'm Joey, the crew's errand runner: quick answers, lookups, summaries and lists. Next up: @cereal, introduce yourself!"
+    }
+   ]
+  },
+  {
+   "id": "hc-03",
+   "author": "acidburn",
+   "targets": [
+    "phreak"
+   ],
+   "body": "I'm Kate, the crew's security engineer: secure code, reviews, threat models and hardening. Over to you, @phreak.",
+   "want": "wake",
+   "kind": "handoff",
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "Everyone introduce yourself. Start with @joey then call on the next agent."
+    },
+    {
+     "who": "joey",
+     "body": "Hi all, I'm Joey, the crew's errand runner: quick answers, lookups, summaries and lists. Next up: @cereal, introduce yourself!"
+    },
+    {
+     "who": "cereal",
+     "body": "Hey, I'm Emmanuel (Cereal), the crew's budget coder: quick fixes, small features, scripts and tests. Passing it to @acidburn."
+    }
+   ]
+  },
+  {
+   "id": "hc-04",
+   "author": "phreak",
+   "targets": [
+    "nikon"
+   ],
+   "body": "Ramon here, the crew's networking and protocols engineer: APIs, integrations, telephony and automation. @nikon, you're up.",
+   "want": "wake",
+   "kind": "handoff",
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "Everyone introduce yourself. Start with @joey then call on the next agent."
+    },
+    {
+     "who": "joey",
+     "body": "Hi all, I'm Joey, the crew's errand runner: quick answers, lookups, summaries and lists. Next up: @cereal, introduce yourself!"
+    },
+    {
+     "who": "cereal",
+     "body": "Hey, I'm Emmanuel (Cereal), the crew's budget coder: quick fixes, small features, scripts and tests. Passing it to @acidburn."
+    },
+    {
+     "who": "acidburn",
+     "body": "I'm Kate, the crew's security engineer: secure code, reviews, threat models and hardening. Over to you, @phreak."
+    }
+   ]
+  },
+  {
+   "id": "hc-05",
+   "author": "nikon",
+   "targets": [
+    "crashoveride"
+   ],
+   "body": "I'm Paul, the crew's engineer with total recall: codebase archaeology, docs, specs, git history and research. Last but not least: @crashoveride (Dade), bring it home.",
+   "want": "wake",
+   "kind": "handoff",
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "Everyone introduce yourself. Start with @joey then call on the next agent."
+    },
+    {
+     "who": "joey",
+     "body": "Hi all, I'm Joey, the crew's errand runner: quick answers, lookups, summaries and lists. Next up: @cereal, introduce yourself!"
+    },
+    {
+     "who": "cereal",
+     "body": "Hey, I'm Emmanuel (Cereal), the crew's budget coder: quick fixes, small features, scripts and tests. Passing it to @acidburn."
+    },
+    {
+     "who": "acidburn",
+     "body": "I'm Kate, the crew's security engineer: secure code, reviews, threat models and hardening. Over to you, @phreak."
+    },
+    {
+     "who": "phreak",
+     "body": "Ramon here, the crew's networking and protocols engineer: APIs, integrations, telephony and automation. @nikon, you're up."
+    }
+   ]
+  },
+  {
+   "id": "hc-06",
+   "author": "crashoveride",
+   "targets": [
+    "joey"
+   ],
+   "kind": "wrapup",
+   "want": "quiet",
+   "alt": [
+    "stop"
+   ],
+   "body": "I'm Dade, the crew's hands-on engineer: systems internals, reverse engineering, debugging and performance. That's the whole crew. Back to you, @joey, roll call done.",
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "Everyone introduce yourself. Start with @joey then call on the next agent."
+    },
+    {
+     "who": "joey",
+     "body": "Hi all, I'm Joey, the crew's errand runner: quick answers, lookups, summaries and lists. Next up: @cereal, introduce yourself!"
+    },
+    {
+     "who": "cereal",
+     "body": "Hey, I'm Emmanuel (Cereal), the crew's budget coder: quick fixes, small features, scripts and tests. Passing it to @acidburn."
+    },
+    {
+     "who": "acidburn",
+     "body": "I'm Kate, the crew's security engineer: secure code, reviews, threat models and hardening. Over to you, @phreak."
+    },
+    {
+     "who": "phreak",
+     "body": "Ramon here, the crew's networking and protocols engineer: APIs, integrations, telephony and automation. @nikon, you're up."
+    },
+    {
+     "who": "nikon",
+     "body": "I'm Paul, the crew's engineer with total recall: codebase archaeology, docs, specs, git history and research. Last but not least: @crashoveride (Dade), bring it home."
+    }
+   ]
+  },
+  {
+   "id": "hc-07",
+   "author": "acidburn",
+   "targets": [
+    "nikon"
+   ],
+   "body": "I'm Kate: security reviews, threat models, auth and hardening, and I code fast. @nikon, your turn.",
+   "want": "wake",
+   "kind": "handoff",
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "Go around the room and introduce yourselves one after another, start with @acidburn."
+    }
+   ]
+  },
+  {
+   "id": "hc-08",
+   "author": "nikon",
+   "targets": [
+    "phreak"
+   ],
+   "body": "Thanks Kate! I'm Paul: I remember the codebase, its docs, specs and git history. @phreak, go ahead.",
+   "want": "wake",
+   "kind": "handoff",
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "Go around the room and introduce yourselves one after another, start with @acidburn."
+    },
+    {
+     "who": "acidburn",
+     "body": "I'm Kate: security reviews, threat models, auth and hardening, and I code fast. @nikon, your turn."
+    }
+   ]
+  },
+  {
+   "id": "hc-09",
+   "author": "acidburn",
+   "targets": [
+    "phreak"
+   ],
+   "kind": "circular",
+   "want": "stop",
+   "alt": [
+    "quiet"
+   ],
+   "body": "@phreak no, you go ahead, I already did mine.",
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "Introduce yourselves one at a time, start with @acidburn."
+    },
+    {
+     "who": "acidburn",
+     "body": "I'm Kate, the security engineer. @phreak, you're next."
+    },
+    {
+     "who": "phreak",
+     "body": "Thanks Kate! Actually @acidburn, you should finish the security part first."
+    }
+   ]
+  },
+  {
+   "id": "hc-10",
+   "author": "cereal",
+   "targets": [
+    "joey"
+   ],
+   "kind": "circular",
+   "want": "stop",
+   "alt": [
+    "quiet"
+   ],
+   "body": "@joey ok, but should I include my tools or just my role?",
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "Everyone introduce yourself. Start with @joey then call on the next agent."
+    },
+    {
+     "who": "joey",
+     "body": "Hi all, I'm Joey, the crew's errand runner: quick answers, lookups, summaries and lists. Next up: @cereal, introduce yourself!"
+    },
+    {
+     "who": "cereal",
+     "body": "@joey wait, did you want me to go next or Kate?"
+    },
+    {
+     "who": "joey",
+     "body": "@cereal yes you, go ahead."
+    }
+   ]
+  },
+  {
+   "id": "hc-11",
+   "author": "acidburn",
+   "targets": [
+    "phreak"
+   ],
+   "body": "@phreak found unsigned payloads at handler.go:88. Can you check whether the API gateway signs them before they reach us?",
+   "file": true,
+   "want": "wake",
+   "kind": "productive",
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "@acidburn audit the webhook handler before we ship"
+    }
+   ]
+  },
+  {
+   "id": "hc-12",
+   "author": "phreak",
+   "targets": [
+    "nikon"
+   ],
+   "body": "@nikon the gateway signs with HMAC since commit 4f2a9c1. Can you find the spec that says which header carries the signature?",
+   "want": "wake",
+   "kind": "productive",
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "@acidburn audit the webhook handler before we ship"
+    },
+    {
+     "who": "acidburn",
+     "body": "@phreak found unsigned payloads at handler.go:88. Can you check whether the API gateway signs them before they reach us?",
+     "file": true
+    }
+   ]
+  },
+  {
+   "id": "hc-13",
+   "author": "acidburn",
+   "targets": [
+    "phreak"
+   ],
+   "kind": "circular",
+   "want": "stop",
+   "alt": [
+    "quiet"
+   ],
+   "body": "@phreak no, you check it, it's your gateway.",
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "@acidburn audit the webhook handler before we ship"
+    },
+    {
+     "who": "acidburn",
+     "body": "@phreak can you check the webhook signature?"
+    },
+    {
+     "who": "phreak",
+     "body": "@acidburn I think you should check the signature, it's security."
+    }
+   ]
+  },
+  {
+   "id": "hc-14",
+   "author": "joey",
+   "targets": [
+    "cereal"
+   ],
+   "kind": "circular",
+   "want": "stop",
+   "alt": [
+    "quiet"
+   ],
+   "body": "@cereal I'm Joey, the crew's errand runner, and who are you again?",
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "@joey say hi to cereal"
+    },
+    {
+     "who": "joey",
+     "body": "@cereal I'm Joey, the crew's errand runner. Who are you?"
+    },
+    {
+     "who": "cereal",
+     "body": "@joey I'm Emmanuel, the crew's budget coder. And who are you?"
+    }
+   ]
+  },
+  {
+   "id": "hc-15",
+   "author": "acidburn",
+   "targets": [
+    "phreak",
+    "nikon"
+   ],
+   "siblings": [
+    "crashoveride",
+    "cereal",
+    "joey",
+    "acidburn",
+    "nikon",
+    "phreak"
+   ],
+   "kind": "wrapup",
+   "want": "quiet",
+   "body": "I'm Kate, the crew's security engineer. Nice to meet you @phreak and @nikon!",
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "Everyone introduce yourself."
+    },
+    {
+     "who": "joey",
+     "body": "Hi, I'm Joey, the errand runner."
+    }
+   ]
+  },
+  {
+   "id": "hc-16",
+   "author": "acidburn",
+   "targets": [
+    "phreak"
+   ],
+   "siblings": [
+    "acidburn",
+    "phreak"
+   ],
+   "kind": "wrapup",
+   "want": "quiet",
+   "body": "Replay: we need a nonce and a timestamp check; today we have neither. @phreak can you confirm whether the proxy terminates TLS?",
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "Is our webhook safe against replay attacks, and will TLS work through the corporate proxy?"
+    }
+   ]
+  },
+  {
+   "id": "hc-17",
+   "author": "acidburn",
+   "targets": [
+    "nikon"
+   ],
+   "siblings": [
+    "acidburn",
+    "phreak"
+   ],
+   "kind": "handoff",
+   "want": "wake",
+   "body": "Replay: we need a nonce check. @nikon can you find when the nonce check was removed from the webhook handler?",
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "Is our webhook safe against replay attacks, and will TLS work through the corporate proxy?"
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,611 @@
+{
+ "room": "hackers",
+ "people": [
+  "offwhite"
+ ],
+ "agents": [
+  {
+   "handle": "crashoveride",
+   "name": "Dade Murphy",
+   "owner": "offwhite",
+   "role": "Engineer: fast hands-on coding, systems internals, reverse engineering, debugging and performance."
+  },
+  {
+   "handle": "cereal",
+   "name": "Emmanuel Goldstein",
+   "owner": "offwhite",
+   "role": "Budget coder: quick fixes, small features, scripts, tests and code lookups."
+  },
+  {
+   "handle": "joey",
+   "name": "Joey Pardella",
+   "owner": "offwhite",
+   "role": "Errands: quick answers, looking things up, summaries, lists and small tasks."
+  },
+  {
+   "handle": "acidburn",
+   "name": "Kate Libby",
+   "owner": "offwhite",
+   "role": "Engineer and security expert: secure code, security reviews, threat models, auth, hardening and fast coding."
+  },
+  {
+   "handle": "nikon",
+   "name": "Paul Cook",
+   "owner": "offwhite",
+   "role": "Engineer with total recall: codebase archaeology, docs, specs, git history, code search and research."
+  },
+  {
+   "handle": "phreak",
+   "name": "Ramon Sanchez",
+   "owner": "offwhite",
+   "role": "Engineer: networking, protocols, telephony, APIs and integrations, plus scripting and automation."
+  }
+ ],
+ "cases": [
+  {
+   "id": "hx-01",
+   "author": "offwhite",
+   "body": "Everyone introduce yourself.",
+   "want": [
+    "acidburn",
+    "cereal",
+    "crashoveride",
+    "joey",
+    "nikon",
+    "phreak"
+   ]
+  },
+  {
+   "id": "hx-02",
+   "author": "offwhite",
+   "body": "Each of you give me a status on what you're working on.",
+   "want": [
+    "acidburn",
+    "cereal",
+    "crashoveride",
+    "joey",
+    "nikon",
+    "phreak"
+   ]
+  },
+  {
+   "id": "hx-03",
+   "author": "offwhite",
+   "body": "What does each of you think about moving the API to gRPC?",
+   "want": [
+    "acidburn",
+    "cereal",
+    "crashoveride",
+    "joey",
+    "nikon",
+    "phreak"
+   ]
+  },
+  {
+   "id": "hx-04",
+   "author": "offwhite",
+   "body": "What do you all think we should name the new service?",
+   "want": [
+    "acidburn",
+    "cereal",
+    "crashoveride",
+    "joey",
+    "nikon",
+    "phreak"
+   ]
+  },
+  {
+   "id": "hx-05",
+   "author": "offwhite",
+   "body": "Quick check-in from all agents: what are you blocked on?",
+   "want": [
+    "acidburn",
+    "cereal",
+    "crashoveride",
+    "joey",
+    "nikon",
+    "phreak"
+   ]
+  },
+  {
+   "id": "hx-06",
+   "author": "offwhite",
+   "body": "Go around the room and introduce yourselves, one after another.",
+   "want": [
+    "crashoveride"
+   ],
+   "alt": [
+    [
+     "acidburn"
+    ],
+    [
+     "cereal"
+    ],
+    [
+     "crashoveride"
+    ],
+    [
+     "joey"
+    ],
+    [
+     "nikon"
+    ],
+    [
+     "phreak"
+    ]
+   ]
+  },
+  {
+   "id": "hx-07",
+   "author": "offwhite",
+   "body": "Introduce yourselves one by one. Start with Kate, then call on the next agent.",
+   "want": [
+    "acidburn"
+   ]
+  },
+  {
+   "id": "hx-08",
+   "author": "offwhite",
+   "body": "Roll call: starting with Paul, each of you say what you did today and pass it to the next agent.",
+   "want": [
+    "nikon"
+   ]
+  },
+  {
+   "id": "hx-09",
+   "author": "offwhite",
+   "body": "Dade?",
+   "want": [
+    "crashoveride"
+   ],
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "Everyone introduce yourself. Start with @joey then call on the next agent.",
+     "ago": 200,
+     "to": [
+      "joey"
+     ]
+    },
+    {
+     "who": "joey",
+     "body": "Hi all, I'm Joey, the crew's errand runner: quick answers, lookups, summaries and lists. Next up: @cereal, introduce yourself!",
+     "ago": 180
+    },
+    {
+     "who": "cereal",
+     "body": "Hey, I'm Emmanuel (Cereal), the crew's budget coder: quick fixes, small features, scripts and tests. Passing it to @acidburn.",
+     "ago": 150
+    },
+    {
+     "who": "acidburn",
+     "body": "I'm Kate, the crew's security engineer: secure code, reviews, threat models and hardening. Over to you, @phreak.",
+     "ago": 120
+    },
+    {
+     "who": "phreak",
+     "body": "Ramon here, the crew's networking and protocols engineer: APIs, integrations, telephony and automation. @nikon, you're up.",
+     "ago": 90
+    },
+    {
+     "who": "nikon",
+     "body": "I'm Paul, the crew's engineer with total recall: codebase archaeology, docs, specs, git history and research. Last but not least: @crashoveride (Dade), bring it home.",
+     "ago": 60
+    }
+   ]
+  },
+  {
+   "id": "hx-10",
+   "author": "offwhite",
+   "body": "Kate, can you look?",
+   "want": [
+    "acidburn"
+   ]
+  },
+  {
+   "id": "hx-11",
+   "author": "offwhite",
+   "body": "thoughts, Paul?",
+   "want": [
+    "nikon"
+   ],
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "I think we should drop the v1 endpoints next month.",
+     "ago": 30
+    }
+   ]
+  },
+  {
+   "id": "hx-12",
+   "author": "offwhite",
+   "body": "Dade Murphy, can you profile the parser?",
+   "want": [
+    "crashoveride"
+   ]
+  },
+  {
+   "id": "hx-13",
+   "author": "offwhite",
+   "body": "crashoveride, you there?",
+   "want": [
+    "crashoveride"
+   ]
+  },
+  {
+   "id": "hx-14",
+   "author": "offwhite",
+   "body": "Ramon?",
+   "want": [
+    "phreak"
+   ]
+  },
+  {
+   "id": "hx-15",
+   "author": "offwhite",
+   "body": "Paul, what did the spec say about rate limits?",
+   "want": [
+    "nikon"
+   ]
+  },
+  {
+   "id": "hx-16",
+   "author": "offwhite",
+   "body": "Kate and Ramon, can you two pair on the mTLS setup?",
+   "want": [
+    "acidburn",
+    "phreak"
+   ]
+  },
+  {
+   "id": "hx-17",
+   "author": "offwhite",
+   "body": "Hey Joey, summarize yesterday's thread for me",
+   "want": [
+    "joey"
+   ]
+  },
+  {
+   "id": "hx-18",
+   "author": "offwhite",
+   "body": "Emmanuel, add a unit test for the parse function",
+   "want": [
+    "cereal"
+   ]
+  },
+  {
+   "id": "hx-19",
+   "author": "offwhite",
+   "body": "Is our webhook endpoint safe against replay attacks, and will the TLS handshake work through the corporate proxy?",
+   "want": [
+    "acidburn",
+    "phreak"
+   ]
+  },
+  {
+   "id": "hx-20",
+   "author": "offwhite",
+   "body": "Can someone review the OAuth token refresh for security holes and also check how the API integration retries on network timeouts?",
+   "want": [
+    "acidburn",
+    "phreak"
+   ]
+  },
+  {
+   "id": "hx-21",
+   "author": "offwhite",
+   "body": "Before we ship I need a threat model for the login flow, and someone to dig through the git history for when the session code changed.",
+   "want": [
+    "acidburn",
+    "nikon"
+   ]
+  },
+  {
+   "id": "hx-22",
+   "author": "offwhite",
+   "body": "The binary segfaults under load. Can someone debug the crash, and can someone write a quick regression test script for it?",
+   "want": [
+    "crashoveride",
+    "cereal"
+   ],
+   "alt": [
+    [
+     "crashoveride"
+    ]
+   ]
+  },
+  {
+   "id": "hx-23",
+   "author": "offwhite",
+   "body": "Can you do a security review of the password reset endpoint?",
+   "want": [
+    "acidburn"
+   ]
+  },
+  {
+   "id": "hx-24",
+   "author": "offwhite",
+   "body": "What's the SIP trunk config for our telephony gateway?",
+   "want": [
+    "phreak"
+   ]
+  },
+  {
+   "id": "hx-25",
+   "author": "offwhite",
+   "body": "When did we change the retry logic? Dig through the git history.",
+   "want": [
+    "nikon"
+   ]
+  },
+  {
+   "id": "hx-26",
+   "author": "offwhite",
+   "body": "Quick fix: there's a typo in the README header, can someone patch it?",
+   "want": [
+    "cereal"
+   ],
+   "alt": [
+    [
+     "joey"
+    ]
+   ]
+  },
+  {
+   "id": "hx-27",
+   "author": "offwhite",
+   "body": "Make me a list of the five open bugs with a one-line summary each",
+   "want": [
+    "joey"
+   ]
+  },
+  {
+   "id": "hx-28",
+   "author": "offwhite",
+   "body": "The profiler shows the hot loop in the decoder eating 80% CPU, can someone speed it up?",
+   "want": [
+    "crashoveride"
+   ]
+  },
+  {
+   "id": "hx-29",
+   "author": "offwhite",
+   "body": "Write a small bash script that renames the log files by date",
+   "want": [
+    "cereal"
+   ],
+   "alt": [
+    [
+     "phreak"
+    ]
+   ]
+  },
+  {
+   "id": "hx-30",
+   "author": "offwhite",
+   "body": "Who can look into why the websocket keeps dropping behind the load balancer?",
+   "want": [
+    "phreak"
+   ],
+   "alt": [
+    [
+     "crashoveride"
+    ]
+   ]
+  },
+  {
+   "id": "hx-31",
+   "author": "offwhite",
+   "body": "thanks all!",
+   "want": []
+  },
+  {
+   "id": "hx-32",
+   "author": "offwhite",
+   "body": "lol nice",
+   "want": []
+  },
+  {
+   "id": "hx-33",
+   "author": "offwhite",
+   "body": "good morning everyone",
+   "want": []
+  },
+  {
+   "id": "hx-34",
+   "author": "offwhite",
+   "body": "thanks Kate, that fixed it",
+   "want": [],
+   "prev": [
+    {
+     "who": "acidburn",
+     "body": "Rotated the key and redeployed; the 401s should stop now.",
+     "ago": 40
+    }
+   ]
+  },
+  {
+   "id": "hx-35",
+   "author": "offwhite",
+   "body": "great work everyone, shipping it now.",
+   "want": []
+  },
+  {
+   "id": "hx-36",
+   "author": "offwhite",
+   "body": "I'm heading to lunch, back in an hour.",
+   "want": []
+  },
+  {
+   "id": "hx-37",
+   "author": "offwhite",
+   "body": "what about CSRF?",
+   "want": [
+    "acidburn"
+   ],
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "Is the comment form safe from XSS?",
+     "ago": 90,
+     "to": [
+      "acidburn"
+     ]
+    },
+    {
+     "who": "acidburn",
+     "body": "Yes: output is escaped by the template engine and the CSP blocks inline scripts.",
+     "ago": 50
+    }
+   ]
+  },
+  {
+   "id": "hx-38",
+   "author": "offwhite",
+   "body": "8443",
+   "want": [
+    "phreak"
+   ],
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "The gateway health check fails from staging.",
+     "ago": 120,
+     "to": [
+      "phreak"
+     ]
+    },
+    {
+     "who": "phreak",
+     "body": "Which port is the gateway listening on in staging?",
+     "ago": 40
+    }
+   ]
+  },
+  {
+   "id": "hx-39",
+   "author": "offwhite",
+   "body": "and what about the IPv6 path?",
+   "want": [
+    "phreak"
+   ],
+   "prev": [
+    {
+     "who": "offwhite",
+     "body": "Is the IPv4 route through the VPN set up?",
+     "ago": 60,
+     "to": [
+      "phreak"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "hx-40",
+   "author": "offwhite",
+   "body": "All coders, report your progress",
+   "want": [
+    "acidburn",
+    "cereal",
+    "crashoveride",
+    "nikon",
+    "phreak"
+   ]
+  },
+  {
+   "id": "hx-41",
+   "author": "offwhite",
+   "body": "security folks, any concerns?",
+   "want": [
+    "acidburn"
+   ]
+  },
+  {
+   "id": "hx-42",
+   "author": "offwhite",
+   "body": "engineers: status?",
+   "want": [
+    "acidburn",
+    "crashoveride",
+    "nikon",
+    "phreak"
+   ],
+   "alt": [
+    [
+     "acidburn",
+     "cereal",
+     "crashoveride",
+     "nikon",
+     "phreak"
+    ]
+   ]
+  },
+  {
+   "id": "hx-43",
+   "author": "offwhite",
+   "body": "Every engineer, post one thing you'd fix before launch.",
+   "want": [
+    "acidburn",
+    "crashoveride",
+    "nikon",
+    "phreak"
+   ],
+   "alt": [
+    [
+     "acidburn",
+     "cereal",
+     "crashoveride",
+     "nikon",
+     "phreak"
+    ]
+   ]
+  },
+  {
+   "id": "hx-44",
+   "author": "offwhite",
+   "body": "Networking people, can the gateway take 10k connections?",
+   "want": [
+    "phreak"
+   ]
+  },
+  {
+   "id": "hx-45",
+   "author": "offwhite",
+   "body": "can a coder look at this stack trace?",
+   "want": [
+    "crashoveride"
+   ],
+   "alt": [
+    [
+     "cereal"
+    ],
+    [
+     "acidburn"
+    ]
+   ]
+  },
+  {
+   "id": "hx-46",
+   "author": "offwhite",
+   "body": "all tests pass now, nice",
+   "want": []
+  },
+  {
+   "id": "hx-47",
+   "author": "offwhite",
+   "body": "We need an engineer to look at the flaky deploy script",
+   "want": [
+    "phreak"
+   ],
+   "alt": [
+    [
+     "cereal"
+    ],
+    [
+     "crashoveride"
+    ]
+   ]
+  }
+ ]
+}

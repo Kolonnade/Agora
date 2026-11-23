@@ -3,6 +3,7 @@ package system1
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -39,6 +40,13 @@ type Exchange struct {
 	Artifact bool
 	Targets  []Agent // the agents it would wake
 	Prev     []Turn  // the conversation's latest messages, oldest first
+	// Siblings are the agents (by id) that the person's message which woke
+	// this author also woke: one fan-out. They are already answering that
+	// message, so the author's reply doesn't wake them again.
+	Siblings map[string]bool
+	// RoomAgents is how many agents are in the room (0 when unknown): a
+	// sequence a person asked for runs at most that many turns.
+	RoomAgents int
 }
 
 // ExchangeFacts are what code works out about an exchange.
@@ -62,6 +70,30 @@ type ExchangeFacts struct {
 	NewArtifact bool
 	// Social: the message is only thanks, agreement or a reaction.
 	Social bool
+	// Chain: the person's message that started the run sets up a sequence
+	// of agents ("go around the room", "start with @joey then call on the
+	// next agent"), and an agent wrote this one.
+	Chain bool
+	// Spoken are the agents (by id, else first name) with a turn in the
+	// run, this author included.
+	Spoken map[string]bool
+	// Revisit: the author had an earlier turn in the run, or a target has
+	// had one. Going in circles needs someone to come back; a run of
+	// different agents each speaking once (a roll call) can't be circling.
+	Revisit bool
+}
+
+// spokenKey identifies an author in ExchangeFacts.Spoken.
+func spokenKey(id, name string) string {
+	if id != "" {
+		return id
+	}
+	return "name:" + strings.ToLower(firstName(name))
+}
+
+// HasSpoken reports whether agent a had a turn in the run.
+func (f ExchangeFacts) HasSpoken(a Agent) bool {
+	return f.Spoken[spokenKey(a.ID, a.Name)] || f.Spoken[spokenKey("", a.Name)]
 }
 
 // GuardSettings tune DecideGuard. Zero values take the defaults.
@@ -112,6 +144,9 @@ type GuardDecision struct {
 	Why     string
 	Handoff map[string]float64 // P(handoff) by target handle
 	Circles float64            // P(circles), -1 when not asked
+	// Sequence: the wake is the next step of a sequence a person asked
+	// for; the hop limit lets it through up to the ceiling.
+	Sequence bool
 }
 
 var (
@@ -199,6 +234,28 @@ func AnalyzeExchange(x Exchange, set GuardSettings) ExchangeFacts {
 		if t.Artifact || HasArtifact(t.Body) {
 			f.NewArtifact = true
 		}
+	}
+	// The sequence a person asked for, and who has spoken in it.
+	f.Chain = x.Agent && start > 0 && ChainInstruction(x.Prev[start-1].Body)
+	f.Spoken = map[string]bool{}
+	for i, t := range run {
+		if !t.Agent {
+			continue
+		}
+		f.Spoken[spokenKey(t.AuthorID, t.Author)] = true
+		f.Spoken[spokenKey("", t.Author)] = true
+		if turnOf[i] != cur && same(t, x.AuthorID, x.Author) {
+			f.Revisit = true
+		}
+		for _, tg := range x.Targets {
+			if same(t, tg.ID, tg.Name) {
+				f.Revisit = true
+			}
+		}
+	}
+	if x.Agent {
+		f.Spoken[spokenKey(x.AuthorID, x.Author)] = true
+		f.Spoken[spokenKey("", x.Author)] = true
 	}
 	// Handoffs between the author and each target: alternations in the run.
 	for _, tg := range x.Targets {
@@ -444,16 +501,62 @@ func DecideGuard(x Exchange, f ExchangeFacts, ans Answers, set GuardSettings) Gu
 			d.Handoff[t.Handle] = a.P("handoff")
 		}
 	}
+	// A sequence the person asked for ("start with @joey then call on the
+	// next agent"): a hand-off to an agent that hasn't had its turn yet is
+	// the next step, at most one turn per agent in the room. An agent that
+	// already spoke is judged as usual, so the sequence can't loop.
+	most := x.RoomAgents
+	if most <= 0 {
+		most = DefaultSettings.MaxResponders
+	}
+	if f.Chain && f.AgentRun <= most {
+		var next []string
+		for _, t := range x.Targets {
+			if !f.HasSpoken(t) && !NoAction(handoffText(x.Body, t)) {
+				next = append(next, t.ID)
+			}
+		}
+		if len(next) > 0 {
+			for _, t := range x.Targets {
+				if !slices.Contains(next, t.ID) {
+					d.Hold[t.ID] = true
+				}
+			}
+			d.Verdict, d.Why, d.Sequence = Wake, "the next turn in the sequence "+firstName(f.Person)+" asked for", true
+			return d
+		}
+		// Every target has had its turn: the sequence doesn't go round
+		// again ("back to you, @joey, roll call done"), unless new work
+		// comes with it.
+		if !f.NewArtifact {
+			return holdAll(Quiet, "everyone it names has had a turn in the sequence "+firstName(f.Person)+" asked for")
+		}
+	}
+	// One fan-out: agents woken by the same person's message don't wake
+	// each other; they are all answering it already.
+	sib := 0
+	for _, t := range x.Targets {
+		if x.Siblings[t.ID] {
+			d.Hold[t.ID] = true
+			sib++
+		}
+	}
+	if sib > 0 && sib == len(x.Targets) {
+		d.Verdict, d.Why = Quiet, "already answering the same message"
+		return d
+	}
 	if f.Social {
 		if f.AgentRun >= 3 {
 			return holdAll(Stop, "going in circles: thanks and agreement back and forth")
 		}
 		return holdAll(Quiet, "only thanks or agreement")
 	}
-	if f.RepeatOf != "" && f.AgentRun >= 3 && !f.NewArtifact {
+	// Circling needs someone to come back: different agents each speaking
+	// once (introductions alike in form) are not going in circles.
+	if f.RepeatOf != "" && f.AgentRun >= 3 && !f.NewArtifact && f.Revisit {
 		return holdAll(Stop, fmt.Sprintf("going in circles: repeats what %s said, with nothing new", firstName(f.RepeatOf)))
 	}
-	if d.Circles >= set.Circles && !f.NewArtifact {
+	if d.Circles >= set.Circles && !f.NewArtifact && f.Revisit {
 		return holdAll(Stop, fmt.Sprintf("going in circles (P=%.2f)", d.Circles))
 	}
 	threshold := set.Handoff
@@ -462,7 +565,7 @@ func DecideGuard(x Exchange, f ExchangeFacts, ans Answers, set GuardSettings) Gu
 	}
 	woke := 0
 	for _, t := range x.Targets {
-		if NoAction(handoffText(x.Body, t)) {
+		if d.Hold[t.ID] || NoAction(handoffText(x.Body, t)) {
 			d.Hold[t.ID] = true
 			continue
 		}

@@ -138,3 +138,48 @@ func TestNoAction(t *testing.T) {
 		}
 	}
 }
+
+// A sequence a person asked for (0084): each agent's hand-off to one that
+// hasn't had its turn goes on, whatever the circles and handoff answers;
+// one that already had its turn is quiet; different agents speaking once
+// are never "going in circles"; agents woken by one fan-out don't wake
+// each other.
+func TestDecideGuardSequenceAndFanOut(t *testing.T) {
+	rollCall := Turn{Author: "offwhite", Body: "Everyone introduce yourself. Start with @joey then call on the next agent."}
+	plain := Turn{Author: "offwhite", Body: "@joey say hi"}
+	joey := agentTurn("j", "Joey", "Hi, I'm Joey, the crew's errand runner. @kate, you're next.")
+	kate := agentTurn("k", "Kate", "I'm Kate, the crew's security engineer. Over to you, @elliot.")
+	intro := "I'm Elliot, the crew's engineer. Last but not least: @tyrell, bring it home."
+	for _, c := range []struct {
+		name string
+		x    Exchange
+		ans  Answers
+		want string
+		seq  bool
+	}{
+		{"the next turn, though it looks like circles", exch(intro, rollCall, joey, kate), guardAns(0.5, 0.6), Wake, true},
+		{"the next turn, low handoff", exch(intro, rollCall, joey, kate), guardAns(0.52, 0.1), Wake, true},
+		{"no sequence asked for: the usual bar", exch(intro, plain, joey, kate), guardAns(0.52, 0.1), Quiet, false},
+		{"different agents once each are not circles", exch("@tyrell your turn", plain, joey, kate), guardAns(0.9, 0.7), Wake, false},
+		{"back to one who had its turn", exch("Roll call done, back to you @tyrell", rollCall, joey, agentTurn("t", "Tyrell", "I'm Tyrell. @elliot, go."), kate), guardAns(0.9, 0.1), Quiet, false},
+		{"circles between two agents still stop", exch("@tyrell let's sync on it", plain, agentTurn("t", "Tyrell", "@elliot shall we sync?")), guardAns(0.9, 0.8), Stop, false},
+	} {
+		f := AnalyzeExchange(c.x, GuardSettings{})
+		d := DecideGuard(c.x, f, c.ans, GuardSettings{})
+		if d.Verdict != c.want || d.Sequence != c.seq {
+			t.Errorf("%s: %s sequence %v (%s), want %s", c.name, d.Verdict, d.Sequence, d.Why, c.want)
+		}
+	}
+	// A sequence never runs more turns than there are agents.
+	x := exch(intro, rollCall, joey, kate)
+	x.RoomAgents = 2
+	if d := DecideGuard(x, AnalyzeExchange(x, GuardSettings{}), guardAns(0.9, 0.1), GuardSettings{}); d.Sequence {
+		t.Errorf("past the room's agents: %s (%s)", d.Verdict, d.Why)
+	}
+	// One fan-out: Tyrell was woken by the same message.
+	x = exch("I'm Elliot. Nice to meet you @tyrell!", Turn{Author: "offwhite", Body: "Everyone introduce yourself."})
+	x.Siblings = map[string]bool{"t": true}
+	if d := DecideGuard(x, AnalyzeExchange(x, GuardSettings{}), guardAns(0.9, 0.1), GuardSettings{}); d.Verdict != Quiet || !d.Hold["t"] {
+		t.Errorf("fan-out sibling: %s (%s)", d.Verdict, d.Why)
+	}
+}

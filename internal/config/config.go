@@ -73,8 +73,10 @@ type Config struct {
 	System1Threshold     float64       // SYSTEM1_THRESHOLD, least P(request) (0 = tuned default)
 	System1FollowThresh  float64       // SYSTEM1_FOLLOW_THRESHOLD, least P(request) right after an agent spoke
 	System1FitMin        float64       // SYSTEM1_FIT_MIN, least P(fit)
-	System1Margin        float64       // SYSTEM1_MARGIN, a second responder's distance from the best fit
-	System1MaxResponders int           // SYSTEM1_MAX_RESPONDERS, cap for messages to everyone (default 2)
+	System1Margin        float64       // SYSTEM1_MARGIN, how close to the best another responder must fit
+	System1FanMin        float64       // SYSTEM1_FAN_MIN, least P(fit) for another responder to a message that asks several things
+	System1GroupMin      float64       // SYSTEM1_GROUP_MIN, least P(one of them) for a message to a group by role
+	System1MaxResponders int           // SYSTEM1_MAX_RESPONDERS, most agents one message wakes (default 8)
 	System1FollowMargin  float64       // SYSTEM1_FOLLOW_MARGIN, how much better another agent must fit to take over from the last speaker
 
 	// A run's context (docs/hosted-agents.md, docs/system1-routing.md).
@@ -200,7 +202,7 @@ func Load() (*Config, error) {
 	} else {
 		c.System1Burst = int(n)
 	}
-	if n, err := envInt("SYSTEM1_MAX_RESPONDERS", 2); err != nil {
+	if n, err := envInt("SYSTEM1_MAX_RESPONDERS", 8); err != nil {
 		errs = append(errs, err.Error())
 	} else {
 		c.System1MaxResponders = int(n)
@@ -236,7 +238,8 @@ func Load() (*Config, error) {
 		name string
 		dst  *float64
 	}{{"SYSTEM1_THRESHOLD", &c.System1Threshold}, {"SYSTEM1_FOLLOW_THRESHOLD", &c.System1FollowThresh},
-		{"SYSTEM1_FIT_MIN", &c.System1FitMin}, {"SYSTEM1_MARGIN", &c.System1Margin}, {"SYSTEM1_FOLLOW_MARGIN", &c.System1FollowMargin}} {
+		{"SYSTEM1_FIT_MIN", &c.System1FitMin}, {"SYSTEM1_MARGIN", &c.System1Margin}, {"SYSTEM1_FOLLOW_MARGIN", &c.System1FollowMargin},
+		{"SYSTEM1_FAN_MIN", &c.System1FanMin}, {"SYSTEM1_GROUP_MIN", &c.System1GroupMin}} {
 		if v := os.Getenv(f.name); v != "" {
 			x, err := strconv.ParseFloat(v, 64)
 			if err != nil || x <= 0 || x > 1 {

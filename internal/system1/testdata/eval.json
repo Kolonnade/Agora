@@ -87,7 +87,7 @@
     {"id": "anyone-01", "body": "can anyone figure out why uploads fail over 8 MB?", "want": ["elliot"]},
     {"id": "anyone-02", "body": "does anyone know a good name for the new room?", "want": ["tyrell"], "alt": [["joey"]]},
     {"id": "anyone-03", "body": "someone tell me what day of the week Jan 1 2027 is", "want": ["joey"]},
-    {"id": "anyone-04", "body": "what do you all think about adding emoji reactions?", "want": ["elliot", "tyrell"], "alt": [["tyrell"], ["elliot"], ["joey"], ["tyrell", "joey"], ["elliot", "joey"]]},
+    {"id": "anyone-04", "body": "what do you all think about adding emoji reactions?", "want": ["elliot", "joey", "tyrell"], "alt": [["elliot", "tyrell"], ["tyrell"], ["elliot"], ["joey"], ["tyrell", "joey"], ["elliot", "joey"]]},
     {"id": "anyone-05", "body": "anyone around?", "want": [], "alt": [["joey"]]},
     {"id": "anyone-06", "body": "can somebody summarize the discussion above?", "want": ["joey"]},
     {"id": "anyone-07", "body": "who can help me debug a flaky test?", "want": ["elliot"]},

@@ -171,7 +171,7 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 			Store: st, Log: log, Limits: store.DefaultLimits, Burst: c.System1Burst,
 			Router: &system1.Router{Ask: cl, Settings: system1.Settings{
 				Threshold: c.System1Threshold, FollowThreshold: c.System1FollowThresh, FitMin: c.System1FitMin,
-				Margin: c.System1Margin, MaxResponders: c.System1MaxResponders, FollowMargin: c.System1FollowMargin,
+				Margin: c.System1Margin, FanMin: c.System1FanMin, GroupMin: c.System1GroupMin, MaxResponders: c.System1MaxResponders, FollowMargin: c.System1FollowMargin,
 			}},
 		}
 		for _, one := range cl {

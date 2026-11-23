@@ -134,8 +134,14 @@ func (s *Service) Route(ctx context.Context, msg store.Message) ([]string, error
 	// An agent's message also passes the guard: no wrap-ups, no circles.
 	if fromAgent && len(ids) > 0 {
 		x := exchangeFor(msg.Author.ID, sit.Author, true, msg.Body, len(msg.Attachments) > 0 || msg.Task != nil, rc.Prev)
+		x.RoomAgents = len(rc.Agents) + 1
 		for _, p := range d.Picks {
 			x.Targets = append(x.Targets, p.Agent)
+		}
+		if msg.Via != nil {
+			if x.Siblings, err = s.Store.RunSiblings(ctx, msg.Via.KeyID); err != nil {
+				return nil, err
+			}
 		}
 		g, _, err := s.guard(ctx, x, nil)
 		if err != nil {
@@ -159,7 +165,7 @@ func (s *Service) Route(ctx context.Context, msg store.Message) ([]string, error
 		}
 	}
 	s.log().Info("system1 route", "room", msg.Room, "message", msg.ID, "picks", describePicks(d.Picks, started),
-		"why", d.Why, "request", round2(d.Request), "fit", fits(sit, d), "facts", describeFacts(sit, f),
+		"why", d.Why, "request", round2(d.Request), "fit", fits(sit, d), "member", members(sit, d), "facts", describeFacts(sit, f),
 		"ms", time.Since(start).Milliseconds())
 	return started, nil
 }
@@ -195,6 +201,18 @@ func fits(s Situation, d Decision) string {
 	return strings.Join(b, " ")
 }
 
+// members is P(one of the group) by agent, for a message to a group by
+// role; "" otherwise.
+func members(s Situation, d Decision) string {
+	var b []string
+	for _, a := range s.Agents {
+		if p, ok := d.Member[a.Handle]; ok {
+			b = append(b, fmt.Sprintf("%s=%.2f", a.Handle, p))
+		}
+	}
+	return strings.Join(b, " ")
+}
+
 func describeFacts(s Situation, f Facts) string {
 	var b []string
 	if f.Question {
@@ -211,6 +229,19 @@ func describeFacts(s Situation, f Facts) string {
 	}
 	if f.Group {
 		b = append(b, "group")
+	}
+	if f.RoleGroup != "" {
+		b = append(b, "group:"+strings.ReplaceAll(f.RoleGroup, " ", "_"))
+	}
+	if f.Chain {
+		l := "sequence"
+		if f.ChainStart >= 0 {
+			l += ":" + s.Agents[f.ChainStart].Handle
+		}
+		b = append(b, l)
+	}
+	if len(f.Parts) > 0 {
+		b = append(b, fmt.Sprintf("parts:%d", len(f.Parts)))
 	}
 	if f.Person != "" {
 		b = append(b, "to:"+f.Person)
@@ -276,6 +307,7 @@ func (s *Service) guard(ctx context.Context, x Exchange, extra map[string]Prompt
 	}
 	s.log().Info("system1 guard", "author", x.Author, "targets", strings.Join(targets, ","), "verdict", d.Verdict, "why", d.Why,
 		"handoff", fmt.Sprint(d.Handoff), "circles", round2(d.Circles), "run", f.AgentRun, "repeat", f.RepeatOf, "artifact", f.NewArtifact,
+		"sequence", f.Chain, "revisit", f.Revisit, "fanout", len(x.Siblings),
 		"ms", time.Since(start).Milliseconds())
 	return d, ans, nil
 }
@@ -310,7 +342,13 @@ func (s *Service) GuardPost(ctx context.Context, p store.Post) store.Post {
 	if err != nil || len(targets) == 0 {
 		return p
 	}
-	tail, err := s.Store.ConversationTail(ctx, p.RoomID, p.ThreadID, 8)
+	// Enough of the conversation to reach back to the person's message
+	// in a sequence through every agent in the room (0084).
+	roomAgents, err := s.Store.RoomAgentCount(ctx, p.RoomID)
+	if err != nil {
+		s.log().Warn("system1 guard: room agents", "err", err)
+	}
+	tail, err := s.Store.ConversationTail(ctx, p.RoomID, p.ThreadID, min(max(8, roomAgents+2), 24))
 	if err != nil {
 		s.log().Warn("system1 guard: conversation", "err", err)
 		return p
@@ -323,8 +361,12 @@ func (s *Service) GuardPost(ctx context.Context, p store.Post) store.Post {
 		}
 	}
 	x := exchangeFor(p.AuthorID, author, true, p.Body, len(p.AssetIDs) > 0, tail)
+	x.RoomAgents = roomAgents
 	for _, t := range targets {
 		x.Targets = append(x.Targets, Agent{ID: t.ID, Handle: t.Handle, Name: t.Name, Role: t.Role})
+	}
+	if x.Siblings, err = s.Store.RunSiblings(ctx, p.KeyID); err != nil {
+		s.log().Warn("system1 guard: fan-out", "err", err)
 	}
 	// Past the hop limit, in a room that asks for it: judge the hand-off
 	// with the whole chain (0036), in the guard's batch.
@@ -345,6 +387,17 @@ func (s *Service) GuardPost(ctx context.Context, p store.Post) store.Post {
 		p.Hold = d.Hold
 		if d.Verdict == Stop {
 			p.HoldReason = HoldReason
+		}
+	}
+	// The next turn in a sequence the person asked for goes on past the
+	// hop limit, up to the ceiling (the store checks both again).
+	if d.Sequence && len(d.Hold) < len(x.Targets) {
+		lim := s.Limits
+		if lim == (store.Limits{}) {
+			lim = store.DefaultLimits
+		}
+		if info, err := s.Store.NextHop(ctx, p, lim); err == nil && info.PastLimit() && info.Hop <= info.Ceiling {
+			p.SequenceHop = info.Hop
 		}
 	}
 	if lj != nil {

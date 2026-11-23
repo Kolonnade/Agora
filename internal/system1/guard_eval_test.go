@@ -27,7 +27,10 @@ type guardFile struct {
 		Want    string   `json:"want"`
 		Alt     []string `json:"alt"`
 		Kind    string   `json:"kind"`
-		Prev    []struct {
+		// Siblings: agents the person's message woke along with the
+		// author (one fan-out).
+		Siblings []string `json:"siblings"`
+		Prev     []struct {
 			Who  string `json:"who"`
 			Body string `json:"body"`
 			File bool   `json:"file"`
@@ -55,9 +58,15 @@ func loadGuard(t *testing.T) (guardFile, []Exchange) {
 	}
 	var xs []Exchange
 	for _, c := range g.Cases {
-		x := Exchange{AuthorID: c.Author, Author: ag[c.Author].Name, Agent: true, Body: c.Body, Artifact: c.File}
+		x := Exchange{AuthorID: c.Author, Author: ag[c.Author].Name, Agent: true, Body: c.Body, Artifact: c.File, RoomAgents: len(g.Agents)}
 		for _, h := range c.Targets {
 			x.Targets = append(x.Targets, ag[h])
+		}
+		for _, h := range c.Siblings {
+			if x.Siblings == nil {
+				x.Siblings = map[string]bool{}
+			}
+			x.Siblings[h] = true
 		}
 		for _, p := range c.Prev {
 			tn := Turn{Author: p.Who, Body: p.Body, Artifact: p.File}

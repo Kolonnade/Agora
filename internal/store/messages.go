@@ -240,6 +240,13 @@ type Post struct {
 	// in a task's thread, and the hop is within HopCeiling. 0 (the default,
 	// and whenever System 1 is off, down, slow or unsure) holds it.
 	PastLimitHop int
+	// SequenceHop: System 1 found this agent hand-off to be the next turn
+	// in a sequence a person asked for ("start with @joey then call on the
+	// next agent", 0084), to an agent that hasn't had its turn, at this hop.
+	// PostMessage lets its wakes through past the room's hop limit when the
+	// message's hop is exactly this one, it is not in a task's thread, and
+	// the hop is within HopCeiling. 0 holds it as usual.
+	SequenceHop int
 	// Announce: this message announces a task (CreateTask, MoveTask). The
 	// runs it starts are in the task's thread (the message's own, or the
 	// thread it is posted in), so the room's running indicator shows there
@@ -471,6 +478,11 @@ func (s *Store) postTx(ctx context.Context, tx pgx.Tx, p Post, lim Limits) (Mess
 		// and never past the ceiling.
 		if p.PastLimitHop > 0 && hopsCheck && task == nil && hop == p.PastLimitHop &&
 			hop > lim.MaxHops && hop <= HopCeiling(lim.MaxHops) {
+			lim.allowHop = hop
+		}
+		// The next turn in a sequence a person asked for (0084): at the hop
+		// System 1 judged, never past the ceiling.
+		if p.SequenceHop > 0 && task == nil && hop == p.SequenceHop && hop > lim.MaxHops && hop <= HopCeiling(lim.MaxHops) {
 			lim.allowHop = hop
 		}
 		var id string

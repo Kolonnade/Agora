@@ -113,6 +113,99 @@ func answers(req float64, fit ...float64) Answers {
 	return a
 }
 
+// member answers P(one of the group) per agent.
+func member(ps ...float64) Answers {
+	a := Answers{}
+	for i, p := range ps {
+		a[fmt.Sprintf("group%d.member", i)] = Answer{Type: "choice", Probabilities: map[string]float64{"yes": p, "no": 1 - p}}
+	}
+	return a
+}
+
+// part answers part j: P(request) and P(fit) per agent.
+func part(j int, req float64, fit ...float64) Answers {
+	a := Answers{fmt.Sprintf("part%d.request", j): {Type: "choice", Probabilities: map[string]float64{"request": req, "statement": 1 - req}}}
+	for i, p := range fit {
+		for q := range fitQuestions {
+			a[fmt.Sprintf("part%dfit%d.q%d", j, i, q)] = Answer{Type: "choice", Probabilities: map[string]float64{"yes": p, "no": 1 - p}}
+		}
+	}
+	return a
+}
+
+func with(as ...Answers) Answers {
+	out := Answers{}
+	for _, a := range as {
+		for k, v := range a {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// TestFacts0084 checks the facts behind sequences, names, groups by role
+// and messages that ask several things.
+func TestFacts0084(t *testing.T) {
+	hackers := []Agent{
+		{ID: "d", Handle: "crashoveride", Name: "Dade Murphy"},
+		{ID: "k", Handle: "acidburn", Name: "Kate Libby"},
+		{ID: "p", Handle: "nikon", Name: "Paul Cook"},
+	}
+	at := func(body string) Situation {
+		return Situation{Author: "offwhite", Body: body, Agents: hackers}
+	}
+	for _, c := range []struct {
+		body      string
+		chain     bool
+		start     string
+		group     string
+		addressed []string
+		parts     int
+	}{
+		{body: "Everyone introduce yourself. Start with @joey then call on the next agent.", chain: true, parts: 2},
+		{body: "Go around the room and introduce yourselves, one after another.", chain: true},
+		{body: "Introduce yourselves one by one, starting with Kate.", chain: true, start: "acidburn"},
+		{body: "fix the bugs one at a time"},
+		{body: "start with the tests"},
+		{body: "Dade?", addressed: []string{"crashoveride"}},
+		{body: "Dade Murphy, can you profile the parser?", addressed: []string{"crashoveride"}},
+		{body: "thoughts, Paul?", addressed: []string{"nikon"}},
+		{body: "crashoveride, you there?", addressed: []string{"crashoveride"}},
+		{body: "All coders, report your progress", group: "coders"},
+		{body: "security folks, any concerns?", group: "security folks"},
+		{body: "engineers: status?", group: "engineers"},
+		{body: "Every engineer, post one thing you'd fix.", group: "engineers"},
+		{body: "can a coder look at this stack trace?"},
+		{body: "all tests pass now, nice"},
+		{body: "all of you, report in"},
+		{body: "Is the webhook safe against replay attacks, and will TLS work through the proxy?", parts: 2},
+		{body: "Can someone debug the crash, and can someone write a regression test?", parts: 2},
+		{body: "the build and the tests are slow"},
+	} {
+		s := at(c.body)
+		f := Analyze(s)
+		start := ""
+		if f.ChainStart >= 0 {
+			start = hackers[f.ChainStart].Handle
+		}
+		if f.Chain != c.chain || start != c.start || f.RoleGroup != c.group || len(f.Parts) != c.parts {
+			t.Errorf("%q: chain %v start %q group %q parts %q", c.body, f.Chain, start, f.RoleGroup, f.Parts)
+		}
+		if got := names(s, f.Addressed); !slices.Equal(got, c.addressed) {
+			t.Errorf("%q: addressed %v, want %v", c.body, got, c.addressed)
+		}
+	}
+	if got := groupOne("coders"); got != "a coder" {
+		t.Errorf("groupOne(coders) = %q", got)
+	}
+	if got := groupOne("engineers"); got != "an engineer" {
+		t.Errorf("groupOne(engineers) = %q", got)
+	}
+	if got := groupOne("security folks"); got != "one of the security folks" {
+		t.Errorf("groupOne(security folks) = %q", got)
+	}
+}
+
 func picks(d Decision) []string {
 	var out []string
 	for _, p := range d.Picks {
@@ -139,9 +232,22 @@ func TestDecide(t *testing.T) {
 		{"addressed but only thanks", sit("thanks Elliot, that fixed it"), answers(0.3, 0.5, 0.1, 0.1), Settings{}, nil},
 		{"two addressed", sit("elliot and tyrell, look at the upload bug"), answers(0.9, 0.5, 0.5, 0.1), Settings{}, []string{"elliot", "tyrell"}},
 		{"one responder unless everyone is asked", sit("thoughts on emoji reactions?"), answers(0.9, 0.6, 0.65, 0.2), Settings{}, []string{"tyrell"}},
-		{"group gets two close fits", sit("what do you all think of emoji reactions?"), answers(0.9, 0.6, 0.65, 0.2), Settings{}, []string{"tyrell", "elliot"}},
-		{"group, not close", sit("what do you all think of emoji reactions?"), answers(0.9, 0.3, 0.65, 0.2), Settings{}, []string{"tyrell"}},
-		{"cap", sit("what do you all think of emoji reactions?"), answers(0.9, 0.6, 0.65, 0.62), Settings{MaxResponders: 3, Margin: 0.1}, []string{"tyrell", "joey", "elliot"}},
+		{"everyone wakes every agent, best fit first", sit("what do you all think of emoji reactions?"), answers(0.9, 0.3, 0.65, 0.2), Settings{}, []string{"tyrell", "elliot", "joey"}},
+		{"everyone, up to the cap", sit("what do you all think of emoji reactions?"), answers(0.9, 0.6, 0.65, 0.62), Settings{MaxResponders: 2}, []string{"tyrell", "joey"}},
+		{"thanks everyone is small talk", sit("thanks everyone!"), Answers{}, Settings{}, nil},
+		{"called by name", sit("Tyrell?"), Answers{}, Settings{}, []string{"tyrell"}},
+		{"a name alone without a question is a greeting", sit("hi Tyrell"), Answers{}, Settings{}, nil},
+		{"addressed, below the usual bar", sit("Elliot, what did the spec say?"), answers(0.4, 0.1, 0.1, 0.1), Settings{}, []string{"elliot"}},
+		{"a sequence starts with the named agent", sit("go around the room and introduce yourselves, start with Joey"), answers(0.9, 0.9, 0.1, 0.1), Settings{}, []string{"joey"}},
+		{"a sequence starts with the first agent", sit("everyone introduce yourselves, one after another"), answers(0.9, 0.1, 0.9, 0.1), Settings{}, []string{"elliot"}},
+		{"a group by role: Laya's members", sit("All designers, any thoughts?"), with(answers(0.9, 0.5, 0.6, 0.4), member(0.2, 0.9, 0.7)), Settings{}, []string{"tyrell", "joey"}},
+		{"a group by role nobody is in: best fit", sit("All lawyers, any thoughts?"), with(answers(0.9, 0.5, 0.6, 0.4), member(0.2, 0.3, 0.1)), Settings{}, []string{"tyrell"}},
+		{"one part, one agent", sit("Can you fix the deadlock? And can you draw a new icon?"),
+			with(answers(0.9, 0.8, 0.75, 0.3), part(0, 0.9, 0.8, 0.3, 0.2), part(1, 0.9, 0.3, 0.8, 0.2)), Settings{}, []string{"elliot", "tyrell"}},
+		{"parts that fit the same agent wake one", sit("When did we change the retry logic? Dig through the history."),
+			with(answers(0.9, 0.8, 0.3, 0.6), part(0, 0.9, 0.8, 0.3, 0.6), part(1, 0.9, 0.8, 0.3, 0.6)), Settings{}, []string{"elliot"}},
+		{"a part that is not a request wakes nobody more", sit("The build broke overnight. Can you fix the deadlock?"),
+			with(answers(0.9, 0.8, 0.3, 0.6), part(0, 0.2, 0.3, 0.9, 0.2), part(1, 0.9, 0.8, 0.3, 0.6)), Settings{}, []string{"elliot"}},
 		{"follow-up stays with the last speaker", sit("make it bigger", tyrellSaid), answers(0.6, 0.5, 0.4, 0.3), Settings{}, []string{"tyrell"}},
 		{"follow-up below the usual threshold", sit("the font is too thin", tyrellSaid), answers(0.3, 0.2, 0.6, 0.3), Settings{}, []string{"tyrell"}},
 		{"a clearly better fit takes over", sit("now fix the deadlock", tyrellSaid), answers(0.9, 0.9, 0.2, 0.1), Settings{}, []string{"elliot"}},
