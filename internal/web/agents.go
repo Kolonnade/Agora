@@ -83,6 +83,8 @@ type apiRun struct {
 	CreatedAt      time.Time  `json:"created_at"`
 	StartedAt      *time.Time `json:"started_at"`
 	FinishedAt     *time.Time `json:"finished_at"`
+	// Usage is what the run cost (0097).
+	Usage *store.RunUsage `json:"usage"`
 }
 
 // flexRef decodes either {"id","slug","name"} or a bare slug.
@@ -947,6 +949,8 @@ type agentRoomRow struct {
 
 type runRow struct {
 	When, WhenISO, Status, Reason, Room, RoomURL, Took, Error, Reply string
+	// Usage is what the run cost (0097).
+	Usage *usageView
 }
 
 // avatarEditor is the avatar upload control, shared by agents and profiles.
@@ -1147,6 +1151,7 @@ func runRowOf(run apiRun, rooms map[string]apiRef, loc *time.Location, now time.
 	if run.StartedAt != nil && run.FinishedAt != nil {
 		row.Took = duration(run.FinishedAt.Sub(*run.StartedAt))
 	}
+	row.Usage = usageViewOf(run.Usage)
 	return row
 }
 

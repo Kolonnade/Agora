@@ -278,7 +278,7 @@
         <div class="card-head"><h2 class="card-title" id="a-runs">Recent runs</h2></div>
         {{if .Runs}}<div class="table-wrap">
           <table class="table table-stack">
-            <thead><tr><th scope="col">Started</th><th scope="col">Room</th><th scope="col">Why</th><th scope="col">Status</th><th scope="col">Took</th><th scope="col"><span class="sr-only">Reply</span></th></tr></thead>
+            <thead><tr><th scope="col">Started</th><th scope="col">Room</th><th scope="col">Why</th><th scope="col">Status</th><th scope="col">Took</th><th scope="col">Cost</th><th scope="col"><span class="sr-only">Reply</span></th></tr></thead>
             <tbody>
             {{range .Runs}}<tr>
               <td data-label="Started"><time class="nowrap" datetime="{{.WhenISO}}">{{.When}}</time></td>
@@ -286,6 +286,7 @@
               <td data-label="Why"><span class="mono">{{.Reason}}</span></td>
               <td data-label="Status"><div><span class="run-status run-{{.Status}}">{{.Status}}</span>{{if .Error}}<div class="text-sm text-danger run-error">{{.Error}}</div>{{end}}</div></td>
               <td data-label="Took"><span class="nowrap">{{if .Took}}{{.Took}}{{else}}<span class="text-faint">–</span>{{end}}</span></td>
+              <td data-label="Cost">{{with .Usage}}<span class="run-cost" data-run-cost data-cost-kind="{{.Kind}}" title="{{.Title}}">{{.Label}}</span>{{else}}<span class="text-faint">–</span>{{end}}</td>
               <td class="cell-action">{{if .Reply}}<a class="btn btn-sm" href="{{.Reply}}">{{icon "reply"}}Reply</a>{{end}}</td>
             </tr>
             {{end}}

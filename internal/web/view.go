@@ -315,6 +315,9 @@ type msgView struct {
 	// ContinueURL lets the viewer release the agents this message held
 	// (the room's owner, or the owner of a held agent).
 	ContinueURL string
+	// Usage is what the agent's run that posted it cost, for the agent's
+	// owner only (0097).
+	Usage *usageView
 
 	DayKey   string
 	DayLabel string
@@ -474,6 +477,9 @@ type msgBuilder struct {
 	hit      string // id of the message a search result opened at
 	// cards keeps each linked artifact's card for the viewer (0078).
 	cards map[string]artifactCard
+	// usage maps a reply to the usage of the viewer's agent's run that
+	// posted it (loadUsage, 0097).
+	usage map[string]*store.RunUsage
 }
 
 func (u *UI) newMsgBuilder(ctx context.Context, v *viewer, rc *roomContext, inThread bool) *msgBuilder {
@@ -489,6 +495,7 @@ func (b *msgBuilder) build(m store.Message) msgView {
 		TimeISO: m.CreatedAt.UTC().Format(time.RFC3339), TimeLabel: t.Format("15:04"), TimeTitle: t.Format("Mon 2 Jan 2006 15:04 MST"),
 		Edited: m.EditedAt != nil && !m.Deleted, Deleted: m.Deleted, InThread: b.inThread || m.ThreadID != nil, Panel: b.panel,
 		DayKey: dayKey(t), DayLabel: dayLabel(t, v.Now.In(v.Loc)), Hit: b.hit != "" && m.ID == b.hit,
+		Usage: usageViewOf(b.usage[m.ID]),
 	}
 	if mv.AuthorName == "" {
 		mv.AuthorName = "@" + m.Author.Handle

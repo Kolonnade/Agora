@@ -215,6 +215,8 @@
         </div>{{end}}
       </section>
 
+      {{with .Usage}}{{template "usage-card" .}}{{end}}
+
       <section class="card" aria-labelledby="s-storage">
         <div class="card-head"><h2 class="card-title" id="s-storage">Storage</h2></div>
         <div class="card-body stack-sm">

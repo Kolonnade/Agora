@@ -41,7 +41,18 @@
         <div class="card-head"><h2 class="card-title" id="act-shared">Shared with you · {{len .Shared}}</h2></div>
         <ul class="rows">{{range .Shared}}{{template "activity-row" .}}{{end}}</ul>
       </section>{{end}}
+
+      {{if .Recent}}<section class="card" aria-labelledby="act-recent" data-recent-runs>
+        <div class="card-head"><h2 class="card-title" id="act-recent">Recent runs</h2></div>
+        <ul class="rows">{{range .Recent}}<li class="activity-run" data-run="{{.ID}}">
+          <div class="row-main">
+            <div class="row-sub"><a class="mono" href="{{.AgentURL}}">@{{.Agent}}</a> in <a class="mono" href="{{.RoomURL}}">#{{.Room}}</a>{{if .LinkURL}} · <a href="{{.LinkURL}}">{{.LinkLabel}}</a>{{end}} · <code>{{.Trigger}}</code> · ended <time datetime="{{.AtISO}}">{{.At}}</time>: <code{{if .ResultIsFailure}} class="text-danger"{{end}}>{{.Result}}</code></div>
+            <div class="row-sub run-cost-line">{{with .Usage}}<span class="run-cost" data-run-cost data-cost-kind="{{.Kind}}" title="{{.Title}}">{{.Label}}</span>{{else}}<span class="text-faint">no usage reported</span>{{end}}</div>
+          </div>
+        </li>{{end}}</ul>
+      </section>{{end}}
       </div>
+      {{with .Usage}}{{template "usage-card" .}}{{end}}
       {{end}}
     </div>
   </div>
@@ -57,7 +68,7 @@
               {{else if .Queued}}{{$row := .}}{{with index .Queued 0}}<div class="row-sub">in <a class="mono" href="{{.RoomURL}}">#{{.Room}}</a>{{if .LinkURL}} · <a href="{{.LinkURL}}">{{.LinkLabel}}</a>{{end}} · <code>{{.Trigger}}</code> · waiting <span class="mono">{{.For}}</span>: {{if and $row.Pinned (eq .WaitCode "no_runner")}}pinned to {{$row.Pinned}}, {{if $row.MissingRuntime}}which lacks its runtime{{else}}offline{{end}}{{else}}{{.Waiting}}{{end}}</div>{{end}}
               {{else if eq .State "offline"}}<div class="row-sub">{{if .Pinned}}Pinned to <strong>{{.Pinned}}</strong>, {{if .MissingRuntime}}which lacks its runtime{{else}}offline{{end}}: its runs wait for it.{{else}}No runner online.{{end}} <a href="/agents/runners">Start a runner</a>.</div>
               {{else if eq .State "disabled"}}<div class="row-sub">Disabled: mentions don't wake it.</div>
-              {{else if .Last}}{{with .Last}}<div class="row-sub">last run ended <time datetime="{{.AtISO}}">{{.At}}</time> ({{.For}}) in <a class="mono" href="{{.RoomURL}}">#{{.Room}}</a>: <code{{if .ResultIsFailure}} class="text-danger"{{end}}>{{.Result}}</code>{{if .Next}} · next step <code>{{.Next}}</code>{{end}}</div>{{if .Decision}}<div class="row-sub run-end">then: {{.Decision}}</div>{{end}}{{end}}
+              {{else if .Last}}{{with .Last}}<div class="row-sub">last run ended <time datetime="{{.AtISO}}">{{.At}}</time> ({{.For}}) in <a class="mono" href="{{.RoomURL}}">#{{.Room}}</a>: <code{{if .ResultIsFailure}} class="text-danger"{{end}}>{{.Result}}</code>{{if .Next}} · next step <code>{{.Next}}</code>{{end}}{{with .Usage}} · <span class="run-cost" data-run-cost title="{{.Title}}">{{.Label}}</span>{{end}}</div>{{if .Decision}}<div class="row-sub run-end">then: {{.Decision}}</div>{{end}}{{end}}
               {{else}}<div class="row-sub">No runs yet.</div>{{end}}
               {{if .Mine}}{{if and .Running .Queued}}<div class="row-sub">{{plural (int64 (len .Queued)) "more run" "more runs"}} queued behind it</div>{{else if gt (len .Queued) 1}}<div class="row-sub">{{plural (int64 (len .Queued)) "run" "runs"}} queued</div>{{end}}
               {{range .Held}}<div class="row-sub"><span class="pill pill-paused">paused by team instruction</span> {{.What}} for <a href="{{.URL}}">{{.Title}}</a> in <a class="mono" href="{{.RoomURL}}">#{{.Room}}</a> (team <span class="mono">{{.Team}}</span>): it starts when the pause is lifted</div>{{end}}{{end}}

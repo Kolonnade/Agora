@@ -533,6 +533,8 @@ func (u *UI) agentChoices(r *http.Request, v *viewer, rc *roomContext) []agentCh
 }
 
 type settingsData struct {
+	// Usage is what the viewer's agents' runs in the room cost (0097).
+	Usage           *usageCard
 	Members         []memberRow
 	Name            string
 	Topic           string
@@ -686,6 +688,14 @@ func (u *UI) renderSettings(w http.ResponseWriter, r *http.Request, v *viewer, s
 	}
 	d.Tasks = plural(nTasks, "task", "tasks")
 	d.Bytes = humanSize(rc.Room.BytesUsed)
+	// The usage card is for people with agents in the room (their own
+	// agents' runs only, 0097).
+	for _, m := range rc.Members {
+		if m.Kind == "agent" && m.OwnerID == v.M.ID {
+			d.Usage = u.loadUsageCard(r, v, base+"/settings", url.Values{"room": {rc.Room.Slug}}, false)
+			break
+		}
+	}
 	d.DeleteAfter = u.deleteAfter(v)
 	if d.Muted, err = u.st.RoomMuted(ctx, rc.Room.ID, v.M.ID); err != nil {
 		u.serverError(w, r, err)

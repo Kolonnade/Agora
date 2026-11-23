@@ -1073,6 +1073,9 @@ body.app { height: 100%; overflow: hidden; overflow: clip; }
 .msg-head > * { margin-right: var(--space-2); }
 .msg-author { font-weight: 700; }
 .msg-time { color: var(--text-faint); font-family: var(--font-mono); font-size: var(--fs-xs); white-space: nowrap; }
+/* What the agent's run that posted it cost (0097), for its owner only;
+   details on hover. */
+.msg-cost { color: var(--text-faint); font-family: var(--font-mono); font-size: var(--fs-xs); white-space: nowrap; cursor: help; min-width: 0; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .msg-text { max-width: var(--measure); }
 .msg-text > * + * { margin-top: var(--space-2); }
 .msg-text ul { list-style: disc; padding-left: var(--space-5); }
@@ -1583,6 +1586,12 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .choice-title code { background: none; padding: 0; font-weight: 700; }
 .access-warning { margin-top: var(--space-3); }
 
+/* Run usage (0097): a run's cost, and a period's totals. */
+.run-cost { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-muted); cursor: help; overflow-wrap: anywhere; }
+.card-head.usage-head { flex-wrap: wrap; gap: var(--space-2); }
+.tabs.tabs-sm { padding: 0; }
+.tabs.tabs-sm .tab { height: 28px; margin-right: var(--space-3); }
+.usage-total { font-family: var(--font-mono); font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .run-status { font-family: var(--font-mono); font-size: var(--fs-xs); font-weight: 700; }
 .run-done { color: var(--accent); }
 .run-failed { color: var(--danger); }

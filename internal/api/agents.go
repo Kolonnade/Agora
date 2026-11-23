@@ -1662,6 +1662,8 @@ func (a *API) runnerFinish(w http.ResponseWriter, r *http.Request) {
 		Status         string `json:"status"`
 		Error          string `json:"error"`
 		ReplyMessageID string `json:"reply_message_id"`
+		// Usage is what the run used (0097), from kolo.
+		Usage *store.UsageReport `json:"usage"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -1670,7 +1672,13 @@ func (a *API) runnerFinish(w http.ResponseWriter, r *http.Request) {
 		bad(w, "status must be done or failed")
 		return
 	}
-	run, err := a.st.FinishRun(r.Context(), r.PathValue("id"), p.KeyID, in.Status, trunc(in.Error, 2000), in.ReplyMessageID)
+	if in.Usage != nil {
+		if err := in.Usage.Validate(); err != nil {
+			bad(w, err.Error())
+			return
+		}
+	}
+	run, err := a.st.FinishRun(r.Context(), r.PathValue("id"), p.KeyID, in.Status, trunc(in.Error, 2000), in.ReplyMessageID, in.Usage)
 	if errors.Is(err, store.ErrConflict) {
 		writeErr(w, http.StatusConflict, "conflict", "this run is no longer running here")
 		return
@@ -1692,7 +1700,7 @@ func (a *API) roomRuns(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	runs, err := a.st.RunsInRoom(r.Context(), rm.ID, r.URL.Query().Get("active") != "", int(qint(r, "limit")))
+	runs, err := a.st.RunsInRoom(r.Context(), rm.ID, principal(r).Person(), r.URL.Query().Get("active") != "", int(qint(r, "limit")))
 	if err != nil {
 		a.fail(w, r, err)
 		return

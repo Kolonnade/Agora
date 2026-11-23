@@ -23,6 +23,10 @@ type agentActivityData struct {
 	// Quiet is set when none of the viewer's agents is running or queued.
 	Quiet        bool
 	Mine, Shared []agentActivityRow
+	// Recent are the viewer's agents' latest finished runs with what each
+	// cost; Usage the totals over a period (0097).
+	Recent []activityRunView
+	Usage  *usageCard
 }
 
 type activityRunnerView struct {
@@ -63,6 +67,9 @@ type activityRunView struct {
 	Next, Decision string
 	// Progress is a running run's last report (0064).
 	Progress *progressView
+	// Agent is the run's agent (in Recent); Usage what the run cost (0097).
+	Agent, AgentURL string
+	Usage           *usageView
 }
 
 // progressView is a running run's last report_progress (0064), on the
@@ -192,7 +199,10 @@ func span(d time.Duration) string {
 func runView(x store.ActivityRun, now time.Time) activityRunView {
 	v := activityRunView{ID: x.ID, Room: x.Room.Slug, RoomURL: "/r/" + url.PathEscape(x.Room.Slug), Trigger: x.Reason,
 		Runner: x.Runner, Waiting: waitText(x.Waiting), WaitCode: x.Waiting, Result: x.Result, ResultIsFailure: x.Result == "failed",
-		Next: x.NextStep, Decision: decisionText(x), Progress: progressViewOf(x.Progress, now)}
+		Next: x.NextStep, Decision: decisionText(x), Progress: progressViewOf(x.Progress, now), Usage: usageViewOf(x.Usage)}
+	if x.Agent != "" {
+		v.Agent, v.AgentURL = x.Agent, "/agents/"+url.PathEscape(x.Agent)
+	}
 	switch {
 	case x.ThreadID != nil:
 		v.LinkURL, v.LinkLabel = v.RoomURL+"/t/"+url.PathEscape(*x.ThreadID), "thread"
@@ -295,6 +305,9 @@ func activityOf(act store.Activity, now time.Time) *agentActivityData {
 			d.Shared = append(d.Shared, row)
 		}
 	}
+	for _, x := range act.Recent {
+		d.Recent = append(d.Recent, runView(x, now))
+	}
 	return d
 }
 
@@ -319,6 +332,7 @@ func (u *UI) agentActivityPage(w http.ResponseWriter, r *http.Request, v *viewer
 	if !res.OK() {
 		d.Error = "Agora could not load your agents' activity: " + res.Message()
 	}
+	d.Usage = u.loadUsageCard(r, v, "/agents/activity", nil, true)
 	p := &page{Title: "Activity · Agents · Agora", Me: &v.M, Side: side, Heading: "Settings", Data: d}
 	switch r.URL.Query().Get("done") {
 	case "cancelled":

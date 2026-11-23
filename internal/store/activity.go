@@ -38,6 +38,9 @@ type Activity struct {
 	Agents  []AgentActivity  `json:"agents"`
 	// Counts are of the caller's own agents by state.
 	Counts ActivityCounts `json:"counts"`
+	// Recent are the caller's own agents' latest finished runs, newest
+	// first, each with its usage (0097).
+	Recent []ActivityRun `json:"recent"`
 }
 
 // ActivityCounts counts the caller's agents by state.
@@ -105,7 +108,9 @@ type ActivityRoom struct {
 
 // ActivityRun is a run on the activity page.
 type ActivityRun struct {
-	ID        string       `json:"id"`
+	ID string `json:"id"`
+	// Agent is the run's agent's handle (in Recent).
+	Agent     string       `json:"agent,omitempty"`
 	Status    string       `json:"status"`
 	Reason    string       `json:"reason"`
 	Room      ActivityRoom `json:"room"`
@@ -134,6 +139,8 @@ type ActivityRun struct {
 	// Progress is a running run's last report_progress (0064), nil when
 	// it has not reported.
 	Progress *RunProgress `json:"progress,omitempty"`
+	// Usage is a finished run's usage (0097), for the agent's owner.
+	Usage *RunUsage `json:"usage,omitempty"`
 
 	agentID  string
 	member   bool // the viewer is a member of the room
@@ -145,7 +152,7 @@ const activityRunCols = `x.id, x.agent_id, x.status, x.reason, r.id, r.slug, r.n
 	COALESCE(CASE WHEN u.name <> '' THEN u.name ELSE u.hostname END, ''),
 	EXISTS (SELECT 1 FROM room_members rm WHERE rm.room_id = x.room_id AND rm.member_id = $2),
 	x.next_step, x.end_action, x.end_reason, x.end_by,
-	x.progress_at, x.progress_doing, x.progress_eta_at, x.progress_percent`
+	x.progress_at, x.progress_doing, x.progress_eta_at, x.progress_percent, ` + usageCols
 
 const activityRunFrom = ` FROM agent_runs x JOIN rooms r ON r.id = x.room_id LEFT JOIN runners u ON u.key_id = x.runner_key_id`
 
@@ -159,9 +166,11 @@ func (s *Store) activityRuns(ctx context.Context, query string, args ...any) ([]
 		var pAt, pETA *time.Time
 		var pDoing string
 		var pPct *int
-		err := r.Scan(&x.ID, &x.agentID, &x.Status, &x.Reason, &x.Room.ID, &x.Room.Slug, &x.Room.Name, &x.MessageID, &x.ThreadID, &x.CreatedAt,
+		var us usageScan
+		err := r.Scan(append([]any{&x.ID, &x.agentID, &x.Status, &x.Reason, &x.Room.ID, &x.Room.Slug, &x.Room.Name, &x.MessageID, &x.ThreadID, &x.CreatedAt,
 			&x.StartedAt, &x.FinishedAt, &x.Error, &x.hasReply, &x.RunnerKeyID, &x.Runner, &x.member,
-			&x.NextStep, &x.EndAction, &x.EndReason, &x.EndBy, &pAt, &pDoing, &pETA, &pPct)
+			&x.NextStep, &x.EndAction, &x.EndReason, &x.EndBy, &pAt, &pDoing, &pETA, &pPct}, us.dest()...)...)
+		x.Usage = us.usage()
 		if x.Status == "running" {
 			x.Progress = progressOf(pAt, pDoing, pETA, pPct)
 		}
@@ -174,7 +183,7 @@ func (s *Store) activityRuns(ctx context.Context, query string, args ...any) ([]
 // viewer's own agents show their runs; anyone else's show only busy or
 // idle, and the room only when the viewer is a member of it.
 func (s *Store) AgentActivity(ctx context.Context, viewerID string, agents []Agent) (Activity, error) {
-	out := Activity{Runners: []RunnerActivity{}, Agents: []AgentActivity{}}
+	out := Activity{Runners: []RunnerActivity{}, Agents: []AgentActivity{}, Recent: []ActivityRun{}}
 	runners, err := s.Runners(ctx, viewerID)
 	if err != nil {
 		return out, err
@@ -246,18 +255,35 @@ func (s *Store) AgentActivity(ctx context.Context, viewerID string, agents []Age
 	if err != nil {
 		return out, err
 	}
+	// The viewer's own agents' latest finished runs (0097).
+	var mine []string
+	handles := map[string]string{}
+	for _, a := range agents {
+		if a.Owner.ID == viewerID {
+			mine = append(mine, a.ID)
+			handles[a.ID] = a.Handle
+		}
+	}
+	if len(mine) > 0 {
+		recent, err := s.activityRuns(ctx, `SELECT `+activityRunCols+activityRunFrom+`
+			WHERE x.agent_id = ANY($1::uuid[]) AND x.status IN ('done', 'failed', 'cancelled') AND x.finished_at IS NOT NULL
+			ORDER BY x.finished_at DESC LIMIT 20`, mine, viewerID)
+		if err != nil {
+			return out, err
+		}
+		for _, x := range recent {
+			x.Agent = handles[x.agentID]
+			x.Result = runResult(x)
+			out.Recent = append(out.Recent, x)
+		}
+	}
 	openBy := map[string][]ActivityRun{}
 	for _, x := range open {
 		openBy[x.agentID] = append(openBy[x.agentID], x)
 	}
 	lastBy := map[string]ActivityRun{}
 	for _, x := range last {
-		switch {
-		case x.Status == "done" && !x.hasReply:
-			x.Result = "NO_REPLY"
-		default:
-			x.Result = x.Status
-		}
+		x.Result = runResult(x)
 		lastBy[x.agentID] = x
 	}
 	// Which worker holds each run in progress, from the runners' reports.
@@ -330,6 +356,15 @@ func (s *Store) AgentActivity(ctx context.Context, viewerID string, agents []Age
 		out.Agents = append(out.Agents, aa)
 	}
 	return out, nil
+}
+
+// runResult is a finished run's result: done, NO_REPLY (done without a
+// reply), failed or cancelled.
+func runResult(x ActivityRun) string {
+	if x.Status == "done" && !x.hasReply {
+		return "NO_REPLY"
+	}
+	return x.Status
 }
 
 // waitReason says why a queued run of a is waiting.

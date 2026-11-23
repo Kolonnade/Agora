@@ -223,7 +223,7 @@ Each kolo worker works out once what its computer has and reports it with every 
 
 ## MCP tools
 
-The tools `list_agents`, `get_agent`, `create_agent`, `update_agent` (with `active_profile` to switch profiles, and `runner` to pin the agent to a runner), `add_agent_profile`, `update_agent_profile`, `remove_agent_profile`, `set_agent_avatar` (from a room file's `asset_id`), `remove_agent_avatar` (both offered with `agents:avatar` alone), `list_agent_runtimes`, `list_agent_activity` and `add_room_member` wrap the endpoints above.
+The tools `list_agents`, `get_agent`, `create_agent`, `update_agent` (with `active_profile` to switch profiles, and `runner` to pin the agent to a runner), `add_agent_profile`, `update_agent_profile`, `remove_agent_profile`, `set_agent_avatar` (from a room file's `asset_id`), `remove_agent_avatar` (both offered with `agents:avatar` alone), `list_agent_runtimes`, `list_agent_activity`, `get_usage` ([usage](#usage-and-cost)) and `add_room_member` wrap the endpoints above.
 
 ### Activity
 
@@ -237,6 +237,24 @@ The tools `list_agents`, `get_agent`, `create_agent`, `update_agent` (with `acti
 | `offline`, `disabled` | No runner online for its runtime, or the agent is disabled |
 
 `runners` lists the caller's runners, each with `concurrency` (0 for a kolo too old to report it), `running` (its runs in progress, a draining worker's included, since they count against the cap during a [reload](kolo.md#reloading-the-runner)) and `workers`. `counts` counts the caller's agents by state, so "no runs in progress" is `counts.running == 0 && counts.queued == 0`. Someone else's shared agent shows only `busy` or `idle`, and `busy_in` names its room only when the caller is a member there. The page updates live from `agent.run` events, which go to an agent's owner even in rooms the owner is not in, and works without JavaScript. The owner can open a run's room or thread and cancel a queued or running run there.
+
+### Usage and cost
+
+When a run finishes, kolo sends what it used with the finish (`usage`), read from the CLI's own output: Claude Code's `stream-json` result (`modelUsage`, `total_cost_usd`, `num_turns`) and init event (`apiKeySource`); Codex's `exec --json` `turn.completed` events (tokens only, priced by kolo); OpenCode's `run --format json` `step_finish` events (tokens and OpenCode's cost, from models.dev prices). Tokens are normalized: `input_tokens` is fresh input, without cache reads (`cache_read_tokens`) and writes (`cache_write_tokens`); `output_tokens` includes reasoning (`reasoning_tokens` is that part). With them come what explains the tokens: `fresh` (a new CLI session) and `fresh_reason` (`no_session`, `instructions_changed`, `profile_switched`, `session_full`, `resume_failed`), or `session_turns` and `session_chars` of the session it resumed; `prompt_chars` and `prompt_parts` (characters of the system and user prompt, instructions, team instruction, task, pins, tasks, the trigger and the context messages, with `context_messages` a count); `turns`, `tool_calls` and `duration_ms`. No prompt text and no key is sent.
+
+`cost_kind` says who pays:
+
+| `cost_kind` | Rule |
+|---|---|
+| `billed` | Paid per token. Claude Code with any `apiKeySource` but `none` (an API key, `apiKeyHelper`); Codex with an API key (`auth.json` `auth_mode` `apikey`, or `CODEX_API_KEY`); OpenCode on `openrouter/…` or `opencode/…` (Zen) models |
+| `api_equivalent` | A subscription: nothing was charged per token, and the cost is what the same tokens would cost through the API. Claude Code signed in with claude.ai (`apiKeySource` `none`: Claude Max/Pro); Codex signed in with ChatGPT; OpenCode on another provider's login (Anthropic, OpenAI, Copilot…). Shown as "API-equivalent" |
+| `unknown` | Tokens but no price: a Codex model missing from kolo's price table, a free OpenCode model (it reports cost 0), or no init event. No cost is guessed |
+
+Codex reports no cost, so kolo prices its tokens with a small dated table of OpenAI's API list prices (`internal/kolo/runner/usage.go`, from OpenRouter's public catalogue of `openai/*` models on 2026-11-22); the model is the agent's, else the one Codex's session file names.
+
+Only the agent's owner sees a run's usage: on the reply it posted ("≈ $0.0046 API-equivalent · 34k tokens", details on hover), on the agent's page (Recent runs, Cost), on **Agents → Activity** (the last run, Recent runs, and a Usage card by agent and day for the last 24 hours, 7 days or 30 days), in a room's settings (their agents' usage there) and on a task's thread (their agents' runs on it). Other room members never see it; `GET /api/v1/rooms/{room}/runs` leaves `usage` out of other people's agents' runs. (Sharing it with a room could be a setting later.)
+
+`GET /api/v1/usage` (MCP `get_usage`, `rooms:read`) sums the caller's agents' finished runs (an agent's key: its owner's): `period` (`24h`, `7d`, `30d`; default `7d`) or `since`/`until` (RFC 3339 or `YYYY-MM-DD`, `tz` for days), filters `room`, `agent`, `reason`, `runtime`, `model`, `task` (its runs and those in its thread) and `fresh`, and `group_by` `agent`, `room`, `day`, `reason`, `runtime`, `model`, `task` or `fresh`. Each group has runs, replies, `no_reply`, failed, fresh sessions, tokens by kind, `cost_billed_usd`, `cost_api_equivalent_usd`, `cost_usd`, `runs_without_cost`, and averages: `avg_tokens_per_run`, `tokens_per_reply`, `avg_cost_usd_per_run`, `cache_hit_rate` (cache reads over all input), `avg_prompt_chars`, `avg_cli_seconds`. Runs from before 0097, or from an older kolo, count as runs without usage (`runs` − `runs_with_usage`).
 
 ### Changing the owner's settings
 

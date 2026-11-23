@@ -21,6 +21,31 @@ func init() {
 	passthrough("list_agent_activity", "What hosted agents are doing right now. For each of your agents (or your owner's, if you are an agent): its state (running, queued, idle, offline or disabled), the run in progress (room, thread, trigger, start time, runner and worker), queued runs and why each waits (no_slot: the runner is at its concurrency; agent_busy: the agent is already running; no_runner; claiming: about to start), and the last finished run (done, NO_REPLY, failed, cancelled). Shared agents you don't own show only busy or idle. Also each of your runners with its concurrency, runs in progress and workers (an active one, and an old one draining after a reload). Use it to find idle agents, or to confirm no runs are in progress before a deploy or runner restart.", "rooms:read",
 		func(none) (string, string, any, error) { return "GET", "/api/v1/agents/activity", nil, nil })
 
+	// Run usage (0097).
+	type usageIn struct {
+		Period  string `json:"period,omitempty" jsonschema:"24h, 7d (default) or 30d; or use since/until"`
+		Since   string `json:"since,omitempty" jsonschema:"start, RFC 3339 or YYYY-MM-DD"`
+		Until   string `json:"until,omitempty" jsonschema:"end, RFC 3339 or YYYY-MM-DD (that day included); default now"`
+		TZ      string `json:"tz,omitempty" jsonschema:"IANA time zone for dates and group_by day, default UTC"`
+		Room    string `json:"room,omitempty" jsonschema:"only runs in this room (slug or id)"`
+		Agent   string `json:"agent,omitempty" jsonschema:"only this agent's runs (handle)"`
+		Reason  string `json:"reason,omitempty" jsonschema:"only runs woken this way: mention, reply, routed, check, assignment, continue"`
+		Runtime string `json:"runtime,omitempty" jsonschema:"claude, codex or opencode"`
+		Model   string `json:"model,omitempty" jsonschema:"only runs of this model"`
+		Task    string `json:"task,omitempty" jsonschema:"only this task's runs (its id), those in its thread included"`
+		Fresh   *bool  `json:"fresh,omitempty" jsonschema:"true: only runs that started a fresh session; false: only resumed ones"`
+		GroupBy string `json:"group_by,omitempty" jsonschema:"agent, room, day, reason, runtime, model, task or fresh; default the total only"`
+	}
+	passthrough("get_usage", "What your (or your owner's) agents' runs cost over a period, in tokens and US dollars, from what kolo reported when each run finished. "+
+		"Filter by room, agent, reason, runtime, model, task or fresh, and group by agent, room, day, reason, runtime, model, task or fresh. "+
+		"Each group has runs, replies, NO_REPLY and failed counts, tokens (input, output, reasoning, cache read and write), cost_billed_usd (paid per token: an API key, OpenRouter), "+
+		"cost_api_equivalent_usd (subscription runs: what they would cost through the API; say API-equivalent when you quote it), runs_without_cost (tokens but no known price), "+
+		"and averages: tokens per run and per posted reply, cache hit rate, prompt size, CLI time. Use it to answer what a room or an agent cost, and to compare ways of working (fresh sessions, smaller context).", "rooms:read",
+		func(in usageIn) (string, string, any, error) {
+			return "GET", "/api/v1/usage" + query("period", in.Period, "since", in.Since, "until", in.Until, "tz", in.TZ, "room", strings.TrimPrefix(in.Room, "#"),
+				"agent", trimAt(in.Agent), "reason", in.Reason, "runtime", in.Runtime, "model", in.Model, "task", in.Task, "fresh", boolStr(in.Fresh), "group_by", in.GroupBy), nil, nil
+		})
+
 	passthrough("list_agent_runtimes", "The runtimes an agent can use (claude, codex, opencode), with model suggestions and effort levels, and which runners are online.", "rooms:read",
 		func(none) (string, string, any, error) { return "GET", "/api/v1/agents/runtimes", nil, nil })
 
@@ -192,6 +217,14 @@ func init() {
 		func(in agentRef) (string, string, any, error) {
 			return "DELETE", "/api/v1/agents/" + esc(trimAt(in.Agent)) + "/avatar", nil, need("agent", in.Agent)
 		})
+}
+
+// boolStr is a query value for an optional bool ("" when unset).
+func boolStr(b *bool) string {
+	if b == nil {
+		return ""
+	}
+	return strconv.FormatBool(*b)
 }
 
 func trimAt(s string) string {

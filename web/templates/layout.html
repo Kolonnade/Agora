@@ -370,3 +370,29 @@
     </a>
   </li>
   {{end}}</ul>{{else}}<p class="feed-empty text-muted" data-feed-list>{{if .Unread}}Nothing unread. New messages in rooms you aren’t looking at show up here.{{else}}Nothing new. When a room you’re in gets messages while you’re looking elsewhere, it shows up here.{{end}}</p>{{end}}{{end}}
+
+{{/* What the viewer's agents' runs cost over a period, by agent (0097): on
+     Agents → Activity and in a room's settings. */}}
+{{define "usage-card"}}<section class="card" aria-labelledby="usage-title" id="usage" data-usage-card>
+        <div class="card-head usage-head"><h2 class="card-title" id="usage-title">Usage · last {{.PeriodLabel}}</h2>
+          <nav class="tabs tabs-sm" aria-label="Period">{{range .Periods}}<a class="tab" href="{{.URL}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}</nav></div>
+        <div class="card-body stack-sm">
+          {{if .Error}}<p class="text-danger">{{.Error}}</p>{{else if not .Total.Runs}}<p class="text-muted">None of your agents finished a run here in the last {{.PeriodLabel}}.</p>{{else}}
+          <p class="usage-total" data-usage-total><strong>{{.Total.Cost}}</strong> · {{.Total.Tokens}} tokens · {{plural (int64 .Total.Runs) "run" "runs"}}{{if .Total.Billed}} · billed {{.Total.Billed}}{{end}}{{if .Total.APIEquivalent}} · API-equivalent {{.Total.APIEquivalent}}{{end}}</p>
+          <div class="table-wrap"><table class="table table-stack usage-table">
+            <thead><tr><th scope="col">Agent</th><th scope="col">Runs</th><th scope="col">Replies</th><th scope="col">Tokens</th><th scope="col">Per run</th><th scope="col">From cache</th><th scope="col">Billed</th><th scope="col">API-equivalent</th></tr></thead>
+            <tbody>{{range .Rows}}<tr data-usage-agent="{{.Key}}">
+              <td data-label="Agent"><a class="mono" href="{{.URL}}">{{.Key}}</a></td>
+              <td data-label="Runs">{{.Runs}}</td><td data-label="Replies">{{.Replies}}</td>
+              <td data-label="Tokens">{{.Tokens}}</td><td data-label="Per run">{{.PerRun}}</td><td data-label="From cache">{{.Cached}}</td>
+              <td data-label="Billed">{{if .Billed}}{{.Billed}}{{else}}<span class="text-faint">–</span>{{end}}</td>
+              <td data-label="API-equivalent">{{if .APIEquivalent}}{{.APIEquivalent}}{{else}}<span class="text-faint">–</span>{{end}}{{if .NoCost}} <span class="text-faint text-sm">({{.NoCost}} unpriced)</span>{{end}}</td>
+            </tr>{{end}}</tbody>
+          </table></div>
+          {{if .Days}}<div class="table-wrap"><table class="table table-stack usage-table usage-days">
+            <thead><tr><th scope="col">Day</th><th scope="col">Runs</th><th scope="col">Tokens</th><th scope="col">Cost</th></tr></thead>
+            <tbody>{{range .Days}}<tr><td data-label="Day"><span class="mono">{{.Key}}</span></td><td data-label="Runs">{{.Runs}}</td><td data-label="Tokens">{{.Tokens}}</td><td data-label="Cost">{{.Cost}}</td></tr>{{end}}</tbody>
+          </table></div>{{end}}{{end}}
+          <p class="hint">Your own agents' runs only, from what kolo reported when each run finished. <strong>Billed</strong> was paid per token (an API key or OpenRouter); <strong>API-equivalent</strong> is what subscription runs (Claude Max, a ChatGPT plan) would cost through the API. Hover a run's cost for its tokens.</p>
+        </div>
+      </section>{{end}}

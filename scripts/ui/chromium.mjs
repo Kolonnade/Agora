@@ -834,6 +834,62 @@ try {
   const oldScopes = await ev(`fetch('/api/v1/agents/old-${stamp}').then(r => r.json()).then(j => j.agent.scopes.join(' '))`);
   check(/artifacts:read/.test(oldScopes || '') && /artifacts:write/.test(oldScopes || ''), 'the agent now has artifacts:read and artifacts:write', oldScopes);
 
+  // ---- run usage (0097) -------------------------------------------------------
+  console.log('desktop: a run\'s cost shows on its reply and on Agents → Activity');
+  // A fake runner (a runner key of its own, as the Go tests do; the seed's
+  // runner was removed above): claim the agent's run, post its reply with
+  // the run token, finish it with usage.
+  const costly = 'cost-' + stamp;
+  const runnerKey = await ev(`fetch('/api/v1/keys', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ label: 'usage-runner-${stamp}', preset: 'runner' }) }).then(r => r.json()).then(j => j.secret)`);
+  const made = await ev(`(async () => {
+    const a = await fetch('/api/v1/agents', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Costly Agent', handle: '${costly}', runtime: 'claude', scopes: ['rooms:read', 'messages:write'] }) });
+    const m = await fetch('/api/v1/rooms/${QUIET.slug}/members', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ member: '${costly}' }) });
+    const p = await fetch('/api/v1/rooms/${QUIET.slug}/messages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ body: '@${costly} what does this cost?' }) });
+    return [a.status, m.status, p.status].join(' ');
+  })()`);
+  check(made === '201 200 201', 'an agent is made, added to a room and mentioned', made);
+  const runner = (method, path, body, key) => fetch(BASE + path, { method, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (key || runnerKey) },
+    body: body && JSON.stringify(body) }).then(async r => ({ status: r.status, body: await r.json().catch(() => null) }));
+  const hb = await runner('POST', '/api/v1/runner/heartbeat', { name: 'usage-box-' + stamp, hostname: 'usage-box.lan', version: 'kolo ui', runtimes: { claude: { version: '2' } } });
+  check(hb.status === 200, 'a fake runner reports in', hb.status);
+  let claimed = null, lastClaim = null;
+  for (let i = 0; i < 8 && !claimed; i++) {
+    const c = lastClaim = await runner('POST', '/api/v1/runner/claim', { wait: 0 });
+    const run = c.body && c.body.run;
+    if (!run) { await sleep(500); continue; }
+    if (run.agent && run.agent.handle === costly) { claimed = run; break; }
+    await runner('POST', `/api/v1/runner/runs/${run.id}/finish`, { status: 'failed', error: 'not this test\'s run' });
+  }
+  check(!!claimed, 'the fake runner claims the agent\'s run', claimed ? claimed.id : lastClaim);
+  if (claimed) {
+    const posted = await runner('POST', `/api/v1/rooms/${QUIET.slug}/messages`, { body: `About a fifth of a cent ${stamp}.` }, claimed.token);
+    const replyId = posted.body && ((posted.body.message || {}).id || posted.body.id);
+    const fin = await runner('POST', `/api/v1/runner/runs/${claimed.id}/finish`, { status: 'done', reply_message_id: replyId, usage: {
+      runtime: 'claude', model: 'claude-haiku-5-5', input_tokens: 2, output_tokens: 4, reasoning_tokens: 0, cache_read_tokens: 11851, cache_write_tokens: 22197,
+      cost_usd: 0.0046, cost_kind: 'api_equivalent', turns: 1, fresh: true, fresh_reason: 'no_session', prompt_chars: 8392, duration_ms: 4200 } });
+    check(posted.status === 201 && fin.status === 200 && fin.body && fin.body.run && fin.body.run.usage && fin.body.run.usage.tokens === 34054,
+      'the run posts its reply and finishes with its usage', { posted: posted.status, fin: fin.status, usage: fin.body && fin.body.run && fin.body.run.usage });
+    await go('/agents/activity');
+    const act = await ev(`(() => {
+      const row = document.querySelector('[data-recent-runs] [data-run-cost]');
+      const card = document.querySelector('[data-usage-card] [data-usage-total]');
+      const b = row && row.getBoundingClientRect();
+      return { text: row && row.textContent, title: row && row.title, visible: !!b && b.width > 0 && b.right <= innerWidth, total: card && card.textContent,
+        agent: !!document.querySelector('[data-usage-card] [data-usage-agent="@${costly}"]') };
+    })()`);
+    check(act.text === '≈ $0.0046 API-equivalent · 34k tokens' && act.visible, 'Activity shows the run\'s cost', act);
+    check(/claude-haiku-5-5/.test(act.title || '') && /cache read 11,851/.test(act.title || '') && /API-equivalent: a subscription run/.test(act.title || ''), 'hovering it gives the details', act.title);
+    check(act.agent && /API-equivalent \$0\.0046/.test(act.total || ''), 'the usage card sums it by agent', act);
+    await ev(`document.querySelector('[data-recent-runs]').scrollIntoView({ block: 'center' })`);
+    await settle();
+    await shot('desktop-activity-run-cost');
+    await go(`/r/${QUIET.slug}`);
+    const onReply = await ev(`(() => { const c = document.querySelector('#m-${replyId} [data-run-cost]'); return c && c.textContent; })()`);
+    check(onReply === '≈ $0.0046 API-equivalent · 34k tokens', 'the owner sees the cost on the agent\'s reply', onReply);
+  }
+
   // ---- phone -------------------------------------------------------------
   console.log('phone: open a room from the menu, type and send');
   await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 3, mobile: true });

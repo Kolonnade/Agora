@@ -52,6 +52,9 @@ type threadData struct {
 	Jobs []jobView
 	// Home is where the root's pipeline task has its worktree (0055).
 	Home *homeView
+	// TaskCost sums what the viewer's agents' runs on the root's task
+	// cost (0097): "≈ $0.42 · 310k tokens · 6 runs".
+	TaskCost string
 }
 
 // homeView is a pipeline task's home runner in its thread, with the move
@@ -253,6 +256,7 @@ func (u *UI) room(w http.ResponseWriter, r *http.Request, v *viewer, threadID, c
 	data := &roomPageData{Composer: composerData{Action: base + "/messages", Room: rm.Slug, InputID: "composer-input",
 		Placeholder: "Message #" + rm.Slug, Retired: rm.Retired()}}
 	data.Composer.SendKey, data.Composer.SendKeyTouch = u.sendKeys(ctx, v)
+	b.loadUsage(msgs...)
 	for _, m := range msgs {
 		data.Msgs = append(data.Msgs, b.build(m))
 	}
@@ -354,6 +358,7 @@ func (u *UI) thread(r *http.Request, v *viewer, rc *roomContext, id string) (*th
 	b.panel = true
 	b.next = base + "/t/" + root.ID
 	b.hit = hit
+	b.loadUsage(append([]store.Message{root}, replies...)...)
 	td := &threadData{Root: b.build(root), RoomURL: base, Count: plural(int64(root.ReplyCount), "reply", "replies"),
 		Composer: composerData{Action: base + "/messages", Room: rc.Room.Slug, ThreadID: root.ID, InputID: "thread-input", Placeholder: "Reply in thread", Retired: rc.Room.Retired()}}
 	td.Composer.SendKey, td.Composer.SendKeyTouch = u.sendKeys(r.Context(), v)
@@ -366,6 +371,7 @@ func (u *UI) thread(r *http.Request, v *viewer, rc *roomContext, id string) (*th
 	if td.Root.Task != nil {
 		td.Jobs = u.taskJobs(r.Context(), v, td.Root.Task.ID)
 		td.Home = u.taskHome(r.Context(), v, base, td.Root.Task.ID)
+		td.TaskCost = u.taskCost(r.Context(), v, td.Root.Task.ID, root.CreatedAt)
 	}
 	if hasEarlier {
 		td.EarlierBefore = replies[0].Seq
@@ -427,6 +433,7 @@ func (u *UI) messagePartial(w http.ResponseWriter, r *http.Request, v *viewer) {
 	b.panel = inThread
 	b.next = localNext(q.Get("next"), roomURL(rc.Room.Slug))
 	b.lastDay = q.Get("after_day")
+	b.loadUsage(m)
 	mv := b.build(m)
 	if q.Get("bare") == "1" || inThread {
 		mv.DaySep = false
@@ -530,6 +537,7 @@ func (u *UI) messagesPartial(w http.ResponseWriter, r *http.Request, v *viewer) 
 		return
 	}
 	data := &roomPageData{InThread: threadID != ""}
+	b.loadUsage(msgs...)
 	for _, m := range msgs {
 		data.Msgs = append(data.Msgs, b.build(m))
 	}

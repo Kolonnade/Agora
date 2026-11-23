@@ -134,6 +134,7 @@ type Run struct {
 	live       *liveness         // when the run last showed progress (0064)
 	budget     time.Duration     // the time the agent is told it has (0064)
 	envNote    string            // the "Your environment" section (0067; "" for none)
+	usage      *Usage            // what the run used, sent with its finish (0097)
 }
 
 // Selection is how a run's context was chosen.

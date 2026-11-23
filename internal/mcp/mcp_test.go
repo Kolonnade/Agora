@@ -345,6 +345,14 @@ func TestMCPTools(t *testing.T) {
 	if s := ok(t, call(t, cs, "list_agent_activity", map[string]any{})); !strings.Contains(s, `"counts"`) || !strings.Contains(s, `"runners"`) {
 		t.Fatalf("list_agent_activity %s", s)
 	}
+	// What runs cost (0097).
+	if s := ok(t, call(t, cs, "get_usage", map[string]any{"period": "30d", "group_by": "agent", "fresh": true})); !strings.Contains(s, `"usage"`) ||
+		!strings.Contains(s, `"group_by": "agent"`) || !strings.Contains(s, `"cost_api_equivalent_usd"`) {
+		t.Fatalf("get_usage %s", s)
+	}
+	if s := call(t, cs, "get_usage", map[string]any{"group_by": "colour"}); !s.IsError {
+		t.Fatal("get_usage with a bad group_by did not fail")
+	}
 	// Tasks belong to teams.
 	if s := ok(t, call(t, cs, "list_teams", map[string]any{})); !strings.Contains(s, *rm.Team) {
 		t.Fatalf("list_teams %s", s)

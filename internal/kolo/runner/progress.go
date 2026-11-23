@@ -244,8 +244,10 @@ func (s *streamSink) Bytes() []byte {
 }
 
 // keepClaude keeps the lines of Claude Code's stream-json the runner
-// reads: the result event (the reply and the session id). Assistant, user
-// and system events, which repeat every tool result, only show progress.
+// reads: the result event (the reply, the session id and the usage) and
+// the init event (how Claude Code is signed in, for the cost kind, 0097).
+// Assistant, user and other system events, which repeat every tool
+// result, only show progress.
 // Anything that is not one JSON object per line (an older --output-format
 // json, pretty-printed) is kept.
 func keepClaude(l []byte) bool {
@@ -253,12 +255,13 @@ func keepClaude(l []byte) bool {
 		return len(l) > 0
 	}
 	var ev struct {
-		Type *string `json:"type"`
+		Type    *string `json:"type"`
+		Subtype string  `json:"subtype"`
 	}
 	if json.Unmarshal(l, &ev) != nil || ev.Type == nil {
 		return true
 	}
-	return *ev.Type == "result"
+	return *ev.Type == "result" || (*ev.Type == "system" && ev.Subtype == "init")
 }
 
 // keepFor is the line filter for a runtime's stdout.

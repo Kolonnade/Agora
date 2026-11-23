@@ -127,6 +127,8 @@ type Result struct {
 	SessionID string
 	// Err is an error the CLI reported in its output.
 	Err string
+	// Usage is what the run used, when the CLI reported it (0097).
+	Usage *Usage
 }
 
 // Claude Code tools per access level. Skill runs the owner's installed
@@ -451,7 +453,9 @@ func str(m map[string]json.RawMessage, k string) string {
 
 func parseClaude(out []byte) (Result, error) {
 	var res *Result
+	u := &Usage{Runtime: Claude}
 	consider := func(m map[string]json.RawMessage) {
+		claudeUsage(u, m)
 		if str(m, "type") != "result" {
 			return
 		}
@@ -471,16 +475,20 @@ func parseClaude(out []byte) (Result, error) {
 	} else {
 		jsonLines(out, consider)
 	}
+	u.CostKind = claudeCostKind(u)
 	if res == nil {
-		return Result{}, errors.New("claude printed no result")
+		return Result{Usage: nonEmpty(u)}, errors.New("claude printed no result")
 	}
+	res.Usage = nonEmpty(u)
 	return *res, nil
 }
 
 func parseCodex(out []byte, inv *Invocation) (Result, error) {
 	var r Result
 	var lastMsg string
+	u := &Usage{Runtime: Codex}
 	jsonLines(out, func(m map[string]json.RawMessage) {
+		codexUsage(u, m)
 		switch str(m, "type") {
 		case "thread.started":
 			r.SessionID = str(m, "thread_id")
@@ -513,6 +521,8 @@ func parseCodex(out []byte, inv *Invocation) (Result, error) {
 		// A transient error (a retried stream) that still ended in an answer.
 		r.Err = ""
 	}
+	// The model and the cost kind are filled in by the runner (codexPriced).
+	r.Usage = nonEmpty(u)
 	return r, nil
 }
 
@@ -521,7 +531,11 @@ func parseOpenCode(out []byte) (Result, error) {
 	// The final answer is the text of the last assistant message.
 	var lastMsgID string
 	texts := map[string][]string{}
+	steps := map[string]openCodeStep{}
+	var order []string
+	tools := 0
 	jsonLines(out, func(m map[string]json.RawMessage) {
+		openCodeUsage(steps, &order, &tools, m)
 		if id := str(m, "sessionID"); id != "" {
 			r.SessionID = id
 		}
@@ -562,5 +576,18 @@ func parseOpenCode(out []byte) (Result, error) {
 	if r.Text != "" {
 		r.Err = ""
 	}
+	if len(order) > 0 {
+		u := &Usage{Runtime: OpenCode}
+		openCodeTotal(u, steps, order, tools)
+		r.Usage = u
+	}
 	return r, nil
+}
+
+// nonEmpty is u, or nil when it holds nothing.
+func nonEmpty(u *Usage) *Usage {
+	if u.empty() && u.Turns == 0 {
+		return nil
+	}
+	return u
 }

@@ -1184,23 +1184,28 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 
 	fp := sessionFingerprint(run)
 	sess, resumed := r.state.Get(agentKey, roomKey, rt)
+	// Why this run starts a fresh session, for its usage (0097).
+	freshWhy := ""
+	if !resumed {
+		freshWhy = FreshNoSession
+	}
 	if resumed && sess.Fingerprint != fp {
 		r.logf("run %s: instructions, rules or requester changed since the last session; starting a new one", short(run.ID))
 		_ = r.state.Forget(agentKey, roomKey)
-		resumed = false
+		resumed, freshWhy = false, FreshChanged
 	}
 	if resumed && profileSwitched(sess, run) {
 		// A new profile never continues another profile's conversation
 		// (0037), even with the same runtime, model and effort.
 		r.logf("run %s: @%s switched to profile %s since the last session; starting a new one", short(run.ID), run.Agent.Handle, orStr(run.Agent.ActiveProfile, "?"))
 		_ = r.state.Forget(agentKey, roomKey)
-		resumed = false
+		resumed, freshWhy = false, FreshProfile
 	}
 	if resumed {
 		if why := r.sessionFull(sess); why != "" {
 			r.logf("run %s: the session %s; starting a fresh one with the pinned notes and the selected context", short(run.ID), why)
 			_ = r.state.Forget(agentKey, roomKey)
-			resumed = false
+			resumed, freshWhy = false, FreshFull
 		}
 	}
 	start := time.Now()
@@ -1270,6 +1275,11 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	}
 	var res Result
 	var prompt Prompt
+	// The run's usage over every attempt (0097), kept on the run so a
+	// failed run reports it too.
+	usage := &Usage{Runtime: rt}
+	run.usage = usage
+	cliStart := time.Now()
 	for attempt := 0; ; attempt++ {
 		last := int64(0)
 		if resumed {
@@ -1283,6 +1293,15 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 			}
 		}
 		prompt = BuildPrompt(run, last)
+		if attempt == 0 || !resumed {
+			usage.Fresh, usage.FreshReason = !resumed, freshWhy
+			usage.SessionTurns, usage.SessionChars = 0, 0
+			if resumed {
+				usage.SessionTurns, usage.SessionChars = sess.Turns, sess.Chars
+			}
+			usage.PromptChars = len(prompt.System) + len(prompt.User)
+			usage.Prompt = PromptParts(run, last, prompt)
+		}
 		job := &Job{Run: run, WorkDir: ws.Dir, Scratch: work, StateDir: stateDir, Prompt: prompt, MCPURL: mcpURL, CodexHome: codexHome,
 			Deny: ws.Deny, Outer: r.Outer != "", CodexNetwork: r.CodexNetwork, NetHosts: r.netHosts(run, rt)}
 		if r.Home != "" {
@@ -1317,6 +1336,17 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 			return nil, fmt.Errorf("%s timed out after %s", rt, r.Timeout)
 		}
 		res, err = Parse(rt, stdout, inv)
+		if res.Usage != nil {
+			switch rt {
+			case Codex:
+				codexPriced(res.Usage, run.Agent.Model, codexHome, env, res.SessionID)
+			case OpenCode:
+				res.Usage.Model = strings.TrimSpace(run.Agent.Model)
+				res.Usage.CostKind = openCodeCostKind(res.Usage)
+			}
+			usage.add(res.Usage)
+		}
+		usage.DurationMS = time.Since(cliStart).Milliseconds()
 		if err == nil && res.Err == "" && runErr == nil {
 			break
 		}
@@ -1324,7 +1354,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 			// The saved session may be gone or broken: start a new one.
 			r.logf("run %s: resuming session failed (%s); starting a new session", short(run.ID), describe(runErr, err, res.Err, stderr))
 			_ = r.state.Forget(agentKey, roomKey)
-			resumed = false
+			resumed, freshWhy = false, FreshResumeError
 			continue
 		}
 		return nil, fmt.Errorf("%s failed: %s", rt, describe(runErr, err, res.Err, stderr))
@@ -1534,6 +1564,12 @@ func (r *Runner) deliver(ctx context.Context, run *Run, tag string, out *Output,
 	}
 	finish := func(status, errMsg, replyID string) {
 		in := map[string]any{"status": status}
+		if u := run.usage; u != nil && (u.Tokens() > 0 || u.CostUSD != nil || u.PromptChars > 0) {
+			if u.CostKind == "" {
+				u.CostKind = CostUnknown
+			}
+			in["usage"] = u
+		}
 		if errMsg != "" {
 			in["error"] = truncate(errMsg, 2000)
 		}
