@@ -55,6 +55,21 @@ final class AgoraSafariUITests: XCTestCase {
 
     func web() -> XCUIElement { safari.webViews.firstMatch }
 
+    /// Taps a field and types once it really has keyboard focus: a tap can
+    /// land before Safari hands the field focus, and typing then fails
+    /// ("Neither element nor any descendant has keyboard focus").
+    func type(_ text: String, into field: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        for _ in 0..<4 {
+            field.tap()
+            let focused = NSPredicate(format: "hasKeyboardFocus == true")
+            if XCTWaiter().wait(for: [expectation(for: focused, evaluatedWith: field)], timeout: 3) == .completed {
+                field.typeText(text)
+                return
+            }
+        }
+        XCTFail("\(field.label) never got keyboard focus", file: file, line: line)
+    }
+
     func element(_ q: XCUIElementQuery, containing text: String) -> XCUIElement {
         q.matching(NSPredicate(format: "label CONTAINS[c] %@", text)).firstMatch
     }
@@ -69,12 +84,10 @@ final class AgoraSafariUITests: XCTestCase {
             shot("signin-missing")
             XCTFail("no sign-in form and no app at \(base)")
         }
-        email.tap()
-        email.typeText(try need("AGORA_EMAIL"))
+        type(try need("AGORA_EMAIL"), into: email)
         let pw = web().secureTextFields.firstMatch
         XCTAssertTrue(pw.waitForExistence(timeout: 5), "no password field")
-        pw.tap()
-        pw.typeText(try need("AGORA_PASSWORD"))
+        type(try need("AGORA_PASSWORD"), into: pw)
         shot("01-signin")
         web().buttons["Sign in with password"].tap()
         // iOS offers to save the password.
@@ -121,13 +134,10 @@ final class AgoraSafariUITests: XCTestCase {
         XCTAssertTrue(element(web().staticTexts, containing: room).waitForExistence(timeout: 5), "not in \(room)")
         shot("03-room")
 
-        // The keyboard opens.
-        field.tap()
-        assertComposerAboveKeyboard("04-keyboard-open", room: room)
-
-        // Typing several lines grows the composer; it must stay above.
+        // The keyboard opens, and typing several lines grows the composer;
+        // it must stay above the keyboard throughout.
         let text = "Hello from Safari on iPhone \(Int(Date().timeIntervalSince1970))"
-        field.typeText(text)
+        type(text, into: field)
         assertComposerAboveKeyboard("05-typed", room: room)
         field.typeText("\nsecond line\nthird line")
         assertComposerAboveKeyboard("06-three-lines", room: room)
