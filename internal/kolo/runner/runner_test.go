@@ -68,6 +68,9 @@ type fake struct {
 	// 0050 does.
 	legacy      bool
 	legacyKinds bool
+	// remove answers heartbeats with remove: true, as Agora does for a
+	// runner its owner removed (0088).
+	remove bool
 	// files are the assets the run token may download (0041), by id.
 	files map[string]fakeFile
 	// legacyClaim refuses the claim's kinds, as an Agora from before 0034
@@ -157,7 +160,7 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case p == "/api/v1/runner/heartbeat":
 		f.mu.Lock()
-		legacy, legacyKinds := f.legacy, f.legacyKinds
+		legacy, legacyKinds, remove := f.legacy, f.legacyKinds, f.remove
 		f.mu.Unlock()
 		if _, ok := body["concurrency"]; ok && legacy {
 			writeJSON(w, 400, map[string]any{"error": map[string]string{"code": "bad_request", "message": `invalid JSON body: json: unknown field "concurrency"`}})
@@ -165,6 +168,10 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		if _, ok := body["kinds"]; ok && legacyKinds {
 			writeJSON(w, 400, map[string]any{"error": map[string]string{"code": "bad_request", "message": `invalid JSON body: json: unknown field "kinds"`}})
+			return
+		}
+		if remove {
+			writeJSON(w, 200, map[string]any{"agents": []any{}, "lease_seconds": 120, "remove": true})
 			return
 		}
 		writeJSON(w, 200, map[string]any{"agents": []any{map[string]any{"handle": "elliot"}}, "lease_seconds": 120})

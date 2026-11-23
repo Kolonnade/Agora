@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -168,7 +169,8 @@ type runnerRow struct {
 	Name, Host, Label, Version, Seen, SeenISO string
 	Online                                    bool
 	Runtimes                                  []string
-	Action                                    string
+	// Action revokes its key; Remove removes the runner (0088).
+	Action, Remove string
 	// Concurrency is the runner's cap (0: not reported); Draining lists
 	// the pids of workers draining after a reload (0038).
 	Concurrency int
@@ -276,7 +278,7 @@ func (u *UI) renderRunners(w http.ResponseWriter, r *http.Request, v *viewer, st
 		for _, rn := range out.Runners {
 			row := runnerRow{Name: rn.Name, Host: rn.Hostname, Label: rn.KeyLabel, Version: rn.Version, Online: rn.Online,
 				Runtimes: runtimeList(rn.Runtimes), Seen: ago(rn.SeenAt.In(v.Loc), now), SeenISO: rn.SeenAt.UTC().Format(time.RFC3339),
-				Action: "/agents/runners/" + url.PathEscape(rn.KeyID) + "/revoke", Concurrency: rn.Concurrency,
+				Action: "/agents/runners/" + url.PathEscape(rn.KeyID) + "/revoke", Remove: "/agents/runners/" + url.PathEscape(rn.KeyID) + "/removal", Concurrency: rn.Concurrency,
 				Pipeline: slices.Contains(rn.Kinds, store.KindTaskJob), Env: rn.Environment.Summary(), Notes: rn.Notes, Pinned: rn.Agents}
 			for _, t := range rn.Tasks {
 				row.Tasks = append(row.Tasks, runnerTaskRow{Title: t.Title, Status: t.Status, Short: shortTaskID(t.ID),
@@ -307,8 +309,25 @@ func (u *UI) renderRunners(w http.ResponseWriter, r *http.Request, v *viewer, st
 		// The secret is in this response only: nothing may keep it.
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Pragma", "no-cache")
-	} else if status == http.StatusOK && r.URL.Query().Get("done") == "revoked" {
-		p.Notice = &notice{Kind: "success", Title: "Runner key revoked.", Text: "That runner stopped at once. Its agents wait for another runner."}
+	} else if status == http.StatusOK {
+		q := r.URL.Query()
+		switch q.Get("done") {
+		case "revoked":
+			p.Notice = &notice{Kind: "success", Title: "Runner key revoked.", Text: "That runner stopped at once. Its agents wait for another runner."}
+		case "removed", "removing":
+			text := "Agora forgot it and revoked its runner key."
+			if q.Get("done") == "removing" {
+				text = "It was online, so it was told to remove itself: it finishes its runs in progress, unloads its service, revokes its own key and deletes its profile. It claims nothing more meanwhile."
+			} else if q.Get("key") == "kept" {
+				text = "Agora forgot it. It used your own API key, not a runner key, so that key still works: revoke it under API keys if you no longer use it."
+			}
+			if n, _ := strconv.Atoi(q.Get("unpinned")); n == 1 {
+				text += " The agent pinned to it now runs on any of your runners."
+			} else if n > 1 {
+				text += " The " + strconv.Itoa(n) + " agents pinned to it now run on any of your runners."
+			}
+			p.Notice = &notice{Kind: "success", Title: "Runner removed.", Text: text}
+		}
 	}
 	u.render(w, r, status, "runners", p)
 }
@@ -348,6 +367,30 @@ func (u *UI) revokeRunner(w http.ResponseWriter, r *http.Request, v *viewer) {
 		return
 	}
 	http.Redirect(w, r, "/agents/runners?done=revoked", http.StatusSeeOther)
+}
+
+// removeRunner removes one of the viewer's runners (0088): an offline one
+// is forgotten and its runner key revoked at once; an online one is told
+// to remove itself at its next heartbeat. Either way it leaves the list and
+// the agents pinned to it are unpinned.
+func (u *UI) removeRunner(w http.ResponseWriter, r *http.Request, v *viewer) {
+	res := u.apiCall(r, "DELETE", "/api/v1/runners/"+url.PathEscape(r.PathValue("id")), nil)
+	if !res.OK() {
+		u.apiFailure(w, r, res)
+		return
+	}
+	var out store.RemovedRunner
+	_ = res.Decode(&out)
+	q := url.Values{"done": {"removed"}}
+	if out.Pending {
+		q.Set("done", "removing")
+	} else if !out.RunnerKey {
+		q.Set("key", "kept")
+	}
+	if n := len(out.Unpinned); n > 0 {
+		q.Set("unpinned", strconv.Itoa(n))
+	}
+	http.Redirect(w, r, "/agents/runners?"+q.Encode(), http.StatusSeeOther)
 }
 
 func shortTaskID(id string) string {

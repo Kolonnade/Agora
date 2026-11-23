@@ -32,7 +32,7 @@
             <li>Click <strong>Connect this computer</strong>. You can create a starter agent for each CLI it found.</li>
             <li>That's it: the runner starts now and at every login, and your agents answer in your rooms.</li>
           </ol>
-          <p class="hint">macOS and Linux. Works the same on every computer you add; each gets its own runner key, which you can revoke below.</p>
+          <p class="hint">macOS and Linux. Works the same on every computer you add; each gets its own runner key. To take a computer out again, run <code>kolo runner disconnect</code> on it, or Remove its runner below.</p>
         </div>
       </section>
 
@@ -47,13 +47,19 @@
               <td data-label="Last seen"><time class="nowrap" datetime="{{.SeenISO}}">{{if .Online}}online{{else}}{{.Seen}}{{end}}</time></td>
               <td data-label="CLIs">{{if .Runtimes}}<span class="tag-list">{{range .Runtimes}}<span class="tag mono">{{.}}</span>{{end}}</span>{{else}}<span class="text-muted">none found</span>{{end}}</td>
               <td data-label="kolo"><span class="mono text-sm">{{if .Version}}{{.Version}}{{else}}–{{end}}</span>{{if .Concurrency}}<div class="text-muted text-sm">up to {{.Concurrency}} at once</div>{{end}}{{if .Pipeline}}<div class="text-muted text-sm">takes pipeline jobs</div>{{end}}{{range .Draining}}<div class="text-sm"><a href="/agents/activity">worker <span class="mono">{{.}}</span> draining</a></div>{{end}}{{if .Tasks}}<div class="text-sm">Worktrees of {{len .Tasks}} pipeline {{if eq (len .Tasks) 1}}task{{else}}tasks{{end}}:</div><ul class="text-sm">{{range .Tasks}}<li><a href="{{.URL}}">{{.Title}}</a> <span class="mono text-muted">{{.Short}}</span> <span class="text-muted">{{.Status}}</span></li>{{end}}</ul>{{end}}</td>
-              <td class="cell-action"><details class="confirm">
+              <td class="cell-action"><div class="runner-actions"><details class="confirm" data-runner-remove>
+                <summary class="btn btn-sm btn-danger">Remove</summary>
+                <form class="confirm-body" method="post" action="{{.Remove}}">
+                  <p>Remove <strong>{{.Name}}</strong>? {{if .Online}}It is online, so it is told to remove itself: it finishes its runs in progress, unloads its service, revokes its own key and deletes its profile.{{else}}It is offline, so Agora forgets it and revokes its runner key now.{{end}}{{if .Pinned}} The agents pinned to it run on any of your runners.{{end}}</p>
+                  <button class="btn btn-sm btn-danger-solid" type="submit">Remove runner</button>
+                </form>
+              </details><details class="confirm">
                 <summary class="btn btn-sm btn-danger">Revoke</summary>
                 <form class="confirm-body" method="post" action="{{.Action}}">
-                  <p>Revoke the key of <strong>{{.Name}}</strong>? The runner stops at once and cannot reconnect with it.</p>
+                  <p>Revoke the key of <strong>{{.Name}}</strong>? The runner stops at once and cannot reconnect with it; its service keeps restarting it until you run <code>kolo runner disconnect</code> there. Remove is usually better.</p>
                   <button class="btn btn-sm btn-danger-solid" type="submit">Revoke key</button>
                 </form>
-              </details></td>
+              </details></div></td>
             </tr>
             {{end}}
             </tbody>

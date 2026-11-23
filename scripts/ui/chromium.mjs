@@ -479,6 +479,26 @@ try {
   check(Array.isArray(spill) && spill.length === 0, 'nothing on an agent card spills outside it, even a long runner line', spill);
   await shot('desktop-agents-grid');
 
+  // ---- removing a runner (0088) ---------------------------------------------
+  console.log('desktop: Remove a runner on Run your agents');
+  await go('/agents/runners');
+  const runnerRow = `[...document.querySelectorAll('tr')].find(tr => tr.textContent.includes(${JSON.stringify(seed.runner)}))`;
+  check(await waitFor(`!!${runnerRow}`), 'Run your agents lists the runner', seed.runner);
+  const buttons = await ev(`(() => { const tr = ${runnerRow};
+    const rm = tr.querySelector('[data-runner-remove] > summary'), rv = tr.querySelector('details:not([data-runner-remove]) > summary');
+    if (!rm || !rv) return null; const a = rm.getBoundingClientRect(), b = rv.getBoundingClientRect();
+    return { remove: rm.textContent.trim(), revoke: rv.textContent.trim(), sameLine: Math.abs(a.top - b.top) < 4, apart: a.right <= b.left || b.right <= a.left }; })()`);
+  check(buttons && buttons.remove === 'Remove' && buttons.revoke === 'Revoke' && buttons.sameLine && buttons.apart, 'Remove sits next to Revoke', buttons);
+  await ev(`${runnerRow}.querySelector('[data-runner-remove] > summary').scrollIntoView({ block: 'center' })`);
+  await settle();
+  await press('[data-runner-remove] > summary');
+  check(await waitFor(`(() => { const d = document.querySelector('[data-runner-remove][open]'); return !!d && d.textContent.includes('It is online, so it is told to remove itself'); })()`),
+    'Remove asks to confirm, saying the runner removes itself', await ev(`(document.querySelector('[data-runner-remove]') || {}).textContent`));
+  await shot('desktop-runner-remove');
+  await press('[data-runner-remove][open] button[type=submit]');
+  check(await waitFor(`location.pathname === '/agents/runners' && document.body.textContent.includes('Runner removed.') && !${runnerRow}`, 10000),
+    'after Remove the runner is gone from the list, with a notice', await ev(`location.pathname + location.search`));
+
   // ---- phone -------------------------------------------------------------
   console.log('phone: open a room from the menu, type and send');
   await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 3, mobile: true });

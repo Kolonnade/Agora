@@ -133,6 +133,18 @@ The runner shows up on the page as soon as it starts.
 
 **Manual setup** (also on the page, collapsed): create a runner key, install kolo from `/downloads/`, `kolo config set --profile agora --url https://agora.sstools.co --key -`, then `kolo runner --profile agora`, kept running with `--print-launchd` or `--print-systemd`.
 
+## Removing a computer
+
+To take a computer out (connected by mistake, or retired), run this on it:
+
+```sh
+kolo runner disconnect      # or: kolo disconnect
+```
+
+It shows what it will do and asks, then lets runs in progress finish (`--drain-timeout`, default 10 minutes; `--now` stops them), stops and removes the runner service, revokes the runner's own key on Agora, and deletes the profile and its key from the Keychain or key store. `--purge` also deletes `~/.local/share/agora-runner`. kolo stays installed, and other profiles, the `kolo daemon` service and broker approvals are left alone. Offline, it still does the local steps and prints where to revoke the key on the web. See [kolo.md](kolo.md#removing-a-computer).
+
+From somewhere else: **Remove** next to the runner on **Agents → Run your agents**, or `kolo runner list` and `kolo runner remove <name>` with your own key. An offline runner is forgotten and its key revoked at once. An online one leaves the list at once and is told, at its next heartbeat, to remove itself, which it does as `kolo runner disconnect` would, so launchd or systemd doesn't keep restarting it against a revoked key. **Revoke** only revokes the key; `kolo doctor` on that computer then reports the service whose key is refused.
+
 ## For the operator
 
 | Setting | Default | |

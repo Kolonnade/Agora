@@ -54,13 +54,25 @@ func runnerParent(a *app, f *flags, o *runnerOpts) error {
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
 	defer signal.Stop(hup)
+	// SIGUSR2 (kolo runner disconnect, 0088): drain every worker and wait,
+	// idle, for the service manager to stop the parent; a second one stops
+	// the workers at once.
+	usr2 := make(chan os.Signal, 1)
+	signal.Notify(usr2, syscall.SIGUSR2)
+	defer signal.Stop(usr2)
 	reload := make(chan struct{}, 1)
+	stop := make(chan struct{}, 1)
 	go func() {
 		for {
 			select {
 			case <-hup:
 				select {
 				case reload <- struct{}{}:
+				default:
+				}
+			case <-usr2:
+				select {
+				case stop <- struct{}{}:
 				default:
 				}
 			case <-a.ctx.Done():
@@ -87,8 +99,9 @@ func runnerParent(a *app, f *flags, o *runnerOpts) error {
 				Stderr: a.stderr,
 			}.Start()
 		},
-		Status:     runner.ParentStatus{Pid: os.Getpid(), Exe: exe, Name: strings.TrimSpace(*o.name), Profile: profile, Started: time.Now().UTC()},
+		Status:     runner.ParentStatus{Pid: os.Getpid(), Exe: exe, Name: strings.TrimSpace(*o.name), Profile: profile, Started: time.Now().UTC(), Stoppable: true},
 		StatusPath: path,
+		Stop:       stop,
 		Logf:       logger.Printf,
 	}
 	err = sup.Run(a.ctx, reload)

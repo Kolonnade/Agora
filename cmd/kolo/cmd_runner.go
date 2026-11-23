@@ -41,6 +41,9 @@ const helpRunner = `usage: kolo runner [--profile name] [--name NAME] [--notes T
                    [--print-launchd | --print-systemd]
        kolo runner reload [--profile name] [--no-wait] [--wait 2m]
        kolo runner status [--profile name] [--json]
+       kolo runner disconnect [--yes] [--dry-run] [--drain-timeout 10m | --now] [--purge]
+       kolo runner list [--json]
+       kolo runner remove <name|id> [--yes]
 
 Switches (--pipeline, --broker, ...) take no value, or =true/=false;
 "--pipeline true" works too.
@@ -472,6 +475,12 @@ func cmdRunner(a *app, args []string) error {
 			return runnerReload(a, args[1:])
 		case "status":
 			return runnerStatus(a, args[1:])
+		case "disconnect":
+			return runnerDisconnect(a, args[1:])
+		case "list":
+			return runnerList(a, args[1:])
+		case "remove":
+			return runnerRemove(a, args[1:])
 		}
 	}
 	f, o := newRunnerFlags()
@@ -695,6 +704,9 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 	if saved != nil && len(saved.Flags) > 0 {
 		logger.Printf("saved settings: %s", savedFlagsString(saved.Flags))
 	}
+	// Removed on the web or with kolo runner remove (0088): disconnect
+	// this runner, in a process of its own that outlives this worker.
+	r.OnRemove = func() { startDisconnect(logger.Printf, res.Name) }
 	if link != nil {
 		dt := r.DrainTimeout
 		if dt <= 0 {

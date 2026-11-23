@@ -80,6 +80,12 @@ type ParentStatus struct {
 	Profile string         `json:"profile,omitempty"`
 	Started time.Time      `json:"started"`
 	Workers []WorkerStatus `json:"workers"`
+	// Stoppable: the parent drains and idles on SIGUSR2, and stops its
+	// workers at once on a second one (kolo runner disconnect, 0088);
+	// Stopping: it was asked to, so its workers are draining and no new
+	// one starts.
+	Stoppable bool `json:"stoppable,omitempty"`
+	Stopping  bool `json:"stopping,omitempty"`
 }
 
 // WorkerEvent is a line a worker writes to its parent.

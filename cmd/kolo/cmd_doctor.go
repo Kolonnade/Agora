@@ -95,6 +95,8 @@ type service struct {
 	// SessionEnv are interactive agent session variables (Claude Code's
 	// messaging socket and session ids) the service definition sets.
 	SessionEnv []string `json:"session_env,omitempty"`
+	// Profile is the --profile it runs kolo with ("" for the default).
+	Profile string `json:"profile,omitempty"`
 }
 
 // doctorDeps is what doctor reads from the machine; tests replace it.
@@ -188,6 +190,9 @@ type doctorRun struct {
 	scopes map[string][]string
 	// runnerProfile is the profile the running runner uses.
 	runnerProfile string
+	// serviceProfile is the profile the installed runner service runs
+	// ("" when there is no runner service).
+	serviceProfile string
 	// repos are the repositories linked to the member's rooms.
 	repos map[string]*doctorRepo
 }
@@ -327,6 +332,12 @@ func (d *doctorRun) checkBinaries() {
 	}
 	for _, s := range doctorEnv.services(d.home) {
 		name := s.Name
+		if s.Installed && strings.Contains(name, "runner") {
+			d.serviceProfile = s.Profile
+			if d.serviceProfile == "" {
+				d.serviceProfile = orDefault(d.file.Default, config.DefaultProfile)
+			}
+		}
 		switch {
 		case !s.Installed:
 			if strings.Contains(name, "runner") {
@@ -507,6 +518,12 @@ func (d *doctorRun) checkProfiles(f *flags, parents []runner.ParentStatus) {
 		d.add("profile", "", statusWarn, "AGORA_URL or AGORA_KEY is set in this shell and overrides the profile for every command", "unset AGORA_URL AGORA_KEY", false)
 	}
 	runnerProfile := config.ProfileName(d.runnerProfile, d.file)
+	if sp := d.serviceProfile; sp != "" && (only == "" || only == sp) {
+		if _, ok := d.file.Profiles[sp]; !ok {
+			d.add("service", sp, statusFail, "the runner service runs profile "+sp+", which is not configured here: the runner fails and is restarted again and again",
+				"kolo runner disconnect --profile "+sp+"   (removes the service)", false)
+		}
+	}
 	builds := map[string]bool{}
 	var serverURL string
 	for _, n := range names {
@@ -533,6 +550,14 @@ func (d *doctorRun) checkProfiles(f *flags, parents []runner.ParentStatus) {
 		cancel()
 		if err != nil {
 			var ce *client.Error
+			if errors.As(err, &ce) && ce.Status == http.StatusUnauthorized && n == d.serviceProfile {
+				// The runner service runs on a refused key: launchd or
+				// systemd restarts a runner that fails, again and again
+				// (0088).
+				d.add("service", n, statusFail, "the runner service runs profile "+n+", whose key the server refuses (revoked, perhaps by Remove on the web): the runner fails and is restarted again and again",
+					"kolo runner disconnect --profile "+n+"   (removes the service and the profile; or a new key: kolo connect "+r.URL+")", false)
+				continue
+			}
 			if errors.As(err, &ce) && ce.Status == http.StatusUnauthorized {
 				d.add("key", n, statusFail, "the server refuses the key (revoked, expired or mistyped): "+err.Error(),
 					"make a new key on "+r.URL+" (Settings → Keys), then kolo config set --profile "+n+" --key -", false)
@@ -899,6 +924,7 @@ func liveKoloServices(home string) []service {
 				if m := plistExeRE.FindSubmatch(b); m != nil {
 					s.Exe = htmlUnescape(string(m[1]))
 				}
+				s.Profile = argValue(serviceArgs("launchd", string(b)), "profile", true)
 				s.SessionEnv = serviceSessionEnv(s.File)
 			}
 			if out2, err := exec.Command("launchctl", "print", "gui/"+uid+"/"+label).Output(); err == nil {
@@ -920,6 +946,7 @@ func liveKoloServices(home string) []service {
 						s.Exe = strings.Trim(strings.Fields(rest + " x")[0], `"`)
 					}
 				}
+				s.Profile = argValue(serviceArgs("systemd", string(b)), "profile", true)
 				s.SessionEnv = serviceSessionEnv(s.File)
 			}
 			if exec.Command("systemctl", "--user", "is-enabled", "--quiet", unit).Run() == nil {

@@ -9,7 +9,8 @@ makes rooms with enough messages that the message list has to scroll.
 
 Output: {"email", "password", "cookies": [{name, value}],
          "rooms": [{"name", "slug"}], "share_room": {"name", "slug"},
-         "member": {"handle", "cookies"}, "outsider": {"handle", "cookies"}}.
+         "member": {"handle", "cookies"}, "outsider": {"handle", "cookies"},
+         "runner": the name of a runner that has reported in}.
 The first room is the busy one. "member" is a second account in
 share_room; "outsider" is a third, in no room of the first's (0076).
 """
@@ -56,6 +57,15 @@ def main():
     s, v, _ = e2e.api(b, "POST", f"/api/v1/rooms/{share_room['slug']}/members", {"member": others["member"]["handle"]})
     if s != 200:
         sys.exit(f"member not added: {s} {v}")
+    # A runner that has reported in (0088): Run your agents shows it with
+    # Remove and Revoke.
+    s, v, _ = e2e.api(b, "POST", "/api/v1/keys", {"label": f"runner-{run}", "preset": "runner"})
+    if s != 201:
+        sys.exit(f"runner key not created: {s} {v}")
+    s, v, _ = e2e.api(b, "POST", "/api/v1/runner/heartbeat", {"name": f"uibox-{run}", "hostname": f"uibox-{run}.lan", "version": "kolo ui",
+                                                            "runtimes": {"claude": {"version": "2"}}}, key=v["secret"])
+    if s != 200:
+        sys.exit(f"runner heartbeat: {s} {v}")
     json.dump({
         "email": email,
         "password": password,
@@ -64,6 +74,7 @@ def main():
         "share_room": share_room,
         "member": others["member"],
         "outsider": others["outsider"],
+        "runner": f"uibox-{run}",
     }, sys.stdout)
     print()
 

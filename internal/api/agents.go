@@ -981,7 +981,17 @@ func (a *API) runnerHeartbeat(w http.ResponseWriter, r *http.Request) {
 	if pinned == nil {
 		pinned = []store.PinnedWork{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"agents": mine, "owner_agents": owned, "lease_seconds": int(store.LeaseFor.Seconds()), "pinned_elsewhere": pinned})
+	// Its owner removed it while it was online (0088): it serves nothing
+	// and is told to disconnect itself.
+	remove, err := a.st.RunnerRemoveRequested(r.Context(), p.KeyID)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	if remove {
+		mine, pinned = []store.Agent{}, []store.PinnedWork{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"agents": mine, "owner_agents": owned, "lease_seconds": int(store.LeaseFor.Seconds()), "pinned_elsewhere": pinned, "remove": remove})
 }
 
 // checkEnvironment checks a runner's report of its computer (0067).
@@ -1066,6 +1076,15 @@ func (a *API) runnerClaim(w http.ResponseWriter, r *http.Request) {
 	deadline := time.Now().Add(wait)
 	gitKind := slices.Contains(in.Kinds, "git_status")
 	jobKind := slices.Contains(in.Kinds, "task_job")
+	// A runner its owner removed claims nothing; its heartbeat tells it to
+	// disconnect (0088).
+	if remove, err := a.st.RunnerRemoveRequested(r.Context(), p.KeyID); err != nil {
+		a.fail(w, r, err)
+		return
+	} else if remove {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	for {
 		if gitKind && a.claimGitRequest(w, r, p.MemberID) {
 			return

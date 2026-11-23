@@ -839,6 +839,37 @@ No run is interrupted and no run is done twice: Agora gives an agent at most one
 
 Agora's Runners page still shows one runner: only the active worker reports in, so it shows the new worker's kolo version as soon as it is up. Its report lists every worker, though, from the parent's status file: the draining one shows on the Runners page and on **Agents → Activity** (with its runs in progress, which count against the runner's slots there too) until it exits. `kolo agents activity` shows the same.
 
+### Removing a computer
+
+`kolo connect` puts a computer in with one command; `kolo runner disconnect` (or `kolo disconnect`) takes it out again, on that computer. kolo itself stays installed.
+
+```
+kolo runner disconnect
+kolo runner disconnect (profile agora, https://agora.example)
+
+On this computer:
+  - stop kolo runner brennan-mbp (pid 4410): it claims nothing more, and its 1 run(s) in progress may finish for up to 10m; any still going then are stopped
+  - stop and remove the runner service, so it does not start again: the LaunchAgent dev.kolonnade.kolo.runner (~/Library/LaunchAgents/dev.kolonnade.kolo.runner.plist)
+  - delete profile agora and its key from this computer's Keychain
+
+On Agora:
+  - forget the runner brennan-mbp: it leaves Run your agents
+  - revoke its runner key "runner-brennan-mbp"
+  - unpin @elliot: they run on any of your runners
+
+Go ahead? [y/N]
+```
+
+1. **It lets runs finish**, as a [reload](#reloading-the-runner) does: the runner's parent (sent `SIGUSR2`) tells its workers to drain, starts none, and waits, idle. Runs still going after `--drain-timeout` (default 10m) are stopped and listed; `--now` stops them at once (a second `SIGUSR2`). A runner from a kolo before this can't drain on request: kolo waits for it to have no runs in progress.
+2. **It stops and removes the service** `kolo connect` installed: the LaunchAgent (`launchctl bootout`, then the plist is deleted) or the systemd user unit (`disable`, the unit file deleted, `daemon-reload`, `stop`). Only when the service runs this profile. A runner started by hand is stopped with `SIGTERM`.
+3. **It revokes the runner's own key** (`DELETE /api/v1/runner/self`, which acts only on the calling key). Agora forgets the runner, so it leaves Run your agents; the agents pinned to it run on any of your runners; pipeline tasks whose worktree was there start again on another runner. A key that isn't a runner key (`agents:run` only), such as a person's own, is never revoked: kolo says so.
+4. **It deletes the profile** and its key from the Keychain or key store, as `kolo config delete` does.
+5. **With `--purge`** it deletes the runner's `--dir` (default `~/.local/share/agora-runner`): state, scratch folders, task files and agent worktrees, listing first the worktrees with uncommitted work. Without it the directory is kept, and kolo says where. It keeps the directory anyway when another profile's runner on this computer may use it.
+
+It asks first (`--yes` skips the question, `--dry-run` only shows the plan), and leaves other profiles, the `kolo daemon` service, broker approvals, `kolo mcp setup` and the Agora skill alone. Offline, the local steps still run, and kolo prints where to revoke the key on the web. Running it again reports what is already gone.
+
+**From another computer, or the web.** `kolo runner list` shows your runners (name, hostname, online or last seen, kolo version, key, pinned agents) with your own key; `kolo runner remove <name|hostname|id>` removes one (it needs `agents:manage`). **Remove** on Run your agents does the same. A runner that is offline is forgotten and its runner key revoked at once. One that is online is told to remove itself: it leaves the list and claims nothing from that moment, its agents are unpinned, and its next heartbeat (within 30 seconds) answers `remove: true`, on which it runs `kolo runner disconnect --yes` itself, in a process of its own (on Linux a transient `systemd-run --user` unit, since stopping `kolo-runner.service` stops everything in it). So the service is unloaded before the key is revoked, and launchd or systemd doesn't keep restarting a runner that gets 401s. If it goes offline instead, or hasn't done so within 30 minutes (a kolo from before this), Agora forgets it and revokes its key the next time your runners are listed. **Revoke**, next to Remove, only revokes the key: the service then keeps restarting a runner that fails, until `kolo runner disconnect` runs there. `kolo doctor` reports a runner service whose key the server refuses, or whose profile is gone, and suggests `kolo runner disconnect`.
+
 ### What a run does
 
 1. The work directory is `<dir>/<agent>/<room>/`, with an `outbox/` inside. It persists between runs, so an agent can keep notes and files there. The tasks of the room's team are copied into its `tasks/<team>/` folder ([below](#task-files-for-hosted-agents)).

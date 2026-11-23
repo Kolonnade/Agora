@@ -146,6 +146,9 @@ type Runner struct {
 	OnReady func()
 	// OnRuns is called with the runs in progress whenever they change.
 	OnRuns func([]RunInfo)
+	// OnRemove is called once when Agora says the runner's owner removed
+	// it (0088): it should disconnect itself (kolo runner disconnect).
+	OnRemove func()
 	// OtherRuns counts the runs another worker of this runner has in
 	// progress (an old one draining), which count against Concurrency.
 	OtherRuns func() int
@@ -182,6 +185,7 @@ type Runner struct {
 	legacyClaim       bool // the server refused the kinds field
 	legacyKinds       bool // the server refused the heartbeat's kinds (before 0050)
 	legacyEnv         bool // the server refused the heartbeat's environment and notes (before 0067)
+	removeOnce        sync.Once
 	// pinnedNote is the last report of work waiting for another runner
 	// that holds its task's worktree (0055), for logging changes.
 	pinnedNote string
@@ -717,6 +721,9 @@ func (r *Runner) heartbeat(ctx context.Context) error {
 		// OwnerAgents are the ids of all the owner's agents, those pinned
 		// to other runners included (0067): Agents leaves those out.
 		OwnerAgents []string `json:"owner_agents"`
+		// Remove: the owner removed this runner on the web or with kolo
+		// runner remove (0088).
+		Remove bool `json:"remove"`
 	}
 	body := map[string]any{"name": r.Name, "hostname": r.Hostname, "version": r.Version, "runtimes": rts}
 	r.mu.Lock()
@@ -774,6 +781,14 @@ func (r *Runner) heartbeat(ctx context.Context) error {
 	}
 	if err != nil {
 		return err
+	}
+	if out.Remove {
+		r.removeOnce.Do(func() {
+			r.logf("Agora says this runner was removed (Remove on Run your agents, or kolo runner remove): disconnecting it")
+			if r.OnRemove != nil {
+				r.OnRemove()
+			}
+		})
 	}
 	var hs []string
 	own := map[string]bool{}

@@ -139,3 +139,68 @@ func TestAgentFormSpendProtection(t *testing.T) {
 	}
 	_ = api.MaxRunsPerDay
 }
+
+// Remove next to Revoke (0088): an offline runner is forgotten and its key
+// revoked at once; an online one leaves the list and is told to remove
+// itself at its next heartbeat.
+func TestRunnersPageRemove(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	mk := func(label, name string) string {
+		expect(t, e.post("/agents/runners/key", e.alex, url.Values{"label": {label}}), 200)
+		ks, _ := e.st.ListKeys(ctx, e.alex.ID)
+		for _, k := range ks {
+			if k.Label == label {
+				if err := e.st.RunnerHeartbeat(ctx, k.ID, e.alex.ID, name, name+".lan", "kolo v1", []byte(`{"claude":{"version":"2"}}`)); err != nil {
+					t.Fatal(err)
+				}
+				return k.ID
+			}
+		}
+		t.Fatalf("no key %s", label)
+		return ""
+	}
+	online, offline := mk("runner-a", "studio-mac"), mk("runner-b", "old-laptop")
+	if _, err := e.st.Pool.Exec(ctx, `UPDATE runners SET seen_at = now() - interval '2 hours' WHERE key_id = $1`, offline); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, e.get("/agents/runners", e.alex), 200,
+		`action="/agents/runners/`+online+`/removal"`, `action="/agents/runners/`+online+`/revoke"`, "Remove runner", "Revoke key",
+		"It is online, so it is told to remove itself", "It is offline, so Agora forgets it")
+	// Not someone else's.
+	expect(t, e.post("/agents/runners/"+offline+"/removal", e.mina, url.Values{}), 404)
+
+	w := e.post("/agents/runners/"+offline+"/removal", e.alex, url.Values{})
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/agents/runners?done=removed" {
+		t.Fatalf("remove offline: %d %s %s", w.Code, w.Header().Get("Location"), clip(w.Body.String()))
+	}
+	if b := expect(t, e.get("/agents/runners?done=removed", e.alex), 200, "Runner removed.", "revoked its runner key"); strings.Contains(b, "old-laptop") {
+		t.Error("a removed runner is still listed")
+	}
+	if ks, _ := e.st.ListKeys(ctx, e.alex.ID); !keyRevoked(ks, offline) {
+		t.Error("the offline runner's key still works")
+	}
+
+	w = e.post("/agents/runners/"+online+"/removal", e.alex, url.Values{})
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/agents/runners?done=removing" {
+		t.Fatalf("remove online: %d %s", w.Code, w.Header().Get("Location"))
+	}
+	if b := expect(t, e.get("/agents/runners?done=removing", e.alex), 200, "Runner removed.", "told to remove itself"); strings.Contains(b, "studio-mac") {
+		t.Error("a runner told to remove itself is still listed")
+	}
+	if ks, _ := e.st.ListKeys(ctx, e.alex.ID); keyRevoked(ks, online) {
+		t.Error("the online runner's key was revoked before it could unload its service")
+	}
+	if asked, err := e.st.RunnerRemoveRequested(ctx, online); err != nil || !asked {
+		t.Errorf("remove requested %v %v", asked, err)
+	}
+}
+
+func keyRevoked(ks []store.APIKey, id string) bool {
+	for _, k := range ks {
+		if k.ID == id {
+			return k.RevokedAt != nil
+		}
+	}
+	return true
+}

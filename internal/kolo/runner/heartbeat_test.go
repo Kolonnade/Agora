@@ -148,3 +148,25 @@ func TestHeartbeatReportsKinds(t *testing.T) {
 		}
 	}
 }
+
+// A heartbeat that says the runner was removed (0088) calls OnRemove, once.
+func TestHeartbeatRemove(t *testing.T) {
+	s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
+	calls := 0
+	s.r.OnRemove = func() { calls++ }
+	ctx := context.Background()
+	if err := s.r.heartbeat(ctx); err != nil || calls != 0 {
+		t.Fatalf("%v, %d calls", err, calls)
+	}
+	s.f.mu.Lock()
+	s.f.remove = true
+	s.f.mu.Unlock()
+	for range 3 {
+		if err := s.r.heartbeat(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls != 1 {
+		t.Errorf("OnRemove called %d times", calls)
+	}
+}

@@ -598,3 +598,52 @@ echo '{"type":"result","is_error":false,"result":"new worker","session_id":"sess
 		t.Errorf("state %+v", st.Sessions)
 	}
 }
+
+// Stop (kolo runner disconnect, 0088): every worker drains and the parent
+// stays, idle, starting no worker even on reload; asked again, it stops
+// the workers at once.
+func TestSupervisorStop(t *testing.T) {
+	for _, again := range []bool{false, true} {
+		h := newSupHarness(t)
+		stop := make(chan struct{}, 1)
+		h.sup.Stop = stop
+		w1 := h.run(t)
+		w1.events <- WorkerEvent{Type: "hello", Info: &WorkerInfo{DrainTimeout: "1h0m0s"}}
+		w1.events <- WorkerEvent{Type: "ready"}
+		w1.events <- WorkerEvent{Type: "runs", Runs: []RunInfo{{ID: "run-1", Agent: "elliot"}}}
+		waitFor(t, "w1 active", func() bool { return h.states(t) == fmt.Sprintf("%d:active:1", w1.pid) })
+		stop <- struct{}{}
+		waitFor(t, "w1 to drain", func() bool { return w1.drained() == 1 })
+		waitFor(t, "stopping in the status", func() bool {
+			st := h.status(t)
+			return st.Stopping && h.states(t) == fmt.Sprintf("%d:draining:1", w1.pid)
+		})
+		h.reload <- struct{}{}
+		time.Sleep(50 * time.Millisecond)
+		select {
+		case p := <-h.procs:
+			t.Fatalf("a worker %d started while stopping", p.pid)
+		default:
+		}
+		if again {
+			stop <- struct{}{}
+			waitFor(t, "w1 stopped", func() bool { s := w1.signals(); return len(s) == 1 && s[0] == syscall.SIGTERM })
+		} else {
+			w1.events <- WorkerEvent{Type: "runs"}
+			w1.exit(nil)
+		}
+		waitFor(t, "no workers", func() bool { return h.states(t) == "" })
+		if !h.running() {
+			t.Fatal("the parent exited; its service manager would start it again")
+		}
+		h.cancel()
+		select {
+		case err := <-h.done:
+			if err != nil {
+				t.Errorf("Run: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("Run did not return")
+		}
+	}
+}

@@ -197,39 +197,40 @@ var commands map[string]command
 
 func init() {
 	commands = map[string]command{
-		"help":     {cmdHelp, helpHelp},
-		"version":  {cmdVersion, "usage: kolo version [--json]\n"},
-		"doctor":   {cmdDoctor, helpDoctor},
-		"pipeline": {cmdPipeline, helpPipeline},
-		"skill":    {cmdSkill, helpSkill},
-		"update":   {cmdUpdate, helpUpdate},
-		"config":   {cmdConfig, helpConfig},
-		"connect":  {cmdConnect, helpConnect},
-		"whoami":   {cmdWhoami, helpWhoami},
-		"me":       {cmdMe, helpMe},
-		"rooms":    {cmdRooms, helpRooms},
-		"room":     {cmdRoom, helpRoom},
-		"read":     {cmdRead, helpRead},
-		"post":     {cmdPost, helpPost},
-		"upload":   {cmdUpload, helpUpload},
-		"download": {cmdDownload, helpDownload},
-		"inbox":    {cmdInbox, helpInbox},
-		"ack":      {cmdAck, helpAck},
-		"wait":     {cmdWait, helpWait},
-		"task":     {cmdTask, helpTask},
-		"team":     {cmdTeam, helpTeam},
-		"pin":      {cmdPin, helpPin},
-		"pins":     {cmdPin, helpPin},
-		"prefs":    {cmdPrefs, helpPrefs},
-		"tasks":    {cmdTask, helpTask},
-		"search":   {cmdSearch, helpSearch},
-		"mcp":      {cmdMCP, helpMCP},
-		"daemon":   {cmdDaemon, helpDaemon},
-		"runner":   {cmdRunner, helpRunner},
-		"agents":   {cmdAgents, helpAgents},
-		"session":  {cmdSession, helpSession},
-		"git":      {cmdGit, helpGit},
-		"broker":   {cmdBroker, helpBroker},
+		"help":       {cmdHelp, helpHelp},
+		"version":    {cmdVersion, "usage: kolo version [--json]\n"},
+		"doctor":     {cmdDoctor, helpDoctor},
+		"pipeline":   {cmdPipeline, helpPipeline},
+		"skill":      {cmdSkill, helpSkill},
+		"update":     {cmdUpdate, helpUpdate},
+		"config":     {cmdConfig, helpConfig},
+		"connect":    {cmdConnect, helpConnect},
+		"disconnect": {func(a *app, args []string) error { return runnerDisconnect(a, args) }, helpRunnerDisconnect},
+		"whoami":     {cmdWhoami, helpWhoami},
+		"me":         {cmdMe, helpMe},
+		"rooms":      {cmdRooms, helpRooms},
+		"room":       {cmdRoom, helpRoom},
+		"read":       {cmdRead, helpRead},
+		"post":       {cmdPost, helpPost},
+		"upload":     {cmdUpload, helpUpload},
+		"download":   {cmdDownload, helpDownload},
+		"inbox":      {cmdInbox, helpInbox},
+		"ack":        {cmdAck, helpAck},
+		"wait":       {cmdWait, helpWait},
+		"task":       {cmdTask, helpTask},
+		"team":       {cmdTeam, helpTeam},
+		"pin":        {cmdPin, helpPin},
+		"pins":       {cmdPin, helpPin},
+		"prefs":      {cmdPrefs, helpPrefs},
+		"tasks":      {cmdTask, helpTask},
+		"search":     {cmdSearch, helpSearch},
+		"mcp":        {cmdMCP, helpMCP},
+		"daemon":     {cmdDaemon, helpDaemon},
+		"runner":     {cmdRunner, helpRunner},
+		"agents":     {cmdAgents, helpAgents},
+		"session":    {cmdSession, helpSession},
+		"git":        {cmdGit, helpGit},
+		"broker":     {cmdBroker, helpBroker},
 	}
 }
 
@@ -239,6 +240,7 @@ Usage: kolo [--profile name] <command> [arguments]
 
 Setup
   connect URL                      connect this computer in one step (approve in the browser)
+  disconnect                       take this computer's runner out of Agora: drain, unload, revoke, delete the profile
   config set --url URL --key KEY   store a server and API key (key in the Keychain on macOS)
   config show                      show profiles (never the key)
   whoami                           the member, key label, mention and scopes
@@ -278,6 +280,8 @@ Agents
   daemon                           run each profile's configured command for every inbox item; mirror tasks
   runner                           run hosted agents (Claude Code, Codex, OpenCode) for Agora
   runner status|reload             the runners on this computer; apply saved settings without stopping runs
+  runner disconnect [--purge]      stop this computer's runner, remove its service, revoke its key, delete its profile
+  runner list|remove <name>        your runners on every computer; remove one from here (offline at once)
   broker allow|revoke|list|log     approve a repository's .agora/config.json scripts for the runner's broker
   pipeline check <checkout>        run the approved verify script once, as a pipeline build would
   agents activity                  what your hosted agents are doing now: running, queued, idle

@@ -359,6 +359,7 @@ func (u *UI) Register(mux *http.ServeMux) {
 	get("/agents/runners", u.runnersPage)
 	post("/agents/runners/key", u.createRunnerKey)
 	post("/agents/runners/{id}/revoke", u.revokeRunner)
+	post("/agents/runners/{id}/removal", u.removeRunner)
 	mux.HandleFunc("GET /downloads/{file}", u.serveDownload)
 	// One-command setup: the install script and the connect flow
 	// (connect.go). The two API calls need no key: kolo has none yet.

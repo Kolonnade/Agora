@@ -938,6 +938,7 @@ a.via-session:hover { text-decoration: underline; }
 .table tr:last-child td { border-bottom: 0; }
 .table tr.is-revoked td { color: var(--text-muted); }
 .table .cell-action { text-align: right; white-space: nowrap; }
+.runner-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); justify-content: flex-end; align-items: flex-start; }
 
 /* Rows with a leading avatar or pill and trailing actions (members, invites). */
 .rows > li { display: flex; align-items: center; padding: var(--space-3) var(--space-4); border-bottom: var(--border-w) solid var(--border); }
@@ -1393,6 +1394,7 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
   .table-stack td::before { content: attr(data-label); flex: 0 0 88px; color: var(--text-muted); font-family: var(--font-mono); font-size: var(--fs-xs); text-transform: uppercase; padding-top: 2px; }
   .table-stack td > * { min-width: 0; }
   .table-stack .cell-action { text-align: left; padding-top: var(--space-2); }
+  .table-stack .runner-actions { justify-content: flex-start; }
   .table-stack .cell-action::before { content: none; }
 }
 

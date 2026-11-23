@@ -81,3 +81,13 @@ Hosted runs cannot reach your interactive Claude Code sessions over Claude Code'
 - **Sandbox.** The outer sandbox closes the cross-session socket folders (`/tmp/cc-socks`, `/tmp/cc-socks-<uid>`, `$TMPDIR/cc-socks`, `$XDG_RUNTIME_DIR/cc-socks`) for every run, with or without the proxy: Seatbelt denies connecting to and reading them, after every allow; bubblewrap mounts an empty tmpfs over them.
 - **Claude Code.** Hosted Claude runs get `"crossSessionInbound": "refuse"` through `--settings`, which applies to that run only; your settings files are not changed.
 - **Doctor.** `kolo doctor` warns when the running runner, or its service definition, has Claude Code session variables: the runner was started from inside a Claude Code session. Run it as its service instead.
+
+## Taking a computer out
+
+```
+kolo runner disconnect          # on that computer: drain, remove the service, revoke its key, delete the profile (--now, --purge)
+kolo runner list                # your runners everywhere (your own key)
+kolo runner remove <name>       # from elsewhere: offline at once; online, it removes itself at its next heartbeat
+```
+
+Disconnecting or removing a runner revokes its key and deletes its profile: **ask the owner first.** It leaves kolo, other profiles, the daemon service and broker approvals alone. `kolo doctor` reports a runner service whose key Agora refuses, and suggests `kolo runner disconnect`.

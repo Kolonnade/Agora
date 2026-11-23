@@ -48,6 +48,14 @@ type Supervisor struct {
 	// Tick is how often deadlines are checked (default 1s).
 	Tick time.Duration
 	Logf func(format string, args ...any)
+	// Stop, when it delivers, asks the parent to stop working without
+	// exiting (kolo runner disconnect, 0088): every worker drains (claims
+	// nothing more, finishes its runs, exits) and no new one starts, not
+	// even on reload. The parent then waits, idle, for the service manager
+	// to stop it, so a KeepAlive or Restart=always service does not start
+	// it again in the meantime. A second delivery stops the workers, and
+	// their runs in progress, at once (SIGTERM).
+	Stop <-chan struct{}
 }
 
 type supWorker struct {
@@ -86,6 +94,7 @@ func (s *Supervisor) Run(ctx context.Context, reload <-chan struct{}) error {
 	defer close(stop)
 	var workers []*supWorker
 	var active, pending *supWorker
+	stopping := false
 	if s.StatusPath != "" {
 		defer os.Remove(s.StatusPath)
 	}
@@ -168,7 +177,47 @@ func (s *Supervisor) Run(ctx context.Context, reload <-chan struct{}) error {
 			stopAll()
 			return nil
 
+		case <-s.Stop:
+			if stopping {
+				// Asked again: stop the runs still going now.
+				s.logf("stop: stopping %d worker(s) and their runs in progress now", len(workers))
+				for _, w := range workers {
+					if w.st.State != WorkerStopping {
+						w.st.State = WorkerStopping
+						_ = w.p.Signal(syscall.SIGTERM)
+					}
+				}
+				write()
+				continue
+			}
+			stopping = true
+			s.Status.Stopping = true
+			now := time.Now().UTC()
+			s.logf("stop: %d worker(s) drain and exit; the runner then waits, idle, to be stopped", len(workers))
+			for _, w := range workers {
+				if w.st.State == WorkerDraining || w.st.State == WorkerStopping {
+					continue
+				}
+				w.st.State = WorkerDraining
+				w.st.DrainStarted = &now
+				w.readyBy = time.Time{}
+				dt, _ := time.ParseDuration(w.st.DrainTimeout)
+				if dt <= 0 {
+					dt = DefaultTimeout
+				}
+				w.killAt = time.Now().Add(dt + killGrace)
+				if err := w.p.Drain(); err != nil {
+					s.logf("telling worker %d to drain: %v", w.p.Pid(), err)
+				}
+			}
+			active, pending = nil, nil
+			write()
+
 		case <-reload:
+			if stopping {
+				s.logf("reload: the runner is stopping; not starting a worker")
+				continue
+			}
 			if pending != nil {
 				s.logf("reload: worker %d is still starting; not starting another", pending.p.Pid())
 				continue
@@ -219,6 +268,9 @@ func (s *Supervisor) Run(ctx context.Context, reload <-chan struct{}) error {
 					return fmt.Errorf("the runner worker exited: %w", orErr(err))
 				case w.st.State == WorkerDraining:
 					s.logf("old worker %d exited after draining for %s", w.p.Pid(), time.Since(*w.st.DrainStarted).Round(time.Second))
+					if stopping && len(workers) == 0 {
+						s.logf("stop: every worker has exited; waiting to be stopped")
+					}
 				default:
 					s.logf("worker %d exited", w.p.Pid())
 				}
@@ -233,7 +285,7 @@ func (s *Supervisor) Run(ctx context.Context, reload <-chan struct{}) error {
 			case "runs":
 				w.st.Runs = append([]RunInfo{}, m.ev.Runs...)
 			case "ready":
-				if w != pending {
+				if w != pending || stopping {
 					break
 				}
 				pending = nil

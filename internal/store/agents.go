@@ -94,7 +94,7 @@ func runnerOnlineSQL(owner, runtime, pin string) string {
 	return `EXISTS (SELECT 1 FROM runners u JOIN api_keys k ON k.id = u.key_id AND k.revoked_at IS NULL
 		AND (k.expires_at IS NULL OR k.expires_at > now())
 		WHERE u.member_id = ` + owner + ` AND u.runtimes ? ` + runtime + `
-		  AND (` + pin + ` IS NULL OR u.key_id = ` + pin + `)
+		  AND (` + pin + ` IS NULL OR u.key_id = ` + pin + `) AND u.remove_requested_at IS NULL
 		  AND u.seen_at > now() - interval '` + strconv.Itoa(int(RunnerFresh.Seconds())) + ` seconds')`
 }
 
@@ -560,13 +560,18 @@ func (s *Store) RunnerReport(ctx context.Context, keyID, memberID, name, hostnam
 // Runners lists a person's runners whose keys are live, most recently seen
 // first.
 func (s *Store) Runners(ctx context.Context, memberID string) ([]Runner, error) {
+	// Runners asked to remove themselves that went offline instead are
+	// forgotten now (0088).
+	if err := s.finishRemovals(ctx, memberID); err != nil {
+		return nil, err
+	}
 	rows, err := s.Pool.Query(ctx, `SELECT u.key_id, u.member_id, u.name, u.hostname, u.runtimes, u.version, k.label, u.seen_at,
 		u.concurrency, u.workers, u.kinds, u.environment, u.notes,
 		COALESCE((SELECT array_agg(am.handle ORDER BY am.handle) FROM agents ag JOIN members am ON am.id = ag.member_id
 			WHERE ag.runner_key_id = u.key_id AND am.status = 'active'), '{}')
 		FROM runners u
 		JOIN api_keys k ON k.id = u.key_id AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())
-		WHERE u.member_id = $1 ORDER BY u.seen_at DESC`, memberID)
+		WHERE u.member_id = $1 AND u.remove_requested_at IS NULL ORDER BY u.seen_at DESC`, memberID)
 	if err != nil {
 		return nil, err
 	}
