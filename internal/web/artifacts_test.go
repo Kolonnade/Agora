@@ -149,18 +149,3 @@ func TestArtifactSharingPages(t *testing.T) {
 	// A new agent's form offers artifacts:share, unticked.
 	expect(t, e.get("/agents/new", e.alex), 200, `value="artifacts:share">`, `value="artifacts:write" checked>`)
 }
-
-// TestArtifactPageContentOrigin (0079): with a content origin, the frame
-// and "Open on its own" load the content from there.
-func TestArtifactPageContentOrigin(t *testing.T) {
-	e := newEnvWith(t, envOpts{ContentOrigin: "https://content.agora.test"})
-	id := e.newArtifact(e.alex, "Elsewhere", "", nil)
-	body := expect(t, e.get("/a/"+id, e.alex), 200)
-	m := frameSrc.FindStringSubmatch(body)
-	if m == nil || !strings.HasPrefix(m[1], "https://content.agora.test/ac/") {
-		t.Fatalf("frame src %v", m)
-	}
-	if !strings.Contains(body, `class="btn" href="`+m[1]+`" target="_blank"`) {
-		t.Fatal("Open on its own doesn't use the content origin")
-	}
-}

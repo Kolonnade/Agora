@@ -112,11 +112,6 @@ type Config struct {
 	ArtifactDeleteAfter time.Duration
 	// OnArtifactDeleted wakes the deletion worker.
 	OnArtifactDeleted func()
-	// ArtifactContentOrigin is the separate origin artifact content is
-	// served from (0079; ARTIFACT_CONTENT_ORIGIN, e.g.
-	// https://agora-content.example.com). Empty serves it from BaseURL's
-	// origin, as 0075 did.
-	ArtifactContentOrigin string
 	// OnCleared, if set, is told when Clear cleared items that had been
 	// pushed, so Web Push can close the notification on the person's
 	// devices. It must not block.
@@ -181,7 +176,6 @@ func New(cfg Config) *API {
 	if cfg.ArtifactDeleteAfter <= 0 {
 		cfg.ArtifactDeleteAfter = cfg.RoomDeleteAfter
 	}
-	cfg.ArtifactContentOrigin = strings.TrimSuffix(cfg.ArtifactContentOrigin, "/")
 	if cfg.PublicRatePerMinute == 0 {
 		cfg.PublicRatePerMinute = DefaultPublicRate
 	}

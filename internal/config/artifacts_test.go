@@ -11,7 +11,7 @@ func loadArtifactEnv(t *testing.T, extra map[string]string) (*Config, error) {
 	env := map[string]string{
 		"PORTIKO_EMBEDDED": "1", "PORTIKO_CRYPTO_KEY": testKey, "PORTIKO_REGISTRATION": "open",
 		"PORTIKO_SMTP_HOST": "email-smtp.us-east-1.amazonaws.com", "PORTIKO_EMAIL_FROM": "Agora <agora@example.com>",
-		"ROOM_DELETE_AFTER_DAYS": "", "ARTIFACT_DELETE_AFTER_DAYS": "", "ARTIFACT_CONTENT_ORIGIN": "",
+		"ROOM_DELETE_AFTER_DAYS": "", "ARTIFACT_DELETE_AFTER_DAYS": "",
 	}
 	for k, v := range extra {
 		env[k] = v
