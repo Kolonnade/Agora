@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/api"
+	"github.com/Kolonnade/Agora/internal/shortid"
 	"github.com/Kolonnade/Agora/internal/store"
 	tu "github.com/Kolonnade/Agora/internal/testutil"
 )
@@ -55,7 +56,7 @@ func TestArtifactsLifecycle(t *testing.T) {
 		map[string]any{"path": "data.bin", "content": "x", "content_type": "application/x-thing"})
 	art := out.Artifact
 	if art.Version != 1 || out.Version != 1 || art.Owner.ID != alex.ID || art.CreatedBy.ID != alex.ID || art.UpdatedBy.ID != alex.ID ||
-		art.Title != "Launch plan" || art.Description != "A test page." || out.URL != e.URL+"/a/"+art.ID {
+		art.Title != "Launch plan" || art.Description != "A test page." || out.URL != e.URL+"/a/"+shortid.Of(art.ID) || len(shortid.Of(art.ID)) != 22 {
 		t.Fatalf("created %+v url %s", out, out.URL)
 	}
 	types := map[string]string{}
@@ -350,12 +351,16 @@ func TestArtifactContent(t *testing.T) {
 	anon := e.Anon()
 
 	tok := e.API.ArtifactContentToken(art.ID, 1, alex.ID)
-	r := acGet(anon, "/ac/"+tok+"/index.html").Expect(t, http.StatusOK)
+	base := api.ArtifactContentBase(art.ID, tok)
+	if base != "/a/"+shortid.Of(art.ID)+"/c/"+tok+"/" {
+		t.Fatalf("content base %s", base)
+	}
+	r := acGet(anon, base+"index.html").Expect(t, http.StatusOK)
 	if string(r.Body) != `<script src="app.js"></script>` || r.Header.Get("Content-Type") != "text/html; charset=utf-8" {
 		t.Fatalf("index %v %q", r.Header, r.Body)
 	}
 	csp := r.Header.Get("Content-Security-Policy")
-	own := e.URL + "/ac/" + tok + "/"
+	own := e.URL + base
 	for _, want := range []string{
 		"sandbox allow-scripts allow-forms allow-popups allow-modals;",
 		"default-src 'none';",
@@ -374,23 +379,30 @@ func TestArtifactContent(t *testing.T) {
 		t.Errorf("headers %v", r.Header)
 	}
 	for p, want := range map[string]string{"app.js": "document.title = 'ok'", "css/site.css": "body{}", "": `<script src="app.js"></script>`} {
-		if r := acGet(anon, "/ac/"+tok+"/"+p).Expect(t, http.StatusOK); string(r.Body) != want {
+		if r := acGet(anon, base+p).Expect(t, http.StatusOK); string(r.Body) != want {
 			t.Errorf("%s: %q", p, r.Body)
 		}
 	}
 	// Cookies and keys are not what lets anyone in: without a valid token,
 	// even the owner's session gets nothing.
-	for _, bad := range []string{"/ac/", "/ac/x/index.html", "/ac/" + tok[:len(tok)-2] + "AA/index.html", "/ac/" + tok + "/nope.js"} {
+	for _, bad := range []string{"/ac/", "/ac/x/index.html", "/ac/" + tok[:len(tok)-2] + "AA/index.html", "/ac/" + tok + "/nope.js",
+		"/a/x/c/", base[:len(base)-len(tok)-1] + "x/index.html", base + "nope.js"} {
 		r := a.Do("GET", bad, nil)
 		if r.Status != http.StatusNotFound || r.Header.Get("X-Frame-Options") != "DENY" || !strings.Contains(r.Header.Get("Content-Security-Policy"), "frame-ancestors 'none'") {
 			t.Errorf("%s: %d %v", bad, r.Status, r.Header)
 		}
 	}
-	anon.Do("POST", "/ac/"+tok+"/index.html", nil).Expect(t, http.StatusMethodNotAllowed)
+	anon.Do("POST", base+"index.html", nil).Expect(t, http.StatusMethodNotAllowed)
+	// Links made before 0092, under /ac/, still work, with their own policy.
+	if r := acGet(anon, "/ac/"+tok+"/index.html").Expect(t, http.StatusOK); !strings.Contains(r.Header.Get("Content-Security-Policy"), "connect-src "+e.URL+"/ac/"+tok+"/;") {
+		t.Errorf("/ac/ policy %q", r.Header.Get("Content-Security-Policy"))
+	}
 	// A tampered token: another artifact id under the same signature.
 	other := createArtifact(t, a, "Other", textFile("index.html", "other")).Artifact
 	forged := strings.Replace(tok, base64.RawURLEncoding.EncodeToString([]byte(art.ID)), base64.RawURLEncoding.EncodeToString([]byte(other.ID)), 1)
 	acGet(anon, "/ac/"+forged+"/index.html").Expect(t, http.StatusNotFound)
+	// A good token under another artifact's path is refused.
+	acGet(anon, api.ArtifactContentBase(other.ID, tok)+"index.html").Expect(t, http.StatusNotFound)
 
 	// The token names its version: after an update it still serves v1.
 	a.Do("POST", "/api/v1/artifacts/"+art.ID+"/versions", map[string]any{"base_version": 1, "files": []any{textFile("index.html", "v2")}}).Expect(t, http.StatusOK)

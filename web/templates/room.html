@@ -28,7 +28,7 @@
     <a class="icon-btn only-phone" href="{{.RoomURL}}" aria-label="Back to {{.Root.Room}}" title="Back to {{.Root.Room}}">{{icon "arrow-left"}}</a>
     <h2 class="panel-title">Thread</h2>
     <span class="panel-sub">#{{.Root.Room}}</span>
-    <a class="icon-btn" href="/t/{{pathEscape .Root.ID}}" data-copy-link aria-label="Copy link to this thread" title="Copy link to thread">{{icon "link"}}</a>
+    <a class="icon-btn" href="/t/{{short .Root.ID}}" data-copy-link aria-label="Copy link to this thread" title="Copy link to thread">{{icon "link"}}</a>
     <a class="icon-btn hide-phone" href="{{.RoomURL}}" aria-label="Close thread" title="Close thread">{{icon "x"}}</a>
   </header>
   <ol class="msg-list" aria-label="Thread messages" aria-live="polite" aria-relevant="additions" data-thread-list>

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Kolonnade/Agora/internal/shortid"
 	"github.com/Kolonnade/Agora/internal/store"
 )
 
@@ -80,7 +81,7 @@ func TestArtifactCards(t *testing.T) {
 		t.Fatalf("post: %d", code)
 	}
 
-	owner := expect(t, e.get("/r/"+studio, e.alex), 200, `class="artifact-card" href="/a/`+plan+`" data-artifact-card="`+plan+`"`,
+	owner := expect(t, e.get("/r/"+studio, e.alex), 200, `class="artifact-card" href="/a/`+shortid.Of(plan)+`" data-artifact-card="`+plan+`"`,
 		`<span class="artifact-card-title">Launch plan</span>`, "Dates and owners", "Artifact · Alex Rivera · updated", "just now")
 	if strings.Count(owner, `data-artifact-card="`+plan+`"`) != 1 {
 		t.Error("the same artifact twice gets two cards")
@@ -95,7 +96,7 @@ func TestArtifactCards(t *testing.T) {
 	// Jonas is in the room but can't open it: the neutral card, no title.
 	for _, w := range []string{"/r/" + studio, "/r/" + studio + "/m/" + msg.Message.ID} {
 		body := expect(t, e.get(w, e.jonas), 200, `data-artifact-card="`+plan+`" data-artifact-locked>`, "An artifact", "request access", lockedMissing)
-		if strings.Contains(body, "Launch plan") || strings.Contains(body, "Dates and owners") || strings.Contains(body, `href="/a/`+plan+`" data-artifact-card`) {
+		if strings.Contains(body, "Launch plan") || strings.Contains(body, "Dates and owners") || strings.Contains(body, `href="/a/`+shortid.Of(plan)+`" data-artifact-card`) {
 			t.Errorf("%s leaks the artifact to someone without access", w)
 		}
 	}
@@ -148,7 +149,7 @@ func TestArtifactListPage(t *testing.T) {
 			}
 		}
 	}
-	body := expect(t, e.get("/a", e.alex), 200, `href="/a" aria-current="page" data-side-artifacts`, "New artifact", `name="room"`, `name="team"`, "#"+studio+"</option>", team.Team.Name+"</option>",
+	body := expect(t, e.get("/a", e.alex), 200, `href="/a" aria-current="page" data-side-artifacts`, `name="room"`, `name="team"`, "#"+studio+"</option>", team.Team.Name+"</option>",
 		"Dates and owners", "Yours", "Mina Okafor", `<span class="tag">viewer</span>`, `<span class="tag">owner</span>`)
 	if !strings.Contains(body, `aria-current="page">All</a>`) {
 		t.Error("All is not the current tab")
@@ -192,15 +193,15 @@ func TestArtifactSearchPage(t *testing.T) {
 	launch := e.newArtifact(e.alex, "Capybara launch", "Dates and owners", map[string]any{"room": studio})
 	other := e.newArtifact(e.alex, "Capybara budget", "", nil)
 
-	body := expect(t, e.get("/search?q=capybara", e.alex), 200, `href="/a/`+launch+`"`, `href="/a/`+other+`"`, "search-kind-artifact", ">Artifact<", "Artifacts</a>")
+	body := expect(t, e.get("/search?q=capybara", e.alex), 200, `href="/a/`+shortid.Of(launch)+`"`, `href="/a/`+shortid.Of(other)+`"`, "search-kind-artifact", ">Artifact<", "Artifacts</a>")
 	if strings.Contains(body, `<span class="mono">#</span>`) {
 		t.Error("an artifact in no room shows an empty room")
 	}
-	body = expect(t, e.get("/search?q="+url.QueryEscape("capybara in:#"+studio), e.alex), 200, `href="/a/`+launch+`"`)
-	if strings.Contains(body, `href="/a/`+other+`"`) {
+	body = expect(t, e.get("/search?q="+url.QueryEscape("capybara in:#"+studio), e.alex), 200, `href="/a/`+shortid.Of(launch)+`"`)
+	if strings.Contains(body, `href="/a/`+shortid.Of(other)+`"`) {
 		t.Error("in:#room finds an artifact not shared with it")
 	}
-	expect(t, e.get("/search?q=owners&kind=artifact", e.alex), 200, `href="/a/`+launch+`"`)
+	expect(t, e.get("/search?q=owners&kind=artifact", e.alex), 200, `href="/a/`+shortid.Of(launch)+`"`)
 	if body := expect(t, e.get("/search?q=capybara", e.jonas), 200); strings.Contains(body, "/a/") {
 		t.Error("someone without access finds the artifacts")
 	}

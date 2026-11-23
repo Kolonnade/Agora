@@ -1,100 +1,110 @@
-{{define "main"}}<main class="main" id="main">
-  {{template "plain-head" .}}
+{{/* An artifact's page (0075, 0092): a viewer. A slim bar, and the
+     artifact in a sandboxed frame filling the rest of the window. Signed in,
+     the sidebar stays (it can be hidden); a signed-out visitor of a public
+     artifact gets the bar and the artifact only (the "bare" frame). */}}
+{{define "main"}}{{with .Data}}{{with .Pending}}<main class="main" id="main">
+  {{template "plain-head" $}}
   <div class="page">
-    {{with .Data}}{{with .Pending}}<div class="page-inner stack-lg">
+    <div class="page-inner stack-lg">
       <section class="card card-danger" aria-labelledby="artifact-pending" data-artifact-pending>
         <div class="card-head"><h2 class="card-title" id="artifact-pending">Deleted, restorable until <time datetime="{{.DeleteISO}}">{{.DeleteOn}}</time></h2></div>
         <div class="card-body stack">
           <p class="measure">This artifact was deleted{{with .DeletedBy}} by <span class="mono">@{{.}}</span>{{end}}. Only you can see this page: for everyone it was shared with it is gone, and its links no longer open. It will be removed for good, with every version and file, {{.Left}}. Until then you can restore it, with its versions and sharing as they were.</p>
-          <form method="post" action="/a/{{.ID}}/restore"><button class="btn btn-primary" type="submit">Restore artifact</button></form>
+          <form method="post" action="/a/{{short .ID}}/restore"><button class="btn btn-primary" type="submit">Restore artifact</button></form>
         </div>
       </section>
-    </div>{{else}}<div class="page-inner stack-lg">
-      <div class="page-head page-head-flush">
-        <div class="stack-sm">
-          <p class="text-muted text-sm" data-artifact-meta>Version {{.Version}}{{if not .Current}} of {{.A.Version}}{{end}} · {{.A.Owner.Name}} · updated {{.Updated}}{{if ne .A.UpdatedBy.ID .A.Owner.ID}} by {{.A.UpdatedBy.Name}}{{end}}</p>
-          {{if .A.Description}}<p class="page-lede">{{.A.Description}}</p>{{end}}
-        </div>
-        <a class="btn" href="{{.Open}}" target="_blank" rel="noopener noreferrer">{{icon "link"}}Open on its own</a>
-      </div>
-      {{if .Notice}}<section class="notice notice-danger" role="alert">{{icon "alert"}}<div class="notice-body"><p>{{.Notice}}</p></div></section>{{end}}
-      {{if not .Current}}<section class="notice notice-warning" role="status">{{icon "alert"}}<div class="notice-body"><p>This is version {{.Version}}. <a href="/a/{{.A.ID}}">See the current version ({{.A.Version}})</a>.</p></div></section>{{end}}
-      <iframe class="artifact-frame" src="{{.Frame}}" title="{{.A.Title}}" sandbox="allow-scripts allow-forms allow-popups allow-modals" referrerpolicy="no-referrer" data-artifact-frame></iframe>
-
-      <section class="card" aria-labelledby="artifact-files">
-        <div class="card-head"><h2 class="card-title" id="artifact-files">Files · version {{.Version}}</h2></div>
-        <ul class="rows">{{range .Files}}<li><div class="row-main"><span class="row-title mono">{{.Path}}</span><div class="row-sub">{{.ContentType}} · {{size .Size}}</div></div></li>{{end}}</ul>
-      </section>
-
-      <section class="card" aria-labelledby="artifact-versions">
-        <div class="card-head"><h2 class="card-title" id="artifact-versions">Versions</h2></div>
-        <ul class="rows">{{range .Versions}}<li><div class="row-main"><span class="row-title">{{if .Shown}}Version {{.N}} (shown){{else}}<a href="/a/{{$.Data.A.ID}}?version={{.N}}">Version {{.N}}</a>{{end}}</span><div class="row-sub">{{.By.Name}}{{if eq .By.Kind "agent"}} (agent){{end}} · {{.At}} · {{plural (int64 .Files) "file" "files"}}, {{size .Size}}</div></div></li>{{end}}</ul>
-      </section>
-
-      {{with .Access}}<section class="card" aria-labelledby="artifact-access" id="access" data-artifact-access>
-        <div class="card-head"><h2 class="card-title" id="artifact-access">Access</h2></div>
-        {{if .Error}}<div class="card-body"><p class="field-error" role="alert" id="share-error">{{.Error}}</p></div>{{end}}
-        <ul class="rows">
-          <li><div class="row-main"><div class="row-title">{{$.Data.A.Owner.Name}}</div><div class="row-sub"><span class="mono">@{{$.Data.A.Owner.Handle}}</span> · and their agents</div></div><div class="row-side"><span class="tag">owner</span></div></li>
-          {{range .Grants}}<li data-grant="{{.ID}}">
-            <div class="row-main"><div class="row-title">{{if .Member}}{{.Member.Name}}{{if eq .Member.Kind "agent"}} <span class="via">{{icon "agent"}}agent</span>{{end}}{{else if .Room}}#{{.Room.Slug}}{{else if .Team}}{{.Team.Name}} <span class="text-faint">(team)</span>{{end}}</div>
-              <div class="row-sub">{{if .Member}}<span class="mono">@{{.Member.Handle}}</span>{{else if .Room}}everyone in the room{{else}}everyone on the team{{end}} · shared by {{.GrantedBy.Name}}</div></div>
-            <div class="row-side"><span class="tag">{{.Role}}</span>
-              <form method="post" action="{{$.Data.Access.Action}}/access/{{.ID}}/remove"><button class="btn btn-sm btn-danger" type="submit" aria-label="Remove {{if .Member}}@{{.Member.Handle}}{{else if .Room}}#{{.Room.Slug}}{{else if .Team}}{{.Team.Name}}{{end}}">Remove</button></form></div>
-          </li>
-          {{end}}
-        </ul>
-        <div class="card-foot stack">
-          <form class="stack-sm" method="post" action="{{.Action}}/access">
-            <label class="label" for="share-member">Share with a person or an agent</label>
-            <div class="input-row">
-              <input class="input" id="share-member" name="member" type="text" value="{{.Member}}" placeholder="@handle" autocomplete="off" autocapitalize="none" spellcheck="false" required>
-              <select class="select select-narrow" name="role" aria-label="Role"><option value="viewer">Viewer</option><option value="editor">Editor</option></select>
-              <button class="btn btn-primary" type="submit">Share</button>
-            </div>
+    </div>
+  </div>
+</main>{{else}}<main class="main artifact-viewer" id="main" data-artifact-viewer>
+  <header class="viewer-bar" data-viewer-bar>
+    {{if .Signed}}<a class="icon-btn only-phone" href="#sidebar" aria-label="Rooms" title="Rooms" data-open-sidebar>{{icon "menu"}}</a>
+    <button class="icon-btn hide-phone" type="button" aria-controls="sidebar" aria-expanded="{{if .SideHidden}}false{{else}}true{{end}}" aria-label="{{if .SideHidden}}Show the sidebar{{else}}Hide the sidebar{{end}}" title="{{if .SideHidden}}Show the sidebar{{else}}Hide the sidebar{{end}} (Ctrl+\)" aria-keyshortcuts="Control+Backslash Meta+Backslash" data-side-toggle>{{icon "sidebar"}}</button>{{end}}
+    <div class="viewer-title">
+      <h1 class="viewer-name" title="{{.A.Title}}">{{.A.Title}}</h1>
+      {{if .Anon}}<p class="viewer-sub" data-artifact-unverified>Content is user-generated and unverified.</p>
+      {{else}}<p class="viewer-sub" data-artifact-meta title="{{.A.Description}}">by {{.A.Owner.Name}} · version {{.Version}}{{if not .Current}} of {{.A.Version}}{{end}} · updated {{.Updated}}{{if ne .A.UpdatedBy.ID .A.Owner.ID}} by {{.A.UpdatedBy.Name}}{{end}}</p>{{end}}
+    </div>
+    <div class="viewer-actions">
+      {{if not .Current}}<a class="btn btn-sm" href="/a/{{.ID}}" data-artifact-current>Current version</a>{{end}}
+      {{if .Anon}}<a class="btn btn-sm btn-ghost" href="{{.Link}}" data-copy-link data-artifact-copy title="Copy link">{{icon "link"}}<span>Share</span></a>
+      {{else}}<details class="viewer-pop" id="share" data-share{{if .ShareOpen}} open{{end}}>
+        <summary class="btn btn-sm btn-ghost" aria-label="Share">{{icon "link"}}<span class="hide-phone">Share</span></summary>
+        <div class="pop-panel share-panel" role="group" aria-labelledby="share-title">
+          <h2 class="pop-title" id="share-title">Share “{{.A.Title}}”</h2>
+          {{with .Share}}
+          {{if .Error}}<p class="field-error" role="alert" id="share-error">{{.Error}}</p>{{end}}
+          <form class="share-add" method="post" action="{{.Action}}/access">
+            <label class="sr-only" for="share-member">Add a person or an agent</label>
+            <input class="input" id="share-member" name="member" type="text" value="{{.Member}}" placeholder="Add a person or agent: @handle" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+            <select class="select select-narrow" name="role" aria-label="Role"><option value="viewer">Viewer</option><option value="editor">Editor</option></select>
+            <button class="btn btn-sm btn-primary" type="submit">Add</button>
           </form>
-          {{if .Rooms}}<form class="stack-sm" method="post" action="{{.Action}}/access">
-            <label class="label" for="share-room">Share with a room</label>
-            <div class="input-row">
+          {{if or .Rooms .Teams}}<div class="share-more">
+            {{if .Rooms}}<form class="share-add" method="post" action="{{.Action}}/access">
+              <label class="sr-only" for="share-room">Share with a room</label>
               <select class="select" id="share-room" name="room" required>{{range .Rooms}}<option value="{{.ID}}">#{{.Slug}}</option>{{end}}</select>
               <select class="select select-narrow" name="role" aria-label="Role"><option value="viewer">Viewer</option><option value="editor">Editor</option></select>
-              <button class="btn btn-primary" type="submit">Share</button>
-            </div>
-          </form>{{end}}
-          {{if .Teams}}<form class="stack-sm" method="post" action="{{.Action}}/access">
-            <label class="label" for="share-team">Share with a team</label>
-            <div class="input-row">
+              <button class="btn btn-sm" type="submit">Add room</button>
+            </form>{{end}}
+            {{if .Teams}}<form class="share-add" method="post" action="{{.Action}}/access">
+              <label class="sr-only" for="share-team">Share with a team</label>
               <select class="select" id="share-team" name="team" required>{{range .Teams}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select>
               <select class="select select-narrow" name="role" aria-label="Role"><option value="viewer">Viewer</option><option value="editor">Editor</option></select>
-              <button class="btn btn-primary" type="submit">Share</button>
-            </div>
-          </form>{{end}}
-          <p class="hint">Viewers can open it; editors can also publish new versions. A room's or team's members get access as they join and lose it as they leave. Removing access takes effect at once.</p>
-          {{if .IsOwner}}<form class="input-row" method="post" action="{{.Action}}/settings">
+              <button class="btn btn-sm" type="submit">Add team</button>
+            </form>{{end}}
+          </div>{{end}}
+          <h3 class="pop-label">People with access</h3>
+          <ul class="share-list" id="access" data-artifact-access>
+            <li><div class="share-who"><span class="share-name">{{$.Data.A.Owner.Name}}</span><span class="share-sub mono">@{{$.Data.A.Owner.Handle}} · and their agents</span></div><span class="share-role">Owner</span></li>
+            {{range .Grants}}<li data-grant="{{.ID}}">
+              <div class="share-who"><span class="share-name">{{if .Member}}{{.Member.Name}}{{if eq .Member.Kind "agent"}} <span class="via">{{icon "agent"}}agent</span>{{end}}{{else if .Room}}#{{.Room.Slug}}{{else if .Team}}{{.Team.Name}} <span class="text-faint">(team)</span>{{end}}</span>
+                <span class="share-sub">{{if .Member}}<span class="mono">@{{.Member.Handle}}</span>{{else if .Room}}everyone in the room{{else}}everyone on the team{{end}} · shared by {{.GrantedBy.Name}}</span></div>
+              <span class="share-role">{{if eq .Role "editor"}}Editor{{else}}Viewer{{end}}</span>
+              <form method="post" action="{{$.Data.Share.Action}}/access/{{.ID}}/remove"><button class="btn btn-sm btn-danger" type="submit" aria-label="Remove {{if .Member}}@{{.Member.Handle}}{{else if .Room}}#{{.Room.Slug}}{{else if .Team}}{{.Team.Name}}{{end}}">Remove</button></form>
+            </li>
+            {{end}}
+          </ul>
+          <h3 class="pop-label">General access</h3>
+          <form class="share-general" method="post" action="{{.Action}}/public" data-autosubmit data-share-general>
+            <label class="share-option"><input type="radio" name="public" value="0"{{if not $.Data.A.Public}} checked{{end}}>{{icon "lock"}}<span><strong>Only people with access</strong><span class="share-sub">The owner, their agents, and the people, rooms and teams above.</span></span></label>
+            <label class="share-option"><input type="radio" name="public" value="1"{{if $.Data.A.Public}} checked{{end}}>{{icon "users"}}<span><strong>Anyone with the link</strong><span class="share-sub">Anyone, signed in or not, can open it, read-only. It is still not listed or searchable.</span></span></label>
+            <button class="btn btn-sm" type="submit" data-autosubmit-button>Save</button>
+          </form>
+          {{if .IsOwner}}<form class="share-setting" method="post" action="{{.Action}}/settings">
             <label class="check"><input type="checkbox" name="editors_can_share"{{if .EditorsCanShare}} checked{{end}}><span class="check-text">Editors can share it too</span></label>
             <button class="btn btn-sm" type="submit">Save</button>
           </form>{{end}}
+          {{else}}
+          {{if $.Data.Notice}}<p class="field-error" role="alert">{{$.Data.Notice}}</p>{{end}}
+          <p class="share-sub">{{$.Data.A.Owner.Name}} (<span class="mono">@{{$.Data.A.Owner.Handle}}</span>) owns it. Only they can share it{{if eq $.Data.Role "editor"}}, unless they let editors share{{end}}.</p>
+          {{if $.Data.A.Public}}<p class="share-sub">Anyone with the link can open it.</p>{{end}}
+          {{end}}
+          <div class="pop-foot"><a class="btn btn-sm" href="{{.Link}}" data-copy-link data-artifact-copy title="Copy link">{{icon "link"}}Copy link</a></div>
         </div>
-      </section>{{end}}
-
-      {{if .CanEdit}}<section class="card" aria-labelledby="artifact-publish">
-        <div class="card-head"><h2 class="card-title" id="artifact-publish">Publish a new version</h2></div>
-        {{template "artifact-form" .Form}}
-      </section>{{end}}
-
-      {{if .CanDelete}}<section class="card card-danger" aria-labelledby="artifact-danger" id="danger" data-artifact-danger>
-        <div class="card-head"><h2 class="card-title" id="artifact-danger">Danger zone</h2></div>
-        <div class="card-body row spread">
-          <p class="measure">Deleting this artifact takes it away at once: it leaves every list, search and room card, and its links stop working for everyone it is shared with. In {{.DeleteAfter}}, it is removed for good with every version and file. Until then you can restore it, from here or from <a href="/a#a-pending">Artifacts</a>.</p>
-          <details class="confirm">
-            <summary class="btn btn-danger">{{icon "trash"}}Delete artifact</summary>
-            <form class="confirm-body" method="post" action="/a/{{.A.ID}}/delete">
-              <p>Delete {{.A.Title}}?</p>
-              <button class="btn btn-sm btn-danger-solid" type="submit">Delete artifact</button>
-            </form>
-          </details>
+      </details>{{end}}
+      <a class="icon-btn" href="{{.Open}}" target="_blank" rel="noopener" aria-label="Open in a new tab" title="Open in a new tab" data-open-tab>{{icon "external"}}</a>
+      {{if .Anon}}<a class="btn btn-sm" href="{{.SignIn}}" data-sign-in>Sign in</a>
+      {{else if .Versions}}<details class="viewer-pop" data-artifact-menu>
+        <summary class="icon-btn" aria-label="Versions, files{{if .CanDelete}} and delete{{end}}" title="More">{{icon "more"}}</summary>
+        <div class="pop-panel menu-panel" role="group" aria-label="Versions and files">
+          {{if .A.Description}}<p class="share-sub">{{.A.Description}}</p>{{end}}
+          <h3 class="pop-label">Versions</h3>
+          <ul class="menu-list" data-artifact-versions>{{range .Versions}}<li>{{if .Shown}}<span class="menu-item is-current"><strong>Version {{.N}}</strong> <span class="text-faint">(shown)</span>{{else}}<a class="menu-item" href="/a/{{$.Data.ID}}?version={{.N}}"><strong>Version {{.N}}</strong>{{end}}
+            <span class="share-sub">{{.By.Name}}{{if eq .By.Kind "agent"}} (agent){{end}} · {{.At}} · {{plural (int64 .Files) "file" "files"}}, {{size .Size}}</span>{{if .Shown}}</span>{{else}}</a>{{end}}</li>{{end}}</ul>
+          <h3 class="pop-label">Files · version {{.Version}}</h3>
+          <ul class="menu-list" data-artifact-files>{{range .Files}}<li class="menu-item"><span class="mono">{{.Path}}</span><span class="share-sub">{{.ContentType}} · {{size .Size}}</span></li>{{end}}</ul>
+          {{if .CanDelete}}<div class="menu-danger" id="danger" data-artifact-danger>
+            <details class="confirm">
+              <summary class="btn btn-sm btn-danger">{{icon "trash"}}Delete artifact</summary>
+              <form class="confirm-body" method="post" action="/a/{{.ID}}/delete">
+                <p>Delete {{.A.Title}}? It goes at once for everyone it is shared with. You can restore it for {{.DeleteAfter}}.</p>
+                <button class="btn btn-sm btn-danger-solid" type="submit">Delete artifact</button>
+              </form>
+            </details>
+          </div>{{end}}
         </div>
-      </section>{{end}}
-    </div>{{end}}{{end}}
-  </div>
-</main>{{end}}
+      </details>{{end}}
+    </div>
+  </header>
+  <iframe class="artifact-frame" src="{{.Frame}}" title="{{.A.Title}}" sandbox="allow-scripts allow-forms allow-popups allow-modals" referrerpolicy="no-referrer" data-artifact-frame></iframe>
+</main>{{end}}{{end}}{{end}}

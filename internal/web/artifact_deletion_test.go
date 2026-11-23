@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Kolonnade/Agora/internal/shortid"
 	"github.com/Kolonnade/Agora/internal/store"
 )
 
@@ -27,10 +28,10 @@ func TestArtifactDeletionPages(t *testing.T) {
 	if code := e.apiJSON("POST", "/api/v1/rooms/"+studio+"/messages", e.alex, map[string]any{"body": "See /a/" + id}, nil); code != http.StatusCreated {
 		t.Fatalf("post: %d", code)
 	}
-	page := "/a/" + id
+	page := "/a/" + shortid.Of(id)
 
 	// Only the owner gets the danger zone.
-	owner := expect(t, e.get(page, e.alex), 200, "data-artifact-danger", `action="/a/`+id+`/delete"`, "Delete artifact", "14 days, on")
+	owner := expect(t, e.get(page, e.alex), 200, "data-artifact-danger", `action="/a/`+shortid.Of(id)+`/delete"`, "Delete artifact", "14 days, on")
 	if strings.Contains(e.get(page, e.mina).Body.String(), "data-artifact-danger") || strings.Contains(e.get(page, e.jonas).Body.String(), "data-artifact-danger") {
 		t.Fatal("a non-owner sees the danger zone")
 	}
@@ -50,7 +51,7 @@ func TestArtifactDeletionPages(t *testing.T) {
 	}
 
 	// The owner sees it deleted, with Restore and nothing of the artifact.
-	body := expect(t, e.get(page, e.alex), 200, "data-artifact-pending", "Deleted, restorable until", `action="/a/`+id+`/restore"`, "Restore artifact")
+	body := expect(t, e.get(page, e.alex), 200, "data-artifact-pending", "Deleted, restorable until", `action="/a/`+shortid.Of(id)+`/restore"`, "Restore artifact")
 	if strings.Contains(body, "artifact-frame") || strings.Contains(body, "data-artifact-danger") {
 		t.Fatal("the pending page shows the artifact")
 	}
@@ -76,11 +77,11 @@ func TestArtifactDeletionPages(t *testing.T) {
 		}
 	}
 	expect(t, e.get("/search?q=quokka", e.alex), 200)
-	if strings.Contains(e.get("/search?q=quokka", e.alex).Body.String(), `href="/a/`+id+`"`) {
+	if strings.Contains(e.get("/search?q=quokka", e.alex).Body.String(), `href="/a/`+shortid.Of(id)+`"`) {
 		t.Fatal("search finds it")
 	}
 	// The owner's /a lists it as pending, with Restore.
-	expect(t, e.get("/a", e.alex), 200, "data-artifact-pending-list", "Pending deletion · 1", "Quokka report", "Restorable until", `action="/a/`+id+`/restore"`)
+	expect(t, e.get("/a", e.alex), 200, "data-artifact-pending-list", "Pending deletion · 1", "Quokka report", "Restorable until", `action="/a/`+shortid.Of(id)+`/restore"`)
 	// Nobody else can restore it.
 	expect(t, e.post(page+"/restore", e.mina, url.Values{}), 404)
 
@@ -91,7 +92,7 @@ func TestArtifactDeletionPages(t *testing.T) {
 	}
 	expect(t, e.get(page, e.alex), 200, "artifact-frame", "data-artifact-danger")
 	expect(t, e.get(page, e.jonas), 200, "Quokka report")
-	expect(t, e.get(page, e.mina), 200, "Publish version 2")
+	expect(t, e.get(page, e.mina), 200, "Quokka report")
 	if b := expect(t, e.get("/a", e.alex), 200, "Quokka report"); strings.Contains(b, "data-artifact-pending-list") {
 		t.Fatal("still pending on /a")
 	}

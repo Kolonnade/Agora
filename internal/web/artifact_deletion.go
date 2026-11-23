@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/Kolonnade/Agora/internal/shortid"
 	"github.com/Kolonnade/Agora/internal/store"
 )
 
@@ -62,7 +63,7 @@ func (u *UI) artifactDeleteAfter(v *viewer) string {
 // artifact that isn't pending: they get the plain not-found page.
 func (u *UI) pendingArtifactPage(w http.ResponseWriter, r *http.Request, v *viewer) bool {
 	ctx := r.Context()
-	ref, err := u.st.ArtifactToDelete(ctx, r.PathValue("id"))
+	ref, err := u.st.ArtifactToDelete(ctx, artifactID(r))
 	if err != nil || ref.Status != "pending_delete" || ref.OwnerID != v.person() {
 		return false
 	}
@@ -90,23 +91,23 @@ func (u *UI) pendingArtifactPage(w http.ResponseWriter, r *http.Request, v *view
 // deleteArtifact is the danger zone's Delete button: through the API,
 // which lets only the owner. The page then shows it pending, with Restore.
 func (u *UI) deleteArtifact(w http.ResponseWriter, r *http.Request, v *viewer) {
-	res := u.apiCall(r, "DELETE", "/api/v1/artifacts/"+url.PathEscape(r.PathValue("id")), nil)
+	res := u.apiCall(r, "DELETE", "/api/v1/artifacts/"+url.PathEscape(artifactID(r)), nil)
 	if !res.OK() {
 		u.apiFailure(w, r, res)
 		return
 	}
-	http.Redirect(w, r, "/a/"+url.PathEscape(r.PathValue("id")), http.StatusSeeOther)
+	http.Redirect(w, r, "/a/"+shortid.Of(artifactID(r)), http.StatusSeeOther)
 }
 
 // restoreArtifact is the Restore button on a pending artifact's page and
 // on /a.
 func (u *UI) restoreArtifact(w http.ResponseWriter, r *http.Request, v *viewer) {
-	res := u.apiCall(r, "POST", "/api/v1/artifacts/"+url.PathEscape(r.PathValue("id"))+"/restore", nil)
+	res := u.apiCall(r, "POST", "/api/v1/artifacts/"+url.PathEscape(artifactID(r))+"/restore", nil)
 	if !res.OK() {
 		u.apiFailure(w, r, res)
 		return
 	}
-	http.Redirect(w, r, "/a/"+url.PathEscape(r.PathValue("id")), http.StatusSeeOther)
+	http.Redirect(w, r, "/a/"+shortid.Of(artifactID(r)), http.StatusSeeOther)
 }
 
 // isNotFound reports a missing (or hidden) artifact.

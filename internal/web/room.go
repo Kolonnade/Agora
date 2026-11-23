@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Kolonnade/Agora/internal/assets"
+	"github.com/Kolonnade/Agora/internal/shortid"
 	"github.com/Kolonnade/Agora/internal/store"
 )
 
@@ -437,7 +438,18 @@ func (u *UI) messagePartial(w http.ResponseWriter, r *http.Request, v *viewer) {
 // can see. Anything else is a plain not-found, so a link reveals nothing
 // about a room the viewer isn't in.
 func (u *UI) linkedMessage(w http.ResponseWriter, r *http.Request, v *viewer) (store.Message, store.Room, bool) {
-	m, err := u.st.MessageByID(r.Context(), r.PathValue("id"))
+	// The link names the message by its short id (0092); an older link
+	// with the UUID moves to the short one.
+	id, wasUUID, ok := shortid.Resolve(r.PathValue("id"))
+	if !ok {
+		u.notFound(w, r)
+		return store.Message{}, store.Room{}, false
+	}
+	if wasUUID {
+		http.Redirect(w, r, strings.TrimSuffix(r.URL.Path, r.PathValue("id"))+shortid.Of(id), http.StatusMovedPermanently)
+		return store.Message{}, store.Room{}, false
+	}
+	m, err := u.st.MessageByID(r.Context(), id)
 	if err != nil {
 		u.notFound(w, r)
 		return store.Message{}, store.Room{}, false

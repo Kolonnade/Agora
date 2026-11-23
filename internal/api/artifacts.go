@@ -4,7 +4,7 @@ package api
 // or as base64, stored in the artifact's own bucket, one version per create
 // or update. The page is untrusted HTML and JavaScript, so it is never
 // served as the viewer on Agora's origin: /a/{id} (the web UI) frames
-// /ac/{token}/index.html, a short-lived signed link whose responses carry a
+// /a/{short id}/c/{token}/index.html, a short-lived signed link whose responses carry a
 // CSP sandbox without allow-same-origin (artifact_content.go).
 
 import (
@@ -27,6 +27,7 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/assets"
 	"github.com/Kolonnade/Agora/internal/authz"
+	"github.com/Kolonnade/Agora/internal/shortid"
 	"github.com/Kolonnade/Agora/internal/store"
 )
 
@@ -85,15 +86,24 @@ func (a *API) ArtifactAccessFor(ctx context.Context, p *authz.Principal, art sto
 	return ArtifactAccess{}, nil
 }
 
-// ArtifactURL is an artifact's page on Agora.
+// idParam is the {id} in the path as a UUID: links show artifacts and
+// messages by their short id (0092), and either form is accepted.
+func idParam(r *http.Request) string {
+	if id, _, ok := shortid.Resolve(r.PathValue("id")); ok {
+		return id
+	}
+	return r.PathValue("id")
+}
+
+// ArtifactURL is an artifact's page on Agora, by its short id (0092).
 func (a *API) ArtifactURL(id string) string {
-	return strings.TrimSuffix(a.cfg.BaseURL, "/") + "/a/" + id
+	return strings.TrimSuffix(a.cfg.BaseURL, "/") + "/a/" + shortid.Of(id)
 }
 
 // artifact loads the artifact named in the path that the caller may see,
 // and what they may do with it. Missing and not allowed are the same 404.
 func (a *API) artifact(w http.ResponseWriter, r *http.Request) (store.Artifact, ArtifactAccess, bool) {
-	art, err := a.st.GetArtifact(r.Context(), r.PathValue("id"))
+	art, err := a.st.GetArtifact(r.Context(), idParam(r))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			notFound(w)

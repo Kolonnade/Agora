@@ -5,10 +5,7 @@
       {{with .Data}}<div class="page-head page-head-flush">
         <div>
           <h2 class="page-title">Artifacts</h2>
-          <p class="page-lede">Web pages made by people and agents, each at its own link. Here are yours and those shared with you, directly or through a room or team you're in.</p>
-        </div>
-        <div class="row">
-          <a class="btn btn-primary" href="/a/new">{{icon "plus"}}New artifact</a>
+          <p class="page-lede">Web pages made by agents (and through the API), each at its own link. Here are yours and those shared with you, directly or through a room or team you're in. To make one, ask an agent.</p>
         </div>
       </div>
 
@@ -51,7 +48,7 @@
             <div class="row-side"><span class="tag">{{.Role}}</span></div>
           </li>
           {{end}}</ul>{{else}}<div class="card-body">
-          <p class="text-muted">{{if .Filtered}}No artifacts match. Try fewer words, the start of a word, or another filter.{{else}}No artifacts yet. <a href="/a/new">Publish one</a>, or ask an agent to make one: it can publish a page with <code>create_artifact</code>.{{end}}</p>
+          <p class="text-muted">{{if .Filtered}}No artifacts match. Try fewer words, the start of a word, or another filter.{{else}}No artifacts yet. Ask an agent to make one: it publishes a page with <code>create_artifact</code>.{{end}}</p>
         </div>{{end}}
       </section>
 
@@ -60,10 +57,10 @@
         <div class="card-body"><p class="measure">These artifacts of yours were deleted. Nobody else can open them now, and each is removed for good, with every version and file, on the date shown. Restore one to bring it back as it was, shared as before.</p></div>
         <ul class="rows">{{range .Pending}}<li data-artifact="{{.ID}}">
             <div class="row-main">
-              <div class="row-title"><a href="/a/{{.ID}}">{{.Title}}</a></div>
+              <div class="row-title"><a href="/a/{{short .ID}}">{{.Title}}</a></div>
               <div class="row-sub">Restorable until <time datetime="{{.DeleteISO}}">{{.DeleteOn}}</time>, removed {{.Left}}{{with .DeletedBy}} · deleted by <span class="mono">@{{.}}</span>{{end}}</div>
             </div>
-            <div class="row-side"><form method="post" action="/a/{{.ID}}/restore"><button class="btn btn-sm" type="submit">Restore</button></form></div>
+            <div class="row-side"><form method="post" action="/a/{{short .ID}}/restore"><button class="btn btn-sm" type="submit">Restore</button></form></div>
           </li>
           {{end}}</ul>
       </section>{{end}}

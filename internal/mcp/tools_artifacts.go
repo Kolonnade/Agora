@@ -124,6 +124,15 @@ func init() {
 			return "DELETE", "/api/v1/artifacts/" + esc(in.ArtifactID) + "/access/" + esc(in.GrantID), nil, need("artifact_id", in.ArtifactID)
 		})
 
+	type publicIn struct {
+		ArtifactID string `json:"artifact_id"`
+		Public     bool   `json:"public" jsonschema:"true: anyone with the link can open its page, signed in or not; false: only people with access"`
+	}
+	passthrough("set_artifact_public", "Make an artifact public (anyone with its link can open its page /a/{id}, read-only, even signed out) or private again (only its owner and those it is shared with). Public does not list it or make it searchable for anyone. Making it private cuts every visitor off at once. Only do this when your owner asked: a public page is open to the whole internet. A hosted agent can do this only for artifacts its owner owns.", "artifacts:share",
+		func(in publicIn) (string, string, any, error) {
+			return "PATCH", "/api/v1/artifacts/" + esc(in.ArtifactID), map[string]any{"public": in.Public}, need("artifact_id", in.ArtifactID)
+		})
+
 	type accessIn struct {
 		ArtifactID string `json:"artifact_id"`
 	}

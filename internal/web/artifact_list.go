@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/authz"
+	"github.com/Kolonnade/Agora/internal/shortid"
 	"github.com/Kolonnade/Agora/internal/store"
 )
 
@@ -31,7 +32,7 @@ const maxArtifactCards = 3
 
 // artifactLinkRE finds /a/{id} links: relative, or absolute on some origin
 // (checked against Agora's own by artifactLinks).
-var artifactLinkRE = regexp.MustCompile(`(?i)(https?://[a-z0-9.\-]+(?::[0-9]+)?)?/a/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})`)
+var artifactLinkRE = regexp.MustCompile(`(?i)(https?://[a-z0-9.\-]+(?::[0-9]+)?)?/a/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[1-9a-z]{22})`)
 
 // artifactLinks are the ids of the artifacts body links to, in order, each
 // once, at most maxArtifactCards: /a/{id} on Agora's own origin, or a
@@ -52,7 +53,11 @@ func artifactLinks(body, origin string) []string {
 		if start > 0 && strings.IndexByte("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._~%-/:@", body[start-1]) >= 0 {
 			continue // inside another URL or word
 		}
-		id := strings.ToLower(body[m[4]:m[5]])
+		// The short id (0092) or the UUID; either is the same artifact.
+		id, _, ok := shortid.Resolve(body[m[4]:m[5]])
+		if !ok {
+			continue
+		}
 		if seen[id] {
 			continue
 		}
@@ -103,13 +108,13 @@ func (u *UI) artifactCards(ctx context.Context, v *viewer, body string, cache ma
 }
 
 func (u *UI) artifactCard(ctx context.Context, v *viewer, id string) artifactCard {
-	c := artifactCard{ID: id, URL: "/a/" + id}
+	c := artifactCard{ID: id, URL: "/a/" + shortid.Of(id)}
 	art, err := u.st.GetArtifact(ctx, id)
 	if err != nil {
 		return c
 	}
 	acc, err := u.cfg.API.ArtifactAccessFor(ctx, v.principal(), art)
-	if err != nil || !acc.View {
+	if err != nil || (!acc.View && !art.Public) { // a public artifact's card shows to anyone (0092)
 		return c
 	}
 	c.Allowed, c.Title, c.Description, c.Owner = true, art.Title, art.Description, art.Owner.Name
@@ -241,7 +246,7 @@ func (u *UI) artifactList(w http.ResponseWriter, r *http.Request, v *viewer) {
 		}
 		now := v.Now
 		for _, a := range list {
-			row := artifactRow{ID: a.ID, URL: "/a/" + url.PathEscape(a.ID), Title: a.Title, Description: a.Description,
+			row := artifactRow{ID: a.ID, URL: "/a/" + shortid.Of(a.ID), Title: a.Title, Description: a.Description,
 				Owner: a.Owner.Name, OwnerHandle: a.Owner.Handle, Mine: a.Role == "owner", Role: a.Role,
 				Updated: lowerFirst(ago(a.UpdatedAt, now)), UpdatedISO: a.UpdatedAt.UTC().Format(time.RFC3339),
 				UpdatedTitle: a.UpdatedAt.In(v.Loc).Format("Mon 2 Jan 2006 15:04 MST")}

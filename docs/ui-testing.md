@@ -7,8 +7,8 @@ pass.
 
 | Suite | Browser | Where it runs | What it covers |
 |---|---|---|---|
-| Chromium, desktop | headless Chromium, 1280×800 | the host | open rooms from the sidebar, type, send |
-| Chromium, phone | headless Chromium, 390×844 touch | the host | the room menu, type, send; the page fits the screen; a stand-in on-screen keyboard opened the ways Safari opens it |
+| Chromium, desktop | headless Chromium, 1280×800 | the host | open rooms from the sidebar, type, send; artifacts: the viewer fills the window, Share, public and signed out |
+| Chromium, phone | headless Chromium, 390×844 touch | the host | the room menu, type, send; the page fits the screen; a stand-in on-screen keyboard opened the ways Safari opens it; the artifact viewer fills the screen |
 | iOS Safari | Safari on an iPhone Simulator, with the real on-screen keyboard | a disposable Tart VM | sign in, open a room from the menu, type, send; the composer stays above the keyboard |
 
 Run them all:

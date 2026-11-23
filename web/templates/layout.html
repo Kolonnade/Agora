@@ -45,13 +45,23 @@
 {{define "app"}}{{template "head" .}}
 <body class="app">
 <a class="skip-link" href="#main">Skip to content</a>
-<div class="shell{{if .HasThread}} has-thread{{end}}" id="shell"{{if .Me}} data-notify="1"{{end}}{{with .Live}} data-live="1" data-cursor="{{.Cursor}}" data-me="{{.Me}}" data-me-id="{{.MeID}}" data-room="{{.Room}}" data-room-id="{{.RoomID}}" data-thread="{{.ThreadID}}" data-last-seq="{{.LastSeq}}" data-page="{{.Page}}"{{end}}>
+<div class="shell{{if .HasThread}} has-thread{{end}}{{if .SideHidden}} is-side-hidden{{end}}" id="shell"{{if .Me}} data-notify="1"{{end}}{{with .Live}} data-live="1" data-cursor="{{.Cursor}}" data-me="{{.Me}}" data-me-id="{{.MeID}}" data-room="{{.Room}}" data-room-id="{{.RoomID}}" data-thread="{{.ThreadID}}" data-last-seq="{{.LastSeq}}" data-page="{{.Page}}"{{end}}>
 {{template "sidebar" .}}
 {{template "main" .}}
 {{block "thread" .}}{{end}}
 </div>
 <div class="live-status" id="live-status" role="status" aria-live="polite" hidden>Reconnecting… New messages will appear when the connection is back.</div>
 {{if .Side}}{{template "feed-panel" .}}{{end}}
+</body>
+</html>{{end}}
+
+{{/* A public artifact for a signed-out visitor (0092): no sidebar and no
+     account, only the page's own bar and the artifact. */}}
+{{define "bare"}}{{template "head" .}}
+<body class="app app-bare">
+<div class="shell" id="shell">
+{{template "main" .}}
+</div>
 </body>
 </html>{{end}}
 
@@ -294,42 +304,6 @@
       <h1 class="room-title">{{.Heading}}</h1>
     </div>
   </header>{{end}}
-
-{{/* Publishing an artifact (0075): a pasted page, files, or both. On /a/new
-     it makes a new artifact; on /a/{id} (BaseVersion set) a new version. */}}
-{{define "artifact-form"}}<form class="card-body stack" method="post" action="{{.Action}}" enctype="multipart/form-data">
-        {{if .Error}}<p class="field-error" role="alert" id="artifact-error">{{.Error}}</p>{{end}}
-        {{if .BaseVersion}}<input type="hidden" name="base_version" value="{{.BaseVersion}}">{{end}}
-        <div class="field">
-          <label class="label" for="artifact-title">Title</label>
-          <input class="input" id="artifact-title" name="title" type="text" value="{{.Title}}" maxlength="200"{{if not .BaseVersion}} required{{end}} autocomplete="off">
-        </div>
-        <div class="field">
-          <label class="label" for="artifact-description">Description <span class="optional">(optional)</span></label>
-          <input class="input" id="artifact-description" name="description" type="text" value="{{.Description}}" maxlength="2000" autocomplete="off">
-        </div>
-        <div class="field">
-          <label class="label" for="artifact-html">Page <span class="optional">(index.html)</span></label>
-          <textarea class="textarea input-mono" id="artifact-html" name="html" rows="10" spellcheck="false" autocapitalize="none" placeholder="&lt;!doctype html&gt;&#10;&lt;h1&gt;Hello&lt;/h1&gt;" aria-describedby="artifact-html-hint">{{.HTML}}</textarea>
-          <span class="hint" id="artifact-html-hint">Paste the page, or upload it as index.html below.{{if .BaseVersion}} Leave it empty to keep the current page.{{end}}</span>
-        </div>
-        <div class="field">
-          <label class="label" for="artifact-files">Files <span class="optional">(CSS, scripts, images, data)</span></label>
-          <input class="input" id="artifact-files" name="files" type="file" multiple aria-describedby="artifact-files-hint">
-          <span class="hint" id="artifact-files-hint">The page links to them by name, like style.css. Up to {{.MaxFiles}} files and {{size .MaxBytes}} in all.{{if .BaseVersion}} Files you upload replace those with the same name; the rest are kept.{{end}}</span>
-        </div>
-        {{if and (not .BaseVersion) .Rooms}}<div class="field">
-          <label class="label" for="artifact-room">Room <span class="optional">(optional)</span></label>
-          <select class="select select-narrow" id="artifact-room" name="room" aria-describedby="artifact-room-hint">
-            <option value="">No room: only you</option>
-            {{range .Rooms}}<option value="{{.ID}}"{{if or (eq $.Room .ID) (eq $.Room .Slug)}} selected{{end}}>#{{.Slug}}</option>
-            {{end}}
-          </select>
-          <span class="hint" id="artifact-room-hint">Everyone in the room, now and later, can view it. You can share it further on its page.</span>
-        </div>{{end}}
-        <p class="hint">The page runs sandboxed: its scripts work, but it can't see your Agora account or load anything from other sites, so include everything it needs.</p>
-        <button class="btn btn-primary" type="submit">{{icon "send"}}{{if .BaseVersion}}Publish version {{.Next}}{{else}}Publish{{end}}</button>
-      </form>{{end}}
 
 {{define "notice"}}{{with .}}<section class="notice notice-{{.Kind}}" role="{{if eq .Kind "danger"}}alert{{else}}status{{end}}">
   {{if eq .Kind "success"}}{{icon "check"}}{{else}}{{icon "alert"}}{{end}}

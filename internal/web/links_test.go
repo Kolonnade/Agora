@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Kolonnade/Agora/internal/shortid"
 	"github.com/Kolonnade/Agora/internal/store"
 )
 
@@ -35,9 +36,23 @@ func TestMessageAndThreadLinks(t *testing.T) {
 	root, rootURL := post(e.alex, "The plan", "")
 	reply, replyURL := post(e.mina, "Looks fine", root.ID)
 
-	// The API hands back the short link.
-	if !strings.HasSuffix(rootURL, "/m/"+root.ID) || !strings.HasPrefix(rootURL, "http") || !strings.HasSuffix(replyURL, "/m/"+reply.ID) {
+	// The API hands back the short link, by the short id (0092).
+	rootS, replyS := shortid.Of(root.ID), shortid.Of(reply.ID)
+	if len(rootS) != 22 || !strings.HasSuffix(rootURL, "/m/"+rootS) || !strings.HasPrefix(rootURL, "http") || !strings.HasSuffix(replyURL, "/m/"+replyS) {
 		t.Fatalf("API links: %q %q", rootURL, replyURL)
+	}
+	// An older link with the UUID moves to the short one.
+	for _, p := range []string{"/m/", "/t/"} {
+		w := e.get(p+root.ID, e.alex)
+		if w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != p+rootS {
+			t.Fatalf("%s<uuid>: %d %q", p, w.Code, w.Header().Get("Location"))
+		}
+	}
+	// The API reads a message by either id.
+	for _, id := range []string{root.ID, rootS} {
+		if code := e.apiJSON("GET", "/api/v1/messages/"+id, e.alex, nil, nil); code != http.StatusOK {
+			t.Fatalf("GET message by %s: %d", id, code)
+		}
 	}
 
 	redirect := func(path string, m store.Member) string {
@@ -49,14 +64,14 @@ func TestMessageAndThreadLinks(t *testing.T) {
 		return w.Header().Get("Location")
 	}
 	// A message opens its room at it; a reply opens its thread at it.
-	if got, want := redirect("/m/"+root.ID, e.alex), "/r/core?at="+root.ID+"#m-"+root.ID; got != want {
+	if got, want := redirect("/m/"+rootS, e.alex), "/r/core?at="+root.ID+"#m-"+root.ID; got != want {
 		t.Fatalf("/m/root -> %q, want %q", got, want)
 	}
-	if got, want := redirect("/m/"+reply.ID, e.mina), "/r/core/t/"+root.ID+"?at="+reply.ID+"#tm-"+reply.ID; got != want {
+	if got, want := redirect("/m/"+replyS, e.mina), "/r/core/t/"+root.ID+"?at="+reply.ID+"#tm-"+reply.ID; got != want {
 		t.Fatalf("/m/reply -> %q, want %q", got, want)
 	}
 	// A thread link, from the root or from any reply in it.
-	for _, id := range []string{root.ID, reply.ID} {
+	for _, id := range []string{rootS, replyS} {
 		if got, want := redirect("/t/"+id, e.alex), "/r/core/t/"+root.ID; got != want {
 			t.Fatalf("/t/%s -> %q, want %q", id, got, want)
 		}
@@ -67,7 +82,7 @@ func TestMessageAndThreadLinks(t *testing.T) {
 	}
 
 	// Not in the room, or no such message: not found, and no room name.
-	for _, path := range []string{"/m/" + root.ID, "/t/" + root.ID, "/m/nope", "/t/nope"} {
+	for _, path := range []string{"/m/" + rootS, "/t/" + rootS, "/m/nope", "/t/nope", "/m/" + shortid.Of("0b6f3c1e-6a43-4c55-9a43-7b1f0f1f9a01")} {
 		w := e.get(path, e.jonas)
 		if w.Code != http.StatusNotFound || strings.Contains(w.Header().Get("Location"), "core") {
 			t.Fatalf("%s for an outsider: %d %q", path, w.Code, w.Header().Get("Location"))
@@ -76,11 +91,11 @@ func TestMessageAndThreadLinks(t *testing.T) {
 
 	// Copy link on every message, replies included, and on the thread.
 	room := e.get("/r/core", e.alex).Body.String()
-	if !strings.Contains(room, `href="/m/`+root.ID+`" data-copy-link`) {
+	if !strings.Contains(room, `href="/m/`+rootS+`" data-copy-link`) {
 		t.Fatalf("no Copy link on the message: %s", clip(room))
 	}
 	thread := e.get("/r/core/t/"+root.ID, e.alex).Body.String()
-	for _, want := range []string{`href="/m/` + reply.ID + `" data-copy-link`, `href="/t/` + root.ID + `" data-copy-link aria-label="Copy link to this thread"`} {
+	for _, want := range []string{`href="/m/` + replyS + `" data-copy-link`, `href="/t/` + rootS + `" data-copy-link aria-label="Copy link to this thread"`} {
 		if !strings.Contains(thread, want) {
 			t.Fatalf("thread page lacks %s: %s", want, clip(thread))
 		}

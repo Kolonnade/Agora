@@ -587,7 +587,7 @@ func securityHeaders(insecure bool, issuer, ws string, embedded bool, next http.
 		if !insecure {
 			h.Set("Strict-Transport-Security", "max-age=31536000")
 		}
-		if strings.HasPrefix(r.URL.Path, api.ArtifactContentPrefix) {
+		if api.IsArtifactContentPath(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}

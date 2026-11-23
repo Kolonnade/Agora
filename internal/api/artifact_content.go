@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -15,6 +16,8 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/authz"
+	"github.com/Kolonnade/Agora/internal/shortid"
+	"github.com/Kolonnade/Agora/internal/store"
 )
 
 // Artifact content links (0075). An artifact's page frames
@@ -62,8 +65,14 @@ type artifactToken struct {
 	Expires  time.Time
 }
 
-// ArtifactContentToken signs a content link for viewer to read version of
-// artifact, until the TTL from now.
+// ArtifactPublicViewer is the viewer a content link names when it is made
+// for anyone (0092): a signed-out visitor of a public artifact, or a
+// member who opens a public artifact without a grant. Such a link works
+// only while the artifact is public, and its pages need no session.
+const ArtifactPublicViewer = "public"
+
+// ArtifactContentToken signs a content link for viewer (a member's id, or
+// ArtifactPublicViewer) to read version of artifact, until the TTL from now.
 func (a *API) ArtifactContentToken(artifactID string, version int, viewerID string) string {
 	exp := a.now().Add(a.cfg.ArtifactTokenTTL).Unix()
 	payload := artifactID + "." + strconv.Itoa(version) + "." + viewerID + "." + strconv.FormatInt(exp, 10)
@@ -72,9 +81,49 @@ func (a *API) ArtifactContentToken(artifactID string, version int, viewerID stri
 }
 
 // ArtifactContentURL is the frame's address for viewer: the entry page of
-// version, behind a fresh token.
+// version, behind a fresh token, under the artifact's own link (0092):
+// /a/{short id}/c/{token}/index.html.
 func (a *API) ArtifactContentURL(artifactID string, version int, viewerID string) string {
-	return ArtifactContentPrefix + a.ArtifactContentToken(artifactID, version, viewerID) + "/" + ArtifactEntry
+	return ArtifactContentBase(artifactID, a.ArtifactContentToken(artifactID, version, viewerID)) + ArtifactEntry
+}
+
+// ArtifactContentBase is the path a token's files are served under:
+// /a/{short id}/c/{token}/ (0092). The artifact's relative links resolve
+// against it.
+func ArtifactContentBase(artifactID, token string) string {
+	return "/a/" + shortid.Of(artifactID) + "/c/" + token + "/"
+}
+
+// IsArtifactContentPath reports whether a request path is artifact content:
+// /a/{id}/c/{token}/… or, where it was before 0092, /ac/{token}/…. Those
+// answers set their own headers (a sandbox policy that lets Agora frame
+// them); nothing else under /a/{id} is content.
+func IsArtifactContentPath(p string) bool {
+	_, _, _, _, ok := splitContentPath(p)
+	return ok || strings.HasPrefix(p, ArtifactContentPrefix)
+}
+
+// splitContentPath reads a content path: the artifact named in it (empty
+// for /ac/), the token, the file, and the base its files are served under.
+func splitContentPath(p string) (ref, tok, file, base string, ok bool) {
+	if rest, found := strings.CutPrefix(p, ArtifactContentPrefix); found {
+		tok, file, _ = strings.Cut(rest, "/")
+		return "", tok, file, ArtifactContentPrefix + tok + "/", true
+	}
+	rest, found := strings.CutPrefix(p, "/a/")
+	if !found {
+		return "", "", "", "", false
+	}
+	ref, rest, found = strings.Cut(rest, "/")
+	if !found || ref == "" {
+		return "", "", "", "", false
+	}
+	rest, found = strings.CutPrefix(rest, "c/")
+	if !found {
+		return "", "", "", "", false
+	}
+	tok, file, _ = strings.Cut(rest, "/")
+	return ref, tok, file, "/a/" + ref + "/c/" + tok + "/", true
 }
 
 func (a *API) artifactMAC(payload string) []byte {
@@ -149,10 +198,11 @@ var ArtifactFontHosts = []string{"https://fonts.googleapis.com", "https://fonts.
 // WebSocket, EventSource and beacons (connect-src), form targets and
 // <base>. Frames are its own files, workers its own files or blob:, and
 // plugins (object-src) none. Anything not named falls to default-src
-// 'none'. Only Agora may frame it.
-func (a *API) ArtifactContentCSP(token string) string {
+// 'none'. Only Agora may frame it. base is the path the token's files are
+// served under (ArtifactContentBase, or /ac/{token}/ for older links).
+func (a *API) ArtifactContentCSP(base string) string {
 	o := a.contentOrigin()
-	own := o + ArtifactContentPrefix + token + "/"
+	own := o + base
 	cdns := strings.Join(ArtifactCDNs, " ")
 	fonts := strings.Join(ArtifactFontHosts, " ")
 	local := own + " data: blob:"
@@ -171,11 +221,13 @@ func (a *API) ArtifactContentCSP(token string) string {
 		"frame-ancestors " + o
 }
 
-// ArtifactContent serves everything under /ac/: GET /ac/{token}/{path}
-// is one file of the version the token names, if its viewer may still see
-// the artifact. It needs no cookie or key; the token is the authority.
-// Anything else under /ac/ is a plain 404 (or 405), with headers as strict
-// as Agora's own pages.
+// ArtifactContent serves an artifact's content: GET
+// /a/{id}/c/{token}/{path} (0092), or /ac/{token}/{path} for links made
+// before, is one file of the version the token names, if its viewer may
+// still see the artifact. It needs no cookie or key; the token is the
+// authority, and the artifact in the path must be the token's. Anything
+// else is a plain 404 (or 405), with headers as strict as Agora's own
+// pages.
 func (a *API) ArtifactContent(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
@@ -194,7 +246,11 @@ func (a *API) ArtifactContent(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusMethodNotAllowed, "Method not allowed.")
 		return
 	}
-	tokStr, p, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, ArtifactContentPrefix), "/")
+	ref, tokStr, p, base, ok := splitContentPath(r.URL.Path)
+	if !ok {
+		refuse(http.StatusNotFound, "Not found.")
+		return
+	}
 	tok, err := a.parseArtifactToken(tokStr)
 	if errors.Is(err, errTokenExpired) {
 		refuse(http.StatusGone, "This link to an artifact has expired. Reload the artifact's page in Agora.")
@@ -204,23 +260,52 @@ func (a *API) ArtifactContent(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusNotFound, "Not found.")
 		return
 	}
+	if ref != "" {
+		// The artifact in the path must be the one the token names.
+		if id, _, ok := shortid.Resolve(ref); !ok || id != strings.ToLower(tok.Artifact) {
+			refuse(http.StatusNotFound, "Not found.")
+			return
+		}
+	}
 	ctx := r.Context()
 	art, err := a.st.GetArtifact(ctx, tok.Artifact)
 	if err != nil || tok.Version < 1 || tok.Version > art.Version {
 		refuse(http.StatusNotFound, "Not found.")
 		return
 	}
+	if tok.Viewer == ArtifactPublicViewer {
+		// A link made for anyone (0092): it works only while the artifact
+		// is public, checked on every file, so making it private again (or
+		// deleting it) cuts every such link at once. Its pages need no
+		// session: anyone with the link may open it.
+		if !art.Public {
+			refuse(http.StatusNotFound, "Not found.")
+			return
+		}
+	} else if !a.viewerMayRead(ctx, w, r, tokStr, tok, art, refuse) {
+		return
+	}
+	if p == "" || strings.HasSuffix(p, "/") {
+		p += ArtifactEntry
+	}
+	a.serveArtifactFile(w, r, base, tok, art, p, refuse)
+}
+
+// viewerMayRead checks a content request on a link made for one member:
+// they must still be allowed to see the artifact, and a page needs the
+// frame's ticket or their session (0091). It answers the refusal itself.
+func (a *API) viewerMayRead(ctx context.Context, w http.ResponseWriter, r *http.Request, tokStr string, tok artifactToken, art store.Artifact, refuse func(int, string)) bool {
 	// The viewer must still be allowed: a disabled member, or one whose
 	// access was taken away, loses it at the next file.
 	m, err := a.st.MemberByID(ctx, tok.Viewer)
 	if err != nil || m.Status != "active" {
 		refuse(http.StatusNotFound, "Not found.")
-		return
+		return false
 	}
 	acc, err := a.ArtifactAccessFor(ctx, &authz.Principal{MemberID: m.ID, Handle: m.Handle, OwnerID: m.OwnerID}, art)
 	if err != nil || !acc.View {
 		refuse(http.StatusNotFound, "Not found.")
-		return
+		return false
 	}
 	// A page (the frame's document, or one opened in a tab) needs the very
 	// viewer the link was made for, signed in (0091): a copied or leaked
@@ -237,19 +322,23 @@ func (a *API) ArtifactContent(w http.ResponseWriter, r *http.Request) {
 		}
 		if sp == nil || sp.MemberID != tok.Viewer {
 			refuse(http.StatusNotFound, "Not found. Open this artifact from Agora while signed in.")
-			return
+			return false
 		}
 	}
-	if p == "" || strings.HasSuffix(p, "/") {
-		p += ArtifactEntry
-	}
+	return true
+}
+
+// serveArtifactFile answers with one file of the token's version.
+func (a *API) serveArtifactFile(w http.ResponseWriter, r *http.Request, base string, tok artifactToken, art store.Artifact, p string, refuse func(int, string)) {
+	ctx := r.Context()
+	h := w.Header()
 	f, err := a.st.GetArtifactFile(ctx, art.ID, tok.Version, p)
 	if err != nil {
 		refuse(http.StatusNotFound, "Not found.")
 		return
 	}
 	if r.Header.Get("If-None-Match") == `"`+f.SHA256+`"` {
-		a.artifactHeaders(h, tokStr)
+		a.artifactHeaders(h, base)
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
@@ -260,7 +349,7 @@ func (a *API) ArtifactContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer body.Close()
-	a.artifactHeaders(h, tokStr)
+	a.artifactHeaders(h, base)
 	h.Set("Content-Type", f.ContentType)
 	h.Set("Content-Length", strconv.FormatInt(f.Size, 10))
 	h.Set("ETag", `"`+f.SHA256+`"`)
@@ -276,8 +365,8 @@ func (a *API) ArtifactContent(w http.ResponseWriter, r *http.Request) {
 // token lasts. Any origin may read them, since the page itself has an
 // opaque one; the token is the only authority, and its holder can already
 // read them.
-func (a *API) artifactHeaders(h http.Header, token string) {
-	h.Set("Content-Security-Policy", a.ArtifactContentCSP(token))
+func (a *API) artifactHeaders(h http.Header, base string) {
+	h.Set("Content-Security-Policy", a.ArtifactContentCSP(base))
 	h.Del("X-Frame-Options")
 	h.Set("Cache-Control", "private, max-age=300")
 	h.Set("Access-Control-Allow-Origin", "*")
@@ -290,7 +379,7 @@ func (a *API) artifactHeaders(h http.Header, token string) {
 // nothing for anyone.
 func (a *API) ArtifactFrameURL(artifactID string, version int, viewerID string) string {
 	tok := a.ArtifactContentToken(artifactID, version, viewerID)
-	return ArtifactContentPrefix + tok + "/" + ArtifactEntry + "?ticket=" + a.tickets.issue(tok, a.now())
+	return ArtifactContentBase(artifactID, tok) + ArtifactEntry + "?ticket=" + a.tickets.issue(tok, a.now())
 }
 
 // frameTicketTTL is how long a frame has to use its ticket.

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Kolonnade/Agora/internal/api"
+	"github.com/Kolonnade/Agora/internal/shortid"
 	"github.com/Kolonnade/Agora/internal/store"
 )
 
@@ -477,7 +478,7 @@ func resultURL(res store.SearchResult, inRoom bool) string {
 	base := roomURL(res.Room)
 	switch {
 	case res.Kind == store.KindArtifact:
-		return "/a/" + url.PathEscape(res.ID)
+		return "/a/" + shortid.Of(res.ID)
 	case res.Kind == store.KindPin:
 		return base + "/pins#pin-" + url.PathEscape(res.ID)
 	case res.Kind == store.KindTask && !inRoom:

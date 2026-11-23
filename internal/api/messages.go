@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Kolonnade/Agora/internal/authz"
+	"github.com/Kolonnade/Agora/internal/shortid"
 	"github.com/Kolonnade/Agora/internal/store"
 )
 
@@ -169,7 +170,7 @@ func (a *API) message(w http.ResponseWriter, r *http.Request) (store.Message, bo
 
 // messageIn loads a message the caller may see, and its room.
 func (a *API) messageIn(w http.ResponseWriter, r *http.Request) (store.Message, store.Room, bool) {
-	m, err := a.st.MessageByID(r.Context(), r.PathValue("id"))
+	m, err := a.st.MessageByID(r.Context(), idParam(r))
 	if err != nil {
 		notFound(w)
 		return m, store.Room{}, false
@@ -231,7 +232,7 @@ func (a *API) getMessage(w http.ResponseWriter, r *http.Request) {
 // message in its room, or in its thread when it is a reply, for anyone who
 // can see the room.
 func (a *API) messageURL(id string) string {
-	return strings.TrimSuffix(a.cfg.BaseURL, "/") + "/m/" + url.PathEscape(id)
+	return strings.TrimSuffix(a.cfg.BaseURL, "/") + "/m/" + url.PathEscape(shortid.Of(id))
 }
 
 func (a *API) getThread(w http.ResponseWriter, r *http.Request) {

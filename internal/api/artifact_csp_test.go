@@ -15,8 +15,16 @@ import (
 func TestArtifactContentCSP(t *testing.T) {
 	const origin = "https://agora.example"
 	a := api.New(api.Config{BaseURL: origin + "/"})
-	own := origin + "/ac/TOKEN/"
-	csp := a.ArtifactContentCSP("TOKEN")
+	// Its own files are those under the token, under the artifact (0092).
+	base := api.ArtifactContentBase("0b6f3c1e-6a43-4c55-9a43-7b1f0f1f9a01", "TOKEN")
+	if !strings.HasPrefix(base, "/a/") || !strings.HasSuffix(base, "/c/TOKEN/") || len(base) != len("/a/")+22+len("/c/TOKEN/") {
+		t.Fatalf("content base %q", base)
+	}
+	own := origin + base
+	csp := a.ArtifactContentCSP(base)
+	if old := a.ArtifactContentCSP("/ac/TOKEN/"); !strings.Contains(old, "connect-src "+origin+"/ac/TOKEN/;") {
+		t.Errorf("an older /ac/ link's policy: %q", old)
+	}
 
 	got := map[string]string{}
 	for _, d := range strings.Split(csp, ";") {

@@ -27,7 +27,7 @@ func (a *API) deletableArtifact(w http.ResponseWriter, r *http.Request) (store.A
 	if refuseRoomKey(w, p) {
 		return store.ArtifactRef{}, false
 	}
-	ref, err := a.st.ArtifactToDelete(r.Context(), r.PathValue("id"))
+	ref, err := a.st.ArtifactToDelete(r.Context(), idParam(r))
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			notFound(w)

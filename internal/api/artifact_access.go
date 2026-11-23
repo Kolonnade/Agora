@@ -63,7 +63,7 @@ func (a *API) accessView(r *http.Request, art store.Artifact) (map[string]any, e
 	if grants == nil {
 		grants = []store.ArtifactGrant{}
 	}
-	return map[string]any{"artifact_id": art.ID, "owner": art.Owner, "editors_can_share": art.EditorsCanShare, "grants": grants}, nil
+	return map[string]any{"artifact_id": art.ID, "owner": art.Owner, "editors_can_share": art.EditorsCanShare, "public": art.Public, "grants": grants}, nil
 }
 
 func (a *API) listArtifactAccess(w http.ResponseWriter, r *http.Request) {
@@ -189,12 +189,18 @@ func (a *API) revokeArtifactGrant(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"revoked": g})
 }
 
-// patchArtifact changes an artifact's settings: editors_can_share, which
-// only its owner (the person, not their agents) changes.
+// patchArtifact changes an artifact's settings:
+//   - editors_can_share, which only its owner (the person, not their
+//     agents) changes;
+//   - public (0092): anyone with the link can open its page, signed in or
+//     not. Whoever can share it changes it: the owner, their keys and
+//     hosted agents with artifacts:share, and editors when the owner lets
+//     editors share. A hosted agent reaches only its owner's artifacts.
 func (a *API) patchArtifact(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
 	var in struct {
 		EditorsCanShare *bool `json:"editors_can_share"`
+		Public          *bool `json:"public"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -203,23 +209,49 @@ func (a *API) patchArtifact(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !acc.Owner {
+	if in.EditorsCanShare != nil {
+		if !acc.Owner {
+			if p.IsAgent() {
+				notFound(w)
+				return
+			}
+			writeErr(w, http.StatusForbidden, "forbidden", "only this artifact's owner can change its settings")
+			return
+		}
+		if p.IsAgent() {
+			writeErr(w, http.StatusForbidden, "forbidden", "editors_can_share is for the artifact's owner to change, not their agents")
+			return
+		}
+	}
+	if in.Public != nil && !acc.Share {
 		if p.IsAgent() {
 			notFound(w)
 			return
 		}
-		writeErr(w, http.StatusForbidden, "forbidden", "only this artifact's owner can change its settings")
+		msg := "only this artifact's owner can make it public or private"
+		if acc.Edit {
+			msg += "; its owner has not let editors share"
+		}
+		writeErr(w, http.StatusForbidden, "forbidden", msg)
 		return
 	}
-	if p.IsAgent() {
-		writeErr(w, http.StatusForbidden, "forbidden", "editors_can_share is for the artifact's owner to change, not their agents")
+	if in.EditorsCanShare == nil && in.Public == nil {
+		bad(w, "nothing to change: send editors_can_share or public")
 		return
 	}
-	if in.EditorsCanShare == nil {
-		bad(w, "nothing to change: send editors_can_share")
-		return
+	if in.Public != nil && *in.Public != art.Public {
+		if err := a.st.SetArtifactPublic(r.Context(), art.ID, *in.Public); err != nil {
+			a.fail(w, r, err)
+			return
+		}
+		what := "private: only people with access"
+		if *in.Public {
+			what = "public: anyone with the link"
+		}
+		a.auditArtifact(r, art, "artifact.public", "", what)
+		art.Public = *in.Public
 	}
-	if *in.EditorsCanShare != art.EditorsCanShare {
+	if in.EditorsCanShare != nil && *in.EditorsCanShare != art.EditorsCanShare {
 		if err := a.st.SetArtifactEditorsCanShare(r.Context(), art.ID, *in.EditorsCanShare); err != nil {
 			a.fail(w, r, err)
 			return

@@ -35,6 +35,7 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/api"
 	"github.com/Kolonnade/Agora/internal/docsite"
+	"github.com/Kolonnade/Agora/internal/shortid"
 	"github.com/Kolonnade/Agora/internal/store"
 	webroot "github.com/Kolonnade/Agora/web"
 )
@@ -90,7 +91,7 @@ type UI struct {
 
 // pageFiles are the templates under web/templates that are full pages. Each
 // is parsed together with layout.html.
-var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "pins", "git", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agents_activity", "agent", "runners", "profile", "join", "invites", "connect", "teams", "team", "search", "jump", "unsubscribe", "notifications", "welcome", "docs", "artifact", "artifact_new", "artifacts"}
+var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "pins", "git", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agents_activity", "agent", "runners", "profile", "join", "invites", "connect", "teams", "team", "search", "jump", "unsubscribe", "notifications", "welcome", "docs", "artifact", "artifacts"}
 
 // New parses the templates and fingerprints the static files.
 func New(cfg Config) (*UI, error) {
@@ -140,6 +141,8 @@ func New(cfg Config) (*UI, error) {
 			}
 			return initials(m.Name, m.Handle)
 		},
+		// short is a UUID as its short id for links (0092).
+		"short": shortid.Of,
 		"pathEscape": func(s string) string {
 			return url.PathEscape(s)
 		},
@@ -243,13 +246,13 @@ func (u *UI) Register(mux *http.ServeMux) {
 	// authority, and every answer is sandboxed. A page load also needs its
 	// viewer (0091): the frame's one-time ticket, or the viewer's session in
 	// a tab, so the session is read when there is one (OptionalUser), never
-	// required: a sandboxed frame sends none.
+	// required: a sandboxed frame sends none. Content lives under its
+	// artifact, /a/{id}/c/{token}/{path} (0092); /ac/{token}/{path}, where
+	// it was, still serves links already handed out.
 	if u.cfg.API != nil {
-		var h http.Handler = http.HandlerFunc(u.cfg.API.ArtifactContent)
-		if u.cfg.RP != nil {
-			h = u.cfg.RP.OptionalUser(h)
-		}
+		h := u.withSession(http.HandlerFunc(u.cfg.API.ArtifactContent))
 		mux.Handle(api.ArtifactContentPrefix, h)
+		mux.Handle("/a/{id}/c/", h)
 	}
 	// The evening email's unsubscribe link (0029, unsubscribe.go): no
 	// session, the signed token is the authority.
@@ -324,15 +327,17 @@ func (u *UI) Register(mux *http.ServeMux) {
 
 	// Artifacts (0075, artifacts.go; the list, 0078, artifact_list.go);
 	// their content is under /ac/.
+	// The web app views and shares them; publishing is for agents and the
+	// API (0092). /a/{id} takes the short id or the UUID, and a public
+	// artifact's page opens signed out too.
 	get("/a", u.artifactList)
-	get("/a/new", u.artifactNew)
-	post("/a", u.createArtifact)
-	get("/a/{id}", u.artifactPage)
-	post("/a/{id}", u.updateArtifact)
-	// Sharing them (0076).
+	mux.Handle("GET /a/{id}", u.withSession(http.HandlerFunc(u.artifactRoute)))
+	mux.Handle("GET /a/{id}/full", u.withSession(http.HandlerFunc(u.artifactFull)))
+	// Sharing them (0076), and making them public (0092).
 	post("/a/{id}/access", u.shareArtifact)
 	post("/a/{id}/access/{grant}/remove", u.unshareArtifact)
 	post("/a/{id}/settings", u.artifactSettings)
+	post("/a/{id}/public", u.artifactPublic)
 	// Deleting and restoring them (0077, artifact_deletion.go).
 	post("/a/{id}/delete", u.deleteArtifact)
 	post("/a/{id}/restore", u.restoreArtifact)
@@ -657,7 +662,9 @@ type page struct {
 	Heading string // account pages: the room-head title
 
 	HasThread bool
-	Live      *liveData // data attributes for the stream script
+	// SideHidden: the viewer hid the sidebar (the artifact viewer, 0092).
+	SideHidden bool
+	Live       *liveData // data attributes for the stream script
 
 	Notice *notice
 	Data   any

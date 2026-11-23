@@ -99,7 +99,7 @@ func (s *Store) ListArtifacts(ctx context.Context, q ArtifactListQuery) ([]Share
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (SharedArtifact, error) {
 		var a SharedArtifact
-		err := r.Scan(&a.ID, &a.Title, &a.Description, &a.Bucket, &a.Version, &a.CreatedAt, &a.UpdatedAt, &a.EditorsCanShare,
+		err := r.Scan(&a.ID, &a.Title, &a.Description, &a.Bucket, &a.Version, &a.CreatedAt, &a.UpdatedAt, &a.EditorsCanShare, &a.Public,
 			&a.Owner.ID, &a.Owner.Handle, &a.Owner.Name, &a.Owner.Kind,
 			&a.CreatedBy.ID, &a.CreatedBy.Handle, &a.CreatedBy.Name, &a.CreatedBy.Kind,
 			&a.UpdatedBy.ID, &a.UpdatedBy.Handle, &a.UpdatedBy.Name, &a.UpdatedBy.Kind, &a.Role)

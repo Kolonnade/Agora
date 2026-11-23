@@ -23,7 +23,12 @@ func acGet(c *tu.Client, path string) *tu.Resp {
 func contentViewer(path string) string {
 	rest, ok := strings.CutPrefix(path, "/ac/")
 	if !ok {
-		return ""
+		// /a/{id}/c/{token}/… (0092)
+		_, after, found := strings.Cut(path, "/c/")
+		if !strings.HasPrefix(path, "/a/") || !found {
+			return ""
+		}
+		rest = after
 	}
 	tok, _, _ := strings.Cut(rest, "/")
 	p64, _, _ := strings.Cut(tok, ".")

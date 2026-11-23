@@ -25,6 +25,9 @@ type Artifact struct {
 	// EditorsCanShare lets editors share it too (0076); only the owner
 	// changes it.
 	EditorsCanShare bool `json:"editors_can_share"`
+	// Public: anyone with the link opens its page, signed in or not (0092).
+	// It does not list it or make it searchable for anyone.
+	Public bool `json:"public"`
 	// Bucket is the artifact's own Poikile bucket (kind "ar").
 	Bucket string `json:"-"`
 }
@@ -99,7 +102,7 @@ func (e *StaleVersionError) Error() string {
 
 // artifactCols selects an artifact with its owner and authors, from
 // artifacts x joined to members o (owner), c (created_by), u (updated_by).
-const artifactCols = `x.id, x.title, x.description, x.bucket, x.version, x.created_at, x.updated_at, x.editors_can_share,
+const artifactCols = `x.id, x.title, x.description, x.bucket, x.version, x.created_at, x.updated_at, x.editors_can_share, x.public,
 	o.id, o.handle, o.name, o.kind, c.id, c.handle, c.name, c.kind, u.id, u.handle, u.name, u.kind`
 
 const artifactFrom = ` FROM artifacts x JOIN members o ON o.id = x.owner_id
@@ -107,7 +110,7 @@ const artifactFrom = ` FROM artifacts x JOIN members o ON o.id = x.owner_id
 
 func scanArtifact(row pgx.Row) (Artifact, error) {
 	var a Artifact
-	err := row.Scan(&a.ID, &a.Title, &a.Description, &a.Bucket, &a.Version, &a.CreatedAt, &a.UpdatedAt, &a.EditorsCanShare,
+	err := row.Scan(&a.ID, &a.Title, &a.Description, &a.Bucket, &a.Version, &a.CreatedAt, &a.UpdatedAt, &a.EditorsCanShare, &a.Public,
 		&a.Owner.ID, &a.Owner.Handle, &a.Owner.Name, &a.Owner.Kind,
 		&a.CreatedBy.ID, &a.CreatedBy.Handle, &a.CreatedBy.Name, &a.CreatedBy.Kind,
 		&a.UpdatedBy.ID, &a.UpdatedBy.Handle, &a.UpdatedBy.Name, &a.UpdatedBy.Kind)

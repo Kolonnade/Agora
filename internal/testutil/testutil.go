@@ -267,6 +267,7 @@ func NewEnv(t testing.TB, o Options) *Env {
 	mux.Handle("/mcp", mcp.New(e.API, "test").Handler())
 	mux.Handle("/mcp/public", mcp.NewPublic(e.API, "test").Handler())
 	mux.HandleFunc(api.ArtifactContentPrefix, e.API.ArtifactContent)
+	mux.HandleFunc("/a/{id}/c/", e.API.ArtifactContent)
 	h = mux
 	// The hub's LISTEN connection must be up before events are emitted, or
 	// live delivery in the first moments of a test is lost.

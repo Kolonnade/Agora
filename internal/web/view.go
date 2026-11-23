@@ -14,6 +14,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/api"
 	"github.com/Kolonnade/Agora/internal/assets"
 	"github.com/Kolonnade/Agora/internal/mention"
+	"github.com/Kolonnade/Agora/internal/shortid"
 	"github.com/Kolonnade/Agora/internal/store"
 )
 
@@ -520,7 +521,7 @@ func (b *msgBuilder) build(m store.Message) msgView {
 	}
 	base := "/r/" + url.PathEscape(rc.Room.Slug)
 	mv.ThreadURL = base + "/t/" + m.ID
-	mv.LinkURL = "/m/" + url.PathEscape(m.ID)
+	mv.LinkURL = "/m/" + shortid.Of(m.ID)
 	if m.ThreadID == nil && rc.Team != nil && !rc.Room.Retired() {
 		mv.TaskURL = base + "/tasks?from=" + m.ID + "#new"
 	}

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Kolonnade/Agora/internal/api"
+	"github.com/Kolonnade/Agora/internal/shortid"
 	"github.com/Kolonnade/Agora/internal/store"
 	tu "github.com/Kolonnade/Agora/internal/testutil"
 )
@@ -67,7 +68,7 @@ func TestMCPArtifactTools(t *testing.T) {
 	}}))), &made); err != nil {
 		t.Fatal(err)
 	}
-	if made.Version != 1 || made.Artifact.Owner.ID != brennan.ID || made.Artifact.CreatedBy.Handle != "elliot" || made.URL != e.URL+"/a/"+made.Artifact.ID {
+	if made.Version != 1 || made.Artifact.Owner.ID != brennan.ID || made.Artifact.CreatedBy.Handle != "elliot" || made.URL != e.URL+"/a/"+shortid.Of(made.Artifact.ID) {
 		t.Fatalf("create_artifact %+v", made)
 	}
 	id := made.Artifact.ID
@@ -145,13 +146,13 @@ func TestMCPArtifactSharing(t *testing.T) {
 			if !ro {
 				t.Errorf("%s is not annotated read-only", tl.Name)
 			}
-		case "share_artifact", "unshare_artifact":
+		case "share_artifact", "unshare_artifact", "set_artifact_public":
 			if ro {
 				t.Errorf("%s is annotated read-only", tl.Name)
 			}
 		}
 	}
-	for _, w := range []string{"share_artifact", "unshare_artifact", "list_artifact_access"} {
+	for _, w := range []string{"share_artifact", "unshare_artifact", "list_artifact_access", "set_artifact_public"} {
 		if !seen[w] {
 			t.Fatalf("agent with artifacts:share misses %s", w)
 		}
@@ -196,10 +197,27 @@ func TestMCPArtifactSharing(t *testing.T) {
 		t.Fatalf("share someone else's: %s", text(nf, 0))
 	}
 
+	// set_artifact_public (0092): on its owner's artifact, yes, by the
+	// short id too; on someone else's, not found.
+	if got := ok(t, call(t, cs, "set_artifact_public", map[string]any{"artifact_id": shortid.Of(id), "public": true})); !strings.Contains(got, `"public": true`) {
+		t.Fatalf("set_artifact_public %s", got)
+	}
+	var got struct {
+		Artifact store.Artifact `json:"artifact"`
+	}
+	e.As(brennan).Do("GET", "/api/v1/artifacts/"+id, nil).Expect(t, http.StatusOK).JSON(t, &got)
+	if !got.Artifact.Public {
+		t.Fatal("not public after set_artifact_public")
+	}
+	ok(t, call(t, cs, "set_artifact_public", map[string]any{"artifact_id": id, "public": false}))
+	if nf := call(t, cs, "set_artifact_public", map[string]any{"artifact_id": theirs.Artifact.ID, "public": true}); !nf.IsError {
+		t.Fatalf("set_artifact_public on someone else's: %s", text(nf, 0))
+	}
+
 	// The default agent scopes don't include artifacts:share.
 	_, key := e.Key(brennan, api.KeyRequest{Label: "rw", Scopes: []string{"artifacts:read", "artifacts:write"}})
 	names := toolNames(t, connect(t, e, key))
-	if slices.Contains(names, "share_artifact") || slices.Contains(names, "unshare_artifact") || !slices.Contains(names, "list_artifact_access") {
+	if slices.Contains(names, "share_artifact") || slices.Contains(names, "unshare_artifact") || slices.Contains(names, "set_artifact_public") || !slices.Contains(names, "list_artifact_access") {
 		t.Errorf("artifacts:read/write key tools %v", names)
 	}
 }

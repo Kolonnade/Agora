@@ -165,6 +165,17 @@ func (s *Store) SetArtifactEditorsCanShare(ctx context.Context, artifactID strin
 	return err
 }
 
+// SetArtifactPublic makes an artifact public ("anyone with the link",
+// 0092) or not. Only an active artifact changes: one pending deletion is
+// never served, public or not.
+func (s *Store) SetArtifactPublic(ctx context.Context, artifactID string, on bool) error {
+	tag, err := s.Pool.Exec(ctx, `UPDATE artifacts SET public = $2 WHERE id = $1 AND status = 'active'`, artifactID, on)
+	if err == nil && tag.RowsAffected() == 0 {
+		err = ErrNotFound
+	}
+	return err
+}
+
 // SharedArtifact is an artifact shared with a member, and the best role
 // its grants give.
 type SharedArtifact struct {
@@ -191,7 +202,7 @@ func (s *Store) ArtifactsSharedWith(ctx context.Context, memberID, ownerID strin
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (SharedArtifact, error) {
 		var a SharedArtifact
-		err := r.Scan(&a.ID, &a.Title, &a.Description, &a.Bucket, &a.Version, &a.CreatedAt, &a.UpdatedAt, &a.EditorsCanShare,
+		err := r.Scan(&a.ID, &a.Title, &a.Description, &a.Bucket, &a.Version, &a.CreatedAt, &a.UpdatedAt, &a.EditorsCanShare, &a.Public,
 			&a.Owner.ID, &a.Owner.Handle, &a.Owner.Name, &a.Owner.Kind,
 			&a.CreatedBy.ID, &a.CreatedBy.Handle, &a.CreatedBy.Name, &a.CreatedBy.Kind,
 			&a.UpdatedBy.ID, &a.UpdatedBy.Handle, &a.UpdatedBy.Name, &a.UpdatedBy.Kind, &a.Role)

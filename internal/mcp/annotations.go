@@ -65,6 +65,7 @@ var writeTools = map[string]bool{
 	"retire_room":          true,
 	"run_session_action":   true,
 	"set_agent_avatar":     true,
+	"set_artifact_public":  true,
 	"set_prefs":            true,
 	"set_team_instruction": true,
 	"set_profile":          true,

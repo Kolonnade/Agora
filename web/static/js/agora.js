@@ -206,6 +206,63 @@
     if (e.key === 'Escape' || e.keyCode === 27) { closeSidebar(); }
   });
 
+  // ── artifact viewer (0092) ─────────────────────────────────────────────
+  // The sidebar toggle hides the sidebar so the artifact takes the window
+  // (desktop), and remembers it in a cookie, so the page is drawn that way
+  // from the start next time. Ctrl/Cmd+\ does the same.
+  var sideToggle = $('[data-side-toggle]');
+  function setSideHidden(hidden) {
+    var shell = $('#shell');
+    if (!shell || !sideToggle) { return; }
+    if (hidden) { shell.classList.add('is-side-hidden'); } else { shell.classList.remove('is-side-hidden'); }
+    var label = hidden ? 'Show the sidebar' : 'Hide the sidebar';
+    sideToggle.setAttribute('aria-expanded', hidden ? 'false' : 'true');
+    sideToggle.setAttribute('aria-label', label);
+    sideToggle.setAttribute('title', label + ' (Ctrl+\\)');
+    try {
+      d.cookie = 'agora_side=' + (hidden ? 'hidden' : 'shown') + '; path=/; max-age=31536000; samesite=lax';
+    } catch (err) {}
+  }
+  if (sideToggle) {
+    on(sideToggle, 'click', function () {
+      setSideHidden(attr(sideToggle, 'aria-expanded') === 'true');
+    });
+    on(d, 'keydown', function (e) {
+      if ((e.key === '\\' || e.code === 'Backslash') && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        setSideHidden(attr(sideToggle, 'aria-expanded') === 'true');
+      }
+    });
+  }
+  // Share and the menu are <details> panels: a click outside or Escape
+  // closes them.
+  var pops = $$('details.viewer-pop');
+  if (pops.length) {
+    on(d, 'click', function (e) {
+      each(pops, function (p) {
+        if (p.open && !p.contains(e.target)) { p.open = false; }
+      });
+    });
+    on(d, 'keydown', function (e) {
+      if (e.key !== 'Escape' && e.keyCode !== 27) { return; }
+      each(pops, function (p) {
+        if (p.open) {
+          p.open = false;
+          var s = $('summary', p);
+          if (s) { s.focus(); }
+        }
+      });
+    });
+  }
+  // General access saves as soon as a choice is made.
+  each($$('form[data-autosubmit]'), function (form) {
+    var b = $('[data-autosubmit-button]', form);
+    if (b) { b.hidden = true; }
+    each($$('input[type="radio"]', form), function (r) {
+      on(r, 'change', function () { form.submit(); });
+    });
+  });
+
   // ── search shortcut ────────────────────────────────────────────────────
   // "/" (outside a text field) focuses the search box: the search page's
   // own field, else the sidebar's; on a phone, where the sidebar is hidden,

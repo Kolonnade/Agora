@@ -3,14 +3,21 @@
 // screen. Real input events: mouse clicks and taps, inserted text.
 //
 //   desktop  open rooms from the sidebar, type, send, see the message;
-//            publish an artifact and check its frame is sandboxed (0075);
-//            share it with a room: a member opens it, an outsider can't (0076);
+//            publish an artifact (through the API: the web app has no
+//            publish form, 0092) and check its frame is sandboxed (0075);
+//            the viewer: the frame fills the window below its bar, the
+//            sidebar hides and stays hidden, Open in a new tab (0092);
+//            Share adds and removes access and copies the short link; a
+//            room member opens it, an outsider can't (0076, 0092);
+//            public: a signed-out browser opens it with no app around it,
+//            and is refused a private one (0092);
 //            it loads a script from an allowed CDN, not from elsewhere (0085);
 //            a message linking to it shows its card; the sidebar opens /a (0078);
 //            an avatar copied into an artifact renders in its frame, and the
 //            Agents page enables artifacts for agents without them (0090)
 //   phone    open a room from the menu, type, send; the page fits the
-//            screen; a stand-in on-screen keyboard (0072)
+//            screen; a stand-in on-screen keyboard (0072); the artifact
+//            viewer fills the screen below its bar, signed in and out (0092)
 //
 // Chromium has no on-screen keyboard, so the phone suite stands in for one
 // the ways iOS Safari behaves: the window keeps its full height and
@@ -39,6 +46,10 @@ const profile = mkdtempSync(join(tmpdir(), 'agora-ui-'));
 const chrome = spawn(CHROME, ['--headless', '--disable-gpu', `--remote-debugging-port=${port}`,
   `--user-data-dir=${profile}`, '--window-size=1280,800', 'about:blank'], { stdio: 'ignore' });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// short is a UUID's short id in links (0092, internal/shortid): base58,
+// Bitcoin's alphabet, 22 characters.
+const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+const short = uuid => { let n = BigInt('0x' + uuid.replace(/-/g, '')), s = ''; for (let i = 0; i < 22; i++) { s = B58[Number(n % 58n)] + s; n /= 58n; } return s; };
 const done = code => { try { chrome.kill(); } catch {} setTimeout(() => { try { rmSync(profile, { recursive: true, force: true }); } catch {} process.exit(code); }, 300); };
 
 let ws, seq = 0;
@@ -197,7 +208,7 @@ try {
   await press(`#m-${msgId} [data-copy-link]`);
   check(await waitFor(`document.querySelector('#m-${msgId} [data-copy-link]').classList.contains('is-copied')`, 3000), 'Copy link says it copied', null);
   const copied = await ev('navigator.clipboard.readText()');
-  check(copied === `${BASE}/m/${msgId}`, 'the clipboard holds the message link', copied);
+  check(copied === `${BASE}/m/${short(msgId)}` && /\/m\/[1-9A-HJ-NP-Za-km-z]{22}$/.test(copied), 'the clipboard holds the message\'s short link (0092)', copied);
   await go('/');
   await send('Page.navigate', { url: copied });
   check(await waitFor(`location.pathname === '/r/${QUIET.slug}' && !!document.querySelector('#m-${msgId}.is-hit')`, 10000), 'the link opens the room at the message, highlighted', await ev('location.pathname + location.search'));
@@ -205,7 +216,7 @@ try {
   await go(`/r/${QUIET.slug}/t/${msgId}`);
   await press('#thread [data-copy-link][aria-label="Copy link to this thread"]');
   const threadLink = await waitFor('navigator.clipboard.readText().then(t => t.includes("/t/") && t)', 3000);
-  check(threadLink === `${BASE}/t/${msgId}`, 'Copy link to thread copies the thread link', threadLink);
+  check(threadLink === `${BASE}/t/${short(msgId)}`, 'Copy link to thread copies the thread\'s short link', threadLink);
   await go('/');
   await send('Page.navigate', { url: threadLink });
   check(await waitFor(`location.pathname === '/r/${QUIET.slug}/t/${msgId}' && !!document.querySelector('#thread')`, 10000), 'the thread link opens the thread', await ev('location.pathname'));
@@ -286,44 +297,97 @@ try {
     const ask = () => { try { f.contentWindow.postMessage('report?', '*'); } catch (e) {} };
     ask(); setInterval(ask, 200); setTimeout(() => res(null), 8000);
   })`);
-  // Version 1 through the web form: one page with its script inline.
-  await go('/a/new');
-  check(await waitFor(`!!document.querySelector('form[action="/a"] textarea[name=html]')`), 'the New artifact page has its form', await ev('location.pathname'));
-  await ev(`(() => {
-    document.querySelector('#artifact-title').value = ${JSON.stringify(`UI artifact ${stamp}`)};
-    document.querySelector('#artifact-html').value = ${JSON.stringify(`<!doctype html><p id="out">waiting</p><script>${probe}</script>`)};
-    document.querySelector('form[action="/a"] button[type=submit]').scrollIntoView({ block: 'center' });
-    return true; })()`);
-  await settle();
-  await press('form[action="/a"] button[type=submit]');
-  const artPath = await waitFor(`/^\\/a\\/[0-9a-f-]{36}$/.test(location.pathname) && !!document.querySelector('[data-artifact-frame]') && location.pathname`, 10000);
-  check(!!artPath, 'publishing opens the artifact page', await ev('location.pathname'));
+  // The web app publishes nothing (0092): agents and the API do. No
+  // /a/new, no New button, no publish form.
+  check(await ev(`fetch('/a/new').then(r => r.status)`) === 404, '/a/new is gone (404)', null);
+  await go('/a');
+  check(await waitFor(`!!document.querySelector('[data-artifact-filters]')`) && !(await ev(`!!document.querySelector('a[href="/a/new"]')`)), 'the Artifacts page has no New artifact button', null);
+  // Version 1 through the API: one page with its script inline. Its url is
+  // the short link.
+  const v1 = await ev(`fetch('/api/v1/artifacts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+    title: ${JSON.stringify(`UI artifact ${stamp}`)}, files: [{ path: 'index.html', content: ${JSON.stringify(`<!doctype html><p id="out">waiting</p><script>${probe}</script>`)} }] }) })
+    .then(r => r.json().then(j => ({ status: r.status, id: j.artifact && j.artifact.id, url: j.url })))`);
+  check(v1 && v1.status === 201 && v1.url === `${BASE}/a/${short(v1.id)}`, 'an artifact publishes through the API; its url is /a/<22-character short id>', v1);
+  const artId = v1 && v1.id, artPath = `/a/${short(artId)}`;
+  await go(`/a/${artId}`);
+  check(await waitFor(`location.pathname === ${JSON.stringify(artPath)} && !!document.querySelector('[data-artifact-frame]')`, 10000), 'the UUID link moves to the short link and shows the artifact', await ev('location.pathname'));
+  check(!(await ev(`!!document.querySelector('textarea[name=html], form[enctype="multipart/form-data"]')`)) && !(await ev(`document.body.textContent.includes('Publish')`)), 'the artifact page has no publish form', null);
   let rep = await askFrame();
   check(rep && rep.text === 'script ran', 'the artifact\'s script ran in its frame', rep);
   check(rep && rep.origin === 'null', 'the artifact runs in an opaque origin', rep && rep.origin);
   check(rep && (rep.cookie === '' || /^threw/.test(rep.cookie)), 'the artifact cannot read cookies', rep && rep.cookie);
   check(rep && rep.api === 'blocked', 'the artifact cannot call Agora\'s API as the viewer', rep && rep.api);
-  // A content link copied out of the browser opens nothing signed out
-  // (0091): the frame's link has used up its one-time ticket, and the tab
-  // link needs the viewer's session. Node's fetch sends no cookies.
-  const links = await ev(`({ frame: document.querySelector('[data-artifact-frame]').src,
-    tab: [...document.querySelectorAll('a[target="_blank"]')].map(a => a.href).find(h => h.includes('/ac/')) })`);
-  const leak = async u => { const r = await fetch(u); return { status: r.status, body: (await r.text()).slice(0, 60) }; };
-  const lf = await leak(links.frame), lt = await leak(links.tab);
-  check(lf.status === 404, 'the frame\'s link, copied after it loaded, opens nothing signed out', lf);
-  check(lt.status === 404, '"Open on its own"\'s link opens nothing signed out', lt);
-  // A real top-level navigation, as the button opens it in a tab: the
-  // session must reach /ac/ (it once didn't: no session was read there).
-  await send('Page.navigate', { url: links.tab });
-  await waitFor(`document.readyState === 'complete'`, 10000);
-  const tabText = await ev(`document.body ? document.body.innerText.slice(0, 200) : ''`);
-  check(!/Not found/.test(tabText) && tabText.length > 0, '"Open on its own" opens the page in a tab for the signed-in viewer', tabText);
-  await go(artPath);
+
+  // The viewer (0092): a slim bar, and the frame filling the rest of the
+  // window to the right of the sidebar, edge to edge.
+  const viewerRects = `(() => {
+    const r = s => { const e = document.querySelector(s); if (!e) return null; const b = e.getBoundingClientRect(); const cs = getComputedStyle(e);
+      return cs.display === 'none' ? null : { top: Math.round(b.top), bottom: Math.round(b.bottom), left: Math.round(b.left), right: Math.round(b.right), width: Math.round(b.width), height: Math.round(b.height) }; };
+    const f = document.querySelector('[data-artifact-frame]'), cs = f && getComputedStyle(f);
+    return { w: innerWidth, h: innerHeight, bar: r('[data-viewer-bar]'), frame: r('[data-artifact-frame]'), side: r('#sidebar'),
+      border: cs && cs.borderTopWidth + ' ' + cs.borderLeftWidth, radius: cs && cs.borderTopLeftRadius, scroll: document.scrollingElement.scrollHeight - innerHeight };
+  })()`;
+  const fills = (g, left) => g && g.bar && g.frame && g.frame.top === g.bar.bottom && g.frame.bottom === g.h && g.frame.right === g.w && g.frame.left === left
+    && g.bar.height <= 64 && g.border === '0px 0px' && g.radius === '0px' && g.scroll <= 0;
+  let vg = await ev(viewerRects);
+  check(fills(vg, vg.side ? vg.side.right : 0) && vg.side, 'the frame fills the window below the bar, right of the sidebar, with no border or margin', vg);
+  check(await ev(`(() => { const m = document.querySelector('[data-artifact-meta]'); return !!m && /^by .+ · version 1 · updated /.test(m.textContent.trim()); })()`), 'the bar says by whom, which version and when', await ev(`(document.querySelector('[data-artifact-meta]') || {}).textContent`));
   await shot('desktop-artifact');
+  // The sidebar toggle: hides the sidebar, the frame widens to the whole
+  // window; the choice survives a reload; and it comes back.
+  check(await ev(`document.querySelector('[data-side-toggle]').getAttribute('aria-expanded') === 'true'`), 'the sidebar toggle says the sidebar is shown', null);
+  await press('[data-side-toggle]');
+  await settle();
+  vg = await ev(viewerRects);
+  check(!vg.side && fills(vg, 0) && vg.frame.width === vg.w, 'hiding the sidebar widens the frame to the whole window', vg);
+  check(await ev(`document.querySelector('[data-side-toggle]').getAttribute('aria-expanded') === 'false'`), 'the toggle says the sidebar is hidden', null);
+  await shot('desktop-artifact-sidebar-hidden');
+  await go(artPath);
+  vg = await ev(viewerRects);
+  check(!vg.side && fills(vg, 0), 'after a reload the sidebar stays hidden', vg);
+  await press('[data-side-toggle]');
+  await settle();
+  await go(artPath);
+  vg = await ev(viewerRects);
+  check(vg.side && fills(vg, vg.side.right), 'shown again, it stays shown after a reload', vg);
+  // Ctrl+\ toggles it too.
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: '\\', code: 'Backslash', modifiers: 2, windowsVirtualKeyCode: 220 });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: '\\', code: 'Backslash', modifiers: 2, windowsVirtualKeyCode: 220 });
+  await settle();
+  check(!(await ev(viewerRects)).side, 'Ctrl+\\ hides the sidebar', null);
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: '\\', code: 'Backslash', modifiers: 2, windowsVirtualKeyCode: 220 });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: '\\', code: 'Backslash', modifiers: 2, windowsVirtualKeyCode: 220 });
+  await settle();
+  check(!!(await ev(viewerRects)).side, 'and shows it again', null);
+
+  // A content link copied out of the browser opens nothing signed out
+  // (0091): the frame's link has used up its one-time ticket. Node's
+  // fetch sends no cookies.
+  const leak = async u => { const r = await fetch(u); return { status: r.status, body: (await r.text()).slice(0, 60) }; };
+  const lf = await leak(await ev(`document.querySelector('[data-artifact-frame]').src`));
+  check(lf.status === 404, 'the frame\'s link, copied after it loaded, opens nothing signed out', lf);
+  // Open in a new tab: /a/{id}/full sends a real tab to a fresh content
+  // link; it opens, its address opens nothing signed out, and reloading it
+  // works for the signed-in viewer (the session reaches the content path).
+  check(await ev(`document.querySelector('[data-open-tab]').getAttribute('href') === ${JSON.stringify(artPath + '/full')}`), 'Open in a new tab links to /a/{id}/full', null);
+  await go(artPath + '/full');
+  check(await waitFor(`location.pathname.startsWith(${JSON.stringify(artPath + '/c/')}) && (document.getElementById('out') || {}).textContent === 'script ran'`, 10000), 'Open in a new tab opens the artifact on its own, its script running', await ev('location.href'));
+  const tabURL = await ev('location.href');
+  const lt = await leak(tabURL);
+  check(lt.status === 404, 'the tab\'s address opens nothing signed out', lt);
+  await go(new URL(tabURL).pathname);
+  check(await waitFor(`(document.getElementById('out') || {}).textContent === 'script ran'`, 8000), 'reloading the tab works for the signed-in viewer', await ev('document.body.textContent.slice(0, 80)'));
+  await go(artPath);
+  // Headers: content under /a/{id}/c/ carries the sandbox policy and may be
+  // framed by Agora; the viewer page under the same /a/{id} carries Agora's.
+  const hdrs = await ev(`Promise.all([fetch(${JSON.stringify(new URL(tabURL).pathname)}), fetch(${JSON.stringify(artPath)})]).then(([c, p]) => ({
+    content: [c.status, c.headers.get('content-security-policy'), c.headers.get('x-frame-options')], page: [p.status, p.headers.get('content-security-policy'), p.headers.get('x-frame-options')] }))`);
+  check(hdrs.content[0] === 200 && /^sandbox allow-scripts/.test(hdrs.content[1] || '') && hdrs.content[2] === null && (hdrs.content[1] || '').includes(`${BASE}${artPath}/c/`),
+    'content at /a/{id}/c/… is sandboxed, framable by Agora, limited to its own path', hdrs.content);
+  check(hdrs.page[0] === 200 && hdrs.page[2] === 'DENY' && /frame-ancestors 'none'/.test(hdrs.page[1] || '') && !/sandbox/.test(hdrs.page[1] || ''), 'the viewer page keeps Agora\'s own headers', hdrs.page);
 
   // Version 2 through the API: files linked by relative paths load from
   // the artifact's own signed link.
-  const artId = artPath && artPath.slice(3);
   const v2 = await ev(`fetch('/api/v1/artifacts/${artId}/versions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
     base_version: 1, files: [
       { path: 'index.html', content: '<!doctype html><link rel="stylesheet" href="css/site.css"><p id="out">waiting</p><script src="app.js"></script>' },
@@ -336,24 +400,45 @@ try {
     body: JSON.stringify({ base_version: 1, files: [{ path: 'index.html', content: 'late' }] }) }).then(r => r.status)`);
   check(stale === 409, 'an update from a stale version gets 409', stale);
   await go(artPath);
-  check(await waitFor(`!!document.querySelector('[data-artifact-meta]') && document.querySelector('[data-artifact-meta]').textContent.includes('Version 2')`), 'the page shows version 2', null);
+  check(await waitFor(`!!document.querySelector('[data-artifact-meta]') && document.querySelector('[data-artifact-meta]').textContent.includes('version 2')`), 'the page shows version 2', null);
   rep = await askFrame();
   check(rep && rep.text === 'script ran' && rep.color === 'rgb(1, 2, 3)', 'its script and stylesheet load from relative paths', rep);
   check(rep && rep.data === 42, 'it can fetch its own data file', rep && rep.data);
   check(rep && rep.api === 'blocked' && rep.origin === 'null', 'and still cannot call Agora', rep);
 
-  // ---- sharing artifacts (0076) ---------------------------------------------
-  console.log('desktop: share the artifact with a room; its member opens it, an outsider cannot');
+  // ---- sharing artifacts (0076, 0092) ---------------------------------------
+  console.log('desktop: Share: add and remove access, copy the link; a room member opens it, an outsider cannot');
   const SHARE = seed.share_room;
-  check(await waitFor(`!!document.querySelector('#access #share-room')`), 'the owner sees the Access card with a room choice', null);
+  const shareOpen = `!!document.querySelector('details[data-share][open] #share-member')`;
+  check(!(await ev(shareOpen)), 'the Share panel starts closed', null);
+  await press('details[data-share] > summary');
+  check(await waitFor(shareOpen, 3000), 'Share opens its panel, with a field to add people', null);
+  await shot('desktop-artifact-share');
+  // Copy link: the page's short link.
+  await press('details[data-share] [data-artifact-copy]');
+  const artLink = await waitFor('navigator.clipboard.readText().then(t => t.includes("/a/") && t)', 3000);
+  check(artLink === `${BASE}${artPath}` && /\/a\/[1-9A-HJ-NP-Za-km-z]{22}$/.test(artLink), 'Copy link copies /a/<22-character short id>', artLink);
+  // Add a person, see the grant, remove it.
+  const grantFor = who => `[...document.querySelectorAll('#access [data-grant]')].find(li => li.textContent.includes(${JSON.stringify('@' + who)}))`;
+  await press('#share-member');
+  await send('Input.insertText', { text: '@' + seed.outsider.handle });
+  await press('form:has(#share-member) button[type=submit]');
+  check(await waitFor(`location.pathname === ${JSON.stringify(artPath)} && ${shareOpen} && !!${grantFor(seed.outsider.handle)}`, 10000),
+    `Add gives @${seed.outsider.handle} access; the panel is open again with the grant listed`, await ev(`(document.querySelector('#access') || {}).textContent`));
+  await press(`[data-grant] button[aria-label="Remove @${seed.outsider.handle}"]`);
+  check(await waitFor(`location.pathname === ${JSON.stringify(artPath)} && ${shareOpen} && !${grantFor(seed.outsider.handle)}`, 10000),
+    `Remove takes @${seed.outsider.handle}'s access away`, await ev(`(document.querySelector('#access') || {}).textContent`));
+  // Share with the room.
   await ev(`(() => { const s = document.querySelector('#share-room');
-    s.value = [...s.options].find(o => o.textContent === ${JSON.stringify('#' + SHARE.slug)}).value;
-    s.scrollIntoView({ block: 'center' }); return true; })()`);
-  await settle();
+    s.value = [...s.options].find(o => o.textContent === ${JSON.stringify('#' + SHARE.slug)}).value; return true; })()`);
   await press('form:has(#share-room) button[type=submit]');
   check(await waitFor(`location.pathname === ${JSON.stringify(artPath)} && [...document.querySelectorAll('#access [data-grant]')].some(li => li.textContent.includes(${JSON.stringify('#' + SHARE.slug)}))`, 10000),
-    `the Access card lists #${SHARE.slug}`, await ev(`(document.querySelector('#access') || {}).textContent`));
+    `the Share panel lists #${SHARE.slug}`, await ev(`(document.querySelector('#access') || {}).textContent`));
   await shot('desktop-artifact-access');
+  // Escape closes the panel.
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  check(await waitFor(`!document.querySelector('details[data-share][open]')`, 2000), 'Escape closes the Share panel', null);
   const asSeeded = async who => {
     await send('Network.clearBrowserCookies');
     for (const c of who.cookies) await send('Network.setCookie', { name: c.name, value: c.value, url: BASE });
@@ -363,7 +448,9 @@ try {
     await go(artPath);
     rep = await askFrame();
     check(rep && rep.text === 'script ran', `@${seed.member.handle}, in #${SHARE.slug}, opens the artifact`, rep);
-    check(!(await ev(`!!document.querySelector('#access')`)), 'a viewer sees no Access card', null);
+    await press('details[data-share] > summary');
+    check(await waitFor(`!!document.querySelector('details[data-share][open]') && !document.querySelector('#share-member') && document.querySelector('details[data-share]').textContent.includes('Only they can share it')`, 3000),
+      'a viewer\'s Share panel has no controls, only who owns it and Copy link', await ev(`(document.querySelector('details[data-share]') || {}).textContent`));
     check(await ev(`document.querySelector('[data-artifact-meta]').textContent.includes(${JSON.stringify(seed.email.split('@')[0].replace(/^./, c => c.toUpperCase()))})`),
       'a viewer sees who owns it', await ev(`document.querySelector('[data-artifact-meta]').textContent`));
     await asSeeded(seed.outsider);
@@ -371,6 +458,55 @@ try {
     await go(artPath);
     check(status === 404 && !(await ev(`!!document.querySelector('[data-artifact-frame]')`)), `@${seed.outsider.handle}, not in the room, gets not found`, status);
     await shot('desktop-artifact-outsider');
+  } finally {
+    await asSeeded(seed);
+  }
+
+  // ---- public artifacts (0092) -----------------------------------------------
+  console.log('desktop: General access "Anyone with the link"; a signed-out browser opens it, and is refused a private one');
+  await go(artPath);
+  await press('details[data-share] > summary');
+  await ev(`(() => { window.__beforeSave = 1; return true; })()`);
+  await press('details[data-share] input[name=public][value="1"]');
+  check(await waitFor(`window.__beforeSave === undefined && location.pathname === ${JSON.stringify(artPath)} && !!document.querySelector('details[data-share][open] input[name=public][value="1"]:checked')`, 10000),
+    'choosing "Anyone with the link" makes it public at once (no Save needed)', null);
+  // A private artifact to be refused.
+  const roster0 = await ev(`fetch('/api/v1/artifacts', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: 'UI private ${stamp}', files: [{ path: 'index.html', content: '<p>private</p>' }] }) }).then(r => r.json()).then(j => j.artifact.id)`);
+  // A browser that is not signed in: no cookies at all.
+  const signedOut = async () => { await send('Network.clearBrowserCookies'); };
+  const anonPage = `(() => ({ path: location.pathname, sidebar: !!document.querySelector('#sidebar, .sidebar'), note: (document.querySelector('[data-artifact-unverified]') || {}).textContent,
+    signIn: (document.querySelector('a[data-sign-in]') || {}).getAttribute ? document.querySelector('a[data-sign-in]').getAttribute('href') : null,
+    share: !!document.querySelector('[data-artifact-copy]'), frame: !!document.querySelector('[data-artifact-frame]'), controls: !!document.querySelector('details[data-share], [data-artifact-menu], [data-side-toggle]') }))()`;
+  try {
+    await signedOut();
+    await go(artPath);
+    const ap = await ev(anonPage);
+    check(ap.path === artPath && ap.frame, 'signed out, the public artifact opens', ap);
+    check(!ap.sidebar && !ap.controls, 'signed out, there is no sidebar and no app controls', ap);
+    check(ap.note === 'Content is user-generated and unverified.', 'the bar says the content is user-generated and unverified', ap);
+    check(ap.signIn === '/auth/login?return_to=' + encodeURIComponent(artPath) && ap.share, 'the bar offers Share (copy link) and Sign in, back to this artifact', ap);
+    rep = await askFrame();
+    check(rep && rep.text === 'script ran' && rep.origin === 'null' && rep.api === 'blocked', 'signed out, its script runs, still sandboxed', rep);
+    vg = await ev(viewerRects);
+    check(fills(vg, 0) && vg.frame.width === vg.w, 'signed out, the frame fills the whole window below the bar', vg);
+    await shot('desktop-artifact-public');
+    // A private artifact: refused (sent to sign in), no frame.
+    await go(`/a/${short(roster0)}`);
+    check(await waitFor(`!document.querySelector('[data-artifact-frame]') && !location.pathname.startsWith('/a/')`, 8000), 'signed out, a private artifact is refused (sign in), with no frame', await ev('location.pathname'));
+  } finally {
+    await asSeeded(seed);
+  }
+  // Private again: the signed-out browser is refused at once.
+  await go(artPath);
+  await press('details[data-share] > summary');
+  await ev(`(() => { window.__beforeSave = 1; return true; })()`);
+  await press('details[data-share] input[name=public][value="0"]');
+  check(await waitFor(`window.__beforeSave === undefined && !!document.querySelector('details[data-share][open] input[name=public][value="0"]:checked')`, 10000), '"Only people with access" makes it private again', null);
+  try {
+    await signedOut();
+    await go(artPath);
+    check(await waitFor(`!document.querySelector('[data-artifact-frame]') && !location.pathname.startsWith('/a/')`, 8000), 'made private, the signed-out browser is refused', await ev('location.pathname'));
   } finally {
     await asSeeded(seed);
   }
@@ -420,11 +556,11 @@ try {
   const artTitle = `UI artifact ${stamp}`;
   await go(`/r/${BUSY.slug}`);
   check(await atPath(`/r/${BUSY.slug}`), `#${BUSY.slug} opens`, await ev('location.pathname'));
-  const cardText = `the page ${stamp}: ${BASE}/a/${artId}`;
+  const cardText = `the page ${stamp}: ${BASE}${artPath}`;
   r = await sendMessage(cardText);
   check(r.shown, 'the message with the artifact link appears', r);
   const cardIn = `(() => { const li = [...document.querySelectorAll('[data-main-list] > li')].find(li => li.textContent.includes(${JSON.stringify(`the page ${stamp}`)}));
-    const c = li && li.querySelector('a.artifact-card[data-artifact-card="${artId}"] .artifact-card-title'); return c && c.textContent; })()`;
+    const c = li && li.querySelector('a.artifact-card[href="${artPath}"][data-artifact-card="${artId}"] .artifact-card-title'); return c && c.textContent; })()`;
   check(await waitFor(cardIn, 8000) === artTitle, 'the live message shows the artifact\'s card with its title', await ev(cardIn));
   await go(`/r/${BUSY.slug}`);
   check(await waitFor(cardIn, 8000) === artTitle, 'after a reload, the card is still there', await ev(cardIn));
@@ -442,13 +578,16 @@ try {
     body: JSON.stringify({ title: ${JSON.stringify(delTitle)}, files: [{ path: 'index.html', content: '<p>doomed</p>' }] }) })
     .then(r => r.json()).then(j => j.artifact && j.artifact.id)`);
   check(!!delId, 'a second artifact is published through the API', delId);
-  await go(`/a/${delId}`);
+  await go(`/a/${short(delId)}`);
+  await press('[data-artifact-menu] > summary');
+  check(await waitFor(`!!document.querySelector('[data-artifact-menu][open] [data-artifact-versions]') && !!document.querySelector('[data-artifact-menu][open] [data-artifact-files]')`, 3000), 'the menu holds versions, files and Delete', null);
+  await shot('desktop-artifact-menu');
   await ev(`document.querySelector('[data-artifact-danger] summary').scrollIntoView({ block: 'center' })`);
   await settle();
   await press('[data-artifact-danger] summary');
   check(await waitFor(`!!document.querySelector('[data-artifact-danger] details[open] button[type=submit]')`), 'the danger zone asks to confirm', null);
   await press('[data-artifact-danger] details[open] button[type=submit]');
-  check(await waitFor(`location.pathname === '/a/${delId}' && !!document.querySelector('[data-artifact-pending]') && !document.querySelector('[data-artifact-frame]')`, 10000),
+  check(await waitFor(`location.pathname === '/a/${short(delId)}' && !!document.querySelector('[data-artifact-pending]') && !document.querySelector('[data-artifact-frame]')`, 10000),
     'after Delete, its page says deleted, restorable until, with no frame', await ev(`(document.querySelector('main') || {}).textContent`));
   await shot('desktop-artifact-deleted');
   await go('/a');
@@ -458,7 +597,7 @@ try {
   await ev(`document.querySelector('[data-artifact-pending-list] [data-artifact="${delId}"] button[type=submit]').scrollIntoView({ block: 'center' })`);
   await settle();
   await press(`[data-artifact-pending-list] [data-artifact="${delId}"] button[type=submit]`);
-  check(await waitFor(`location.pathname === '/a/${delId}' && !!document.querySelector('[data-artifact-frame]')`, 10000), 'Restore brings it back, framed', await ev('location.pathname'));
+  check(await waitFor(`location.pathname === '/a/${short(delId)}' && !!document.querySelector('[data-artifact-frame]')`, 10000), 'Restore brings it back, framed', await ev('location.pathname'));
 
   // ---- agent cards keep their content inside (0089) ------------------------
   console.log('desktop: agent cards hold their text');
@@ -646,6 +785,32 @@ try {
   g = await ev(geometry);
   check(g.shell && g.shell.height === H, 'zooming in does not shrink the shell', g.shell);
   await ev('window.__kb(0)'); await settle();
+
+  // ---- the artifact viewer on a phone (0092) --------------------------------
+  console.log('phone: the artifact fills the screen below its bar, signed in and signed out');
+  await go(artPath);
+  vg = await ev(viewerRects);
+  check(vg.w === W && fills(vg, 0) && !vg.side, 'phone: the frame fills the screen below the bar (the sidebar is the menu)', vg);
+  check(vg.bar && vg.bar.top === 0 && vg.bar.height <= 64, 'phone: the bar is slim, at the top', vg.bar);
+  const offBar = await ev(`(() => { const a = [...document.querySelectorAll('[data-viewer-bar] > .icon-btn, .viewer-actions > a, .viewer-actions > details > summary')].filter(e => e.getBoundingClientRect().width > 0);
+    return a.filter(e => { const b = e.getBoundingClientRect(); return b.left < -0.5 || b.right > innerWidth + 0.5; }).map(e => (e.getAttribute('aria-label') || e.className) + ' ' + Math.round(e.getBoundingClientRect().left) + '-' + Math.round(e.getBoundingClientRect().right)); })()`);
+  check(Array.isArray(offBar) && offBar.length === 0, 'phone: every bar control is on screen', offBar);
+  await shot('phone-artifact');
+  await press('details[data-share] > summary');
+  check(await waitFor(`(() => { const p = document.querySelector('details[data-share][open] .pop-panel'); if (!p) return false; const b = p.getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth && b.width > innerWidth - 40; })()`, 3000),
+    'phone: the Share panel fits the screen', null);
+  await shot('phone-artifact-share');
+  check(await ev(`fetch('/api/v1/artifacts/${artId}', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ public: true }) }).then(r => r.status)`) === 200, 'phone: made public again through the API', null);
+  try {
+    await send('Network.clearBrowserCookies');
+    await go(artPath);
+    vg = await ev(viewerRects);
+    check(fills(vg, 0) && vg.frame.width === W && !(await ev(`!!document.querySelector('#sidebar')`)), 'phone, signed out: the frame fills the screen below the bar', vg);
+    check(await ev(`!!document.querySelector('a[data-sign-in]') && !!document.querySelector('[data-artifact-unverified]')`), 'phone, signed out: Sign in and the unverified note', null);
+    await shot('phone-artifact-public');
+  } finally {
+    for (const c of seed.cookies) await send('Network.setCookie', { name: c.name, value: c.value, url: BASE });
+  }
 } catch (e) {
   failures++;
   console.log('  FAIL ' + (e && e.message || e));

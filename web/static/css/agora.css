@@ -1888,11 +1888,79 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .update-bar { position: fixed; top: calc(env(safe-area-inset-top, 0px) + var(--space-2)); left: 50%; z-index: 60; display: flex; gap: var(--space-2); align-items: center; padding: 4px var(--space-2) 4px var(--space-3); transform: translateX(-50%); border: var(--border-w) solid var(--border); border-radius: var(--radius); background: var(--bg-panel); box-shadow: 0 4px 16px rgba(0, 0, 0, .18); font-size: var(--fs-sm); white-space: nowrap; }
 
 /* ── Artifacts (0075) ──────────────────────────────────────────────────── */
-/* The artifact runs in a sandboxed frame. Its own page sets its colors, so
-   the frame is white like a browser's default page, in either appearance. */
-.artifact-frame { display: block; width: 100%; height: 70vh; min-height: 360px; border: var(--border-w) solid var(--border-strong); border-radius: var(--radius); background: white; }
+/* The viewer (0092): a slim bar, and the artifact filling everything below
+   it, edge to edge, with no card, border or margin. The artifact runs in a
+   sandboxed frame; its own page sets its colors, so the frame is white
+   like a browser's default page, in either appearance. */
+.artifact-viewer { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg-page); }
+.artifact-frame { display: block; flex: 1 1 0; width: 100%; min-height: 0; border: 0; border-radius: 0; background: white; }
+.app-bare .artifact-viewer { flex: 1 1 0; height: 100%; }
+@supports (height: 100dvh) { .app-bare .shell { height: 100dvh; } }
+
+.viewer-bar { position: relative; z-index: 15; display: flex; flex: none; align-items: center; gap: var(--space-2); min-height: 52px; padding: var(--space-1) var(--space-3) var(--space-1) var(--space-4); border-bottom: var(--border-w) solid var(--border); background: var(--bg-panel); }
+.viewer-bar > .icon-btn { flex: none; margin-left: calc(var(--space-2) * -1); }
+.viewer-title { display: flex; align-items: baseline; gap: var(--space-3); flex: 1 1 auto; min-width: 0; }
+.viewer-name { flex: 0 1 auto; min-width: 0; margin: 0; font-size: var(--fs-md); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.viewer-sub { flex: 0 1 auto; min-width: 0; margin: 0; color: var(--text-muted); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.viewer-actions { display: flex; flex: none; align-items: center; gap: var(--space-1); margin-left: auto; }
+.viewer-actions .btn .icon { margin-right: 6px; }
+.viewer-actions [data-copy-link] { position: relative; }
+
+/* Share and the menu: a <details> panel under its button, closed by
+   clicking elsewhere or Escape (agora.js), and usable without script. */
+.viewer-pop { position: relative; }
+.viewer-pop > summary { list-style: none; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.viewer-pop > summary::-webkit-details-marker { display: none; }
+.viewer-pop[open] > summary { background: var(--bg-subtle); color: var(--text); }
+.pop-panel { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: min(440px, calc(100vw - 32px)); max-height: calc(100vh - 80px); overflow-y: auto; padding: var(--space-4); border: var(--border-w) solid var(--border); border-radius: var(--radius); background: var(--bg-panel); box-shadow: 0 8px 24px rgba(0, 0, 0, .22); color: var(--text); text-align: left; }
+@supports (height: 100dvh) { .pop-panel { max-height: calc(100dvh - 80px); } }
+.menu-panel { width: min(360px, calc(100vw - 32px)); }
+.pop-title { margin: 0 0 var(--space-3); font-size: var(--fs-md); overflow-wrap: anywhere; }
+.pop-label { margin: var(--space-4) 0 var(--space-2); color: var(--text-muted); font-size: var(--fs-sm); font-weight: 600; }
+.pop-foot { display: flex; justify-content: flex-end; margin-top: var(--space-4); padding-top: var(--space-3); border-top: var(--border-w) solid var(--border); }
+.share-add { display: flex; gap: var(--space-2); align-items: center; }
+.share-add .input, .share-add .select:not(.select-narrow) { flex: 1 1 0; min-width: 0; }
+.share-add .select-narrow { flex: none; width: auto; }
+.share-more { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-2); }
+.share-list { margin: 0; padding: 0; list-style: none; }
+.share-list > li { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) 0; border-top: var(--border-w) solid var(--border); }
+.share-list > li:first-child { border-top: 0; }
+.share-list form { margin: 0; }
+.share-who { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; }
+.share-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.share-sub { display: block; color: var(--text-muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.share-role { flex: none; color: var(--text-muted); font-size: var(--fs-sm); }
+.share-general { display: flex; flex-direction: column; gap: var(--space-1); }
+.share-option { display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-2); border-radius: var(--radius); cursor: pointer; }
+.share-option:hover { background: var(--bg-subtle); }
+.share-option > input { flex: none; margin-top: 3px; accent-color: var(--accent); }
+.share-option > .icon { margin-top: 2px; color: var(--text-muted); }
+.share-option:has(> input:checked) { background: var(--bg-subtle); }
+.share-general > .btn { align-self: flex-start; }
+.share-setting { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-top: var(--space-2); }
+.menu-list { margin: 0; padding: 0; list-style: none; }
+.menu-item { display: block; padding: var(--space-2); border-radius: var(--radius); color: var(--text); text-decoration: none; }
+a.menu-item:hover { background: var(--bg-subtle); color: var(--text); }
+.menu-item.is-current { background: var(--bg-subtle); }
+.menu-danger { margin-top: var(--space-4); padding-top: var(--space-3); border-top: var(--border-w) solid var(--border); }
+
+/* Signed in, the sidebar can be hidden so the artifact takes the window
+   (desktop; a phone shows one column anyway). */
+@media (min-width: 801px) {
+  .shell.is-side-hidden > .sidebar { display: none; }
+}
 @media (max-width: 800px) {
-  .artifact-frame { height: 60vh; min-height: 300px; }
+  .viewer-bar { min-height: 48px; padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3); gap: var(--space-1); }
+  .viewer-bar > .icon-btn { margin-left: calc(var(--space-1) * -1); }
+  .viewer-title { flex-direction: column; align-items: stretch; gap: 0; }
+  .viewer-name { font-size: var(--fs-base); }
+  .viewer-sub { font-size: var(--fs-xs); }
+  .viewer-actions .btn-sm { min-height: 36px; }
+  /* The panels take the width of the screen, under the bar. */
+  .viewer-pop { position: static; }
+  .pop-panel { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 52px); right: 8px; left: 8px; width: auto; }
+  .share-add { flex-wrap: wrap; }
+  .share-add .input { flex: 1 1 100%; }
 }
 
 /* Cards under a message for the artifacts it links to (0078), like a file
