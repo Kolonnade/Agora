@@ -54,6 +54,7 @@ The host's conventions come from the AWS repo (`~/Developer/AWS`). That repo is 
 14. [Rollback](#14-rollback)
 15. [Inviting the first collaborators](#15-inviting-the-first-collaborators)
 16. [Afterwards: write it down](#16-afterwards-write-it-down)
+17. [A separate origin for artifact content](#17-a-separate-origin-for-artifact-content)
 
 ---
 
@@ -554,3 +555,96 @@ The host's records live in the AWS repo. Bring them up to date:
 - Add a `Ports.md` history entry for the 8130 block, and a row for `agora` wherever services are listed (`Migration.md` status, `Secrets.md` inventory table, `SES.md` for its SMTP credential).
 - Make the `scripts/host-backup.sh` `ETC` edit (§12) and the Terraform `agora_s3` policy (§5).
 - Store the vault items (§6).
+
+## 17. A separate origin for artifact content
+
+Artifacts (web pages at `/a/{id}`) are untrusted HTML and JavaScript. Agora already serves their content under `/ac/` with a CSP sandbox, so it runs in an opaque origin and can't read Agora's cookies or call its API. `ARTIFACT_CONTENT_ORIGIN` adds a second wall: the content comes from another host, so a browser bug or a missing header still can't put it on Agora's origin (issue 0079). It is optional. Without it nothing changes.
+
+The code is in place. These are the production steps, for the owner, with the owner present. Nothing here has been run. The example host is `agora-content.sstools.co`.
+
+1. **DNS.** The `*.sstools.co` record already covers the name. Check it:
+
+   ```sh
+   # Mac
+   dig +short agora-content.sstools.co        # 98.84.75.184, like agora.sstools.co
+   ```
+
+   To pin an explicit record instead, add `"agora-content.sstools.co" = { zone = "sstools.co", target = "new" }` to `terraform.tfvars` in the AWS repo and apply.
+
+2. **TLS certificate.** The wildcard lineage `sstools.co-wildcard` (SAN `*.sstools.co`) covers the name, so you need no new certificate. Check that it is served once the vhost below is in place:
+
+   ```sh
+   # Mac
+   echo | openssl s_client -connect agora-content.sstools.co:443 -servername agora-content.sstools.co 2>/dev/null \
+     | openssl x509 -noout -subject -ext subjectAltName   # SAN *.sstools.co
+   ```
+
+   As in §1, never run `certbot --apache` for this host.
+
+3. **The proxy: a vhost for the content host.** Proxy it to the same Agora port and **keep the `Host` header** (`ProxyPreserveHost On`). Agora decides by `Host` what to serve. On `agora-content.sstools.co` it serves only `/ac/`; on any other host it refuses `/ac/`. If the proxy rewrote `Host` to `127.0.0.1`, every content link would be a 404. Install it as two files, as in §8. The `001-` prefix makes it sort before the `sstools.co` catch-all, whose `ServerAlias *.sstools.co` would otherwise take the name:
+
+   ```apache
+   # /etc/httpd/conf.d/001-agora-content.sstools.co.conf
+   <VirtualHost *:80>
+       ServerName agora-content.sstools.co
+       RewriteEngine on
+       RewriteCond %{SERVER_NAME} =agora-content.sstools.co
+       RewriteRule ^ https://%{SERVER_NAME}%{REQUEST_URI} [END,NE,R=permanent]
+       ErrorLog  "logs/redirects/http/error_log"
+       CustomLog "logs/redirects/http/access_log" vhostlog
+   </VirtualHost>
+
+   # /etc/httpd/conf.d/001-agora-content.sstools.co-le-ssl.conf
+   <IfModule mod_ssl.c>
+   <VirtualHost *:443>
+       ServerName agora-content.sstools.co
+       # Load-bearing: Agora routes /ac/ by the Host header.
+       ProxyPreserveHost On
+       RequestHeader set X-Forwarded-Proto "https"
+       RequestHeader set X-Forwarded-Port "443"
+       # Content is only ever read (GET, HEAD); nothing is uploaded here.
+       LimitRequestBody 65536
+       ProxyPass        / http://127.0.0.1:${PORT_AGORA}/ timeout=30
+       ProxyPassReverse / http://127.0.0.1:${PORT_AGORA}/
+       # Agora sets every security header on content itself.
+       SSLEngine on
+       Include /etc/letsencrypt/options-ssl-apache.conf
+       SSLCertificateFile    /etc/letsencrypt/live/sstools.co-wildcard/fullchain.pem
+       SSLCertificateKeyFile /etc/letsencrypt/live/sstools.co-wildcard/privkey.pem
+       ErrorLog  "logs/sites/agora-content.sstools.co/error_log"
+       CustomLog "logs/sites/agora-content.sstools.co/access_log" vhostlog
+   </VirtualHost>
+   </IfModule>
+   ```
+
+   ```sh
+   # photon
+   sudo install -d -m 0700 /var/log/httpd/sites/agora-content.sstools.co
+   sudo restorecon -Rv /var/log/httpd/sites/agora-content.sstools.co
+   # write the two files above, then:
+   sudo restorecon -v /etc/httpd/conf.d/001-agora-content.sstools.co*.conf
+   sudo apachectl configtest && sudo systemctl reload httpd
+   sudo httpd -S 2>/dev/null | grep -n 'agora-content.sstools.co'
+   ```
+
+   With Caddy in front instead of Apache, the site is `agora-content.sstools.co { reverse_proxy 127.0.0.1:<agora port> }`. Caddy's `reverse_proxy` passes `Host` through by default; don't add a `header_up Host` that changes it.
+
+4. **Turn it on.** Add `ARTIFACT_CONTENT_ORIGIN=https://agora-content.sstools.co` to `/etc/agora/agora.env`, then `sudo systemctl restart agora`. Agora refuses to start if the value has a path, isn't `https`, or is `BASE_URL`'s host.
+
+5. **Check it.** Open an artifact at `https://agora.sstools.co/a/{id}`. Its frame and **Open on its own** should load from `https://agora-content.sstools.co/ac/…`. Then:
+
+   ```sh
+   # Mac
+   curl -s -o /dev/null -w '%{http_code}\n' https://agora-content.sstools.co/healthz         # 404: only /ac/ is served there
+   curl -s -o /dev/null -w '%{http_code}\n' https://agora-content.sstools.co/api/v1/me      # 404
+   curl -s -o /dev/null -w '%{http_code}\n' https://agora.sstools.co/ac/x/index.html        # 404: Agora no longer serves /ac/
+   curl -sI https://agora.sstools.co/ | grep -i content-security-policy                     # ends with: frame-src 'self' https://agora-content.sstools.co
+   ```
+
+   Copy the frame's `src` from the page and fetch it with `curl -sI`. It should answer `200` with a policy that names `https://agora-content.sstools.co/ac/<token>/` and `frame-ancestors https://agora.sstools.co`.
+
+**To turn it off,** remove the line and restart. Links fall back to `/ac/` on Agora's host. An artifact page that is already open keeps its old frame until it is reloaded. The vhost can stay.
+
+**Note:** `agora-content.sstools.co` is a different origin from Agora, but the same *site* (both are under `sstools.co`). The sandbox and `connect-src` already stop the page from sending requests to Agora, which is what matters. A host under another registrable domain would also keep Agora's `SameSite=Lax` cookies off any request the content could start, if that ever matters.
+
+Add the vhost files to the AWS repo's mirror (§16).

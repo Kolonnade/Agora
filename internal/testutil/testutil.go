@@ -194,6 +194,9 @@ type Options struct {
 	// (0075); 0 is the server default.
 	ArtifactMaxFiles int
 	ArtifactMaxBytes int64
+	// ArtifactContentOrigin serves artifact content from a separate origin
+	// (0079): requests whose Host is its host reach only /ac/.
+	ArtifactContentOrigin string
 }
 
 // Env is one wired-up Agora API over a fresh database.
@@ -260,6 +263,8 @@ func NewEnv(t testing.TB, o Options) *Env {
 		OnCleared:         o.OnCleared,
 		ArtifactMaxFiles:  o.ArtifactMaxFiles,
 		ArtifactMaxBytes:  o.ArtifactMaxBytes,
+
+		ArtifactContentOrigin: o.ArtifactContentOrigin,
 	})
 	e.API.SetStream(e.Hub.Handler())
 	mux := http.NewServeMux()
@@ -267,7 +272,7 @@ func NewEnv(t testing.TB, o Options) *Env {
 	mux.Handle("/mcp", mcp.New(e.API, "test").Handler())
 	mux.Handle("/mcp/public", mcp.NewPublic(e.API, "test").Handler())
 	mux.HandleFunc(api.ArtifactContentPrefix, e.API.ArtifactContent)
-	h = mux
+	h = e.API.ContentHost(mux)
 	// The hub's LISTEN connection must be up before events are emitted, or
 	// live delivery in the first moments of a test is lost.
 	e.waitListening()

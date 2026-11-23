@@ -257,8 +257,9 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 		ArtifactMaxBytes:  c.ArtifactMaxBytes,
 		ArtifactKey:       api.ArtifactContentKey(c.CookieKey),
 
-		ArtifactDeleteAfter: c.ArtifactDeleteAfter,
-		OnArtifactDeleted:   s.Wake,
+		ArtifactDeleteAfter:   c.ArtifactDeleteAfter,
+		OnArtifactDeleted:     s.Wake,
+		ArtifactContentOrigin: c.ArtifactContentOrigin,
 	})
 	s.API.SetStream(hub.Handler())
 
@@ -325,7 +326,9 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 	mux.Handle("GET /skills/", skills.Handler(Version))
 	ui.Register(mux)
 
-	s.Handler = securityHeaders(c.Insecure, originOf(c.Issuer), wsOrigin(c.BaseURL), s.IdP != nil, mux)
+	// With a separate content origin (0079), its host serves only /ac/ and
+	// Agora's refuses /ac/ (api.ContentHost); without one, mux as it is.
+	s.Handler = securityHeaders(c.Insecure, originOf(c.Issuer), wsOrigin(c.BaseURL), s.IdP != nil, c.ArtifactContentOrigin, s.API.ContentHost(mux))
 	return s, nil
 }
 
@@ -577,10 +580,16 @@ func wsOrigin(base string) string {
 // Artifact content under /ac/ (0075) sets its own: a sandbox policy that
 // lets Agora's /a/{id} page frame it, and no Referer. Its handler always
 // sets them, so nothing here is applied that it would have to undo.
-func securityHeaders(insecure bool, issuer, ws string, embedded bool, next http.Handler) http.Handler {
+//
+// content is the separate origin artifact content is served from (0079),
+// or "": Agora's pages may then frame it (frame-src), as well as their own.
+func securityHeaders(insecure bool, issuer, ws string, embedded bool, content string, next http.Handler) http.Handler {
 	// Sign-out may redirect a form post on to the identity provider.
 	idCSP := "frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
 	csp := "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self' " + ws + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self' " + issuer
+	if content != "" {
+		csp += "; frame-src 'self' " + content
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")

@@ -77,6 +77,8 @@ type envOpts struct {
 	DownloadsDir string
 	PushKey      string // VAPID public key: Web Push on (0028)
 	EmailOn      bool   // the evening email is on (0029)
+	// ContentOrigin serves artifact content from a separate origin (0079).
+	ContentOrigin string
 }
 
 // testDigestKey signs unsubscribe links in tests.
@@ -110,7 +112,8 @@ func newEnvWith(t *testing.T, o envOpts) *env {
 		}
 		return &authz.Principal{MemberID: m.ID, Handle: m.Handle, Name: m.Name, IsAdmin: m.IsAdmin}
 	}
-	a := api.New(api.Config{Store: st, Assets: as, Log: log, BaseURL: testBase, Sessions: principal, AllowSharedAgents: o.AllowShared, PushKey: o.PushKey})
+	a := api.New(api.Config{Store: st, Assets: as, Log: log, BaseURL: testBase, Sessions: principal, AllowSharedAgents: o.AllowShared, PushKey: o.PushKey,
+		ArtifactContentOrigin: o.ContentOrigin})
 	ui, err := New(Config{Store: st, API: a, BaseURL: testBase, Log: log, Version: "test-build", AllowSharedAgents: o.AllowShared, DownloadsDir: o.DownloadsDir,
 		RunQueueTTL: 15 * time.Minute, PushKey: o.PushKey, EmailOn: o.EmailOn, DigestKey: testDigestKey})
 	if err != nil {

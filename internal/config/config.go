@@ -55,6 +55,10 @@ type Config struct {
 	// ArtifactDeleteAfter is how long a deleted artifact waits, hidden and
 	// restorable by its owner, before it is removed (0077).
 	ArtifactDeleteAfter time.Duration // ARTIFACT_DELETE_AFTER_DAYS (default: ROOM_DELETE_AFTER_DAYS)
+	// ArtifactContentOrigin is the separate origin artifact content is
+	// served from (0079), e.g. https://agora-content.sstools.co; empty
+	// serves it from BASE_URL.
+	ArtifactContentOrigin string // ARTIFACT_CONTENT_ORIGIN
 
 	// Development.
 	Insecure bool // INSECURE=1 allows http:// and drops Secure cookies
@@ -171,6 +175,19 @@ func Load() (*Config, error) {
 		errs = append(errs, "ARTIFACT_DELETE_AFTER_DAYS must be a whole number of days from 1 to 365")
 	} else {
 		c.ArtifactDeleteAfter = time.Duration(n) * 24 * time.Hour
+	}
+	if v := strings.TrimSuffix(strings.TrimSpace(os.Getenv("ARTIFACT_CONTENT_ORIGIN")), "/"); v != "" {
+		u, err := url.Parse(v)
+		base, _ := url.Parse(c.BaseURL)
+		switch {
+		case err != nil || u.Host == "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.User != nil ||
+			(u.Scheme != "https" && !(c.Insecure && u.Scheme == "http")):
+			errs = append(errs, "ARTIFACT_CONTENT_ORIGIN must be https://host (http only with INSECURE=1), with no path")
+		case base != nil && strings.EqualFold(u.Host, base.Host):
+			errs = append(errs, "ARTIFACT_CONTENT_ORIGIN must be a different host from BASE_URL")
+		default:
+			c.ArtifactContentOrigin = u.Scheme + "://" + strings.ToLower(u.Host)
+		}
 	}
 	if n, err := envInt("ROOM_ARCHIVE_HOURS", 48); err != nil || n > 24*30 {
 		errs = append(errs, "ROOM_ARCHIVE_HOURS must be a whole number of hours from 1 to 720")

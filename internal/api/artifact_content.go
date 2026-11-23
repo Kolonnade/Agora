@@ -71,9 +71,11 @@ func (a *API) ArtifactContentToken(artifactID string, version int, viewerID stri
 }
 
 // ArtifactContentURL is the frame's address for viewer: the entry page of
-// version, behind a fresh token.
+// version, behind a fresh token. It is relative (on Agora's own origin)
+// unless a separate content origin is configured (0079), when it is an
+// absolute URL there.
 func (a *API) ArtifactContentURL(artifactID string, version int, viewerID string) string {
-	return ArtifactContentPrefix + a.ArtifactContentToken(artifactID, version, viewerID) + "/" + ArtifactEntry
+	return a.cfg.ArtifactContentOrigin + ArtifactContentPrefix + a.ArtifactContentToken(artifactID, version, viewerID) + "/" + ArtifactEntry
 }
 
 func (a *API) artifactMAC(payload string) []byte {
@@ -118,14 +120,62 @@ func (a *API) parseArtifactToken(tok string) (artifactToken, error) {
 	return t, nil
 }
 
-// contentOrigin is the origin content links are served from: Agora's own
-// for now (a separate content domain is 0079).
+// contentOrigin is the origin content links are served from: the
+// separate content origin when one is configured (0079), else Agora's own.
 func (a *API) contentOrigin() string {
+	if a.cfg.ArtifactContentOrigin != "" {
+		return a.cfg.ArtifactContentOrigin
+	}
+	return a.agoraOrigin()
+}
+
+// agoraOrigin is Agora's own origin, the only one that may frame content.
+func (a *API) agoraOrigin() string {
 	u, err := url.Parse(a.cfg.BaseURL)
 	if err != nil || u.Host == "" {
 		return ""
 	}
 	return u.Scheme + "://" + u.Host
+}
+
+// ContentOrigin is the separate origin artifact content is served from
+// (0079), or "" when it is served from Agora's own.
+func (a *API) ContentOrigin() string { return a.cfg.ArtifactContentOrigin }
+
+// ContentHost routes requests by their Host when a separate content origin
+// is configured (0079): the content host serves only /ac/ (everything else
+// there is a plain 404), and every other host (Agora's) refuses /ac/ with a
+// 404. With no content origin it is next, unchanged. The reverse proxy in
+// front must pass the Host header through.
+func (a *API) ContentHost(next http.Handler) http.Handler {
+	if a.cfg.ArtifactContentOrigin == "" {
+		return next
+	}
+	u, err := url.Parse(a.cfg.ArtifactContentOrigin)
+	if err != nil || u.Host == "" {
+		return next
+	}
+	host := strings.ToLower(u.Host)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		onContent := strings.EqualFold(r.Host, host) || (u.Port() == "" && strings.EqualFold(stripDefaultPort(r.Host, u.Scheme), host))
+		content := strings.HasPrefix(r.URL.Path, ArtifactContentPrefix)
+		switch {
+		case onContent && content:
+			a.ArtifactContent(w, r)
+		case onContent || content:
+			refuseContent(w, http.StatusNotFound, "Not found.")
+		default:
+			next.ServeHTTP(w, r)
+		}
+	})
+}
+
+// stripDefaultPort drops :443 (https) or :80 (http) from a Host header.
+func stripDefaultPort(h, scheme string) string {
+	if scheme == "https" {
+		return strings.TrimSuffix(h, ":443")
+	}
+	return strings.TrimSuffix(h, ":80")
 }
 
 // ArtifactCDNs are the CDNs an artifact may load scripts, styles, fonts and
@@ -167,7 +217,7 @@ func (a *API) ArtifactContentCSP(token string) string {
 		"worker-src " + own + " blob:; " +
 		"object-src 'none'; manifest-src 'none'; " +
 		"form-action " + own + "; base-uri " + own + "; " +
-		"frame-ancestors " + o
+		"frame-ancestors " + a.agoraOrigin()
 }
 
 // ArtifactContent serves everything under /ac/: GET /ac/{token}/{path}
@@ -177,17 +227,9 @@ func (a *API) ArtifactContentCSP(token string) string {
 // as Agora's own pages.
 func (a *API) ArtifactContent(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
-	h.Set("Cache-Control", "no-store")
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Referrer-Policy", "no-referrer")
 	// Answers that are not the artifact are never framed and run nothing.
-	h.Set("Content-Security-Policy", "sandbox; default-src 'none'; frame-ancestors 'none'")
-	h.Set("X-Frame-Options", "DENY")
-	refuse := func(status int, msg string) {
-		h.Set("Content-Type", "text/plain; charset=utf-8")
-		w.WriteHeader(status)
-		_, _ = io.WriteString(w, msg+"\n")
-	}
+	strictContentHeaders(h)
+	refuse := func(status int, msg string) { refuseContent(w, status, msg) }
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		h.Set("Allow", "GET, HEAD")
 		refuse(http.StatusMethodNotAllowed, "Method not allowed.")
@@ -249,6 +291,27 @@ func (a *API) ArtifactContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = io.Copy(w, body)
+}
+
+// strictContentHeaders are the headers of every answer under /ac/ (or on
+// the content origin) that is not an artifact's file: never framed, runs
+// nothing, cached nowhere, no Referer.
+func strictContentHeaders(h http.Header) {
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Content-Security-Policy", "sandbox; default-src 'none'; frame-ancestors 'none'")
+	h.Set("X-Frame-Options", "DENY")
+}
+
+// refuseContent answers a content request that is not served, as plain
+// text with the strict headers.
+func refuseContent(w http.ResponseWriter, status int, msg string) {
+	h := w.Header()
+	strictContentHeaders(h)
+	h.Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = io.WriteString(w, msg+"\n")
 }
 
 // artifactHeaders sets the headers of a served artifact file: the sandbox
