@@ -417,6 +417,31 @@ try {
     'the Artifacts page lists the artifact', await ev(`(document.querySelector('[data-artifact-list]') || {}).textContent`));
   await shot('desktop-artifacts-page');
 
+  // ---- deleting and restoring an artifact (0077) ----------------------------
+  console.log('desktop: delete an artifact from its danger zone, see it pending, restore it');
+  const delTitle = `UI doomed ${stamp}`;
+  const delId = await ev(`fetch('/api/v1/artifacts', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: ${JSON.stringify(delTitle)}, files: [{ path: 'index.html', content: '<p>doomed</p>' }] }) })
+    .then(r => r.json()).then(j => j.artifact && j.artifact.id)`);
+  check(!!delId, 'a second artifact is published through the API', delId);
+  await go(`/a/${delId}`);
+  await ev(`document.querySelector('[data-artifact-danger] summary').scrollIntoView({ block: 'center' })`);
+  await settle();
+  await press('[data-artifact-danger] summary');
+  check(await waitFor(`!!document.querySelector('[data-artifact-danger] details[open] button[type=submit]')`), 'the danger zone asks to confirm', null);
+  await press('[data-artifact-danger] details[open] button[type=submit]');
+  check(await waitFor(`location.pathname === '/a/${delId}' && !!document.querySelector('[data-artifact-pending]') && !document.querySelector('[data-artifact-frame]')`, 10000),
+    'after Delete, its page says deleted, restorable until, with no frame', await ev(`(document.querySelector('main') || {}).textContent`));
+  await shot('desktop-artifact-deleted');
+  await go('/a');
+  check(await waitFor(`(() => { const s = document.querySelector('[data-artifact-pending-list]'); return !!s && s.textContent.includes(${JSON.stringify(delTitle)}); })()`),
+    'the Artifacts page lists it under Pending deletion', await ev(`(document.querySelector('[data-artifact-pending-list]') || {}).textContent`));
+  check(!(await ev(`!!document.querySelector('[data-artifact-list] [data-artifact="${delId}"]')`)), 'it is not in the main list', null);
+  await ev(`document.querySelector('[data-artifact-pending-list] [data-artifact="${delId}"] button[type=submit]').scrollIntoView({ block: 'center' })`);
+  await settle();
+  await press(`[data-artifact-pending-list] [data-artifact="${delId}"] button[type=submit]`);
+  check(await waitFor(`location.pathname === '/a/${delId}' && !!document.querySelector('[data-artifact-frame]')`, 10000), 'Restore brings it back, framed', await ev('location.pathname'));
+
   // ---- phone -------------------------------------------------------------
   console.log('phone: open a room from the menu, type and send');
   await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 3, mobile: true });
