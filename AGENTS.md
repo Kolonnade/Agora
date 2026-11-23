@@ -11,7 +11,7 @@ If `BATTY_SESSION_ID`, `BATTY_PANE_ID` and `BATTY_TAB_ID` are set (`env | grep '
 - **Run what the owner should see in its own Pane.** Use this for dev servers, watchers, and anything long-running or needing input, instead of backgrounding it out of sight: `batty pane split [-v] --command "<cmd>"` prints the new Pane's id. Keep that id. `--view git-status --path <dir>`, `--view process-status` and `--view system-metrics` open status Panes, and `--unique` reuses one that's already open.
 - **Say when something is done or needs attention:** `batty notify --title "<title>" [--body "<text>"] [--sound]`.
 - **Look around:** `batty list [sessions|panes|tabs]` and `batty status` (both take `--json`). `batty id` prints your own Session, Pane and Tab ids.
-- **Clean up what you created, by id.** `batty pane close --pane <id>` and `batty session close --session <id>` fall back to *your own* Pane or Session when the id is left out, so always pass the id of the one you created.
+- **Clean up what you created, by id.** `batty pane close --pane <id>` and `batty session close --session <id>` fall back to *your own* Pane or Session when the id is left out, so always pass the id of the one you created. (This is 1.4.x behaviour; keep passing ids until Batty says otherwise.)
 
 ## Deploying
 
@@ -42,13 +42,14 @@ If `BATTY_SESSION_ID`, `BATTY_PANE_ID` and `BATTY_TAB_ID` are set (`env | grep '
   cd "$PWD" || exit 1
   { deploy/build-release.sh --test && deploy/deploy.sh latest --yes; } 2>&1 | tee "$d/log"
   echo "\${PIPESTATUS[0]}" > "$d/exit"
+  read -r -p "Deploy finished. Press Return to close this Pane. "   # a Pane closes when its command ends
   EOF
   pane=$(batty pane split -v --command "bash $d/run.sh")
   # wait for $d/exit (0 = shipped), then read $d/log for the release, health and journal lines
   batty notify --title "Agora deploy: <done|failed>" --body "<version or failing step>" --sound
   ```
 
-  Leave the Pane open on failure, so the owner can read it. On success, close it once the report is relayed: `batty pane close --pane $pane`, always with the Pane's id. Without Batty, run the same commands in the background as above.
+  The `export PATH`, the status file and the trailing `read` work around the 1.4.x CLI: a `--command` Pane doesn't inherit the caller's PATH, there's no way to wait on a Pane's command or read its exit status, and the Pane closes when its command ends. Batty 1.5.0 plans to fix these; drop the workarounds once it ships. With the `read`, the Pane stays open with the full output until someone presses Return. On failure leave it for the owner to read; on success close it once the report is relayed: `batty pane close --pane $pane`, always with the Pane's id. Without Batty, run the same commands in the background as above.
 - **One at a time.** Don't start a deploy while another is running, and
   don't commit to `main` in between: the build is of what `main` was when
   it started, and a dirty checkout can't be deployed.
