@@ -301,6 +301,16 @@ try {
   check(rep && rep.origin === 'null', 'the artifact runs in an opaque origin', rep && rep.origin);
   check(rep && (rep.cookie === '' || /^threw/.test(rep.cookie)), 'the artifact cannot read cookies', rep && rep.cookie);
   check(rep && rep.api === 'blocked', 'the artifact cannot call Agora\'s API as the viewer', rep && rep.api);
+  // A content link copied out of the browser opens nothing signed out
+  // (0091): the frame's link has used up its one-time ticket, and the tab
+  // link needs the viewer's session. Node's fetch sends no cookies.
+  const links = await ev(`({ frame: document.querySelector('[data-artifact-frame]').src,
+    tab: [...document.querySelectorAll('a[target="_blank"]')].map(a => a.href).find(h => h.includes('/ac/')) })`);
+  const leak = async u => { const r = await fetch(u); return { status: r.status, body: (await r.text()).slice(0, 60) }; };
+  const lf = await leak(links.frame), lt = await leak(links.tab);
+  check(lf.status === 404, 'the frame\'s link, copied after it loaded, opens nothing signed out', lf);
+  check(lt.status === 404, '"Open on its own"\'s link opens nothing signed out', lt);
+  check(await ev(`fetch(${JSON.stringify(links.tab)}, { credentials: 'include' }).then(r => r.status)`) === 200, '"Open on its own" works for the signed-in viewer', null);
   await shot('desktop-artifact');
 
   // Version 2 through the API: files linked by relative paths load from

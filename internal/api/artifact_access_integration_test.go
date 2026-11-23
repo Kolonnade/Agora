@@ -360,14 +360,14 @@ func TestArtifactRevokeContent(t *testing.T) {
 
 	g := share(t, a, art.ID, map[string]any{"member": "blake"})
 	bl := link(blake)
-	anon.Do("GET", bl, nil).Expect(t, http.StatusOK)
+	acGet(anon, bl).Expect(t, http.StatusOK)
 	a.Do("DELETE", "/api/v1/artifacts/"+art.ID+"/access/"+g.Grant.ID, nil).Expect(t, http.StatusOK)
-	anon.Do("GET", bl, nil).Expect(t, http.StatusNotFound)
+	acGet(anon, bl).Expect(t, http.StatusNotFound)
 
 	studio := e.Room(alex, "Studio", casey)
 	share(t, a, art.ID, map[string]any{"room": studio.Slug})
 	cl := link(casey)
-	anon.Do("GET", cl, nil).Expect(t, http.StatusOK)
+	acGet(anon, cl).Expect(t, http.StatusOK)
 	a.Do("DELETE", "/api/v1/rooms/"+studio.Slug+"/members/casey", nil).Expect(t, http.StatusNoContent)
-	anon.Do("GET", cl, nil).Expect(t, http.StatusNotFound)
+	acGet(anon, cl).Expect(t, http.StatusNotFound)
 }

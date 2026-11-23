@@ -65,10 +65,13 @@ type artifactVersionView struct {
 
 // artifactData is the /a/{id} page.
 type artifactData struct {
-	A        store.Artifact
-	Version  int // the version shown
-	Current  bool
-	Frame    string // the content link for the frame
+	A       store.Artifact
+	Version int // the version shown
+	Current bool
+	Frame   string // the content link for the frame
+	// Open is the same page for a tab: no ticket; the tab carries the
+	// viewer's session (0091).
+	Open     string
 	Files    []store.ArtifactFile
 	Versions []artifactVersionView
 	Updated  string
@@ -240,7 +243,7 @@ func (u *UI) renderArtifact(w http.ResponseWriter, r *http.Request, v *viewer, s
 		return
 	}
 	d := artifactData{A: art, Version: ver, Current: ver == art.Version, Files: files,
-		Frame: u.cfg.API.ArtifactContentURL(art.ID, ver, v.M.ID), Updated: instructionTime(art.UpdatedAt, v), CanEdit: acc.Edit, Form: f, Role: acc.Role,
+		Frame: u.cfg.API.ArtifactFrameURL(art.ID, ver, v.M.ID), Open: u.cfg.API.ArtifactContentURL(art.ID, ver, v.M.ID), Updated: instructionTime(art.UpdatedAt, v), CanEdit: acc.Edit, Form: f, Role: acc.Role,
 		CanDelete: acc.Owner, DeleteAfter: u.artifactDeleteAfter(v)}
 	for _, x := range versions {
 		d.Versions = append(d.Versions, artifactVersionView{N: x.Version, By: x.CreatedBy, At: instructionTime(x.CreatedAt, v), Files: x.Files, Size: x.Size, Shown: x.Version == ver})

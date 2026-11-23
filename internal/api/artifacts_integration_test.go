@@ -350,7 +350,7 @@ func TestArtifactContent(t *testing.T) {
 	anon := e.Anon()
 
 	tok := e.API.ArtifactContentToken(art.ID, 1, alex.ID)
-	r := anon.Do("GET", "/ac/"+tok+"/index.html", nil).Expect(t, http.StatusOK)
+	r := acGet(anon, "/ac/"+tok+"/index.html").Expect(t, http.StatusOK)
 	if string(r.Body) != `<script src="app.js"></script>` || r.Header.Get("Content-Type") != "text/html; charset=utf-8" {
 		t.Fatalf("index %v %q", r.Header, r.Body)
 	}
@@ -374,7 +374,7 @@ func TestArtifactContent(t *testing.T) {
 		t.Errorf("headers %v", r.Header)
 	}
 	for p, want := range map[string]string{"app.js": "document.title = 'ok'", "css/site.css": "body{}", "": `<script src="app.js"></script>`} {
-		if r := anon.Do("GET", "/ac/"+tok+"/"+p, nil).Expect(t, http.StatusOK); string(r.Body) != want {
+		if r := acGet(anon, "/ac/"+tok+"/"+p).Expect(t, http.StatusOK); string(r.Body) != want {
 			t.Errorf("%s: %q", p, r.Body)
 		}
 	}
@@ -390,33 +390,33 @@ func TestArtifactContent(t *testing.T) {
 	// A tampered token: another artifact id under the same signature.
 	other := createArtifact(t, a, "Other", textFile("index.html", "other")).Artifact
 	forged := strings.Replace(tok, base64.RawURLEncoding.EncodeToString([]byte(art.ID)), base64.RawURLEncoding.EncodeToString([]byte(other.ID)), 1)
-	anon.Do("GET", "/ac/"+forged+"/index.html", nil).Expect(t, http.StatusNotFound)
+	acGet(anon, "/ac/"+forged+"/index.html").Expect(t, http.StatusNotFound)
 
 	// The token names its version: after an update it still serves v1.
 	a.Do("POST", "/api/v1/artifacts/"+art.ID+"/versions", map[string]any{"base_version": 1, "files": []any{textFile("index.html", "v2")}}).Expect(t, http.StatusOK)
-	if r := anon.Do("GET", "/ac/"+tok+"/index.html", nil).Expect(t, http.StatusOK); string(r.Body) != `<script src="app.js"></script>` {
+	if r := acGet(anon, "/ac/"+tok+"/index.html").Expect(t, http.StatusOK); string(r.Body) != `<script src="app.js"></script>` {
 		t.Fatalf("v1 token serves %q", r.Body)
 	}
-	if r := anon.Do("GET", e.API.ArtifactContentURL(art.ID, 2, alex.ID), nil).Expect(t, http.StatusOK); string(r.Body) != "v2" {
+	if r := acGet(anon, e.API.ArtifactContentURL(art.ID, 2, alex.ID)).Expect(t, http.StatusOK); string(r.Body) != "v2" {
 		t.Fatalf("v2 link serves %q", r.Body)
 	}
-	anon.Do("GET", "/ac/"+e.API.ArtifactContentToken(art.ID, 3, alex.ID)+"/index.html", nil).Expect(t, http.StatusNotFound)
+	acGet(anon, "/ac/"+e.API.ArtifactContentToken(art.ID, 3, alex.ID)+"/index.html").Expect(t, http.StatusNotFound)
 
 	// A token for someone without access is refused, as is one whose
 	// viewer was disabled.
-	anon.Do("GET", "/ac/"+e.API.ArtifactContentToken(art.ID, 1, blake.ID)+"/index.html", nil).Expect(t, http.StatusNotFound)
+	acGet(anon, "/ac/"+e.API.ArtifactContentToken(art.ID, 1, blake.ID)+"/index.html").Expect(t, http.StatusNotFound)
 
 	// Expired: a link an hour old no longer works.
 	e.API.SetNow(func() time.Time { return time.Now().Add(-2 * time.Hour) })
 	old := e.API.ArtifactContentToken(art.ID, 1, alex.ID)
 	e.API.SetNow(nil)
-	if r := anon.Do("GET", "/ac/"+old+"/index.html", nil); r.Status != http.StatusGone {
+	if r := acGet(anon, "/ac/"+old+"/index.html"); r.Status != http.StatusGone {
 		t.Fatalf("expired: %d %s", r.Status, r.Body)
 	}
 	if _, err := e.Pool.Exec(context.Background(), `UPDATE members SET status = 'disabled' WHERE id = $1`, alex.ID); err != nil {
 		t.Fatal(err)
 	}
-	anon.Do("GET", "/ac/"+tok+"/index.html", nil).Expect(t, http.StatusNotFound)
+	acGet(anon, "/ac/"+tok+"/index.html").Expect(t, http.StatusNotFound)
 }
 
 // TestArtifactContentKey: the signing key comes from COOKIE_KEY, is not the

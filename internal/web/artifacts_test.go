@@ -65,13 +65,31 @@ func TestArtifactPages(t *testing.T) {
 		t.Fatal("the frame allows same-origin")
 	}
 	m := frameSrc.FindStringSubmatch(body)
-	if m == nil || !strings.HasPrefix(m[1], "/ac/") || !strings.HasSuffix(m[1], "/index.html") {
+	if m == nil || !strings.HasPrefix(m[1], "/ac/") || !strings.Contains(m[1], "/index.html?ticket=") {
 		t.Fatalf("frame src %v", m)
 	}
-	// The frame's content: no cookie or session needed, and sandboxed.
-	c := e.get(html.UnescapeString(m[1]), store.Member{})
+	// The frame's first load: its one-time ticket stands in for the session
+	// (a sandboxed frame sends no cookies), and the page is sandboxed.
+	src := html.UnescapeString(m[1])
+	c := e.get(src, store.Member{})
 	if c.Code != 200 || !strings.Contains(c.Body.String(), "<h1>Roadmap</h1>") || !strings.HasPrefix(c.Header().Get("Content-Security-Policy"), "sandbox allow-scripts") {
 		t.Fatalf("content %d %v %q", c.Code, c.Header(), c.Body.String())
+	}
+	// Used up: the same link, copied, opens nothing (0091).
+	if c := e.get(src, store.Member{}); c.Code != 404 || strings.Contains(c.Body.String(), "Roadmap") {
+		t.Fatalf("a used frame link still opens: %d", c.Code)
+	}
+	// Open on its own: the tab needs the viewer signed in, and only them.
+	open := html.UnescapeString(regexp.MustCompile(`href="(/ac/[^"]+)" target="_blank"`).FindStringSubmatch(body)[1])
+	if strings.Contains(open, "ticket=") {
+		t.Fatalf("the tab link carries a ticket: %s", open)
+	}
+	expect(t, e.get(open, e.alex), 200, "<h1>Roadmap</h1>")
+	if c := e.get(open, store.Member{}); c.Code != 404 {
+		t.Fatalf("signed out, the tab link opens: %d", c.Code)
+	}
+	if c := e.get(open, e.mina); c.Code != 404 {
+		t.Fatalf("another member opens the viewer's tab link: %d", c.Code)
 	}
 
 	// Nobody else sees the page, and the form refuses them.

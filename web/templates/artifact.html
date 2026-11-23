@@ -15,7 +15,7 @@
           <p class="text-muted text-sm" data-artifact-meta>Version {{.Version}}{{if not .Current}} of {{.A.Version}}{{end}} · {{.A.Owner.Name}} · updated {{.Updated}}{{if ne .A.UpdatedBy.ID .A.Owner.ID}} by {{.A.UpdatedBy.Name}}{{end}}</p>
           {{if .A.Description}}<p class="page-lede">{{.A.Description}}</p>{{end}}
         </div>
-        <a class="btn" href="{{.Frame}}" target="_blank" rel="noopener noreferrer">{{icon "link"}}Open on its own</a>
+        <a class="btn" href="{{.Open}}" target="_blank" rel="noopener noreferrer">{{icon "link"}}Open on its own</a>
       </div>
       {{if .Notice}}<section class="notice notice-danger" role="alert">{{icon "alert"}}<div class="notice-body"><p>{{.Notice}}</p></div></section>{{end}}
       {{if not .Current}}<section class="notice notice-warning" role="status">{{icon "alert"}}<div class="notice-body"><p>This is version {{.Version}}. <a href="/a/{{.A.ID}}">See the current version ({{.A.Version}})</a>.</p></div></section>{{end}}

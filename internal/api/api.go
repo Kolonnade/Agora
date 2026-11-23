@@ -131,6 +131,9 @@ type API struct {
 	// clock is the time team instructions are judged by (0048); nil is
 	// time.Now. Tests move it with SetNow.
 	clock atomic.Pointer[func() time.Time]
+	// tickets are the one-time passes that let an artifact's frame load its
+	// page (0091).
+	tickets frameTickets
 }
 
 // SetNow replaces the clock team instructions and their pause are judged

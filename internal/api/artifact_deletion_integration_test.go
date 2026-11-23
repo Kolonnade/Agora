@@ -65,7 +65,7 @@ func TestArtifactDeletion(t *testing.T) {
 
 	tokA, tokB := e.API.ArtifactContentToken(art.ID, 2, alex.ID), e.API.ArtifactContentToken(art.ID, 2, blake.ID)
 	anon := e.Anon()
-	anon.Do("GET", "/ac/"+tokB+"/index.html", nil).Expect(t, http.StatusOK)
+	acGet(anon, "/ac/"+tokB+"/index.html").Expect(t, http.StatusOK)
 
 	// The owner deletes: 202 with delete_at, the rooms' default 14 days on.
 	before := time.Now()
@@ -100,7 +100,7 @@ func TestArtifactDeletion(t *testing.T) {
 	a.Do("POST", "/api/v1/artifacts/"+art.ID+"/access", map[string]any{"member": "dana"}).Expect(t, http.StatusNotFound)
 	a.Do("PATCH", "/api/v1/artifacts/"+art.ID, map[string]any{"editors_can_share": true}).Expect(t, http.StatusNotFound)
 	for _, tok := range []string{tokA, tokB} {
-		anon.Do("GET", "/ac/"+tok+"/index.html", nil).Expect(t, http.StatusNotFound)
+		acGet(anon, "/ac/"+tok+"/index.html").Expect(t, http.StatusNotFound)
 	}
 	// Nothing in storage or the rows is touched yet.
 	for _, k := range keys {
@@ -139,7 +139,7 @@ func TestArtifactDeletion(t *testing.T) {
 	}
 	c.Do("GET", "/api/v1/artifacts/"+art.ID, nil).Expect(t, http.StatusOK)
 	b.Do("POST", "/api/v1/artifacts/"+art.ID+"/versions", map[string]any{"base_version": 2, "files": []any{textFile("index.html", "v3")}}).Expect(t, http.StatusOK)
-	if r := anon.Do("GET", "/ac/"+tokB+"/index.html", nil).Expect(t, http.StatusOK); string(r.Body) != "v2" {
+	if r := acGet(anon, "/ac/"+tokB+"/index.html").Expect(t, http.StatusOK); string(r.Body) != "v2" {
 		t.Fatalf("content after restore %q", r.Body)
 	}
 	if r := c.Do("GET", "/api/v1/search?q=zebra&kind=artifact", nil).Expect(t, http.StatusOK); !strings.Contains(string(r.Body), art.ID) {

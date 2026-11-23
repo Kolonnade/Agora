@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/authz"
@@ -29,7 +30,7 @@ import (
 
 // DefaultArtifactTokenTTL is how long a content link works. Reloading the
 // artifact's page makes a new one.
-const DefaultArtifactTokenTTL = time.Hour
+const DefaultArtifactTokenTTL = 10 * time.Minute
 
 // ArtifactContentPrefix is the path every content link starts with.
 const ArtifactContentPrefix = "/ac/"
@@ -221,6 +222,24 @@ func (a *API) ArtifactContent(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusNotFound, "Not found.")
 		return
 	}
+	// A page (the frame's document, or one opened in a tab) needs the very
+	// viewer the link was made for, signed in (0091): a copied or leaked
+	// link opens nothing for anyone else. Its navigation carries Agora's
+	// session cookie; the files the page itself loads (scripts, styles,
+	// images, data) come from its sandboxed, opaque origin, which sends no
+	// cookies, so they go by the token alone, for its short life.
+	if pageRequest(r) && !a.tickets.redeem(r.URL.Query().Get("ticket"), tokStr, a.now()) {
+		// Not the frame's one-time load: a page opened in a tab carries
+		// Agora's session cookie, which must be the viewer's.
+		var sp *authz.Principal
+		if a.cfg.Sessions != nil {
+			sp = a.cfg.Sessions(r)
+		}
+		if sp == nil || sp.MemberID != tok.Viewer {
+			refuse(http.StatusNotFound, "Not found. Open this artifact from Agora while signed in.")
+			return
+		}
+	}
 	if p == "" || strings.HasSuffix(p, "/") {
 		p += ArtifactEntry
 	}
@@ -262,4 +281,75 @@ func (a *API) artifactHeaders(h http.Header, token string) {
 	h.Del("X-Frame-Options")
 	h.Set("Cache-Control", "private, max-age=300")
 	h.Set("Access-Control-Allow-Origin", "*")
+}
+
+// ArtifactFrameURL is the content link for the artifact page's frame: the
+// content URL plus a one-time ticket (0091). A sandboxed frame's page load
+// carries no cookies, so the ticket stands in for the viewer's session, once:
+// the frame's first load uses it up, and a link copied afterwards opens
+// nothing for anyone.
+func (a *API) ArtifactFrameURL(artifactID string, version int, viewerID string) string {
+	tok := a.ArtifactContentToken(artifactID, version, viewerID)
+	return ArtifactContentPrefix + tok + "/" + ArtifactEntry + "?ticket=" + a.tickets.issue(tok, a.now())
+}
+
+// frameTicketTTL is how long a frame has to use its ticket.
+const frameTicketTTL = time.Minute
+
+// frameTickets are one-time passes for content tokens, kept in memory: a
+// restart only means a reload of the artifact's page.
+type frameTickets struct {
+	mu sync.Mutex
+	m  map[string]frameTicket
+}
+
+type frameTicket struct {
+	token   string
+	expires time.Time
+}
+
+func (t *frameTickets) issue(token string, now time.Time) string {
+	b := make([]byte, 18)
+	_, _ = rand.Read(b)
+	id := base64.RawURLEncoding.EncodeToString(b)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.m == nil {
+		t.m = map[string]frameTicket{}
+	}
+	for k, v := range t.m {
+		if !now.Before(v.expires) {
+			delete(t.m, k)
+		}
+	}
+	t.m[id] = frameTicket{token: token, expires: now.Add(frameTicketTTL)}
+	return id
+}
+
+// redeem uses up a ticket for token; false if there is none, it is for
+// another token, or it has expired.
+func (t *frameTickets) redeem(id, token string, now time.Time) bool {
+	if id == "" {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	ft, ok := t.m[id]
+	if !ok {
+		return false
+	}
+	delete(t.m, id)
+	return ft.token == token && now.Before(ft.expires)
+}
+
+// pageRequest reports whether a content request loads a page (a document in
+// a tab, a frame or an embed) rather than a file a page uses. A request that
+// doesn't say (no Sec-Fetch-Dest: not a current browser) counts as a page,
+// so it needs the signed-in viewer too.
+func pageRequest(r *http.Request) bool {
+	switch r.Header.Get("Sec-Fetch-Dest") {
+	case "", "document", "iframe", "frame", "embed", "object", "fencedframe":
+		return true
+	}
+	return false
 }
