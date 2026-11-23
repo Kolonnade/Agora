@@ -136,7 +136,10 @@ is running.
   to boot a macOS guest. Locked, it fails with a misleading
   `Code=-9 "Failed to create new HostKey"`.
 - **A SIGKILL skips the cleanup trap**, so each run first sweeps clones left
-  by earlier runs, matching only its own run-id shape, never the golden.
+  by earlier runs, matching only its own run-id shape, never the golden,
+  and only when the run that made the clone (the pid at the end of its
+  name) is gone: two runs can overlap, and one must not delete the other's
+  VM.
 - **Regenerate the test project every run.** A source file added after
   `xcodegen generate` isn't in the project, and the test bundle builds with
   no executable ("couldn't be loaded because its executable couldn't be

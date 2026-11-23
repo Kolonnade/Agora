@@ -149,6 +149,9 @@ if (( SAFARI )); then
     # run-id shape. Never anything else, and never the golden.
     for old in $(tart list | awk -v p="^$PREFIX-[0-9]{8}-[0-9]{6}-[0-9]+\$" '$2 ~ p {print $2}'); do
         [[ "$old" == "$GOLDEN" ]] && continue
+        # The name ends with the pid of the run that made it: a run still
+        # alive owns its clone (two runs can overlap), so leave it alone.
+        kill -0 "${old##*-}" 2>/dev/null && continue
         say "sweeping stale clone $old"
         tart stop "$old" >/dev/null 2>&1 || true
         tart delete "$old" >/dev/null 2>&1 || true
