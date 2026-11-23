@@ -1885,6 +1885,20 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
   .artifact-frame { height: 60vh; min-height: 300px; }
 }
 
+/* Cards under a message for the artifacts it links to (0078), like a file
+   chip; one the viewer can't open is plain and faint. And the rows of /a. */
+.artifact-cards { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); margin-top: var(--space-2); }
+.artifact-card { display: flex; align-items: flex-start; width: 100%; max-width: 420px; min-width: 0; padding: var(--space-2) var(--space-3) var(--space-2) var(--space-2); border: var(--border-w) solid var(--border); border-radius: var(--radius); background: var(--bg-panel); color: var(--text); text-decoration: none; }
+a.artifact-card:hover { border-color: var(--border-strong); background: var(--bg-subtle); color: var(--text); }
+.artifact-card.is-locked { background: var(--bg-subtle); color: var(--text-muted); }
+.artifact-card-icon { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; flex: none; margin-right: var(--space-2); border-radius: 3px; background: var(--bg-header); color: var(--text-muted); }
+.artifact-card-main { display: flex; flex-direction: column; min-width: 0; }
+.artifact-card-title { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.artifact-card-desc { color: var(--text-muted); font-size: var(--fs-sm); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.artifact-card-meta { color: var(--text-muted); font-family: var(--font-mono); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.artifact-row .artifact-card-icon { margin-right: var(--space-3); align-self: flex-start; }
+.artifact-row-desc { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
 /* The room's members over the room, from the header's count (0083): on
    hover after a short pause, or while it has keyboard focus. The list
    starts flush with the count so the pointer can move onto it. */

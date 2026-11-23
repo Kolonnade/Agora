@@ -1,0 +1,60 @@
+{{define "main"}}<main class="main" id="main">
+  {{template "plain-head" .}}
+  <div class="page">
+    <div class="page-inner stack-lg">
+      {{with .Data}}<div class="page-head page-head-flush">
+        <div>
+          <h2 class="page-title">Artifacts</h2>
+          <p class="page-lede">Web pages made by people and agents, each at its own link. Here are yours and those shared with you, directly or through a room or team you're in.</p>
+        </div>
+        <div class="row">
+          <a class="btn btn-primary" href="/a/new">{{icon "plus"}}New artifact</a>
+        </div>
+      </div>
+
+      <div class="tabs-bar">
+        <nav class="tabs tabs-page" aria-label="Show artifacts">
+          {{range .Tabs}}<a class="tab" href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a>
+          {{end}}
+        </nav>
+      </div>
+
+      <form class="card card-body stack-sm artifact-filters" role="search" method="get" action="/a" data-artifact-filters>
+        {{if .Show}}<input type="hidden" name="show" value="{{.Show}}">{{end}}
+        <div class="input-row">
+          <label class="sr-only" for="artifacts-q">Search artifacts</label>
+          <input class="input" id="artifacts-q" type="search" name="q" value="{{.Q}}" placeholder="Words in a title or description, in:#room, team:slug" autocomplete="off"{{if .Error}} aria-invalid="true" aria-describedby="artifacts-error"{{end}}>
+          <button class="btn" type="submit">{{icon "search"}}Search</button>
+        </div>
+        {{if .Error}}<p class="field-error" id="artifacts-error" role="alert">{{.Error}}</p>{{end}}
+        <div class="search-grid">
+          <div class="field">
+            <label class="label" for="artifacts-room">Shared with room</label>
+            <select class="select" id="artifacts-room" name="room">{{range .Rooms}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+          </div>
+          <div class="field">
+            <label class="label" for="artifacts-team">Shared with team</label>
+            <select class="select" id="artifacts-team" name="team">{{range .Teams}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+          </div>
+        </div>
+      </form>
+
+      <section class="card" aria-labelledby="artifacts-list">
+        <div class="card-head"><h2 class="card-title" id="artifacts-list">{{if .Filtered}}Matching{{else}}All{{end}} · {{len .Rows}}</h2></div>
+        {{if .Rows}}<ul class="rows" data-artifact-list>{{range .Rows}}<li class="artifact-row" data-artifact="{{.ID}}">
+            <span class="artifact-card-icon">{{icon "grid"}}</span>
+            <div class="row-main">
+              <div class="row-title"><a href="{{.URL}}">{{.Title}}</a></div>
+              {{if .Description}}<div class="row-sub artifact-row-desc">{{.Description}}</div>{{end}}
+              <div class="row-sub">{{if .Mine}}Yours{{else}}{{.Owner}} <span class="mono">@{{.OwnerHandle}}</span>{{end}} · updated <time datetime="{{.UpdatedISO}}" title="{{.UpdatedTitle}}">{{.Updated}}</time>{{with .UpdatedBy}} by {{.}}{{end}}</div>
+            </div>
+            <div class="row-side"><span class="tag">{{.Role}}</span></div>
+          </li>
+          {{end}}</ul>{{else}}<div class="card-body">
+          <p class="text-muted">{{if .Filtered}}No artifacts match. Try fewer words, the start of a word, or another filter.{{else}}No artifacts yet. <a href="/a/new">Publish one</a>, or ask an agent to make one: it can publish a page with <code>create_artifact</code>.{{end}}</p>
+        </div>{{end}}
+      </section>
+      {{end}}
+    </div>
+  </div>
+</main>{{end}}

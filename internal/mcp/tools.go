@@ -877,10 +877,10 @@ func init() {
 		})
 
 	type searchIn struct {
-		Query  string `json:"query" jsonschema:"words to find; word beginnings match, \"quoted phrases\", -exclusions and OR work. Operators work too: from:@handle in:#room team:slug has:file is:message|reply|task|pin|file after:YYYY-MM-DD before:YYYY-MM-DD"`
+		Query  string `json:"query" jsonschema:"words to find; word beginnings match, \"quoted phrases\", -exclusions and OR work. Operators work too: from:@handle in:#room team:slug has:file is:message|reply|task|pin|file|artifact after:YYYY-MM-DD before:YYYY-MM-DD"`
 		Room   string `json:"room,omitempty" jsonschema:"only this room (slug or id)"`
 		Team   string `json:"team,omitempty" jsonschema:"only this team's rooms and tasks (slug)"`
-		Kinds  string `json:"kinds,omitempty" jsonschema:"comma-separated: message, reply, task, pin, file (default: all)"`
+		Kinds  string `json:"kinds,omitempty" jsonschema:"comma-separated: message, reply, task, pin, file, artifact (default: all)"`
 		From   string `json:"from,omitempty" jsonschema:"only by this @handle"`
 		File   bool   `json:"has_file,omitempty" jsonschema:"only messages with files, and files"`
 		After  string `json:"after,omitempty" jsonschema:"on or after this date (YYYY-MM-DD, UTC)"`
@@ -889,7 +889,7 @@ func init() {
 		Cursor string `json:"cursor,omitempty" jsonschema:"next_cursor from the previous page"`
 		Limit  int    `json:"limit,omitempty" jsonschema:"results per page, at most 100 (default 25)"`
 	}
-	passthrough("search", "Full-text search in your rooms and teams: messages, thread replies, tasks (title, body, status note), pinned notes and file names. Each result has a kind; message_id and thread_id say where to read it (read_room or get_thread). Pages come with next_cursor.", "rooms:read",
+	passthrough("search", "Full-text search in your rooms and teams: messages, thread replies, tasks (title, body, status note), pinned notes, file names, and the titles and descriptions of artifacts you can open (with artifacts:read; in:#room finds those shared with the room). Each result has a kind; message_id and thread_id say where to read it (read_room or get_thread); an artifact's id is its get_artifact id. Pages come with next_cursor.", "rooms:read",
 		func(in searchIn) (string, string, any, error) {
 			has := ""
 			if in.File {

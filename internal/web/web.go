@@ -90,7 +90,7 @@ type UI struct {
 
 // pageFiles are the templates under web/templates that are full pages. Each
 // is parsed together with layout.html.
-var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "pins", "git", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agents_activity", "agent", "runners", "profile", "join", "invites", "connect", "teams", "team", "search", "jump", "unsubscribe", "notifications", "welcome", "docs", "artifact", "artifact_new"}
+var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "pins", "git", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agents_activity", "agent", "runners", "profile", "join", "invites", "connect", "teams", "team", "search", "jump", "unsubscribe", "notifications", "welcome", "docs", "artifact", "artifact_new", "artifacts"}
 
 // New parses the templates and fingerprints the static files.
 func New(cfg Config) (*UI, error) {
@@ -315,7 +315,9 @@ func (u *UI) Register(mux *http.ServeMux) {
 	post("/teams/{team}/pm-warning/dismiss", u.dismissLeadWarning) // its path before 0069
 	post("/r/{room}/team", u.roomTeam)
 
-	// Artifacts (0075, artifacts.go); their content is under /ac/.
+	// Artifacts (0075, artifacts.go; the list, 0078, artifact_list.go);
+	// their content is under /ac/.
+	get("/a", u.artifactList)
 	get("/a/new", u.artifactNew)
 	post("/a", u.createArtifact)
 	get("/a/{id}", u.artifactPage)

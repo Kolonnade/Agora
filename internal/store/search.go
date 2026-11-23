@@ -14,8 +14,9 @@ import (
 )
 
 // Search (issue 0026) covers messages, thread replies, tasks (title, body
-// and status note), standalone pinned notes and the names of files attached
-// to live messages. One query string carries words and operators:
+// and status note), standalone pinned notes, the names of files attached
+// to live messages, and artifacts' titles and descriptions (0078). One
+// query string carries words and operators:
 //
 //	from:@ana  in:#room  team:core  has:file  is:task  after:2026-11-01  before:2026-11-21
 //
@@ -24,15 +25,16 @@ import (
 
 // Search result kinds.
 const (
-	KindMessage = "message"
-	KindReply   = "reply"
-	KindTask    = "task"
-	KindPin     = "pin"
-	KindFile    = "file"
+	KindMessage  = "message"
+	KindReply    = "reply"
+	KindTask     = "task"
+	KindPin      = "pin"
+	KindFile     = "file"
+	KindArtifact = "artifact"
 )
 
 // SearchKinds are the kinds a search can return, in display order.
-var SearchKinds = []string{KindMessage, KindReply, KindTask, KindPin, KindFile}
+var SearchKinds = []string{KindMessage, KindReply, KindTask, KindPin, KindFile, KindArtifact}
 
 // Snippets mark matched words with these two control characters; callers
 // turn them into <mark> (web) or <b> (API) after escaping the text.
@@ -134,6 +136,8 @@ func (q *SearchQuery) AddKind(k string) error {
 		k = KindPin
 	case "files":
 		k = KindFile
+	case "artifacts":
+		k = KindArtifact
 	}
 	for _, known := range SearchKinds {
 		if k == known {
@@ -146,7 +150,7 @@ func (q *SearchQuery) AddKind(k string) error {
 			return nil
 		}
 	}
-	return ErrBadSearch{fmt.Sprintf("is:%s is not a kind; use message, reply, task, pin or file", k)}
+	return ErrBadSearch{fmt.Sprintf("is:%s is not a kind; use message, reply, task, pin, file or artifact", k)}
 }
 
 // SetOrder sets the order: relevance or newest.
@@ -324,12 +328,18 @@ func tsQueryExpr(text string, arg func(any) string) string {
 type SearchScope struct {
 	RoomIDs []string
 	TeamIDs []string
+	// ArtifactMember and ArtifactPerson find artifacts (0078): those
+	// ArtifactPerson owns, and those granted to ArtifactMember, its rooms
+	// and its teams, as api.ArtifactAccessFor decides. "" searches none.
+	ArtifactMember, ArtifactPerson string
 }
 
 // SearchResult is one match.
 type SearchResult struct {
-	Kind   string  `json:"kind"`
-	ID     string  `json:"id"` // the message's, task's, pin's or file's id
+	Kind string `json:"kind"`
+	ID   string `json:"id"` // the message's, task's, pin's or file's id
+	// RoomID and Room: where it is. An artifact's is a room it is shared
+	// with that the caller is in, or "".
 	RoomID string  `json:"room_id"`
 	Room   string  `json:"room"`
 	Team   *string `json:"team"`
@@ -547,6 +557,43 @@ func (s *Store) searchUnion(b *searchSQL, sc SearchScope, q SearchQuery, tsq str
 		WHERE x.asset_id = s.id AND fmm.deleted_at IS NULL ORDER BY fmm.created_at LIMIT 1) fm ON true
 	WHERE s.room_id = ANY(`+rooms()+`::uuid[]) AND s.status = 'ready' AND r.status = 'active'`+match("s.search", "simple")+common("s", "created_at"))
 	}
+	// Artifacts the caller may see (0078). in: and team: keep those shared
+	// with that room, or that team or one of its rooms; the room shown is
+	// one it is shared with that the caller is in. from: is who made it;
+	// dates are when it was last updated.
+	if (all || want[KindArtifact]) && !q.HasFile && sc.ArtifactMember != "" {
+		member, person := b.arg(sc.ArtifactMember)+"::uuid", b.arg(sc.ArtifactPerson)+"::uuid"
+		var w []string
+		if from != "" {
+			w = append(w, `lower(a.handle) = `+from)
+		}
+		inRoom := ""
+		if room != "" {
+			inRoom = ` AND (r.slug = ` + room + ` OR r.id::text = ` + room + `)`
+			w = append(w, `ar.id IS NOT NULL`)
+		}
+		if team != "" {
+			w = append(w, artifactInTeam(member, team))
+		}
+		if after != "" {
+			w = append(w, `x.updated_at >= `+after)
+		}
+		if before != "" {
+			w = append(w, `x.updated_at < `+before)
+		}
+		cond := ""
+		if len(w) > 0 {
+			cond = " AND " + strings.Join(w, " AND ")
+		}
+		branches = append(branches, `SELECT 'artifact' AS kind, x.id, ar.id AS room_id, ar.slug AS room, ar.team, NULL::uuid AS message_id, NULL::uuid AS thread_id, 0::bigint AS seq, `+author+`,
+	x.title, ''::text AS status, false AS pinned,
+	CASE WHEN x.description = '' THEN x.title ELSE x.description END AS doc, 'english' AS cfg, `+rank("x.search", "english")+` AS rank, x.updated_at AS created_at, ''::text AS content_type, 0::bigint AS size
+	FROM artifacts x JOIN members a ON a.id = x.created_by
+	LEFT JOIN LATERAL (SELECT r.id, r.slug, rt.slug AS team FROM artifact_grants g JOIN rooms r ON r.id = g.room_id AND r.status = 'active'
+		LEFT JOIN teams rt ON rt.id = r.team_id
+		WHERE g.artifact_id = x.id AND r.id = ANY(`+rooms()+`::uuid[])`+inRoom+` ORDER BY g.created_at, r.slug LIMIT 1) ar ON true
+	WHERE (`+artifactRoleExpr(member, person)+`) IS NOT NULL`+match("x.search", "english")+cond)
+	}
 	if len(branches) == 0 {
 		return ""
 	}
@@ -578,7 +625,7 @@ func (s *Store) Search(ctx context.Context, sc SearchScope, q SearchQuery, o Sea
 	if q.Empty() {
 		return page, ErrBadSearch{"search for some words, or use a filter such as from:@handle"}
 	}
-	if len(sc.RoomIDs) == 0 && len(sc.TeamIDs) == 0 {
+	if len(sc.RoomIDs) == 0 && len(sc.TeamIDs) == 0 && sc.ArtifactMember == "" {
 		return page, nil
 	}
 	order := `created_at DESC, id`
@@ -598,7 +645,7 @@ func (s *Store) Search(ctx context.Context, sc SearchScope, q SearchQuery, o Sea
 	if tsq != "" {
 		snippet = `ts_headline(cfg::regconfig, replace(doc, '<', chr(1)), ` + tsQueryExpr(q.Text, b.arg) + `, 'StartSel=' || chr(2) || ', StopSel=' || chr(3) || ', MaxWords=32, MinWords=12')`
 	}
-	sql := `SELECT kind, id, room_id, room, team, message_id, thread_id, seq, a_id, a_handle, a_name, a_avatar, a_kind, title, status, pinned,
+	sql := `SELECT kind, id, COALESCE(room_id::text, ''), COALESCE(room, ''), team, message_id, thread_id, seq, a_id, a_handle, a_name, a_avatar, a_kind, title, status, pinned,
 	` + snippet + `,
 	created_at, content_type, size
 	FROM (SELECT * FROM (` + union + `) u ORDER BY ` + order + ` LIMIT ` + lim + ` OFFSET ` + off + `) pg
@@ -640,7 +687,7 @@ func (s *Store) searchCounts(ctx context.Context, sc SearchScope, q SearchQuery,
 	if union == "" {
 		return nil, nil
 	}
-	rows, err := s.Pool.Query(ctx, `SELECT room_id, room, count(*) FROM (`+union+`) u
+	rows, err := s.Pool.Query(ctx, `SELECT room_id, room, count(*) FROM (`+union+`) u WHERE room_id IS NOT NULL
 		GROUP BY room_id, room ORDER BY count(*) DESC, room LIMIT 50`, b.args...)
 	if err != nil {
 		return nil, err

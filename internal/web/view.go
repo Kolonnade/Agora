@@ -297,6 +297,7 @@ type msgView struct {
 	Mentioned                         bool
 	Images                            []imageView
 	Files                             []fileView
+	Artifacts                         []artifactCard // cards for the artifacts it links to (0078), as the viewer may see them
 	Task                              *taskView
 	Replies                           string
 	LastReply                         string
@@ -459,6 +460,7 @@ func ago(t, now time.Time) string {
 // --- building message views ---
 
 type msgBuilder struct {
+	ctx      context.Context
 	u        *UI
 	v        *viewer
 	rc       *roomContext
@@ -469,10 +471,12 @@ type msgBuilder struct {
 	lastRead int64  // seq of the last message read; -1 disables the New line
 	newDone  bool
 	hit      string // id of the message a search result opened at
+	// cards keeps each linked artifact's card for the viewer (0078).
+	cards map[string]artifactCard
 }
 
-func (u *UI) newMsgBuilder(v *viewer, rc *roomContext, inThread bool) *msgBuilder {
-	return &msgBuilder{u: u, v: v, rc: rc, inThread: inThread, lastRead: -1}
+func (u *UI) newMsgBuilder(ctx context.Context, v *viewer, rc *roomContext, inThread bool) *msgBuilder {
+	return &msgBuilder{ctx: ctx, u: u, v: v, rc: rc, inThread: inThread, lastRead: -1, cards: map[string]artifactCard{}}
 }
 
 func (b *msgBuilder) build(m store.Message) msgView {
@@ -530,6 +534,7 @@ func (b *msgBuilder) build(m store.Message) msgView {
 	}
 	if !m.Deleted {
 		mv.HTML = MarkdownWith(m.Body, v.M.Handle, rc.Agents)
+		mv.Artifacts = b.u.artifactCards(b.ctx, v, m.Body, b.cards)
 		for _, h := range m.Mentions {
 			if h == strings.ToLower(v.M.Handle) {
 				mv.Mentioned = true

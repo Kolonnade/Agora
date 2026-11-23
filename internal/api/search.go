@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/Kolonnade/Agora/internal/authz"
 	"github.com/Kolonnade/Agora/internal/store"
 )
 
@@ -114,6 +115,11 @@ func (a *API) search(w http.ResponseWriter, r *http.Request) {
 	if sc.TeamIDs, err = a.visibleTeams(ctx, p); err != nil {
 		a.fail(w, r, err)
 		return
+	}
+	// Artifacts the caller can open (0078), as ArtifactAccessFor decides:
+	// with artifacts:read, and never through a key limited to rooms.
+	if p.Has(authz.ArtifactsRead) && !(p.IsKey() && p.RoomIDs != nil) {
+		sc.ArtifactMember, sc.ArtifactPerson = p.MemberID, p.Person()
 	}
 	page, err := a.st.Search(ctx, sc, q, store.SearchOptions{Cursor: qs.Get("cursor"), Limit: int(qint(r, "limit")), Counts: qs.Get("counts") == "1" || qs.Get("counts") == "true"})
 	if err != nil {

@@ -1045,7 +1045,7 @@ const helpSearch = `usage: kolo search <query ...> [--room r] [--json]
 
 Search messages, thread replies, tasks, pinned notes and file names in your
 rooms and teams. Word beginnings match; quotes, -exclusions and OR work, and
-so do from:@handle in:#room team:slug has:file is:message|reply|task|pin|file
+so do from:@handle in:#room team:slug has:file is:message|reply|task|pin|file|artifact
 after:YYYY-MM-DD before:YYYY-MM-DD.
 `
 

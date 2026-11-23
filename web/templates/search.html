@@ -69,14 +69,14 @@
                 <span class="tag search-kind search-kind-{{.Kind}}">{{.KindLabel}}</span>
                 {{if .Status}}<span class="pill pill-{{.Status}}">{{.Status}}</span>{{end}}
                 {{if .Pinned}}<span class="msg-pinned">{{icon "pin"}}pinned</span>{{end}}
-                <span class="mono">#{{.Room}}</span>
+                {{if .Room}}<span class="mono">#{{.Room}}</span>{{end}}
                 <span><strong>{{.Author}}</strong>{{if .Agent}} <span class="via">{{icon "agent"}}agent</span>{{end}}</span>
                 <time class="msg-time" datetime="{{.TimeISO}}" title="{{.TimeTitle}}">{{.Time}}</time>
               </div>
-              <a class="search-hit-link" href="{{.URL}}">{{if .Title}}<span class="search-hit-title">{{if eq .Kind "file"}}{{icon "file"}}{{end}}{{.Title}}</span>{{if .FileMeta}} <span class="text-faint text-sm">{{.FileMeta}}</span>{{end}}{{end}}{{if .Snippet}}<span class="search-snippet">{{.Snippet}}</span>{{end}}</a>
+              <a class="search-hit-link" href="{{.URL}}">{{if .Title}}<span class="search-hit-title">{{if eq .Kind "file"}}{{icon "file"}}{{else if eq .Kind "artifact"}}{{icon "grid"}}{{end}}{{.Title}}</span>{{if .FileMeta}} <span class="text-faint text-sm">{{.FileMeta}}</span>{{end}}{{end}}{{if .Snippet}}<span class="search-snippet">{{.Snippet}}</span>{{end}}</a>
             </li>
             {{end}}
-          </ol>{{else}}<div class="card card-body"><p class="text-muted">No messages, tasks, notes or files match. Try fewer words, the start of a word, or remove a filter.</p></div>{{end}}
+          </ol>{{else}}<div class="card card-body"><p class="text-muted">No messages, tasks, notes, files or artifacts match. Try fewer words, the start of a word, or remove a filter.</p></div>{{end}}
           {{if or .Next .First}}<nav class="row search-pages" aria-label="Pages">
             {{if .First}}<a class="btn btn-sm" href="{{.First}}">First page</a>{{end}}
             {{if .Next}}<a class="btn btn-sm" href="{{.Next}}">Next page</a>{{end}}
@@ -84,7 +84,7 @@
         </section>
       </div>
       {{end}}{{else}}<div class="card card-body stack-sm">
-        <p class="text-muted measure">Search messages, thread replies, tasks (titles, descriptions and status notes), pinned notes and file names in every room and team you're in. The start of a word is enough: <code>deplo</code> finds "deploying".</p>
+        <p class="text-muted measure">Search messages, thread replies, tasks (titles, descriptions and status notes), pinned notes and file names in every room and team you're in, and the titles and descriptions of the artifacts you can open. The start of a word is enough: <code>deplo</code> finds "deploying".</p>
       </div>{{end}}{{end}}
     </div>
   </div>

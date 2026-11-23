@@ -243,7 +243,7 @@ func (u *UI) room(w http.ResponseWriter, r *http.Request, v *viewer, threadID, c
 	// latest: the page ends at the room's newest message.
 	latest := before == 0 && !newer
 	base := roomURL(rm.Slug)
-	b := u.newMsgBuilder(v, rc, false)
+	b := u.newMsgBuilder(r.Context(), v, rc, false)
 	b.next = base
 	b.hit = at
 	if latest && !around {
@@ -349,7 +349,7 @@ func (u *UI) thread(r *http.Request, v *viewer, rc *roomContext, id string) (*th
 		}
 	}
 	base := roomURL(rc.Room.Slug)
-	b := u.newMsgBuilder(v, rc, true)
+	b := u.newMsgBuilder(r.Context(), v, rc, true)
 	b.panel = true
 	b.next = base + "/t/" + root.ID
 	b.hit = hit
@@ -422,7 +422,7 @@ func (u *UI) messagePartial(w http.ResponseWriter, r *http.Request, v *viewer) {
 	}
 	q := r.URL.Query()
 	inThread := q.Get("in") == "thread"
-	b := u.newMsgBuilder(v, rc, inThread)
+	b := u.newMsgBuilder(r.Context(), v, rc, inThread)
 	b.panel = inThread
 	b.next = localNext(q.Get("next"), roomURL(rc.Room.Slug))
 	b.lastDay = q.Get("after_day")
@@ -505,11 +505,11 @@ func (u *UI) messagesPartial(w http.ResponseWriter, r *http.Request, v *viewer) 
 			http.NotFound(w, r)
 			return
 		}
-		b = u.newMsgBuilder(v, rc, true)
+		b = u.newMsgBuilder(r.Context(), v, rc, true)
 		b.panel = true
 		b.next = base + "/t/" + root.ID
 	} else {
-		b = u.newMsgBuilder(v, rc, false)
+		b = u.newMsgBuilder(r.Context(), v, rc, false)
 		b.next = base
 	}
 	msgs, err := u.st.ListMessages(r.Context(), rc.Room.ID, store.ListOptions{ThreadID: threadID, Before: before, Limit: pageSize})

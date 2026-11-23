@@ -90,6 +90,7 @@
         {{range .Images}}<a class="attach-image" href="{{.Href}}" target="_blank" rel="noopener"><img src="{{.Src}}" width="{{.Width}}" height="{{.Height}}" alt="{{.Alt}}" loading="lazy"><span class="attach-image-caption">{{.Caption}}</span></a>
         {{end}}{{range .Files}}<a class="file-chip" href="{{.Href}}" download><span class="file-chip-icon">{{icon "file"}}</span><span class="file-chip-main"><span class="file-chip-name">{{.Name}}</span><span class="file-chip-meta">{{.Meta}}</span></span></a>
         {{end}}</div>{{end}}
+      {{if .Artifacts}}<div class="artifact-cards">{{range .Artifacts}}{{template "artifact-card" .}}{{end}}</div>{{end}}
       {{with .Task}}{{template "task-card" .}}{{end}}
       {{if and .Replies (not .Panel)}}<a class="msg-thread" href="{{.ThreadURL}}">{{icon "reply"}}{{.Replies}}<span class="msg-thread-meta">{{.LastReply}}</span></a>{{end}}
     </div>
@@ -100,6 +101,16 @@
       <a class="icon-btn" href="{{.LinkURL}}" data-copy-link aria-label="Copy link to this message" title="Copy link">{{icon "link"}}</a>
     </div>
   </li>{{end}}{{end}}
+
+{{/* An artifact a message links to (0078). One the viewer can't open, or
+   that doesn't exist, is the same neutral card, with nothing about it. */}}
+{{define "artifact-card"}}{{if .Allowed}}<a class="artifact-card" href="{{.URL}}" data-artifact-card="{{.ID}}">
+          <span class="artifact-card-icon">{{icon "grid"}}</span>
+          <span class="artifact-card-main"><span class="artifact-card-title">{{.Title}}</span>{{if .Description}}<span class="artifact-card-desc">{{.Description}}</span>{{end}}<span class="artifact-card-meta">Artifact · {{.Owner}} · updated <time datetime="{{.UpdatedISO}}" title="{{.UpdatedTitle}}">{{.Updated}}</time></span></span>
+        </a>{{else}}<div class="artifact-card is-locked" data-artifact-card="{{.ID}}" data-artifact-locked>
+          <span class="artifact-card-icon">{{icon "lock"}}</span>
+          <span class="artifact-card-main"><span class="artifact-card-title">An artifact</span><span class="artifact-card-meta">You can't open it · request access from whoever shared it</span></span>
+        </div>{{end}}{{end}}
 
 {{define "task-card"}}<div class="task-card" data-task-id="{{.ID}}">
         <div class="task-card-head">

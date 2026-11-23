@@ -70,7 +70,7 @@ type searchRow struct {
 }
 
 var kindLabels = map[string]string{
-	store.KindMessage: "Message", store.KindReply: "Reply", store.KindTask: "Task", store.KindPin: "Note", store.KindFile: "File",
+	store.KindMessage: "Message", store.KindReply: "Reply", store.KindTask: "Task", store.KindPin: "Note", store.KindFile: "File", store.KindArtifact: "Artifact",
 }
 
 // highlight escapes a snippet and marks its matches.
@@ -408,6 +408,7 @@ func (u *UI) runSearch(r *http.Request, v *viewer, d *searchData, qs url.Values,
 	if sc.TeamIDs, err = u.st.TeamIDsFor(ctx, v.M.ID); err != nil {
 		return err
 	}
+	sc.ArtifactMember, sc.ArtifactPerson = v.M.ID, v.person()
 	inRoom := map[string]bool{}
 	for _, rm := range rooms {
 		inRoom[rm.ID] = true
@@ -436,7 +437,7 @@ func (u *UI) runSearch(r *http.Request, v *viewer, d *searchData, qs url.Values,
 			row.FileMeta = humanSize(res.Size)
 			row.Snippet = ""
 		}
-		if res.Kind == store.KindTask && res.Snippet == res.Title {
+		if (res.Kind == store.KindTask || res.Kind == store.KindArtifact) && res.Snippet == res.Title {
 			row.Snippet = ""
 		}
 		d.Results = append(d.Results, row)
@@ -470,10 +471,13 @@ func (u *UI) runSearch(r *http.Request, v *viewer, d *searchData, qs url.Values,
 // resultURL opens a result where it lives: a message in its room, scrolled
 // to it among its neighbours; a reply in its thread; a task in its thread
 // (or its team's page, when the viewer is not in the task's room); a note
-// on the Pins tab; a file at the message it is attached to.
+// on the Pins tab; a file at the message it is attached to; an artifact
+// at its page.
 func resultURL(res store.SearchResult, inRoom bool) string {
 	base := roomURL(res.Room)
 	switch {
+	case res.Kind == store.KindArtifact:
+		return "/a/" + url.PathEscape(res.ID)
 	case res.Kind == store.KindPin:
 		return base + "/pins#pin-" + url.PathEscape(res.ID)
 	case res.Kind == store.KindTask && !inRoom:

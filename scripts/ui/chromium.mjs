@@ -5,7 +5,8 @@
 //   desktop  open rooms from the sidebar, type, send, see the message;
 //            publish an artifact and check its frame is sandboxed (0075);
 //            share it with a room: a member opens it, an outsider can't (0076);
-//            it loads a script from an allowed CDN, not from elsewhere (0085)
+//            it loads a script from an allowed CDN, not from elsewhere (0085);
+//            a message linking to it shows its card; the sidebar opens /a (0078)
 //   phone    open a room from the menu, type, send; the page fits the
 //            screen; a stand-in on-screen keyboard (0072)
 //
@@ -395,6 +396,26 @@ try {
     'a script from ajax.googleapis.com (not on the list) is blocked by the CSP', rep);
   check(rep && rep.fetch === 'blocked' && blocked.some(v => v.startsWith('connect-src')), 'the page still cannot fetch from the CDN (connect-src)', rep);
   await shot('desktop-artifact-cdn');
+
+  // ---- artifact cards and the Artifacts page (0078) ---------------------------
+  console.log('desktop: a message linking to the artifact shows its card; the sidebar opens the Artifacts page');
+  const artTitle = `UI artifact ${stamp}`;
+  await go(`/r/${BUSY.slug}`);
+  check(await atPath(`/r/${BUSY.slug}`), `#${BUSY.slug} opens`, await ev('location.pathname'));
+  const cardText = `the page ${stamp}: ${BASE}/a/${artId}`;
+  r = await sendMessage(cardText);
+  check(r.shown, 'the message with the artifact link appears', r);
+  const cardIn = `(() => { const li = [...document.querySelectorAll('[data-main-list] > li')].find(li => li.textContent.includes(${JSON.stringify(`the page ${stamp}`)}));
+    const c = li && li.querySelector('a.artifact-card[data-artifact-card="${artId}"] .artifact-card-title'); return c && c.textContent; })()`;
+  check(await waitFor(cardIn, 8000) === artTitle, 'the live message shows the artifact\'s card with its title', await ev(cardIn));
+  await go(`/r/${BUSY.slug}`);
+  check(await waitFor(cardIn, 8000) === artTitle, 'after a reload, the card is still there', await ev(cardIn));
+  await shot('desktop-artifact-card');
+  await press('a[data-side-artifacts]');
+  check(await waitFor(`location.pathname === '/a' && !!document.querySelector('[data-artifact-list]')`, 10000), 'the sidebar\'s Artifacts link opens /a', await ev('location.pathname'));
+  check(await waitFor(`(() => { const li = document.querySelector('[data-artifact="${artId}"]'); return !!li && li.textContent.includes(${JSON.stringify(artTitle)}); })()`),
+    'the Artifacts page lists the artifact', await ev(`(document.querySelector('[data-artifact-list]') || {}).textContent`));
+  await shot('desktop-artifacts-page');
 
   // ---- phone -------------------------------------------------------------
   console.log('phone: open a room from the menu, type and send');

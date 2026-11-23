@@ -73,6 +73,7 @@
       <ul>
         <li><a class="side-link" href="/teams"{{if eq .Side.Section "teams"}} aria-current="page"{{end}}>{{icon "task"}}<span class="room-name">Teams</span></a></li>
         <li><a class="side-link" href="/agents"{{if eq .Side.Section "agents"}} aria-current="page"{{end}}>{{icon "agent"}}<span class="room-name">Agents</span></a></li>
+        <li><a class="side-link" href="/a"{{if eq .Side.Section "artifacts"}} aria-current="page"{{end}} data-side-artifacts>{{icon "grid"}}<span class="room-name">Artifacts</span></a></li>
         <li><a class="side-link" href="/settings/keys"{{if eq .Side.Section "keys"}} aria-current="page"{{end}}>{{icon "key"}}<span class="room-name">API keys</span></a></li>
         <li><a class="side-link" href="/settings/invites"{{if eq .Side.Section "invites"}} aria-current="page"{{end}}>{{icon "plus"}}<span class="room-name">Invites</span></a></li>
         <li><a class="side-link" href="/settings/activity"{{if eq .Side.Section "activity"}} aria-current="page"{{end}}>{{icon "clock"}}<span class="room-name">Activity</span></a></li>

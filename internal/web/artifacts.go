@@ -3,7 +3,7 @@ package web
 // Artifacts (0075): /a/new publishes one from a pasted page or uploaded
 // files, and /a/{id} shows one in a sandboxed frame with a form for a new
 // version. Both go through the REST API like every other change. The list
-// of artifacts and the cards in rooms are 0078.
+// of artifacts (/a) and the cards in rooms are in artifact_list.go (0078).
 
 import (
 	"encoding/base64"
@@ -17,7 +17,6 @@ import (
 	"strings"
 
 	"github.com/Kolonnade/Agora/internal/api"
-	"github.com/Kolonnade/Agora/internal/authz"
 	"github.com/Kolonnade/Agora/internal/store"
 )
 
@@ -181,7 +180,7 @@ func (u *UI) artifactFor(r *http.Request, v *viewer) (store.Artifact, api.Artifa
 	if err != nil {
 		return art, api.ArtifactAccess{}, err
 	}
-	acc, err := u.cfg.API.ArtifactAccessFor(r.Context(), &authz.Principal{MemberID: v.M.ID, Handle: v.M.Handle, OwnerID: v.M.OwnerID}, art)
+	acc, err := u.cfg.API.ArtifactAccessFor(r.Context(), v.principal(), art)
 	if err == nil && !acc.View {
 		err = store.ErrNotFound
 	}
