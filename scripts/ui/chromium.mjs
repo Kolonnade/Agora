@@ -416,6 +416,15 @@ try {
   await press('details[data-share] > summary');
   check(await waitFor(shareOpen, 3000), 'Share opens its panel, with a field to add people', null);
   await shot('desktop-artifact-share');
+  // A real click on the artifact itself, outside the panel, closes it
+  // (0095): the click lands where the frame is, which used to swallow it.
+  const outside = await ev(`(() => { const f = document.querySelector('[data-artifact-frame]').getBoundingClientRect(); return { x: f.left + 40, y: f.bottom - 40 }; })()`);
+  for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: outside.x, y: outside.y, button: 'left', clickCount: 1 });
+  check(await waitFor(`!document.querySelector('details[data-share][open]')`, 3000), 'clicking the artifact outside the Share panel closes it', null);
+  await press('details[data-share] > summary');
+  check(await waitFor(shareOpen, 3000), 'Share opens again', null);
+  await press('#share-member');
+  check(await ev(shareOpen), 'clicking inside the panel keeps it open', null);
   // Copy link: the page's short link.
   await press('details[data-share] [data-artifact-copy]');
   const artLink = await waitFor('navigator.clipboard.readText().then(t => t.includes("/a/") && t)', 3000);

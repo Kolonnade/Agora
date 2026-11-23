@@ -1914,6 +1914,11 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .viewer-pop > summary { list-style: none; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .viewer-pop > summary::-webkit-details-marker { display: none; }
 .viewer-pop[open] > summary { background: var(--bg-subtle); color: var(--text); }
+/* Clicking anywhere outside an open panel closes it (0095), the artifact's
+   frame included: a click inside a frame never reaches this page, so a
+   transparent layer over the window, below the panel, takes it instead.
+   The layer is the summary's, so a click on it toggles the panel shut. */
+.viewer-pop[open] > summary::before { content: ""; position: fixed; inset: 0; z-index: 39; cursor: default; }
 .pop-panel { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: min(440px, calc(100vw - 32px)); max-height: calc(100vh - 80px); overflow-y: auto; padding: var(--space-4); border: var(--border-w) solid var(--border); border-radius: var(--radius); background: var(--bg-panel); box-shadow: 0 8px 24px rgba(0, 0, 0, .22); color: var(--text); text-align: left; }
 @supports (height: 100dvh) { .pop-panel { max-height: calc(100dvh - 80px); } }
 .menu-panel { width: min(360px, calc(100vw - 32px)); }
