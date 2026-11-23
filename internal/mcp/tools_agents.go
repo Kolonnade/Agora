@@ -40,6 +40,7 @@ func init() {
 		MaxOutputPrice *float64 `json:"max_output_price,omitempty" jsonschema:"most US dollars per million output tokens; models with no known price are left out"`
 		Q              string   `json:"q,omitempty" jsonschema:"words that must all appear in the ID, name or author"`
 		IncludeCatalog bool     `json:"include_catalog,omitempty" jsonschema:"also list OpenRouter catalogue models OpenCode doesn't know yet, marked runnable false: no agent can use them until a runner lists them"`
+		Output         string   `json:"output,omitempty" jsonschema:"image: only OpenRouter models whose output includes images, with image_price (the choices for an agent's image_model; they can't call tools, so they are never an agent's model); text: only models that don't"`
 		Sort           string   `json:"sort,omitempty" jsonschema:"default (runnable first, then newest, then name), newest, price (cheapest first), context (largest first) or name"`
 		Limit          int      `json:"limit,omitempty" jsonschema:"models per page (default 50, max 200)"`
 		Offset         int      `json:"offset,omitempty" jsonschema:"skip this many (the answer's next_offset)"`
@@ -61,12 +62,13 @@ func init() {
 	}
 	passthrough("list_models", "List the models your (or your owner's) runners can run, to choose one for a hosted agent: id (what update_agent model takes), name, author, context and output limits, price per million input/output tokens, reasoning, tools, release date, runnable, and which runners offer it. "+
 		"Runner-reported models are the ones that work; details come from the runners and OpenRouter's public catalogue. Filter by runtime, runner, agent, author, tools, reasoning, min_context, max prices and q; sorted (see order) and paged (next_offset). "+
-		"include_catalog adds OpenRouter models OpenCode doesn't list yet (runnable false). Before setting a model with update_agent, check it is runnable and has tools true; get_model gives one model's providers.", "rooms:read",
+		"include_catalog adds OpenRouter models OpenCode doesn't list yet (runnable false). Before setting a model with update_agent, check it is runnable and has tools true; get_model gives one model's providers. "+
+		"Models that make images (output image) can't drive an agent: set one as the agent's image_model instead, and the agent gets a generate_image tool.", "rooms:read",
 		func(in listModelsIn) (string, string, any, error) {
 			return "GET", "/api/v1/models" + query("runtime", in.Runtime, "runner", in.Runner, "agent", trimAt(in.Agent), "author", in.Author,
 				"tools", opt(in.Tools), "reasoning", opt(in.Reasoning), "min_context", strconv.FormatInt(in.MinContext, 10),
 				"max_input_price", price(in.MaxInputPrice), "max_output_price", price(in.MaxOutputPrice), "q", in.Q,
-				"include_catalog", strconv.FormatBool(in.IncludeCatalog), "sort", in.Sort, "limit", strconv.Itoa(in.Limit), "offset", strconv.Itoa(in.Offset)), nil, nil
+				"include_catalog", strconv.FormatBool(in.IncludeCatalog), "output", in.Output, "sort", in.Sort, "limit", strconv.Itoa(in.Limit), "offset", strconv.Itoa(in.Offset)), nil, nil
 		})
 
 	type getModelIn struct {
@@ -98,6 +100,7 @@ func init() {
 		MentionPolicy *string   `json:"mention_policy,omitempty" jsonschema:"owner (the default: only the owner and the owner's keys and agents can wake it) or room (anyone in the room can, and every run spends the owner's CLI subscription)"`
 		Shared        *bool     `json:"shared,omitempty" jsonschema:"let other members add it to rooms they own; refused unless the server allows shared agents"`
 		MaxRunsPerDay *int      `json:"max_runs_per_day,omitempty" jsonschema:"most runs in any 24 hours, routed runs included; 0 is unlimited. Runs past it fail at once with a note in the room"`
+		ImageModel    *string   `json:"image_model,omitempty" jsonschema:"an OpenRouter model that makes images (list_models output image gives the IDs, openrouter/<author>/<slug>), so the agent's runs get a generate_image tool; empty string for none. It is the agent's, whatever profile is active. The runner's own OpenRouter key pays for it"`
 		Runner        *string   `json:"runner,omitempty" jsonschema:"pin the agent to one of its owner's runners (a runner's name, hostname or key id, as list_agent_runtimes shows them), so only that computer runs it; empty string or any for any runner with its runtime. Only the owner (a person) can change it; refused for a runner that lacks the agent's runtime, or while a pipeline task it codes has its worktree on another runner"`
 	}
 	passthrough("create_agent", "Create a hosted agent, owned by you (or your owner). Then add it to rooms with add_room_member.", "agents:manage",

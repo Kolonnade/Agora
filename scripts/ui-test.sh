@@ -34,7 +34,7 @@ mkdir -p "$OUT"
 say()  { printf '==> %s\n' "$*"; }
 fail() { printf '!! %s\n' "$*" >&2; exit 1; }
 
-FWD_PID="" TART_PID="" LEASE_ID="" VM_UP=0 DB_MADE=0
+FWD_PID="" TART_PID="" LEASE_ID="" VM_UP=0 DB_MADE=0 OR_PID=""
 cleanup() {
     local rc=$?
     trap - EXIT INT TERM
@@ -45,6 +45,7 @@ cleanup() {
     fi
     [[ -n "$TART_PID" ]] && { kill "$TART_PID" 2>/dev/null || true; }
     [[ -n "$FWD_PID" ]] && { kill "$FWD_PID" 2>/dev/null || true; wait "$FWD_PID" 2>/dev/null || true; }
+    [[ -n "$OR_PID" ]] && { kill "$OR_PID" 2>/dev/null || true; wait "$OR_PID" 2>/dev/null || true; }
     [[ -f "$WORK/agora.pid" ]] && { kill "$(cat "$WORK/agora.pid")" 2>/dev/null || true; sleep 0.3; }
     (( DB_MADE )) && { dropdb --if-exists "$DB" >/dev/null 2>&1 || true; }
     cp "$WORK/agora.log" "$OUT/agora.log" 2>/dev/null || true
@@ -98,6 +99,15 @@ fi
 
 PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 BASE="http://localhost:$PORT"
+# A stand-in for OpenRouter's public catalogue (0094, 0096), so the tests
+# never reach openrouter.ai: GET /api/v1/models serves a fixture with image
+# models for the agent form's Image model picker.
+OR_PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+mkdir -p "$WORK/openrouter/api/v1"
+cp "$ROOT/scripts/ui/openrouter-models.json" "$WORK/openrouter/api/v1/models"
+python3 -m http.server --bind 127.0.0.1 --directory "$WORK/openrouter" "$OR_PORT" > "$WORK/openrouter.log" 2>&1 &
+OR_PID=$!
+for _ in $(seq 1 50); do curl -fs "http://127.0.0.1:$OR_PORT/api/v1/models" >/dev/null 2>&1 && break; sleep 0.1; done
 say "Agora from the working tree on $BASE (database $DB)"
 # Real versions (not "dev"), so the stale-tab check (0080) is on; the
 # "-next" build is what scripts/ui/redeploy.sh switches to mid-test.
@@ -119,6 +129,7 @@ PORTIKO_REGISTRATION=open
 PORTIKO_TEST_MAIL_DOMAINS=example.test
 STORAGE_DIR=$WORK/storage
 SIGNUP=open
+OPENROUTER_URL=http://127.0.0.1:$OR_PORT/api/v1
 EOF
 ( set -a; . "$WORK/env"; set +a; exec "$WORK/agora" serve ) > "$WORK/agora.log" 2>&1 &
 echo $! > "$WORK/agora.pid"

@@ -55,6 +55,10 @@ type ModelEntry struct {
 	OpenRouterID string `json:"openrouter_id,omitempty"`
 	// Stale: a runner reported its last good list (it couldn't list now).
 	Stale bool `json:"models_stale,omitempty"`
+	// Image: the model's output includes images, so it can be an agent's
+	// image_model (0096); ImagePrice is OpenRouter's price for images.
+	Image      bool                   `json:"image,omitempty"`
+	ImagePrice *openrouter.ImagePrice `json:"image_price,omitempty"`
 }
 
 // ModelDetail is GET /api/v1/models/{id}: an entry with OpenRouter's
@@ -93,6 +97,7 @@ type modelQuery struct {
 	minContext                        int64
 	maxIn, maxOut                     *float64
 	catalog                           bool
+	output                            string
 	sort                              string
 	limit, offset                     int
 }
@@ -106,6 +111,11 @@ func parseModelQuery(r *http.Request) (modelQuery, string) {
 		if _, ok := runtimeByID(mq.runtime); !ok {
 			return mq, "runtime must be claude, codex or opencode"
 		}
+	}
+	switch mq.output = strings.ToLower(strings.TrimSpace(v.Get("output"))); mq.output {
+	case "", "image", "text":
+	default:
+		return mq, "output must be image (models that make images, for an agent's image_model) or text"
 	}
 	if _, ok := modelSorts[mq.sort]; !ok {
 		return mq, "sort must be default, newest, price, context or name"
@@ -327,6 +337,28 @@ func (a *API) modelEntries(ctx context.Context, runners []store.Runner, mq model
 	return out, catalog, warning
 }
 
+// imageModelEntries lists OpenRouter's catalogue models whose output
+// includes images (0096): the choices for an agent's image_model. No runner
+// needs to report them, since kolo calls OpenRouter for them itself; they
+// are not runnable as an agent's model.
+func (a *API) imageModelEntries(ctx context.Context) ([]ModelEntry, string) {
+	cat, st, err := a.openRouter.Models(ctx)
+	if err != nil {
+		return nil, err.Error() + ": the image models can't be listed now; image_model still takes an openrouter/<author>/<slug> ID"
+	}
+	var out []ModelEntry
+	for _, m := range cat {
+		if !m.Images() {
+			continue
+		}
+		e := ModelEntry{ID: imageModelPrefix + m.ID, Provider: "openrouter", Author: strings.TrimPrefix(strings.SplitN(m.ID, "/", 2)[0], "~"),
+			OpenRouterID: m.ID, Source: "catalog", Runners: []ModelRunner{}}
+		fillFromCatalog(&e, m)
+		out = append(out, e)
+	}
+	return out, st.Warning
+}
+
 // fillFromCatalog adds what a runner didn't say. The runner's details win:
 // they are what its OpenCode uses.
 func fillFromCatalog(e *ModelEntry, m openrouter.Model) {
@@ -346,12 +378,16 @@ func fillFromCatalog(e *ModelEntry, m openrouter.Model) {
 		e.Reasoning = boolPtr(m.Reasoning())
 	}
 	e.Tools = boolPtr(m.Tools())
+	e.Image, e.ImagePrice = m.Images(), m.ImagePrice
 	if e.Released == "" && m.Created > 0 {
 		e.Released = time.Unix(m.Created, 0).UTC().Format(time.DateOnly)
 	}
 }
 
 func (mq modelQuery) match(e ModelEntry) bool {
+	if (mq.output == "image" && !e.Image) || (mq.output == "text" && e.Image) {
+		return false
+	}
 	if mq.author != "" && !strings.EqualFold(e.Author, mq.author) && !strings.EqualFold(e.Provider, mq.author) {
 		return false
 	}
@@ -434,7 +470,13 @@ func (a *API) listModels(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", msg)
 		return
 	}
-	entries, _, warning := a.modelEntries(r.Context(), runners, mq)
+	var entries []ModelEntry
+	var warning string
+	if mq.output == "image" {
+		entries, warning = a.imageModelEntries(r.Context())
+	} else {
+		entries, _, warning = a.modelEntries(r.Context(), runners, mq)
+	}
 	matched := []ModelEntry{}
 	for _, e := range entries {
 		if mq.match(e) {

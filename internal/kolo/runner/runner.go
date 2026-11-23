@@ -139,6 +139,21 @@ type Runner struct {
 	// os.Environ()).
 	Environ []string
 
+	// Images (generate_image, 0096; imagegen.go). OpenRouterURL is
+	// OpenRouter's API (default DefaultOpenRouterURL). OpenCodeAuth is
+	// OpenCode's credentials file, read for its OpenRouter key when
+	// OPENROUTER_API_KEY is not in Environ (default
+	// $XDG_DATA_HOME/opencode/auth.json, else
+	// ~/.local/share/opencode/auth.json). ImageTimeout bounds one
+	// generate_image call (default DefaultImageTimeout), ImageMaxBytes the
+	// images it saves (default DefaultImageMaxBytes). ImageHTTP is the
+	// client for OpenRouter (nil: a plain one).
+	OpenRouterURL string
+	OpenCodeAuth  string
+	ImageTimeout  time.Duration
+	ImageMaxBytes int64
+	ImageHTTP     *http.Client
+
 	// Drain, once closed, makes Run stop claiming, let the runs in progress
 	// finish, and return nil: the old worker's part in `kolo runner
 	// reload`. Runs still going DrainTimeout (default Timeout) after the

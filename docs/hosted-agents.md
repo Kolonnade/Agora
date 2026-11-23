@@ -129,7 +129,7 @@ New hosted agents also get **`artifacts:read` and `artifacts:write`**: they publ
   "id": "…", "handle": "elliot", "name": "Elliot", "avatar": "/api/v1/members/…/avatar?v=2",
   "status": "active", "kind": "agent",
   "owner": {"id": "…", "handle": "brennan", "name": "Brennan"},
-  "runtime": "claude", "model": "claude-opus-5-5", "effort": "", "role": "Top engineer: code, bugs, tests, builds…", "instructions": "…",
+  "runtime": "claude", "model": "claude-opus-5-5", "effort": "", "image_model": "", "role": "Top engineer: code, bugs, tests, builds…", "instructions": "…",
   "scopes": ["rooms:read", "messages:write", "tasks:write", "assets:read", "assets:write", "artifacts:read", "artifacts:write", "agents:avatar"],
   "access": "workspace", "mention_policy": "owner", "shared": false, "max_runs_per_day": 20, "runs_today": 3,
   "rooms": [{"id": "…", "slug": "studio", "name": "Studio"}],
@@ -154,6 +154,14 @@ An agent keeps up to 8 named **profiles**, each a runtime, model and effort, and
 - **Available**: a profile whose runtime no online runner of the owner's reports is `"available": false`, shown as *unavailable*. Switching to it is allowed; its runs wait for a runner, as an offline agent's do.
 - Every agent that existed before profiles has one, `A`, with its runtime, model and effort, and it is active; a new agent starts the same way. The active profile can't be removed.
 - Who may change them: as for the agent's other settings (its owner, the owner's agents with `agents:manage`, the admin). An agent may switch its own profile. Each switch is audited as `agent.profile.switch` (`@elliot: A → B (codex, gpt-5.5, high)`), and adding, changing and removing as `agent.profile.add`, `.update` and `.delete`; when an agent does it, the owner's Settings → Activity shows it too.
+
+### Image model
+
+An agent's optional **image model** (`image_model`, 0096) is an OpenRouter model whose output includes images, such as `openrouter/google/gemini-3.1-flash-image-preview`. Those models can't call tools, so they can't be an agent's `model`; as its image model, one gives the agent's runs a `generate_image` tool, whatever its runtime and profile.
+
+- **Set it** with `"image_model"` on `POST /api/v1/agents` or `PATCH /api/v1/agents/{agent}` (`""` removes it), MCP `create_agent` / `update_agent`, or **Image model** on the agent form. Who may: as for `model`. `openrouter/<author>/<slug>` (or a bare `author/slug`) is checked against OpenRouter's catalogue: it must be there with `image` among its output modalities (`400` otherwise). While the catalogue can't be read, any well-formed ID is taken.
+- **List the choices** with `GET /api/v1/models?output=image` (MCP `list_models` `output: "image"`): every catalogue model that makes images, with `image: true`, `price` per million tokens and `image_price` (`output_per_mtok`, `input_per_image`) as OpenRouter gives them. They need no runner and are `runnable: false` (not an agent's model).
+- **The run** carries it in `agent.image_model`. kolo's local MCP server then offers `generate_image {prompt, size?, count?, name?, room?}` ([kolo.md](kolo.md)): kolo calls OpenRouter's chat completions (`modalities: ["image","text"]`) itself with the runner's own OpenRouter key, and saves the images (PNG, or WebP or JPEG as given) in the run's outbox, or with `room` uploads them there and returns asset ids for a message or an artifact's `{"path", "asset"}` entry. It returns each file's path, type and size, and the cost and usage OpenRouter reports. The key never reaches Agora, the CLI's environment, the log, the tool's answer or the run's files.
 
 ### Runner pin
 

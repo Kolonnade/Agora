@@ -14,22 +14,26 @@ import (
 // Agent is a hosted agent: a member backed by a coding-agent CLI that a
 // runner runs on its owner's behalf.
 type Agent struct {
-	ID            string     `json:"id"`
-	Handle        string     `json:"handle"`
-	Name          string     `json:"name"`
-	Avatar        string     `json:"avatar"`
-	Status        string     `json:"status"`
-	Kind          string     `json:"kind"`
-	Owner         AgentOwner `json:"owner"`
-	Runtime       string     `json:"runtime"`
-	Model         string     `json:"model"`
-	Effort        string     `json:"effort"`
-	Role          string     `json:"role"`
-	Instructions  string     `json:"instructions"`
-	Scopes        []string   `json:"scopes"`
-	Access        string     `json:"access"`
-	MentionPolicy string     `json:"mention_policy"`
-	Shared        bool       `json:"shared"`
+	ID      string     `json:"id"`
+	Handle  string     `json:"handle"`
+	Name    string     `json:"name"`
+	Avatar  string     `json:"avatar"`
+	Status  string     `json:"status"`
+	Kind    string     `json:"kind"`
+	Owner   AgentOwner `json:"owner"`
+	Runtime string     `json:"runtime"`
+	Model   string     `json:"model"`
+	Effort  string     `json:"effort"`
+	// ImageModel is the OpenRouter model the agent makes images with
+	// (openrouter/<author>/<slug>; 0096), "" for none. It belongs to the
+	// agent, not to a profile.
+	ImageModel    string   `json:"image_model"`
+	Role          string   `json:"role"`
+	Instructions  string   `json:"instructions"`
+	Scopes        []string `json:"scopes"`
+	Access        string   `json:"access"`
+	MentionPolicy string   `json:"mention_policy"`
+	Shared        bool     `json:"shared"`
 	// MaxRunsPerDay bounds the runs started in any 24 hours; 0 is
 	// unlimited. RunsToday is how many of them count right now.
 	MaxRunsPerDay int         `json:"max_runs_per_day"`
@@ -116,7 +120,7 @@ func underLimitSQL(g string) string {
 
 var agentCols = `m.id, m.handle, m.name, ` + avatarExpr("m") + `, m.status, m.kind, o.id, o.handle, o.name,
 	g.runtime, g.model, g.effort, COALESCE(g.active_profile_id::text, ''), g.role, g.instructions, g.scopes, g.access, g.mention_policy, g.shared, g.max_runs_per_day, g.created_at, g.updated_at,
-	COALESCE(g.runner_key_id::text, ''), m.deleted_at`
+	COALESCE(g.runner_key_id::text, ''), m.deleted_at, g.image_model`
 
 const agentFrom = ` FROM agents g JOIN members m ON m.id = g.member_id JOIN members o ON o.id = m.owner_id`
 
@@ -124,7 +128,7 @@ func scanAgent(r pgx.Row) (Agent, error) {
 	var a Agent
 	err := r.Scan(&a.ID, &a.Handle, &a.Name, &a.Avatar, &a.Status, &a.Kind, &a.Owner.ID, &a.Owner.Handle, &a.Owner.Name,
 		&a.Runtime, &a.Model, &a.Effort, &a.ActiveProfileID, &a.Role, &a.Instructions, &a.Scopes, &a.Access, &a.MentionPolicy, &a.Shared, &a.MaxRunsPerDay, &a.CreatedAt, &a.UpdatedAt,
-		&a.PinKeyID, &a.DeletedAt)
+		&a.PinKeyID, &a.DeletedAt, &a.ImageModel)
 	a.Rooms = []AgentRoom{}
 	a.Profiles = []AgentProfile{}
 	return a, notFound(err)
@@ -219,6 +223,8 @@ type NewAgent struct {
 	MentionPolicy string
 	Shared        bool
 	MaxRunsPerDay int
+	// ImageModel is the agent's image model (0096), "" for none.
+	ImageModel string
 	// RunnerKeyID pins it to one of the owner's runners (0067); "" for any.
 	RunnerKeyID string
 }
@@ -242,8 +248,8 @@ func (s *Store) CreateAgent(ctx context.Context, n NewAgent) (Agent, error) {
 		if n.MentionPolicy == "" {
 			n.MentionPolicy = "owner"
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO agents (member_id, runtime, model, effort, instructions, scopes, access, mention_policy, shared, role, max_runs_per_day, runner_key_id)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, '')::uuid)`, id, n.Runtime, n.Model, n.Effort, n.Instructions, n.Scopes, n.Access, n.MentionPolicy, n.Shared, n.Role, n.MaxRunsPerDay, n.RunnerKeyID)
+		_, err = tx.Exec(ctx, `INSERT INTO agents (member_id, runtime, model, effort, instructions, scopes, access, mention_policy, shared, role, max_runs_per_day, runner_key_id, image_model)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, '')::uuid, $13)`, id, n.Runtime, n.Model, n.Effort, n.Instructions, n.Scopes, n.Access, n.MentionPolicy, n.Shared, n.Role, n.MaxRunsPerDay, n.RunnerKeyID, n.ImageModel)
 		if err != nil {
 			return err
 		}
@@ -307,6 +313,8 @@ type AgentPatch struct {
 	Shared        *bool
 	MaxRunsPerDay *int
 	Status        *string
+	// ImageModel sets the agent's image model (0096); "" removes it.
+	ImageModel *string
 	// ActiveProfile, the id of one of the agent's profiles, makes it the
 	// active one (0037). Runtime, Model and Effort then change that
 	// profile; without it, the profile active now.
@@ -348,8 +356,9 @@ func (s *Store) UpdateAgent(ctx context.Context, id string, p AgentPatch) (Agent
 			mention_policy = COALESCE($8, mention_policy), shared = COALESCE($9, shared), role = COALESCE($10, role),
 			max_runs_per_day = COALESCE($11, max_runs_per_day),
 			runner_key_id = CASE WHEN $12::text IS NULL THEN runner_key_id ELSE NULLIF($12::text, '')::uuid END,
+			image_model = COALESCE($13, image_model),
 			updated_at = now() WHERE member_id = $1`,
-			id, p.Runtime, p.Model, p.Effort, p.Instructions, scopes, p.Access, p.MentionPolicy, p.Shared, p.Role, p.MaxRunsPerDay, p.Runner)
+			id, p.Runtime, p.Model, p.Effort, p.Instructions, scopes, p.Access, p.MentionPolicy, p.Shared, p.Role, p.MaxRunsPerDay, p.Runner, p.ImageModel)
 		if err != nil {
 			return err
 		}

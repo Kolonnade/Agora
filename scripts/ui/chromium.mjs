@@ -16,7 +16,9 @@
 //            an avatar copied into an artifact renders in its frame, and the
 //            Agents page enables artifacts for agents without them (0090);
 //            OpenCode's model picker groups a runner's OpenRouter models by
-//            author with names and prices, and the filter matches names (0093)
+//            author with names and prices, and the filter matches names (0093);
+//            the Image model picker lists the fake catalogue's image models
+//            by author with prices, None by default, filterable, and saves (0096)
 //   phone    open a room from the menu, type, send; the page fits the
 //            screen; a stand-in on-screen keyboard (0072); the artifact
 //            viewer fills the screen below its bar, signed in and out (0092)
@@ -726,6 +728,55 @@ try {
   check(shown.length === 1 && shown[0].startsWith('Claude Fable Latest') && /^1 of \d+ models$/.test(pk.count || ''), 'the filter matches words of the name', { shown, count: pk.count });
   await shot('desktop-agent-models-filtered');
   await ev(`(() => { const m = document.querySelector('#agent-model'); m.size = 0; })()`);
+
+  // ---- the Image model picker (0096) ----------------------------------------
+  console.log('desktop: the Image model picker lists OpenRouter image models by author with prices');
+  // scripts/ui-test.sh serves a fake OpenRouter catalogue (OPENROUTER_URL):
+  // 17 models that make images, and two text models.
+  await go('/agents/new');
+  check(await waitFor(`!!document.querySelector('#agent-image-model')`), 'the new-agent form has an Image model select', null);
+  const imgPicker = () => ev(`(() => {
+    const m = document.querySelector('#agent-image-model');
+    const groups = [...m.querySelectorAll('optgroup')].map(g => ({ label: g.label, options: [...g.querySelectorAll('option')].map(o => o.textContent) }));
+    const f = document.querySelector('#agent-image-model-filter');
+    return { value: m.value, first: m.options[0] && m.options[0].textContent, groups, values: [...m.options].map(o => o.value),
+      label: (document.querySelector('label[for=agent-image-model]') || {}).textContent,
+      filter: !!f && !f.closest('[hidden]'), count: (f && f.parentNode.querySelector('.model-filter-count') || {}).textContent };
+  })()`);
+  let ip = await imgPicker();
+  check(ip.value === '' && ip.first === 'None' && /Image model/.test(ip.label || '') && /optional/.test(ip.label || ''), 'Image model is optional, None by default', ip);
+  const ilabels = ip.groups.map(g => g.label);
+  check(ilabels.includes('OpenRouter · google') && ilabels.includes('OpenRouter · openai') && ilabels.includes('OpenRouter · black-forest-labs'), 'image models are grouped by author', ilabels);
+  check(!ip.values.some(v => v.includes('deepseek') || v.includes('claude-fable')), 'text models are not offered as image models', ip.values);
+  const google = (ip.groups.find(g => g.label === 'OpenRouter · google') || {}).options || [];
+  check(google[0] === 'Gemini 3.1 Flash Lite Image — $0.1/$0.4 · images $20/M tok' && google[1] === 'Gemini 3.1 Flash Image — $0.3/$2.5 · images $30/M tok',
+    'each shows its name and prices, newest first', google);
+  check(ip.filter && ip.count === '17 models', 'the list gets a filter box', ip);
+  await ev(`(() => { const m = document.querySelector('#agent-image-model'); m.size = 12; m.scrollIntoView({ block: 'center' }); })()`);
+  await settle();
+  await shot('desktop-agent-image-models');
+  await press('#agent-image-model-filter');
+  await send('Input.insertText', { text: 'flash lite' });
+  await settle();
+  ip = await imgPicker();
+  const ishown = ip.groups.flatMap(g => g.options);
+  check(ishown.length === 1 && ishown[0].startsWith('Gemini 3.1 Flash Lite Image') && ip.count === '1 of 17 models', 'the filter matches words of the name', { ishown, count: ip.count });
+  await shot('desktop-agent-image-models-filtered');
+  // Choose it and create the agent: the agent page shows it selected.
+  const imgHandle = 'flyers' + stamp.slice(-5);
+  await ev(`(() => {
+    const m = document.querySelector('#agent-image-model'); m.size = 0;
+    m.value = 'openrouter/google/gemini-3.1-flash-lite-image'; m.dispatchEvent(new Event('change', { bubbles: true }));
+    document.querySelector('#agent-name').value = 'Flyers';
+    document.querySelector('#agent-handle').value = ${JSON.stringify(imgHandle)};
+  })()`);
+  await ev(`document.querySelector('[data-agent-form]').requestSubmit()`);
+  check(await waitFor(`location.pathname === ${JSON.stringify('/agents/' + imgHandle)} && document.readyState === 'complete'`, 10000), 'the agent is created', await ev('location.pathname'));
+  await waitFor(`!!document.querySelector('#agent-image-model')`);
+  ip = await imgPicker();
+  check(ip.value === 'openrouter/google/gemini-3.1-flash-lite-image', 'its page shows the image model selected', ip.value);
+  const saved = await ev(`fetch('/api/v1/agents/${imgHandle}').then(r => r.json()).then(j => j.agent.image_model)`);
+  check(saved === 'openrouter/google/gemini-3.1-flash-lite-image', 'the API has the image model', saved);
 
   // ---- avatars in an artifact (0090) ----------------------------------------
   console.log('desktop: an artifact with an avatar copied in by Agora shows the image');

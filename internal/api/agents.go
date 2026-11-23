@@ -18,6 +18,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/authz"
 	"github.com/Kolonnade/Agora/internal/avatar"
 	"github.com/Kolonnade/Agora/internal/keys"
+	"github.com/Kolonnade/Agora/internal/openrouter"
 	"github.com/Kolonnade/Agora/internal/store"
 )
 
@@ -161,6 +162,58 @@ type agentInput struct {
 	// Runner pins the agent to one of its owner's runners, by name,
 	// hostname or key id; "" or "any" for any of them (0067).
 	Runner *string `json:"runner"`
+	// ImageModel is the OpenRouter model the agent makes images with
+	// (0096): openrouter/<author>/<slug> (author/slug is taken too), or ""
+	// for none.
+	ImageModel *string `json:"image_model"`
+}
+
+// imageModelPrefix starts every image model ID.
+const imageModelPrefix = "openrouter/"
+
+// normImageModel trims an image model ID and adds openrouter/ to a bare
+// OpenRouter ID. It reports false for an ID that isn't
+// openrouter/<author>/<slug>.
+func normImageModel(id string) (string, bool) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return "", true
+	}
+	if !strings.HasPrefix(id, imageModelPrefix) {
+		id = imageModelPrefix + id
+	}
+	return id, len(id) <= 160 && openrouter.ValidID(strings.TrimPrefix(id, imageModelPrefix))
+}
+
+// errImageModelShape is the answer to an image_model that isn't an
+// OpenRouter model ID.
+const errImageModelShape = "image_model must be an OpenRouter model ID, openrouter/<author>/<slug> (list_models with output image lists them), or empty for none"
+
+// checkImageModel checks an image model against OpenRouter's catalogue:
+// it must be there, with images in its output. When the catalogue can't
+// be read, a well-formed ID is accepted. It returns a message for the
+// caller, or "".
+func (a *API) checkImageModel(ctx context.Context, id string) string {
+	if id == "" {
+		return ""
+	}
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cat, _, err := a.openRouter.Models(cctx)
+	if err != nil || len(cat) == 0 {
+		return ""
+	}
+	orID := strings.TrimPrefix(id, imageModelPrefix)
+	for _, m := range cat {
+		if m.ID != orID {
+			continue
+		}
+		if !m.Images() {
+			return "image_model: " + id + " doesn't make images (its output is " + strings.Join(m.OutputModes, ", ") + "); list_models with output image lists the models that do"
+		}
+		return ""
+	}
+	return "image_model: " + id + " is not in OpenRouter's catalogue; list_models with output image lists the image models"
 }
 
 // MaxRunsPerDay is the highest daily run limit an agent may have.
@@ -234,6 +287,13 @@ func (in *agentInput) check(runtime string) string {
 	if in.Status != nil && *in.Status != "active" && *in.Status != "disabled" {
 		return "status must be active or disabled"
 	}
+	if in.ImageModel != nil {
+		id, ok := normImageModel(*in.ImageModel)
+		if !ok {
+			return errImageModelShape
+		}
+		*in.ImageModel = id
+	}
 	return ""
 }
 
@@ -303,6 +363,12 @@ func (a *API) createAgent(w http.ResponseWriter, r *http.Request) {
 	if p.IsAgent() && !a.agentMayCreate(w, r, &in) {
 		return
 	}
+	if in.ImageModel != nil {
+		if msg := a.checkImageModel(r.Context(), *in.ImageModel); msg != "" {
+			bad(w, msg)
+			return
+		}
+	}
 	pin := ""
 	if in.Runner != nil && !pinAny(*in.Runner) {
 		if !mayPin(w, p, p.Person()) {
@@ -331,7 +397,7 @@ func (a *API) createAgent(w http.ResponseWriter, r *http.Request) {
 		OwnerID: p.Person(), Handle: *in.Handle, Name: name, Runtime: *in.Runtime,
 		Model: str(in.Model, ""), Effort: str(in.Effort, ""), Role: str(in.Role, ""), Instructions: str(in.Instructions, ""),
 		Scopes: scopes, Access: str(in.Access, "workspace"), MentionPolicy: str(in.MentionPolicy, "owner"), Shared: shared,
-		MaxRunsPerDay: intOr(in.MaxRunsPerDay, 0), RunnerKeyID: pin,
+		MaxRunsPerDay: intOr(in.MaxRunsPerDay, 0), RunnerKeyID: pin, ImageModel: str(in.ImageModel, ""),
 	})
 	if errors.Is(err, store.ErrConflict) {
 		writeErr(w, http.StatusConflict, "conflict", "the handle @"+*in.Handle+" is taken")
@@ -638,6 +704,12 @@ func (a *API) updateAgent(w http.ResponseWriter, r *http.Request) {
 	if principal(r).IsAgent() && !a.agentMayUpdate(w, r, ag, &in) {
 		return
 	}
+	if in.ImageModel != nil && *in.ImageModel != ag.ImageModel {
+		if msg := a.checkImageModel(r.Context(), *in.ImageModel); msg != "" {
+			bad(w, msg)
+			return
+		}
+	}
 	// The runner it runs on (0067): checked against the runtime it will
 	// have after this change.
 	var pin *string
@@ -687,7 +759,7 @@ func (a *API) updateAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	patch := store.AgentPatch{Name: in.Name, Handle: in.Handle, Runtime: in.Runtime, Model: in.Model, Effort: in.Effort, Role: in.Role,
 		Instructions: in.Instructions, Access: in.Access, MentionPolicy: in.MentionPolicy, Shared: in.Shared, MaxRunsPerDay: in.MaxRunsPerDay,
-		Status: in.Status, Runner: pin}
+		Status: in.Status, Runner: pin, ImageModel: in.ImageModel}
 	if switchTo != nil {
 		patch.ActiveProfile = &switchTo.ID
 	}

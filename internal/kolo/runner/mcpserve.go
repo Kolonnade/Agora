@@ -64,6 +64,10 @@ func (r *Runner) serveMCP(ctx context.Context, run *Run, files *runFiles) (*loca
 	if br := r.brokerFor(run); br != nil {
 		addBrokerTools(srv, br)
 	}
+	// An agent with an image model makes images through kolo (0096).
+	if strings.TrimSpace(run.Agent.ImageModel) != "" {
+		r.addGenerateImage(srv, run)
+	}
 	return startLocalMCP(srv, run.Token)
 }
 

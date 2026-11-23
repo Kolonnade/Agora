@@ -74,6 +74,15 @@ type Price struct {
 	Output float64 `json:"output"`
 }
 
+// ImagePrice is what OpenRouter charges for images, as it gives it
+// (0096): Output is US dollars per million image-output tokens
+// (pricing.image_output), Input US dollars per input image (pricing.image).
+// Either is nil when OpenRouter gives none.
+type ImagePrice struct {
+	Output *float64 `json:"output_per_mtok,omitempty"`
+	Input  *float64 `json:"input_per_image,omitempty"`
+}
+
 // Model is one entry of the catalogue.
 type Model struct {
 	// ID is OpenRouter's (anthropic/claude-sonnet-5.5, ~anthropic/claude-fable-latest);
@@ -82,18 +91,23 @@ type Model struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	// Created is when OpenRouter added it (Unix seconds).
-	Created       int64    `json:"created,omitempty"`
-	Context       int64    `json:"context,omitempty"`
-	Output        int64    `json:"output,omitempty"`
-	Price         *Price   `json:"price,omitempty"`
-	Parameters    []string `json:"supported_parameters,omitempty"`
-	InputModes    []string `json:"input_modalities,omitempty"`
-	OutputModes   []string `json:"output_modalities,omitempty"`
-	KnowledgeDate string   `json:"knowledge_cutoff,omitempty"`
+	Created int64  `json:"created,omitempty"`
+	Context int64  `json:"context,omitempty"`
+	Output  int64  `json:"output,omitempty"`
+	Price   *Price `json:"price,omitempty"`
+	// ImagePrice is set for a model with an image price (0096).
+	ImagePrice    *ImagePrice `json:"image_price,omitempty"`
+	Parameters    []string    `json:"supported_parameters,omitempty"`
+	InputModes    []string    `json:"input_modalities,omitempty"`
+	OutputModes   []string    `json:"output_modalities,omitempty"`
+	KnowledgeDate string      `json:"knowledge_cutoff,omitempty"`
 }
 
 // Tools reports whether the model takes tool definitions.
 func (m Model) Tools() bool { return has(m.Parameters, "tools") }
+
+// Images reports whether the model's output includes images (0096).
+func (m Model) Images() bool { return has(m.OutputModes, "image") }
 
 // Reasoning reports whether the model can reason (thinking tokens).
 func (m Model) Reasoning() bool { return has(m.Parameters, "reasoning") }
@@ -171,6 +185,9 @@ var (
 	slugRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$`)
 )
 
+// ValidID reports whether id is an OpenRouter model ID, author/slug (0096).
+func ValidID(id string) bool { return validID(id) }
+
 // validID reports whether id is author/slug as OpenRouter writes them.
 func validID(id string) bool {
 	author, slug, ok := strings.Cut(id, "/")
@@ -238,6 +255,29 @@ func present(raw json.RawMessage) json.RawMessage {
 type rawPricing struct {
 	Prompt     string `json:"prompt"`
 	Completion string `json:"completion"`
+	// Image is per input image; ImageOutput per image-output token (0096).
+	Image       string `json:"image"`
+	ImageOutput string `json:"image_output"`
+}
+
+// imagePrice reads the image prices, nil when there are none.
+func (p rawPricing) imagePrice() *ImagePrice {
+	num := func(s string) *float64 {
+		v, err := strconv.ParseFloat(s, 64)
+		if err != nil || v < 0 || math.IsInf(v, 0) || math.IsNaN(v) {
+			return nil
+		}
+		return &v
+	}
+	ip := &ImagePrice{Input: num(p.Image)}
+	if v := num(p.ImageOutput); v != nil {
+		perM := math.Round(*v*1e6*1e6) / 1e6
+		ip.Output = &perM
+	}
+	if ip.Input == nil && ip.Output == nil {
+		return nil
+	}
+	return ip
 }
 
 // price converts OpenRouter's per-token strings to dollars per million
@@ -273,7 +313,7 @@ type rawModel struct {
 
 func (m rawModel) model() Model {
 	out := Model{ID: m.ID, Name: m.Name, Description: m.Description, Created: max(m.Created, 0), Context: max(m.Context, 0),
-		Price: m.Pricing.price(), Parameters: m.Parameters, InputModes: m.Architecture.Input, OutputModes: m.Architecture.Output}
+		Price: m.Pricing.price(), ImagePrice: m.Pricing.imagePrice(), Parameters: m.Parameters, InputModes: m.Architecture.Input, OutputModes: m.Architecture.Output}
 	if out.Context == 0 {
 		out.Context = max(m.TopProvider.Context, 0)
 	}

@@ -93,6 +93,18 @@
           </div>
           <p class="hint">This is its first profile, A. Add others for other runtimes or models on its page, and switch between them.</p>{{end}}
 
+          <div class="field" data-image-field>
+            <label class="label" for="agent-image-model">Image model <span class="optional">(optional)</span></label>
+            <select class="select select-mono" id="agent-image-model" name="image_model" data-image-model aria-describedby="agent-image-model-hint{{if eq $f.Field "image_model"}} agent-image-model-error{{end}}"{{if eq $f.Field "image_model"}} aria-invalid="true"{{end}}>
+              <option value="">None</option>
+              {{with $f.CustomImageModel}}<option value="{{.}}" selected data-custom>{{.}} (custom)</option>{{end}}
+              {{template "model-options" $f.ImageGroups}}
+            </select>
+            <select hidden disabled aria-hidden="true" tabindex="-1" data-image-models>{{template "model-options" $f.ImageGroups}}</select>
+            <span class="hint" id="agent-image-model-hint">An OpenRouter model that makes images, for flyers, logos and pictures. With one, the agent gets a <code>generate_image</code> tool, whatever its runtime; your runner pays with its own OpenRouter key (<code>OPENROUTER_API_KEY</code>, or OpenCode's OpenRouter login on that computer), which never leaves it. Image models can't use tools, so one can't be the agent's model.{{with $f.ImageWarning}} {{.}}{{end}}</span>
+            {{if eq $f.Field "image_model"}}<span class="field-error" id="agent-image-model-error">{{$f.Error}}</span>{{end}}
+          </div>
+
           <div class="field">
             <label class="label" for="agent-instructions">Instructions <span class="optional">(optional)</span></label>
             <textarea class="textarea" id="agent-instructions" name="instructions" rows="6" maxlength="20000" placeholder="You are Elliot, a careful firmware engineer. Answer briefly, and attach diffs as files." aria-describedby="agent-instructions-hint{{if eq $f.Field "instructions"}} agent-instructions-error{{end}}"{{if eq $f.Field "instructions"}} aria-invalid="true"{{end}}>{{$f.Instructions}}</textarea>
@@ -177,6 +189,7 @@
             <dt>Runtime</dt><dd class="mono">{{.Agent.Runtime}}</dd>
             <dt>Model</dt><dd class="mono">{{.Agent.Model}}</dd>
             <dt>Effort</dt><dd class="mono">{{.Agent.Effort}}</dd>
+            {{with .Agent.ImageModel}}<dt>Image model</dt><dd class="mono">{{.}}</dd>{{end}}
             <dt>Access</dt><dd class="mono">{{.Access}}</dd>
             <dt>Wakes for</dt><dd>{{if eq .Policy "owner"}}Only its owner{{else}}Anyone in the room{{end}}</dd>
             <dt>Runs a day</dt><dd>{{if .Agent.MaxRunsPerDay}}{{.Agent.MaxRunsPerDay}}{{else}}No limit{{end}}</dd>

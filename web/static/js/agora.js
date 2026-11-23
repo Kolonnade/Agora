@@ -1109,6 +1109,83 @@
     each($$('[data-access]', form), function (r) { on(r, 'change', syncAccess); });
   });
 
+  // ── agent form: the image model picker (0096) ──────────────────────────
+  // OpenRouter's image models, grouped by author, filterable like the
+  // model picker: the visible select is rebuilt from the hidden
+  // [data-image-models] copy, keeping None, a custom value and the choice.
+  each($$('select[data-image-model]'), function (sel) {
+    var src = $('[data-image-models]', sel.parentNode);
+    if (!src) { return; }
+    var customOpt = $('option[data-custom]', sel);
+    var box = null, input = null, count = null, min = 15;
+
+    function ensureBox(total) {
+      if (box || total <= min) { return; }
+      box = d.createElement('div');
+      box.className = 'model-filter';
+      input = d.createElement('input');
+      input.type = 'search';
+      input.className = 'input input-mono';
+      input.id = sel.id + '-filter';
+      input.placeholder = 'Filter image models';
+      input.setAttribute('aria-label', 'Filter image models');
+      input.setAttribute('aria-controls', sel.id);
+      input.setAttribute('autocomplete', 'off');
+      input.setAttribute('autocapitalize', 'none');
+      input.setAttribute('autocorrect', 'off');
+      input.setAttribute('spellcheck', 'false');
+      count = d.createElement('span');
+      count.className = 'model-filter-count';
+      count.setAttribute('aria-live', 'polite');
+      box.appendChild(input);
+      box.appendChild(count);
+      sel.parentNode.insertBefore(box, sel);
+      on(input, 'input', function () { rebuild(input.value); });
+      on(input, 'keydown', function (e) {
+        if (e.key === 'Enter' || e.keyCode === 13) { e.preventDefault(); sel.focus(); }
+      });
+    }
+
+    function rebuild(q) {
+      var want = sel.value;
+      var first = sel.options[0];
+      while (first && first.nextSibling) { sel.removeChild(first.nextSibling); }
+      if (customOpt) { sel.appendChild(customOpt); }
+      q = (q || '').toLowerCase();
+      var words = q.split(/\s+/).filter(function (w) { return w !== ''; });
+      var total = 0, shown = 0;
+      each(src.children, function (c) {
+        var isGroup = c.tagName === 'OPTGROUP';
+        var group = null;
+        each(isGroup ? c.children : [c], function (o) {
+          total++;
+          var hay = (o.value + ' ' + o.textContent + ' ' + (isGroup ? c.label : '')).toLowerCase();
+          var match = words.every(function (w) { return hay.indexOf(w) !== -1; });
+          if (!match && o.value !== want) { return; }
+          if (isGroup && !group) {
+            group = d.createElement('optgroup');
+            group.label = c.label;
+            sel.appendChild(group);
+          }
+          var n = d.createElement('option');
+          n.value = o.value;
+          n.textContent = o.textContent;
+          if (o.title) { n.title = o.title; }
+          (group || sel).appendChild(n);
+          if (match) { shown++; }
+        });
+      });
+      sel.selectedIndex = 0;
+      each(sel.options, function (o, i) { if (o.value === want) { sel.selectedIndex = i; } });
+      ensureBox(total);
+      if (box) {
+        box.hidden = total <= min;
+        text(count, q ? shown + ' of ' + total + ' models' : total + ' models');
+      }
+    }
+    rebuild('');
+  });
+
   // ── handle check: say whether a handle is free while it is typed ───────
   // On Welcome and the profile (0046). The server checks again on save, so
   // this is only a hint; without script the form still works.

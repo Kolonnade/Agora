@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"math"
@@ -41,6 +42,7 @@ type apiAgent struct {
 	Model         string     `json:"model"`
 	Role          string     `json:"role"`
 	Effort        string     `json:"effort"`
+	ImageModel    string     `json:"image_model"`
 	Instructions  string     `json:"instructions"`
 	Scopes        []string   `json:"scopes"`
 	Access        string     `json:"access"`
@@ -228,6 +230,7 @@ func (u *UI) getAgent(r *http.Request, ref string) (apiAgent, apiResult) {
 type agentRow struct {
 	Handle, Name, Initials, AvatarURL string
 	Runtime, Model, Effort            string
+	ImageModel                        string // its image model (0096), "" for none
 	Role                              string
 	Status                            string
 	Disabled                          bool
@@ -255,7 +258,7 @@ type agentRow struct {
 
 func agentRowOf(a apiAgent, meID string) agentRow {
 	row := agentRow{Handle: a.Handle, Name: a.Name, Initials: initials(a.Name, a.Handle), AvatarURL: localAvatar(a.Avatar),
-		Runtime: a.Runtime, Model: orDefault(a.Model), Effort: orDefault(a.Effort), Role: a.Role, Status: a.Status, Disabled: a.Status != "" && a.Status != "active",
+		Runtime: a.Runtime, Model: orDefault(a.Model), Effort: orDefault(a.Effort), ImageModel: a.ImageModel, Role: a.Role, Status: a.Status, Disabled: a.Status != "" && a.Status != "active",
 		Rooms: a.Rooms, Owner: a.Owner.Handle, Mine: a.Owner.ID == meID, Shared: a.Shared, URL: "/agents/" + url.PathEscape(a.Handle),
 		MaxRunsPerDay: a.MaxRunsPerDay, RunsToday: a.RunsToday}
 	if row.Name == "" {
@@ -484,6 +487,18 @@ type agentForm struct {
 	Runners    []runnerOption
 	// RunnerWarning says the chosen runner lacks the agent's runtime.
 	RunnerWarning string
+
+	// ImageModel is the agent's image model (0096), "" for none.
+	// ImageGroups are OpenRouter's image models by author, with it
+	// selected; CustomImageModel keeps one the list doesn't have, and
+	// ImageWarning says why the list is missing. ShowImage: the form
+	// posted has the field, so saving sends it.
+	ImageModel       string
+	ImageGroups      []modelGroup
+	ImageCount       int
+	CustomImageModel string
+	ImageWarning     string
+	ShowImage        bool
 }
 
 // runnerOption is one of the owner's runners in the form's "Run on" list.
@@ -701,7 +716,7 @@ func (f *agentForm) fill(rs []runtimeInfo) {
 }
 
 func formOfAgent(a apiAgent) agentForm {
-	f := agentForm{Handle: a.Handle, Name: a.Name, NewHandle: a.Handle, Role: a.Role, Runtime: a.Runtime, Model: a.Model, Effort: a.Effort,
+	f := agentForm{Handle: a.Handle, Name: a.Name, NewHandle: a.Handle, Role: a.Role, Runtime: a.Runtime, Model: a.Model, Effort: a.Effort, ImageModel: a.ImageModel,
 		Instructions: a.Instructions, Access: a.Access, MentionPolicy: a.MentionPolicy, Shared: a.Shared, Scopes: map[string]bool{}}
 	if a.Runner != nil && a.Runner.Pinned {
 		f.Runner = a.Runner.KeyID
@@ -731,8 +746,10 @@ func readAgentForm(r *http.Request) agentForm {
 		MaxRunsPerDay: strings.TrimSpace(r.PostFormValue("max_runs_per_day")),
 		Scopes:        map[string]bool{},
 		Runner:        strings.TrimSpace(r.PostFormValue("runner")),
+		ImageModel:    strings.TrimSpace(r.PostFormValue("image_model")),
 	}
 	_, f.ShowRunner = r.PostForm["runner"]
+	_, f.ShowImage = r.PostForm["image_model"]
 	for _, s := range r.PostForm["scopes"] {
 		f.Scopes[s] = true
 	}
@@ -778,7 +795,91 @@ func (f agentForm) body() map[string]any {
 	if f.ShowRunner {
 		b["runner"] = f.Runner
 	}
+	// The image model (0096): sent when the form had the field.
+	if f.ShowImage {
+		b["image_model"] = f.ImageModel
+	}
 	return b
+}
+
+// imageModels is GET /api/v1/models?output=image (0096): OpenRouter's
+// models that make images. The page waits at most a few seconds for
+// OpenRouter; the warning says why the list is empty.
+func (u *UI) imageModels(r *http.Request) ([]api.ModelEntry, string) {
+	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
+	defer cancel()
+	res := u.apiCall(r.WithContext(ctx), "GET", "/api/v1/models?output=image&limit=200&sort=name", nil)
+	if !res.OK() {
+		return nil, "OpenRouter's image models can't be listed now."
+	}
+	var out struct {
+		Models  []api.ModelEntry `json:"models"`
+		Warning string           `json:"warning"`
+	}
+	if res.Decode(&out) != nil {
+		return nil, "OpenRouter's image models can't be listed now."
+	}
+	if len(out.Models) == 0 && out.Warning != "" {
+		return nil, "OpenRouter's image models can't be listed now; try again in a minute."
+	}
+	return out.Models, ""
+}
+
+// fillImageModels groups the image models by author for the picker, with
+// the form's image model selected (kept as custom when the list lacks it).
+func (f *agentForm) fillImageModels(ms []api.ModelEntry, warning string) {
+	f.ImageWarning = warning
+	f.ImageGroups, f.ImageCount = imageModelGroups(ms, f.ImageModel)
+	f.CustomImageModel = ""
+	if f.ImageModel != "" && !slices.ContainsFunc(ms, func(m api.ModelEntry) bool { return m.ID == f.ImageModel }) {
+		f.CustomImageModel = f.ImageModel
+	}
+}
+
+// imageModelGroups is groupModels for image models: "OpenRouter · google"
+// groups, newest first, each labelled with its name, token prices and the
+// price of image output ("Gemini 3.1 Flash Image — $0.3/$2.5 · images
+// $30/M tok").
+func imageModelGroups(ms []api.ModelEntry, selected string) ([]modelGroup, int) {
+	ids := make([]string, 0, len(ms))
+	info := map[string]api.ModelInfo{}
+	extra := map[string]string{}
+	for _, m := range ms {
+		if !strings.HasPrefix(m.ID, "openrouter/") {
+			continue
+		}
+		ids = append(ids, m.ID)
+		name := m.Name
+		if _, after, ok := strings.Cut(name, ": "); ok && after != "" {
+			name = after // "Google: Gemini 3.1 Flash Image"
+		}
+		mi := api.ModelInfo{ID: m.ID, Name: name, Released: m.Released}
+		if m.Price != nil {
+			c := *m.Price
+			mi.Cost = &c
+		}
+		if p := m.ImagePrice; p != nil && p.Output != nil {
+			extra[m.ID] = " · images " + dollars(*p.Output) + "/M tok"
+		} else if p != nil && p.Input != nil {
+			extra[m.ID] = " · " + dollars(*p.Input) + "/input image"
+		}
+		if c := mi.Cost; c != nil && c.Input == 0 && c.Output == 0 && extra[m.ID] != "" {
+			mi.Cost = nil // not "free": it charges for the images
+		}
+		info[m.ID] = mi
+	}
+	gs := groupModels(ids, info, selected)
+	for i := range gs {
+		for j := range gs[i].Models {
+			o := &gs[i].Models[j]
+			// No context in the label: an image model's matters little.
+			if d, ok := info[o.Value]; ok {
+				d.Context = 0
+				o.Label = modelLabel(d, o.Value) + extra[o.Value]
+			}
+		}
+	}
+	return gs, len(ids)
 }
 
 // checkForm catches what the page can say better than the API.
@@ -802,6 +903,9 @@ func fieldOf(msg string) string {
 	}
 	if strings.HasPrefix(m, "runner:") || strings.Contains(m, "only the agent's owner can choose which runner") {
 		return "runner"
+	}
+	if strings.Contains(m, "image_model") {
+		return "image_model"
 	}
 	for _, f := range []string{"role", "handle", "runtime", "model", "effort", "instructions", "access", "scope", "mention", "name"} {
 		if strings.Contains(m, f) {
@@ -875,6 +979,7 @@ func (u *UI) renderAgentNew(w http.ResponseWriter, r *http.Request, v *viewer, s
 	f.fill(rts)
 	f.ShowRunner = true
 	f.fillRunners(runners, f.Runtime)
+	f.fillImageModels(u.imageModels(r))
 	d := &agentPageData{CanManage: true, Form: f}
 	u.render(w, r, status, "agent", &page{Title: "New agent · Agora", Me: &v.M, Side: side, Heading: "Settings", Data: d})
 }
@@ -955,6 +1060,9 @@ func (u *UI) renderAgentWith(w http.ResponseWriter, r *http.Request, v *viewer, 
 	d.Form.ShowRunner = a.Owner.ID == v.M.ID
 	if d.Form.ShowRunner {
 		d.Form.fillRunners(runners, a.Runtime)
+	}
+	if d.CanManage {
+		d.Form.fillImageModels(u.imageModels(r))
 	}
 	if d.CanManage {
 		d.Profiles = profilesOf(a, rts, o.Profile, o.ProfileErr)

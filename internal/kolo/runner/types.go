@@ -51,6 +51,10 @@ type Agent struct {
 	// servers).
 	ActiveProfile   string `json:"active_profile"`
 	ActiveProfileID string `json:"active_profile_id"`
+	// ImageModel is the OpenRouter model the agent makes images with
+	// (openrouter/<author>/<slug>; 0096), "" for none: then its runs get
+	// no generate_image tool.
+	ImageModel string `json:"image_model"`
 }
 
 // Room is the room a run belongs to.

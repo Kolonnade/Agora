@@ -650,7 +650,13 @@ func guidanceFor(r *Run) string {
 		where += "\n- This room's team's tasks are copied into " + r.tasksDir + ", one Markdown file per task (<id>.md: status, assignee, claim, dates and description), refreshed at the start and end of each of your turns. " +
 			"Read or grep them for context. They are a read-only copy: edits there are overwritten; change tasks with the task tools."
 	}
-	return strings.NewReplacer("{{outbox}}", outbox, "{{where}}", where).Replace(guidance) + workspaceNote(r)
+	g := strings.NewReplacer("{{outbox}}", outbox, "{{where}}", where).Replace(guidance)
+	if m := strings.TrimSpace(r.Agent.ImageModel); m != "" && !r.noFetch {
+		g += "\n- You can make images: generate_image (your image model is " + m + ") saves them in your outbox, attached to your reply; with room it also uploads them there and gives asset ids, " +
+			"for post_message attachments or an artifact's {\"path\": \"img/x.png\", \"asset\": \"<asset id>\"} file entry (a flyer is an artifact page with its image). " +
+			"The runner pays with its own OpenRouter key: never write a script or call an image API with a key yourself. If generate_image says there is no key or no image model, ask your owner."
+	}
+	return g + workspaceNote(r)
 }
 
 func workspaceNote(r *Run) string {

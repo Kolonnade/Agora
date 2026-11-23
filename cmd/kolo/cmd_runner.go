@@ -38,6 +38,7 @@ const helpRunner = `usage: kolo runner [--profile name] [--name NAME] [--notes T
                    [--git-status=false]
                    [--pipeline] [--pipeline-push] [--verify-timeout 15m]
                    [--broker] [--broker-command JSON ...] [--broker-max-calls 30]
+                   [--opencode-auth PATH]
                    [--print-launchd | --print-systemd]
        kolo runner reload [--profile name] [--no-wait] [--wait 2m]
        kolo runner status [--profile name] [--json]
@@ -164,6 +165,14 @@ proxy's allow list, and the shared caches in your home folder become read
 only. Homebrew's prefix becomes read only too (brew install changes the
 machine). No preset passes a credential.
 
+Images (0096). An agent with an Image model (an OpenRouter model that
+makes images, chosen on its page) gets a generate_image tool. The runner
+itself calls OpenRouter with this computer's OpenRouter key and saves the
+images in the run's outbox; the key never reaches the agent, Agora or the
+log. The key is OPENROUTER_API_KEY in the runner's environment, else
+OpenCode's OpenRouter login (opencode auth login; --opencode-auth names its
+auth.json). Without either, generate_image tells the agent to ask you.
+
 Pipeline (off by default, 0018). --pipeline makes this runner do the build,
 test and merge steps of your agents' tasks in teams with the pipeline on:
 each task a coder of yours works gets a worktree under <dir>/worktrees
@@ -250,6 +259,7 @@ type runnerOpts struct {
 	brokerMax                                   *int
 	pipeline, pipelinePush                      *bool
 	verifyTimeout                               *string
+	openCodeAuth                                *string
 	brokerCmds, toolPresets                     list
 
 	// Checked and derived values (check).
@@ -303,6 +313,7 @@ func newRunnerFlags() (*flags, *runnerOpts) {
 	o.pipeline = f.Bool("pipeline", false, "build, test and merge your agents' pipeline tasks (task worktrees, the repository's approved verify script; see docs/teams.md)")
 	o.pipelinePush = f.Bool("pipeline-push", false, "after a pipeline merge, push the main branch to origin, and each built task branch (off: merges stay local)")
 	o.verifyTimeout = f.String("verify-timeout", "", "stop a pipeline verify script after this long when it names no timeout (default 15m)")
+	o.openCodeAuth = f.String("opencode-auth", "", "OpenCode's credentials file, read for its OpenRouter key when OPENROUTER_API_KEY isn't set, for agents' generate_image (default $XDG_DATA_HOME/opencode/auth.json, else ~/.local/share/opencode/auth.json)")
 	o.launchd = f.Bool("print-launchd", false, "print a launchd LaunchAgent plist")
 	o.systemd = f.Bool("print-systemd", false, "print a systemd user unit")
 	return f, o
@@ -638,6 +649,7 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 		SandboxWrite:   expand(o.sbWrite),
 		ToolPresets:    o.presets,
 		Home:           home,
+		OpenCodeAuth:   runner.ExpandHome(strings.TrimSpace(*o.openCodeAuth), home),
 		Logf:           func(format string, args ...any) { logger.Printf(format, args...) },
 		UpdateAvailable: func(ctx context.Context) (bool, error) {
 			st, err := update.Check(ctx, c.HTTP, res.URL)
