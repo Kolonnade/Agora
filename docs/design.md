@@ -45,6 +45,7 @@ The tokens, with Phosphor's values:
 | `--danger` / `--danger-subtle` | `#B4231B` / `#FBE7E4` | `#FF5F56` / `#2A1512` | `blocked`, errors, destructive actions, the "New" line |
 | `--danger-hover`, `--danger-text` | `#931A14`, `#FFFFFF` | `#FF857E`, `#0A0D0B` | Solid danger button |
 | `--scrim`, `--shadow` | | | Only for a panel that floats over content |
+| `--shadow-up` | | | The same shadow cast upward: the pinned sidebar Account section (0100), marking the rooms that continue underneath |
 
 The dark accent is the Open Circuit SF brand green unchanged. The light accent is a slightly deeper cut of the same hue (theirs is `#2F7D0C`) so that it also passes 4.5:1 on `--accent-subtle`, `--bg-header` and `--bg-sidebar`, where Agora puts accent text and Open Circuit SF does not.
 
@@ -379,6 +380,12 @@ Pill colors: `open` neutral, `claimed` info, `blocked` danger, `needs_review` wa
 ```
 
 States of `.room-link`: default (muted); `.is-unread` (bold, with a `.count`); `aria-current="page"` (panel background, accent bar on the left). Sort rooms with unread mentions first only if the server does so stably; otherwise keep the order fixed so the list does not jump.
+
+#### The pinned account section (0100)
+
+The Account links stick to the bottom of the sidebar: `.side-account` is `position: sticky; bottom: 0` (with Safari's `-webkit-` form first) inside `.sidebar-scroll`, over `--bg-sidebar`, with a hairline top border and `--shadow-up` (the theme's shadow cast upward; a new token in every theme block) marking that rooms continue underneath. When everything fits, sticky does nothing and the sidebar looks as before; the real overflow behavior is a browser check (`scripts/ui-test.sh`).
+
+Collapsed (the default), the section shows the essentials — **Teams, Agents, Artifacts**, today's first three, so nothing reorders — plus the current page's own link as a fourth row when it is another one. The **Account label row is the toggle**: its right side is a plain link, "N more" collapsed and "Less" open, to `/settings/sidebar?account=open|collapsed&next=<this page>`, which sets the per-device cookie `agora_account` (like `agora_side`, 0092 — deliberately not a pref) and redirects back. **Profile is not in the list**: it lives in the foot, on `.me-id`, the avatar-and-name link. Links a collapsed section hides are not in the page at all.
 
 ### Room header and tabs
 

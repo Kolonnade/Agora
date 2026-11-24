@@ -30,6 +30,67 @@ type sidebarView struct {
 	Connect bool
 	// FeedUnread is the notifications bell's number (0030), set by render.
 	FeedUnread int
+
+	// The pinned Account section (0100): AccountAll is every link in
+	// order; the split into what shows collapsed (the essentials, plus the
+	// current page's own link) and what the label row's toggle reveals is
+	// computed by accountState, from the per-device cookie, in render.
+	AccountAll     []accountLink
+	AccountShown   []accountLink
+	AccountMore    []accountLink
+	AccountMoreNum int // how many links the toggle would add
+	AccountOpened  bool
+	// Here is the page's own path, for the toggle's return (set by render).
+	Here string
+}
+
+// accountLink is one link in the sidebar's Account section.
+type accountLink struct {
+	Href, Name, Icon, Section string
+	Current                   bool
+}
+
+// accountSections are the pinned section's links, in sidebar order. Profile
+// is not among them (0100): it moved to the foot, on the avatar and name.
+var accountSections = []struct{ href, name, icon, section string }{
+	{"/teams", "Teams", "task", "teams"},
+	{"/agents", "Agents", "agent", "agents"},
+	{"/a", "Artifacts", "grid", "artifacts"},
+	{"/settings/keys", "API keys", "key", "keys"},
+	{"/settings/invites", "Invites", "plus", "invites"},
+	{"/settings/activity", "Activity", "clock", "activity"},
+	{"/docs", "Help", "help", ""},
+}
+
+// accountEssentials is how many links show collapsed (0100): today's first
+// three, so nothing reorders when the section pins.
+const accountEssentials = 3
+
+// accountState fills the pinned section's lists (0100). Open shows every
+// link; collapsed shows the essentials plus the current page's own link
+// when it is another one, and counts what the toggle would add.
+func (sb *sidebarView) accountState(open bool) {
+	sb.AccountOpened = open
+	shown, more := sb.AccountAll[:0], sb.AccountAll[:0]
+	if open {
+		shown = sb.AccountAll
+	} else {
+		shown, more = sb.AccountAll[:accountEssentials], sb.AccountAll[accountEssentials:]
+		for _, l := range more {
+			if l.Current {
+				// The page you are on stays reachable (0100).
+				shown = append(append([]accountLink{}, shown...), l)
+			}
+		}
+	}
+	sb.AccountShown, sb.AccountMore = shown, more
+	n := len(more)
+	for _, l := range more {
+		if l.Current {
+			n--
+		}
+	}
+	sb.AccountMoreNum = n
 }
 
 type sideRoom struct {
@@ -49,6 +110,15 @@ func (u *UI) sidebar(ctx context.Context, v *viewer, current, section string) (*
 		return nil, nil, err
 	}
 	sb := &sidebarView{Section: section, IsAdmin: v.M.IsAdmin}
+	for _, l := range accountSections {
+		sb.AccountAll = append(sb.AccountAll, accountLink{Href: l.href, Name: l.name, Icon: l.icon, Section: l.section,
+			Current: l.section != "" && l.section == section})
+	}
+	if sb.IsAdmin {
+		sb.AccountAll = append(sb.AccountAll,
+			accountLink{Href: "/admin/members", Name: "Members", Icon: "users", Section: "admin", Current: section == "admin"},
+			accountLink{Href: "/admin/invites", Name: "All invites", Icon: "users", Section: "admin-invites", Current: section == "admin-invites"})
+	}
 	if has, err := u.st.HasRunner(ctx, v.M.ID); err == nil && !has {
 		sb.Connect = true
 	}

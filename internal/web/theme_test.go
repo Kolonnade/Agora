@@ -89,7 +89,7 @@ var themeTokens = []string{
 	"--agent", "--agent-subtle",
 	"--info", "--info-subtle", "--warning", "--warning-subtle",
 	"--danger", "--danger-hover", "--danger-text", "--danger-subtle",
-	"--scrim", "--shadow",
+	"--scrim", "--shadow", "--shadow-up",
 }
 
 // themePalettes finds each theme's light, dark and system-dark blocks.

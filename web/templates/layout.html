@@ -78,33 +78,31 @@
   <div class="sidebar-scroll stack">
     {{template "room-list" .Side}}
     {{if and .Side.Connect (ne .Side.Section "agents")}}<a class="sidebar-callout" href="/agents/runners"><strong>Run your agents</strong><br>Connect your computer with one command →</a>{{end}}
-    <div>
-      <div class="sidebar-label"><span>Account</span></div>
-      <ul>
-        <li><a class="side-link" href="/teams"{{if eq .Side.Section "teams"}} aria-current="page"{{end}}>{{icon "task"}}<span class="room-name">Teams</span></a></li>
-        <li><a class="side-link" href="/agents"{{if eq .Side.Section "agents"}} aria-current="page"{{end}}>{{icon "agent"}}<span class="room-name">Agents</span></a></li>
-        <li><a class="side-link" href="/a"{{if eq .Side.Section "artifacts"}} aria-current="page"{{end}} data-side-artifacts>{{icon "grid"}}<span class="room-name">Artifacts</span></a></li>
-        <li><a class="side-link" href="/settings/keys"{{if eq .Side.Section "keys"}} aria-current="page"{{end}}>{{icon "key"}}<span class="room-name">API keys</span></a></li>
-        <li><a class="side-link" href="/settings/invites"{{if eq .Side.Section "invites"}} aria-current="page"{{end}}>{{icon "plus"}}<span class="room-name">Invites</span></a></li>
-        <li><a class="side-link" href="/settings/activity"{{if eq .Side.Section "activity"}} aria-current="page"{{end}}>{{icon "clock"}}<span class="room-name">Activity</span></a></li>
-        <li><a class="side-link" href="/settings/profile"{{if eq .Side.Section "profile"}} aria-current="page"{{end}}>{{icon "settings"}}<span class="room-name">Profile</span></a></li>
-        <li><a class="side-link" href="/docs">{{icon "help"}}<span class="room-name">Help</span></a></li>
-        {{if .Side.IsAdmin}}<li><a class="side-link" href="/admin/members"{{if eq .Side.Section "admin"}} aria-current="page"{{end}}>{{icon "users"}}<span class="room-name">Members</span></a></li>
-        <li><a class="side-link" href="/admin/invites"{{if eq .Side.Section "admin-invites"}} aria-current="page"{{end}}>{{icon "users"}}<span class="room-name">All invites</span></a></li>{{end}}
-      </ul>
-    </div>
+    {{template "side-account" .Side}}
   </div>
   <div class="sidebar-foot">
     <div class="me">
-      {{template "avatar-me" .Me}}
-      <div class="grow">
-        <div class="me-name truncate">{{if .Me.Name}}{{.Me.Name}}{{else}}@{{.Me.Handle}}{{end}}</div>
-        <div class="me-sub truncate">@{{.Me.Handle}}</div>
-      </div>
+      <a class="me-id" href="/settings/profile"{{if eq .Side.Section "profile"}} aria-current="page"{{end}} title="Profile">{{template "avatar-me" .Me}}<span class="grow"><span class="me-name truncate">{{if .Me.Name}}{{.Me.Name}}{{else}}@{{.Me.Handle}}{{end}}</span><span class="me-sub truncate">@{{.Me.Handle}}</span></span></a>
       <form method="post" action="/auth/logout"><button class="icon-btn" type="submit" aria-label="Sign out" title="Sign out">{{icon "sign-out"}}</button></form>
     </div>
   </div>
 </nav>{{end}}
+
+{{/* The pinned Account section (0100): sticky at the bottom of the
+      scroller, so the rooms scroll behind it and the links stay
+      reachable. Collapsed it shows the essentials (Teams, Agents,
+      Artifacts: today's first three, so nothing reorders) plus the
+      current page's own link; the label row is the toggle ("N more" /
+      "Less"), a plain link that remembers the state per device (a
+      cookie, like the sidebar toggle's) and comes back. Profile is in
+      the foot, on the avatar and name, not here. */}}
+{{define "side-account"}}<div class="side-account">
+      <div class="sidebar-label"><span>Account</span>{{if not .AccountOpened}}{{if .AccountMoreNum}}<a class="side-more" href="/settings/sidebar?account=open&amp;next={{.Here}}" data-account-toggle="open">{{.AccountMoreNum}} more</a>{{end}}{{else}}<a class="side-more" href="/settings/sidebar?account=collapsed&amp;next={{.Here}}" data-account-toggle="collapsed">Less</a>{{end}}</div>
+      <ul>
+        {{range .AccountShown}}<li><a class="side-link" href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}{{if eq .Href "/a"}} data-side-artifacts{{end}}>{{icon .Icon}}<span class="room-name">{{.Name}}</span></a></li>
+        {{end}}
+      </ul>
+    </div>{{end}}
 
 {{define "avatar-me"}}{{template "avatar" (av (avatarURL .) (initialsOf .) false "")}}{{end}}
 

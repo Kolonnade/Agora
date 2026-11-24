@@ -268,6 +268,10 @@ func (u *UI) Register(mux *http.ServeMux) {
 	get("/search", u.searchPage)
 	get("/search/suggest", u.searchSuggest)
 	get("/jump", u.jumpPage)
+	// The pinned Account section's toggle (0100): a link that remembers
+	// the state per device (a cookie, like the sidebar toggle's, 0092) and
+	// comes back to the page it was pressed on.
+	get("/settings/sidebar", u.settingsSidebar)
 	get("/notifications", u.notificationsPage)
 	get("/notifications/list", u.notificationsList)
 	post("/notifications/read-all", u.readAllNotifications)
@@ -719,6 +723,16 @@ func (u *UI) render(w http.ResponseWriter, r *http.Request, status int, name str
 		if n, err := u.st.FeedUnread(r.Context(), p.Me.ID); err == nil {
 			p.Side.FeedUnread = n
 		}
+		// The pinned Account section's state (0100): per device, in a
+		// cookie like the sidebar toggle's (0092), so it is not a pref.
+		if p.Side.Here == "" {
+			p.Side.Here = r.URL.RequestURI()
+		}
+		open := false
+		if c, err := r.Cookie(accountCookie); err == nil {
+			open = c.Value == "open"
+		}
+		p.Side.accountState(open)
 	}
 	var buf bytes.Buffer
 	if err := t.ExecuteTemplate(&buf, p.Frame, p); err != nil {
