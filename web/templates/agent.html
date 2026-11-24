@@ -158,6 +158,11 @@
             {{if eq $f.Field "max_runs"}}<span class="field-error" id="agent-max-runs-error">{{$f.Error}}</span>{{end}}
           </div>
 
+          <fieldset class="field">
+            <legend class="label">Live run steps</legend>
+            <label class="check"><input type="checkbox" name="share_steps" value="1"{{if $f.ShareSteps}} checked{{end}}><span class="check-text">Share live steps with room members<span class="hint">By default, only you see the files and commands the agent is working on while a run is in progress; everyone in the room still sees that it is working and for how long. Turn this on to share redacted step lines with the room.</span></span></label>
+          </fieldset>
+
           {{if $f.AllowShared}}<fieldset class="field">
             <legend class="label">Sharing</legend>
             <label class="check"><input type="checkbox" name="shared" value="1"{{if $f.Shared}} checked{{end}}><span class="check-text">Let other members add it to rooms they own<span class="hint">It still runs on your runner, with your settings and your subscription. You can remove it from their rooms here.</span></span></label>

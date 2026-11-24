@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/Kolonnade/Agora/internal/authz"
 	"github.com/Kolonnade/Agora/internal/store"
 )
 
@@ -34,11 +35,29 @@ func (a *API) agentActivity(w http.ResponseWriter, r *http.Request) {
 }
 
 // cancelRun serves POST /api/v1/runs/{id}/cancel: the agent's owner (or
-// another of the owner's agents) stops a queued or running run.
+// another of the owner's agents with agents:manage), or the room's owner
+// (a person, with rooms:manage or agents:manage), stops a queued or
+// running run.
 func (a *API) cancelRun(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
 	id := r.PathValue("id")
-	if !a.st.RunOwnedBy(r.Context(), id, p.Person()) {
+	exists, isAgentOwner, isRoomOwner := a.st.RunCancelAccess(r.Context(), id, p.Person())
+	if !exists {
+		notFound(w)
+		return
+	}
+	switch {
+	case isAgentOwner:
+		if !p.Has(authz.AgentsManage) {
+			missingScope(w, authz.AgentsManage)
+			return
+		}
+	case isRoomOwner && !p.IsAgent():
+		if !p.Has(authz.RoomsManage) && !p.Has(authz.AgentsManage) {
+			missingScope(w, authz.RoomsManage)
+			return
+		}
+	default:
 		notFound(w)
 		return
 	}
@@ -46,7 +65,7 @@ func (a *API) cancelRun(w http.ResponseWriter, r *http.Request) {
 	if p.IsAgent() {
 		who = "@" + p.Handle + " for its owner"
 	}
-	run, err := a.st.CancelRun(r.Context(), id, "cancelled by "+who)
+	run, err := a.st.CancelRun(r.Context(), id, p.MemberID, "cancelled by "+who)
 	if errors.Is(err, store.ErrConflict) {
 		writeErr(w, http.StatusConflict, "conflict", "this run has already finished")
 		return

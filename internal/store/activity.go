@@ -397,14 +397,15 @@ func waitReason(a Agent, busy bool, runners []RunnerActivity) string {
 }
 
 // CancelRun cancels a queued or running run. A runner running it learns at
-// its next run heartbeat (409) and stops it. A run that is no longer open
-// is ErrConflict.
-func (s *Store) CancelRun(ctx context.Context, runID, why string) (Run, error) {
+// its next step poll or run heartbeat and stops it. byMemberID is the
+// member who stopped it ("" if unknown). A run that is no longer open is
+// ErrConflict.
+func (s *Store) CancelRun(ctx context.Context, runID, byMemberID, why string) (Run, error) {
 	var out Run
 	err := s.tx(ctx, func(tx pgx.Tx) error {
 		var tok *string
-		err := tx.QueryRow(ctx, `UPDATE agent_runs SET status = 'cancelled', error = $2, finished_at = now(), lease_until = NULL
-			WHERE id = $1 AND status IN ('queued', 'running') RETURNING token_key_id`, runID, why).Scan(&tok)
+		err := tx.QueryRow(ctx, `UPDATE agent_runs SET status = 'cancelled', error = $2, cancelled_by = NULLIF($3, '')::uuid, finished_at = now(), lease_until = NULL
+			WHERE id = $1 AND status IN ('queued', 'running') RETURNING token_key_id`, runID, why, byMemberID).Scan(&tok)
 		if err == pgx.ErrNoRows {
 			return ErrConflict
 		}

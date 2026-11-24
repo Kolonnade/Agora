@@ -209,6 +209,38 @@ func (f *filter) allow(ctx context.Context, ev store.Event) bool {
 	return !f.p.IsKey() || f.firehose
 }
 
+// prepare tailors an allowed event for this connection. System status
+// entries (0101) strip step text for viewers other than the agent's owner
+// (unless share_steps is on) and compute can_stop per viewer, while dropping
+// internal ownership metadata before anything goes on the wire.
+func (f *filter) prepare(ev store.Event) store.Event {
+	if ev.Type != "status" {
+		return ev
+	}
+	var d store.StatusEventData
+	if json.Unmarshal(ev.Data, &d) != nil {
+		return ev
+	}
+	out := store.StatusEventData{
+		Action:   d.Action,
+		ID:       d.ID,
+		RunID:    d.RunID,
+		ThreadID: d.ThreadID,
+	}
+	if d.Action == "upsert" && d.Entry != nil {
+		e := *d.Entry
+		e.SubjectOwnerID = d.SubjectOwnerID
+		e.RoomOwnerID = d.RoomOwnerID
+		e.ShareSteps = d.ShareSteps
+		tailored := e.Tailor(f.p.Person(), !f.p.IsAgent())
+		out.Entry = &tailored
+	}
+	if b, err := json.Marshal(out); err == nil {
+		ev.Data = b
+	}
+	return ev
+}
+
 // Handler serves GET /api/v1/stream. The principal is already on the context.
 func (h *Hub) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -285,7 +317,7 @@ func (h *Hub) serve(ctx context.Context, c *websocket.Conn, f *filter, since int
 		for _, ev := range page {
 			last, replayedTo = ev.ID, ev.ID
 			replayed[ev.ID] = true
-			if f.allow(ctx, ev) && !send(ev) {
+			if f.allow(ctx, ev) && !send(f.prepare(ev)) {
 				return
 			}
 		}
@@ -327,7 +359,7 @@ func (h *Hub) serve(ctx context.Context, c *websocket.Conn, f *filter, since int
 			if ev.ID > last {
 				last = ev.ID
 			}
-			if f.allow(ctx, ev) && !send(ev) {
+			if f.allow(ctx, ev) && !send(f.prepare(ev)) {
 				return
 			}
 		case <-ping.C:
