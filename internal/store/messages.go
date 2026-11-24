@@ -208,6 +208,13 @@ type Post struct {
 	// ViaSession is the session the message comes from (0058); the API
 	// sets it only for a person's own key, validated.
 	ViaSession string
+	// PersonKey: posted with a person's own API key (kolo post, a script,
+	// their own Claude Code session; not a hosted agent's run token, an
+	// agent's key or a runner key), mentioning no key (@handle/label: keys
+	// mentioning keys are agents handing off). It is the person speaking,
+	// as on the web (0105): no agent hop, no hand-off guard, and its
+	// mentions wake as a person's do. The API sets it.
+	PersonKey bool
 	// Routed: someone else decides who answers this person's unmentioned
 	// reply in a thread (0104): System 1, which falls back to the thread's
 	// starter (or the task's worker) when it is down or unsure, or the
@@ -274,11 +281,11 @@ type Post struct {
 }
 
 // fromPerson reports whether p is a person speaking: typed on the web, or
-// from their interactive session through their own key (ViaSession, 0068).
-// A lull check or a run end's line, which the server posts on a person's
-// behalf, is not.
+// posted with their own key (PersonKey, 0105), including from their
+// interactive session (ViaSession, 0068). A lull check or a run end's line,
+// which the server posts on a person's behalf, is not.
 func (p Post) fromPerson() bool {
-	return !p.Check && (p.KeyID == "" || p.ViaSession != "")
+	return !p.Check && (p.KeyID == "" || p.ViaSession != "" || p.PersonKey)
 }
 
 // Limits on agents waking agents.
@@ -384,9 +391,9 @@ func nextHop(ctx context.Context, q querier, p Post, inTask bool) (int, error) {
 	if p.Check {
 		return 1, nil
 	}
-	// A person's own message starts no agent chain: from the web, or from
-	// their interactive session through their own key (ViaSession is set
-	// only for those, 0068).
+	// A person's own message starts no agent chain: from the web, or
+	// through their own key (0105), from their interactive session too
+	// (0068).
 	if p.fromPerson() {
 		return 0, nil
 	}
@@ -474,6 +481,14 @@ func (s *Store) postTx(ctx context.Context, tx pgx.Tx, p Post, lim Limits) (Mess
 			return notFound(err)
 		}
 		lim = lim.ForRoom(hops, budget)
+		// Only a person's key is the person speaking (0105).
+		if p.PersonKey {
+			var kind string
+			if err := tx.QueryRow(ctx, `SELECT kind FROM members WHERE id = $1`, p.AuthorID).Scan(&kind); err != nil {
+				return notFound(err)
+			}
+			p.PersonKey = kind == "person"
+		}
 		// Thread parent must be a live top-level message in this room.
 		var parentAuthor, parentKey string
 		if p.ThreadID != "" {

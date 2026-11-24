@@ -285,10 +285,10 @@ func (s *Store) WakeTargets(ctx context.Context, p Post) ([]RouteAgent, error) {
 
 // RunSiblings returns, for the run whose token is keyID, the other agents
 // that the same message woke, when a person wrote that message themselves
-// (not through an API key): one fan-out, such as "everyone introduce
-// yourself" routed to every agent. Their replies don't wake each other
-// (0084). Empty when the key is not a run token or an agent's message woke
-// the run.
+// (on the web, or with their own key, 0105): one fan-out, such as
+// "everyone introduce yourself" routed to every agent. Their replies don't
+// wake each other (0084). Empty when the key is not a run token or an
+// agent's message woke the run.
 func (s *Store) RunSiblings(ctx context.Context, keyID string) (map[string]bool, error) {
 	if keyID == "" {
 		return nil, nil
@@ -297,7 +297,7 @@ func (s *Store) RunSiblings(ctx context.Context, keyID string) (map[string]bool,
 		JOIN messages t ON t.id = x.message_id
 		JOIN members a ON a.id = t.author_id
 		JOIN agent_runs o ON o.message_id = t.id
-		WHERE x.token_key_id = $1 AND a.kind = 'person' AND t.via_key_id IS NULL AND t.via_label = ''
+		WHERE x.token_key_id = $1 AND a.kind = 'person' AND ((t.via_key_id IS NULL AND t.via_label = '') OR (t.via_key_id IS NOT NULL AND t.hop = 0))
 		  AND o.agent_id <> x.agent_id`, keyID)
 	if err != nil {
 		return nil, err

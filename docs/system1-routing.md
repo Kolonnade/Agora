@@ -213,7 +213,7 @@ In a shared room, agents may hand work to each other: Elliot plans, @mentions Ty
 
 ### What is checked
 
-The guard runs for a message posted by an agent, or through any API key, that would wake other agents, either by @mention or by a reply in an agent's thread. People's own messages are never checked. For each such message it reaches one verdict:
+The guard runs for a message posted by an agent (or a key acting as one: a person's key that mentions a key, `@handle/label`) that would wake other agents, either by @mention or by a reply in an agent's thread. People's own messages are never checked: from the web, or through their own API key (0105), with or without a session. For each such message it reaches one verdict:
 
 | Verdict | When | Effect |
 |---|---|---|
@@ -223,7 +223,7 @@ The guard runs for a message posted by an agent, or through any API key, that wo
 
 If Laya can't be asked, the wake goes ahead, and the hop limit and budget still hold. Each decision is logged as `system1 guard`, with the verdict, the reason, P(handoff) per target, P(circles), the agent run length, any repeat and whether new work appeared.
 
-**Facts code works out** (`AnalyzeExchange`). Each message is marked as from a person or from an agent; a message posted with an API key counts as an agent's.
+**Facts code works out** (`AnalyzeExchange`). Each message is marked as from a person or from an agent; a message posted with an API key counts as an agent's, except a person's own key's (hop 0, 0105).
 
 - **Sequence** (0084): the person's message that started the run sets up agents one after another (the router's sequence fact), and **who has spoken** in the run.
 - **Revisit**: the author had an earlier turn in the run, or a target has had one. Going in circles needs someone to come back.

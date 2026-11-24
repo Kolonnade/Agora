@@ -7,12 +7,14 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/Kolonnade/Agora/internal/authz"
+	"github.com/Kolonnade/Agora/internal/mention"
 	"github.com/Kolonnade/Agora/internal/shortid"
 	"github.com/Kolonnade/Agora/internal/store"
 )
@@ -79,8 +81,21 @@ func viaSession(r *http.Request, p *authz.Principal, body string) (string, error
 
 func (a *API) post(r *http.Request, p *authz.Principal, roomID string, in postIn) store.Post {
 	via, _ := viaSession(r, p, in.ViaSession) // the handlers that take one from the body check it first
-	return store.Post{RoomID: roomID, AuthorID: p.MemberID, KeyID: p.KeyID, KeyLabel: p.KeyLabel, ViaSession: via,
-		Body: strings.TrimRight(in.Body, " \t\r\n"), ThreadID: in.ThreadID, AssetIDs: in.Attachments}
+	body := strings.TrimRight(in.Body, " \t\r\n")
+	return store.Post{RoomID: roomID, AuthorID: p.MemberID, KeyID: p.KeyID, KeyLabel: p.KeyLabel, ViaSession: via, PersonKey: personKey(p, body),
+		Body: body, ThreadID: in.ThreadID, AssetIDs: in.Attachments}
+}
+
+// personKey reports whether a post through p is the person speaking
+// (0105): their own key (not a hosted agent's run token, an agent's key or
+// a runner key), as their interactive session is (0068). A post that
+// mentions a key (@handle/label) is a key acting as an agent, handing off
+// to another: it keeps the hop limit and the guard.
+func personKey(p *authz.Principal, body string) bool {
+	if !sessionKey(p) {
+		return false
+	}
+	return !slices.ContainsFunc(mention.Parse(body), func(m mention.Mention) bool { return m.Label != "" })
 }
 
 func (a *API) postMessage(w http.ResponseWriter, r *http.Request) {
