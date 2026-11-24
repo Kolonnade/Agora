@@ -99,8 +99,8 @@ func TestHopLimitCheck(t *testing.T) {
 		Room store.Room `json:"room"`
 	}
 	b.Do("PATCH", "/api/v1/rooms/"+rm.Slug, map[string]any{"agent_hops": 1}).Expect(t, http.StatusOK).JSON(t, &out)
-	if out.Room.AgentHopsCheck {
-		t.Fatal("the check is on by default")
+	if !out.Room.AgentHopsCheck {
+		t.Fatal("the check is off by default (0104: on)")
 	}
 	b.Do("PATCH", "/api/v1/rooms/"+rm.Slug, map[string]any{"agent_hops_check": true}).Expect(t, http.StatusOK).JSON(t, &out)
 	if !out.Room.AgentHopsCheck || out.Room.AgentHops == nil || *out.Room.AgentHops != 1 {
@@ -204,7 +204,7 @@ func TestHopCeilingInStore(t *testing.T) {
 	_, rs := e2.Key(brennan, api.KeyRequest{Label: "mac", Preset: "runner"})
 	runner := e2.Bearer(rs)
 	heartbeat(t, runner, "claude")
-	b.Do("PATCH", "/api/v1/rooms/"+rm.Slug, map[string]any{"agent_hops": 1}).Expect(t, http.StatusOK)
+	b.Do("PATCH", "/api/v1/rooms/"+rm.Slug, map[string]any{"agent_hops": 1, "agent_hops_check": false}).Expect(t, http.StatusOK)
 	b.Post(rm.Slug, "@elliot plan the retry button")
 	c := openClaim(t, runner)
 	e2.Bearer(c.Run.Token).Post(rm.Slug, "@tyrell can you design it?")

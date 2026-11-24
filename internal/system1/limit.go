@@ -6,8 +6,8 @@ import (
 	"strings"
 )
 
-// The judgment at the hop limit (0036). When a room turns it on
-// (agent_hops_check), an agent hand-off that the hop limit would hold is
+// The judgment at the hop limit (0036). When a room has it on
+// (agent_hops_check, the default since 0104), an agent hand-off that the hop limit would hold is
 // first judged with the whole chain as context. Code rules out what it can
 // be sure of without asking the model (past the ceiling, thanks, nothing new,
 // the same pair saying nearly the same thing again); Laya is asked only about
