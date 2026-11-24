@@ -230,12 +230,32 @@ func (s *StepSanitizer) SafeHost(raw string) string {
 }
 
 var sensitiveFlags = map[string]bool{
-	"-h": true, "--header": true, "-u": true, "--user": true,
+	"--header": true, "-u": true, "--user": true,
 	"--token": true, "--api-key": true, "--apikey": true, "--key": true,
 	"--password": true, "--passwd": true, "--pass": true, "--secret": true,
 	"--auth": true, "--bearer": true, "-p": true,
 	"-d": true, "--data": true, "--data-raw": true, "--data-binary": true, "--data-urlencode": true,
-	"-f": true, "--form": true, "-e": true, "--env": true,
+	"--form": true, "-e": true, "--env": true,
+}
+
+func isSensitiveSeparateFlag(arg string) bool {
+	if arg == "-H" || arg == "-F" {
+		return true
+	}
+	return sensitiveFlags[strings.ToLower(arg)]
+}
+
+// isJoinedSensitiveShortFlag catches short flags with values glued directly
+// onto the flag, such as `mysql -pS3cret` or `curl -HAuthorization:...`.
+func isJoinedSensitiveShortFlag(arg string) bool {
+	if len(arg) <= 2 || arg[0] != '-' || arg[1] == '-' {
+		return false
+	}
+	switch arg[1] {
+	case 'H', 'p', 'u', 'd', 'F', 'e':
+		return true
+	}
+	return false
 }
 
 func sensitiveFlagPrefix(arg string) bool {
@@ -300,11 +320,11 @@ func (s *StepSanitizer) SafeCommand(raw string) string {
 		if arg == "" {
 			continue
 		}
-		if sensitiveFlags[strings.ToLower(arg)] {
+		if isSensitiveSeparateFlag(arg) {
 			skipNext = true
 			continue
 		}
-		if sensitiveFlagPrefix(arg) || isEnvAssign(arg) {
+		if isJoinedSensitiveShortFlag(arg) || sensitiveFlagPrefix(arg) || isEnvAssign(arg) {
 			continue
 		}
 		// Strip URL credentials, path tokens and query strings before redaction

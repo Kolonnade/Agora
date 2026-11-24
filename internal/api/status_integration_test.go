@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -165,7 +166,22 @@ func TestRoomStatusLifecycleAndAuth(t *testing.T) {
 		t.Fatalf("cancelled run usage not recorded: %+v", runsOut.Runs)
 	}
 
-	// 7. Non-input guarantees:
+	// 7. Non-input guarantees & events log retention:
+	// - Step text is NEVER persisted in the events table (only {action, id, run_id, thread_id}).
+	rows, err := e.Pool.Query(context.Background(), `SELECT data::text FROM events WHERE type = 'status'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(raw, "internal/web/web.go") || strings.Contains(raw, "go test") || strings.Contains(raw, `"steps"`) {
+			t.Fatalf("status event persisted step text in events table: %s", raw)
+		}
+	}
 	// - @joey was NOT woken by the step text mentioning @joey.
 	var joeyRuns struct {
 		Runs []store.Run `json:"runs"`
@@ -243,4 +259,39 @@ func TestRoomStatusLifecycleAndAuth(t *testing.T) {
 	joeyTok.Do("PATCH", "/api/v1/agents/elliot", map[string]any{"share_steps": true}).Expect(t, http.StatusForbidden)
 	joeyTok.Do("POST", "/api/v1/agents", map[string]any{"handle": "sub", "runtime": "claude", "share_steps": true}).Expect(t, http.StatusForbidden)
 	runner.Do("POST", "/api/v1/runner/runs/"+joeyClaim2.Run.ID+"/finish", map[string]any{"status": "done"}).Expect(t, http.StatusOK)
+
+	// 9. Requeued run clears steps from the failed attempt, and PruneStatusEntries drops expired settled rows.
+	b.Post(lab.Slug, "@joey attempt one")
+	requeueClaim := claim(t, runner)
+	runner.Do("POST", "/api/v1/runner/runs/"+requeueClaim.Run.ID+"/steps", map[string]any{
+		"steps": []map[string]any{{"text": "Reading stale_attempt.go", "tool": "read"}},
+	}).Expect(t, http.StatusOK)
+	// Expire lease so the next claim requeues it.
+	if _, err := e.Pool.Exec(context.Background(), `UPDATE agent_runs SET lease_until = now() - interval '1 minute' WHERE id = $1`, requeueClaim.Run.ID); err != nil {
+		t.Fatal(err)
+	}
+	requeueClaim2 := claim(t, runner)
+	if requeueClaim2 == nil || requeueClaim2.Run.ID != requeueClaim.Run.ID {
+		t.Fatalf("expected requeued run %s, got %+v", requeueClaim.Run.ID, requeueClaim2)
+	}
+	bEntries, _ = roomStatusEntries(t, b, lab.Slug)
+	for _, ent := range bEntries {
+		if ent.RunID != nil && *ent.RunID == requeueClaim.Run.ID && len(ent.Steps) != 0 {
+			t.Fatalf("requeued run kept stale steps from earlier attempt: %+v", ent.Steps)
+		}
+	}
+	runner.Do("POST", "/api/v1/runner/runs/"+requeueClaim.Run.ID+"/finish", map[string]any{"status": "done"}).Expect(t, http.StatusOK)
+
+	// Backdate Elliot's settled entry past retention and verify PruneStatusEntries removes it.
+	if _, err := e.Pool.Exec(context.Background(), `UPDATE room_status_entries SET settled_at = now() - interval '25 hours' WHERE run_id = $1`, claimed.Run.ID); err != nil {
+		t.Fatal(err)
+	}
+	pruned, err := e.Store.PruneStatusEntries(context.Background())
+	if err != nil || pruned != 1 {
+		t.Fatalf("PruneStatusEntries = %d, %v; want 1", pruned, err)
+	}
+	bEntries, _ = roomStatusEntries(t, b, lab.Slug)
+	if len(bEntries) != 0 {
+		t.Fatalf("expected pruned settled entry gone, got %+v", bEntries)
+	}
 }

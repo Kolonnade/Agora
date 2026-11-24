@@ -82,6 +82,18 @@ func (h *Hub) listen(ctx context.Context) error {
 		if err != nil {
 			continue
 		}
+		// Hydrate live "status" upserts once per broadcast from
+		// room_status_entries so step text is never stored in events (0101).
+		if ev.Type == "status" {
+			var d store.StatusEventData
+			if json.Unmarshal(ev.Data, &d) == nil && d.Action == "upsert" && d.ID != "" {
+				e, err := h.st.StatusEntryByID(ctx, d.ID)
+				if err != nil {
+					continue // entry was already removed or pruned
+				}
+				ev.StatusEntry = &e
+			}
+		}
 		h.broadcast(ev)
 	}
 }
@@ -210,35 +222,46 @@ func (f *filter) allow(ctx context.Context, ev store.Event) bool {
 }
 
 // prepare tailors an allowed event for this connection. System status
-// entries (0101) strip step text for viewers other than the agent's owner
-// (unless share_steps is on) and compute can_stop per viewer, while dropping
-// internal ownership metadata before anything goes on the wire.
-func (f *filter) prepare(ev store.Event) store.Event {
+// upserts (0101) hydrate the live entry (from ev.StatusEntry on broadcast,
+// or room_status_entries on ?since= replay), strip step text for viewers
+// other than the agent's owner (unless share_steps is on), and compute
+// can_stop per viewer. Returns false when a replayed status entry no longer
+// exists (removed or pruned).
+func (f *filter) prepare(ctx context.Context, ev store.Event) (store.Event, bool) {
 	if ev.Type != "status" {
-		return ev
+		return ev, true
 	}
 	var d store.StatusEventData
 	if json.Unmarshal(ev.Data, &d) != nil {
-		return ev
+		return ev, true
 	}
+	if d.Action != "upsert" {
+		return ev, true
+	}
+	var raw store.StatusEntry
+	if ev.StatusEntry != nil {
+		raw = *ev.StatusEntry
+	} else if d.ID != "" {
+		e, err := f.st.StatusEntryByID(ctx, d.ID)
+		if err != nil {
+			return ev, false
+		}
+		raw = e
+	} else {
+		return ev, false
+	}
+	tailored := raw.Tailor(f.p.Person(), !f.p.IsAgent())
 	out := store.StatusEventData{
-		Action:   d.Action,
+		Action:   "upsert",
+		Entry:    &tailored,
 		ID:       d.ID,
 		RunID:    d.RunID,
 		ThreadID: d.ThreadID,
 	}
-	if d.Action == "upsert" && d.Entry != nil {
-		e := *d.Entry
-		e.SubjectOwnerID = d.SubjectOwnerID
-		e.RoomOwnerID = d.RoomOwnerID
-		e.ShareSteps = d.ShareSteps
-		tailored := e.Tailor(f.p.Person(), !f.p.IsAgent())
-		out.Entry = &tailored
-	}
 	if b, err := json.Marshal(out); err == nil {
 		ev.Data = b
 	}
-	return ev
+	return ev, true
 }
 
 // Handler serves GET /api/v1/stream. The principal is already on the context.
@@ -317,8 +340,10 @@ func (h *Hub) serve(ctx context.Context, c *websocket.Conn, f *filter, since int
 		for _, ev := range page {
 			last, replayedTo = ev.ID, ev.ID
 			replayed[ev.ID] = true
-			if f.allow(ctx, ev) && !send(f.prepare(ev)) {
-				return
+			if f.allow(ctx, ev) {
+				if out, ok := f.prepare(ctx, ev); ok && !send(out) {
+					return
+				}
 			}
 		}
 		if len(page) < 500 {
@@ -359,8 +384,10 @@ func (h *Hub) serve(ctx context.Context, c *websocket.Conn, f *filter, since int
 			if ev.ID > last {
 				last = ev.ID
 			}
-			if f.allow(ctx, ev) && !send(f.prepare(ev)) {
-				return
+			if f.allow(ctx, ev) {
+				if out, ok := f.prepare(ctx, ev); ok && !send(out) {
+					return
+				}
 			}
 		case <-ping.C:
 			if !send(map[string]any{"type": "ping", "cursor": last}) {

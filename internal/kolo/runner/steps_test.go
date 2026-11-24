@@ -178,10 +178,12 @@ func TestStepRedactionAndDeniedPaths(t *testing.T) {
 		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"d4","name":"Read","input":{"file_path":"/Users/alice/.aws/credentials"}}]}}`,
 		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"d5","name":"Edit","input":{"file_path":"/ws/Agora/top-secret/plan.txt","new_string":"FILE_CONTENT_SHOULD_NEVER_LEAK"}}]}}`,
 		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"d6","name":"Read","input":{"file_path":"/Users/alice/Documents/notes.txt"}}]}}`,
-		// Secrets and denied paths in shell commands.
+		// Secrets and denied paths in shell commands (including joined short flags).
 		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"d7","name":"Bash","input":{"command":"ANTHROPIC_API_KEY=sk-ant-api03-1234567890abcdefghijklmnop curl -H 'Authorization: Bearer agora_1234567890abcdef123456' https://user:supersecretpassword123@api.example.com/v1?token=ghp_abcdefghijklmnopqrstuvwxyz1234567890"}}]}}`,
 		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"d8","name":"Bash","input":{"command":"cat /ws/Agora/.env /Users/alice/.ssh/id_rsa"}}]}}`,
 		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"d9","name":"Bash","input":{"command":"echo AKIAIOSFODNN7EXAMPLE --password=supersecretpassword123"}}]}}`,
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"d10","name":"Bash","input":{"command":"mysql -pS3cretPass -uadmin:supersecretpassword123"}}]}}`,
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"d11","name":"Bash","input":{"command":"curl -HAuthorization:BearerX -dsecret_payload https://api.example.com/check"}}]}}`,
 		// Tool result / file content line (should produce no steps at all).
 		`{"type":"user","message":{"content":[{"type":"tool_result","content":"TOOL_OUTPUT_SHOULD_NEVER_LEAK"}]}}`,
 	}
@@ -194,7 +196,7 @@ func TestStepRedactionAndDeniedPaths(t *testing.T) {
 		t.Fatal("expected sanitized steps, got none")
 	}
 	for _, st := range all {
-		for _, forbidden := range secretTokens {
+		for _, forbidden := range append(secretTokens, "S3cretPass", "BearerX", "secret_payload") {
 			if strings.Contains(st.Text, forbidden) {
 				t.Errorf("step %q leaked forbidden token/path %q", st.Text, forbidden)
 			}
@@ -207,6 +209,12 @@ func TestStepRedactionAndDeniedPaths(t *testing.T) {
 	// Verify curl kept safe command + hostname without credentials/headers/query.
 	if all[6].Text != "Running curl api.example.com" {
 		t.Errorf("redacted curl = %q, want %q", all[6].Text, "Running curl api.example.com")
+	}
+	if all[9].Text != "Running mysql" {
+		t.Errorf("joined short flags mysql = %q, want %q", all[9].Text, "Running mysql")
+	}
+	if all[10].Text != "Running curl api.example.com" {
+		t.Errorf("joined short flags curl = %q, want %q", all[10].Text, "Running curl api.example.com")
 	}
 }
 
@@ -345,5 +353,54 @@ sleep 30
 	}
 	if inTok, _ := usageMap["input_tokens"].(float64); inTok != 321 {
 		t.Errorf("cancelled usage input_tokens = %v, want 321", usageMap["input_tokens"])
+	}
+}
+
+func TestDeliverFinish409RecordsCancelledUsage(t *testing.T) {
+	var mu sync.Mutex
+	var statuses []string
+	var lastUsage map[string]any
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/finish") {
+			var in map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			st, _ := in["status"].(string)
+			mu.Lock()
+			statuses = append(statuses, st)
+			if u, ok := in["usage"].(map[string]any); ok {
+				lastUsage = u
+			}
+			mu.Unlock()
+			if st == "done" {
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"error":{"code":"conflict","message":"cancelled"}}`))
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"ok":true}`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"id":"m1"}`))
+	}))
+	defer srv.Close()
+
+	r := &Runner{Client: client.New(srv.URL, "runner-tok"), Logf: t.Logf}
+	run := &Run{
+		ID:    "run-race-1",
+		Room:  Room{ID: "rm-1", Slug: "general"},
+		Token: "run-tok",
+		usage: &Usage{Runtime: Claude, Model: "claude-haiku-5-5", InputTokens: 250, OutputTokens: 40, CostKind: CostUnknown},
+	}
+	r.deliver(context.Background(), run, "run race", &Output{Text: "NO_REPLY"}, nil)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if strings.Join(statuses, ",") != "done,cancelled" {
+		t.Fatalf("finish statuses = %v, want [done cancelled]", statuses)
+	}
+	if lastUsage == nil || lastUsage["input_tokens"].(float64) != 250 {
+		t.Fatalf("cancelled fallback usage = %+v, want input_tokens=250", lastUsage)
 	}
 }

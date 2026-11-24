@@ -1645,6 +1645,12 @@ func (r *Runner) deliver(ctx context.Context, run *Run, tag string, out *Output,
 			return err
 		})
 		if err != nil {
+			// If Stop raced with normal finish (409), still record the run's
+			// usage on the cancelled run (0101).
+			if client.IsStatus(err, http.StatusConflict) && status != "cancelled" {
+				r.reportCancelledUsage(ctx, run, tag)
+				return
+			}
 			r.logf("%s: finish: %v", tag, err)
 		}
 	}

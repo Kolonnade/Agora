@@ -80,18 +80,16 @@ type StatusEntry struct {
 	ShareSteps     bool   `json:"-"`
 }
 
-// StatusEventData is the payload of a "status" event in the event log.
-// Internal owner/sharing fields let stream.Hub redact steps and compute
-// can_stop per subscriber before writing to any WebSocket.
+// StatusEventData is the payload of a "status" event. In the events table
+// it stores only {action, id, run_id, thread_id} (never step text, so the
+// events log stays tiny and honors room_status_entries retention); stream.Hub
+// attaches a viewer-tailored Entry on delivery.
 type StatusEventData struct {
-	Action         string       `json:"action"` // "upsert" or "remove"
-	Entry          *StatusEntry `json:"entry,omitempty"`
-	ID             string       `json:"id,omitempty"`
-	RunID          string       `json:"run_id,omitempty"`
-	ThreadID       *string      `json:"thread_id,omitempty"`
-	SubjectOwnerID string       `json:"subject_owner_id,omitempty"`
-	RoomOwnerID    string       `json:"room_owner_id,omitempty"`
-	ShareSteps     bool         `json:"share_steps,omitempty"`
+	Action   string       `json:"action"` // "upsert" or "remove"
+	Entry    *StatusEntry `json:"entry,omitempty"`
+	ID       string       `json:"id,omitempty"`
+	RunID    string       `json:"run_id,omitempty"`
+	ThreadID *string      `json:"thread_id,omitempty"`
 }
 
 // Tailor returns a copy of e filtered for viewerPersonID (the person owning
@@ -271,8 +269,9 @@ func syncRunStatus(ctx context.Context, q querier, runID string) error {
 		ON CONFLICT (run_id) DO UPDATE SET
 			thread_id  = EXCLUDED.thread_id,
 			state      = EXCLUDED.state,
-			actor_id   = COALESCE(EXCLUDED.actor_id, room_status_entries.actor_id),
+			actor_id   = CASE WHEN EXCLUDED.state IN ('queued', 'running') THEN NULL ELSE COALESCE(EXCLUDED.actor_id, room_status_entries.actor_id) END,
 			summary    = EXCLUDED.summary,
+			steps      = CASE WHEN EXCLUDED.state = 'queued' THEN '[]'::jsonb ELSE room_status_entries.steps END,
 			settled_at = EXCLUDED.settled_at,
 			updated_at = now()
 		RETURNING id`,
@@ -280,32 +279,24 @@ func syncRunStatus(ctx context.Context, q querier, runID string) error {
 	if err != nil {
 		return err
 	}
-	return emitStatusUpsert(ctx, q, entryID)
+	return emitStatusUpsert(ctx, q, roomID, entryID, runID, threadID)
 }
 
-func emitStatusUpsert(ctx context.Context, q querier, entryID string) error {
-	e, err := scanStatusEntry(q.QueryRow(ctx, `SELECT `+statusEntryCols+statusEntryFrom+` WHERE e.id = $1`, entryID))
-	if err != nil {
-		return err
-	}
-	_, err = emit(ctx, q, e.RoomID, "", "status", StatusEventData{
-		Action:         "upsert",
-		Entry:          &e,
-		ID:             e.ID,
-		RunID:          deref(e.RunID),
-		ThreadID:       e.ThreadID,
-		SubjectOwnerID: e.SubjectOwnerID,
-		RoomOwnerID:    e.RoomOwnerID,
-		ShareSteps:     e.ShareSteps,
+func emitStatusUpsert(ctx context.Context, q querier, roomID, entryID, runID string, threadID *string) error {
+	_, err := emit(ctx, q, roomID, "", "status", StatusEventData{
+		Action:   "upsert",
+		ID:       entryID,
+		RunID:    runID,
+		ThreadID: threadID,
 	})
 	return err
 }
 
-func deref(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
+// StatusEntryByID returns one raw (untailored) status entry by id, or
+// ErrNotFound if it was removed or pruned. Callers must call Tailor before
+// sending it to a viewer.
+func (s *Store) StatusEntryByID(ctx context.Context, id string) (StatusEntry, error) {
+	return scanStatusEntry(s.Pool.QueryRow(ctx, `SELECT `+statusEntryCols+statusEntryFrom+` WHERE e.id = $1`, id))
 }
 
 // sanitizeStep normalises one step before storing it. Returns false if empty.
@@ -336,8 +327,9 @@ func sanitizeStep(s StatusStep) (StatusStep, bool) {
 func (s *Store) AppendRunSteps(ctx context.Context, runID, runnerKeyID string, in []StatusStep) (bool, error) {
 	var stop bool
 	err := s.tx(ctx, func(tx pgx.Tx) error {
-		var status string
-		err := tx.QueryRow(ctx, `SELECT status FROM agent_runs WHERE id = $1 AND runner_key_id = $2`, runID, runnerKeyID).Scan(&status)
+		var status, roomID string
+		var threadID *string
+		err := tx.QueryRow(ctx, `SELECT status, room_id, thread_id FROM agent_runs WHERE id = $1 AND runner_key_id = $2`, runID, runnerKeyID).Scan(&status, &roomID, &threadID)
 		if err != nil {
 			return notFound(err)
 		}
@@ -381,7 +373,7 @@ func (s *Store) AppendRunSteps(ctx context.Context, runID, runnerKeyID string, i
 		if _, err := tx.Exec(ctx, `UPDATE room_status_entries SET steps = $2, updated_at = now() WHERE id = $1`, entryID, b); err != nil {
 			return err
 		}
-		return emitStatusUpsert(ctx, tx, entryID)
+		return emitStatusUpsert(ctx, tx, roomID, entryID, runID, threadID)
 	})
 	return stop, err
 }
@@ -421,13 +413,19 @@ func appendProgressStep(ctx context.Context, tx pgx.Tx, runID, doing string) err
 	return err
 }
 
+// PruneStatusEntries deletes settled status entries older than
+// StatusRetention. Called from the server's periodic run-expiry sweep so
+// GET /status stays read-only.
+func (s *Store) PruneStatusEntries(ctx context.Context) (int64, error) {
+	tag, err := s.Pool.Exec(ctx, `DELETE FROM room_status_entries WHERE settled_at IS NOT NULL AND settled_at < now() - make_interval(secs => $1)`,
+		StatusRetention.Seconds())
+	return tag.RowsAffected(), err
+}
+
 // ListRoomStatus returns the room's active and recently settled system
 // status entries, oldest first, tailored for the viewer (steps stripped
 // unless viewer is the agent's owner or share_steps is enabled).
 func (s *Store) ListRoomStatus(ctx context.Context, roomID, viewerPersonID string, viewerIsPerson bool) ([]StatusEntry, error) {
-	// Keep the table bounded: drop settled entries older than StatusRetention.
-	_, _ = s.Pool.Exec(ctx, `DELETE FROM room_status_entries WHERE room_id = $1 AND settled_at IS NOT NULL AND settled_at < now() - make_interval(secs => $2)`,
-		roomID, StatusRetention.Seconds())
 	rows, err := s.Pool.Query(ctx, `SELECT `+statusEntryCols+statusEntryFrom+`
 		WHERE e.room_id = $1
 		  AND (e.settled_at IS NULL OR e.id IN (

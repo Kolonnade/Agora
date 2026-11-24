@@ -2413,6 +2413,7 @@
   var statusOrder = [];
   var expandedStatus = {};
   var stoppingRuns = {};
+  var stopErrors = {};
   var dismissedStatus = {};
   var statusTick = null;
 
@@ -2470,6 +2471,7 @@
   function stopRun(runID, btn) {
     if (!runID || stoppingRuns[runID]) { return; }
     stoppingRuns[runID] = true;
+    delete stopErrors[runID];
     if (btn) {
       btn.disabled = true;
       btn.textContent = 'Stopping\u2026';
@@ -2477,12 +2479,11 @@
     api('POST', '/api/v1/runs/' + enc(runID) + '/cancel', {}, function (err, data, status) {
       delete stoppingRuns[runID];
       if (err && status !== 409) {
-        if (btn) {
-          btn.disabled = false;
-          btn.textContent = 'Stop';
-        }
+        stopErrors[runID] = err.message || 'Could not stop this run.';
+        renderStatus();
         return;
       }
+      delete stopErrors[runID];
       loadRoomStatus();
     });
   }
@@ -2632,6 +2633,14 @@
     if (actions.childNodes.length > 0) { head.appendChild(actions); }
     row.appendChild(head);
 
+    if (entry.run_id && stopErrors[entry.run_id]) {
+      var errEl = d.createElement('p');
+      errEl.className = 'status-error';
+      errEl.setAttribute('role', 'alert');
+      errEl.textContent = stopErrors[entry.run_id];
+      row.appendChild(errEl);
+    }
+
     if (isOpen && steps.length > 0) {
       var ol = d.createElement('ol');
       ol.className = 'status-steps';
@@ -2708,6 +2717,7 @@
     if (data.action === 'upsert' && data.entry && data.entry.id) {
       var e = data.entry;
       delete dismissedStatus[e.id];
+      if (e.run_id && e.state !== 'running' && e.state !== 'queued') { delete stopErrors[e.run_id]; }
       statusEntries[e.id] = e;
       if (statusOrder.indexOf(e.id) === -1) { statusOrder.push(e.id); }
       renderStatus();
