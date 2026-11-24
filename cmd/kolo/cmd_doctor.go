@@ -47,7 +47,9 @@ It checks:
     would carry (0059), and the CLIs (claude, codex, opencode) on PATH;
   - each repository linked to your rooms that has a checkout here, and each
     checkout given: .agora/config.json present and valid, a verify script,
-    and its approval (kolo broker list: approved, changed or missing);
+    and its approval (kolo broker list: approved, changed or missing); and
+    whether a linked repository's checkout is on its default branch, clean
+    and without stashes (agents work in worktrees and leave it alone, 0116);
   - the pipeline: your teams with it on, their coder and reviewer duties,
     and which of your runners take pipeline jobs (each task stays on the
     runner that holds its worktree, 0055);
@@ -656,12 +658,14 @@ type doctorRoom struct {
 	Slug string `json:"slug"`
 	Repo *struct {
 		Remote string `json:"remote"`
+		Branch string `json:"branch"`
 	} `json:"repo"`
 }
 
 // server-side state for the repository checks.
 type doctorRepo struct {
 	remote   string
+	branch   string // the default branch, as the rooms link it
 	rooms    []string
 	pipeline bool // a room of a team with the pipeline on links it
 }
@@ -776,7 +780,7 @@ func (d *doctorRun) checkServer() {
 		}
 		x := d.repos[r.Repo.Remote]
 		if x == nil {
-			x = &doctorRepo{remote: r.Repo.Remote}
+			x = &doctorRepo{remote: r.Repo.Remote, branch: r.Repo.Branch}
 			d.repos[r.Repo.Remote] = x
 		}
 		x.rooms = append(x.rooms, "#"+r.Slug)
@@ -830,6 +834,7 @@ func (d *doctorRun) checkRepos(f *flags, given []string) {
 			d.add("repo", remote, st, msg, "if it is here: kolo config set --repo-path "+remote+"=<checkout>", false)
 			continue
 		}
+		d.checkCheckout(dir, remote, x.branch)
 		repos = append(repos, repo{dir: dir, remote: remote, pipeline: x.pipeline, rooms: x.rooms})
 	}
 	for _, c := range given {
@@ -878,6 +883,39 @@ func (d *doctorRun) checkRepos(f *flags, given []string) {
 			d.add("approval", subj, statusOK, "approved "+states[idx].ApprovedAt.Local().Format("2006-01-02 15:04")+" and unchanged (try it: kolo pipeline check "+root+")", "", false)
 		}
 	}
+}
+
+// checkCheckout warns when the owner's checkout of a linked repository is
+// off its default branch, dirty or has stashes (0116): hosted agents work
+// in worktrees of it and must leave it alone, so that is a sign a run (or
+// someone) worked in it, and deploys and the owner's sessions trip on it.
+func (d *doctorRun) checkCheckout(dir, remote, branch string) {
+	if !gitstatus.ValidBranch(branch) {
+		branch = "main"
+	}
+	s := gitstatus.Collect(context.Background(), dir, gitstatus.Options{Remote: remote, DefaultBranch: branch, Commits: 1})
+	if s.Unavailable != "" {
+		d.add("checkout", dir, statusWarn, "git status unavailable: "+s.Unavailable, "", false)
+		return
+	}
+	var bad []string
+	if s.Detached {
+		bad = append(bad, "detached HEAD, not on "+branch)
+	} else if s.Branch != branch {
+		bad = append(bad, "on branch "+s.Branch+", not "+branch)
+	}
+	if !s.Clean() {
+		bad = append(bad, fmt.Sprintf("uncommitted changes (%d staged, %d modified, %d untracked, %d conflicted)", s.Staged, s.Modified, s.Untracked, s.Conflicted))
+	}
+	if s.Stashes > 0 {
+		bad = append(bad, fmt.Sprintf("%d stash(es)", s.Stashes))
+	}
+	if len(bad) == 0 {
+		d.add("checkout", dir, statusOK, "on "+branch+" and clean", "", false)
+		return
+	}
+	d.add("checkout", dir, statusWarn, strings.Join(bad, "; ")+": agents work in worktrees and must not change this checkout (0116)",
+		"move the work to a worktree (git worktree add <dir> -b <branch>), then: git -C "+dir+" switch "+branch, false)
 }
 
 // checkSkill: an installed Agora skill that differs from the server's.

@@ -510,3 +510,38 @@ func TestSkillServed(t *testing.T) {
 		}
 	}
 }
+
+// kolo doctor warns about an owner's checkout that is off its default
+// branch, dirty or has stashes (0116).
+func TestDoctorCheckout(t *testing.T) {
+	dir := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=O", "GIT_AUTHOR_EMAIL=o@example.com", "GIT_COMMITTER_NAME=O",
+			"GIT_COMMITTER_EMAIL=o@example.com", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	git("commit", "-q", "--allow-empty", "-m", "a")
+	check := func() finding {
+		d := &doctorRun{}
+		d.checkCheckout(dir, "github.com/o/app", "main")
+		if len(d.out) != 1 {
+			t.Fatalf("findings %+v", d.out)
+		}
+		return d.out[0]
+	}
+	if f := check(); f.Status != statusOK {
+		t.Errorf("clean main: %+v", f)
+	}
+	git("switch", "-q", "-c", "agent/elliot/x")
+	os.WriteFile(filepath.Join(dir, "new.txt"), []byte("x"), 0o644)
+	f := check()
+	if f.Status != statusWarn || !strings.Contains(f.Message, "on branch agent/elliot/x, not main") || !strings.Contains(f.Message, "1 untracked") {
+		t.Errorf("off main and dirty: %+v", f)
+	}
+}
