@@ -175,6 +175,8 @@ type Options struct {
 	Posted func(store.Message)
 	// Guard checks posts before they are stored.
 	Guard func(context.Context, store.Post) store.Post
+	// Routes reports whether Posted routes a post (System 1, 0104).
+	Routes func(context.Context, store.Post) bool
 	// AllowSharedAgents turns on ALLOW_SHARED_AGENTS.
 	AllowSharedAgents bool
 	// SelectContext, ContextWindow and ContextRecent configure a run's
@@ -252,6 +254,7 @@ func NewEnv(t testing.TB, o Options) *Env {
 		Wait:          e.Hub.Wait,
 		Posted:        o.Posted,
 		Guard:         o.Guard,
+		Routes:        o.Routes,
 		SelectContext: o.SelectContext,
 		RunEndAsk:     o.RunEndAsk,
 		ContextWindow: o.ContextWindow,

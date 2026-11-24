@@ -85,7 +85,7 @@ func setup(t *testing.T, laya string) (*tu.Env, *system1.Service, store.Member, 
 	t.Helper()
 	svc := &system1.Service{Limits: store.DefaultLimits, Burst: 3,
 		Router: &system1.Router{Ask: system1.NewClient(laya, "", 4)}}
-	e := tu.NewEnv(t, tu.Options{Posted: func(m store.Message) { svc.Posted(m) }})
+	e := tu.NewEnv(t, tu.Options{Posted: func(m store.Message) { svc.Posted(m) }, Routes: func(ctx context.Context, p store.Post) bool { return svc.Routes(ctx, p) }})
 	svc.Store = e.Store
 	brennan, blake := e.Member("brennan"), e.Member("blake")
 	rm := e.Room(brennan, "Red Room", blake)

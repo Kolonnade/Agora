@@ -42,6 +42,15 @@ type RouteContext struct {
 	RouteAgentMessages bool
 	// Limits are the room's limits on agents waking agents.
 	Limits Limits
+	// ThreadAgents are the agents (by id) that started or posted in the
+	// message's thread: whom System 1 picks from for a person's reply there
+	// (0104). Empty at the top level.
+	ThreadAgents map[string]bool
+	// Fallback is the agent a person's unmentioned reply in a thread wakes
+	// when System 1 is down or unsure (0104): in a task's thread, whoever
+	// claimed the task, else its assignee; else the thread's starter. Only
+	// a hosted agent; "" for none.
+	Fallback string
 }
 
 // RoutingContext loads what the router needs for msg.
@@ -90,6 +99,27 @@ func (s *Store) RoutingContext(ctx context.Context, msg Message) (RouteContext, 
 			return rc, err
 		}
 		rc.Prev = append([]Message{root}, replies...)
+		rows, err := s.Pool.Query(ctx, `SELECT DISTINCT m.author_id::text FROM messages m JOIN members a ON a.id = m.author_id AND a.kind = 'agent'
+			WHERE (m.id = $1 OR m.thread_id = $1) AND m.deleted_at IS NULL`, *msg.ThreadID)
+		if err != nil {
+			return rc, err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return rc, err
+		}
+		rc.ThreadAgents = map[string]bool{}
+		for _, id := range ids {
+			rc.ThreadAgents[id] = true
+		}
+		err = s.Pool.QueryRow(ctx, `SELECT COALESCE(
+			(SELECT a.id::text FROM tasks t JOIN members a ON a.id = COALESCE(t.claimed_member_id, t.assignee_member_id) AND a.kind = 'agent'
+				WHERE t.message_id = $1),
+			(SELECT m.author_id::text FROM messages m JOIN members a ON a.id = m.author_id AND a.kind = 'agent' WHERE m.id = $1), '')`,
+			*msg.ThreadID).Scan(&rc.Fallback)
+		if err != nil {
+			return rc, err
+		}
 	} else {
 		if rc.Prev, err = s.ListMessages(ctx, msg.RoomID, ListOptions{Before: msg.Seq, Limit: 8}); err != nil {
 			return rc, err

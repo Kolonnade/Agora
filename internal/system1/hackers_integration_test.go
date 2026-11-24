@@ -76,7 +76,7 @@ func TestHackersRollCall(t *testing.T) {
 	laya := hackersLaya(t)
 	defer laya.Close()
 	svc := &system1.Service{Limits: store.DefaultLimits, Burst: 3, Router: &system1.Router{Ask: system1.NewClient(laya.URL, "", 4)}}
-	e := tu.NewEnv(t, tu.Options{Posted: func(m store.Message) { svc.Posted(m) }, Guard: func(ctx context.Context, p store.Post) store.Post { return svc.GuardPost(ctx, p) }})
+	e := tu.NewEnv(t, tu.Options{Posted: func(m store.Message) { svc.Posted(m) }, Routes: func(ctx context.Context, p store.Post) bool { return svc.Routes(ctx, p) }, Guard: func(ctx context.Context, p store.Post) store.Post { return svc.GuardPost(ctx, p) }})
 	svc.Store = e.Store
 	offwhite := e.Member("offwhite")
 	rm := e.Room(offwhite, "Hackers")
@@ -176,4 +176,37 @@ func TestHackersRollCall(t *testing.T) {
 	}
 	fanOut("everyone introduce yourself", []string{"acidburn", "cereal", "crashoveride", "joey", "nikon", "phreak"})
 	fanOut("All coders, report your progress", []string{"acidburn", "cereal", "crashoveride", "nikon", "phreak"})
+
+	// 4. A thread three of the crew have answered in (0104): a mention
+	// wakes only whom it names, and an unmentioned reply only whom Laya
+	// picks among them, never all three.
+	root := o.Post(rm.Slug, "@joey @cereal @phreak what's the status of the login fix?")
+	for range 3 {
+		c := openClaim(t, runner)
+		if c == nil {
+			t.Fatal("thread: fewer than three runs")
+		}
+		e.Bearer(c.Run.Token).Post(rm.Slug, "On it, nearly done.", map[string]any{"thread_id": root.ID})
+		finish(runner, c)
+	}
+	svc.Wait()
+	if c := claim(t, runner); c != nil {
+		t.Fatalf("thread replies woke %s", c.Run.Agent.Handle)
+	}
+	o.Post(rm.Slug, "@cereal review it", map[string]any{"thread_id": root.ID})
+	svc.Wait()
+	if c := claim(t, runner); c == nil || c.Run.Agent.Handle != "cereal" || c.Run.Reason != "mention" {
+		t.Fatalf("thread mention: %+v", c)
+	}
+	if c := claim(t, runner); c != nil {
+		t.Fatalf("thread mention also woke %s", c.Run.Agent.Handle)
+	}
+	o.Post(rm.Slug, "Ramon?", map[string]any{"thread_id": root.ID})
+	svc.Wait()
+	if c := claim(t, runner); c == nil || c.Run.Agent.Handle != "phreak" || c.Run.Reason != "routed" {
+		t.Fatalf("thread reply by name: %+v", c)
+	}
+	if c := claim(t, runner); c != nil {
+		t.Fatalf("thread reply by name also woke %s", c.Run.Agent.Handle)
+	}
 }

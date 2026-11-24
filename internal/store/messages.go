@@ -208,9 +208,16 @@ type Post struct {
 	// ViaSession is the session the message comes from (0058); the API
 	// sets it only for a person's own key, validated.
 	ViaSession string
-	Body       string
-	ThreadID   string
-	AssetIDs   []string
+	// Routed: someone else decides who answers this person's unmentioned
+	// reply in a thread (0104): System 1, which falls back to the thread's
+	// starter (or the task's worker) when it is down or unsure, or the
+	// pipeline, for a task note with a status change. PostMessage then
+	// wakes none of the thread's agents itself. Without it (System 1 off),
+	// PostMessage wakes that fallback agent itself.
+	Routed   bool
+	Body     string
+	ThreadID string
+	AssetIDs []string
 	// Hold lists agents this message must not wake (System 1's guard on
 	// agents waking agents). When one is held and HoldReason is set, the
 	// message is flagged needs_human with that reason; with no reason the
@@ -266,6 +273,14 @@ type Post struct {
 	Continue bool
 }
 
+// fromPerson reports whether p is a person speaking: typed on the web, or
+// from their interactive session through their own key (ViaSession, 0068).
+// A lull check or a run end's line, which the server posts on a person's
+// behalf, is not.
+func (p Post) fromPerson() bool {
+	return !p.Check && (p.KeyID == "" || p.ViaSession != "")
+}
+
 // Limits on agents waking agents.
 type Limits struct {
 	MaxHops    int // consecutive key-posted messages before key mentions stop being delivered
@@ -300,6 +315,9 @@ func (l Limits) reviewRounds() int {
 type taskThread struct {
 	id, title string
 	rounds    int
+	// assignee: who works the task, by member id: whoever claimed it,
+	// else its assignee; "" for neither.
+	assignee string
 }
 
 // reason says which limit held a message's wakes.
@@ -343,7 +361,8 @@ func taskOf(ctx context.Context, q querier, threadID string) (*taskThread, error
 		return nil, nil
 	}
 	var t taskThread
-	err := q.QueryRow(ctx, `SELECT id, title, review_rounds FROM tasks WHERE message_id = $1`, threadID).Scan(&t.id, &t.title, &t.rounds)
+	err := q.QueryRow(ctx, `SELECT id, title, review_rounds, COALESCE(COALESCE(claimed_member_id, assignee_member_id)::text, '') FROM tasks WHERE message_id = $1`, threadID).
+		Scan(&t.id, &t.title, &t.rounds, &t.assignee)
 	if err == pgx.ErrNoRows {
 		return nil, nil
 	}
@@ -368,7 +387,7 @@ func nextHop(ctx context.Context, q querier, p Post, inTask bool) (int, error) {
 	// A person's own message starts no agent chain: from the web, or from
 	// their interactive session through their own key (ViaSession is set
 	// only for those, 0068).
-	if p.KeyID == "" || p.ViaSession != "" {
+	if p.fromPerson() {
 		return 0, nil
 	}
 	var prevHop int
@@ -615,7 +634,7 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 		recips = append(recips, r)
 	}
 	keyDeliveryAllowed := func() (bool, error) {
-		if p.KeyID == "" && !p.Check {
+		if p.fromPerson() {
 			return true, nil
 		}
 		if task != nil {
@@ -759,37 +778,35 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 	// A server check in a thread (a run end's lead wake, 0060) wakes only
 	// whom it mentions, not the thread's agents.
 	if parentAuthor != "" && !p.Check {
-		// A reply in a thread an agent started wakes it; so does a person's
-		// reply in a thread an agent has answered in.
-		aid, owner, policy, isAgent, err := agentIn(`m.id = $1`, parentAuthor)
-		if err != nil {
-			return false, false, nil, nil, err
-		}
-		if isAgent {
-			if err := wake(aid, owner, policy, "reply"); err != nil {
-				return false, false, nil, nil, err
+		// Which hosted agent a reply wakes as a reply (0104):
+		//   - an agent's (or a program's) reply in a thread an agent
+		//     started wakes that agent, through the guard and the limits;
+		//   - a person's reply that mentions anyone wakes exactly whom it
+		//     mentions (above), no one else in the thread;
+		//   - a person's unmentioned reply is System 1's to route (Routed);
+		//     without System 1 it wakes the task's assignee in a task's
+		//     thread, else the thread's starter. Never every agent there.
+		var replyTo []string
+		switch {
+		case !p.fromPerson():
+			replyTo = []string{parentAuthor}
+		case len(mentions) > 0 || p.Routed:
+		default:
+			if task != nil && task.assignee != "" {
+				replyTo = append(replyTo, task.assignee)
 			}
+			replyTo = append(replyTo, parentAuthor)
 		}
-		if p.KeyID == "" {
-			rows, err := tx.Query(ctx, `SELECT DISTINCT m.author_id::text FROM messages m JOIN members a ON a.id = m.author_id AND a.kind = 'agent'
-				WHERE m.thread_id = $1 AND m.author_id <> $2`, p.ThreadID, parentAuthor)
+		for _, id := range replyTo {
+			aid, owner, policy, isAgent, err := agentIn(`m.id = $1`, id)
 			if err != nil {
 				return false, false, nil, nil, err
 			}
-			ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-			if err != nil {
-				return false, false, nil, nil, err
-			}
-			for _, id := range ids {
-				aid, owner, policy, ok, err := agentIn(`m.id = $1`, id)
-				if err != nil {
+			if isAgent {
+				if err := wake(aid, owner, policy, "reply"); err != nil {
 					return false, false, nil, nil, err
 				}
-				if ok {
-					if err := wake(aid, owner, policy, "reply"); err != nil {
-						return false, false, nil, nil, err
-					}
-				}
+				break
 			}
 		}
 		var parentKind string

@@ -498,3 +498,24 @@ func TestOwnAgentsFirst(t *testing.T) {
 		t.Errorf("no own agents, got %v", got)
 	}
 }
+
+// TestUnsure: only a request no agent fits falls back to the thread's
+// starter (0104); a statement, small talk or a pick do not.
+func TestUnsure(t *testing.T) {
+	s := sit("can you look at the timeout?")
+	s.Agents = s.Agents[:2]
+	d := Decide(s, Analyze(s), answers(0.9, 0.1, 0.1), Settings{FitMin: 0.5})
+	if !unsure(d) {
+		t.Fatalf("no fit: %+v", d)
+	}
+	for _, d := range []Decision{
+		Decide(s, Analyze(s), answers(0.9, 0.9, 0.1), Settings{FitMin: 0.5}),
+		Decide(s, Analyze(s), answers(0.1, 0.1, 0.1), Settings{FitMin: 0.5}),
+		{Why: "not a request (P=0.10)"},
+		{Why: "thanks or small talk"},
+	} {
+		if unsure(d) {
+			t.Errorf("unsure: %+v", d)
+		}
+	}
+}

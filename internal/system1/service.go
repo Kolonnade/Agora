@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Kolonnade/Agora/internal/mention"
 	"github.com/Kolonnade/Agora/internal/store"
 )
 
@@ -79,6 +80,20 @@ func (s *Service) Posted(msg store.Message) {
 	}()
 }
 
+// Routes reports whether Posted will route p once it is stored: a
+// person's unmentioned reply in a thread, typed on the web, with text
+// (what Eligible routes). The store then leaves the thread's agents asleep
+// (store.Post.Routed, 0104), and Laya decides who answers, falling back to
+// the thread's starter or the task's assignee when it is down or unsure.
+func (s *Service) Routes(ctx context.Context, p store.Post) bool {
+	if s == nil || p.ThreadID == "" || p.KeyID != "" || p.KeyLabel != "" || p.Check || p.Notice ||
+		strings.TrimSpace(p.Body) == "" || len(mention.Parse(p.Body)) > 0 {
+		return false
+	}
+	kind, _, err := s.Store.MemberKind(ctx, p.AuthorID)
+	return err == nil && kind == "person"
+}
+
 // Wait blocks until background routing finishes (tests).
 func (s *Service) Wait() { s.wg.Wait() }
 
@@ -97,12 +112,26 @@ func (s *Service) Route(ctx context.Context, msg store.Message) ([]string, error
 	if err != nil {
 		return nil, err
 	}
-	if rc.Woke || len(rc.Agents) == 0 {
+	if rc.Woke {
 		return nil, nil
 	}
 	fromAgent := msg.Author.Kind == "agent"
 	if fromAgent && !rc.RouteAgentMessages {
 		return nil, nil
+	}
+	// A person's reply in a thread: Laya picks from the thread's agents
+	// (0104), or the room's when none has spoken there yet.
+	if !fromAgent && msg.ThreadID != nil && len(rc.ThreadAgents) > 0 {
+		in := rc.Agents[:0:0]
+		for _, a := range rc.Agents {
+			if rc.ThreadAgents[a.ID] {
+				in = append(in, a)
+			}
+		}
+		rc.Agents = in
+	}
+	if len(rc.Agents) == 0 {
+		return s.fallback(ctx, msg, rc, "no agent of the thread can answer")
 	}
 	sit := Situation{AuthorID: msg.Author.ID, Author: msg.Author.Name, Body: msg.Body, People: rc.People, At: msg.CreatedAt}
 	if sit.Author == "" {
@@ -125,7 +154,14 @@ func (s *Service) Route(ctx context.Context, msg store.Message) ([]string, error
 	}
 	d, f, err := router.Route(ctx, sit)
 	if err != nil {
+		if !fromAgent && rc.Fallback != "" {
+			s.log().Warn("system1: routing failed; waking the thread's fallback", "room", msg.Room, "message", msg.ID, "err", err)
+			return s.fallback(ctx, msg, rc, "System 1 not asked: "+err.Error())
+		}
 		return nil, err
+	}
+	if !fromAgent && unsure(d) && rc.Fallback != "" {
+		return s.fallback(ctx, msg, rc, d.Why)
 	}
 	var ids []string
 	for _, p := range d.Picks {
@@ -167,6 +203,29 @@ func (s *Service) Route(ctx context.Context, msg store.Message) ([]string, error
 	s.log().Info("system1 route", "room", msg.Room, "message", msg.ID, "picks", describePicks(d.Picks, started),
 		"why", d.Why, "request", round2(d.Request), "fit", fits(sit, d), "member", members(sit, d), "facts", describeFacts(sit, f),
 		"ms", time.Since(start).Milliseconds())
+	return started, nil
+}
+
+// unsure reports whether Laya found the message a request but no agent
+// that clearly fits it: a person's thread reply then falls back (0104).
+// Not a request, small talk or a message to a person wake nobody.
+func unsure(d Decision) bool {
+	return len(d.Picks) == 0 && strings.HasPrefix(d.Why, "no agent fits")
+}
+
+// fallback wakes the agent a person's unmentioned reply in a thread falls
+// back to when Laya can't pick (0104): the task's assignee in a task's
+// thread, else the thread's starter. Nobody at the top level, or for an
+// agent's message.
+func (s *Service) fallback(ctx context.Context, msg store.Message, rc store.RouteContext, why string) ([]string, error) {
+	if msg.Author.Kind == "agent" || msg.ThreadID == nil || rc.Fallback == "" {
+		return nil, nil
+	}
+	started, err := s.Store.RouteRuns(ctx, msg, []string{rc.Fallback}, s.Limits, s.Burst)
+	if err != nil {
+		return nil, err
+	}
+	s.log().Info("system1 route: fallback", "room", msg.Room, "message", msg.ID, "agent", rc.Fallback, "started", len(started) > 0, "why", why)
 	return started, nil
 }
 

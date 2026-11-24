@@ -113,6 +113,9 @@ func (a *API) postMessage(w http.ResponseWriter, r *http.Request) {
 	if a.cfg.Guard != nil {
 		post = a.cfg.Guard(r.Context(), post)
 	}
+	// System 1 decides who answers a person's unmentioned thread reply
+	// (0104); Posted routes it.
+	post.Routed = a.cfg.Posted != nil && a.cfg.Routes != nil && a.cfg.Routes(r.Context(), post)
 	msg, err := a.st.PostMessage(r.Context(), post, a.cfg.Limits)
 	if err != nil {
 		if err == store.ErrNotFound {
@@ -762,6 +765,10 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 			}
 			post.Notice = true
 		}
+		// With a status change, the pipeline takes the next step
+		// (routeTask, below): the note wakes only whom it mentions, not the
+		// thread's agents (0104).
+		post.Routed = in.Status != nil
 		if _, err := a.st.PostMessage(r.Context(), post, a.cfg.Limits); err != nil {
 			a.log.Warn("task note", "task", t.ID, "err", err)
 		}
