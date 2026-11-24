@@ -32,6 +32,7 @@ type Room struct {
 	RouteAgentMessages bool `json:"route_agent_messages"`
 	// AgentHopsCheck: at the hop limit, System 1 judges each agent hand-off
 	// and may let a legitimate one through, up to twice the limit (0036).
+	// On by default (0104).
 	AgentHopsCheck bool `json:"agent_hops_check"`
 	// The team the room is linked to, if any: its Tasks tab shows that
 	// team's tasks. TeamID and Team (the slug) are nil when unlinked.
