@@ -219,6 +219,24 @@ try {
   let r = await sendMessage(`desktop hello ${stamp}`);
   check(r.shown, 'a typed message appears after Send', r);
   check(r.cleared, 'the composer is empty after sending', r);
+  // #room completion (0111): # lists the person's rooms; C#, "# " and code don't.
+  const typeIn = async t => { await press('form.composer textarea'); await sleep(100); await send('Input.insertText', { text: t }); await sleep(250); };
+  const clearTa = () => ev(`(() => { const t = document.querySelector('form.composer textarea'); t.value = ''; t.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  const listOpen = `(() => { const l = document.querySelector('form.composer .mention-list'); return !!l && !l.hidden && l.children.length > 0; })()`;
+  for (const neg of ['C#' + QUIET.slug.slice(0, 2), '# ' + QUIET.slug.slice(0, 2), '`#' + QUIET.slug.slice(0, 2)]) {
+    await clearTa(); await typeIn(neg);
+    check(!(await ev(listOpen)), `no room list for ${JSON.stringify(neg)}`, await ev(`document.querySelector('form.composer .mention-list').innerHTML`));
+  }
+  await clearTa(); await typeIn('see #' + QUIET.slug.slice(0, 3));
+  check(await ev(listOpen), '# opens the room list', null);
+  check(await ev(`document.querySelector('form.composer textarea').getAttribute('aria-expanded') === 'true' && document.querySelector('form.composer .mention-list').getAttribute('role') === 'listbox'`), 'the room list is a listbox and aria-expanded is true', null);
+  check(await ev(`[...document.querySelectorAll('form.composer .mention-item-handle')].some(e => e.textContent === ${JSON.stringify('#' + QUIET.slug)})`), `the list offers #${QUIET.slug}`, null);
+  await ev(`(() => { const li = [...document.querySelectorAll('form.composer .mention-item')].find(e => e.querySelector('.mention-item-handle').textContent === ${JSON.stringify('#' + QUIET.slug)}); li.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); return true; })()`);
+  check(await ev(`document.querySelector('form.composer textarea').value === ${JSON.stringify('see #' + QUIET.slug + ' ')}`), 'choosing a room inserts #slug and a space', await ev(`document.querySelector('form.composer textarea').value`));
+  check(!(await ev(listOpen)), 'the list closes after choosing', null);
+  await send('Input.insertText', { text: `ref ${stamp}` });
+  await press('form.composer button[type=submit]');
+  check(await waitFor(`!!document.querySelector('[data-main-list] a.room-ref[href="/r/${QUIET.slug}"]')`, 10000), 'the posted #slug renders as a link to the room', null);
   // Copy link (0074): copy a message's link, open it, land on the message.
   await send('Browser.grantPermissions', { origin: BASE, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
   const msgId = await ev(`(() => { const li = [...document.querySelectorAll('[data-main-list] > li.msg')].find(li => li.textContent.includes(${JSON.stringify(`desktop hello ${stamp}`)})); return li && li.dataset.id; })()`);

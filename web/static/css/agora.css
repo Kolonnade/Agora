@@ -1140,6 +1140,7 @@ body.app { height: 100%; overflow: hidden; overflow: clip; }
 .mention { padding: 0 3px; border-radius: 3px; background: var(--bg-header); color: var(--text); font-weight: 600; text-decoration: none; white-space: nowrap; }
 .mention-agent { background: var(--agent-subtle); color: var(--agent); font-family: var(--font-mono); font-size: 0.93em; }
 .mention-me { background: var(--accent); color: var(--accent-text); }
+.room-ref { font-weight: 600; }
 
 /* Reply count under a message. Opens the thread panel. */
 .msg-thread { display: inline-flex; align-items: center; margin-top: var(--space-1); padding: 3px var(--space-2); margin-left: calc(var(--space-2) * -1); border-radius: var(--radius); color: var(--accent); font-size: var(--fs-sm); font-weight: 700; text-decoration: none; }

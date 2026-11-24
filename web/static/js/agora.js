@@ -1964,6 +1964,24 @@
   // internal/mention (not after a letter, digit, _, ., @ or /).
   var mentionAtRE = /(^|[^A-Za-z0-9_.@\/])@([A-Za-z0-9_-]*)$/;
 
+  // #room completion (0111): the same list, for the rooms the person is in
+  // (the sidebar's data, so no request). A # counts at the start of a word,
+  // never after a letter (C#, issue#12), in code, or as a Markdown heading
+  // ("# " has no word after it).
+  var mentionHashRE = /(^|[^A-Za-z0-9_.@\/#])#([A-Za-z0-9-]*)$/;
+  function inCode(before) {
+    if ((before.match(/^ {0,3}(```|~~~)/gm) || []).length % 2) { return true; }
+    var line = before.slice(before.lastIndexOf('\n') + 1);
+    return (line.match(/`/g) || []).length % 2 === 1;
+  }
+  function roomChoices() {
+    var out = [];
+    each(jumpRooms(), function (r) {
+      if (!r.retired && r.slug) { out.push({ handle: r.slug, name: r.name || r.slug }); }
+    });
+    return out;
+  }
+
   function roomMembers(slug, cb) {
     var c = memberCache[slug];
     if (c && c.list) { cb(c.list); return; }
@@ -2008,6 +2026,7 @@
     box.id = listId;
     box.setAttribute('role', 'listbox');
     box.setAttribute('aria-label', 'Members to mention');
+    var sigil = '@';
     box.hidden = true;
     var anchor = $('.composer-box', form) || form;
     anchor.insertBefore(box, anchor.firstChild);
@@ -2035,7 +2054,7 @@
       var m = items[i];
       if (!m || start < 0) { return; }
       var pos = ta.selectionStart;
-      var insert = '@' + m.handle + ' ';
+      var insert = sigil + m.handle + ' ';
       ta.value = ta.value.slice(0, start) + insert + ta.value.slice(pos);
       var caret = start + insert.length;
       ta.setSelectionRange(caret, caret);
@@ -2055,7 +2074,7 @@
         text(name, m.name);
         var handle = d.createElement('span');
         handle.className = 'mention-item-handle';
-        text(handle, '@' + m.handle);
+        text(handle, sigil + m.handle);
         li.appendChild(name);
         li.appendChild(handle);
         if (m.agent) {
@@ -2075,16 +2094,26 @@
     function update() {
       var pos = ta.selectionStart;
       if (pos !== ta.selectionEnd) { close(); return; }
-      var m = mentionAtRE.exec(ta.value.slice(0, pos));
-      if (!m) { close(); return; }
+      var before = ta.value.slice(0, pos);
+      var m = mentionAtRE.exec(before);
+      var hash = false;
+      if (!m) {
+        m = mentionHashRE.exec(before);
+        if (!m || inCode(before)) { close(); return; }
+        hash = true;
+      }
       var at = pos - m[2].length - 1;
-      roomMembers(slug, function (list) {
+      sigil = hash ? '#' : '@';
+      box.setAttribute('aria-label', hash ? 'Rooms to link' : 'Members to mention');
+      var show = function (list) {
         // The text may have changed while the list loaded.
-        var now = mentionAtRE.exec(ta.value.slice(0, ta.selectionStart));
+        var cur = ta.value.slice(0, ta.selectionStart);
+        var now = (hash ? mentionHashRE : mentionAtRE).exec(cur);
         if (!now || ta.selectionStart - now[2].length - 1 !== at) { return; }
         start = at;
         render(matchMembers(list, now[2]));
-      });
+      };
+      if (hash) { show(roomChoices()); } else { roomMembers(slug, show); }
     }
 
     on(ta, 'input', update);
