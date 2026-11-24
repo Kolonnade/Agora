@@ -1185,7 +1185,15 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		}
 	}
 	run.ws = ws
-	run.startDir = chatStartDir(run, ws.Dir)
+	// Any other run in a room linked to a repository starts in the agent's
+	// own worktree of it, never in the owner's checkout (0116).
+	if checkout := chatStartDir(run, ws.Dir); checkout != "" {
+		if wt, err := r.chatWorktree(ctx, run, checkout, work); err != nil {
+			r.logf("run %s: no worktree of %s: %v; starting in the workspace", short(run.ID), checkout, err)
+		} else {
+			run.startDir = wt
+		}
+	}
 	run.tasksDir = r.syncTasks(ctx, run, work)
 	run.envNote = r.environmentNote(ctx, run, rt)
 
@@ -1913,6 +1921,7 @@ func (r *Runner) confine(run *Run, rt string, inv *Invocation, ws *Workspace, st
 	}
 	r.presetJail(run, j, ws.Scratch)
 	r.brokerJail(j, ws)
+	j.Checkouts = r.ownerCheckouts(run, ws)
 	if run.worktree != "" {
 		// The worktree shares the checkout's objects (alternates).
 		if checkout := r.CheckoutFor(run.Agent.Handle, run.Pipeline.Repo.Remote); checkout != "" {
@@ -1938,6 +1947,40 @@ func (r *Runner) confine(run *Run, rt string, inv *Invocation, ws *Workspace, st
 		return nil, nil, err
 	}
 	return out, cleanup, nil
+}
+
+// ownerCheckouts are the owner's checkouts a run must not change (0116):
+// the agent's checkout of the room's repository, and the --repo-path and
+// --repo-path-for checkouts, those of them inside a shared workspace. One
+// outside it is not writable to the run anyway, and left alone.
+func (r *Runner) ownerCheckouts(run *Run, ws *Workspace) []string {
+	if !ws.Shared {
+		return nil
+	}
+	cands := []string{run.repoDir}
+	for _, d := range r.RepoPaths {
+		cands = append(cands, d)
+	}
+	for _, d := range r.RepoPathsFor[run.Agent.Handle] {
+		cands = append(cands, d)
+	}
+	root := realPath(ws.Dir)
+	if root == "" {
+		root = ws.Dir
+	}
+	var out []string
+	for _, d := range cands {
+		if d = ExpandHome(d, r.Home); d == "" {
+			continue
+		}
+		d = realPath(d)
+		if d == "" || d == root || !within(d, root) || slices.Contains(out, d) {
+			continue
+		}
+		out = append(out, d)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // keychainFor reports whether a run may read the login Keychain file:
@@ -2140,11 +2183,11 @@ func sessionFingerprint(run *Run) string {
 	return fmt.Sprintf("%x", h.Sum(nil))[:16]
 }
 
-// chatStartDir is where a run's CLI starts when that isn't its workspace
-// (0098): the agent's checkout of the room's repository, when the runner
-// found one inside the workspace, so the CLI loads the repository's
-// AGENTS.md or CLAUDE.md. A task worktree run already starts in its
-// worktree. "" starts in the workspace, as before.
+// chatStartDir is the checkout a run's CLI starts in a worktree of, when
+// that isn't its workspace (0098, 0116): the agent's checkout of the
+// room's repository, when the runner found one inside the workspace, so
+// the CLI loads the repository's AGENTS.md or CLAUDE.md. A task worktree
+// run already starts in its worktree. "" starts in the workspace.
 func chatStartDir(run *Run, ws string) string {
 	if run.worktree != "" || run.repoDir == "" || ws == "" {
 		return ""

@@ -80,6 +80,11 @@ type Jail struct {
 	// whatever else allows them: a repository's .agora folder and approved
 	// scripts, Homebrew's prefix under the brew preset (0022).
 	ReadOnly []string
+	// Checkouts are the owner's own checkouts of repositories (0116): runs
+	// work in worktrees of them, so their working tree, HEAD, index, stash
+	// and checked-out branch are never writable, while what a linked
+	// worktree shares in .git stays writable (checkoutRules).
+	Checkouts []string
 	// Hide are absolute paths never readable or writable, wherever they
 	// are: the broker's audit log and script copies, and the approvals
 	// file (0022).
@@ -208,6 +213,18 @@ func (j *Jail) Seatbelt() string {
 	for _, g := range j.Allow {
 		w(fmt.Sprintf(`(allow file-read* file-write* (regex #"%s"))`, globRegex(g)))
 	}
+	for _, c := range j.Checkouts {
+		frozen, shared, pinned := checkoutRules(c)
+		for _, p := range withCanonical(frozen) {
+			w(fmt.Sprintf(`(deny file-write* (subpath "%s"))`, sbQuote(p)))
+		}
+		for _, p := range withCanonical(shared) {
+			w(fmt.Sprintf(`(allow file-write* (subpath "%s"))`, sbQuote(p)))
+		}
+		for _, p := range withCanonical(pinned) {
+			w(fmt.Sprintf(`(deny file-write* (literal "%s"))`, sbQuote(p)))
+		}
+	}
 	for _, f := range withCanonical(j.ROFiles) {
 		w(fmt.Sprintf(`(allow file-read* (literal "%s"))`, sbQuote(f)))
 	}
@@ -251,6 +268,25 @@ func (j *Jail) Bwrap(existingDenied []string) []string {
 		if exists(f) {
 			a = append(a, "--ro-bind", f, f)
 		}
+	}
+	// Before the masks below, which would otherwise be bound over again.
+	for _, c := range j.Checkouts {
+		frozen, shared, pinned := checkoutRules(c)
+		if len(shared) > 0 {
+			// Only a folder that exists can be bound writable: make the
+			// one git would make for the first linked worktree.
+			_ = os.MkdirAll(filepath.Join(c, ".git", "worktrees"), 0o755)
+		}
+		bind := func(flag string, ps []string) {
+			for _, p := range ps {
+				if exists(p) {
+					a = append(a, flag, p, p)
+				}
+			}
+		}
+		bind("--ro-bind", frozen)
+		bind("--bind", shared)
+		bind("--ro-bind", pinned)
 	}
 	for _, p := range existingDenied {
 		if fi, err := os.Stat(p); err == nil && fi.IsDir() {
@@ -431,4 +467,32 @@ func withCanonical(paths []string) []string {
 		}
 	}
 	return out
+}
+
+// checkoutRules are the outer sandbox's rules for one of the owner's
+// checkouts (0116), applied in order: frozen are never writable (the
+// checkout, working tree and .git alike); shared, inside .git, are
+// writable again, because linked worktrees keep their objects, branches,
+// reflogs and own HEAD and index there (packed-refs and its lock, for
+// branch updates, only under Seatbelt); pinned, inside shared, are never
+// writable: the stash, the checkout's HEAD reflog and its checked-out
+// branch, whose move would change the owner's working tree under it.
+// .git/config and .git/hooks stay frozen.
+func checkoutRules(checkout string) (frozen, shared, pinned []string) {
+	frozen = []string{checkout}
+	g := filepath.Join(checkout, ".git")
+	if fi, err := os.Stat(g); err != nil || !fi.IsDir() {
+		return frozen, nil, nil // not a main checkout: all of it stays frozen
+	}
+	for _, d := range []string{"objects", "refs", "logs", "worktrees", "packed-refs", "packed-refs.lock"} {
+		shared = append(shared, filepath.Join(g, d))
+	}
+	pinned = []string{filepath.Join(g, "refs", "stash"), filepath.Join(g, "refs", "stash.lock"),
+		filepath.Join(g, "logs", "refs", "stash"), filepath.Join(g, "logs", "HEAD")}
+	if b, err := os.ReadFile(filepath.Join(g, "HEAD")); err == nil {
+		if ref, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "ref: "); ok && strings.HasPrefix(ref, "refs/heads/") && !strings.Contains(ref, "..") {
+			pinned = append(pinned, filepath.Join(g, ref), filepath.Join(g, ref+".lock"), filepath.Join(g, "logs", ref))
+		}
+	}
+	return frozen, shared, pinned
 }

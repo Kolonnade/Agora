@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Kolonnade/Agora/internal/gitstatus"
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/kolo/issuesync"
 )
@@ -815,3 +816,79 @@ func tailBytes(s string, n int) string {
 
 // redactText redacts secrets from job output with the runner's redactor.
 func redactText(s string) string { s, _ = Redact(s); return s }
+
+// fetchForWorktree: chatWorktree fetches the default branch first. Tests
+// turn it off, so that no test reaches a real remote.
+var fetchForWorktree = true
+
+// ChatWorktreeName is the folder, in an agent's directory for a room, of
+// its own worktree of the room's repository (0116).
+const ChatWorktreeName = "wt-main"
+
+// chatWorktree makes (or refreshes) the agent's own worktree of checkout
+// for a run that is not a pipeline coder's (0116): a linked worktree in
+// <work>/wt-main, made from origin/<default branch> with a detached HEAD.
+// It shares the checkout's .git, so the agent's branches and commits land
+// in the same repository, but the owner's working tree, HEAD and index are
+// never touched. An existing worktree that is still detached and clean is
+// moved to the latest origin/<default branch>; one on a branch, or with
+// changes, is the agent's work in progress and is left as it is.
+func (r *Runner) chatWorktree(ctx context.Context, run *Run, checkout, work string) (string, error) {
+	branch := "main"
+	if run.Repo != nil && gitstatus.ValidBranch(run.Repo.Branch) {
+		branch = run.Repo.Branch
+	}
+	base := "origin/" + branch
+	wt := filepath.Join(work, ChatWorktreeName)
+	r.worktreeMu.Lock()
+	defer r.worktreeMu.Unlock()
+	exists := false
+	if fi, err := os.Lstat(filepath.Join(wt, ".git")); err == nil && !fi.IsDir() {
+		exists = true
+		if _, err := r.gitRun(ctx, wt, "symbolic-ref", "-q", "HEAD"); err == nil {
+			return wt, nil // on the agent's branch
+		}
+		if st, err := r.gitRun(ctx, wt, "status", "--porcelain"); err != nil || st != "" {
+			return wt, nil // work in progress
+		}
+	}
+	// Best effort: a fetch that fails (offline, no credentials) leaves the
+	// origin/<branch> the checkout already has.
+	if fetchForWorktree {
+		fctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		if _, err := r.gitRun(fctx, checkout, "fetch", "--quiet", "--no-tags", "origin", branch); err != nil {
+			r.noteOnce("fetch "+checkout, "run %s: fetching %s in %s: %v", short(run.ID), branch, checkout, err)
+		}
+		cancel()
+	}
+	// Without origin/<branch> (no such remote), the local branch, else
+	// whatever the checkout has checked out.
+	for _, b := range []string{base, branch, "HEAD"} {
+		if _, err := r.gitRun(ctx, checkout, "rev-parse", "--verify", "--quiet", b+"^{commit}"); err == nil {
+			base = b
+			break
+		}
+	}
+	if exists {
+		if _, err := r.gitRun(ctx, wt, "checkout", "--quiet", "--detach", base); err != nil {
+			r.logf("run %s: moving %s to %s: %v", short(run.ID), wt, base, err)
+		}
+		return wt, nil
+	}
+	if fi, err := os.Lstat(wt); err == nil {
+		if !fi.IsDir() {
+			return "", fmt.Errorf("%s is not a directory", wt)
+		}
+		if ents, _ := os.ReadDir(wt); len(ents) > 0 {
+			return "", fmt.Errorf("%s exists and is not a worktree", wt)
+		}
+		os.Remove(wt)
+	}
+	// A worktree whose folder was deleted is still registered; forget it.
+	_, _ = r.gitRun(ctx, checkout, "worktree", "prune")
+	if _, err := r.gitRun(ctx, checkout, "worktree", "add", "--quiet", "--detach", wt, base); err != nil {
+		return "", err
+	}
+	r.logf("run %s: @%s's worktree %s (detached at %s of %s)", short(run.ID), run.Agent.Handle, wt, base, checkout)
+	return wt, nil
+}

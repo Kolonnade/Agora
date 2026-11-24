@@ -87,7 +87,7 @@ func TestPromptNamesTheRepo(t *testing.T) {
 	run.Repo = &RunRepo{Remote: "github.com/brennanMKE/Agora", Branch: "main"}
 	run.repoDir = "/Users/me/Developer/Agora"
 	p := BuildPrompt(run, 0)
-	if !strings.Contains(p.User, "This room's repository: `github.com/brennanMKE/Agora` (default branch `main`). Your checkout: `/Users/me/Developer/Agora`.") {
+	if !strings.Contains(p.User, "This room's repository: `github.com/brennanMKE/Agora` (default branch `main`). The owner's checkout: `/Users/me/Developer/Agora`. Read it, but do not change it") {
 		t.Fatalf("prompt:\n%s", p.User)
 	}
 	run.repoDir = ""
@@ -116,9 +116,10 @@ func TestRunnerRelaysGitStatus(t *testing.T) {
 		t.Fatalf("finish %v", fin)
 	}
 	args, _ := os.ReadFile(s.argsF)
-	// A chat run starts in the checkout and is told so (0098).
-	realRepo, _ := filepath.EvalSymlinks(repo)
-	if !strings.Contains(string(args), "working in your checkout of it: `"+realRepo+"`") {
+	// A chat run starts in its own worktree of the checkout and is told so
+	// (0098, 0116).
+	if a := string(args); !strings.Contains(a, "/elliot/studio/"+ChatWorktreeName+"` (it shares the repository of the owner's checkout `") ||
+		!strings.Contains(a, "/Developer/Agora`)") {
 		t.Errorf("prompt lacks the checkout:\n%s", args)
 	}
 	reps := gitReports(s.f)
