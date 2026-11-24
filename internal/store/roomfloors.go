@@ -301,6 +301,36 @@ func (s *Store) RoomsOnFloor(ctx context.Context, memberID, floorID string) ([]R
 	return rooms, err
 }
 
+// FloorIDByRoom maps each room the member belongs to (active rooms only)
+// to the floor it sits on: for marking the room you are in as "visiting"
+// when its floor is not the chosen one (0099).
+func (s *Store) FloorIDByRoom(ctx context.Context, memberID string) (map[string]string, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT rm.room_id, rm.floor_id FROM room_members rm
+		JOIN rooms r ON r.id = rm.room_id AND r.status = 'active'
+		WHERE rm.member_id = $1`, memberID)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	_, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (bool, error) {
+		var room, floor string
+		if err := r.Scan(&room, &floor); err != nil {
+			return false, err
+		}
+		out[room] = floor
+		return false, nil
+	})
+	return out, err
+}
+
+// BasementCount is how many of memberID's rooms wait in the Basement
+// (pending deletion): for the switcher's row (0099).
+func (s *Store) BasementCount(ctx context.Context, memberID string) (int, error) {
+	var n int
+	err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM rooms WHERE owner_id = $1 AND status = 'pending_delete'`, memberID).Scan(&n)
+	return n, err
+}
+
 // FloorRooms returns which of memberID's active rooms are on one of their
 // floors: the sidebar's filter. ErrNotFound for anyone else's floor.
 func (s *Store) FloorRooms(ctx context.Context, memberID, floorID string) (map[string]bool, error) {

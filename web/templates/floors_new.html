@@ -1,0 +1,29 @@
+{{/* The switcher's "New floor" checklist (0099): the name is typed in the
+      switcher (or the Floors page's form sends here), the rooms to move
+      onto the new floor are ticked here, and the form creates it. A plain
+      form post, so it works without JavaScript. */}}
+{{define "main"}}<main class="main" id="main">
+  {{template "plain-head" .}}
+  <div class="page">
+    <div class="page-inner">
+      {{template "notice" .Notice}}
+      {{with .Data}}
+      <section class="card" aria-labelledby="fn-title">
+        <div class="card-head"><h2 class="card-title" id="fn-title">New floor: {{.Name}}</h2></div>
+        <form class="card-body stack" method="post" action="/floors/new">
+          <input type="hidden" name="name" value="{{.Name}}">
+          <input type="hidden" name="next" value="{{.Next}}">
+          <p class="text-muted text-sm">Tick the rooms to move onto this floor. The rest stay where they are; the current floor shown in your sidebar does not change.</p>
+          {{if .Rooms}}<div class="check-grid">
+            {{range .Rooms}}<label class="check" for="nr-{{.Slug}}"><input type="checkbox" id="nr-{{.Slug}}" name="rooms" value="{{.Slug}}"><span class="check-text"><code>#{{.Slug}}</code><span class="hint">{{.Name}}</span></span></label>{{end}}
+          </div>{{else}}<p class="text-muted">You have no rooms to move onto it yet; the floor starts empty.</p>{{end}}
+          <div class="row row-nowrap">
+            <button class="btn btn-primary" type="submit">{{icon "floors"}}Create floor</button>
+            <a class="btn btn-ghost" href="/floors">Cancel</a>
+          </div>
+        </form>
+      </section>
+      {{end}}
+    </div>
+  </div>
+</main>{{end}}

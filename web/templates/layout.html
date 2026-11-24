@@ -124,10 +124,10 @@
 </div>{{end}}
 
 {{/* The room list, also served alone at /sidebar for live refresh. */}}
-{{define "room-list"}}<div id="room-list-wrap">
-      <div class="sidebar-label"><span id="rooms-label" data-floor-name{{if .FloorName}} title="Open the floors switcher" data-floor-open{{end}}>{{if .FloorName}}{{.FloorName}}{{else}}Rooms{{end}}</span><a class="icon-btn icon-btn-sm" href="/rooms/new" aria-label="New room" title="New room"{{if eq .Section "new"}} aria-current="page"{{end}}>{{icon "plus"}}</a></div>
+{{define "room-list"}}<div id="room-list-wrap" data-rooms="{{.RoomsData}}">
+      <div class="sidebar-label">{{if .FloorName}}<button type="button" class="sidebar-label-floor" id="rooms-label" data-floor-open title="Open the floors switcher (Ctrl+Shift+K)">{{.FloorName}}</button>{{else}}<span id="rooms-label">Rooms</span>{{end}}<a class="icon-btn icon-btn-sm" href="/rooms/new" aria-label="New room" title="New room"{{if eq .Section "new"}} aria-current="page"{{end}}>{{icon "plus"}}</a></div>
       {{if .Rooms}}<ul class="room-list" aria-labelledby="rooms-label">
-      {{range .Rooms}}<li><a class="room-link{{if or .Unread .Mentions}} is-unread{{end}}" href="/r/{{pathEscape .Slug}}" data-room-id="{{.ID}}" data-slug="{{.Slug}}"{{if .Team}} data-team="{{.Team}}"{{end}} data-unread="{{.Unread}}" data-mentions="{{.Mentions}}"{{if .Current}} aria-current="page"{{end}}>{{icon "hash"}}<span class="room-name">{{.Name}}</span>{{if .Mentions}}<span class="count count-mention">@{{.Mentions}}<span class="sr-only"> mentions</span></span>{{else if .Unread}}<span class="count">{{.Unread}}<span class="sr-only"> unread</span></span>{{end}}</a></li>
+      {{range .Rooms}}<li><a class="room-link{{if or .Unread .Mentions}} is-unread{{end}}{{if .Visiting}} is-visiting{{end}}" href="/r/{{pathEscape .Slug}}" data-room-id="{{.ID}}" data-slug="{{.Slug}}"{{if .Team}} data-team="{{.Team}}"{{end}} data-unread="{{.Unread}}" data-mentions="{{.Mentions}}"{{if .Current}} aria-current="page"{{end}} title="{{if .Visiting}}On another floor — visiting. {{end}}{{if .Mentions}}{{.Mentions}} mentions{{else if .Unread}}{{.Unread}} unread{{end}}">{{icon "hash"}}<span class="room-name">{{.Name}}</span>{{if .Visiting}}<span class="tag room-visiting">visiting</span>{{end}}{{if .Mentions}}<span class="count count-mention">@{{.Mentions}}<span class="sr-only"> mentions</span></span>{{else if .Unread}}<span class="count">{{.Unread}}<span class="sr-only"> unread</span></span>{{end}}</a></li>
       {{end}}</ul>{{else}}<p class="text-faint text-sm sidebar-empty">{{if .FloorName}}No rooms on this floor yet.{{else}}No rooms yet.{{end}}</p>{{end}}
       {{if and .FloorName .OtherFloors}}<a class="other-floors" href="/floors" data-other-floors>Other floors{{if .OtherMentions}} <span class="count count-mention">@{{.OtherMentions}}<span class="sr-only"> mentions</span></span>{{else if .OtherUnread}} <span class="count">{{.OtherUnread}}<span class="sr-only"> unread</span></span>{{end}}</a>{{end}}
       {{if .Retired}}<div class="sidebar-label"><span id="retired-label">Retired</span></div>
@@ -163,6 +163,21 @@
       </div>
     </section>{{end}}{{end}}
 
+{{/* The room's own menu (0099): Move to floor… lists the viewer's
+      floors (floors are personal, so every member gets it), each a button
+      in one plain form; the floor the room is on is marked, not offered. */}}
+{{define "room-menu"}}{{if .Side}}{{if .Side.Floors}}<details class="viewer-pop room-menu" data-room-menu>
+        <summary class="icon-btn" aria-label="Room menu" title="Room menu">{{icon "more"}}</summary>
+        <div class="pop-panel menu-panel" role="group" aria-label="Room menu">
+          <h3 class="pop-label" id="room-menu-floors">Move to floor…</h3>
+          <form method="post" action="/r/{{pathEscape .Room.Slug}}/floor" data-room-floor-form>
+            <input type="hidden" name="next" value="/r/{{pathEscape .Room.Slug}}">
+            <ul class="menu-list" aria-labelledby="room-menu-floors">{{range .Side.Floors}}<li>{{if eq .ID $.Side.RoomFloor}}<span class="menu-item is-current" aria-current="true">{{.Name}} <span class="text-faint">(this room's floor)</span></span>{{else}}<button class="menu-item" type="submit" name="floor" value="{{.ID}}">{{.Name}}</button>{{end}}</li>{{end}}</ul>
+          </form>
+          <div class="menu-foot"><a class="menu-item" href="/floors">Manage floors…</a><a class="menu-item" href="/r/{{pathEscape .Room.Slug}}/settings">Room settings</a></div>
+        </div>
+      </details>{{end}}{{end}}{{end}}
+
 {{define "room-head"}}<header class="room-head">
     <div class="room-head-top">
       <a class="icon-btn only-phone" href="#sidebar" aria-label="Rooms" title="Rooms" data-open-sidebar>{{icon "menu"}}</a>
@@ -170,6 +185,7 @@
       <p class="room-topic" data-room-topic>{{if .Room.Topic}}{{.Room.Topic}}{{else}}No topic yet.{{end}}</p>
       <div class="room-head-side hide-phone"><div class="members-peek" data-members-peek><a class="side-count" href="/r/{{pathEscape .Room.Slug}}/settings#s-members">{{icon "users"}}{{plural (int64 .Room.Members) "member" "members"}}</a>{{template "members-peek" .Room}}</div>{{if not .Room.Retired}}<a class="btn btn-sm" href="/r/{{pathEscape .Room.Slug}}/settings#s-agents">{{icon "agent"}}Add agent</a>{{end}}</div>
       <a class="icon-btn only-phone room-head-members" href="/r/{{pathEscape .Room.Slug}}/settings#s-members" aria-label="Members and agents" title="Members and agents">{{icon "users"}}</a>
+      {{template "room-menu" .}}
     </div>
     {{if or .Room.Sessions .Room.Approvals}}<div class="session-strip" role="group" aria-label="Live sessions">
       {{range .Room.Sessions}}{{$s := .}}<details class="session-chip{{if .Busy}} is-busy{{end}}" id="session-{{.ID}}" data-session-id="{{.ID}}">

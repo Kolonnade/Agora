@@ -26,7 +26,7 @@ func TestFloorsWeb(t *testing.T) {
 	expect(t, e.get("/floors", e.alex), 200, "Ground floor", `action="/floors"`, "New floor", `name="name"`)
 	// No floor chosen yet: the sidebar lists every room, and the label
 	// says Rooms.
-	body := expect(t, e.get("/r/"+home, e.alex), 200, `data-floors-open`, `id="rooms-label" data-floor-name`, ">Rooms</span>")
+	body := expect(t, e.get("/r/"+home, e.alex), 200, `data-floors-open`, `<span id="rooms-label">Rooms</span>`)
 	for _, slug := range []string{home, garage, shop} {
 		if !strings.Contains(body, `data-slug="`+slug+`"`) {
 			t.Fatalf("room %s missing from the unfiltered sidebar", slug)
@@ -73,8 +73,18 @@ func TestFloorsWeb(t *testing.T) {
 		return rec.Body.String()
 	}
 	body = withFloor("/r/" + home)
-	if !strings.Contains(body, "Rooms") || !strings.Contains(body, ">Development</span>") {
-		t.Fatal("the label does not name the chosen floor")
+	// The label names the floor, and is a real button (keyboard-focusable)
+	// that opens the switcher.
+	if !strings.Contains(body, `<button type="button" class="sidebar-label-floor" id="rooms-label" data-floor-open`) || !strings.Contains(body, ">Development</button>") {
+		t.Fatal("the label does not name the chosen floor in a button")
+	}
+	// ⌘K stays global: the room list's data-rooms has every room, on any
+	// floor, though the sidebar shows only the chosen floor's.
+	if !strings.Contains(body, `&#34;slug&#34;:&#34;`+shop+`&#34;`) {
+		t.Fatal("⌘K's rooms leave out another floor's room")
+	}
+	if strings.Contains(body, "room-visiting") {
+		t.Fatal("a room on the chosen floor marked visiting")
 	}
 	if !strings.Contains(body, `data-slug="`+home+`"`) || !strings.Contains(body, `data-slug="`+garage+`"`) {
 		t.Fatal("the chosen floor's rooms missing")
@@ -90,6 +100,21 @@ func TestFloorsWeb(t *testing.T) {
 	if !strings.Contains(body, `data-slug="`+shop+`"`) || !strings.Contains(body, `aria-current="page"`) {
 		t.Fatal("the current room hidden by the floor filter")
 	}
+	// ... marked "visiting", in the sidebar and in ⌘K's data.
+	if !strings.Contains(body, `is-visiting`) || !strings.Contains(body, `<span class="tag room-visiting">visiting</span>`) ||
+		!strings.Contains(body, `&#34;current&#34;:true,&#34;retired&#34;:false,&#34;visiting&#34;:true`) {
+		t.Fatal("the current room on another floor is not marked visiting")
+	}
+	// The room's own menu offers Move to floor…: the viewer's other
+	// floors, each a button; its own floor is marked, not offered.
+	if !strings.Contains(body, `action="/r/`+shop+`/floor"`) || !strings.Contains(body, `name="floor" value="`+dev+`">Development</button>`) ||
+		!strings.Contains(body, `Ground floor <span class="text-faint">(this room's floor)</span>`) {
+		i := strings.Index(body, "room-menu")
+		if i < 0 {
+			i = 0
+		}
+		t.Fatalf("no Move to floor… in the room's menu:\n%s", clip(body[i:]))
+	}
 
 	// Mina talks in shop, on the other floor: the line and the dot count
 	// it (mention: accent).
@@ -102,6 +127,24 @@ func TestFloorsWeb(t *testing.T) {
 	}
 	if !strings.Contains(body, `class="floor-dot is-mention"`) {
 		t.Fatal("no mention dot on the floors icon")
+	}
+
+	// Move to floor… (the room's menu) moves the viewer's room and comes
+	// back to the room, which is then on the chosen floor: no longer
+	// visiting.
+	if w := e.post("/r/"+shop+"/floor", e.alex, url.Values{"floor": {dev}, "next": {"/r/" + shop}}); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/r/"+shop {
+		t.Fatalf("move to floor: %d %s", w.Code, w.Header().Get("Location"))
+	}
+	if body = withFloor("/r/" + shop); strings.Contains(body, "room-visiting") {
+		t.Fatal("the moved room still visiting")
+	}
+	// Mina's arrangement is her own: shop is still on her Ground floor.
+	if c := e.apiJSON("PUT", "/api/v1/floors/"+dev+"/rooms/"+shop, e.mina, nil, nil); c != http.StatusNotFound {
+		t.Fatalf("mina moves to alex's floor: %d", c)
+	}
+	// Back to Ground floor for the rest of the test.
+	if w := e.post("/r/"+shop+"/floor", e.alex, url.Values{"floor": {ground0(t, e)}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("move back: %d", w.Code)
 	}
 
 	// Another device, without the cookie, sees every room: per device.
@@ -122,6 +165,34 @@ func TestFloorsWeb(t *testing.T) {
 	}
 	expect(t, e.get("/floors", e.alex), 200, `action="/floors/`+empty.Floor.ID+`/remove"`, "Remove floor")
 
+	// New floor (the switcher's row, or the page's form): the room
+	// checklist opens first, and only its form (a POST) creates the floor,
+	// with the ticked rooms on it. No GET makes one.
+	n0 := floorCount(t, e)
+	if w := e.post("/floors", e.alex, url.Values{"name": {"Workshop"}}); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/floors/new?name=Workshop" {
+		t.Fatalf("the page's form: %d %s", w.Code, w.Header().Get("Location"))
+	}
+	expect(t, e.get("/floors/new?name=Workshop&next=/r/"+home, e.alex), 200, "New floor: Workshop", `action="/floors/new"`,
+		`name="rooms" value="`+home+`"`, `name="rooms" value="`+shop+`"`, `name="next" value="/r/`+home+`"`, "Create floor")
+	e.get("/floors?new=Sneaky", e.alex)
+	if floorCount(t, e) != n0 {
+		t.Fatal("a GET made a floor")
+	}
+	if w := e.post("/floors/new", e.alex, url.Values{"name": {"Workshop"}, "rooms": {shop}, "next": {"/r/" + home}}); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/r/"+home {
+		t.Fatalf("create from the checklist: %d %s %s", w.Code, w.Header().Get("Location"), clip(w.Body.String()))
+	}
+	if floorCount(t, e) != n0+1 {
+		t.Fatal("the checklist did not make the floor")
+	}
+	var onWorkshop bool
+	if err := e.st.Pool.QueryRow(context.Background(), `SELECT EXISTS (SELECT 1 FROM room_members rm JOIN rooms r ON r.id = rm.room_id
+		JOIN room_floors f ON f.id = rm.floor_id WHERE rm.member_id = $1 AND r.slug = $2 AND f.name = 'Workshop')`, e.alex.ID, shop).Scan(&onWorkshop); err != nil || !onWorkshop {
+		t.Fatalf("the ticked room is not on the new floor: %v", err)
+	}
+	if w := e.post("/r/"+shop+"/floor", e.alex, url.Values{"floor": {ground0(t, e)}}); w.Code != http.StatusSeeOther {
+		t.Fatalf("move back: %d", w.Code)
+	}
+
 	// Choosing all rooms again (the empty value) clears the filter.
 	if w := e.get("/floors?floor=&next=/r/"+home, e.alex); w.Code != http.StatusSeeOther {
 		t.Fatalf("choose all: %d", w.Code)
@@ -141,10 +212,15 @@ func TestFloorsWeb(t *testing.T) {
 	if strings.Contains(expect(t, e.get("/floors", e.mina), 200), "Basement") {
 		t.Fatal("a member sees the owner's Basement")
 	}
-	if w := e.post("/floors/basement/"+garage+"/restore", e.alex, nil); w.Code != http.StatusSeeOther {
-		t.Fatalf("restore: %d %s", w.Code, clip(w.Body.String()))
+	// The switcher's data counts the Basement, for its Basement row.
+	expect(t, e.get("/r/"+home, e.alex), 200, `&#34;basement&#34;:1`)
+	expect(t, e.get("/r/"+shop, e.mina), 200, `&#34;basement&#34;:0`)
+	// Restore comes back naming the room, for the raise animation.
+	w = e.post("/floors/basement/"+garage+"/restore", e.alex, nil)
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/floors?restored="+garage {
+		t.Fatalf("restore: %d %s %s", w.Code, w.Header().Get("Location"), clip(w.Body.String()))
 	}
-	body = expect(t, e.get("/floors", e.alex), 200, "Development")
+	body = expect(t, e.get("/floors?restored="+garage, e.alex), 200, "Development", "back from the Basement", `data-slug="`+garage+`"`)
 	if strings.Contains(body, "demolished in") {
 		t.Fatal("the restored room still in the Basement")
 	}
@@ -175,4 +251,24 @@ func TestFloorsWeb(t *testing.T) {
 	if !on {
 		t.Fatal("a room created from All rooms did not land on Ground floor")
 	}
+}
+
+// floorCount is how many floors alex has.
+func floorCount(t *testing.T, e *env) int {
+	t.Helper()
+	var n int
+	if err := e.st.Pool.QueryRow(context.Background(), `SELECT count(*) FROM room_floors WHERE member_id = $1`, e.alex.ID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// ground0 is alex's Ground floor.
+func ground0(t *testing.T, e *env) string {
+	t.Helper()
+	var id string
+	if err := e.st.Pool.QueryRow(context.Background(), `SELECT id FROM room_floors WHERE member_id = $1 AND ground`, e.alex.ID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
 }

@@ -37,16 +37,24 @@ type sidebarView struct {
 	// FloorChoice is the one the sidebar shows ("" is all rooms), FloorName
 	// its name for the label, and OtherUnread and OtherMentions count what
 	// waits outside it, for the icon's dot and the Other floors line.
-	// FloorsData is Floors and the choice as JSON for the switcher (⌘K's
-	// second mode, 0052's dialog code).
+	// Basement is how many of the viewer's rooms wait in it (the
+	// switcher's Basement row); FloorsData is the choice, the floors and
+	// that count as JSON for the switcher (⌘K's second mode). RoomsData is
+	// every room, on any floor, as JSON for ⌘K's rooms (it stays global,
+	// 0052): it is on the room list, so a live refresh brings it along.
+	// RoomFloor is the floor the current room is on, for its menu's Move
+	// to floor….
 	Floors            []store.Floor
 	FloorChoice       string
 	FloorName         string
 	OtherUnread       int64
 	OtherMentions     int64
 	OtherFloors       []store.Floor // the floors the choice leaves out
+	Basement          int           // rooms pending deletion, in the Basement
 	SecondFloorExists bool          // All rooms becomes a row once a second floor exists
 	FloorsData        string
+	RoomsData         string
+	RoomFloor         string
 
 	// The pinned Account section (0100): AccountAll is every link, in
 	// order; the essentials are its first three, so nothing reorders
@@ -101,14 +109,17 @@ func (sb *sidebarView) accountMoreNum() {
 }
 
 type sideRoom struct {
-	ID, Slug, Name string
+	ID   string `json:"-"`
+	Slug string `json:"slug"`
+	Name string `json:"name"`
 	// Team is the slug of the room's team, if it is linked to one; the
 	// quick switcher (0052) shows it.
-	Team     string
-	Current  bool
-	Retired  bool
-	Unread   int64
-	Mentions int64
+	Team     string `json:"team,omitempty"`
+	Current  bool   `json:"current"`
+	Retired  bool   `json:"retired"`
+	Visiting bool   `json:"visiting"` // on another floor than the chosen one (0099)
+	Unread   int64  `json:"unread"`
+	Mentions int64  `json:"mentions"`
 }
 
 func (u *UI) sidebar(ctx context.Context, v *viewer, current, section string) (*sidebarView, []store.Room, error) {
@@ -151,12 +162,19 @@ func (u *UI) sidebar(ctx context.Context, v *viewer, current, section string) (*
 			return nil, nil, err
 		}
 	}
-	if data, err := json.Marshal(struct {
-		Choice string        `json:"choice"`
-		Floors []store.Floor `json:"floors"`
-	}{sb.FloorChoice, sb.Floors}); err == nil {
-		sb.FloorsData = string(data)
+	// Which floor each room sits on: for the "visiting" mark, on the
+	// current room's row and in the switcher, when its floor is not the
+	// chosen one, and for the current room's Move to floor… (0099).
+	floorOf := map[string]string{}
+	if sb.FloorName != "" || current != "" {
+		if floorOf, err = u.st.FloorIDByRoom(ctx, v.M.ID); err != nil {
+			return nil, nil, err
+		}
 	}
+	if n, err := u.st.BasementCount(ctx, v.M.ID); err == nil {
+		sb.Basement = n
+	}
+	var all []sideRoom
 	for _, rm := range rooms {
 		s := sideRoom{ID: rm.ID, Slug: rm.Slug, Name: rm.Name, Current: rm.Slug == current, Retired: rm.Retired(), Unread: rm.Unread, Mentions: rm.Mentions}
 		if rm.Team != nil {
@@ -164,7 +182,12 @@ func (u *UI) sidebar(ctx context.Context, v *viewer, current, section string) (*
 		}
 		if s.Current {
 			s.Unread, s.Mentions = 0, 0
+			sb.RoomFloor = floorOf[rm.ID]
+			if sb.FloorName != "" && floorOf[rm.ID] != sb.FloorChoice {
+				s.Visiting = true // on another floor (0099)
+			}
 		}
+		all = append(all, s)
 		if rm.Retired() {
 			sb.Retired = append(sb.Retired, s)
 			continue
@@ -178,6 +201,22 @@ func (u *UI) sidebar(ctx context.Context, v *viewer, current, section string) (*
 			continue
 		}
 		sb.Rooms = append(sb.Rooms, s)
+	}
+	// The switcher's data (0099): the choice, the floors and the Basement
+	// count for its floors mode; every room, on any floor, for its rooms
+	// mode, so ⌘K stays global (0052) wherever a floor is chosen.
+	if data, err := json.Marshal(struct {
+		Choice   string        `json:"choice"`
+		Basement int           `json:"basement"`
+		Floors   []store.Floor `json:"floors"`
+	}{sb.FloorChoice, sb.Basement, sb.Floors}); err == nil {
+		sb.FloorsData = string(data)
+	}
+	if all == nil {
+		all = []sideRoom{}
+	}
+	if data, err := json.Marshal(all); err == nil {
+		sb.RoomsData = string(data)
 	}
 	return sb, rooms, nil
 }

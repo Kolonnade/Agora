@@ -1017,6 +1017,115 @@ try {
     await shot('desktop-run-stopped');
   }
 
+  // ---- floors (0099) -----------------------------------------------------
+  console.log('desktop: floors: the label button, a global ⌘K with "visiting", New floor, Move to floor…, Basement, animations');
+  const key = async (k, code, vk, text) => {
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, ...(text ? { text } : {}) });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
+  };
+  const apiDo = (method, path, body) => ev(`fetch(${JSON.stringify(path)}, { method: ${JSON.stringify(method)}, headers: { 'Content-Type': 'application/json' }${body ? `, body: ${JSON.stringify(JSON.stringify(body))}` : ''} })
+    .then(r => r.text().then(t => ({ status: r.status, body: t ? JSON.parse(t) : null })))`);
+  const jumpRows = `[...document.querySelectorAll('#jump-list > li')].map(li => li.textContent.replace(/\\s+/g, ' ').trim())`;
+  const jumpOn = mode => `(() => { const b = document.querySelector('.jump-backdrop'), i = document.querySelector('#jump-input');
+    return b && !b.hidden && i && i.placeholder === ${JSON.stringify(mode === 'floors' ? 'Show which rooms?' : 'Jump to…')} ? ${jumpRows} : null; })()`;
+  const upName = `Upstairs ${stamp}`;
+  const up = await apiDo('POST', '/api/v1/me/floors', { name: upName });
+  const upId = up.body && up.body.floor && up.body.floor.id;
+  check(up.status === 201 && !!upId, 'floors: a second floor through the API', up);
+  check((await apiDo('PUT', `/api/v1/floors/${upId}/rooms/${QUIET.slug}`)).status === 200, `floors: #${QUIET.slug} moved onto it`, null);
+  // Choose it, while in #BUSY (on Ground floor): the sidebar shows the
+  // chosen floor's rooms plus BUSY, marked visiting.
+  await go(`/floors?floor=${upId}&next=${encodeURIComponent('/r/' + BUSY.slug)}`);
+  check(await atPath(`/r/${BUSY.slug}`), 'floors: choosing a floor comes back to the room', await ev('location.pathname'));
+  const side = await ev(`(() => { const l = document.querySelector('#rooms-label');
+    return { tag: l.tagName, text: l.textContent.trim(), rooms: [...document.querySelectorAll('#room-list-wrap .room-list a.room-link')].map(a => a.getAttribute('data-slug')),
+      visiting: !!document.querySelector('a.room-link[aria-current="page"].is-visiting .room-visiting') }; })()`);
+  check(side.tag === 'BUTTON' && side.text === upName, 'floors: the sidebar head names the floor in a real <button>', side);
+  check(side.rooms.includes(QUIET.slug) && side.rooms.includes(BUSY.slug) && !side.rooms.includes(SHARE.slug) && side.visiting,
+    `floors: the sidebar shows the floor's rooms, and #${BUSY.slug} as "visiting"`, side);
+  await shot('desktop-floor-visiting');
+  // The label is keyboard-focusable and opens the switcher on floors.
+  await ev(`document.querySelector('#rooms-label').focus()`);
+  check(await ev(`document.activeElement === document.querySelector('#rooms-label')`), 'floors: the floor label takes keyboard focus', null);
+  await key('Enter', 'Enter', 13, '\r');
+  const fl = await waitFor(jumpOn('floors'), 3000);
+  check(!!fl && fl.some(t => t.startsWith('All rooms')) && fl.some(t => t.startsWith('Ground floor')) && fl.some(t => t.startsWith(upName)),
+    'floors: Enter on the label opens the switcher on floors (All rooms, Ground floor, the new one)', fl);
+  await shot('desktop-floor-switcher');
+  // Typing a new name offers New floor, which opens the room checklist;
+  // only that form makes the floor.
+  const atticName = `Attic ${stamp}`;
+  await send('Input.insertText', { text: atticName });
+  const newRow = 'New floor: ' + atticName;
+  check(!!(await waitFor(`${jumpRows}.includes(${JSON.stringify(newRow)})`, 3000)), 'floors: typing a new name offers "New floor"', await ev(jumpRows));
+  const nFloors = async () => (((await apiDo('GET', '/api/v1/me/floors')).body || {}).floors || []).length;
+  const before = await nFloors();
+  for (let i = 0; i < 8 && !(await ev(`((document.querySelector('#jump-list > li.is-selected') || {}).textContent || '').trim() === ${JSON.stringify(newRow)}`)); i++) await key('ArrowDown', 'ArrowDown', 40);
+  await key('Enter', 'Enter', 13, '\r');
+  check(await waitFor(`location.pathname === '/floors/new' && !!document.querySelector('form[action="/floors/new"] input[name="rooms"]')`, 8000),
+    'floors: New floor opens the room checklist first', await ev('location.pathname + location.search'));
+  check(await nFloors() === before, 'floors: opening the checklist makes no floor (no GET creates one)', null);
+  await shot('desktop-floor-new');
+  await press('form[action="/floors/new"] button[type="submit"]');
+  check(await atPath(`/r/${BUSY.slug}`), 'floors: Create floor comes back to the room', await ev('location.pathname'));
+  check(await nFloors() === before + 1, 'floors: the checklist\'s form (a POST) made the floor', null);
+  // ⌘K stays global: the rooms on other floors are there; the room you are
+  // in says visiting.
+  await press('[data-jump-open]');
+  const jr = await waitFor(jumpOn('rooms'), 3000);
+  check(!!jr && jr.some(t => t.includes(SHARE.name)) && jr.some(t => t.includes(QUIET.name)), 'floors: ⌘K lists rooms on every floor', jr);
+  check(!!jr && jr.some(t => t.includes(BUSY.name) && /visiting/.test(t)), 'floors: ⌘K marks the room you are visiting', jr);
+  await key('Escape', 'Escape', 27);
+  // Move to floor… in the room's own menu.
+  await press('details[data-room-menu] > summary');
+  check(!!(await waitFor(`!!document.querySelector('details[data-room-menu][open] button[name="floor"][value="${upId}"]')`, 3000)), 'floors: the room\'s menu offers Move to floor…', null);
+  await shot('desktop-room-menu');
+  await press(`details[data-room-menu] button[name="floor"][value="${upId}"]`);
+  check(!!(await waitFor(`location.pathname === '/r/${BUSY.slug}' && document.readyState === 'complete' && !document.querySelector('details[data-room-menu][open]')`, 8000)), 'floors: Move to floor… comes back to the room', await ev('location.pathname'));
+  check(await ev(`!document.querySelector('.room-visiting') && !!document.querySelector('#room-list-wrap .room-list a.room-link[data-slug="${BUSY.slug}"][aria-current="page"]')`),
+    `floors: #${BUSY.slug} is now on the floor, no longer visiting`, null);
+  // Delete a throwaway room: it drops to the Basement; the switcher then
+  // has a Basement row; Restore raises it back.
+  const tmp = await apiDo('POST', '/api/v1/rooms', { name: `Old ${stamp}` });
+  const tmpSlug = tmp.body && tmp.body.room && tmp.body.room.slug;
+  await go(`/r/${tmpSlug}/settings`);
+  await ev(`document.querySelector('#confirm-name').scrollIntoView({ block: 'center' })`);
+  await press('#confirm-name');
+  await send('Input.insertText', { text: tmpSlug });
+  await waitFor(`!document.querySelector('[data-room-delete-form] [data-confirm-submit]').disabled`, 3000);
+  await press('[data-room-delete-form] [data-confirm-submit]');
+  check(!!(await waitFor(`!!document.querySelector('#s-danger') && !!document.querySelector('#s-danger').closest('.card.is-dropping')`, 1500)), 'floors: Delete room drops the room before it goes', null);
+  check(await waitFor(`!location.pathname.endsWith('/settings')`, 8000), 'floors: the deletion went through', await ev('location.pathname'));
+  await sleep(300); await settle();
+  await press('[data-floors-open]');
+  const bf = await waitFor(jumpOn('floors'), 3000);
+  check(!!bf && bf.some(t => /^Basement\s*1/.test(t)), 'floors: the switcher has a Basement row while a deleted room waits', bf);
+  await key('Escape', 'Escape', 27);
+  await go('/floors');
+  await ev(`document.querySelector('form[action="/floors/basement/${tmpSlug}/restore"]').scrollIntoView({ block: 'center' })`);
+  await press(`form[action="/floors/basement/${tmpSlug}/restore"] button`);
+  check(!!(await waitFor(`location.search.includes('restored=') && !!document.querySelector('[data-slug="${tmpSlug}"].is-raising')`, 3000)), 'floors: Restore raises the room back onto its floor', await ev('location.pathname + location.search'));
+  // Remove the (empty) new floor: it crumbles first.
+  await sleep(600);
+  const attic = ((((await apiDo('GET', '/api/v1/me/floors')).body || {}).floors) || []).find(f => f.name === atticName) || {};
+  await ev(`document.querySelector('.floor-card[data-floor-id="${attic.id}"]').scrollIntoView({ block: 'center' })`);
+  await press(`.floor-card[data-floor-id="${attic.id}"] details.confirm > summary`);
+  await ev(`document.querySelector('form[action="/floors/${attic.id}/remove"] button').scrollIntoView({ block: 'center' })`);
+  await press(`form[action="/floors/${attic.id}/remove"] button[type="submit"]`);
+  check(!!(await waitFor(`!!document.querySelector('.floor-card[data-floor-id="${attic.id}"].is-crumbling')`, 1500)), 'floors: Remove floor crumbles the floor', null);
+  check(await waitFor(`location.search.includes('done=floor')`, 8000), 'floors: the floor is removed', await ev('location.search'));
+  // Each animation is under 600 ms; with reduced motion it is a plain fade.
+  const anim = `['is-crumbling', 'is-dropping', 'is-raising'].map(c => { const e = document.createElement('div'); e.className = c; document.body.appendChild(e);
+    const cs = getComputedStyle(e), r = { c, name: cs.animationName, ms: parseFloat(cs.animationDuration) * 1000 }; e.remove(); return r; })`;
+  const motion = await ev(anim);
+  check(motion.every(a => a.ms > 0 && a.ms < 600 && !/fade/.test(a.name)), 'floors: crumble, drop and raise each run under 600 ms', motion);
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  const reduced = await ev(anim);
+  check(reduced.every(a => /^floors-fade-(in|out)$/.test(a.name) && a.ms > 0 && a.ms < 600), 'floors: with prefers-reduced-motion they are a plain fade', reduced);
+  await send('Emulation.setEmulatedMedia', { features: [] });
+  // Back to all rooms, for the checks that follow.
+  await go(`/floors?floor=&next=/`);
+
   // ---- phone -------------------------------------------------------------
   console.log('phone: open a room from the menu, type and send');
   await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 3, mobile: true });
@@ -1033,6 +1142,18 @@ try {
   check(r.shown, 'a typed message appears after Send', r);
   check(r.cleared, 'the composer is empty after sending', r);
   await ev('document.activeElement && document.activeElement.blur()');
+  // The switcher's mode tabs on a phone (0099): Rooms / Floors, 44px.
+  await ev(`document.querySelector('[data-jump-open]').click()`);
+  const tabs = await waitFor(`(() => { const t = [...document.querySelectorAll('.jump-tabs [data-jump-tab]')].filter(b => b.getBoundingClientRect().height >= 44);
+    return t.length === 2 ? t.map(b => b.textContent + ':' + b.getAttribute('aria-pressed')) : null; })()`, 3000);
+  check(!!tabs && tabs.join() === 'Rooms:true,Floors:false', 'phone: the switcher has Rooms / Floors mode tabs', tabs);
+  await press('[data-jump-tab="floors"]');
+  const ftab = await waitFor(`(() => { const i = document.querySelector('#jump-input'); return i.placeholder === 'Show which rooms?' && document.querySelector('[data-jump-tab="floors"]').getAttribute('aria-pressed') === 'true'
+    ? [...document.querySelectorAll('#jump-list > li')].map(li => li.textContent.trim()) : null; })()`, 3000);
+  check(!!ftab && ftab.some(t => t.startsWith('Ground floor')), 'phone: the Floors tab shows the floors', ftab);
+  await shot('phone-floor-tabs');
+  await press('[data-jump-tab="rooms"]');
+  check(!!(await waitFor(`document.querySelector('#jump-input').placeholder === 'Jump to…'`, 3000)), 'phone: the Rooms tab goes back to rooms', null);
 
   const url = `${BASE}/r/${encodeURIComponent(BUSY.slug)}`;
   await send('Page.navigate', { url });

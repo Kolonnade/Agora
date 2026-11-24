@@ -91,7 +91,7 @@ type UI struct {
 
 // pageFiles are the templates under web/templates that are full pages. Each
 // is parsed together with layout.html.
-var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "pins", "git", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agents_activity", "agent", "runners", "profile", "join", "invites", "connect", "teams", "team", "search", "jump", "unsubscribe", "notifications", "welcome", "docs", "artifact", "artifacts", "floors"}
+var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "pins", "git", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agents_activity", "agent", "runners", "profile", "join", "invites", "connect", "teams", "team", "search", "jump", "unsubscribe", "notifications", "welcome", "docs", "artifact", "artifacts", "floors", "floors_new"}
 
 // New parses the templates and fingerprints the static files.
 func New(cfg Config) (*UI, error) {
@@ -270,12 +270,15 @@ func (u *UI) Register(mux *http.ServeMux) {
 	get("/jump", u.jumpPage)
 	// Room floors (0099): the sidebar's filter and the /floors page.
 	get("/floors", u.floorsPage)
-	post("/floors", u.createFloorForm)
+	post("/floors", u.createFloorFromPageForm)
+	get("/floors/new", u.floorsNewPage)
+	post("/floors/new", u.createFloorForm)
 	post("/floors/move", u.moveRoomForm)
 	post("/floors/{id}/rename", u.renameFloorForm)
 	post("/floors/{id}/remove", u.removeFloorForm)
 	post("/floors/{id}/{dir}/reorder", u.reorderFloorForm)
 	post("/floors/basement/{room}/restore", u.restoreBasementForm)
+	post("/r/{room}/floor", u.roomFloorForm)
 	// The pinned Account section's toggle (0100): a link that remembers
 	// the state per device (a cookie, like the sidebar toggle's, 0092) and
 	// comes back to the page it was pressed on.

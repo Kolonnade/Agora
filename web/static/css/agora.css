@@ -1848,7 +1848,61 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .floor-dot { position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: var(--radius-pill); background: var(--text-faint); }
 .floor-dot.is-mention { background: var(--accent); }
 .floor-dot.is-empty { display: none; }
-#rooms-label[data-floor-open] { cursor: pointer; }
+/* The floor's name is a real button (keyboard-focusable), styled as the
+   label it replaces. */
+.sidebar-label-floor { min-width: 0; margin: 0 0 0 -4px; padding: 2px 4px; border: 0; border-radius: var(--radius); background: transparent; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.sidebar-label-floor:hover { background: var(--bg-subtle); color: var(--text); }
+.sidebar-label-floor:focus { outline: 2px solid var(--text); outline-offset: 0; }
+.sidebar-label-floor:focus:not(:focus-visible) { outline: none; }
+/* The room you are in, on another floor: kept in the list, marked. */
+.room-link > .room-visiting { flex: none; margin-left: var(--space-2); }
+/* The switcher's mode tabs on a phone (0099): no Tab key there. */
+.jump-tabs { display: flex; flex: none; padding: var(--space-2) var(--space-3) 0; }
+.jump-tabs.only-phone { display: none !important; }
+.jump-tab { -webkit-tap-highlight-color: transparent; flex: 1 1 0; min-height: var(--tap); margin: 0; padding: 0 var(--space-3); border: var(--border-w) solid var(--border); background: var(--bg-subtle); color: var(--text-muted); font: inherit; font-weight: 600; cursor: pointer; }
+.jump-tab:first-child { border-radius: var(--radius) 0 0 var(--radius); }
+.jump-tab + .jump-tab { margin-left: calc(var(--border-w) * -1); border-radius: 0 var(--radius) var(--radius) 0; }
+.jump-tab.is-active { border-color: var(--accent); background: var(--accent); color: var(--accent-text); }
+@media (max-width: 800px) {
+  .jump-tabs.only-phone { display: flex !important; }
+  .jump-tabs.only-phone[hidden] { display: none !important; }
+}
+/* The room's own menu (Move to floor…, 0099). */
+.room-menu { flex: none; margin-left: var(--space-1); }
+.room-menu .pop-label:first-child { margin-top: 0; }
+.room-menu button.menu-item { width: 100%; margin: 0; border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; }
+.room-menu button.menu-item:hover, .room-menu button.menu-item:focus { background: var(--bg-subtle); outline: none; }
+.room-menu .menu-foot { margin-top: var(--space-3); padding-top: var(--space-2); border-top: var(--border-w) solid var(--border); }
+@media (max-width: 800px) {
+  .room-menu .menu-item { min-height: var(--tap); }
+}
+/* Floors animations (0099), each under 600 ms: a removed floor crumbles,
+   a deleted room drops to the Basement, Restore raises it back. With
+   prefers-reduced-motion they are a plain fade (these rules outrank the
+   global one that stops every other animation). */
+@keyframes floor-crumble {
+  0% { opacity: 1; transform: none; filter: none; }
+  30% { transform: translateX(-3px) rotate(-0.4deg); }
+  55% { transform: translateX(3px) rotate(0.4deg); opacity: 0.85; }
+  100% { opacity: 0; transform: translateY(18px) scale(0.96) rotate(-1deg); filter: blur(2px); }
+}
+@keyframes room-drop {
+  0% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: translateY(48px) scale(0.98); }
+}
+@keyframes room-raise {
+  0% { opacity: 0; transform: translateY(28px); }
+  100% { opacity: 1; transform: none; }
+}
+@keyframes floors-fade-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes floors-fade-in { from { opacity: 0; } to { opacity: 1; } }
+.is-crumbling { animation: floor-crumble 450ms ease-in both; pointer-events: none; }
+.is-dropping { animation: room-drop 400ms cubic-bezier(0.5, 0, 0.75, 0) both; pointer-events: none; }
+.is-raising { animation: room-raise 450ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .is-crumbling, .is-dropping { animation: floors-fade-out 300ms linear both !important; }
+  .is-raising { animation: floors-fade-in 300ms linear both !important; }
+}
 .other-floors { display: flex; align-items: center; min-height: 32px; padding: 0 var(--space-2); margin-top: var(--space-2); color: var(--text-muted); font-size: var(--fs-sm); text-decoration: none; }
 .other-floors:hover { color: var(--text); }
 .other-floors .count { margin-left: var(--space-1); }

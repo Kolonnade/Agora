@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/store"
@@ -94,17 +95,6 @@ func (u *UI) floorsPage(w http.ResponseWriter, r *http.Request, v *viewer) {
 		setFloorCookie(w, r, r.URL.Query().Get("floor"), r.URL.Query().Get("next"))
 		return
 	}
-	// ?new= makes a floor (the switcher's "New floor" row, 0099) and
-	// opens its room checklist: the page below.
-	if name := r.URL.Query().Get("new"); name != "" {
-		res := u.apiCall(r, "POST", "/api/v1/me/floors", map[string]string{"name": name})
-		if !res.OK() {
-			u.apiFailure(w, r, res)
-			return
-		}
-		http.Redirect(w, r, "/floors", http.StatusSeeOther)
-		return
-	}
 	d := &floorsData{}
 	fs, err := u.st.ListFloors(ctx, v.M.ID)
 	if err != nil {
@@ -190,6 +180,9 @@ func (u *UI) floorsPage(w http.ResponseWriter, r *http.Request, v *viewer) {
 	if r.URL.Query().Get("done") == "floor" {
 		p.Notice = &notice{Kind: "success", Text: "The floor is removed. Its Basement rooms went to your Ground floor."}
 	}
+	if slug := r.URL.Query().Get("restored"); slug != "" {
+		p.Notice = &notice{Kind: "success", Text: "#" + slug + " is back from the Basement, on the floor it came from."}
+	}
 	u.render(w, r, http.StatusOK, "floors", p)
 }
 
@@ -217,14 +210,72 @@ func (u *UI) teamFloors(ctx context.Context, v *viewer, all []store.Room) []team
 	return offers
 }
 
-// createFloorForm handles the new-floor form on /floors.
+// floorsNewPage is the new-floor room checklist (0099): the name comes from
+// the switcher (typing offers "New floor") or the Floors page's form; the
+// rooms are ticked here, and the form creates the floor — no GET ever
+// makes one.
+func (u *UI) floorsNewPage(w http.ResponseWriter, r *http.Request, v *viewer) {
+	name := strings.TrimSpace(r.URL.Query().Get("name"))
+	if name == "" {
+		http.Redirect(w, r, "/floors", http.StatusSeeOther)
+		return
+	}
+	d := struct {
+		Name, Next string
+		Rooms      []floorRoom
+	}{Name: name, Next: localNext(r.URL.Query().Get("next"), "/floors")}
+	rooms, err := u.st.RoomsFor(r.Context(), v.M.ID)
+	if err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	for _, rm := range rooms {
+		if !rm.Retired() {
+			d.Rooms = append(d.Rooms, floorRoom{Slug: rm.Slug, Name: rm.Name})
+		}
+	}
+	p := &page{Title: "New floor · Agora", Me: &v.M, Heading: "New floor", Data: d}
+	if p.Side, _, err = u.sidebar(r.Context(), v, "", "floors"); err != nil {
+		u.serverError(w, r, err)
+		return
+	}
+	u.render(w, r, http.StatusOK, "floors_new", p)
+}
+
+// createFloorForm handles the new-floor checklist's form (0099): create
+// the floor, then move each ticked room onto it.
 func (u *UI) createFloorForm(w http.ResponseWriter, r *http.Request, v *viewer) {
+	_ = r.ParseForm()
 	res := u.apiCall(r, "POST", "/api/v1/me/floors", map[string]string{"name": r.PostFormValue("name")})
 	if !res.OK() {
 		u.apiFailure(w, r, res)
 		return
 	}
-	http.Redirect(w, r, "/floors", http.StatusSeeOther)
+	var out struct {
+		Floor struct {
+			ID string `json:"id"`
+		} `json:"floor"`
+	}
+	_ = res.Decode(&out)
+	for _, room := range r.PostForm["rooms"] {
+		if mv := u.apiCall(r, "PUT", "/api/v1/floors/"+url.PathEscape(out.Floor.ID)+"/rooms/"+url.PathEscape(room), nil); !mv.OK() {
+			u.apiFailure(w, r, mv)
+			return
+		}
+	}
+	http.Redirect(w, r, localNext(r.PostFormValue("next"), "/floors"), http.StatusSeeOther)
+}
+
+// createFloorFromPageForm handles the plain new-floor form on /floors (the
+// page's own form, not the checklist): it names the floor and opens the
+// checklist to pick its rooms.
+func (u *UI) createFloorFromPageForm(w http.ResponseWriter, r *http.Request, v *viewer) {
+	name := strings.TrimSpace(r.PostFormValue("name"))
+	if name == "" {
+		http.Redirect(w, r, "/floors", http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/floors/new?name="+url.QueryEscape(name), http.StatusSeeOther)
 }
 
 // renameFloorForm renames one of the viewer's floors.
@@ -292,6 +343,19 @@ func (u *UI) reorderFloorForm(w http.ResponseWriter, r *http.Request, v *viewer)
 	http.Redirect(w, r, "/floors", http.StatusSeeOther)
 }
 
+// roomFloorForm moves the room onto one of the viewer's floors (0099), from
+// the room's own menu (Move to floor…): the floor is in the viewer's own
+// arrangement, so every member of the room gets the choice, not just its
+// owner. It comes back to the room.
+func (u *UI) roomFloorForm(w http.ResponseWriter, r *http.Request, v *viewer) {
+	res := u.apiCall(r, "PUT", "/api/v1/floors/"+url.PathEscape(r.PostFormValue("floor"))+"/rooms/"+url.PathEscape(r.PathValue("room")), nil)
+	if !res.OK() {
+		u.apiFailure(w, r, res)
+		return
+	}
+	http.Redirect(w, r, localNext(r.PostFormValue("next"), "/r/"+url.PathEscape(r.PathValue("room"))), http.StatusSeeOther)
+}
+
 // restoreBasementForm restores one of the viewer's rooms pending deletion
 // (the Basement, 0099): it returns to the floor it came from, or Ground
 // floor if that floor is gone (RemoveFloor re-points them).
@@ -301,5 +365,6 @@ func (u *UI) restoreBasementForm(w http.ResponseWriter, r *http.Request, v *view
 		u.apiFailure(w, r, res)
 		return
 	}
-	http.Redirect(w, r, "/floors", http.StatusSeeOther)
+	// ?restored= names the room for the page's "raise" animation (0099).
+	http.Redirect(w, r, "/floors?restored="+url.QueryEscape(r.PathValue("room")), http.StatusSeeOther)
 }

@@ -52,7 +52,7 @@ func parseCSS(t *testing.T, src string) []cssRule {
 			src = src[i+1:]
 			continue
 		}
-		if strings.HasPrefix(prelude, "@media") || strings.HasPrefix(prelude, "@supports") {
+		if strings.HasPrefix(prelude, "@media") || strings.HasPrefix(prelude, "@supports") || strings.HasPrefix(prelude, "@keyframes") {
 			at = append(at, prelude)
 			src = src[i+1:]
 			continue

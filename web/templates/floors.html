@@ -47,7 +47,7 @@
         </form>{{end}}
       </section>
       {{range .Floors}}{{$f := .}}
-      <section class="card" aria-labelledby="f-{{.ID}}">
+      <section class="card floor-card" data-floor-id="{{.ID}}" aria-labelledby="f-{{.ID}}">
         <div class="card-head"><h2 class="card-title" id="f-{{.ID}}">{{.Name}}{{if .Ground}} <span class="tag">Ground floor</span>{{end}}</h2>
           {{if or .Up .Down}}<nav class="tabs tabs-sm" aria-label="Floor order">
             {{if .Up}}<a class="tab" href="{{.Up}}" title="Move the floor up" aria-label="Move {{.Name}} up">↑</a>{{end}}
@@ -57,7 +57,7 @@
         <div class="card-body stack-sm">
           {{if .Rows}}<ul class="rows">
             {{range .Rows}}<li class="row row-nowrap spread">
-              <a class="row-main" href="/r/{{pathEscape .Slug}}">{{icon "hash"}}<span class="row-title"><span class="room-name">{{.Name}}</span></span>
+              <a class="row-main" data-slug="{{.Slug}}" href="/r/{{pathEscape .Slug}}">{{icon "hash"}}<span class="row-title"><span class="room-name">{{.Name}}</span></span>
                 {{if .Mentions}}<span class="row-sub"><span class="count count-mention">@{{.Mentions}}<span class="sr-only"> mentions</span></span></span>{{else if .Unread}}<span class="row-sub"><span class="count">{{.Unread}}<span class="sr-only"> unread</span></span></span>{{end}}
               </a>
               {{if .To}}<form class="row-side input-row floor-move" method="post" action="/floors/move">
@@ -96,7 +96,7 @@
         </div>
       </section>
       {{end}}
-      {{if .HasBasement}}<section class="card" aria-labelledby="f-basement">
+      {{if .HasBasement}}<section class="card" id="basement" aria-labelledby="f-basement">
         <div class="card-head"><h2 class="card-title" id="f-basement">Basement</h2></div>
         <div class="card-body stack-sm">
           <p class="text-muted text-sm">Rooms you deleted wait here for the 14-day grace period, then are demolished. Restoring one returns it to the floor it came from, or your Ground floor if that floor is gone.</p>
