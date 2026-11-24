@@ -27,6 +27,8 @@ A **room** is a shared conversation, like a channel. The **+** next to **Rooms**
 ### Finding things
 
 - **⌘K** (Ctrl+K elsewhere) opens **Jump to…**: type part of a room's name and press Return.
+- **Floors** are your own arrangement of your rooms, so the sidebar can show one floor's rooms at a time. Everyone starts on their **Ground floor**, which holds every room. **⌘⇧K** (Ctrl+Shift+K) opens the floor switcher — Tab flips it between rooms and floors — or press the stacked-layers button beside the notifications bell; without script both are links to the **Floors** page, which manages everything: make a floor (one per team, if you like), move rooms between floors, rename and remove floors. What waits on other floors shows as a count. The choice sticks per device. Rooms you delete go to the **Basement** for 14 days, where **Restore** returns one to its floor.
+- The account links at the bottom of the sidebar (**Teams**, **Agents**, **Artifacts**, and **More** for the rest) stay in reach when the room list is long: the rooms scroll, the links stay. **More** and **Less** expand and collapse them, and the choice sticks per device. **Profile** is on your avatar at the very bottom.
 - **/** focuses the **Search** box at the top of the sidebar. It searches messages, thread replies, tasks, pinned notes and file names in all your rooms. The start of a word is enough.
 - Narrow a search by typing filters, as in Slack. The box suggests values as you type: Up and Down choose one, and Tab or Return takes it. Esc closes the suggestions, and pressing it again clears the box.
   - `in:kitchen` or `#kitchen`: only that room. `#kitchen` on its own, then Return, opens the room.

@@ -381,6 +381,17 @@ Pill colors: `open` neutral, `claimed` info, `blocked` danger, `needs_review` wa
 
 States of `.room-link`: default (muted); `.is-unread` (bold, with a `.count`); `aria-current="page"` (panel background, accent bar on the left). Sort rooms with unread mentions first only if the server does so stably; otherwise keep the order fixed so the list does not jump.
 
+#### Room floors (0099)
+
+Floors are each person's own arrangement of the rooms they belong to (`room_floors`: id, member, name, ground, position). **Every room is always on exactly one floor** — `room_members.floor_id`, never NULL — and everyone has one permanent **Ground floor** (renameable, not removable) that starts holding all their rooms (migration `0068` backfills one per member). A floor is removed only when empty; the member's rooms pending deletion go to their Ground floor, so restoring one returns it to the floor it came from, or Ground floor if that floor is gone. **The Basement is not a floor**: it is the owner's pending deletions, with a countdown ("demolished in N days") and **Restore**.
+
+- The choice is **per device**, in the `agora_floor` cookie (like `agora_side`, 0092 — deliberately not a pref): `/floors?floor=&next=` sets it and comes back.
+- The sidebar filters by the chosen floor, always keeping the current room (so the page you are on never disappears); the **Rooms label names the floor** and opens the switcher; other floors are signalled with an **Other floors** line (counts) under the list and a **dot on the floors icon** in `sidebar-head-side` (accent for a mention, grey for unread; `floors` icon: stacked layers).
+- **The switcher is ⌘K's second mode on ⌘⇧K / Ctrl+Shift+K** (`agora.js`): the same dialog, **Tab flips rooms and floors**; **All rooms** is a row only once a second floor exists; typing offers **New floor**, whose Enter opens the floor's room checklist on `/floors`.
+- `/floors` is a plain page, every control a form or link, so it works without JavaScript: choose, create (including "Make a floor for each team"), rename, reorder, remove, move rooms (each floor lists the rooms to move onto it), and the Basement with Restore.
+- API (the caller's own; anyone else's floor is a 404): `GET/POST /api/v1/me/floors` (rooms:read / prefs:write), `PATCH/DELETE /api/v1/floors/{floor}` (rename, reorder, remove), `PUT /api/v1/floors/{floor}/rooms/{room}` (move).
+- Wording: **Remove floor**, **Delete room**, **Leave room**, **Restore**; the building metaphor only in status lines.
+
 #### The pinned account section (0100)
 
 **When everything fits, the sidebar is unchanged**: the server renders the full Account list as a plain block, with no toggle, border or shadow. Only when the rooms plus the full list would not fit does script (agora.js, `accountApply`) add `is-compact` to `[data-side-account]`. It measures `.sidebar-scroll` with the full list showing, on load, after a live room-list refresh and whenever the scroller changes size (a `ResizeObserver`: a resized window, the phone sheet opening). Compact, `.side-account.is-compact` is `position: sticky` (with Safari's `-webkit-` form first) inside `.sidebar-scroll`, with `bottom` set to minus the scroller's padding so it sits flush with the scroller's bottom edge, over `--bg-sidebar`, with a hairline top border and `--shadow-up` (the theme's shadow cast upward; a token in every theme block) marking that rooms continue underneath. Without script, the sidebar always looks as before. The browser checks (`scripts/ui/chromium.mjs`) cover both a short and an overflowing sidebar.
@@ -625,7 +636,7 @@ Icons live in `web/static/icons/*.svg`: 16×16 view box, 1.5px stroke, round cap
 
 Do not use an external `<use href>` sprite; old Safari handles it poorly. Icons are always decorative (`aria-hidden`); the control's name comes from its text or `aria-label`.
 
-Set: `agent` (a chip, for anything done with a key), `alert`, `arrow-left`, `bell` (the notifications feed), `check`, `clock`, `copy`, `download`, `file`, `grid` (grid view), `hash` (room), `image`, `key`, `list` (list view), `lock`, `menu`, `paperclip`, `plus`, `reply` (thread), `send`, `settings`, `sign-out`, `task`, `trash`, `users`, `x`. Draw new ones on the same grid and stroke.
+Set: `agent` (a chip, for anything done with a key), `alert`, `arrow-left`, `bell` (the notifications feed), `check`, `clock`, `copy`, `download`, `file`, `floors` (room floors, stacked layers), `grid` (grid view), `hash` (room), `image`, `key`, `list` (list view), `lock`, `menu`, `paperclip`, `plus`, `reply` (thread), `send`, `settings`, `sign-out`, `task`, `trash`, `users`, `x`. Draw new ones on the same grid and stroke.
 
 ## 6. Voice and microcopy
 
