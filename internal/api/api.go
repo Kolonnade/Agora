@@ -74,6 +74,10 @@ type Config struct {
 	// Guard, if set, checks a post before it is stored and may hold some of
 	// its agent wakes (System 1's guard on agents waking agents).
 	Guard func(context.Context, store.Post) store.Post
+	// Routes, if set, reports whether Posted will route a post once it is
+	// stored (a person's unmentioned thread reply, 0104): the store then
+	// leaves the thread's agents for System 1 to pick from.
+	Routes func(context.Context, store.Post) bool
 	// SelectContext, if set, picks which of the messages before a run's
 	// trigger its agent needs (System 1's context selection): before is
 	// oldest first (in a thread, the root first), and keep says which to

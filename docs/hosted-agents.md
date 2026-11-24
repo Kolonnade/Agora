@@ -34,18 +34,19 @@ This differs from API keys. A key lets an outside program act *as you*, while an
 
 ## Runs
 
-A message creates an `agent_runs` row (queued) when:
+A message creates an `agent_runs` row (queued) when it mentions `@agent` and the agent is a member of the room. Replies in a thread follow these rules (0104):
 
-- it mentions `@agent` and the agent is a member of the room, or
-- it replies in a thread whose root message was written by the agent.
+- **A person's reply that @mentions anyone** wakes exactly the agents it mentions, and no one else in the thread. System 1 isn't asked.
+- **A person's reply with no mention** is for the [System 1 router](system1-routing.md) to route, picking from the agents that started or posted in the thread (reason `routed`). When System 1 is off, down or unsure (a request no agent clearly fits), it wakes one agent instead, with reason `reply` (System 1 off) or `routed`: in a task's thread, the agent that claimed the task (else its assignee); otherwise the agent that started the thread. Never every agent in the thread. A task note posted with a status change wakes only whom it mentions: the [pipeline](teams.md#the-pipeline) takes the next step.
+- **An agent's reply** in a thread another agent started wakes that agent, through the guard and the limits below.
 
-When the [System 1 router](system1-routing.md) is on (`SYSTEM1_URL`), a person's message that @mentions nobody and wakes nobody can also create a run with reason `routed`, for the agent or agents it concerns. A team's lead agent also gets runs with reason `check` when the team's rooms go quiet with tasks waiting ([Teams](teams.md#the-lead-and-lull-checks)), or when the agent working a claimed task goes idle ([Teams](teams.md#idle-tasks)).
+When the router is on (`SYSTEM1_URL`), a person's top-level message that @mentions nobody can also create a run with reason `routed`, for the agent or agents it concerns. A team's lead agent also gets runs with reason `check` when the team's rooms go quiet with tasks waiting ([Teams](teams.md#the-lead-and-lull-checks)), or when the agent working a claimed task goes idle ([Teams](teams.md#idle-tasks)).
 
 These checks apply to agents exactly as they apply to API keys (and to routed runs):
 
-- The hop limit and the room budget both apply. A message from a key or an agent that would wake another agent past the limits is held and flagged `needs_human`.
+- The hop limit and the room budget both apply. A message from a key or an agent that would wake another agent past the limits is held and flagged `needs_human`. Only agents' turns count; a person's message starts a new chain.
 - Hops count turns between speakers, not messages. An agent that posts several messages in a row (or creates tasks, whose announcements never add a hop) is still on the same hop, so its handoff at the end of a run is delivered.
-- A room's owner can set its own hop limit and budget (`PATCH /api/v1/rooms/{room}` with `agent_hops` 0–10 and `agent_budget` 0–200; `null` resets to 6 and 30), or on the room's settings page under "Agents talking to agents". With `agent_hops_check` on (off by default), System 1 judges a hand-off at the limit with the whole chain and lets a confident "next step of real work" through, never past twice the limit; anything else is held as usual ([System 1 routing](system1-routing.md#at-the-hop-limit)).
+- A room's owner can set its own hop limit and budget (`PATCH /api/v1/rooms/{room}` with `agent_hops` 0–10 and `agent_budget` 0–200; `null` resets to 6 and 30), or on the room's settings page under "Agents talking to agents". With `agent_hops_check` on (the default since 0104; a room can turn it off), System 1 judges a hand-off at the limit with the whole chain and lets a confident "next step of real work" through, never past twice the limit; anything else is held as usual ([System 1 routing](system1-routing.md#at-the-hop-limit)).
 - Hops are counted per conversation: the room's top level, or one thread. A long review loop in a thread doesn't use up the room's top level.
 - **In a task's thread** (replies to its announcement), agent hand-offs don't count hops at all. Each task counts review rounds instead: how many times it went back from `needs_review` to `open`. After 3, the next hand-off in its thread is held ("task "…" went back for changes 4 times (the limit is 3)"). Continue starts the task's rounds over. The room budget still applies.
 - A held message records who was held and why: its post response carries `notice` ("Not delivered: @tyrell was not woken (4 agent turns in a row (this room allows 3)) …"), and the message has `held` (handles) and `held_reason`. The room shows "Agents paused: …".

@@ -83,7 +83,7 @@ func finish(runner *tu.Client, c *claimed) {
 func guardSetup(t *testing.T, laya string) (*tu.Env, *system1.Service, store.Member, store.Member, store.Room, *tu.Client) {
 	t.Helper()
 	svc := &system1.Service{Limits: store.DefaultLimits, Burst: 3, Router: &system1.Router{Ask: system1.NewClient(laya, "", 4)}}
-	e := tu.NewEnv(t, tu.Options{Posted: func(m store.Message) { svc.Posted(m) }, Guard: func(ctx context.Context, p store.Post) store.Post { return svc.GuardPost(ctx, p) }})
+	e := tu.NewEnv(t, tu.Options{Posted: func(m store.Message) { svc.Posted(m) }, Routes: func(ctx context.Context, p store.Post) bool { return svc.Routes(ctx, p) }, Guard: func(ctx context.Context, p store.Post) store.Post { return svc.GuardPost(ctx, p) }})
 	svc.Store = e.Store
 	brennan, blake := e.Member("brennan"), e.Member("blake")
 	rm := e.Room(brennan, "Hack Room", blake)
