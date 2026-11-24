@@ -23,7 +23,7 @@ func TestPushConfig(t *testing.T) {
 
 	// None set: push off, defaults for the timing.
 	c, errs := load(nil)
-	if len(errs) != 0 || c.Push.On() || c.Push.BatchDelay != 2*time.Minute || c.Push.Cooldown != time.Hour || c.Push.PollEvery != 20*time.Second {
+	if len(errs) != 0 || c.Push.On() || c.Push.BatchDelay != 30*time.Second || c.Push.Cooldown != time.Hour || c.Push.PollEvery != 5*time.Second {
 		t.Fatalf("defaults: %+v %v", c.Push, errs)
 	}
 	// All three: on.

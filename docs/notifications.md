@@ -87,17 +87,17 @@ Issue 0028. Off unless the server has a VAPID key pair ([configuration](configur
 
 ### Scheduling
 
-`push_due_at` and `last_push_at` live on `member_notification_state`. `PUSH_BATCH_DELAY` (2m) and `PUSH_COOLDOWN` (1h) are config; tests set `Store.PushDelay` and `Store.PushCooldown` and move `Store.Clock`.
+`push_due_at` and `last_push_at` live on `member_notification_state`. `PUSH_BATCH_DELAY` (30s) and `PUSH_COOLDOWN` (1h) are config; tests set `Store.PushDelay` and `Store.PushCooldown` and move `Store.Clock`.
 
 - **A new item** (`store.schedulePush`, in the message's transaction, for each person who got an item and has push on and a subscription):
   - if a push is already due, nothing changes: it will carry the new item;
-  - otherwise it is due at now + 2m, or at `last_push_at` + 1h while that cooldown runs.
+  - otherwise it is due at now + 30s, or at `last_push_at` + 1h while that cooldown runs.
 - **The poller** (`push.Service.Run`, every `PUSH_POLL_EVERY` in every server process) claims due rows with `SELECT … FOR UPDATE SKIP LOCKED` (`store.ClaimDuePushes`), so two processes never take the same person, and a restart loses nothing: the schedule is rows, not timers. For each claimed person, in one transaction:
   - `push_due_at` is cleared;
   - an Active person is skipped (they're back, and Clear does the rest);
   - their uncleared items with `pushed_at IS NULL`, outside rooms pending deletion, get `pushed_at = now`, and `last_push_at = now`. No such items means no push.
 - **Sending** happens after that commit, one push per device. A message that arrives meanwhile isn't in this batch; it schedules the next one, after the cooldown. A crash between the commit and the send loses that one push (at most once), never repeats it.
-- **Clear** resets `push_due_at` and `last_push_at`, so a push in its 2 minute window is never sent, and the next time away starts fresh with the 2 minute delay.
+- **Clear** resets `push_due_at` and `last_push_at`, so a push in its 30 second window is never sent, and the next time away starts fresh with the 30 second delay.
 
 ### Sending
 

@@ -64,9 +64,9 @@ In production the environment usually comes from a file that systemd reads, such
 | `VAPID_PUBLIC_KEY` | empty | with push | Web Push: the server's VAPID public key, base64url. See [Web Push](#web-push). |
 | `VAPID_PRIVATE_KEY` | empty | with push | Its private key, base64url. A secret: keep it in the vault. |
 | `VAPID_SUBJECT` | empty | with push | How push services reach the operator: `mailto:you@example.com` or an `https://` URL. |
-| `PUSH_BATCH_DELAY` | `2m` | no | How long after the first notifiable message a push goes out, so the messages of that window arrive as one notification. A Go duration or a number of minutes. |
+| `PUSH_BATCH_DELAY` | `30s` | no | How long after the first notifiable message a push goes out, so the messages of that window arrive as one notification. A Go duration or a number of minutes. |
 | `PUSH_COOLDOWN` | `1h` | no | Least time between two pushes to one person. Coming back to Agora resets it. |
-| `PUSH_POLL_EVERY` | `20s` | no | How often each server process looks for due pushes. At least `1s`. |
+| `PUSH_POLL_EVERY` | `5s` | no | How often each server process looks for due pushes. At least `1s`. |
 | `OPENROUTER_URL` | `https://openrouter.ai/api/v1` | no | OpenRouter's API, read for model details by `GET /api/v1/models` and MCP `list_models` / `get_model` (0094): `GET /models` and `GET /models/{author}/{slug}/endpoints`, which need no key. Agora never sends one. Answers are cached in memory for an hour. When a refresh fails, the last good copy is served with a `warning`, and the fetch isn't retried for a minute. Each request has a 10 s timeout and a size limit. The server needs outbound HTTPS to it ([deploy](deploy.md#13-logs-and-day-to-day-operations)). |
 | `FEED_READ_TTL` | `10m` | no | How long a read entry stays in the in-app notifications feed, shown as read, before it leaves the view ([Feed](notifications.md#feed)). Unread entries never leave it. A Go duration or a number of minutes. |
 

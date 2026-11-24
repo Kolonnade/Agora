@@ -17,7 +17,7 @@ import (
 
 // Push timing defaults (PUSH_BATCH_DELAY, PUSH_COOLDOWN).
 const (
-	DefaultPushDelay    = 2 * time.Minute
+	DefaultPushDelay    = 30 * time.Second
 	DefaultPushCooldown = time.Hour
 	// MaxPushSubscriptions bounds one person's devices.
 	MaxPushSubscriptions = 20

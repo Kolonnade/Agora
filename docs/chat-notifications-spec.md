@@ -73,7 +73,7 @@ One row per notifiable message per recipient while the recipient is away.
 ## Web Push Rules
 
 Constants (make them config):
-- `PUSH_BATCH_DELAY = 2 minutes`
+- `PUSH_BATCH_DELAY = 30 seconds`
 - `PUSH_COOLDOWN = 1 hour`
 
 ### On a new notifiable message for an away user
@@ -90,10 +90,10 @@ Constants (make them config):
 4. Send one push summarizing them (see Payload). Set `pushed_at = now` on those items and `last_push_at = now`.
 
 ### Resulting behavior
-- First message after being away: push 2 minutes later, covering every message in that window.
+- First message after being away: push 30 seconds later, covering every message in that window.
 - If the user doesn't come back, any further messages wait until 1 hour after the last push, then go out as one push.
 - If no new messages arrive, no further pushes are sent. Unread items are not re-pushed.
-- A return (Clear) resets `last_push_at` to null, so the next away period starts fresh with the 2 minute delay.
+- A return (Clear) resets `last_push_at` to null, so the next away period starts fresh with the 30 second delay.
 
 ### Payload
 One notification per user per send, not one per message. Use the `tag` field so a new push replaces the previous one on the device instead of stacking.
@@ -181,10 +181,10 @@ Use whatever transactional email provider the repo already uses. If there is non
 ## Testing
 
 - Unit test the scheduling rules with an injectable clock:
-  - first message -> push at +2m including all messages in the window
+  - first message -> push at +30s including all messages in the window
   - message during cooldown -> push at `last_push_at + 1h`
   - no new messages after a push -> no further push
-  - return during the 2m window -> no push sent
+  - return during the 30s window -> no push sent
   - return resets cooldown
   - digest sent once per local day, skipped if cleared, skipped if Active
 - Integration test the push sender against a mocked push service, including `410` cleanup.

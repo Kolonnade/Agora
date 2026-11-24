@@ -15,9 +15,9 @@ type Push struct {
 	PublicKey  string        // VAPID_PUBLIC_KEY, base64url P-256 public key (65 bytes)
 	PrivateKey string        // VAPID_PRIVATE_KEY, base64url P-256 private key (32 bytes)
 	Subject    string        // VAPID_SUBJECT, mailto:you@example.com or an https URL
-	BatchDelay time.Duration // PUSH_BATCH_DELAY (default 2m)
+	BatchDelay time.Duration // PUSH_BATCH_DELAY (default 30s)
 	Cooldown   time.Duration // PUSH_COOLDOWN (default 1h)
-	PollEvery  time.Duration // PUSH_POLL_EVERY (default 20s)
+	PollEvery  time.Duration // PUSH_POLL_EVERY (default 5s)
 }
 
 // On reports whether Web Push is configured.
@@ -34,14 +34,14 @@ func loadPush(c *Config) []string {
 		Subject:    strings.TrimSpace(os.Getenv("VAPID_SUBJECT")),
 	}
 	var err error
-	if p.BatchDelay, err = envMinutes("PUSH_BATCH_DELAY", 2*time.Minute); err != nil || p.BatchDelay <= 0 {
-		errs = append(errs, "PUSH_BATCH_DELAY must be a positive duration such as 2m")
+	if p.BatchDelay, err = envMinutes("PUSH_BATCH_DELAY", 30*time.Second); err != nil || p.BatchDelay <= 0 {
+		errs = append(errs, "PUSH_BATCH_DELAY must be a positive duration such as 30s")
 	}
 	if p.Cooldown, err = envMinutes("PUSH_COOLDOWN", time.Hour); err != nil || p.Cooldown <= 0 {
 		errs = append(errs, "PUSH_COOLDOWN must be a positive duration such as 1h")
 	}
-	if p.PollEvery, err = envMinutes("PUSH_POLL_EVERY", 20*time.Second); err != nil || p.PollEvery < time.Second {
-		errs = append(errs, "PUSH_POLL_EVERY must be a duration of at least 1s, such as 20s")
+	if p.PollEvery, err = envMinutes("PUSH_POLL_EVERY", 5*time.Second); err != nil || p.PollEvery < time.Second {
+		errs = append(errs, "PUSH_POLL_EVERY must be a duration of at least 1s, such as 5s")
 	}
 	set := 0
 	for _, v := range []string{p.PublicKey, p.PrivateKey, p.Subject} {
