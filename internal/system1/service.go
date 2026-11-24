@@ -327,9 +327,19 @@ func describeFacts(s Situation, f Facts) string {
 	return strings.Join(b, " ")
 }
 
+// keyTurn reports whether m counts as an agent's turn: an agent wrote it,
+// or a program did through a key or on a person's behalf (a lull check, a
+// run end's line). A person's own key's message (hop 0, 0105) is the
+// person's.
+func keyTurn(m store.Message) bool {
+	if m.Author.Kind == "agent" {
+		return true
+	}
+	return m.Via != nil && !(m.Via.KeyID != "" && m.Hop == 0)
+}
+
 // exchangeFor builds an Exchange from stored messages, marking each as from
-// a person or an agent (a message posted with an API key counts as an
-// agent's: a program wrote it).
+// a person or an agent (keyTurn).
 func exchangeFor(authorID, author string, agent bool, body string, artifact bool, prev []store.Message) Exchange {
 	x := Exchange{AuthorID: authorID, Author: author, Agent: agent, Body: body, Artifact: artifact}
 	for _, m := range prev {
@@ -337,7 +347,7 @@ func exchangeFor(authorID, author string, agent bool, body string, artifact bool
 		if name == "" {
 			name = m.Author.Handle
 		}
-		x.Prev = append(x.Prev, Turn{AuthorID: m.Author.ID, Author: name, Agent: m.Author.Kind == "agent" || m.Via != nil,
+		x.Prev = append(x.Prev, Turn{AuthorID: m.Author.ID, Author: name, Agent: keyTurn(m),
 			Body: m.Body, Artifact: len(m.Attachments) > 0 || m.Task != nil})
 	}
 	return x
@@ -375,10 +385,10 @@ func (s *Service) guard(ctx context.Context, x Exchange, extra map[string]Prompt
 const HoldReason = "going in circles"
 
 // GuardPost checks a post before it is stored. When an agent's message (or
-// one posted with an API key) would wake other agents, it asks whether each
-// wake is a real handoff and whether the agents are going in circles, and
-// sets p.Hold (and p.HoldReason to stop a loop). People's own messages pass
-// untouched. If the model cannot be asked, the post passes and the hop limit
+// one posted with a key acting as an agent) would wake other agents, it
+// asks whether each wake is a real handoff and whether the agents are going
+// in circles, and sets p.Hold (and p.HoldReason to stop a loop). People's
+// own messages, from the web or their own key (0105), pass untouched. If the model cannot be asked, the post passes and the hop limit
 // and room budget still apply. Past the hop limit, in a room with
 // agent_hops_check on, it also judges whether the hand-off is the next step
 // of real work and, only when it confidently is, sets p.PastLimitHop.
@@ -387,12 +397,12 @@ func (s *Service) GuardPost(ctx context.Context, p store.Post) store.Post {
 		return p
 	}
 	kind, _, err := s.Store.MemberKind(ctx, p.AuthorID)
-	// A lull check (p.Check) is posted for a person by the server: it
-	// passes the guard like an agent's message. A post from a person's own
-	// interactive session (p.ViaSession, which the API accepts only from a
-	// person's own key) is the person speaking, like the web composer
-	// (0068): it passes untouched.
-	if err != nil || (kind == "person" && (p.KeyID == "" || p.ViaSession != "") && !p.Check) {
+	// A person's own message passes untouched: from the web, through their
+	// own key (p.PersonKey, 0105) or their interactive session
+	// (p.ViaSession, 0068); its mentions wake exactly whom they name. A
+	// lull check (p.Check) is posted for a person by the server: it passes
+	// the guard like an agent's message.
+	if err != nil || (kind == "person" && (p.KeyID == "" || p.ViaSession != "" || p.PersonKey) && !p.Check) {
 		return p
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)

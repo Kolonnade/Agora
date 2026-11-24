@@ -289,10 +289,14 @@ func TestRouteRunsAppliesLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A key-posted message past the hop limit, or over the room budget,
-	// starts nothing even when asked to directly.
-	_, sec := e.Key(brennan, api.KeyRequest{Label: "bot", Preset: "agent"})
-	m := e.Bearer(sec).Post(rm.Slug, "code please")
+	// An agent's message past the hop limit, or over the room budget,
+	// starts nothing even when asked to directly. (A person's own key is
+	// the person speaking, 0105: its messages start no chain.)
+	e.As(brennan).Post(rm.Slug, "@tyrell ask elliot for code")
+	var c claimed
+	runner.Do("POST", "/api/v1/runner/claim", map[string]any{"wait": 0}).Expect(t, http.StatusOK).JSON(t, &c)
+	m := e.Bearer(c.Run.Token).Post(rm.Slug, "code please")
+	runner.Do("POST", "/api/v1/runner/runs/"+c.Run.ID+"/finish", map[string]any{"status": "done"}).Expect(t, http.StatusOK)
 	if got, err := e.Store.RouteRuns(ctx, m, []string{elliot.ID}, store.Limits{MaxHops: 0, RoomBudget: 30}, 3); err != nil || len(got) != 0 {
 		t.Fatalf("hop limit: %v %v", got, err)
 	}
