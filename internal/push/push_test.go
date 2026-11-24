@@ -42,6 +42,9 @@ func withClock(e *tu.Env) *clock {
 	// A whole second, so timestamps survive Postgres' microseconds.
 	c.ns.Store(time.Now().Truncate(time.Second).UnixNano())
 	e.Store.Clock = c.now
+	// These tests are written around a 2 minute batch window; the default
+	// is 30 s since 0113 (checked in internal/config), so pin it here.
+	e.Store.PushDelay = 2 * time.Minute
 	return c
 }
 
