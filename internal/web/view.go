@@ -267,6 +267,7 @@ type roomContext struct {
 	ByID    map[string]store.RoomMember
 	ByHandl map[string]store.RoomMember
 	Agents  map[string]bool // lower-case handles of agent members
+	Rooms   map[string]bool // slugs of the viewer's rooms, for #room links (0111)
 	// Team is the room's team when the viewer is on it; Tasks are then
 	// that team's tasks. MyTeams are the ids of every team the viewer is
 	// on, to tell which task cards they may act on.
@@ -327,6 +328,12 @@ func (u *UI) loadRoom(ctx context.Context, v *viewer, ref string) (*roomContext,
 	rc.Tasks = ts
 	if rc.Pins, err = u.st.ListPins(ctx, rm.ID); err != nil {
 		return nil, err
+	}
+	rc.Rooms = map[string]bool{}
+	if mine, err := u.st.RoomsFor(ctx, v.M.ID); err == nil {
+		for _, r := range mine {
+			rc.Rooms[r.Slug] = true
+		}
 	}
 	rc.Pinned = map[string]string{}
 	for _, p := range rc.Pins {
@@ -693,7 +700,7 @@ func (b *msgBuilder) build(m store.Message) msgView {
 		}
 	}
 	if !m.Deleted {
-		mv.HTML = MarkdownWith(m.Body, v.M.Handle, rc.Agents)
+		mv.HTML = MarkdownIn(m.Body, v.M.Handle, rc.Agents, rc.Rooms)
 		mv.Artifacts = b.u.artifactCards(b.ctx, v, m.Body, b.cards)
 		for _, h := range m.Mentions {
 			if h == strings.ToLower(v.M.Handle) {

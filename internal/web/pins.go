@@ -51,7 +51,7 @@ func (u *UI) renderPins(w http.ResponseWriter, r *http.Request, v *viewer, statu
 	d := &pinsData{Action: base + "/pins", Body: body, Error: errText, Max: store.MaxNote}
 	for _, p := range rc.Pins {
 		row := pinRow{ID: p.ID, Kind: p.Kind, Author: nameOf(p.Author), Pinner: nameOf(p.PinnedBy), Files: p.Files,
-			HTML: MarkdownWith(p.Body, v.M.Handle, rc.Agents), AgentAuthor: p.Author.Kind == "agent",
+			HTML: MarkdownIn(p.Body, v.M.Handle, rc.Agents, rc.Rooms), AgentAuthor: p.Author.Kind == "agent",
 			RemoveAction: base + "/pins/" + url.PathEscape(p.ID) + "/remove", AuthorIsPinner: p.Author.ID == p.PinnedBy.ID}
 		when := p.CreatedAt
 		if p.MessageAt != nil {
