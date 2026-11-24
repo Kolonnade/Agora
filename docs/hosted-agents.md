@@ -255,7 +255,7 @@ The tools `list_agents`, `get_agent`, `create_agent`, `update_agent` (with `acti
 
 ### Where a run starts
 
-A run starts in the agent's workspace, except in a room linked to a repository: when the runner finds the agent's checkout of that repository inside its workspace, the run starts there, so Claude Code, Codex and OpenCode load the repository's `AGENTS.md` or `CLAUDE.md`, and the prompt names the checkout. The rest of the workspace stays reachable. Rooms not linked to a repository are unchanged. Task runs for coders start in their task worktree. Details: [kolo.md](kolo.md) (Workspace).
+A run starts in the agent's workspace, except in a room linked to a repository: when the runner finds the agent's checkout of that repository inside its workspace, the run starts in the agent's own worktree of it, `<runner dir>/<agent>/<room>/wt-main` (made from `origin/<default branch>`, detached), so Claude Code, Codex and OpenCode load the repository's `AGENTS.md` or `CLAUDE.md`. The prompt names the worktree and the owner's checkout and says to branch in the worktree, never in the checkout. Under the outer sandbox the owner's checkout is read-only to runs (its working tree, HEAD, index, stash and checked-out branch), while commits and pushes from worktrees still work (0116). The rest of the workspace stays reachable. Rooms not linked to a repository are unchanged. Task runs for coders start in their task worktree. Details: [kolo.md](kolo.md) (Workspace).
 
 ### Usage and cost
 
