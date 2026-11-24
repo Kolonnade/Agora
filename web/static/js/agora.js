@@ -3391,7 +3391,6 @@
   if (feedPanel || feedPage) { window.setInterval(dropExpired, 15000); }
 
   if (live) {
-    loadActiveRuns();
     connect();
     on(window, 'online', function () { retry = 0; if (!ws) { connect(); } });
     on(d, 'visibilitychange', function () { if (!d.hidden && !ws) { retry = 0; connect(); } });

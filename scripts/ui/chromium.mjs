@@ -34,7 +34,7 @@
 //   node scripts/ui/chromium.mjs <chrome> <agora base URL> <seed.json> <screenshot dir>
 // Node 22 or later (built-in WebSocket and fetch). No other dependencies.
 import { execSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -59,7 +59,7 @@ const done = code => { try { chrome.kill(); } catch {} setTimeout(() => { try { 
 let ws, seq = 0;
 const listeners = []; // DevTools events (method, params)
 const pending = new Map();
-let failures = 0;
+let failures = 0, pageErrors = 0;
 const check = (ok, what, got) => {
   if (!ok) failures++;
   console.log((ok ? '  ok   ' : '  FAIL ') + what + (!ok && got !== undefined ? '  → ' + JSON.stringify(got) : ''));
@@ -191,6 +191,20 @@ try {
     if (j.method) for (const f of [...listeners]) f(j);
   };
   await send('Page.enable'); await send('Runtime.enable'); await send('Network.enable');
+  // The page's uncaught errors and console errors, kept beside the
+  // screenshots so a failure can be read without rerunning.
+  listeners.push(j => {
+    let line = null;
+    if (j.method === 'Runtime.exceptionThrown') {
+      const x = j.params.exceptionDetails;
+      line = 'exception: ' + ((x.exception && x.exception.description) || x.text) + (x.url ? ` (${x.url}:${x.lineNumber + 1})` : '');
+    } else if (j.method === 'Runtime.consoleAPICalled' && (j.params.type === 'error' || j.params.type === 'warning')) {
+      line = 'console.' + j.params.type + ': ' + j.params.args.map(a => a.value !== undefined ? String(a.value) : (a.description || a.type)).join(' ');
+    }
+    if (!line) return;
+    if (j.method === 'Runtime.exceptionThrown') pageErrors++;
+    appendFileSync(join(SHOTS, 'console.log'), new Date().toISOString() + ' ' + line + '\n');
+  });
   await send('Page.addScriptToEvaluateOnNewDocument', { source: fakeViewport });
   for (const c of seed.cookies) await send('Network.setCookie', { name: c.name, value: c.value, url: BASE });
   const stamp = Date.now().toString(36);
@@ -1111,6 +1125,7 @@ try {
   failures++;
   console.log('  FAIL ' + (e && e.message || e));
 }
+if (pageErrors) console.log(`page errors: ${pageErrors} uncaught (${join(SHOTS, 'console.log')})`);
 console.log(failures ? `FAILURES: ${failures}` : 'chromium: all checks passed');
 console.log(`screenshots: ${SHOTS}`);
 done(failures ? 1 : 0);
