@@ -48,6 +48,7 @@ type apiAgent struct {
 	Access        string     `json:"access"`
 	MentionPolicy string     `json:"mention_policy"`
 	Shared        bool       `json:"shared"`
+	ShareSteps    bool       `json:"share_steps"`
 	MaxRunsPerDay int        `json:"max_runs_per_day"`
 	RunsToday     int        `json:"runs_today"`
 	Rooms         []apiRef   `json:"rooms"`
@@ -466,6 +467,7 @@ type agentForm struct {
 	Access        string
 	MentionPolicy string
 	Shared        bool
+	ShareSteps    bool
 	MaxRunsPerDay string // as typed; empty or 0 is unlimited
 	Scopes        map[string]bool
 	// AllowShared shows the sharing setting (ALLOW_SHARED_AGENTS).
@@ -719,7 +721,7 @@ func (f *agentForm) fill(rs []runtimeInfo) {
 
 func formOfAgent(a apiAgent) agentForm {
 	f := agentForm{Handle: a.Handle, Name: a.Name, NewHandle: a.Handle, Role: a.Role, Runtime: a.Runtime, Model: a.Model, Effort: a.Effort, ImageModel: a.ImageModel,
-		Instructions: a.Instructions, Access: a.Access, MentionPolicy: a.MentionPolicy, Shared: a.Shared, Scopes: map[string]bool{}}
+		Instructions: a.Instructions, Access: a.Access, MentionPolicy: a.MentionPolicy, Shared: a.Shared, ShareSteps: a.ShareSteps, Scopes: map[string]bool{}}
 	if a.Runner != nil && a.Runner.Pinned {
 		f.Runner = a.Runner.KeyID
 	}
@@ -745,6 +747,7 @@ func readAgentForm(r *http.Request) agentForm {
 		Access:        r.PostFormValue("access"),
 		MentionPolicy: r.PostFormValue("mention_policy"),
 		Shared:        r.PostFormValue("shared") != "",
+		ShareSteps:    r.PostFormValue("share_steps") != "",
 		MaxRunsPerDay: strings.TrimSpace(r.PostFormValue("max_runs_per_day")),
 		Scopes:        map[string]bool{},
 		Runner:        strings.TrimSpace(r.PostFormValue("runner")),
@@ -778,7 +781,7 @@ func (f agentForm) body() map[string]any {
 	n, _ := f.maxRuns()
 	b := map[string]any{
 		"name": f.Name, "handle": f.NewHandle, "role": f.Role,
-		"instructions": f.Instructions, "access": f.Access, "mention_policy": f.MentionPolicy, "max_runs_per_day": n,
+		"instructions": f.Instructions, "access": f.Access, "mention_policy": f.MentionPolicy, "share_steps": f.ShareSteps, "max_runs_per_day": n,
 		"scopes": sortedKeys(f.Scopes),
 	}
 	// An existing agent's settings form has no runtime, model or effort:

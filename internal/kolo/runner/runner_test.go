@@ -488,10 +488,14 @@ func TestRunnerCancelled(t *testing.T) {
 	done := make(chan error, 1)
 	start := time.Now()
 	go func() { done <- s.r.Run(ctx) }()
-	// Wait for the CLI to start and be killed.
+	// Wait for the CLI to start and be killed. Fast stop (0101) can stop it
+	// before it writes its args, so a cancelled finish also ends the wait.
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		if _, err := os.Stat(s.argsF); err == nil {
+			break
+		}
+		if len(s.f.finished) > 0 {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -505,9 +509,13 @@ func TestRunnerCancelled(t *testing.T) {
 	if p := s.f.posts(); len(p) != 0 {
 		t.Errorf("posted %v", p)
 	}
+	// A stopped run records its partial usage with status "cancelled" (0101),
+	// and never finishes as done or failed.
 	select {
 	case fin := <-s.f.finished:
-		t.Errorf("finished a cancelled run: %v", fin)
+		if fin["status"] != "cancelled" {
+			t.Errorf("finished a cancelled run as %v: %v", fin["status"], fin)
+		}
 	default:
 	}
 }

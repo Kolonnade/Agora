@@ -77,6 +77,10 @@ type Event struct {
 	Type      string          `json:"type"`
 	Data      json.RawMessage `json:"data"`
 	CreatedAt time.Time       `json:"created_at"`
+	// StatusEntry is populated transiently in memory by stream.Hub when
+	// broadcasting a live "status" upsert so step text is never persisted
+	// in the events table (0101).
+	StatusEntry *StatusEntry `json:"-"`
 }
 
 // emit appends an event inside tx and notifies listeners at commit.

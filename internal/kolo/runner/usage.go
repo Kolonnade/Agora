@@ -201,6 +201,120 @@ func claudeUsage(u *Usage, m map[string]json.RawMessage) {
 	}
 }
 
+// claudeLiveUsage tracks per-turn usage from Claude Code's stream-json
+// lines as they arrive, so a run cancelled before the final result event
+// still reports its partial usage (0101).
+type claudeLiveUsage struct {
+	sawInit      bool
+	apiKeySource string
+	model        string
+	toolCalls    int
+	msgs         map[string]claudeMsgUsage
+	order        []string
+}
+
+type claudeMsgUsage struct {
+	model      string
+	input      int64
+	output     int64
+	reasoning  int64
+	cacheRead  int64
+	cacheWrite int64
+}
+
+func (c *claudeLiveUsage) Feed(line []byte) {
+	if len(line) == 0 || line[0] != '{' {
+		return
+	}
+	var m map[string]json.RawMessage
+	if json.Unmarshal(line, &m) != nil {
+		return
+	}
+	switch str(m, "type") {
+	case "system":
+		if str(m, "subtype") == "init" {
+			c.sawInit = true
+			c.apiKeySource = str(m, "apiKeySource")
+			if c.model == "" {
+				c.model = str(m, "model")
+			}
+		}
+	case "assistant":
+		var msg struct {
+			ID      string `json:"id"`
+			Model   string `json:"model"`
+			Content []struct {
+				Type string `json:"type"`
+			} `json:"content"`
+			Usage struct {
+				Input      int64 `json:"input_tokens"`
+				Output     int64 `json:"output_tokens"`
+				CacheRead  int64 `json:"cache_read_input_tokens"`
+				CacheWrite int64 `json:"cache_creation_input_tokens"`
+				Details    struct {
+					Thinking int64 `json:"thinking_tokens"`
+				} `json:"output_tokens_details"`
+			} `json:"usage"`
+		}
+		if json.Unmarshal(m["message"], &msg) != nil {
+			return
+		}
+		for _, b := range msg.Content {
+			if b.Type == "tool_use" {
+				c.toolCalls++
+			}
+		}
+		key := msg.ID
+		if key == "" {
+			key = "#" + strconv.Itoa(len(c.order))
+		}
+		if c.msgs == nil {
+			c.msgs = map[string]claudeMsgUsage{}
+		}
+		if _, ok := c.msgs[key]; !ok {
+			c.order = append(c.order, key)
+		}
+		c.msgs[key] = claudeMsgUsage{
+			model:      msg.Model,
+			input:      msg.Usage.Input,
+			output:     msg.Usage.Output,
+			reasoning:  msg.Usage.Details.Thinking,
+			cacheRead:  msg.Usage.CacheRead,
+			cacheWrite: msg.Usage.CacheWrite,
+		}
+		if msg.Model != "" {
+			c.model = msg.Model
+		}
+	}
+}
+
+func (c *claudeLiveUsage) Usage() *Usage {
+	if c == nil || (len(c.order) == 0 && c.toolCalls == 0) {
+		return nil
+	}
+	u := &Usage{
+		Runtime:      Claude,
+		Model:        c.model,
+		Turns:        len(c.order),
+		ToolCalls:    c.toolCalls,
+		sawInit:      c.sawInit,
+		apiKeySource: c.apiKeySource,
+	}
+	for _, k := range c.order {
+		mu := c.msgs[k]
+		u.InputTokens += mu.input
+		u.OutputTokens += mu.output
+		u.ReasoningTokens += mu.reasoning
+		u.CacheReadTokens += mu.cacheRead
+		u.CacheWriteTokens += mu.cacheWrite
+	}
+	u.CostKind = claudeCostKind(u)
+	if u.empty() && u.ToolCalls == 0 {
+		return nil
+	}
+	return u
+}
+
 // claudeCostKind: "none" is a claude.ai login (a subscription); any other
 // source (ANTHROPIC_API_KEY, apiKeyHelper, a console login's key) pays per
 // token.

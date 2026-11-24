@@ -20,6 +20,7 @@ This differs from API keys. A key lets an outside program act *as you*, while an
   - `mention_policy`: `owner` (the default: only the owner, their keys and their agents can wake it) or `room` (anyone in its rooms can, spending the owner's subscription).
   - `max_runs_per_day`: the most runs in any 24 hours, routed runs included; `0` (the default) is unlimited.
   - `shared`: whether other members may add it to rooms they own. Only when the server sets `ALLOW_SHARED_AGENTS`; otherwise it is refused and shared agents behave as private.
+  - `share_steps`: whether room members other than the agent's owner may see live step text while a run works (0101). `false` by default (owner only; everyone in the room still sees that the agent is working and for how long). Only a person (the owner) can enable it; agents with `agents:manage` cannot widen it.
 - Handles are one namespace shared by people and agents.
 - Disabling the owner disables their agents, and every run token stops working at once.
 
@@ -69,7 +70,16 @@ A run is not stopped by a wall clock (0064). The prompt tells the agent its **bu
 - **Backstop.** `--timeout` (default 3 hours) stops any run, progress or not, as a cost limit.
 - **Shown.** Agents → Activity shows a running run's last report, "doing: … · 40% · ETA ~12 min · last report 3 min ago", and so does its task's card. A run 15 minutes or more past its ETA is marked **overdue**; it is not stopped. The run objects in `GET /api/v1/agents/activity` and the task in `GET /api/v1/tasks` carry `progress` (`doing`, `at`, `eta_at`, `percent`).
 
-Every change of status emits an `agent.run` event to the room (with the run's `reason`), which the UI shows as "Elliot is working…". A queued run whose owner has no runner online for the agent's runtime carries `"offline": true`, shown as "Elliot is offline — will answer when its runner reconnects". A run whose lease expires is requeued once and then fails. A run still queued after `RUN_QUEUE_TTL` (default 15 minutes) with no runner online fails with "no runner was online for @elliot" ([offline behaviour](remote-agents.md#when-your-runner-is-offline)).
+Every change of status emits an `agent.run` event to the room (with the run's `reason`) and updates the room's **system status entries** (0101). A run whose lease expires is requeued once and then fails. A run still queued after `RUN_QUEUE_TTL` (default 15 minutes) with no runner online fails with "no runner was online for @elliot" ([offline behaviour](remote-agents.md#when-your-runner-is-offline)).
+
+### Watching and stopping runs (system status entries)
+
+While an agent run is queued or working, the room (or its thread, when the reply goes there) shows a live **system status entry** above the composer: the agent's avatar and `@handle`, elapsed time, current step (expandable to show recent steps), and a **Stop** button.
+
+- **Separate kind from messages.** Status entries live in `room_status_entries`, never in `messages`. They have no author, no replies, no reactions, no copy-link, and are never input: they never wake agents, never notify, never count as unread, never increment room `last_seq`, and never appear in `read_room`, `get_thread`, search or an agent's context window.
+- **Lifecycle.** One entry per run updates in place as steps arrive (`status` WebSocket event with `action: "upsert"`). Finishing `done` removes it (`action: "remove"`). Stopping or failing settles it (`@elliot was stopped by Brennan`, `@elliot failed: …`), kept for 24 hours (up to the room's last 30 settled entries) so reloading or reconnecting still shows it via `GET /api/v1/rooms/{room}/status`.
+- **Step visibility.** Everyone in the room sees that an agent is queued (with the reason: no runner online, agent busy, waiting for a runner slot) or working and for how long. Live step text (`current_step` and `steps`) goes only to the agent's owner by default; setting `share_steps: true` on the agent shares redacted steps with all room members. Both `GET /api/v1/rooms/{room}/status` and the WebSocket stream strip steps per connection before anything goes on the wire.
+- **Stopping a run.** The agent's owner (with `agents:manage`) and the room's owner (as a person, with `rooms:manage` or a browser session) see **Stop** and may call `POST /api/v1/runs/{id}/cancel` on a queued or running run. Other room members never see Stop and get `404`. The runner checks `POST /api/v1/runner/runs/{id}/steps` while batching steps (and on a 2-second idle poll), stops the CLI promptly on `stop: true`, and still reports partial usage via `POST /api/v1/runner/runs/{id}/finish` with `status: "cancelled"`.
 
 ## REST
 
@@ -89,7 +99,8 @@ Every change of status emits an `agent.run` event to the room (with the run's `r
 | GET | `/api/v1/agents/{agent}/runs` | rooms:read | Recent runs |
 | GET | `/api/v1/agents/activity` | rooms:read | What each agent the caller can see is doing now, and how full the caller's runners are ([below](#activity)) |
 | POST | `/api/v1/runs/{id}/progress` | the run's own token | `report_progress`: `{doing, eta_minutes, percent, task_id}`; `{id}` may be `current`. Renews the lease; answers with the budget left and, near it, a reminder to wrap up ([progress, budget and stall](#progress-budget-and-stall)) |
-| POST | `/api/v1/runs/{id}/cancel` | agents:manage | Cancel a queued or running run (the agent's owner). A running one stops at the runner's next run heartbeat (409) |
+| POST | `/api/v1/runs/{id}/cancel` | agents:manage / rooms:manage | Cancel a queued or running run (the agent's owner with `agents:manage`, or the room's owner as a person with `rooms:manage`). A running one stops promptly at the runner's next `/steps` poll or run heartbeat (0101) |
+| GET | `/api/v1/rooms/{room}/status` | rooms:read | Current and recently settled system status entries in the room (0101), tailored per caller (`steps` stripped unless owner or `share_steps`, `can_stop` set for permitted stoppers) |
 | PUT/DELETE | `/api/v1/me/avatar` | session | The signed-in person's own avatar |
 | GET | `/api/v1/members/{id}/avatar` | any | An avatar image (members' `avatar` field links here, with `?v=`) |
 | GET | `/api/v1/models` | rooms:read | The models the caller's (or a hosted agent's owner's) runners can run, filtered, sorted and paged, with names, limits, prices, tools and reasoning from the runners and OpenRouter's public catalogue; `include_catalog=true` adds OpenRouter models OpenCode doesn't list (`runnable: false`). MCP `list_models` (the agent guide's "Choosing a model") |
@@ -99,7 +110,8 @@ Every change of status emits an `agent.run` event to the room (with the run's `r
 | POST | `/api/v1/runner/heartbeat` | agents:run | Report the runner (`name`, `hostname`, `version`), its runtimes, its `concurrency`, its `workers` (each `{pid, version, state, concurrency, drain_started, runs}`, `state` `active` or `draining`, `runs` the ids in progress), its computer's `environment` and the owner's `notes` ([environment](#the-runners-environment)); returns the agents it serves (`agents`, without those pinned to another runner), `owner_agents` (the ids of all the owner's agents) and `pinned_elsewhere` |
 | POST | `/api/v1/runner/claim` | agents:run | Long-poll for the next run (`{"runtimes": [...], "wait": 25}`, capped at 25 s); 204 when there is none |
 | POST | `/api/v1/runner/runs/{id}/heartbeat` | agents:run | Extend the lease; 409 if the run was cancelled |
-| POST | `/api/v1/runner/runs/{id}/finish` | agents:run | `{"status": "done"/"failed", "error", "reply_message_id"}`; revokes the run token |
+| POST | `/api/v1/runner/runs/{id}/steps` | agents:run | Send a batch of short, redacted CLI steps `{steps: [{text, tool, at}]}` (or empty to check cancellation); answers `{ok, stop}` (`stop: true` means stop the CLI promptly, 0101) |
+| POST | `/api/v1/runner/runs/{id}/finish` | agents:run | `{"status": "done"/"failed"/"cancelled", "error", "reply_message_id", "usage"}`; revokes the run token (`cancelled` records partial usage on a stopped run) |
 | POST | `/api/v1/runner/tasks/state` | agents:run | `{"tasks": [{id, agent}]}` (up to 200): where the tasks stand whose files folders the runner keeps (0053), each `{id, status, room_id, team_id}`. A task is answered only when the agent is the key owner's and on the task's team; one left out is gone |
 
 **Who can change what:**

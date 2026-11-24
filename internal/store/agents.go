@@ -34,6 +34,9 @@ type Agent struct {
 	Access        string   `json:"access"`
 	MentionPolicy string   `json:"mention_policy"`
 	Shared        bool     `json:"shared"`
+	// ShareSteps lets room members other than the owner see live steps of
+	// this agent's runs (0101; default false: owner only).
+	ShareSteps bool `json:"share_steps"`
 	// MaxRunsPerDay bounds the runs started in any 24 hours; 0 is
 	// unlimited. RunsToday is how many of them count right now.
 	MaxRunsPerDay int         `json:"max_runs_per_day"`
@@ -119,7 +122,7 @@ func underLimitSQL(g string) string {
 }
 
 var agentCols = `m.id, m.handle, m.name, ` + avatarExpr("m") + `, m.status, m.kind, o.id, o.handle, o.name,
-	g.runtime, g.model, g.effort, COALESCE(g.active_profile_id::text, ''), g.role, g.instructions, g.scopes, g.access, g.mention_policy, g.shared, g.max_runs_per_day, g.created_at, g.updated_at,
+	g.runtime, g.model, g.effort, COALESCE(g.active_profile_id::text, ''), g.role, g.instructions, g.scopes, g.access, g.mention_policy, g.shared, g.share_steps, g.max_runs_per_day, g.created_at, g.updated_at,
 	COALESCE(g.runner_key_id::text, ''), m.deleted_at, g.image_model`
 
 const agentFrom = ` FROM agents g JOIN members m ON m.id = g.member_id JOIN members o ON o.id = m.owner_id`
@@ -127,7 +130,7 @@ const agentFrom = ` FROM agents g JOIN members m ON m.id = g.member_id JOIN memb
 func scanAgent(r pgx.Row) (Agent, error) {
 	var a Agent
 	err := r.Scan(&a.ID, &a.Handle, &a.Name, &a.Avatar, &a.Status, &a.Kind, &a.Owner.ID, &a.Owner.Handle, &a.Owner.Name,
-		&a.Runtime, &a.Model, &a.Effort, &a.ActiveProfileID, &a.Role, &a.Instructions, &a.Scopes, &a.Access, &a.MentionPolicy, &a.Shared, &a.MaxRunsPerDay, &a.CreatedAt, &a.UpdatedAt,
+		&a.Runtime, &a.Model, &a.Effort, &a.ActiveProfileID, &a.Role, &a.Instructions, &a.Scopes, &a.Access, &a.MentionPolicy, &a.Shared, &a.ShareSteps, &a.MaxRunsPerDay, &a.CreatedAt, &a.UpdatedAt,
 		&a.PinKeyID, &a.DeletedAt, &a.ImageModel)
 	a.Rooms = []AgentRoom{}
 	a.Profiles = []AgentProfile{}
@@ -222,6 +225,7 @@ type NewAgent struct {
 	Access        string
 	MentionPolicy string
 	Shared        bool
+	ShareSteps    bool
 	MaxRunsPerDay int
 	// ImageModel is the agent's image model (0096), "" for none.
 	ImageModel string
@@ -248,8 +252,8 @@ func (s *Store) CreateAgent(ctx context.Context, n NewAgent) (Agent, error) {
 		if n.MentionPolicy == "" {
 			n.MentionPolicy = "owner"
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO agents (member_id, runtime, model, effort, instructions, scopes, access, mention_policy, shared, role, max_runs_per_day, runner_key_id, image_model)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, '')::uuid, $13)`, id, n.Runtime, n.Model, n.Effort, n.Instructions, n.Scopes, n.Access, n.MentionPolicy, n.Shared, n.Role, n.MaxRunsPerDay, n.RunnerKeyID, n.ImageModel)
+		_, err = tx.Exec(ctx, `INSERT INTO agents (member_id, runtime, model, effort, instructions, scopes, access, mention_policy, shared, share_steps, role, max_runs_per_day, runner_key_id, image_model)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULLIF($13, '')::uuid, $14)`, id, n.Runtime, n.Model, n.Effort, n.Instructions, n.Scopes, n.Access, n.MentionPolicy, n.Shared, n.ShareSteps, n.Role, n.MaxRunsPerDay, n.RunnerKeyID, n.ImageModel)
 		if err != nil {
 			return err
 		}
@@ -311,6 +315,7 @@ type AgentPatch struct {
 	Access        *string
 	MentionPolicy *string
 	Shared        *bool
+	ShareSteps    *bool
 	MaxRunsPerDay *int
 	Status        *string
 	// ImageModel sets the agent's image model (0096); "" removes it.
@@ -353,12 +358,12 @@ func (s *Store) UpdateAgent(ctx context.Context, id string, p AgentPatch) (Agent
 		}
 		tag, err := tx.Exec(ctx, `UPDATE agents SET runtime = COALESCE($2, runtime), model = COALESCE($3, model), effort = COALESCE($4, effort),
 			instructions = COALESCE($5, instructions), scopes = COALESCE($6::text[], scopes), access = COALESCE($7, access),
-			mention_policy = COALESCE($8, mention_policy), shared = COALESCE($9, shared), role = COALESCE($10, role),
-			max_runs_per_day = COALESCE($11, max_runs_per_day),
-			runner_key_id = CASE WHEN $12::text IS NULL THEN runner_key_id ELSE NULLIF($12::text, '')::uuid END,
-			image_model = COALESCE($13, image_model),
+			mention_policy = COALESCE($8, mention_policy), shared = COALESCE($9, shared), share_steps = COALESCE($10, share_steps), role = COALESCE($11, role),
+			max_runs_per_day = COALESCE($12, max_runs_per_day),
+			runner_key_id = CASE WHEN $13::text IS NULL THEN runner_key_id ELSE NULLIF($13::text, '')::uuid END,
+			image_model = COALESCE($14, image_model),
 			updated_at = now() WHERE member_id = $1`,
-			id, p.Runtime, p.Model, p.Effort, p.Instructions, scopes, p.Access, p.MentionPolicy, p.Shared, p.Role, p.MaxRunsPerDay, p.Runner, p.ImageModel)
+			id, p.Runtime, p.Model, p.Effort, p.Instructions, scopes, p.Access, p.MentionPolicy, p.Shared, p.ShareSteps, p.Role, p.MaxRunsPerDay, p.Runner, p.ImageModel)
 		if err != nil {
 			return err
 		}
@@ -777,7 +782,10 @@ func emitRun(ctx context.Context, q querier, runID string) error {
 		// (0038).
 		"agent": map[string]any{"id": agentID, "handle": handle, "name": name, "avatar": avatar, "owner_id": ownerID},
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	return syncRunStatus(ctx, q, runID)
 }
 
 // ExpireQueuedRuns fails runs that have been queued longer than ttl and
@@ -980,10 +988,30 @@ func (s *Store) HeartbeatRun(ctx context.Context, runID, runnerKeyID string, bud
 	return progressOf(at, doing, eta, pcti), nil
 }
 
-// FinishRun records a run's outcome and revokes its token.
+// FinishRun records a run's outcome and revokes its token. When status is
+// "cancelled", it records usage on an already-cancelled run held by this
+// runner (0101: a stopped run's usage is still recorded).
 func (s *Store) FinishRun(ctx context.Context, runID, runnerKeyID, status, errText, replyID string, usage *UsageReport) (Run, error) {
 	var out Run
 	err := s.tx(ctx, func(tx pgx.Tx) error {
+		if status == "cancelled" {
+			var usageAt *time.Time
+			err := tx.QueryRow(ctx, `SELECT usage_at FROM agent_runs WHERE id = $1 AND runner_key_id = $2 AND status = 'cancelled' FOR UPDATE`,
+				runID, runnerKeyID).Scan(&usageAt)
+			if err == pgx.ErrNoRows {
+				return ErrConflict
+			}
+			if err != nil {
+				return notFound(err)
+			}
+			if usage != nil && usageAt == nil {
+				if err := recordRunUsage(ctx, tx, runID, usage); err != nil {
+					return err
+				}
+			}
+			out, err = scanRun(tx.QueryRow(ctx, `SELECT `+runCols+runFrom+` WHERE x.id = $1`, runID))
+			return err
+		}
 		var tok *string
 		err := tx.QueryRow(ctx, `UPDATE agent_runs SET status = $3, error = $4, finished_at = now(), lease_until = NULL,
 			reply_message_id = (SELECT id FROM messages WHERE id = NULLIF($5,'')::uuid AND author_id = agent_runs.agent_id)

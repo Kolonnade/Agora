@@ -183,6 +183,7 @@ type streamSink struct {
 	mu      sync.Mutex
 	live    *liveness
 	keep    func(line []byte) bool
+	onLine  func(line []byte)
 	out     bytes.Buffer
 	n       int
 	partial []byte
@@ -223,7 +224,11 @@ func (s *streamSink) Write(p []byte) (int, error) {
 }
 
 func (s *streamSink) line(l []byte) {
-	if s.keep != nil && !s.keep(bytes.TrimSpace(l)) {
+	trimmed := bytes.TrimSpace(l)
+	if s.onLine != nil && len(trimmed) > 0 {
+		s.onLine(trimmed)
+	}
+	if s.keep != nil && !s.keep(trimmed) {
 		return
 	}
 	if s.out.Len()+len(l) > s.n {

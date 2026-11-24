@@ -365,3 +365,94 @@ func TestStreamAgentRunReachesItsOwner(t *testing.T) {
 	sj.quiet(300 * time.Millisecond)
 	sk.quiet(300 * time.Millisecond)
 }
+
+// System status events (0101) are tailored per connection: the agent's owner
+// receives steps and can_stop; another room member receives the working state
+// with steps stripped from the wire JSON until share_steps is turned on; and
+// finishing done sends action=remove.
+func TestStreamStatusVisibility(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	brennan, carlos := e.Member("brennan"), e.Member("carlos")
+	lab := e.Room(brennan, "Lab", carlos)
+	b, ca := e.As(brennan), e.As(carlos)
+	b.Do("POST", "/api/v1/agents", map[string]any{"handle": "elliot", "runtime": "claude", "mention_policy": "room"}).Expect(t, http.StatusCreated)
+	b.Do("POST", "/api/v1/rooms/"+lab.Slug+"/members", map[string]string{"member": "elliot"}).Expect(t, http.StatusOK)
+
+	_, rsec := e.Key(brennan, api.KeyRequest{Label: "mac", Preset: "runner"})
+	runner := e.Bearer(rsec)
+	runner.Do("POST", "/api/v1/runner/heartbeat", map[string]any{"name": "mac", "runtimes": map[string]any{"claude": map[string]any{"version": "2.1"}}}).Expect(t, http.StatusOK)
+
+	sb, _ := dial(t, e, b, "")
+	sc, _ := dial(t, e, ca, "")
+
+	b.Post(lab.Slug, "@elliot inspect")
+	var cl struct {
+		Run struct {
+			ID string `json:"id"`
+		} `json:"run"`
+	}
+	runner.Do("POST", "/api/v1/runner/claim", map[string]any{"runtimes": []string{"claude"}, "wait": 0}).Expect(t, http.StatusOK).JSON(t, &cl)
+	runner.Do("POST", "/api/v1/runner/runs/"+cl.Run.ID+"/steps", map[string]any{
+		"steps": []map[string]any{{"text": "Reading secret-free/path.go", "tool": "read"}},
+	}).Expect(t, http.StatusOK)
+
+	waitStatus := func(cn *conn, wantStep bool) store.StatusEventData {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			evs := cn.until("status")
+			last := evs[len(evs)-1]
+			var d store.StatusEventData
+			_ = json.Unmarshal(last.Data, &d)
+			if d.Action == "upsert" && d.Entry != nil && d.Entry.State == "running" {
+				if !wantStep || d.Entry.CurrentStep != "" {
+					if !wantStep && strings.Contains(string(last.Data), "secret-free/path.go") {
+						t.Fatalf("non-owner wire payload leaked step text: %s", last.Data)
+					}
+					return d
+				}
+			}
+		}
+		t.Fatalf("timed out waiting for running status event")
+		return store.StatusEventData{}
+	}
+
+	bEv := waitStatus(sb, true)
+	if bEv.Entry.CurrentStep != "Reading secret-free/path.go" || !bEv.Entry.CanSeeSteps || !bEv.Entry.CanStop {
+		t.Fatalf("owner status event = %+v", bEv.Entry)
+	}
+	// Carlos receives running status, never the step text or can_stop.
+	// Wait specifically for the step-updated event (2nd running upsert after claim).
+	deadline := time.Now().Add(5 * time.Second)
+	sawCarlosRunning := false
+	for time.Now().Before(deadline) {
+		evs := sc.until("status")
+		last := evs[len(evs)-1]
+		if strings.Contains(string(last.Data), "secret-free/path.go") {
+			t.Fatalf("non-owner wire payload leaked step text: %s", last.Data)
+		}
+		var d store.StatusEventData
+		_ = json.Unmarshal(last.Data, &d)
+		if d.Action == "upsert" && d.Entry != nil && d.Entry.State == "running" {
+			if d.Entry.CanSeeSteps || d.Entry.CanStop || len(d.Entry.Steps) != 0 || d.Entry.CurrentStep != "" {
+				t.Fatalf("non-owner got forbidden fields: %+v", d.Entry)
+			}
+			sawCarlosRunning = true
+			break
+		}
+	}
+	if !sawCarlosRunning {
+		t.Fatal("non-owner never received running status event")
+	}
+
+	// Finish done -> action=remove arrives.
+	runner.Do("POST", "/api/v1/runner/runs/"+cl.Run.ID+"/finish", map[string]any{"status": "done"}).Expect(t, http.StatusOK)
+	for {
+		evs := sb.until("status")
+		var d store.StatusEventData
+		_ = json.Unmarshal(evs[len(evs)-1].Data, &d)
+		if d.Action == "remove" && d.RunID == cl.Run.ID {
+			break
+		}
+	}
+}

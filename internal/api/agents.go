@@ -154,6 +154,7 @@ type agentInput struct {
 	Access        *string   `json:"access"`
 	MentionPolicy *string   `json:"mention_policy"`
 	Shared        *bool     `json:"shared"`
+	ShareSteps    *bool     `json:"share_steps"`
 	MaxRunsPerDay *int      `json:"max_runs_per_day"`
 	Status        *string   `json:"status"`
 	// ActiveProfile switches to one of the agent's profiles, by name or id
@@ -393,10 +394,11 @@ func (a *API) createAgent(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	shared := in.Shared != nil && *in.Shared
+	shareSteps := in.ShareSteps != nil && *in.ShareSteps
 	ag, err := a.st.CreateAgent(r.Context(), store.NewAgent{
 		OwnerID: p.Person(), Handle: *in.Handle, Name: name, Runtime: *in.Runtime,
 		Model: str(in.Model, ""), Effort: str(in.Effort, ""), Role: str(in.Role, ""), Instructions: str(in.Instructions, ""),
-		Scopes: scopes, Access: str(in.Access, "workspace"), MentionPolicy: str(in.MentionPolicy, "owner"), Shared: shared,
+		Scopes: scopes, Access: str(in.Access, "workspace"), MentionPolicy: str(in.MentionPolicy, "owner"), Shared: shared, ShareSteps: shareSteps,
 		MaxRunsPerDay: intOr(in.MaxRunsPerDay, 0), RunnerKeyID: pin, ImageModel: str(in.ImageModel, ""),
 	})
 	if errors.Is(err, store.ErrConflict) {
@@ -540,6 +542,9 @@ func (a *API) agentMayCreate(w http.ResponseWriter, r *http.Request, in *agentIn
 	if in.Shared != nil && *in.Shared {
 		return a.refuseAgent(w, r, h, "shared", "an agent can't create a shared agent")
 	}
+	if in.ShareSteps != nil && *in.ShareSteps {
+		return a.refuseAgent(w, r, h, "share_steps", "an agent can't share live run steps with the room")
+	}
 	if in.MaxRunsPerDay == nil && me.MaxRunsPerDay > 0 {
 		n := me.MaxRunsPerDay
 		in.MaxRunsPerDay = &n
@@ -558,6 +563,7 @@ func (a *API) agentMayUpdate(w http.ResponseWriter, r *http.Request, ag store.Ag
 	access := in.Access != nil && *in.Access != ag.Access
 	policy := in.MentionPolicy != nil && *in.MentionPolicy != ag.MentionPolicy
 	shared := in.Shared != nil && *in.Shared != ag.Shared
+	shareSteps := in.ShareSteps != nil && *in.ShareSteps != ag.ShareSteps
 	runs := in.MaxRunsPerDay != nil && *in.MaxRunsPerDay != ag.MaxRunsPerDay
 	status := in.Status != nil && *in.Status != ag.Status
 	instr := in.Instructions != nil && *in.Instructions != ag.Instructions
@@ -567,7 +573,7 @@ func (a *API) agentMayUpdate(w http.ResponseWriter, r *http.Request, ag store.Ag
 		for _, f := range []struct {
 			changed bool
 			name    string
-		}{{scopes, "scopes"}, {access, "access"}, {policy, "mention_policy"}, {shared, "shared"}, {runs, "max_runs_per_day"},
+		}{{scopes, "scopes"}, {access, "access"}, {policy, "mention_policy"}, {shared, "shared"}, {shareSteps, "share_steps"}, {runs, "max_runs_per_day"},
 			{status, "status"}, {instr, "instructions"}, {role, "role"}} {
 			if f.changed {
 				return a.refuseAgent(w, r, ag.Handle, f.name, "an agent can't change its own "+f.name)
@@ -607,6 +613,9 @@ func (a *API) agentMayUpdate(w http.ResponseWriter, r *http.Request, ag store.Ag
 	}
 	if shared && *in.Shared {
 		return a.refuseAgent(w, r, ag.Handle, "shared", "an agent can't share another agent")
+	}
+	if shareSteps && *in.ShareSteps {
+		return a.refuseAgent(w, r, ag.Handle, "share_steps", "an agent can't share another agent's live run steps with the room")
 	}
 	if status && *in.Status != "disabled" {
 		return a.refuseAgent(w, r, ag.Handle, "status "+*in.Status, "an agent can disable another agent but not turn it back on")
@@ -758,7 +767,7 @@ func (a *API) updateAgent(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	patch := store.AgentPatch{Name: in.Name, Handle: in.Handle, Runtime: in.Runtime, Model: in.Model, Effort: in.Effort, Role: in.Role,
-		Instructions: in.Instructions, Access: in.Access, MentionPolicy: in.MentionPolicy, Shared: in.Shared, MaxRunsPerDay: in.MaxRunsPerDay,
+		Instructions: in.Instructions, Access: in.Access, MentionPolicy: in.MentionPolicy, Shared: in.Shared, ShareSteps: in.ShareSteps, MaxRunsPerDay: in.MaxRunsPerDay,
 		Status: in.Status, Runner: pin, ImageModel: in.ImageModel}
 	if switchTo != nil {
 		patch.ActiveProfile = &switchTo.ID
@@ -1668,8 +1677,8 @@ func (a *API) runnerFinish(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	if in.Status != "done" && in.Status != "failed" {
-		bad(w, "status must be done or failed")
+	if in.Status != "done" && in.Status != "failed" && in.Status != "cancelled" {
+		bad(w, "status must be done, failed or cancelled")
 		return
 	}
 	if in.Usage != nil {
@@ -1687,8 +1696,10 @@ func (a *API) runnerFinish(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, err)
 		return
 	}
-	// A task run's end decides what happens next (0060).
-	a.runEnded(context.WithoutCancel(r.Context()), run)
+	if in.Status != "cancelled" {
+		// A task run's end decides what happens next (0060).
+		a.runEnded(context.WithoutCancel(r.Context()), run)
+	}
 	if cur, err := a.st.RunByID(r.Context(), run.ID); err == nil {
 		run = cur
 	}

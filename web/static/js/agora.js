@@ -2403,63 +2403,274 @@
     on(docsForm, 'submit', function (e) { e.preventDefault(); filterDocs(); });
   }
 
-  // ── agents at work ─────────────────────────────────────────────────────
-  // agent.run events say when an agent is queued, working, done or failed.
+  // ── system status entries (0101) ───────────────────────────────────────
+  // Live working/queued rows and settled stopped/failed system status lines
+  // (separate from messages; no author). Loaded from /status on page load
+  // and reconnect, and updated in place by "status" WebSocket events.
   var mainWork = $('[data-agent-work]');
   var threadWork = $('[data-agent-work-thread]');
-  var runs = {};
-  var runOrder = [];
+  var statusEntries = {};
+  var statusOrder = [];
+  var expandedStatus = {};
+  var stoppingRuns = {};
+  var stopErrors = {};
+  var dismissedStatus = {};
+  var statusTick = null;
 
-  function workRow(run, inMain) {
-    var a = run.agent || {};
+  function formatElapsed(ms) {
+    if (isNaN(ms) || ms < 0) { ms = 0; }
+    var secs = Math.floor(ms / 1000);
+    if (secs < 60) { return secs + 's'; }
+    var mins = Math.floor(secs / 60);
+    var rem = secs % 60;
+    if (mins < 60) { return mins + 'm ' + (rem < 10 ? '0' : '') + rem + 's'; }
+    var hrs = Math.floor(mins / 60);
+    var rmin = mins % 60;
+    return hrs + 'h ' + rmin + 'm';
+  }
+
+  function statusStartMs(entry) {
+    var iso = (entry.state === 'running' && entry.started_at) ? entry.started_at : entry.created_at;
+    var t = iso ? Date.parse(iso) : NaN;
+    return isNaN(t) ? Date.now() : t;
+  }
+
+  function updateElapsedNodes() {
+    var now = Date.now();
+    each($$('[data-status-elapsed]'), function (el) {
+      var start = parseInt(attr(el, 'data-status-elapsed'), 10);
+      if (isNaN(start)) { return; }
+      el.textContent = formatElapsed(now - start);
+    });
+  }
+
+  function syncStatusTimer() {
+    var anyActive = false;
+    each(statusOrder, function (id) {
+      var e = statusEntries[id];
+      if (e && (e.state === 'running' || e.state === 'queued')) { anyActive = true; }
+    });
+    if (anyActive && !statusTick) {
+      statusTick = window.setInterval(updateElapsedNodes, 1000);
+    } else if (!anyActive && statusTick) {
+      window.clearInterval(statusTick);
+      statusTick = null;
+    }
+  }
+
+  function waitPhrase(w) {
+    switch (w) {
+      case 'no_runner': return ': no runner online';
+      case 'agent_busy': return ': agent busy';
+      case 'no_slot': return ': waiting for a runner slot';
+      case 'disabled': return ': agent disabled';
+      default: return '';
+    }
+  }
+
+  function stopRun(runID, btn) {
+    if (!runID || stoppingRuns[runID]) { return; }
+    stoppingRuns[runID] = true;
+    delete stopErrors[runID];
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Stopping\u2026';
+    }
+    api('POST', '/api/v1/runs/' + enc(runID) + '/cancel', {}, function (err, data, status) {
+      delete stoppingRuns[runID];
+      if (err && status !== 409) {
+        stopErrors[runID] = err.message || 'Could not stop this run.';
+        renderStatus();
+        return;
+      }
+      delete stopErrors[runID];
+      loadRoomStatus();
+    });
+  }
+
+  function statusRow(entry, inMain) {
+    var sub = entry.subject || {};
+    var state = entry.state || 'running';
+    var active = state === 'running' || state === 'queued';
     var row = d.createElement('div');
-    row.className = 'agent-work-row' + (run.status === 'failed' ? ' is-failed' : '');
-    var av = d.createElement('span');
-    av.className = 'avatar avatar-sm avatar-agent';
-    av.setAttribute('aria-hidden', 'true');
-    if (a.avatar && /^\/[^\/]/.test(a.avatar)) {
-      var img = d.createElement('img');
-      img.alt = '';
-      img.src = a.avatar;
-      av.appendChild(img);
-    } else {
-      var icon = $('[data-icon-agent] svg');
-      if (icon) { av.innerHTML = icon.outerHTML; }
+    row.className = 'status-entry is-' + state;
+    row.setAttribute('data-status-entry', entry.id);
+    row.setAttribute('data-status-state', state);
+    if (entry.run_id) { row.setAttribute('data-run-id', entry.run_id); }
+    row.setAttribute('role', 'status');
+
+    var head = d.createElement('div');
+    head.className = 'status-head';
+
+    var dot = d.createElement('span');
+    dot.className = 'status-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    head.appendChild(dot);
+
+    if (sub.id || sub.handle) {
+      var av = d.createElement('span');
+      av.className = 'avatar avatar-xs avatar-agent';
+      av.setAttribute('aria-hidden', 'true');
+      if (sub.avatar && /^\/[^\/]/.test(sub.avatar)) {
+        var img = d.createElement('img');
+        img.alt = '';
+        img.src = sub.avatar;
+        av.appendChild(img);
+      } else {
+        var icon = $('[data-icon-agent] svg');
+        if (icon) { av.innerHTML = icon.outerHTML; }
+      }
+      head.appendChild(av);
     }
-    row.appendChild(av);
-    var line = d.createElement('span');
-    var who = d.createElement('strong');
-    who.textContent = a.name || ('@' + (a.handle || 'agent'));
-    line.appendChild(who);
-    var rest = '';
-    switch (run.status) {
-      // A queued run whose owner has no runner online waits for it.
-      case 'queued': rest = run.offline ? ' is offline \u2014 will answer when its runner reconnects' : ' is queued'; break;
-      case 'running': rest = ' is working'; break;
-      case 'failed': rest = ' could not finish' + (run.error ? ': ' + run.error : '.'); break;
+
+    var body = d.createElement('div');
+    body.className = 'status-text';
+
+    var who = d.createElement('span');
+    who.className = 'status-subject';
+    who.textContent = sub.handle ? ('@' + sub.handle) : (sub.name || 'Agent');
+    body.appendChild(who);
+
+    var phrase = '';
+    if (state === 'running') {
+      phrase = ' is working';
+      if (entry.reason === 'routed') { phrase += ' (picked by the router)'; }
+      if (entry.reason === 'check') { phrase += ' (checking tasks)'; }
+    } else if (state === 'queued') {
+      phrase = ' is queued' + waitPhrase(entry.wait_reason);
+      if (entry.reason === 'routed') { phrase += ' (picked by the router)'; }
+    } else if (state === 'stopped') {
+      var actorName = entry.actor ? (entry.actor.name || (entry.actor.handle ? '@' + entry.actor.handle : '')) : '';
+      phrase = actorName ? (' was stopped by ' + actorName) : ' was stopped';
+    } else if (state === 'failed') {
+      phrase = ' failed' + (entry.summary ? ': ' + entry.summary : '');
     }
-    // A run the System 1 router started, with no @mention.
-    if (run.reason === 'routed' && run.status !== 'failed') { rest += ' (not mentioned, picked by the router)'; }
-    // A team's lead, woken by a lull check or an idle check.
-    if (run.reason === 'check' && run.status !== 'failed') { rest += ' (checking on the team\u2019s tasks)'; }
-    line.appendChild(d.createTextNode(rest));
-    if (inMain && run.thread_id && run.thread_id !== threadID && run.status !== 'failed') {
-      line.appendChild(d.createTextNode(' in '));
+    body.appendChild(d.createTextNode(phrase));
+
+    if (inMain && entry.thread_id && entry.thread_id !== threadID) {
+      body.appendChild(d.createTextNode(' in '));
       var link = d.createElement('a');
-      link.href = '/r/' + enc(room) + '/t/' + enc(run.thread_id);
+      link.href = '/r/' + enc(room) + '/t/' + enc(entry.thread_id);
       link.textContent = 'a thread';
-      line.appendChild(link);
+      body.appendChild(link);
     }
-    if (run.status !== 'failed' && !(run.status === 'queued' && run.offline)) {
-      var dots = d.createElement('span');
-      dots.className = 'agent-work-dots';
-      line.appendChild(dots);
+
+    if (active) {
+      var startMs = statusStartMs(entry);
+      var sep1 = d.createElement('span');
+      sep1.className = 'status-sep';
+      sep1.textContent = ' \u00b7 ';
+      body.appendChild(sep1);
+      var elEl = d.createElement('span');
+      elEl.className = 'status-elapsed';
+      elEl.setAttribute('data-status-elapsed', String(startMs));
+      elEl.textContent = formatElapsed(Date.now() - startMs);
+      body.appendChild(elEl);
     }
-    row.appendChild(line);
+
+    if (entry.can_see_steps && entry.current_step && state === 'running') {
+      var sep2 = d.createElement('span');
+      sep2.className = 'status-sep';
+      sep2.textContent = ' \u00b7 ';
+      body.appendChild(sep2);
+      var cur = d.createElement('span');
+      cur.className = 'status-step';
+      cur.setAttribute('data-status-current-step', '');
+      cur.textContent = entry.current_step;
+      body.appendChild(cur);
+    }
+
+    head.appendChild(body);
+
+    var actions = d.createElement('div');
+    actions.className = 'status-actions';
+    var steps = (entry.can_see_steps && entry.steps) ? entry.steps : [];
+    var isOpen = !!expandedStatus[entry.id];
+
+    if (steps.length > 0) {
+      var toggle = d.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'status-toggle';
+      toggle.setAttribute('data-status-toggle', entry.id);
+      toggle.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+      toggle.textContent = isOpen ? 'Hide steps' : plural(steps.length, 'step', 'steps');
+      on(toggle, 'click', function () {
+        expandedStatus[entry.id] = !expandedStatus[entry.id];
+        renderStatus();
+      });
+      actions.appendChild(toggle);
+    }
+
+    if (active && entry.can_stop && entry.run_id) {
+      var stopBtn = d.createElement('button');
+      stopBtn.type = 'button';
+      stopBtn.className = 'btn btn-sm status-stop';
+      stopBtn.setAttribute('data-status-stop', entry.run_id);
+      stopBtn.setAttribute('aria-label', 'Stop ' + (sub.handle ? '@' + sub.handle : (sub.name || 'agent')));
+      if (stoppingRuns[entry.run_id]) {
+        stopBtn.disabled = true;
+        stopBtn.textContent = 'Stopping\u2026';
+      } else {
+        stopBtn.textContent = 'Stop';
+      }
+      on(stopBtn, 'click', function () { stopRun(entry.run_id, stopBtn); });
+      actions.appendChild(stopBtn);
+    }
+
+    if (!active) {
+      var dismiss = d.createElement('button');
+      dismiss.type = 'button';
+      dismiss.className = 'status-dismiss';
+      dismiss.setAttribute('aria-label', 'Dismiss status');
+      dismiss.textContent = '\u00d7';
+      on(dismiss, 'click', function () {
+        dismissedStatus[entry.id] = true;
+        renderStatus();
+      });
+      actions.appendChild(dismiss);
+    }
+
+    if (actions.childNodes.length > 0) { head.appendChild(actions); }
+    row.appendChild(head);
+
+    if (entry.run_id && stopErrors[entry.run_id]) {
+      var errEl = d.createElement('p');
+      errEl.className = 'status-error';
+      errEl.setAttribute('role', 'alert');
+      errEl.textContent = stopErrors[entry.run_id];
+      row.appendChild(errEl);
+    }
+
+    if (isOpen && steps.length > 0) {
+      var ol = d.createElement('ol');
+      ol.className = 'status-steps';
+      ol.setAttribute('data-status-steps', entry.id);
+      var baseMs = statusStartMs(entry);
+      each(steps, function (st) {
+        var li = d.createElement('li');
+        li.className = 'status-step-item';
+        var txt = d.createElement('span');
+        txt.className = 'status-step-item-text';
+        txt.textContent = st.text || '';
+        li.appendChild(txt);
+        if (st.at) {
+          var atMs = Date.parse(st.at);
+          if (!isNaN(atMs)) {
+            var tm = d.createElement('span');
+            tm.className = 'status-step-item-time';
+            tm.textContent = '+' + formatElapsed(Math.max(0, atMs - baseMs));
+            li.appendChild(tm);
+          }
+        }
+        ol.appendChild(li);
+      });
+      row.appendChild(ol);
+    }
+
     return row;
   }
 
-  function renderWork() {
+  function renderStatus() {
     each([[mainWork, true], [threadWork, false]], function (spec) {
       var box = spec[0];
       if (!box) { return; }
@@ -2467,78 +2678,74 @@
       var wasBottom = atBottom(list);
       box.innerHTML = '';
       var n = 0;
-      each(runOrder, function (id) {
-        var run = runs[id];
-        if (!run) { return; }
+      each(statusOrder, function (id) {
+        var entry = statusEntries[id];
+        if (!entry || dismissedStatus[id]) { return; }
         if (spec[1]) {
-          // The room shows every run, except those the open thread shows.
-          if (run.thread_id && run.thread_id === threadID && threadWork) { return; }
-        } else if (!run.thread_id || run.thread_id !== threadID) {
+          // The room shows every entry except those shown in the open thread panel.
+          if (entry.thread_id && entry.thread_id === threadID && threadWork) { return; }
+        } else if (!entry.thread_id || entry.thread_id !== threadID) {
           return;
         }
-        box.appendChild(workRow(run, spec[1]));
+        box.appendChild(statusRow(entry, spec[1]));
         n++;
       });
       box.hidden = n === 0;
       if (wasBottom) { toBottom(list); }
     });
+    syncStatusTimer();
   }
 
-  function dropRun(id) {
-    delete runs[id];
-    var i = runOrder.indexOf(id);
-    if (i !== -1) { runOrder.splice(i, 1); }
-    renderWork();
-  }
-
-  var settledRuns = {};
-
-  function agentRun(data) {
-    var id = data.run_id;
-    if (!id) { return; }
-    if (data.status !== 'queued' && data.status !== 'running') { settledRuns[id] = true; }
-    var known = runs[id];
-    if (known && known.timer) { window.clearTimeout(known.timer); }
-    if (data.status === 'queued' || data.status === 'running' || data.status === 'failed') {
-      runs[id] = data;
-      if (runOrder.indexOf(id) === -1) { runOrder.push(id); }
-      if (data.status === 'failed') {
-        // Show a failure briefly, then clear it.
-        data.timer = window.setTimeout(function () { dropRun(id); }, 10000);
+  function statusEvent(data) {
+    if (!data) { return; }
+    if (data.action === 'remove') {
+      var id = data.id;
+      if (!id && data.run_id) {
+        each(statusOrder, function (k) {
+          if (statusEntries[k] && statusEntries[k].run_id === data.run_id) { id = k; }
+        });
       }
-      renderWork();
+      if (id && statusEntries[id]) {
+        delete statusEntries[id];
+        delete expandedStatus[id];
+        var idx = statusOrder.indexOf(id);
+        if (idx !== -1) { statusOrder.splice(idx, 1); }
+        renderStatus();
+      }
       return;
     }
-    dropRun(id);
+    if (data.action === 'upsert' && data.entry && data.entry.id) {
+      var e = data.entry;
+      delete dismissedStatus[e.id];
+      if (e.run_id && e.state !== 'running' && e.state !== 'queued') { delete stopErrors[e.run_id]; }
+      statusEntries[e.id] = e;
+      if (statusOrder.indexOf(e.id) === -1) { statusOrder.push(e.id); }
+      renderStatus();
+    }
   }
 
-  // loadActiveRuns shows the runs already queued or running when the page
-  // opens, or after a reconnect, then events keep them current.
-  var runsLoading = false;
-  function loadActiveRuns() {
-    if (!roomID || pageKind !== 'chat' || !hasFetch || runsLoading || (!mainWork && !threadWork)) { return; }
-    runsLoading = true;
-    api('GET', '/api/v1/rooms/' + enc(roomID) + '/runs?active=1', null, function (err, data) {
-      runsLoading = false;
-      if (err || !data || !data.runs) { return; }
-      var open = {};
-      var list = data.runs.slice().reverse(); // oldest first
-      each(list, function (r) {
-        if (!r || !r.id || settledRuns[r.id]) { return; }
-        open[r.id] = true;
-        var known = runs[r.id];
-        if (known && known.status === 'running' && r.status === 'queued') { return; } // an event was newer
-        var a = r.agent_member || {};
-        agentRun({ run_id: r.id, status: r.status, thread_id: r.thread_id || null, reason: r.reason, offline: !!r.offline, error: r.error,
-          agent: { id: a.id || r.agent_id, handle: a.handle || r.agent, name: a.name, avatar: a.avatar } });
+  // loadRoomStatus loads active and recently settled system status entries
+  // when the room opens or the live stream reconnects.
+  var statusLoading = false;
+  function loadRoomStatus() {
+    if (!roomID || pageKind !== 'chat' || !hasFetch || statusLoading || (!mainWork && !threadWork)) { return; }
+    statusLoading = true;
+    api('GET', '/api/v1/rooms/' + enc(roomID) + '/status', null, function (err, data) {
+      statusLoading = false;
+      if (err || !data || !data.entries) { return; }
+      var nextMap = {};
+      var nextOrder = [];
+      each(data.entries, function (e) {
+        if (!e || !e.id) { return; }
+        nextMap[e.id] = e;
+        nextOrder.push(e.id);
       });
-      // Runs that ended while the stream was away.
-      each(runOrder.slice(), function (id) {
-        var run = runs[id];
-        if (run && (run.status === 'queued' || run.status === 'running') && !open[id]) { dropRun(id); }
-      });
+      statusEntries = nextMap;
+      statusOrder = nextOrder;
+      renderStatus();
     });
   }
+  loadRoomStatus();
 
   // memberChanged swaps a member's avatar in messages already on the page.
   function memberChanged(m) {
@@ -2781,8 +2988,10 @@
       case 'room.restored':
         refreshSidebar();
         break;
+      case 'status':
+        if (here && pageKind === 'chat') { statusEvent(data); }
+        break;
       case 'agent.run':
-        if (here && pageKind === 'chat') { agentRun(data); }
         if (pageKind === 'agent-activity') { refreshActivity(400); }
         break;
       case 'member.updated':
@@ -2860,7 +3069,7 @@
       try { ev = JSON.parse(msg.data); } catch (e) { return; }
       if (!ev) { return; }
       if (typeof ev.cursor === 'number' && ev.cursor > cursor) { cursor = ev.cursor; }
-      if (ev.type === 'hello') { retry = 0; showStatus(false); loadActiveRuns(); sendPresence(); noticeBuild(ev.build, true); return; }
+      if (ev.type === 'hello') { retry = 0; showStatus(false); loadRoomStatus(); sendPresence(); noticeBuild(ev.build, true); return; }
       try { handle(ev); } catch (e) {}
     };
     sock.onclose = function () {

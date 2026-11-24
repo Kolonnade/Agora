@@ -133,8 +133,12 @@ type Runner struct {
 
 	// HeartbeatEvery is how often the runner and each run report in
 	// (default 30s). ClaimWait is the long-poll in seconds (default 25).
+	// StepFlushEvery and StepPollEvery control live step batches and fast
+	// stop polling (0101; defaults 500ms and 2s).
 	HeartbeatEvery time.Duration
 	ClaimWait      int
+	StepFlushEvery time.Duration
+	StepPollEvery  time.Duration
 	// Environ is the environment the CLI's is filtered from (default
 	// os.Environ()).
 	Environ []string
@@ -203,6 +207,7 @@ type Runner struct {
 	legacyClaim       bool // the server refused the kinds field
 	legacyKinds       bool // the server refused the heartbeat's kinds (before 0050)
 	legacyEnv         bool // the server refused the heartbeat's environment and notes (before 0067)
+	legacySteps       bool // the server has no /runner/runs/{id}/steps endpoint (before 0101)
 	removeOnce        sync.Once
 	// pinnedNote is the last report of work waiting for another runner
 	// that holds its task's worktree (0055), for logging changes.
@@ -967,6 +972,12 @@ func (r *Runner) Handle(ctx context.Context, run *Run) {
 	// Progress, for the stall window (0064), from the moment of the claim.
 	run.live = newLiveness()
 	run.budget = r.budgetFor(run.Agent.Handle)
+	run.steps = newStepSender(r, run.ID, tag)
+	stepsDone := make(chan struct{})
+	go func() {
+		defer close(stepsDone)
+		run.steps.Run(rctx, cancel)
+	}()
 	// Keep the lease alive from the moment of the claim, and tell Agora
 	// the run's budget (for report_progress's answers).
 	hbDone := make(chan struct{})
@@ -1015,6 +1026,7 @@ func (r *Runner) Handle(ctx context.Context, run *Run) {
 		go func() { <-locked; lock.Unlock() }()
 		cancel(nil)
 		<-hbDone
+		<-stepsDone
 		r.finishAbandoned(ctx, run, tag, rctx)
 		return
 	}
@@ -1032,8 +1044,10 @@ func (r *Runner) Handle(ctx context.Context, run *Run) {
 	cancelledByAgora := errors.Is(context.Cause(rctx), errCancelled)
 	cancel(nil)
 	<-hbDone
+	<-stepsDone
 	if cancelledByAgora {
 		r.logf("%s: stopped after %s (cancelled)", tag, time.Since(start).Round(time.Second))
+		r.reportCancelledUsage(context.WithoutCancel(ctx), run, tag)
 		return
 	}
 	if err != nil && ctx.Err() != nil {
@@ -1322,8 +1336,24 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		if err != nil {
 			return nil, fmt.Errorf("outer sandbox: %w", err)
 		}
-		stdout, stderr, runErr := r.runCLI(ctx, inv, env, run)
+		stdout, stderr, liveUsage, runErr := r.runCLI(ctx, inv, env, run)
 		cleanup()
+		res, err = Parse(rt, stdout, inv)
+		u := res.Usage
+		if u == nil && liveUsage != nil {
+			u = liveUsage.Usage()
+		}
+		if u != nil {
+			switch rt {
+			case Codex:
+				codexPriced(u, run.Agent.Model, codexHome, env, res.SessionID)
+			case OpenCode:
+				u.Model = strings.TrimSpace(run.Agent.Model)
+				u.CostKind = openCodeCostKind(u)
+			}
+			usage.add(u)
+		}
+		usage.DurationMS = time.Since(cliStart).Milliseconds()
 		if errors.Is(runErr, errStalled) {
 			return nil, runErr
 		}
@@ -1336,18 +1366,6 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		if errors.Is(runErr, context.DeadlineExceeded) {
 			return nil, fmt.Errorf("%s timed out after %s", rt, r.Timeout)
 		}
-		res, err = Parse(rt, stdout, inv)
-		if res.Usage != nil {
-			switch rt {
-			case Codex:
-				codexPriced(res.Usage, run.Agent.Model, codexHome, env, res.SessionID)
-			case OpenCode:
-				res.Usage.Model = strings.TrimSpace(run.Agent.Model)
-				res.Usage.CostKind = openCodeCostKind(res.Usage)
-			}
-			usage.add(res.Usage)
-		}
-		usage.DurationMS = time.Since(cliStart).Milliseconds()
 		if err == nil && res.Err == "" && runErr == nil {
 			break
 		}
@@ -1483,8 +1501,12 @@ func (t *tail) Write(p []byte) (int, error) {
 
 // runCLI runs the CLI until it exits, it stalls (no output and no
 // report_progress for Stall), or Timeout, the backstop, passes.
-func (r *Runner) runCLI(ctx context.Context, inv *Invocation, env []string, run *Run) (stdout []byte, stderr string, err error) {
-	tctx, cancel := context.WithTimeout(ctx, r.Timeout)
+func (r *Runner) runCLI(ctx context.Context, inv *Invocation, env []string, run *Run) (stdout []byte, stderr string, liveUsage *claudeLiveUsage, err error) {
+	timeout := r.Timeout
+	if timeout <= 0 {
+		timeout = DefaultTimeout
+	}
+	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	rctx, stop := context.WithCancelCause(tctx)
 	defer stop(nil)
@@ -1506,20 +1528,61 @@ func (r *Runner) runCLI(ctx context.Context, inv *Invocation, env []string, run 
 		cmd.Env = append(cmd.Env, "AGORA_FILES_DIR="+run.filesDir)
 	}
 	out := newStreamSink(run.live, keepFor(run.Agent.Runtime), 64<<20)
+	var deny []string
+	var workDir, scratch string
+	if run.ws != nil {
+		workDir, scratch, deny = run.ws.Dir, run.ws.Scratch, run.ws.Deny
+	}
+	extractor := &StepExtractor{
+		Runtime: run.Agent.Runtime,
+		San:     NewStepSanitizer(run.startDir, workDir, scratch, r.Home, deny),
+	}
+	if run.Agent.Runtime == Claude {
+		liveUsage = &claudeLiveUsage{}
+	}
+	out.onLine = func(line []byte) {
+		if run.steps != nil {
+			if st := extractor.Feed(line); len(st) > 0 {
+				run.steps.Push(st...)
+			}
+		}
+		if liveUsage != nil {
+			liveUsage.Feed(line)
+		}
+	}
 	errTail := &tail{n: 8 << 10}
 	cmd.Stdout = out
 	// Stderr shows progress too (a CLI's own log lines).
 	cmd.Stderr = io.MultiWriter(errTail, touchWriter{run.live})
 	setProcessGroup(cmd)
 	cmd.Cancel = func() error { return killGroup(cmd, syscall.SIGTERM) }
-	cmd.WaitDelay = 10 * time.Second
+	cmd.WaitDelay = 5 * time.Second
 	err = cmd.Run()
 	if cause := context.Cause(rctx); errors.Is(cause, errStalled) && ctx.Err() == nil {
 		err = cause
 	} else if rctx.Err() != nil && ctx.Err() == nil {
 		err = context.DeadlineExceeded
 	}
-	return out.Bytes(), string(errTail.b), err
+	return out.Bytes(), string(errTail.b), liveUsage, err
+}
+
+// reportCancelledUsage sends any partial usage collected before the CLI
+// was stopped so Agora records what a cancelled run spent (0101).
+func (r *Runner) reportCancelledUsage(ctx context.Context, run *Run, tag string) {
+	u := run.usage
+	if u == nil || (u.Tokens() == 0 && u.CostUSD == nil && u.PromptChars == 0) {
+		return
+	}
+	if u.CostKind == "" {
+		u.CostKind = CostUnknown
+	}
+	uctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	_, err := r.Client.JSON(uctx, "POST", "/api/v1/runner/runs/"+client.Esc(run.ID)+"/finish",
+		map[string]any{"status": "cancelled", "usage": u}, nil)
+	if err != nil {
+		r.logf("%s: recording cancelled usage: %v", tag, err)
+	}
 }
 
 // touchWriter counts writes as progress.
@@ -1582,6 +1645,12 @@ func (r *Runner) deliver(ctx context.Context, run *Run, tag string, out *Output,
 			return err
 		})
 		if err != nil {
+			// If Stop raced with normal finish (409), still record the run's
+			// usage on the cancelled run (0101).
+			if client.IsStatus(err, http.StatusConflict) && status != "cancelled" {
+				r.reportCancelledUsage(ctx, run, tag)
+				return
+			}
 			r.logf("%s: finish: %v", tag, err)
 		}
 	}

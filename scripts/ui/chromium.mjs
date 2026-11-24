@@ -890,6 +890,77 @@ try {
     check(onReply === '≈ $0.0046 API-equivalent · 34k tokens', 'the owner sees the cost on the agent\'s reply', onReply);
   }
 
+  // ---- watch and stop runs from the room (0101) ------------------------------
+  console.log('desktop: live working row streams steps and can be stopped from the room');
+  await go(`/r/${QUIET.slug}`);
+  const trig0101 = await ev(`fetch('/api/v1/rooms/${QUIET.slug}/messages', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ body: '@${costly} inspect the web layer' }) }).then(r => r.status)`);
+  check(trig0101 === 201, 'mention starts a run to watch and stop', trig0101);
+  let liveRun = null;
+  for (let i = 0; i < 8 && !liveRun; i++) {
+    const c = await runner('POST', '/api/v1/runner/claim', { wait: 0 });
+    const run = c.body && c.body.run;
+    if (!run) { await sleep(300); continue; }
+    if (run.agent && run.agent.handle === costly) { liveRun = run; break; }
+    await runner('POST', `/api/v1/runner/runs/${run.id}/finish`, { status: 'failed', error: 'other run' });
+  }
+  check(!!liveRun, 'fake runner claims the watched run', liveRun && liveRun.id);
+  if (liveRun) {
+    const s1 = await runner('POST', `/api/v1/runner/runs/${liveRun.id}/steps`, {
+      steps: [
+        { text: 'Reading internal/web/web.go', tool: 'read' },
+        { text: 'Running go test ./...', tool: 'bash' },
+      ],
+    });
+    check(s1.status === 200 && s1.body && s1.body.ok && !s1.body.stop, 'runner streams steps to /steps', s1);
+    const liveRow = await waitFor(`(() => {
+      const row = document.querySelector('[data-status-entry][data-run-id="${liveRun.id}"]');
+      if (!row) return null;
+      const step = row.querySelector('[data-status-current-step]');
+      const elapsed = row.querySelector('[data-status-elapsed]');
+      const stop = row.querySelector('[data-status-stop="${liveRun.id}"]');
+      if (!step || !elapsed || !stop) return null;
+      return { state: row.getAttribute('data-status-state'), step: step.textContent, elapsed: elapsed.textContent, stopText: stop.textContent, text: row.textContent };
+    })()`, 8000);
+    check(!!liveRow && liveRow.state === 'running' && liveRow.step === 'Running go test ./...' && /\d+s/.test(liveRow.elapsed),
+      'room shows live working row with elapsed time and current step', liveRow);
+    // Expand the recent steps drawer.
+    await press(`[data-run-id="${liveRun.id}"] [data-status-toggle]`);
+    const expanded = await waitFor(`(() => {
+      const items = [...document.querySelectorAll('[data-run-id="${liveRun.id}"] .status-step-item-text')].map(e => e.textContent);
+      return items.length === 2 ? items : null;
+    })()`, 4000);
+    check(Array.isArray(expanded) && expanded[0] === 'Reading internal/web/web.go' && expanded[1] === 'Running go test ./...',
+      'expanding the working row shows recent steps', expanded);
+    await shot('desktop-run-working');
+    // Click Stop from the room.
+    await press(`[data-status-stop="${liveRun.id}"]`);
+    const stoppedRow = await waitFor(`(() => {
+      const row = document.querySelector('[data-status-entry][data-run-id="${liveRun.id}"]');
+      if (!row || row.getAttribute('data-status-state') !== 'stopped') return null;
+      return { text: row.textContent, hasStop: !!row.querySelector('[data-status-stop]') };
+    })()`, 8000);
+    check(!!stoppedRow && /was stopped by /.test(stoppedRow.text) && !stoppedRow.hasStop,
+      'clicking Stop cancels the run and shows who stopped it', stoppedRow);
+    const s2 = await runner('POST', `/api/v1/runner/runs/${liveRun.id}/steps`, {});
+    check(s2.status === 200 && s2.body && s2.body.stop === true, 'next /steps poll tells the runner to stop promptly', s2);
+    const finStop = await runner('POST', `/api/v1/runner/runs/${liveRun.id}/finish`, {
+      status: 'cancelled',
+      usage: { runtime: 'claude', model: 'claude-haiku-5-5', input_tokens: 410, output_tokens: 55, cost_usd: 0.0005, cost_kind: 'billed', turns: 1, tool_calls: 2 },
+    });
+    check(finStop.status === 200 && finStop.body && finStop.body.run && finStop.body.run.usage && finStop.body.run.usage.input_tokens === 410,
+      'cancelled run still records its usage', finStop);
+    // Reload the page: settled stopped entry and its steps still appear.
+    await go(`/r/${QUIET.slug}`);
+    const afterReload = await waitFor(`(() => {
+      const row = document.querySelector('[data-status-entry][data-run-id="${liveRun.id}"]');
+      return row ? { state: row.getAttribute('data-status-state'), text: row.textContent } : null;
+    })()`, 8000);
+    check(!!afterReload && afterReload.state === 'stopped' && /was stopped by /.test(afterReload.text),
+      'reloading the room keeps the stopped status entry', afterReload);
+    await shot('desktop-run-stopped');
+  }
+
   // ---- phone -------------------------------------------------------------
   console.log('phone: open a room from the menu, type and send');
   await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 3, mobile: true });
@@ -973,6 +1044,43 @@ try {
   g = await ev(geometry);
   check(g.shell && g.shell.height === H, 'zooming in does not shrink the shell', g.shell);
   await ev('window.__kb(0)'); await settle();
+
+  // ---- phone: live working row + Stop (0101) ---------------------------------
+  console.log('phone: live working row fits and Stop works with touch');
+  await go(`/r/${QUIET.slug}`);
+  await ev(`fetch('/api/v1/rooms/${QUIET.slug}/messages', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ body: '@${costly} phone run check' }) }).then(r => r.status)`);
+  let phoneRun = null;
+  for (let i = 0; i < 8 && !phoneRun; i++) {
+    const c = await runner('POST', '/api/v1/runner/claim', { wait: 0 });
+    const run = c.body && c.body.run;
+    if (!run) { await sleep(300); continue; }
+    if (run.agent && run.agent.handle === costly) { phoneRun = run; break; }
+    await runner('POST', `/api/v1/runner/runs/${run.id}/finish`, { status: 'failed', error: 'other run' });
+  }
+  if (phoneRun) {
+    await runner('POST', `/api/v1/runner/runs/${phoneRun.id}/steps`, {
+      steps: [{ text: 'Reading web/static/css/agora.css', tool: 'read' }],
+    });
+    const pRow = await waitFor(`(() => {
+      const row = document.querySelector('[data-status-entry][data-run-id="${phoneRun.id}"]');
+      const stop = row && row.querySelector('[data-status-stop="${phoneRun.id}"]');
+      if (!row || !stop) return null;
+      const rb = row.getBoundingClientRect(), sb = stop.getBoundingClientRect();
+      return { ok: rb.right <= innerWidth + 1 && sb.right <= innerWidth + 1 && sb.height >= 28,
+        scrollWidth: document.documentElement.scrollWidth };
+    })()`, 8000);
+    check(!!pRow && pRow.ok && pRow.scrollWidth <= W, 'phone: live working row and Stop fit on screen without horizontal overflow', pRow);
+    await shot('phone-run-working');
+    await press(`[data-status-stop="${phoneRun.id}"]`);
+    const pStopped = await waitFor(`(() => {
+      const row = document.querySelector('[data-status-entry][data-run-id="${phoneRun.id}"]');
+      return row && row.getAttribute('data-status-state') === 'stopped';
+    })()`, 8000);
+    check(!!pStopped, 'phone: tapping Stop cancels the run', pStopped);
+  } else {
+    check(false, 'phone: fake runner claimed run', null);
+  }
 
   // ---- the artifact viewer on a phone (0092) --------------------------------
   console.log('phone: the artifact fills the screen below its bar, signed in and signed out');

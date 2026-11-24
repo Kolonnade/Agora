@@ -93,6 +93,9 @@ func (s *Store) ReportRunProgress(ctx context.Context, tokenKeyID, runID string,
 			WHERE id = $1 AND revoked_at IS NULL`, tokenKeyID, int(RunTokenTTL.Seconds())); err != nil {
 			return err
 		}
+		if err := appendProgressStep(ctx, tx, out.RunID, in.Doing); err != nil {
+			return err
+		}
 		return emitRun(ctx, tx, out.RunID)
 	})
 	return out, err

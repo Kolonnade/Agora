@@ -460,7 +460,7 @@ func (s *Server) runExpiryWorker(ctx context.Context, ttl time.Duration) {
 	}
 }
 
-// ExpireRuns runs one pass of run expiry.
+// ExpireRuns runs one pass of run expiry and settled status entry cleanup.
 func (s *Server) ExpireRuns(ctx context.Context, ttl time.Duration) {
 	n, err := s.Store.ExpireQueuedRuns(ctx, ttl)
 	if err != nil {
@@ -469,6 +469,9 @@ func (s *Server) ExpireRuns(ctx context.Context, ttl time.Duration) {
 	}
 	if n > 0 {
 		s.Log.Info("expired queued runs with no runner online", "runs", n, "ttl", ttl)
+	}
+	if _, err := s.Store.PruneStatusEntries(ctx); err != nil {
+		s.Log.Warn("prune status entries", "err", err)
 	}
 }
 

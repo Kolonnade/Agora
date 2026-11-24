@@ -18,7 +18,7 @@
   {{range .Data.Msgs}}{{template "msg" .}}{{end}}
   {{with .Data.Newer}}<li class="load-earlier" data-newer-link><a class="btn btn-sm" href="{{.}}">Jump to the latest messages</a></li>{{end}}
   </ol>
-  <div class="agent-work" data-agent-work aria-live="polite" hidden></div>
+  <div class="agent-work status-list" data-agent-work data-status-list aria-label="System status" aria-live="polite" hidden></div>
   <div class="jump-row" data-jump-row hidden><button class="btn btn-sm" type="button" data-jump>New messages</button></div>
   {{template "composer" .Data.Composer}}
 </main>{{end}}
@@ -59,7 +59,7 @@
     {{if .Earlier}}{{template "earlier" .}}{{end}}
     {{range .Replies}}{{template "msg-item" .}}{{end}}
   </ol>
-  <div class="agent-work" data-agent-work-thread aria-live="polite" hidden></div>
+  <div class="agent-work status-list" data-agent-work-thread data-status-list-thread aria-label="Thread system status" aria-live="polite" hidden></div>
   {{template "composer" .Composer}}
 </aside>{{end}}{{end}}
 
