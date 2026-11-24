@@ -1,0 +1,116 @@
+{{/* Room floors (0099): the sidebar shows one floor's rooms at a time.
+      ?floor= chooses (a link: sets the per-device cookie and comes back);
+      the forms below manage the floors — everything works without
+      JavaScript. The Ground floor is permanent (renameable); a floor is
+      removed only once it holds no rooms; the Basement holds the viewer's
+      rooms pending deletion, with Restore. */}}
+{{define "main"}}<main class="main" id="main">
+  {{template "plain-head" .}}
+  <div class="page">
+    <div class="page-inner">
+      {{template "notice" .Notice}}
+      {{with .Data}}
+      <p class="text-muted">Floors are your own arrangement of your rooms: the sidebar shows one floor's rooms at a time (the room you are in stays listed; what waits on the others shows as a count). Nobody else's sidebar changes. <span class="hide-phone">{{template "floors-key"}} or the {{icon "floors"}} button in the sidebar opens the switcher.</span></p>
+      <section class="card" aria-labelledby="f-choose">
+        <div class="card-head"><h2 class="card-title" id="f-choose">Show in the sidebar</h2></div>
+        <div class="card-body stack-sm">
+          <ul class="rows">
+            {{if .SecondFloor}}<li class="row row-nowrap spread floor-row{{if .All}} is-current{{end}}">
+              <a class="row-main" href="/floors?floor=&amp;next={{$.Side.Here}}"><span class="row-title">All rooms</span></a>
+              {{if .All}}<span class="row-side"><span class="tag">shown</span></span>{{end}}
+            </li>{{end}}
+            {{range .Floors}}<li class="row row-nowrap spread floor-row{{if eq .ID $.Data.FloorChoice}} is-current{{end}}">
+              <a class="row-main" href="/floors?floor={{.ID}}&amp;next={{$.Side.Here}}">
+                <span class="row-title">{{.Name}}{{if gt .Rooms 0}}<span class="text-faint"> · {{.Rooms}} room{{if ne .Rooms 1}}s{{end}}</span>{{end}}</span>
+                {{if or .Mentions .Unread}}<span class="row-sub">{{if .Mentions}}<span class="count count-mention">@{{.Mentions}}<span class="sr-only"> mentions</span></span>{{else}}<span class="count">{{.Unread}}<span class="sr-only"> unread</span></span>{{end}}</span>{{end}}
+              </a>
+              {{if eq .ID $.Data.FloorChoice}}<span class="row-side"><span class="tag">shown</span></span>{{end}}
+            </li>{{end}}
+          </ul>
+        </div>
+      </section>
+      <section class="card" aria-labelledby="f-new">
+        <div class="card-head"><h2 class="card-title" id="f-new">New floor</h2></div>
+        <form class="card-body stack-sm" method="post" action="/floors">
+          <div class="input-row">
+            <label class="sr-only" for="floor-name">Floor name</label>
+            <input class="input" id="floor-name" name="name" type="text" maxlength="64" placeholder="A floor's name, for example First floor" required autocomplete="off">
+            <button class="btn btn-primary" type="submit">{{icon "plus"}}Create floor</button>
+          </div>
+        </form>
+        {{range .Teams}}<form class="card-body stack-sm" method="post" action="/floors">
+          <input type="hidden" name="name" value="{{.Name}}">
+          <div class="row row-nowrap spread">
+            <span class="row-main"><span class="row-title">Make a floor for <strong>{{.Name}}</strong></span><span class="row-sub">{{.Rooms}} of your room{{if ne .Rooms 1}}s{{end}}</span></span>
+            <span class="row-side"><button class="btn btn-sm" type="submit">{{icon "floors"}}Make floor</button></span>
+          </div>
+        </form>{{end}}
+      </section>
+      {{range .Floors}}{{$f := .}}
+      <section class="card" aria-labelledby="f-{{.ID}}">
+        <div class="card-head"><h2 class="card-title" id="f-{{.ID}}">{{.Name}}{{if .Ground}} <span class="tag">Ground floor</span>{{end}}</h2>
+          {{if or .Up .Down}}<nav class="tabs tabs-sm" aria-label="Floor order">
+            {{if .Up}}<a class="tab" href="{{.Up}}" title="Move the floor up" aria-label="Move {{.Name}} up">↑</a>{{end}}
+            {{if .Down}}<a class="tab" href="{{.Down}}" title="Move the floor down" aria-label="Move {{.Name}} down">↓</a>{{end}}
+          </nav>{{end}}
+        </div>
+        <div class="card-body stack-sm">
+          {{if .Rows}}<ul class="rows">
+            {{range .Rows}}<li class="row row-nowrap spread">
+              <a class="row-main" href="/r/{{pathEscape .Slug}}">{{icon "hash"}}<span class="row-title"><span class="room-name">{{.Name}}</span></span>
+                {{if .Mentions}}<span class="row-sub"><span class="count count-mention">@{{.Mentions}}<span class="sr-only"> mentions</span></span></span>{{else if .Unread}}<span class="row-sub"><span class="count">{{.Unread}}<span class="sr-only"> unread</span></span></span>{{end}}
+              </a>
+              {{if .To}}<form class="row-side input-row floor-move" method="post" action="/floors/move">
+                <input type="hidden" name="room" value="{{.Slug}}">
+                <label class="sr-only" for="move-{{$f.ID}}-{{.Slug}}">Move {{.Name}} to another floor</label>
+                <select class="select select-sm" id="move-{{$f.ID}}-{{.Slug}}" name="floor">
+                  {{range .To}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+                </select>
+                <button class="btn btn-sm" type="submit" title="Move to the chosen floor">Move to floor…</button>
+              </form>{{end}}
+            </li>{{end}}
+          </ul>{{else}}<p class="text-muted text-sm">No rooms on this floor yet{{if not .Ground}}; an empty floor can be removed{{end}}.</p>{{end}}
+          {{if .NotHere}}<form class="input-row floor-add" method="post" action="/floors/move">
+            <input type="hidden" name="floor" value="{{$f.ID}}">
+            <label class="sr-only" for="add-{{$f.ID}}">Move a room onto {{.Name}}</label>
+            <select class="select select-sm" id="add-{{$f.ID}}" name="room">
+              {{range .NotHere}}<option value="{{.Slug}}">#{{.Name}}</option>{{end}}
+            </select>
+            <button class="btn btn-sm" type="submit">{{icon "floors"}}Move a room here</button>
+          </form>{{end}}
+          <div class="row row-nowrap floor-tools">
+            <form class="input-row floor-rename" method="post" action="/floors/{{$f.ID}}/rename">
+              <label class="sr-only" for="rename-{{$f.ID}}">Rename {{.Name}}</label>
+              <input class="input" id="rename-{{$f.ID}}" name="name" type="text" maxlength="64" value="{{.Name}}" required autocomplete="off">
+              <button class="btn btn-sm" type="submit">Rename</button>
+            </form>
+            {{if not .Ground}}{{if .Rooms}}<p class="text-faint text-sm floor-note">Move or delete its {{.Rooms}} room{{if ne .Rooms 1}}s{{end}} to remove this floor.</p>
+            {{else}}<details class="confirm">
+              <summary class="btn btn-sm btn-ghost btn-danger">{{icon "trash"}}Remove floor</summary>
+              <form class="confirm-body stack-sm" method="post" action="/floors/{{$f.ID}}/remove">
+                <p>Remove the empty floor <strong>{{.Name}}</strong>? Your rooms are not touched.</p>
+                <button class="btn btn-sm btn-danger-solid" type="submit">Remove floor</button>
+              </form>
+            </details>{{end}}{{end}}
+          </div>
+        </div>
+      </section>
+      {{end}}
+      {{if .HasBasement}}<section class="card" aria-labelledby="f-basement">
+        <div class="card-head"><h2 class="card-title" id="f-basement">Basement</h2></div>
+        <div class="card-body stack-sm">
+          <p class="text-muted text-sm">Rooms you deleted wait here for the 14-day grace period, then are demolished. Restoring one returns it to the floor it came from, or your Ground floor if that floor is gone.</p>
+          <ul class="rows">
+            {{range .Basement}}<li class="row row-nowrap spread">
+              <span class="row-main"><span class="row-title">{{icon "hash"}}<span class="room-name">{{.Name}}</span></span><span class="row-sub text-faint">demolished in {{.Days}} day{{if ne .Days 1}}s{{end}}, on {{.DeleteOn}}</span></span>
+              <form class="row-side" method="post" action="/floors/basement/{{pathEscape .Slug}}/restore"><button class="btn btn-sm" type="submit">{{icon "arrow-left"}}Restore</button></form>
+            </li>{{end}}
+          </ul>
+        </div>
+      </section>{{end}}
+      {{end}}
+    </div>
+  </div>
+</main>{{end}}
+
+{{define "floors-key"}}⌘⇧K{{end}}

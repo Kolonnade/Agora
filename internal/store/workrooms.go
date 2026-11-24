@@ -39,9 +39,14 @@ func (s *Store) CreateWorkRoom(ctx context.Context, n NewWorkRoom) (Room, error)
 			return err
 		}
 		for _, m := range n.Members {
-			if _, err := tx.Exec(ctx, `INSERT INTO room_members (room_id, member_id, last_read_seq)
-				SELECT $1, $2, 0 WHERE EXISTS (SELECT 1 FROM team_members WHERE team_id = $3 AND member_id = $2)
-				ON CONFLICT DO NOTHING`, id, m, n.TeamID); err != nil {
+			// A room you are put in lands on your Ground floor (0099).
+			fid, err := groundFloorTx(ctx, tx, m)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO room_members (room_id, member_id, last_read_seq, floor_id)
+				SELECT $1, $2, 0, $3 WHERE EXISTS (SELECT 1 FROM team_members WHERE team_id = $4 AND member_id = $2)
+				ON CONFLICT DO NOTHING`, id, m, fid, n.TeamID); err != nil {
 				return err
 			}
 		}

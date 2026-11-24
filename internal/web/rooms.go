@@ -54,6 +54,11 @@ func (u *UI) createRoom(w http.ResponseWriter, r *http.Request, v *viewer) {
 		Room store.Room `json:"room"`
 	}
 	_ = res.Decode(&out)
+	// A room you create lands on the floor you were on (0099); from All
+	// rooms (no choice) it stays on your Ground floor.
+	if v.Floor != "" {
+		_ = u.apiCall(r, "PUT", "/api/v1/floors/"+url.PathEscape(v.Floor)+"/rooms/"+url.PathEscape(out.Room.Slug), nil)
+	}
 	http.Redirect(w, r, roomURL(out.Room.Slug), http.StatusSeeOther)
 }
 

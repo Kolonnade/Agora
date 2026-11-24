@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"html/template"
 	"net/url"
@@ -30,6 +31,22 @@ type sidebarView struct {
 	Connect bool
 	// FeedUnread is the notifications bell's number (0030), set by render.
 	FeedUnread int
+
+	// Room floors (0099). Floors are the viewer's own, with how many of
+	// their active rooms are on each and what is waiting in them;
+	// FloorChoice is the one the sidebar shows ("" is all rooms), FloorName
+	// its name for the label, and OtherUnread and OtherMentions count what
+	// waits outside it, for the icon's dot and the Other floors line.
+	// FloorsData is Floors and the choice as JSON for the switcher (⌘K's
+	// second mode, 0052's dialog code).
+	Floors            []store.Floor
+	FloorChoice       string
+	FloorName         string
+	OtherUnread       int64
+	OtherMentions     int64
+	OtherFloors       []store.Floor // the floors the choice leaves out
+	SecondFloorExists bool          // All rooms becomes a row once a second floor exists
+	FloorsData        string
 
 	// The pinned Account section (0100): AccountAll is every link, in
 	// order; the essentials are its first three, so nothing reorders
@@ -112,6 +129,34 @@ func (u *UI) sidebar(ctx context.Context, v *viewer, current, section string) (*
 	if has, err := u.st.HasRunner(ctx, v.M.ID); err == nil && !has {
 		sb.Connect = true
 	}
+	// Floors (0099): the choice is a per-device cookie (v.Floor), not a
+	// pref, so it never follows the person to another device.
+	if sb.Floors, err = u.st.ListFloors(ctx, v.M.ID); err != nil {
+		return nil, nil, err
+	}
+	sb.FloorChoice = v.Floor
+	for _, f := range sb.Floors {
+		if f.ID == v.Floor {
+			sb.FloorName = f.Name
+		} else {
+			sb.OtherFloors = append(sb.OtherFloors, f)
+		}
+	}
+	if len(sb.Floors) > 1 {
+		sb.SecondFloorExists = true // All rooms becomes a row (0099)
+	}
+	var on map[string]bool
+	if sb.FloorName != "" { // the choice is one of the viewer's floors
+		if on, err = u.st.FloorRooms(ctx, v.M.ID, v.Floor); err != nil {
+			return nil, nil, err
+		}
+	}
+	if data, err := json.Marshal(struct {
+		Choice string        `json:"choice"`
+		Floors []store.Floor `json:"floors"`
+	}{sb.FloorChoice, sb.Floors}); err == nil {
+		sb.FloorsData = string(data)
+	}
 	for _, rm := range rooms {
 		s := sideRoom{ID: rm.ID, Slug: rm.Slug, Name: rm.Name, Current: rm.Slug == current, Retired: rm.Retired(), Unread: rm.Unread, Mentions: rm.Mentions}
 		if rm.Team != nil {
@@ -122,6 +167,14 @@ func (u *UI) sidebar(ctx context.Context, v *viewer, current, section string) (*
 		}
 		if rm.Retired() {
 			sb.Retired = append(sb.Retired, s)
+			continue
+		}
+		if on != nil && !on[rm.ID] && !s.Current {
+			// On another floor: signalled on the icon's dot and the
+			// Other floors line instead (0099), but never hidden when
+			// it is the room you are in.
+			sb.OtherUnread += rm.Unread
+			sb.OtherMentions += rm.Mentions
 			continue
 		}
 		sb.Rooms = append(sb.Rooms, s)

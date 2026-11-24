@@ -111,7 +111,11 @@ func insertRoom(ctx context.Context, tx pgx.Tx, roomID, ownerID, name, topic, bu
 			return "", err
 		}
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO room_members (room_id, member_id, role) VALUES ($1, $2, 'owner')`, id, ownerID)
+	fid, err := groundFloorTx(ctx, tx, ownerID) // the owner's first room: their Ground floor (0099)
+	if err != nil {
+		return "", err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO room_members (room_id, member_id, role, floor_id) VALUES ($1, $2, 'owner', $3)`, id, ownerID, fid)
 	return id, err
 }
 
@@ -306,9 +310,14 @@ func (s *Store) AddRoomMemberWake(ctx context.Context, roomID, memberID, wake st
 		if err := writable(ctx, tx, roomID); err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `INSERT INTO room_members (room_id, member_id, last_read_seq, wake_policy)
-			SELECT $1, $2, last_seq, NULLIF($3, '') FROM rooms WHERE id = $1 AND status = 'active'
-			ON CONFLICT DO NOTHING`, roomID, memberID, wake)
+		// A room you join lands on your Ground floor (0099).
+		fid, err := groundFloorTx(ctx, tx, memberID)
+		if err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `INSERT INTO room_members (room_id, member_id, last_read_seq, wake_policy, floor_id)
+			SELECT $1, $2, last_seq, NULLIF($3, ''), $4 FROM rooms WHERE id = $1 AND status = 'active'
+			ON CONFLICT DO NOTHING`, roomID, memberID, wake, fid)
 		if err != nil {
 			return notFound(err)
 		}

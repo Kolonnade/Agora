@@ -91,7 +91,7 @@ type UI struct {
 
 // pageFiles are the templates under web/templates that are full pages. Each
 // is parsed together with layout.html.
-var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "pins", "git", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agents_activity", "agent", "runners", "profile", "join", "invites", "connect", "teams", "team", "search", "jump", "unsubscribe", "notifications", "welcome", "docs", "artifact", "artifacts"}
+var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "pins", "git", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agents_activity", "agent", "runners", "profile", "join", "invites", "connect", "teams", "team", "search", "jump", "unsubscribe", "notifications", "welcome", "docs", "artifact", "artifacts", "floors"}
 
 // New parses the templates and fingerprints the static files.
 func New(cfg Config) (*UI, error) {
@@ -268,6 +268,14 @@ func (u *UI) Register(mux *http.ServeMux) {
 	get("/search", u.searchPage)
 	get("/search/suggest", u.searchSuggest)
 	get("/jump", u.jumpPage)
+	// Room floors (0099): the sidebar's filter and the /floors page.
+	get("/floors", u.floorsPage)
+	post("/floors", u.createFloorForm)
+	post("/floors/move", u.moveRoomForm)
+	post("/floors/{id}/rename", u.renameFloorForm)
+	post("/floors/{id}/remove", u.removeFloorForm)
+	post("/floors/{id}/{dir}/reorder", u.reorderFloorForm)
+	post("/floors/basement/{room}/restore", u.restoreBasementForm)
 	// The pinned Account section's toggle (0100): a link that remembers
 	// the state per device (a cookie, like the sidebar toggle's, 0092) and
 	// comes back to the page it was pressed on.
@@ -499,6 +507,9 @@ type viewer struct {
 	// LeadDismissed maps a team's id to the lead warning the viewer dismissed
 	// for it (0063), from the pmwarn- cookies.
 	LeadDismissed map[string]string
+	// Floor is the floor the sidebar shows (0099): a floor id from the
+	// per-device agora_floor cookie, or "" for all rooms.
+	Floor string
 }
 
 type viewerHandler func(w http.ResponseWriter, r *http.Request, v *viewer)
@@ -541,7 +552,7 @@ func (u *UI) signedIn(h viewerHandler) http.Handler {
 			http.Redirect(w, r, welcomeURL(r), http.StatusFound)
 			return
 		}
-		h(w, r, &viewer{M: m, Loc: viewerLocation(r), Now: time.Now(), LeadDismissed: leadDismissed(r)})
+		h(w, r, &viewer{M: m, Loc: viewerLocation(r), Now: time.Now(), LeadDismissed: leadDismissed(r), Floor: floorCookie(r)})
 	})
 	if u.cfg.RP != nil && u.member == nil {
 		return u.cfg.RP.RequireUser(inner)

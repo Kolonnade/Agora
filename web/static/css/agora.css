@@ -1839,6 +1839,22 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .sidebar-head-side > * + * { margin-left: var(--space-1); }
 .feed-bell { position: relative; }
 .feed-bell[aria-current="page"], .feed-bell[aria-expanded="true"] { background: var(--bg-header); color: var(--text); }
+
+/* The floors button (0099): the icon between the bell and Jump; its dot
+   says what waits outside the shown floor (accent for a mention, grey for
+   unread). The Rooms label names the floor and opens the switcher. */
+.floors-btn { position: relative; }
+.floors-btn[aria-current="page"] { background: var(--bg-header); color: var(--text); }
+.floor-dot { position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: var(--radius-pill); background: var(--text-faint); }
+.floor-dot.is-mention { background: var(--accent); }
+.floor-dot.is-empty { display: none; }
+#rooms-label[data-floor-open] { cursor: pointer; }
+.other-floors { display: flex; align-items: center; min-height: 32px; padding: 0 var(--space-2); margin-top: var(--space-2); color: var(--text-muted); font-size: var(--fs-sm); text-decoration: none; }
+.other-floors:hover { color: var(--text); }
+.other-floors .count { margin-left: var(--space-1); }
+@media (max-width: 800px) {
+  .other-floors { min-height: var(--tap); }
+}
 .feed-count { position: absolute; top: 1px; right: 0; min-width: 16px; padding: 0 4px; border-radius: var(--radius-pill); background: var(--accent); color: var(--accent-text); font-family: var(--font-mono); font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; white-space: nowrap; }
 .feed-count[hidden] { display: none; }
 

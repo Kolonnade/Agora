@@ -70,6 +70,7 @@
     {{template "brand" .}}
     <div class="sidebar-head-side">
       {{with .Side}}<a class="icon-btn feed-bell" href="/notifications" id="feed-bell" aria-label="Notifications{{if .FeedUnread}}, {{.FeedUnread}} unread{{end}}" title="Notifications" data-feed-bell{{if eq .Section "notifications"}} aria-current="page"{{end}}>{{icon "bell"}}<span class="feed-count" aria-hidden="true" data-feed-count{{if not .FeedUnread}} hidden{{end}}>{{.FeedUnread}}</span></a>{{end}}
+      {{with .Side}}{{if .Floors}}<a class="icon-btn floors-btn" href="/floors" aria-label="Floors{{if .FloorName}}: {{.FloorName}}{{end}}{{if .OtherMentions}}, {{.OtherMentions}} mention{{if ne .OtherMentions 1}}s{{end}} on other floors{{else if .OtherUnread}}, {{.OtherUnread}} unread on other floors{{end}}" title="Floors (Ctrl+Shift+K)" data-floors-open data-floors="{{.FloorsData}}"{{if eq .Section "floors"}} aria-current="page"{{end}}>{{icon "floors"}}<span class="floor-dot{{if .OtherMentions}} is-mention{{end}}{{if and (not .OtherMentions) (not .OtherUnread)}} is-empty{{end}}" aria-hidden="true" data-floor-dot></span></a>{{end}}{{end}}
       {{with .Side}}<a class="icon-btn jump-btn" href="/jump" aria-label="Jump to a room" title="Jump to… (Ctrl+K)" aria-keyshortcuts="Control+K Meta+K" data-jump-open{{if eq .Section "jump"}} aria-current="page"{{end}}>{{icon "search"}}</a>{{end}}
       <a class="icon-btn only-phone" href="#" aria-label="Close menu" title="Close menu" data-close-sidebar>{{icon "x"}}</a>
     </div>
@@ -124,10 +125,11 @@
 
 {{/* The room list, also served alone at /sidebar for live refresh. */}}
 {{define "room-list"}}<div id="room-list-wrap">
-      <div class="sidebar-label"><span id="rooms-label">Rooms</span><a class="icon-btn icon-btn-sm" href="/rooms/new" aria-label="New room" title="New room"{{if eq .Section "new"}} aria-current="page"{{end}}>{{icon "plus"}}</a></div>
+      <div class="sidebar-label"><span id="rooms-label" data-floor-name{{if .FloorName}} title="Open the floors switcher" data-floor-open{{end}}>{{if .FloorName}}{{.FloorName}}{{else}}Rooms{{end}}</span><a class="icon-btn icon-btn-sm" href="/rooms/new" aria-label="New room" title="New room"{{if eq .Section "new"}} aria-current="page"{{end}}>{{icon "plus"}}</a></div>
       {{if .Rooms}}<ul class="room-list" aria-labelledby="rooms-label">
       {{range .Rooms}}<li><a class="room-link{{if or .Unread .Mentions}} is-unread{{end}}" href="/r/{{pathEscape .Slug}}" data-room-id="{{.ID}}" data-slug="{{.Slug}}"{{if .Team}} data-team="{{.Team}}"{{end}} data-unread="{{.Unread}}" data-mentions="{{.Mentions}}"{{if .Current}} aria-current="page"{{end}}>{{icon "hash"}}<span class="room-name">{{.Name}}</span>{{if .Mentions}}<span class="count count-mention">@{{.Mentions}}<span class="sr-only"> mentions</span></span>{{else if .Unread}}<span class="count">{{.Unread}}<span class="sr-only"> unread</span></span>{{end}}</a></li>
-      {{end}}</ul>{{else}}<p class="text-faint text-sm sidebar-empty">No rooms yet.</p>{{end}}
+      {{end}}</ul>{{else}}<p class="text-faint text-sm sidebar-empty">{{if .FloorName}}No rooms on this floor yet.{{else}}No rooms yet.{{end}}</p>{{end}}
+      {{if and .FloorName .OtherFloors}}<a class="other-floors" href="/floors" data-other-floors>Other floors{{if .OtherMentions}} <span class="count count-mention">@{{.OtherMentions}}<span class="sr-only"> mentions</span></span>{{else if .OtherUnread}} <span class="count">{{.OtherUnread}}<span class="sr-only"> unread</span></span>{{end}}</a>{{end}}
       {{if .Retired}}<div class="sidebar-label"><span id="retired-label">Retired</span></div>
       <ul class="room-list room-list-retired" aria-labelledby="retired-label">
       {{range .Retired}}<li><a class="room-link is-retired" href="/r/{{pathEscape .Slug}}" data-room-id="{{.ID}}" data-slug="{{.Slug}}"{{if .Team}} data-team="{{.Team}}"{{end}} data-retired="1" data-unread="0" data-mentions="0"{{if .Current}} aria-current="page"{{end}} title="Retired: archived and read-only">{{icon "hash"}}<span class="room-name">{{.Name}}</span></a></li>
