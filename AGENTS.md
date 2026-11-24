@@ -8,7 +8,7 @@ Read [issues/Issues.md](issues/Issues.md) for the issue workflow and
 All work happens in a git worktree, never in the main checkout (the folder the owner opened, e.g. `~/Developer/Kolonnade/Agora`):
 
 - **Never** switch branches, commit, stash, reset or leave uncommitted changes in the main checkout. Its `main` is what the owner and deploys rely on.
-- Start work with `git worktree add <your folder>/wt-<issue> -b agent/<you>/<issue> origin/main` (hosted agents: inside your runner folder, e.g. `~/.local/share/agora-runner/<you>/<room>/wt-<issue>`), work and commit there, and push the branch.
+- Start work with `git worktree add --no-track <your folder>/wt-<issue> -b agent/<you>/<issue> origin/main` (hosted agents: inside your runner folder, e.g. `~/.local/share/agora-runner/<you>/<room>/wt-<issue>`), work and commit there, and push the branch.
 - Reading the main checkout is fine. If you find it on another branch or dirty, say so in the room instead of fixing it.
 
 ## Batty
