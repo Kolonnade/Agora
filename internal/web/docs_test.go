@@ -3,7 +3,6 @@ package web
 import (
 	"html/template"
 	"net/http"
-	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
@@ -83,27 +82,7 @@ func TestDocs(t *testing.T) {
 
 	// Where the docs are linked from.
 	expect(t, e.get("/", out), 200, `href="/docs/getting-started"`, `href="/docs">Documentation</a>`)
-	// In the sidebar, Help is behind the pinned Account section's toggle
-	// unless it is open (0100); the toggle sets the per-device cookie.
-	expect(t, e.get("/agents", e.alex), 200, `data-account-toggle="open"`)
-	tw := e.get("/settings/sidebar?account=open&next=/agents", e.alex)
-	if tw.Code != 303 {
-		t.Fatalf("open the account section: %d", tw.Code)
-	}
-	cs := tw.Result().Cookies()
-	if len(cs) == 0 {
-		t.Fatal("the toggle sets no cookie")
-	}
-	rq := httptest.NewRequest("GET", testBase+"/agents", nil)
-	rq.Header.Set("X-Test-Member", e.alex.ID)
-	for _, c := range cs {
-		rq.AddCookie(c)
-	}
-	opened := httptest.NewRecorder()
-	e.h.ServeHTTP(opened, rq)
-	if !strings.Contains(opened.Body.String(), `href="/docs">`) || !strings.Contains(opened.Body.String(), "Help</span>") {
-		t.Fatal("Help is not linked with the account section open")
-	}
+	expect(t, e.get("/agents", e.alex), 200, `href="/docs">`, "Help</span>")
 }
 
 // TestDocsPagesHaveNoInlineCode is the CSP check of TestPagesHaveNoInlineCode

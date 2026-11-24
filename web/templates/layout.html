@@ -89,17 +89,17 @@
 </nav>{{end}}
 
 {{/* The pinned Account section (0100): sticky at the bottom of the
-      scroller, so the rooms scroll behind it and the links stay
-      reachable. Collapsed it shows the essentials (Teams, Agents,
-      Artifacts: today's first three, so nothing reorders) plus the
-      current page's own link; the label row is the toggle ("N more" /
-      "Less"), a plain link that remembers the state per device (a
-      cookie, like the sidebar toggle's) and comes back. Profile is in
-      the foot, on the avatar and name, not here. */}}
-{{define "side-account"}}<div class="side-account">
-      <div class="sidebar-label"><span>Account</span>{{if not .AccountOpened}}{{if .AccountMoreNum}}<a class="side-more" href="/settings/sidebar?account=open&amp;next={{.Here}}" data-account-toggle="open">{{.AccountMoreNum}} more</a>{{end}}{{else}}<a class="side-more" href="/settings/sidebar?account=collapsed&amp;next={{.Here}}" data-account-toggle="collapsed">Less</a>{{end}}</div>
+      scroller. The compact layout — essentials only (Teams, Agents,
+      Artifacts: today's first three, so nothing reorders), the "N more"
+      toggle in the label row, the hairline and the upward shadow — is
+      applied by script (data-side-account) only when the rooms plus the
+      full list would not fit, so a short sidebar looks exactly as before;
+      without script it always does. Profile is in the foot, on the
+      avatar and name. */}}
+{{define "side-account"}}<div class="side-account" data-side-account>
+      <div class="sidebar-label"><span>Account</span><a class="side-more" href="/settings/sidebar?account=open&amp;next={{.Here}}" hidden data-account-toggle="open" data-more="{{.AccountMoreNum}} more">{{.AccountMoreNum}} more</a></div>
       <ul>
-        {{range .AccountShown}}<li><a class="side-link" href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}{{if eq .Href "/a"}} data-side-artifacts{{end}}>{{icon .Icon}}<span class="room-name">{{.Name}}</span></a></li>
+        {{range .AccountAll}}<li{{if .More}} data-account-more{{end}}><a class="side-link" href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}{{if eq .Href "/a"}} data-side-artifacts{{end}}>{{icon .Icon}}<span class="room-name">{{.Name}}</span></a></li>
         {{end}}
       </ul>
     </div>{{end}}

@@ -4,20 +4,19 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
-	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 
 	webroot "github.com/Kolonnade/Agora/web"
 )
 
-// The pinned Account section (0100): when the rooms would push it out of
-// sight, the section sticks to the bottom of the sidebar's scroller (the
-// rooms scroll behind it) and shows the essentials — Teams, Agents,
-// Artifacts, today's first three, so nothing reorders — plus the current
-// page's own link, with the label row ("Account · N more") as the toggle.
-// Profile moves to the foot. The state is per device, in a cookie.
+// The pinned Account section (0100): the server renders the full list as
+// before, marks the links a collapsed compact section hides
+// (data-account-more: past the essentials Teams, Agents and Artifacts, and
+// not the current page's own), and renders the label row's "N more"
+// toggle hidden. Script applies the compact layout only when the sidebar
+// overflows (scripts/ui/chromium.mjs checks that in a browser). Profile
+// moves to the foot. The state is per device, in a cookie.
 func TestSideAccountWeb(t *testing.T) {
 	e := newEnv(t)
 	e.createRoom(e.alex, "home")
@@ -29,18 +28,23 @@ func TestSideAccountWeb(t *testing.T) {
 	if e.alex.IsAdmin {
 		more = 6
 	}
-	toggle := `href="/settings/sidebar?account=open&amp;next=%2fr%2fhome"`
 
-	// Collapsed by default: the essentials show, the rest do not exist on
-	// the page at all, and Profile is not in the list (it is in the foot).
+	// Every link is on the page, so a short sidebar looks as before; the
+	// toggle is there, hidden, for script to show when the sidebar overflows.
 	body := expect(t, e.get("/r/home", e.alex), 200,
-		`class="side-account"`,
-		`href="/teams"`, `href="/agents"`, `href="/a" data-side-artifacts`,
-		toggle, fmt.Sprintf("%d more", more))
-	for _, gone := range []string{`href="/settings/keys"`, `href="/settings/invites"`, `href="/settings/activity"`, `href="/docs">`, `>Profile</span>`} {
-		if strings.Contains(body, gone) {
-			t.Fatalf("collapsed section shows %s", gone)
-		}
+		`class="side-account" data-side-account`,
+		`<li><a class="side-link" href="/teams"`, `<li><a class="side-link" href="/agents"`, `<li><a class="side-link" href="/a" data-side-artifacts`,
+		`<li data-account-more><a class="side-link" href="/settings/keys"`,
+		`<li data-account-more><a class="side-link" href="/settings/invites"`,
+		`<li data-account-more><a class="side-link" href="/settings/activity"`,
+		`<li data-account-more><a class="side-link" href="/docs">`,
+		`href="/settings/sidebar?account=open&amp;next=%2fr%2fhome" hidden data-account-toggle="open"`,
+		fmt.Sprintf(`data-more="%d more"`, more))
+	if strings.Contains(body, `>Profile</span>`) {
+		t.Fatal("Profile is still in the list (it moved to the foot)")
+	}
+	if strings.Contains(body, "is-compact") {
+		t.Fatal("the server renders the compact layout; only script applies it, on overflow")
 	}
 	// The foot's avatar and name link to Profile, marked current there.
 	expect(t, e.get("/settings/profile", e.alex), 200, `class="me-id" href="/settings/profile" aria-current="page"`)
@@ -50,85 +54,36 @@ func TestSideAccountWeb(t *testing.T) {
 		t.Fatal("the foot's Profile link marked current on another page")
 	}
 
-	// The current page's own link shows as a fourth row while collapsed.
-	body = expect(t, e.get("/settings/keys", e.alex), 200, `class="side-account"`)
-	if !strings.Contains(body, `href="/settings/keys" aria-current="page"`) {
-		t.Fatalf("the current page's link is not shown:\n%s", clip(body))
-	}
-	// Invites is still hidden; the count is what the toggle would add.
-	if strings.Contains(body, `href="/settings/invites"`) {
-		t.Fatal("Invites shown while collapsed")
-	}
+	// The current page's own link is never hidden: it stays the fourth row
+	// while collapsed, and the toggle counts one fewer.
+	expect(t, e.get("/settings/keys", e.alex), 200,
+		`<li><a class="side-link" href="/settings/keys" aria-current="page"`,
+		`<li data-account-more><a class="side-link" href="/settings/invites"`,
+		fmt.Sprintf(`data-more="%d more"`, more-1))
 
-	// The toggle sets the per-device cookie and comes back.
+	// The toggle's link sets the per-device cookie and comes back.
 	w := e.get("/settings/sidebar?account=open&next=/r/garage", e.alex)
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/r/garage" {
 		t.Fatalf("toggle: %d %s", w.Code, w.Header().Get("Location"))
 	}
 	cs := w.Result().Cookies()
-	if len(cs) != 1 || cs[0].Name != "agora_account" || cs[0].Value != "open" {
-		t.Fatalf("toggle cookies: %+v", cs)
+	if len(cs) != 1 || cs[0].Name != "agora_account" || cs[0].Value != "open" || cs[0].HttpOnly {
+		t.Fatalf("toggle cookies (script reads it, so not HttpOnly): %+v", cs)
 	}
-	// With the cookie, every link shows (none for an admin yet, so no
-	// admin links), and the toggle says Less.
-	open := func(path string) string {
-		r := httptest.NewRequest("GET", testBase+path, nil)
-		r.Header.Set("X-Test-Member", e.alex.ID)
-		for _, c := range cs {
-			r.AddCookie(c)
-		}
-		w := httptest.NewRecorder()
-		e.h.ServeHTTP(w, r)
-		if w.Code != http.StatusOK {
-			t.Fatalf("open %s: %d", path, w.Code)
-		}
-		return w.Body.String()
-	}
-	body = open("/r/home")
-	for _, want := range []string{`href="/settings/keys"`, `href="/settings/invites"`, `href="/settings/activity"`, `href="/docs">`, `href="/settings/sidebar?account=collapsed&amp;next=%2fr%2fhome"`, "Less"} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("open section misses %s", want)
-		}
-	}
-
-	// Another device, without the cookie, stays collapsed: per device.
-	body = expect(t, e.get("/r/home", e.alex), 200, fmt.Sprintf("%d more", more))
-	if strings.Contains(body, `href="/settings/keys"`) {
-		t.Fatal("another device shows the open section")
-	}
-
-	// An admin's hidden links include the admin ones: open shows them.
-	if e.alex.IsAdmin && !strings.Contains(body, `href="/settings/keys"`) {
-		t.Log("alex is an admin; the admin pair is counted above")
-	}
-	// Collapsing again (the toggle in the other direction) clears it.
 	w = e.get("/settings/sidebar?account=collapsed&next=/r/home", e.alex)
-	if w.Code != http.StatusSeeOther {
-		t.Fatalf("collapse: %d", w.Code)
+	if cs2 := w.Result().Cookies(); w.Code != http.StatusSeeOther || len(cs2) != 1 || cs2[0].Value != "collapsed" {
+		t.Fatalf("collapse: %d %+v", w.Code, cs2)
 	}
-	if cs2 := w.Result().Cookies(); len(cs2) != 1 || cs2[0].Value != "collapsed" {
-		t.Fatalf("collapse cookies: %+v", cs2)
-	}
-	r2 := httptest.NewRequest("GET", testBase+"/r/home", nil)
-	r2.Header.Set("X-Test-Member", e.alex.ID)
-	for _, c := range w.Result().Cookies() {
-		r2.AddCookie(c)
-	}
-	w2 := httptest.NewRecorder()
-	e.h.ServeHTTP(w2, r2)
-	if strings.Contains(w2.Body.String(), `href="/settings/keys"`) {
-		t.Fatal("collapsed cookie still shows the section open")
-	}
-
-	// A form posts to the room's messages with the Origin header set.
-	if w := e.post("/r/home/messages", e.alex, url.Values{"body": {"hello"}}); w.Code != http.StatusSeeOther {
-		t.Fatalf("post: %d %s", w.Code, clip(w.Body.String()))
+	// Anything else leaves the cookie alone.
+	w = e.get("/settings/sidebar?account=wide&next=/r/home", e.alex)
+	if len(w.Result().Cookies()) != 0 || w.Code != http.StatusSeeOther {
+		t.Fatalf("bad toggle: %d %+v", w.Code, w.Result().Cookies())
 	}
 }
 
-// Every theme and both appearances render the same pinned section (0100):
-// the colors come from the theme's tokens, so only the markup matters
-// here. TestThemeContrast checks every token pairing.
+// Every theme and both appearances render the same section (0100): the
+// colors come from the theme's tokens, so only the markup matters here.
+// TestThemeContrast checks every token pairing.
 func TestSideAccountEveryTheme(t *testing.T) {
 	e := newEnv(t)
 	e.createRoom(e.alex, "home")
@@ -146,11 +101,13 @@ func TestSideAccountEveryTheme(t *testing.T) {
 	}
 }
 
-// The section's CSS (0100): sticky at the bottom of the sidebar's scroller
-// (Safari's -webkit- form first), over the sidebar's own background, with
-// a hairline and the soft upward shadow marking rooms underneath; the
-// links keep the phone-width 40px targets they already have. The real
-// overflow behavior needs a browser (scripts/ui-test.sh).
+// The section's CSS (0100): only the compact layout (is-compact, which
+// script adds on overflow) is sticky at the bottom of the sidebar's
+// scroller (Safari's -webkit- form first), over the sidebar's own
+// background, with a hairline and the soft upward shadow marking rooms
+// underneath. The plain section has none of that, so a short sidebar looks
+// as before. The real overflow behavior needs a browser
+// (scripts/ui/chromium.mjs).
 func TestSideAccountCSS(t *testing.T) {
 	b, err := fs.ReadFile(webroot.Files, "static/css/agora.css")
 	if err != nil {
@@ -159,17 +116,24 @@ func TestSideAccountCSS(t *testing.T) {
 	var sticky, prefixed, shadow int
 	for _, r := range parseCSS(t, string(b)) {
 		for _, sel := range r.Selectors {
-			if sel != ".side-account" {
+			if sel == ".side-account" {
+				for _, bad := range []string{"sticky", "border", "shadow", "background"} {
+					if strings.Contains(r.Body, bad) {
+						t.Errorf(".side-account (not compact) sets %s: a short sidebar must look as before", bad)
+					}
+				}
+			}
+			if sel != ".side-account.is-compact" {
 				continue
 			}
-			if strings.Contains(r.Body, "position: sticky") && strings.Contains(r.Body, "bottom: 0") &&
+			if strings.Contains(r.Body, "position: sticky") && strings.Contains(r.Body, "bottom: calc(-1 * var(--space-3))") &&
 				strings.Contains(r.Body, "background: var(--bg-sidebar)") {
 				sticky++
 			}
 			if strings.Contains(r.Body, "position: -webkit-sticky") {
 				prefixed++
 			}
-			if strings.Contains(r.Body, "var(--shadow-up)") {
+			if strings.Contains(r.Body, "box-shadow: var(--shadow-up)") {
 				shadow++
 			}
 		}

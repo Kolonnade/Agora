@@ -31,15 +31,14 @@ type sidebarView struct {
 	// FeedUnread is the notifications bell's number (0030), set by render.
 	FeedUnread int
 
-	// The pinned Account section (0100): AccountAll is every link in
-	// order; the split into what shows collapsed (the essentials, plus the
-	// current page's own link) and what the label row's toggle reveals is
-	// computed by accountState, from the per-device cookie, in render.
+	// The pinned Account section (0100): AccountAll is every link, in
+	// order; the essentials are its first three, so nothing reorders
+	// when the section pins. Which links the compact layout hides is
+	// script's doing (measured per viewport), from AccountMoreNum and
+	// the per-device cookie; the server renders the full list, so a
+	// short sidebar looks exactly as before.
 	AccountAll     []accountLink
-	AccountShown   []accountLink
-	AccountMore    []accountLink
-	AccountMoreNum int // how many links the toggle would add
-	AccountOpened  bool
+	AccountMoreNum int // how many links the compact layout would hide
 	// Here is the page's own path, for the toggle's return (set by render).
 	Here string
 }
@@ -48,6 +47,9 @@ type sidebarView struct {
 type accountLink struct {
 	Href, Name, Icon, Section string
 	Current                   bool
+	// More marks a link the compact layout hides while collapsed (0100):
+	// past the essentials, and not the current page's own.
+	More bool
 }
 
 // accountSections are the pinned section's links, in sidebar order. Profile
@@ -66,28 +68,16 @@ var accountSections = []struct{ href, name, icon, section string }{
 // three, so nothing reorders when the section pins.
 const accountEssentials = 3
 
-// accountState fills the pinned section's lists (0100). Open shows every
-// link; collapsed shows the essentials plus the current page's own link
-// when it is another one, and counts what the toggle would add.
-func (sb *sidebarView) accountState(open bool) {
-	sb.AccountOpened = open
-	shown, more := sb.AccountAll[:0], sb.AccountAll[:0]
-	if open {
-		shown = sb.AccountAll
-	} else {
-		shown, more = sb.AccountAll[:accountEssentials], sb.AccountAll[accountEssentials:]
-		for _, l := range more {
-			if l.Current {
-				// The page you are on stays reachable (0100).
-				shown = append(append([]accountLink{}, shown...), l)
-			}
-		}
-	}
-	sb.AccountShown, sb.AccountMore = shown, more
-	n := len(more)
-	for _, l := range more {
-		if l.Current {
-			n--
+// accountMoreNum counts the links the compact layout would hide (0100):
+// everything past the essentials, except the current page's own link,
+// which always stays reachable.
+func (sb *sidebarView) accountMoreNum() {
+	n := 0
+	for i := range sb.AccountAll {
+		l := &sb.AccountAll[i]
+		l.More = i >= accountEssentials && !l.Current
+		if l.More {
+			n++
 		}
 	}
 	sb.AccountMoreNum = n

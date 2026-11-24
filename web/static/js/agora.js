@@ -565,7 +565,74 @@
   });
   // Rooms added or removed over the stream swap the sidebar's list; an
   // open dialog follows it.
-  function jumpRefresh() { if (jumpIsOpen()) { jumpRender(); } }
+  function jumpRefresh() {
+    if (jumpIsOpen()) { jumpRender(); }
+    accountApply();
+  }
+
+  // ── pinned account section (0100) ──────────────────────────────────────
+  // The compact layout (is-compact: sticky, the hairline and the upward
+  // shadow, the essentials only and the "N more" toggle in the label row)
+  // applies only when the rooms plus the full list would not fit. It is
+  // measured here with the full list showing, per viewport, and again
+  // whenever the scroller's size or the room list changes: a short sidebar
+  // looks exactly as before, and without script it always does. Collapsed
+  // or open is remembered per device in the agora_account cookie; the
+  // server renders the full list and marks what collapsing hides
+  // (data-account-more).
+  var ACCOUNT_COOKIE = 'agora_account';
+  function accountIsOpen() { return (' ' + d.cookie).indexOf(' ' + ACCOUNT_COOKIE + '=open') >= 0; }
+  function accountApply() {
+    var sec = $('[data-side-account]');
+    var scroll = $('.sidebar-scroll');
+    if (!sec || !scroll) { return; }
+    var more = $$('[data-account-more]', sec);
+    var toggle = $('[data-account-toggle]', sec);
+    // Measure with the full list and without the compact styling.
+    sec.className = sec.className.replace(/\s*\bis-compact\b/g, '');
+    each(more, function (li) { li.hidden = false; });
+    if (toggle) { toggle.hidden = true; }
+    var compact = more.length > 0 && scroll.clientHeight > 0 && scroll.scrollHeight > scroll.clientHeight + 1;
+    if (!compact) { return; }
+    sec.className += ' is-compact';
+    var open = accountIsOpen();
+    each(more, function (li) { li.hidden = !open; });
+    if (!toggle) { return; }
+    toggle.hidden = false;
+    var to = open ? 'collapsed' : 'open';
+    toggle.href = '/settings/sidebar?account=' + to + '&next=' + enc(location.pathname + location.search);
+    toggle.setAttribute('data-account-toggle', to);
+    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    toggle.textContent = open ? 'Less' : (attr(toggle, 'data-more') || 'More');
+  }
+  accountApply();
+  each($$('[data-account-toggle]'), function (a) {
+    on(a, 'click', function (e) {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) { return; }
+      e.preventDefault();
+      var open = attr(a, 'data-account-toggle') === 'open';
+      d.cookie = ACCOUNT_COOKIE + '=' + (open ? 'open' : 'collapsed') + '; path=/; max-age=31536000; samesite=lax';
+      accountApply();
+      a.focus();
+    });
+  });
+  // Re-measure when the scroller changes size (a resized window, the phone
+  // sheet opening), at most once a frame.
+  (function () {
+    var scroll = $('.sidebar-scroll');
+    var queued = false;
+    var later = function () {
+      if (queued) { return; }
+      queued = true;
+      requestAnimationFrame(function () { queued = false; accountApply(); });
+    };
+    if (scroll && typeof window.ResizeObserver === 'function') {
+      new window.ResizeObserver(later).observe(scroll);
+    } else {
+      on(window, 'resize', later);
+    }
+  })();
+
 
   // ── search autocomplete (0070) ─────────────────────────────────────────
   // The sidebar's search box and the search page's field suggest what the

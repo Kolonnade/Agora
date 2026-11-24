@@ -996,13 +996,15 @@ body.app { height: 100%; overflow: hidden; overflow: clip; }
 .sidebar-label { display: flex; align-items: center; justify-content: space-between; padding: 0 var(--space-1) 0 var(--space-2); margin-bottom: var(--space-1); color: var(--text-muted); font-family: var(--font-mono); font-size: var(--fs-xs); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
 .sidebar-foot { flex: none; padding: var(--space-2); border-top: var(--border-w) solid var(--border); }
 
-/* The pinned Account section (0100): sticky at the bottom of the sidebar's
-   scroller, so the rooms scroll behind it and the links stay reachable;
-   when everything fits, sticky does nothing and the sidebar looks as
-   before. The hairline (border) and the soft upward shadow mark that rooms
-   continue underneath. The label row's "N more" / "Less" link is the
-   toggle. The foot's avatar-and-name link goes to Profile (0100). */
-.side-account { position: -webkit-sticky; position: sticky; bottom: 0; flex: none; margin-top: var(--space-3); padding: var(--space-2) 0 var(--space-3); background: var(--bg-sidebar); border-top: var(--border-w) solid var(--border); box-shadow: 0 -10px 24px var(--shadow-up); }
+/* The pinned Account section (0100). Only when the rooms plus the full
+   list would not fit does script add is-compact: then the section sticks
+   to the bottom of the sidebar's scroller, so the rooms scroll behind it,
+   over the sidebar's own background, with the hairline (border) and the
+   soft upward shadow marking that rooms continue underneath, and the label
+   row's "N more" / "Less" link is the toggle. When everything fits it is
+   the plain block it was before. The foot's avatar-and-name link goes to
+   Profile (0100). */
+.side-account.is-compact { position: -webkit-sticky; position: sticky; bottom: calc(-1 * var(--space-3)); flex: none; padding: var(--space-2) 0 var(--space-3); background: var(--bg-sidebar); border-top: var(--border-w) solid var(--border); box-shadow: var(--shadow-up); }
 .side-account .sidebar-label { margin-bottom: var(--space-1); }
 .side-more { color: var(--text-muted); font-family: var(--font-mono); text-decoration: none; }
 .side-more:hover { color: var(--text); }

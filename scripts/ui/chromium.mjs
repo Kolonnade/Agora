@@ -258,6 +258,48 @@ try {
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 600, y: 500 });
   check(await waitFor(`getComputedStyle(document.querySelector('.members-peek-list')).visibility === 'hidden'`, 3000), 'moving away hides it', null);
 
+  // ---- the pinned Account section (0100) ---------------------------------
+  console.log('desktop: the Account section is unchanged when the sidebar fits, pinned and collapsed when it overflows');
+  const account = `(() => {
+    const sec = document.querySelector('[data-side-account]'), sc = document.querySelector('.sidebar-scroll');
+    const t = sec.querySelector('[data-account-toggle]'), cs = getComputedStyle(sec);
+    const vis = [...sec.querySelectorAll('li')].filter(li => li.getBoundingClientRect().height > 0).map(li => li.textContent.trim());
+    const sb = sec.getBoundingClientRect(), scb = sc.getBoundingClientRect();
+    return { compact: sec.classList.contains('is-compact'), overflows: sc.scrollHeight > sc.clientHeight + 1,
+      toggle: t && !t.hidden ? t.textContent.trim() : null, expanded: t && t.getAttribute('aria-expanded'),
+      border: cs.borderTopWidth, shadow: cs.boxShadow, position: cs.position, vis, all: sec.querySelectorAll('li').length,
+      inView: sb.top >= scb.top - 1 && sb.bottom <= scb.bottom + 1, gapBelow: Math.round(scb.bottom - sb.bottom),
+      cookie: document.cookie };
+  })()`;
+  await send('Network.deleteCookies', { name: 'agora_account', url: BASE });
+  await go(`/r/${QUIET.slug}`);
+  let acc = await ev(account);
+  check(!acc.overflows && !acc.compact && acc.toggle === null && acc.vis.length === acc.all && acc.vis.includes('Help')
+    && acc.border === '0px' && acc.shadow === 'none' && acc.position === 'static',
+    'short sidebar: every Account link shows, with no "N more", border or shadow (as before)', acc);
+  await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 460, deviceScaleFactor: 1, mobile: false });
+  acc = await waitFor(`(() => { const a = ${account}; return a.compact ? a : null; })()`, 3000) || await ev(account);
+  check(acc.compact && /^\d+ more$/.test(acc.toggle || '') && acc.expanded === 'false' && acc.position === 'sticky' && acc.shadow !== 'none'
+    && acc.border !== '0px' && acc.vis.join('|') === 'Teams|Agents|Artifacts' && acc.inView,
+    'overflowing sidebar: Account pins at the bottom, collapsed to Teams, Agents, Artifacts and "N more"', acc);
+  check(acc.gapBelow <= 1, 'overflowing sidebar: the pinned section sits flush with the scroller\'s bottom', acc.gapBelow);
+  await shot('desktop-account-pinned');
+  await ev(`document.querySelector('.sidebar-scroll').scrollTop = 0`);
+  await press('[data-account-toggle]');
+  acc = await waitFor(`(() => { const a = ${account}; return a.toggle === 'Less' ? a : null; })()`, 3000) || await ev(account);
+  check(acc.toggle === 'Less' && acc.expanded === 'true' && acc.vis.length === acc.all && /agora_account=open/.test(acc.cookie),
+    'overflowing sidebar: "N more" opens every link, says Less and remembers it', acc);
+  await go(`/settings/keys`);
+  acc = await ev(account);
+  check(acc.compact && acc.toggle === 'Less' && acc.vis.length === acc.all, 'the open state survives a page load', acc);
+  await press('[data-account-toggle]');
+  acc = await waitFor(`(() => { const a = ${account}; return /more$/.test(a.toggle || '') ? a : null; })()`, 3000) || await ev(account);
+  check(acc.vis.join('|') === 'Teams|Agents|Artifacts|API keys' && /agora_account=collapsed/.test(acc.cookie),
+    'collapsed again, the current page\'s link (API keys) stays as a fourth row', acc);
+  await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  acc = await waitFor(`(() => { const a = ${account}; return a.compact ? null : a; })()`, 3000) || await ev(account);
+  check(!acc.compact && acc.toggle === null && acc.vis.length === acc.all, 'a taller window fits again: the section is back to plain', acc);
+
   // ---- a stale tab after a deploy (0080) ---------------------------------
   console.log('desktop: an open tab moves to a new build');
   const build = await ev(`document.querySelector('meta[name="agora-build"]').content`);

@@ -723,16 +723,12 @@ func (u *UI) render(w http.ResponseWriter, r *http.Request, status int, name str
 		if n, err := u.st.FeedUnread(r.Context(), p.Me.ID); err == nil {
 			p.Side.FeedUnread = n
 		}
-		// The pinned Account section's state (0100): per device, in a
-		// cookie like the sidebar toggle's (0092), so it is not a pref.
+		// The pinned Account section's toggle link needs the page's own
+		// path (0100); the compact layout itself is script's doing.
 		if p.Side.Here == "" {
 			p.Side.Here = r.URL.RequestURI()
 		}
-		open := false
-		if c, err := r.Cookie(accountCookie); err == nil {
-			open = c.Value == "open"
-		}
-		p.Side.accountState(open)
+		p.Side.accountMoreNum()
 	}
 	var buf bytes.Buffer
 	if err := t.ExecuteTemplate(&buf, p.Frame, p); err != nil {
