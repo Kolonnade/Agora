@@ -2,6 +2,7 @@ package web
 
 import (
 	"html/template"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -22,11 +23,19 @@ func Markdown(src, me string) template.HTML { return MarkdownWith(src, me, nil) 
 // MarkdownWith is Markdown, with agents naming the handles of agent members,
 // whose mentions are shown in the agent color.
 func MarkdownWith(src, me string, agents map[string]bool) template.HTML {
+	return MarkdownIn(src, me, agents, nil)
+}
+
+// MarkdownIn is MarkdownWith, with rooms naming the slugs of the rooms the
+// reader is in: a #slug at the start of a word that names one becomes a link
+// to that room (0111). Any other #slug stays plain text, so room names don't
+// leak to readers who aren't in them.
+func MarkdownIn(src, me string, agents, rooms map[string]bool) template.HTML {
 	src = strings.ReplaceAll(src, "\r\n", "\n")
 	src = strings.ReplaceAll(src, "\r", "\n")
 	src = strings.ReplaceAll(src, "\x00", "�")
 	var b strings.Builder
-	md := &mdRenderer{me: strings.ToLower(me), agents: agents}
+	md := &mdRenderer{me: strings.ToLower(me), agents: agents, rooms: rooms}
 	md.blocks(&b, strings.Split(src, "\n"), 0)
 	return template.HTML(b.String())
 }
@@ -34,6 +43,7 @@ func MarkdownWith(src, me string, agents map[string]bool) template.HTML {
 type mdRenderer struct {
 	me     string
 	agents map[string]bool
+	rooms  map[string]bool // slugs of the reader's rooms
 }
 
 var (
@@ -44,6 +54,7 @@ var (
 	reQuote    = regexp.MustCompile(`^ {0,3}>[ ]?(.*)$`)
 	reLang     = regexp.MustCompile(`^[A-Za-z0-9_+#.-]{1,24}$`)
 	reTableSep = regexp.MustCompile(`^ {0,3}\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$`)
+	reRoomRef  = regexp.MustCompile(`^#([a-z0-9][a-z0-9-]*)`)
 	reMention  = regexp.MustCompile(`^@([A-Za-z0-9][A-Za-z0-9_-]{0,30}[A-Za-z0-9_]|[A-Za-z0-9])(?:/([A-Za-z0-9][A-Za-z0-9-]{0,30}[A-Za-z0-9]|[A-Za-z0-9]))?`)
 )
 
@@ -332,6 +343,15 @@ func (md *mdRenderer) inline(s string, links bool) string {
 				b.WriteString(template.HTMLEscapeString(text))
 				b.WriteString("</span>")
 				i += m[1]
+				start = i
+				continue
+			}
+
+		case c == '#' && links && md.rooms != nil && (i == 0 || !isMentionPrefix(s[i-1])):
+			if m := reRoomRef.FindStringSubmatch(s[i:]); m != nil && md.rooms[m[1]] {
+				flush(i)
+				b.WriteString(`<a class="room-ref" href="/r/` + url.PathEscape(m[1]) + `">#` + template.HTMLEscapeString(m[1]) + "</a>")
+				i += len(m[0])
 				start = i
 				continue
 			}
