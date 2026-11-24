@@ -556,3 +556,83 @@ func TestCheckWorkspaceAllow(t *testing.T) {
 		}
 	}
 }
+
+// The owner's checkout is read-only to a run under Seatbelt, while a
+// linked worktree of it still commits, branches and pushes (0116).
+func TestSeatbeltCheckout(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS only")
+	}
+	if _, err := OuterSandbox(context.Background()); err != nil {
+		t.Skipf("no Seatbelt here: %v", err)
+	}
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	ws, scratch := filepath.Join(home, "Developer"), filepath.Join(home, "runner", "elliot", "studio")
+	os.MkdirAll(scratch, 0o700)
+	checkout, origin := ownerRepo(t, home, ws)
+	wt := filepath.Join(scratch, ChatWorktreeName)
+	gitT(t, checkout, "worktree", "add", "-q", "--detach", wt, "origin/main")
+	os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[user]\n\tname = Elliot\n\temail = e@example.com\n"), 0o600)
+	j := testJail(home, ws, scratch)
+	j.RW = append(j.RW, origin)
+	j.Checkouts = []string{checkout}
+	head := gitT(t, checkout, "rev-parse", "HEAD")
+	for _, c := range []struct {
+		dir, cmd string
+		want     bool
+	}{
+		{checkout, "cat AGENTS.md && git status --short && git log -1", true},
+		{wt, "echo x > new.txt && git add new.txt && git commit -q -m x", true},
+		{wt, "git switch -q -c agent/elliot/x && echo y > y.txt && git add y.txt && git commit -q -m y", true},
+		{wt, "git push -q origin agent/elliot/x", true},
+		{wt, "git fetch -q origin", true},
+		{checkout, "git worktree add -q --no-track -b agent/elliot/z " + filepath.Join(scratch, "wt-z") + " origin/main", true},
+		{checkout, "echo x > new.txt", false},
+		{checkout, "echo x >> AGENTS.md", false},
+		{checkout, "git switch -q -c agent/elliot/w", false},
+		{checkout, "git switch -q --detach HEAD", false},
+		{wt, "git update-ref refs/heads/main HEAD", false},
+		{wt, "git update-ref refs/stash HEAD", false},
+		{checkout, "git config user.name x", false},
+	} {
+		cmd := exec.Command(SandboxExec, "-p", j.Seatbelt(), "/bin/sh", "-c", c.cmd)
+		cmd.Dir = c.dir
+		cmd.Env = append(os.Environ(), "HOME="+home, "GIT_CONFIG_NOSYSTEM=1")
+		out, err := cmd.CombinedOutput()
+		if (err == nil) != c.want {
+			t.Errorf("%s: %q: allowed=%v, want %v (%s)", filepath.Base(c.dir), c.cmd, err == nil, c.want, strings.TrimSpace(string(out)))
+		}
+	}
+	if got := gitT(t, checkout, "rev-parse", "--abbrev-ref", "HEAD") + " " + gitT(t, checkout, "rev-parse", "HEAD"); got != "main "+head {
+		t.Errorf("owner's checkout moved: %s", got)
+	}
+	if st := gitT(t, checkout, "status", "--porcelain"); st != "" {
+		t.Errorf("owner's checkout changed: %q", st)
+	}
+	if b := gitT(t, origin, "branch", "--list", "agent/elliot/x"); b == "" {
+		t.Error("the worktree's branch was not pushed")
+	}
+}
+
+// bubblewrap binds an owner's checkout read-only, what worktrees share in
+// its .git writable, and its HEAD's branch read-only again, in that order
+// and before the masks of denied files (0116).
+func TestBwrapCheckout(t *testing.T) {
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	ws := filepath.Join(home, "Developer")
+	checkout, _ := ownerRepo(t, home, ws)
+	os.WriteFile(filepath.Join(checkout, ".env"), []byte("S"), 0o600)
+	j := testJail(home, ws, filepath.Join(home, "missing"))
+	j.Checkouts = []string{checkout}
+	a := strings.Join(j.Bwrap(ScanDenied(ws, j.Deny, 8, 1000, time.Second)), " ")
+	g := filepath.Join(checkout, ".git")
+	last := -1
+	for _, want := range []string{"--bind " + ws + " " + ws, "--ro-bind " + checkout + " " + checkout, "--bind " + g + "/objects ",
+		"--bind " + g + "/worktrees ", "--ro-bind " + g + "/refs/heads/main ", "--ro-bind /dev/null " + filepath.Join(checkout, ".env")} {
+		i := strings.Index(a, want)
+		if i < 0 || i < last {
+			t.Fatalf("bwrap args lack %q in order: %s", want, a)
+		}
+		last = i
+	}
+}

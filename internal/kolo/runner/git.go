@@ -152,10 +152,15 @@ func (run *Run) repoNote() string {
 	}
 	s := fmt.Sprintf("This room's repository: `%s` (default branch `%s`).", run.Repo.Remote, orStr(run.Repo.Branch, "main"))
 	if run.startDir != "" {
-		return s + fmt.Sprintf(" You are working in your checkout of it: `%s`. Read its AGENTS.md (or CLAUDE.md) for the project's conventions before you change anything there; the rest of your workspace is still yours to use.", run.startDir)
+		return s + fmt.Sprintf(" You are working in your own worktree of it: `%s` (it shares the repository of the owner's checkout `%s`). "+
+			"Read its AGENTS.md (or CLAUDE.md) for the project's conventions before you change anything. "+
+			"Branch there before you commit (`git switch -c agent/%s/<topic>`), or add another worktree next to it for parallel work (`git worktree add --no-track -b <branch> <dir> origin/<default branch>`); "+
+			"push with `git push origin <branch>` (the repository's .git/config is read-only to you, so no -u or upstream tracking); "+
+			"never switch branches, commit, stash or edit files in the owner's checkout: it is read-only to you. The rest of your workspace is still yours to use.",
+			run.startDir, run.repoDir, safeName(run.Agent.Handle, "agent"))
 	}
 	if run.repoDir != "" {
-		return s + fmt.Sprintf(" Your checkout: `%s`.", run.repoDir)
+		return s + fmt.Sprintf(" The owner's checkout: `%s`. Read it, but do not change it: work in a worktree of your own (`git worktree add`) in your directory.", run.repoDir)
 	}
 	return s + " Your checkout: not found in your workspace."
 }
