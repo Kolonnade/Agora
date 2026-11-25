@@ -34,7 +34,7 @@ mkdir -p "$OUT"
 say()  { printf '==> %s\n' "$*"; }
 fail() { printf '!! %s\n' "$*" >&2; exit 1; }
 
-FWD_PID="" TART_PID="" LEASE_ID="" VM_UP=0 DB_MADE=0 OR_PID="" VM_LOCKED=0
+FWD_PID="" TART_PID="" LEASE_ID="" VM_UP=0 DB_MADE=0 OR_PID="" ES_PID="" VM_LOCKED=0
 # One Agora VM at a time on this host, deploys included (Homelab's request):
 # runs queue on this lock before taking a tart-lease slot. shlock writes our
 # pid and breaks a lock whose pid is dead, so a killed run can't wedge it.
@@ -50,6 +50,7 @@ cleanup() {
     [[ -n "$TART_PID" ]] && { kill "$TART_PID" 2>/dev/null || true; }
     [[ -n "$FWD_PID" ]] && { kill "$FWD_PID" 2>/dev/null || true; wait "$FWD_PID" 2>/dev/null || true; }
     [[ -n "$OR_PID" ]] && { kill "$OR_PID" 2>/dev/null || true; wait "$OR_PID" 2>/dev/null || true; }
+    [[ -n "$ES_PID" ]] && { kill "$ES_PID" 2>/dev/null || true; wait "$ES_PID" 2>/dev/null || true; }
     [[ -f "$WORK/agora.pid" ]] && { kill "$(cat "$WORK/agora.pid")" 2>/dev/null || true; sleep 0.3; }
     (( DB_MADE )) && { dropdb --if-exists "$DB" >/dev/null 2>&1 || true; }
     (( VM_LOCKED )) && [[ "$(cat "$VM_LOCK" 2>/dev/null)" == "$$" ]] && rm -f "$VM_LOCK"
@@ -114,6 +115,12 @@ cp "$ROOT/scripts/ui/openrouter-models.json" "$WORK/openrouter/api/v1/models"
 python3 -m http.server --bind 127.0.0.1 --directory "$WORK/openrouter" "$OR_PORT" > "$WORK/openrouter.log" 2>&1 &
 OR_PID=$!
 for _ in $(seq 1 50); do curl -fs "http://127.0.0.1:$OR_PORT/api/v1/models" >/dev/null 2>&1 && break; sleep 0.1; done
+# A stand-in for Earshot (0120): voice messages are transcribed to a fixed
+# Korean sentence, so the tests never reach the minis.
+ES_PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+python3 "$ROOT/scripts/ui/earshot.py" "$ES_PORT" uitest-key > "$WORK/earshot.log" 2>&1 &
+ES_PID=$!
+for _ in $(seq 1 50); do curl -fs "http://127.0.0.1:$ES_PORT/earshot/healthz" >/dev/null 2>&1 && break; sleep 0.1; done
 say "Agora from the working tree on $BASE (database $DB)"
 # Real versions (not "dev"), so the stale-tab check (0080) is on; the
 # "-next" build is what scripts/ui/redeploy.sh switches to mid-test.
@@ -136,6 +143,8 @@ PORTIKO_TEST_MAIL_DOMAINS=example.test
 STORAGE_DIR=$WORK/storage
 SIGNUP=open
 OPENROUTER_URL=http://127.0.0.1:$OR_PORT/api/v1
+EARSHOT_URL=http://127.0.0.1:$ES_PORT/earshot
+EARSHOT_KEY=uitest-key
 EOF
 ( set -a; . "$WORK/env"; set +a; exec "$WORK/agora" serve ) > "$WORK/agora.log" 2>&1 &
 echo $! > "$WORK/agora.pid"

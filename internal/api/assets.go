@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -265,6 +266,19 @@ func (a *API) sendAsset(w http.ResponseWriter, r *http.Request, as store.Asset, 
 		name = strings.TrimSuffix(name, path.Ext(name)) + "-" + variant + ".jpg"
 	}
 	h.Set("Content-Disposition", mime.FormatMediaType(disp, map[string]string{"filename": name}))
+	if variant == "" && Audio(as.ContentType) {
+		// An <audio> player (Safari above all) asks for byte ranges and
+		// will not play a file served without them (0120). Recordings are
+		// small, so read the file and let ServeContent answer ranges,
+		// HEAD and If-None-Match.
+		limit := max(a.cfg.MaxFileBytes, 25<<20)
+		b, err := io.ReadAll(io.LimitReader(body, limit+1))
+		if err == nil && int64(len(b)) <= limit {
+			h.Del("Content-Length")
+			http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(b))
+			return
+		}
+	}
 	if r.Header.Get("If-None-Match") == h.Get("ETag") {
 		w.WriteHeader(http.StatusNotModified)
 		return

@@ -34,6 +34,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/config"
 	"github.com/Kolonnade/Agora/internal/digest"
 	"github.com/Kolonnade/Agora/internal/discovery"
+	"github.com/Kolonnade/Agora/internal/earshot"
 	"github.com/Kolonnade/Agora/internal/idp"
 	"github.com/Kolonnade/Agora/internal/mail"
 	"github.com/Kolonnade/Agora/internal/mcp"
@@ -232,8 +233,14 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 		log.Info("evening email on", "smtp", e.SMTPHost)
 	}
 
+	var transcriber api.Transcriber
+	if c.EarshotURL != "" {
+		transcriber = earshot.New(system1.SplitList(c.EarshotURL), system1.SplitList(c.EarshotKey))
+		log.Info("voice messages on", "earshot", len(system1.SplitList(c.EarshotURL)))
+	}
 	s.API = api.New(api.Config{
 		Store: st, Assets: as, Log: log, BaseURL: c.BaseURL,
+		Transcriber: transcriber, TranscribeTimeout: c.EarshotTimeout,
 		MaxFileBytes: c.MaxFileBytes, RoomBudget: c.RoomBudget, DailyUpload: c.DailyUpload,
 		Sessions:        s.sessionPrincipal,
 		OnRoomDeleted:   s.Wake,
@@ -283,7 +290,7 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 	ui, err := web.New(web.Config{Store: st, API: s.API, RP: rpc, BaseURL: c.BaseURL, Log: log, Version: Version, Insecure: c.Insecure,
 		AllowSharedAgents: c.AllowSharedAgents, DownloadsDir: c.DownloadsDir, RunQueueTTL: c.RunQueueTTL, ArchiveKeep: c.RoomArchiveKeep,
 		Invites: s.inviteSettings(), InviteOnly: c.InviteOnly(), PushKey: c.Push.PublicKey,
-		EmailOn: s.Digest != nil, DigestKey: digestKey})
+		EmailOn: s.Digest != nil, DigestKey: digestKey, Voice: transcriber != nil})
 	if err != nil {
 		return nil, err
 	}

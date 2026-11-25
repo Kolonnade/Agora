@@ -112,6 +112,15 @@ const CacheSize = 20000
 // to this host) must not carry the token across the internet in the clear.
 func NewClient(rawURL, key string, inflight int) *Client {
 	c := &Client{URL: rawURL, Key: key, gate: make(chan struct{}, max(inflight, 1))}
+	c.HTTP = KeyedHTTPClient(rawURL, key, "system1")
+	return c
+}
+
+// KeyedHTTPClient returns an HTTP client for a private service that is sent
+// a bearer key (System 1, Earshot). It never follows redirects, and over
+// plain HTTP it only dials a tailnet, private or loopback address, so the
+// key never crosses the internet in the clear. label prefixes the refusal.
+func KeyedHTTPClient(rawURL, key, label string) *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	if u, err := url.Parse(rawURL); err == nil && u.Scheme == "http" && key != "" {
 		d := &net.Dialer{Timeout: 5 * time.Second, Control: func(network, address string, _ syscall.RawConn) error {
@@ -120,15 +129,14 @@ func NewClient(rawURL, key string, inflight int) *Client {
 				return err
 			}
 			if ip, err := netip.ParseAddr(host); err != nil || !privateAddr(ip.Unmap()) {
-				return fmt.Errorf("system1: refusing to send the key over plain HTTP to %s, which is not a tailnet or private address", host)
+				return fmt.Errorf("%s: refusing to send the key over plain HTTP to %s, which is not a tailnet or private address", label, host)
 			}
 			return nil
 		}}
 		tr.DialContext = d.DialContext
 		tr.Proxy = nil // a proxy would see the key in the clear
 	}
-	c.HTTP = &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return c
+	return &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
 var tailnet4, tailnet6 = netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("fd7a:115c:a1e0::/48")

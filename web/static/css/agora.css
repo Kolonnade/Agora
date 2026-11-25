@@ -1208,6 +1208,13 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .composer-input::-webkit-input-placeholder { color: var(--text-faint); opacity: 1; }
 .composer-input::placeholder { color: var(--text-faint); opacity: 1; }
 .composer-bar { display: flex; align-items: center; padding: var(--space-1); }
+/* Voice messages (0120): record, then the transcript lands in the box. */
+.composer-voice { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
+.composer-voice[hidden] { display: none; }
+.composer-voice .icon-btn.is-recording { color: var(--danger); }
+.composer-voice-lang { max-width: 7.5em; padding: 2px 4px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--text-muted); font: inherit; font-size: var(--fs-xs); }
+.composer-voice-status { color: var(--text-faint); font-size: var(--fs-xs); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.attach-audio { display: block; width: 100%; max-width: 320px; height: 36px; margin: 4px; }
 .composer-hint { flex: 1 1 0; min-width: 0; margin: 0 var(--space-3); overflow: hidden; color: var(--text-faint); font-size: var(--fs-xs); text-align: right; white-space: nowrap; }
 .composer-bar > .btn { flex: none; margin-left: auto; }
 .thread .composer-hint { display: none; }
