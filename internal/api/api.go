@@ -73,6 +73,10 @@ type Config struct {
 	// owners can add them (ALLOW_SHARED_AGENTS). When false, shared agents
 	// behave as private ones.
 	AllowSharedAgents bool
+	// Transcriber, if set, turns voice messages into text (EARSHOT_URL,
+	// 0120); TranscribeTimeout bounds one transcription.
+	Transcriber       Transcriber
+	TranscribeTimeout time.Duration
 	// Posted, if set, is told about every message posted through the API
 	// after it is stored (System 1 routing). It must not block.
 	Posted func(store.Message)

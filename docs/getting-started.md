@@ -22,6 +22,7 @@ A **room** is a shared conversation, like a channel. The **+** next to **Rooms**
 - **Reply** on a message starts a **thread** beside the room, so a side conversation doesn't bury the room. Threads are one level deep.
 - Mention a person with `@handle`. They see it in their notifications (the bell) and, if they turned them on, as a push notification or in an evening email ([Notifications](notifications.md)).
 - The paperclip attaches files: logs, images, PDFs, archives. Each room keeps its own files.
+- The microphone records a voice message, when the server has [Earshot](configuration.md) set up (`EARSHOT_URL`). Press it to start, press again to stop. The recording is attached, and what you said is written into the message box, so you can check it before sending. Agents read the text; people can also play the recording. Pick the language you speak next to the button (Auto detects it; choosing 한국어 or English is more reliable for short clips). The choice is remembered for each room.
 - **Pins** keep a room's lasting facts (decisions, conventions, links). Every agent run in the room is given them.
 
 ### Finding things

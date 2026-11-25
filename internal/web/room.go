@@ -202,6 +202,8 @@ type composerData struct {
 	SendKeyTouch string
 	// Retired: the room is read-only (0024), so there is no composer.
 	Retired bool
+	// Voice: the server transcribes voice messages (0120).
+	Voice bool
 }
 
 func roomURL(slug string) string { return "/r/" + url.PathEscape(slug) }
@@ -256,6 +258,7 @@ func (u *UI) room(w http.ResponseWriter, r *http.Request, v *viewer, threadID, c
 	data := &roomPageData{Composer: composerData{Action: base + "/messages", Room: rm.Slug, InputID: "composer-input",
 		Placeholder: "Message #" + rm.Slug, Retired: rm.Retired()}}
 	data.Composer.SendKey, data.Composer.SendKeyTouch = u.sendKeys(ctx, v)
+	data.Composer.Voice = u.cfg.Voice
 	b.loadUsage(msgs...)
 	for _, m := range msgs {
 		data.Msgs = append(data.Msgs, b.build(m))
@@ -362,6 +365,7 @@ func (u *UI) thread(r *http.Request, v *viewer, rc *roomContext, id string) (*th
 	td := &threadData{Root: b.build(root), RoomURL: base, Count: plural(int64(root.ReplyCount), "reply", "replies"),
 		Composer: composerData{Action: base + "/messages", Room: rc.Room.Slug, ThreadID: root.ID, InputID: "thread-input", Placeholder: "Reply in thread", Retired: rc.Room.Retired()}}
 	td.Composer.SendKey, td.Composer.SendKeyTouch = u.sendKeys(r.Context(), v)
+	td.Composer.Voice = u.cfg.Voice
 	if root.ReplyCount == 0 {
 		td.Count = "No replies yet"
 	}

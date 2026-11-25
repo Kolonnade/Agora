@@ -89,6 +89,11 @@ type Config struct {
 	System1Context  bool          // SYSTEM1_CONTEXT: on (default, when SYSTEM1_URL is set) or off
 	System1CtxLimit time.Duration // SYSTEM1_CONTEXT_TIMEOUT_MS: how long a selection may take before the plain window is sent (default 10000)
 
+	// Voice messages (0120): Earshot speech-to-text servers. Off when EarshotURL is empty.
+	EarshotURL     string        // EARSHOT_URL: Earshot base URLs, comma-separated, fastest first; the rest are fallbacks
+	EarshotKey     string        // EARSHOT_KEY: bearer tokens, one for all servers or one per URL in the same order
+	EarshotTimeout time.Duration // EARSHOT_TIMEOUT_MS: how long one transcription may take, failover included (default 120000)
+
 	// Web Push (docs/notifications.md#web-push). See push.go.
 	Push Push
 
@@ -243,6 +248,21 @@ func Load() (*Config, error) {
 		errs = append(errs, "CONTEXT_DAYS must be a whole number from 0 (no age limit) to 365")
 	} else {
 		c.ContextDays = int(n)
+	}
+	c.EarshotURL = strings.TrimSpace(os.Getenv("EARSHOT_URL"))
+	c.EarshotKey = os.Getenv("EARSHOT_KEY")
+	for _, s := range strings.Split(c.EarshotURL, ",") {
+		if s = strings.TrimSpace(s); s == "" {
+			continue
+		}
+		if u, err := url.Parse(s); err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+			errs = append(errs, "EARSHOT_URL must be http(s)://host[:port][/path], comma-separated for fallbacks")
+		}
+	}
+	if n, err := envInt("EARSHOT_TIMEOUT_MS", 120000); err != nil || n < 1000 {
+		errs = append(errs, "EARSHOT_TIMEOUT_MS must be a whole number of at least 1000")
+	} else {
+		c.EarshotTimeout = time.Duration(n) * time.Millisecond
 	}
 	switch v := strings.ToLower(strings.TrimSpace(os.Getenv("SYSTEM1_CONTEXT"))); v {
 	case "", "on", "1", "true", "yes":

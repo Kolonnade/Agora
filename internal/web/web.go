@@ -68,6 +68,8 @@ type Config struct {
 	// DigestKey checks its unsubscribe links.
 	EmailOn   bool
 	DigestKey []byte
+	// Voice shows the composer's microphone button (EARSHOT_URL, 0120).
+	Voice bool
 }
 
 // UI serves pages.

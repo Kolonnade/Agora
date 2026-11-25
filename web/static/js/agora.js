@@ -2279,7 +2279,9 @@
       if (ta.value && cleared) { cleared = ''; showHint(''); }
     });
 
+    var transcribing = 0; // voice messages still being turned into text (0120)
     function pending() {
+      if (transcribing > 0) { return true; }
       for (var i = 0; i < uploads.length; i++) { if (uploads[i].state === 'uploading') { return true; } }
       return false;
     }
@@ -2288,7 +2290,7 @@
       filesBox.hidden = uploads.length === 0;
     }
 
-    function addFile(file) {
+    function addFile(file, onReady) {
       var type = typeOf(file);
       var up = { file: file, type: type, state: 'uploading', id: '', el: chip(file.name, type + ' · ' + humanSize(file.size) + ' · uploading') };
       uploads.push(up);
@@ -2334,6 +2336,7 @@
             up.state = 'ready';
             up.el.className = 'file-chip';
             text($('.file-chip-meta', up.el), asset.content_type + ' · ' + humanSize(file.size));
+            if (onReady) { onReady(up); }
             if (wantSend && !pending()) { submit(); }
             return;
           }
@@ -2349,10 +2352,145 @@
 
     on(fileInput, 'change', function () {
       if (!hasFetch) { return; }
-      each(fileInput.files, addFile);
+      each(fileInput.files, function (f) { addFile(f); });
       fileInput.value = '';
       showError('');
     });
+
+    // ── voice messages (0120) ──
+    // The microphone button records a clip, attaches it like any file, and
+    // asks the server (Earshot) for its text, which lands in the box to
+    // check before sending: people and agents then read it as a message.
+    var voice = $('[data-voice]', form);
+    if (voice && hasFetch && window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      setupVoice(voice);
+    }
+    function setupVoice(box) {
+      var btn = $('[data-voice-btn]', box);
+      var langSel = $('[data-voice-lang]', box);
+      var status = $('[data-voice-status]', box);
+      var langKey = 'agora.voice-lang.' + formRoom;
+      var store = null;
+      try { store = window.localStorage || null; } catch (e) {}
+      // The remembered language is a setting, not unsaved input: make it
+      // the select's default, so the tab still counts as idle for a reload
+      // onto a new build (0080).
+      function settle() { each(langSel.options, function (o) { o.defaultSelected = o.selected; }); }
+      if (store) {
+        try { langSel.value = store.getItem(langKey) || ''; } catch (e) {}
+      }
+      settle();
+      on(langSel, 'change', function () {
+        if (store) { try { store.setItem(langKey, langSel.value); } catch (e) {} }
+        settle();
+      });
+      var maxMs = 5 * 60 * 1000;
+      var rec = null, stream = null, chunks = [], started = 0, tick = null;
+      box.hidden = false;
+
+      function setStatus(s) { text(status, s || ''); }
+      function clock() {
+        var s = Math.floor((Date.now() - started) / 1000);
+        setStatus('● ' + Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2));
+        if (Date.now() - started >= maxMs) { stop(); }
+      }
+      function recording(on_) {
+        btn.className = on_ ? 'icon-btn is-recording' : 'icon-btn';
+        btn.setAttribute('aria-pressed', on_ ? 'true' : 'false');
+        btn.title = on_ ? 'Stop recording' : 'Record a voice message';
+      }
+      // Safari records MP4 (AAC); Chrome and Firefox record WebM (Opus).
+      function pickType() {
+        var types = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
+        for (var i = 0; i < types.length; i++) {
+          if (window.MediaRecorder.isTypeSupported && window.MediaRecorder.isTypeSupported(types[i])) { return types[i]; }
+        }
+        return '';
+      }
+      function start() {
+        showError('');
+        navigator.mediaDevices.getUserMedia({ audio: true }).then(function (s) {
+          stream = s;
+          chunks = [];
+          var type = pickType();
+          try {
+            rec = type ? new window.MediaRecorder(s, { mimeType: type }) : new window.MediaRecorder(s);
+          } catch (e) {
+            release();
+            showError('This browser cannot record audio.');
+            return;
+          }
+          rec.ondataavailable = function (ev) { if (ev.data && ev.data.size) { chunks.push(ev.data); } };
+          rec.onstop = finish;
+          rec.start(1000);
+          started = Date.now();
+          recording(true);
+          clock();
+          tick = window.setInterval(clock, 500);
+        })['catch'](function () {
+          showError('Agora could not use the microphone. Allow microphone access for this site, then try again.');
+        });
+      }
+      function release() {
+        if (stream) { each(stream.getTracks(), function (t) { t.stop(); }); }
+        stream = null;
+      }
+      function stop() {
+        if (tick) { window.clearInterval(tick); tick = null; }
+        if (rec && rec.state !== 'inactive') { rec.stop(); }
+        recording(false);
+      }
+      function finish() {
+        release();
+        var type = ((rec && rec.mimeType) || chunks.length && chunks[0].type || 'audio/webm').split(';')[0];
+        rec = null;
+        if (!chunks.length) { setStatus(''); showError('Nothing was recorded.'); return; }
+        var blob = new window.Blob(chunks, { type: type });
+        chunks = [];
+        var ext = type === 'audio/mp4' ? 'm4a' : type === 'audio/ogg' ? 'ogg' : 'webm';
+        var d = new Date();
+        var name = 'voice-' + d.getFullYear() + ('0' + (d.getMonth() + 1)).slice(-2) + ('0' + d.getDate()).slice(-2) + '-' +
+          ('0' + d.getHours()).slice(-2) + ('0' + d.getMinutes()).slice(-2) + ('0' + d.getSeconds()).slice(-2) + '.' + ext;
+        var file;
+        try { file = new window.File([blob], name, { type: type }); } catch (e) { blob.name = name; file = blob; }
+        transcribing++;
+        setStatus('Transcribing…');
+        addFile(file, transcribe);
+        // An upload that fails never calls transcribe: stop waiting for it.
+        window.setTimeout(function check() {
+          var up = null;
+          for (var i = 0; i < uploads.length; i++) { if (uploads[i].file === file) { up = uploads[i]; } }
+          if (!up || up.state === 'failed' || up.state === 'removed') { done(); return; }
+          if (up.state === 'uploading') { window.setTimeout(check, 500); }
+        }, 500);
+        var finished = false;
+        function done() {
+          if (finished) { return; }
+          finished = true;
+          transcribing--;
+          if (transcribing === 0) { setStatus(''); }
+          if (wantSend && !pending()) { submit(); }
+        }
+        function transcribe(up) {
+          api('POST', '/api/v1/assets/' + enc(up.id) + '/transcribe', { language: langSel.value }, function (err, data) {
+            if (!finished) {
+              if (err) {
+                showError((err.message || 'The recording was not transcribed.') + ' The recording is still attached.');
+              } else if (data && data.text) {
+                var cur = ta.value.replace(/\s+$/, '');
+                ta.value = cur ? cur + '\n' + data.text : data.text;
+                grow();
+                if (draft) { draftSet(draft, ta.value); }
+              }
+            }
+            done();
+          });
+        }
+      }
+      on(btn, 'click', function () {
+        if (rec) { stop(); } else { start(); }
+      });
+    }
 
     function submit() {
       if (sending) { return; }
@@ -2364,7 +2502,7 @@
       }
       if (pending()) {
         wantSend = true;
-        text(sendBtn.lastChild, 'Uploading…');
+        text(sendBtn.lastChild, transcribing > 0 ? 'Transcribing…' : 'Uploading…');
         return;
       }
       wantSend = false;

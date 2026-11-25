@@ -47,7 +47,9 @@ mkdirSync(SHOTS, { recursive: true });
 const W = 390, H = 844, KEYBOARD = 336; // iPhone 15-sized window and keyboard
 const port = 9300 + Math.floor(Math.random() * 600);
 const profile = mkdtempSync(join(tmpdir(), 'agora-ui-'));
+// The fake microphone (a tone) lets the voice message test record (0120).
 const chrome = spawn(CHROME, ['--headless', '--disable-gpu', `--remote-debugging-port=${port}`,
+  '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream',
   `--user-data-dir=${profile}`, '--window-size=1280,800', 'about:blank'], { stdio: 'ignore' });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 // short is a UUID's short id in links (0092, internal/shortid): base58,
@@ -219,6 +221,21 @@ try {
   let r = await sendMessage(`desktop hello ${stamp}`);
   check(r.shown, 'a typed message appears after Send', r);
   check(r.cleared, 'the composer is empty after sending', r);
+  // Voice messages (0120): the microphone records, the clip is attached,
+  // and Earshot's text lands in the box to check before sending.
+  check(await ev(`!document.querySelector('form.composer [data-voice]').hidden`), 'the composer has a microphone button', null);
+  await ev(`(() => { const s = document.querySelector('form.composer [data-voice-lang]'); s.value = 'ko'; s.dispatchEvent(new Event('change')); })()`);
+  await ev(`document.querySelector('form.composer [data-voice-btn]').click()`);
+  check(await waitFor(`document.querySelector('form.composer [data-voice-btn]').getAttribute('aria-pressed') === 'true'`, 5000), 'pressing it starts recording', await ev(`document.querySelector('form.composer [data-composer-error]').textContent`));
+  await sleep(1500);
+  await ev(`document.querySelector('form.composer [data-voice-btn]').click()`);
+  const said = '안녕하세요, 오늘 날씨가 좋네요.';
+  check(await waitFor(`document.querySelector('form.composer textarea').value === ${JSON.stringify(said)}`, 15000), 'the transcript lands in the message box', await ev(`[document.querySelector('form.composer textarea').value, document.querySelector('form.composer [data-composer-error]').textContent]`));
+  check(await ev(`/^voice-\\d{8}-\\d{6}\\.(webm|m4a|ogg)$/.test(document.querySelector('form.composer .file-chip-name')?.textContent || '')`), 'the recording is attached', await ev(`document.querySelector('form.composer .file-chip-name')?.textContent`));
+  await ev(`document.querySelector('form.composer [data-send]').click()`);
+  check(await waitFor(`[...document.querySelectorAll('[data-main-list] .msg')].some(m => m.textContent.includes(${JSON.stringify(said)}) && !!m.querySelector('audio.attach-audio'))`, 10000), 'the voice message shows its text and a player', null);
+  const ranged = await ev(`fetch(document.querySelector('[data-main-list] audio.attach-audio').getAttribute('src'), { headers: { Range: 'bytes=0-9' } }).then(r => r.status)`);
+  check(ranged === 206, 'the recording answers byte ranges, so Safari can play it', ranged);
   // #room completion (0111): # lists the person's rooms; C#, "# " and code don't.
   const typeIn = async t => { await press('form.composer textarea'); await sleep(100); await send('Input.insertText', { text: t }); await sleep(250); };
   const clearTa = () => ev(`(() => { const t = document.querySelector('form.composer textarea'); t.value = ''; t.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);

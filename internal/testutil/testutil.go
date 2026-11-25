@@ -174,6 +174,8 @@ type Options struct {
 	RecheckEvery time.Duration
 	// Posted is told about every message posted through the API.
 	Posted func(store.Message)
+	// Transcriber turns voice messages into text (0120).
+	Transcriber api.Transcriber
 	// Guard checks posts before they are stored.
 	Guard func(context.Context, store.Post) store.Post
 	// Routes reports whether Posted routes a post (System 1, 0104).
@@ -256,6 +258,7 @@ func NewEnv(t testing.TB, o Options) *Env {
 		Wait:          e.Hub.Wait,
 		ClaimWake:     e.Hub.Claims.Chan,
 		Posted:        o.Posted,
+		Transcriber:   o.Transcriber,
 		Guard:         o.Guard,
 		Routes:        o.Routes,
 		SelectContext: o.SelectContext,

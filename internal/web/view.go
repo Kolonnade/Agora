@@ -493,6 +493,7 @@ type imageView struct {
 
 type fileView struct {
 	Href, Name, Meta string
+	Audio            bool // a voice message: shown with a player (0120)
 }
 
 type taskView struct {
@@ -830,7 +831,7 @@ func (b *msgBuilder) attachment(mv *msgView, a store.Asset) {
 			return
 		}
 	}
-	mv.Files = append(mv.Files, fileView{Href: href, Name: a.Filename, Meta: meta})
+	mv.Files = append(mv.Files, fileView{Href: href, Name: a.Filename, Meta: meta, Audio: api.Audio(a.ContentType)})
 }
 
 // taskView shows a task. Its link opens its thread in the room it was
