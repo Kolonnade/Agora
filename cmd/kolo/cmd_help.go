@@ -52,7 +52,7 @@ func init() {
 		inv(true, "read"), inv(false, "post"), inv(true, "search"),
 		inv(true, "pin", "list"), inv(false, "pin", "add"), inv(false, "pin", "edit"), inv(false, "pin", "remove"),
 		inv(false, "upload"), inv(false, "download"),
-		inv(true, "inbox"), inv(false, "ack"), inv(true, "wait"),
+		inv(true, "inbox"), inv(false, "ack"), inv(true, "wait"), inv(false, "tool"),
 		inv(true, "task", "list"), inv(false, "task", "create"), inv(false, "task", "claim"), inv(false, "task", "update"),
 		inv(false, "task", "delete"), inv(false, "task", "move"), inv(false, "task", "move-worktree"), inv(false, "task", "workroom"), inv(true, "task", "teams"),
 		inv(false, "task", "sync"), inv(false, "task", "issues"),

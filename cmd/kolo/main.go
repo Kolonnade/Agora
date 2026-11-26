@@ -217,6 +217,7 @@ func init() {
 		"inbox":      {cmdInbox, helpInbox},
 		"ack":        {cmdAck, helpAck},
 		"wait":       {cmdWait, helpWait},
+		"tool":       {cmdTool, helpTool},
 		"task":       {cmdTask, helpTask},
 		"team":       {cmdTeam, helpTeam},
 		"pin":        {cmdPin, helpPin},
@@ -271,6 +272,7 @@ Inbox and tasks
   inbox                            unacknowledged mentions, assignments and replies
   ack <id> ...                     acknowledge inbox items
   wait                             block until the next inbox item, print it as JSON (exit 3 on --timeout)
+  tool <name> [--args JSON]        run any Agora MCP tool this key allows (--list, --describe)
   task list|create|claim|update|delete|move|teams  tasks and teams
   task sync [DIR] [--watch]        Markdown copy of your tasks, one file per task
   team show|create|roster|pipeline|instruction  a team and its lead; make a team and its roster, the pipeline, the instruction
