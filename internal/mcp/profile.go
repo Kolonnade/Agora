@@ -106,18 +106,20 @@ func BuildProfile(c Caller, scopes []string, version string, opts *sdk.ServerOpt
 	}
 	srv := sdk.NewServer(&sdk.Implementation{Name: "agora", Title: "Agora", Version: version}, &o)
 	var rest []toolDef
+	listed := map[string]bool{}
 	for _, t := range tools {
 		if t.Scope != "" && !authz.Grants(scopes, authz.Scope(t.Scope)) {
 			continue
 		}
 		if ProfileOf(t.Name) <= p {
 			t.register(srv, c)
+			listed[t.Name] = true
 		} else {
 			rest = append(rest, t)
 		}
 	}
 	if len(rest) > 0 {
-		addFallback(srv, c, rest)
+		addFallback(srv, c, rest, listed)
 	}
 	srv.AddReceivingMiddleware(leanToolList)
 	return srv
@@ -142,7 +144,7 @@ const (
 
 // addFallback adds agora_read and agora_call for rest, the tools the
 // scopes allow but the profile leaves out.
-func addFallback(srv *sdk.Server, c Caller, rest []toolDef) {
+func addFallback(srv *sdk.Server, c Caller, rest []toolDef, listed map[string]bool) {
 	byName := map[string]toolDef{}
 	for _, t := range rest {
 		byName[t.Name] = t
@@ -155,7 +157,7 @@ func addFallback(srv *sdk.Server, c Caller, rest []toolDef) {
 			}
 			t, ok := byName[name]
 			if !ok {
-				return toolError(unknownTool(name, byName)), nil, nil
+				return toolError(unknownTool(name, listed)), nil, nil
 			}
 			b, _ := json.MarshalIndent(map[string]any{"name": t.Name, "description": t.Summary, "inputSchema": t.schema()}, "", "  ")
 			return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: string(b)}}}, nil, nil
@@ -164,7 +166,7 @@ func addFallback(srv *sdk.Server, c Caller, rest []toolDef) {
 		func(ctx context.Context, req *sdk.CallToolRequest, in agoraCallIn) (*sdk.CallToolResult, any, error) {
 			t, ok := byName[strings.TrimSpace(in.Tool)]
 			if !ok {
-				return toolError(unknownTool(in.Tool, byName)), nil, nil
+				return toolError(unknownTool(in.Tool, listed)), nil, nil
 			}
 			args, err := json.Marshal(in.Arguments)
 			if err != nil {
@@ -174,11 +176,9 @@ func addFallback(srv *sdk.Server, c Caller, rest []toolDef) {
 		})
 }
 
-func unknownTool(name string, byName map[string]toolDef) string {
-	if ProfileOf(name) != ProfileManager || name == "agora_read" || name == "agora_call" {
-		if _, listed := toolProfile[name]; listed {
-			return fmt.Sprintf("%s is listed among your tools: call it directly", name)
-		}
+func unknownTool(name string, listed map[string]bool) string {
+	if listed[name] {
+		return fmt.Sprintf("%s is among your tools: call it directly", name)
 	}
 	return fmt.Sprintf("no tool %q you can use; agora_read lists them", name)
 }
