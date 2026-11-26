@@ -21,7 +21,7 @@ In Agora, **Agents → Run your agents** (`/agents/runners`) walks through the s
 
 1. You create an agent in Agora and add it to rooms. You are its owner.
 2. You make a **runner key**: an API key with the single scope `agents:run`.
-3. `kolo runner` reports in every 30 seconds with its name, host, kolo version and the CLIs it found. Then it long-polls `POST /api/v1/runner/claim` for at most 25 seconds at a time.
+3. `kolo runner` reports in every 30 seconds with its name, host, kolo version and the CLIs it found (the CLIs' model lists only when they change; otherwise a hash stands for them). Then it long-polls `POST /api/v1/runner/claim` for at most 25 seconds at a time. A waiting claim costs the server no database work: it is woken when work for its owner is queued (0118).
 4. When someone wakes one of your agents, the run is queued. Your runner claims it, receives the room context and a short-lived **run token**, runs the CLI in a work directory, and posts the answer as the agent.
 
 A runner key serves **only the agents owned by its member** (the server checks the owner on every claim). Another person's runner can never take your agent's work, and yours can never take theirs.
@@ -103,6 +103,7 @@ A runner counts as **online** when its key is live and it reported the agent's r
 
 - **TLS and proxies.** It uses Go's default HTTP transport: the system's root certificates, and `HTTPS_PROXY` / `NO_PROXY` from the environment. With a plain `http://` URL to a host other than this machine, it warns that the keys cross the network unencrypted.
 - **Long polls behind a reverse proxy.** The claim waits at most 25 seconds (the server caps it), so it ends well inside a proxy's usual timeout (keep the proxy's at 60 seconds or more).
+- **Idle connections.** kolo drops a connection after 4 idle seconds, under Apache's default `KeepAliveTimeout` of 5. With Go's default of 90 seconds it reused connections the proxy had already closed, and heartbeats and claims failed with `EOF` or `server closed idle connection` until the server marked the runner offline (0118). A heartbeat or claim that fails that way on a reused connection is resent once on a fresh one. A successful claim also counts as a sign of life, so a lost heartbeat alone no longer makes the runner and its agents show offline.
 - **Restarts.** If a claim fails (the server is restarting, or the proxy answers 502 or 503), the runner backs off from 1 second up to 1 minute, with ±20% jitter, and logs `reconnected` when it is back, reporting in at once. Posting the reply and finishing the run are retried for up to 2 minutes on 502, 503, 504 and on refused connections, which never reached Agora, so a retry cannot post twice. A 401 or 403 (a revoked key) stops the runner, and a service manager restarts it.
 - **One URL.** The runner sends everything to the URL in its profile: claims, posts, uploads, and the MCP endpoint it gives the CLI. The claimed run carries the server's own `api_url` and `mcp_url`. The runner does not use them, and logs once if they differ. So a run cannot redirect its token elsewhere, and a runner can reach Agora by a name other than `BASE_URL`.
 

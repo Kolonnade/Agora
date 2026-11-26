@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -168,5 +169,80 @@ func TestHeartbeatRemove(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Errorf("OnRemove called %d times", calls)
+	}
+}
+
+// The runtimes report goes only when it changed; otherwise its hash stands
+// for it. When the server's stored report isn't the one the hash names,
+// the runner sends it at once; an Agora from before 0118 always gets the
+// full report (0118).
+func TestHeartbeatRuntimesHash(t *testing.T) {
+	for _, older := range []bool{false, true} {
+		s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
+		s.f.legacyHash = older
+		ctx := context.Background()
+		beats := func() []map[string]any {
+			var out []map[string]any
+			for _, r := range s.f.requests() {
+				if r.Path == "/api/v1/runner/heartbeat" {
+					out = append(out, r.Body)
+				}
+			}
+			return out
+		}
+		for range 3 {
+			if err := s.r.heartbeat(ctx); err != nil {
+				t.Fatalf("older %v: %v", older, err)
+			}
+		}
+		bs := beats()
+		var full int
+		for _, b := range bs {
+			if _, ok := b["runtimes"]; ok {
+				full++
+			}
+		}
+		switch {
+		case older && (len(bs) != 4 || full != 4):
+			t.Errorf("older server: %d heartbeats, %d full; want 4 (one refused) and all full", len(bs), full)
+		case older:
+			if _, ok := bs[3]["runtimes_hash"]; ok {
+				t.Errorf("an older server got the hash again: %v", bs[3])
+			}
+		case len(bs) != 3 || full != 1:
+			t.Errorf("%d heartbeats, %d full; want 3, only the first full", len(bs), full)
+		default:
+			// Without the report, a heartbeat is small.
+			if b, _ := json.Marshal(bs[2]); len(b) >= 2048 {
+				t.Errorf("an unchanged heartbeat is %d bytes: %s", len(b), b)
+			}
+		}
+		if older {
+			continue
+		}
+		// The server lost the report (a new database, a forgotten
+		// runner): it asks, and the runner sends it in the same heartbeat.
+		s.f.mu.Lock()
+		s.f.storedHash = ""
+		s.f.mu.Unlock()
+		if err := s.r.heartbeat(ctx); err != nil {
+			t.Fatal(err)
+		}
+		bs = beats()
+		if len(bs) != 5 {
+			t.Fatalf("%d heartbeats, want 5", len(bs))
+		}
+		if _, ok := bs[3]["runtimes"]; ok {
+			t.Errorf("the first try sent the report: %v", bs[3])
+		}
+		if _, ok := bs[4]["runtimes"]; !ok {
+			t.Errorf("the report was not sent when asked: %v", bs[4])
+		}
+		if err := s.r.heartbeat(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if bs = beats(); len(bs) != 6 || bs[5]["runtimes"] != nil {
+			t.Errorf("after: %d heartbeats, last %v", len(bs), bs[len(bs)-1])
+		}
 	}
 }

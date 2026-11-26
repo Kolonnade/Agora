@@ -362,6 +362,13 @@ The vhost does the following (see the comments in `deploy/httpd-agora.sstools.co
 - Allows 90 s on everything else, so a 60 s inbox long-poll survives.
 - Refuses an upload whose declared length exceeds 101 MiB with 413.
 
+**Runner connections and scale (0118).** Each online runner holds one claim long-poll open, so one Apache worker thread, and sends a heartbeat every 30 s. Waiting claims are woken through Postgres `NOTIFY` on `agora_claims` (migration 0070) and do no database work while they wait, apart from a re-check every 10 s. kolo keeps idle connections for 4 s, under Apache's default `KeepAliveTimeout` of 5 s. Worth setting on photon's global Apache config (not the vhost: with name-based hosts, the first vhost's value wins):
+
+- `KeepAliveTimeout 15`: browsers and runners reuse connections a little longer. Keep it above kolo's 4 s.
+- `MaxRequestWorkers`: the event MPM's default of 400 is shared by runners' claims, browsers' WebSockets and `kolo mcp`. It is the ceiling on online runners. Raise it only with the memory to match (photon has about 840 MB free).
+
+Agora's Postgres pool is 16 connections (`db.DefaultMaxConns`) unless `DATABASE_URL` sets `pool_max_conns`; pgx's own default would be 4 on photon's 2 vCPU.
+
 All of this was tested against httpd 2.4.67 on the Mac, with a stub backend (WebSocket echo 101, SSE frames arriving one second apart, a 65 s long-poll, a body at the cap accepted and one past it refused; the cap is now 11 MiB, MAX_FILE_BYTES plus headroom). **`LimitRequestBody` alone does not stop a proxied body.** That is why the vhost adds the `RewriteCond`.
 
 Until §10, `https://agora.sstools.co/` answers 503, because nothing is listening yet.

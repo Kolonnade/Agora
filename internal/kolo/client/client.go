@@ -51,7 +51,31 @@ func viaHeader(via func() string, method string, h http.Header) {
 
 // New returns a client with sensible timeouts.
 func New(baseURL, key string) *Client {
-	return &Client{BaseURL: strings.TrimSuffix(baseURL, "/"), Key: key, HTTP: &http.Client{Timeout: 0}}
+	return &Client{BaseURL: strings.TrimSuffix(baseURL, "/"), Key: key, HTTP: &http.Client{Timeout: 0, Transport: transport}}
+}
+
+// IdleConnTimeout is how long kolo keeps an idle connection to reuse
+// (0118). It is under Apache's default KeepAliveTimeout (5 s): Go's
+// default of 90 s reused connections the proxy had already closed, and a
+// heartbeat or claim sent on one failed with EOF or "server closed idle
+// connection".
+const IdleConnTimeout = 4 * time.Second
+
+var transport = func() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.IdleConnTimeout = IdleConnTimeout
+	return t
+}()
+
+// Retryable marks a request as safe to send again on a fresh connection
+// when a reused one fails before any answer (0118). Go's transport then
+// retries it once, as it does for GET; the header itself is not sent.
+func Retryable(h http.Header) http.Header {
+	if h == nil {
+		h = http.Header{}
+	}
+	h["X-Idempotency-Key"] = nil
+	return h
 }
 
 // Error is a non-2xx answer from Agora.
@@ -145,9 +169,17 @@ func (c *Client) Request(ctx context.Context, method, path string, body io.Reade
 // JSON sends in (if non-nil) as JSON and decodes the answer into out (if
 // non-nil). It returns the raw answer too.
 func (c *Client) JSON(ctx context.Context, method, path string, in, out any) (json.RawMessage, error) {
+	return c.JSONHeader(ctx, method, path, in, out, nil)
+}
+
+// JSONHeader is JSON with extra request headers (see Retryable).
+func (c *Client) JSONHeader(ctx context.Context, method, path string, in, out any, extra http.Header) (json.RawMessage, error) {
 	var body io.Reader
 	var size int64 = -1
 	h := http.Header{}
+	for k, v := range extra {
+		h[k] = v
+	}
 	if in != nil {
 		b, err := json.Marshal(in)
 		if err != nil {

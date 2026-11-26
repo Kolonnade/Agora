@@ -64,6 +64,11 @@ type Config struct {
 	OnArchive func()
 	// Wait blocks until an inbox item for p arrives (long-poll inbox).
 	Wait func(ctx context.Context, p *authz.Principal) bool
+	// ClaimWake, when set, returns a channel that closes when claimable
+	// work for the owner may have arrived (0118). A waiting runner claim
+	// sleeps on it instead of querying every second. Nil polls every
+	// second, as before.
+	ClaimWake func(ownerID string) <-chan struct{}
 	// AllowSharedAgents lets owners mark agents shared, so other rooms'
 	// owners can add them (ALLOW_SHARED_AGENTS). When false, shared agents
 	// behave as private ones.

@@ -25,6 +25,10 @@ var ErrConflict = errors.New("store: conflict")
 // Notify is the LISTEN/NOTIFY channel that carries new event ids.
 const Notify = "agora_events"
 
+// ClaimsNotify is the channel that carries the owner id of new claimable
+// runner work (migration 0070, 0118).
+const ClaimsNotify = "agora_claims"
+
 // Store wraps the pool.
 type Store struct {
 	Pool *pgxpool.Pool

@@ -41,6 +41,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/store"
 	"github.com/Kolonnade/Agora/internal/stream"
 	"github.com/Kolonnade/Agora/internal/system1"
+	"github.com/Kolonnade/Agora/internal/wake"
 	"github.com/Kolonnade/Agora/internal/web"
 	"github.com/Kolonnade/Agora/skills"
 )
@@ -160,6 +161,7 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 	hub.Origins = []string{hostOf(c.BaseURL)}
 	hub.Recheck = s.recheck
 	hub.Build = Version
+	hub.Claims = wake.New()
 	s.Hub = hub
 
 	if c.System1URL != "" {
@@ -240,6 +242,7 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 		OnArchive:       s.WakeArchives,
 		RoomDeleteAfter: c.RoomDeleteAfter,
 		Wait:            hub.Wait,
+		ClaimWake:       hub.Claims.Chan,
 		Posted:          s.System1.Posted,
 		Guard:           s.System1.GuardPost,
 		Routes:          s.System1.Routes,

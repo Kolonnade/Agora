@@ -15,11 +15,20 @@ import (
 //go:embed migrations/*.sql
 var migrations embed.FS
 
+// DefaultMaxConns is the pool size when the database URL sets none.
+const DefaultMaxConns = 16
+
 // Open connects to url and checks the connection.
 func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, fmt.Errorf("db: %w", err)
+	}
+	// pgx's default is max(4, CPUs): 4 connections on photon's 2 vCPU for
+	// every request, the stream's LISTEN and the workers (0118). A
+	// pool_max_conns in the URL still wins.
+	if !strings.Contains(url, "pool_max_conns") {
+		cfg.MaxConns = DefaultMaxConns
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {

@@ -17,6 +17,7 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/authz"
 	"github.com/Kolonnade/Agora/internal/store"
+	"github.com/Kolonnade/Agora/internal/wake"
 )
 
 // Hub fans events out to subscribers.
@@ -38,6 +39,10 @@ type Hub struct {
 	// Build is the running server's version, sent in every hello so an open
 	// tab that reconnects after a deploy learns it is stale (0080).
 	Build string
+	// Claims, when set, is woken with an owner's id whenever Postgres
+	// announces claimable work for that owner on store.ClaimsNotify
+	// (0118), so runner claims wait instead of polling.
+	Claims *wake.Waker
 }
 
 // New returns a hub. Call Run to start listening.
@@ -67,12 +72,26 @@ func (h *Hub) listen(ctx context.Context) error {
 	if _, err := conn.Exec(ctx, "LISTEN "+store.Notify); err != nil {
 		return err
 	}
+	if h.Claims != nil {
+		if _, err := conn.Exec(ctx, "LISTEN "+store.ClaimsNotify); err != nil {
+			return err
+		}
+		// Announcements may have been missed while not listening: every
+		// waiting claim looks again.
+		h.Claims.WakeAll()
+	}
 	// Anything committed while we were not listening is caught by each
 	// subscriber's own replay, so only new ids matter here.
 	for {
 		n, err := conn.Conn().WaitForNotification(ctx)
 		if err != nil {
 			return err
+		}
+		if n.Channel == store.ClaimsNotify {
+			if h.Claims != nil {
+				h.Claims.Wake(n.Payload)
+			}
+			continue
 		}
 		id, err := strconv.ParseInt(n.Payload, 10, 64)
 		if err != nil {

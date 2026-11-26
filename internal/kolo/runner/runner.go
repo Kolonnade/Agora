@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -204,10 +205,12 @@ type Runner struct {
 	VerifyTimeout     time.Duration
 	worktreeMu        sync.Mutex
 	repoMu            map[string]*sync.Mutex
-	legacyClaim       bool // the server refused the kinds field
-	legacyKinds       bool // the server refused the heartbeat's kinds (before 0050)
-	legacyEnv         bool // the server refused the heartbeat's environment and notes (before 0067)
-	legacySteps       bool // the server has no /runner/runs/{id}/steps endpoint (before 0101)
+	legacyClaim       bool   // the server refused the kinds field
+	legacyKinds       bool   // the server refused the heartbeat's kinds (before 0050)
+	legacyEnv         bool   // the server refused the heartbeat's environment and notes (before 0067)
+	legacyHash        bool   // the server refused the heartbeat's runtimes_hash (before 0118)
+	sentRuntimes      string // hash of the runtimes report the server last stored (0118)
+	legacySteps       bool   // the server has no /runner/runs/{id}/steps endpoint (before 0101)
 	removeOnce        sync.Once
 	// pinnedNote is the last report of work waiting for another runner
 	// that holds its task's worktree (0055), for logging changes.
@@ -765,11 +768,23 @@ func (r *Runner) heartbeat(ctx context.Context) error {
 		// Remove: the owner removed this runner on the web or with kolo
 		// runner remove (0088).
 		Remove bool `json:"remove"`
+		// NeedRuntimes: the server's stored runtimes report isn't the
+		// one this heartbeat's hash names; send it in full (0118).
+		NeedRuntimes bool `json:"need_runtimes"`
 	}
 	body := map[string]any{"name": r.Name, "hostname": r.Hostname, "version": r.Version, "runtimes": rts}
 	r.mu.Lock()
-	legacy, legacyKinds, legacyEnv := r.legacyBeat, r.legacyKinds, r.legacyEnv
+	legacy, legacyKinds, legacyEnv, legacyHash, sent := r.legacyBeat, r.legacyKinds, r.legacyEnv, r.legacyHash, r.sentRuntimes
 	r.mu.Unlock()
+	// The runtimes report (model lists, about 100 KB) goes only when it
+	// changed; otherwise its hash stands for it (0118).
+	hash := runtimesHash(rts)
+	if !legacyHash && hash != "" {
+		body["runtimes_hash"] = hash
+		if hash == sent {
+			delete(body, "runtimes")
+		}
+	}
 	if !legacyEnv {
 		// What the computer has, and the owner's notes for it (0067).
 		body["environment"] = r.environment()
@@ -784,44 +799,72 @@ func (r *Runner) heartbeat(ctx context.Context) error {
 	if kinds := r.claimKinds(); !legacyKinds && kinds != nil {
 		body["kinds"] = kinds
 	}
-	_, err := r.Client.JSON(ctx, "POST", "/api/v1/runner/heartbeat", body, &out)
+	// A heartbeat is safe to send twice: on a reused connection the proxy
+	// already closed, it is resent once on a fresh one (0118).
+	beat := func() error {
+		_, err := r.Client.JSONHeader(ctx, "POST", "/api/v1/runner/heartbeat", body, &out, client.Retryable(nil))
+		return err
+	}
+	err := beat()
 	unknown := func(err error) bool {
 		return err != nil && client.IsStatus(err, http.StatusBadRequest) && strings.Contains(err.Error(), "unknown field")
 	}
-	if _, ok := body["environment"]; ok && unknown(err) && (strings.Contains(err.Error(), `"environment"`) || strings.Contains(err.Error(), `"notes"`)) {
-		// An Agora from before 0067 refuses the environment and notes:
-		// report without them from now on.
+	// An older Agora refuses the first field it doesn't know, one at a
+	// time: drop that one (and remember to) and send again.
+	for range 5 {
+		if !unknown(err) {
+			break
+		}
+		named := func(f string) bool { return strings.Contains(err.Error(), `"`+f+`"`) }
+		_, hasHash := body["runtimes_hash"]
+		_, hasEnv := body["environment"]
+		_, hasKinds := body["kinds"]
 		r.mu.Lock()
-		r.legacyEnv = true
+		switch {
+		case hasHash && named("runtimes_hash"):
+			// Before 0118: send the full runtimes report every time.
+			r.legacyHash = true
+			delete(body, "runtimes_hash")
+			body["runtimes"] = rts
+		case hasEnv && (named("environment") || named("notes")):
+			// Before 0067: no environment and notes.
+			r.legacyEnv = true
+			delete(body, "environment")
+			delete(body, "notes")
+		case hasKinds && named("kinds"):
+			// Before 0050: no kinds.
+			r.legacyKinds = true
+			delete(body, "kinds")
+		case !r.legacyBeat && (named("concurrency") || named("workers")):
+			// Before 0038: no concurrency and workers (nor what came
+			// after them).
+			r.legacyBeat, r.legacyKinds = true, true
+			for _, f := range []string{"concurrency", "workers", "kinds", "environment", "notes"} {
+				delete(body, f)
+			}
+		default:
+			r.mu.Unlock()
+			return err
+		}
 		r.mu.Unlock()
-		delete(body, "environment")
-		delete(body, "notes")
-		_, err = r.Client.JSON(ctx, "POST", "/api/v1/runner/heartbeat", body, &out)
+		err = beat()
 	}
-	if _, ok := body["kinds"]; ok && unknown(err) && strings.Contains(err.Error(), `"kinds"`) {
-		// An Agora from before 0050 refuses the kinds: report without
-		// them from now on.
-		r.mu.Lock()
-		r.legacyKinds = true
-		r.mu.Unlock()
-		delete(body, "kinds")
-		_, err = r.Client.JSON(ctx, "POST", "/api/v1/runner/heartbeat", body, &out)
-	}
-	if !legacy && unknown(err) {
-		// An Agora from before 0038 refuses the concurrency and workers
-		// fields (and the kinds): report without them from now on.
-		r.mu.Lock()
-		r.legacyBeat, r.legacyKinds = true, true
-		r.mu.Unlock()
-		delete(body, "concurrency")
-		delete(body, "workers")
-		delete(body, "kinds")
-		delete(body, "environment")
-		delete(body, "notes")
-		_, err = r.Client.JSON(ctx, "POST", "/api/v1/runner/heartbeat", body, &out)
+	if err == nil && out.NeedRuntimes {
+		if _, ok := body["runtimes"]; !ok {
+			body["runtimes"] = rts
+			out.NeedRuntimes = false
+			err = beat()
+		}
 	}
 	if err != nil {
 		return err
+	}
+	if _, ok := body["runtimes_hash"]; ok {
+		if _, full := body["runtimes"]; full && !out.NeedRuntimes {
+			r.mu.Lock()
+			r.sentRuntimes = hash
+			r.mu.Unlock()
+		}
 	}
 	if out.Remove {
 		r.removeOnce.Do(func() {
@@ -860,6 +903,17 @@ func (r *Runner) heartbeat(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// runtimesHash is a short hash of the runtimes report, "" when it can't
+// be encoded (the report is then always sent).
+func runtimesHash(rts any) string {
+	b, err := json.Marshal(rts)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:16])
 }
 
 // HeartbeatWorker is one worker process in the runner's heartbeat, so
@@ -917,14 +971,17 @@ func (r *Runner) claim(ctx context.Context, runtimes []string) (*Run, error) {
 	if kinds := r.claimKinds(); !legacy && kinds != nil {
 		body["kinds"] = kinds
 	}
-	raw, err := r.Client.JSON(ctx, "POST", "/api/v1/runner/claim", body, nil)
+	// A claim sent on a reused connection the proxy already closed is
+	// resent once on a fresh one (0118). Should the first have reached
+	// the server after all, its run's lease runs out and it is requeued.
+	raw, err := r.Client.JSONHeader(ctx, "POST", "/api/v1/runner/claim", body, nil, client.Retryable(nil))
 	if err != nil && body["kinds"] != nil && client.IsStatus(err, http.StatusBadRequest) && strings.Contains(err.Error(), "unknown field") {
 		// An Agora from before 0034 refuses the kinds field.
 		r.mu.Lock()
 		r.legacyClaim = true
 		r.mu.Unlock()
 		delete(body, "kinds")
-		raw, err = r.Client.JSON(ctx, "POST", "/api/v1/runner/claim", body, nil)
+		raw, err = r.Client.JSONHeader(ctx, "POST", "/api/v1/runner/claim", body, nil, client.Retryable(nil))
 	}
 	if err != nil {
 		return nil, err

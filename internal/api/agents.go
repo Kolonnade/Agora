@@ -1076,10 +1076,15 @@ func (a *API) runnerHeartbeat(w http.ResponseWriter, r *http.Request) {
 		// Notes its owner's notes for it (0067).
 		Environment *store.RunnerEnvironment `json:"environment"`
 		Notes       string                   `json:"notes"`
+		// RuntimesHash is the runner's hash of its runtimes report. When
+		// it matches the stored one the runner may leave the report out;
+		// when it doesn't, the answer asks for it (need_runtimes, 0118).
+		RuntimesHash string `json:"runtimes_hash"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
+	in.RuntimesHash = trunc(in.RuntimesHash, 128)
 	in.Notes = strings.TrimSpace(in.Notes)
 	if utf8.RuneCountInString(in.Notes) > store.MaxRunnerNotes {
 		bad(w, "notes are limited to "+strconv.Itoa(store.MaxRunnerNotes)+" characters")
@@ -1115,7 +1120,19 @@ func (a *API) runnerHeartbeat(w http.ResponseWriter, r *http.Request) {
 	for i := range in.Workers {
 		in.Workers[i].Version = trunc(in.Workers[i].Version, 80)
 	}
-	load := store.RunnerLoad{Concurrency: in.Concurrency, Workers: in.Workers, Kinds: kinds, Environment: in.Environment, Notes: in.Notes}
+	load := store.RunnerLoad{Concurrency: in.Concurrency, Workers: in.Workers, Kinds: kinds, Environment: in.Environment, Notes: in.Notes, RuntimesHash: in.RuntimesHash}
+	// The report was left out because it hasn't changed: keep the stored
+	// one, or ask for it when the stored hash differs (0118).
+	needRuntimes := false
+	if len(in.Runtimes) == 0 && in.RuntimesHash != "" {
+		load.KeepRuntimes = true
+		stored, err := a.st.RunnerRuntimesHash(r.Context(), p.KeyID)
+		if err != nil {
+			a.fail(w, r, err)
+			return
+		}
+		needRuntimes = stored != in.RuntimesHash
+	}
 	if err := a.st.RunnerReport(r.Context(), p.KeyID, p.MemberID, trunc(in.Name, 80), trunc(in.Hostname, 120), trunc(in.Version, 80), in.Runtimes, load); err != nil {
 		a.fail(w, r, err)
 		return
@@ -1158,7 +1175,11 @@ func (a *API) runnerHeartbeat(w http.ResponseWriter, r *http.Request) {
 	if remove {
 		mine, pinned = []store.Agent{}, []store.PinnedWork{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"agents": mine, "owner_agents": owned, "lease_seconds": int(store.LeaseFor.Seconds()), "pinned_elsewhere": pinned, "remove": remove})
+	out := map[string]any{"agents": mine, "owner_agents": owned, "lease_seconds": int(store.LeaseFor.Seconds()), "pinned_elsewhere": pinned, "remove": remove}
+	if in.RuntimesHash != "" {
+		out["need_runtimes"] = needRuntimes
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // checkEnvironment checks a runner's report of its computer (0067).
@@ -1245,7 +1266,9 @@ func (a *API) runnerClaim(w http.ResponseWriter, r *http.Request) {
 	jobKind := slices.Contains(in.Kinds, "task_job")
 	// A runner its owner removed claims nothing; its heartbeat tells it to
 	// disconnect (0088).
-	if remove, err := a.st.RunnerRemoveRequested(r.Context(), p.KeyID); err != nil {
+	// A claim is also proof of life: it keeps the runner (and its agents)
+	// online when a heartbeat is lost to a dropped connection (0118).
+	if remove, err := a.st.RunnerClaimSeen(r.Context(), p.KeyID); err != nil {
 		a.fail(w, r, err)
 		return
 	} else if remove {
@@ -1253,6 +1276,12 @@ func (a *API) runnerClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for {
+		// Taken before looking, so work queued while we look still wakes
+		// us (0118).
+		var woken <-chan struct{}
+		if a.cfg.ClaimWake != nil {
+			woken = a.cfg.ClaimWake(p.MemberID)
+		}
 		if gitKind && a.claimGitRequest(w, r, p.MemberID) {
 			return
 		}
@@ -1278,13 +1307,28 @@ func (a *API) runnerClaim(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		// Woken when work for the owner is announced; otherwise look again
+		// after ClaimRecheck, for what no row change announces (a lease
+		// running out), or every second without a waker.
+		next := time.Second
+		if woken != nil {
+			next = ClaimRecheck
+		}
+		t := time.NewTimer(min(next, time.Until(deadline)+10*time.Millisecond))
 		select {
 		case <-r.Context().Done():
+			t.Stop()
 			return
-		case <-time.After(time.Second):
+		case <-woken:
+		case <-t.C:
 		}
+		t.Stop()
 	}
 }
+
+// ClaimRecheck is how often a woken-not-polled claim looks for work
+// anyway (0118).
+const ClaimRecheck = 10 * time.Second
 
 func (a *API) writeClaim(w http.ResponseWriter, r *http.Request, c *store.ClaimedRun, token string) {
 	ctx := r.Context()

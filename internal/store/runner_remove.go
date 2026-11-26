@@ -190,6 +190,18 @@ func (s *Store) RunnerRemoveRequested(ctx context.Context, keyID string) (bool, 
 	return asked, err
 }
 
+// RunnerClaimSeen marks the runner seen as it claims (a claim is proof of
+// life, 0118) and reports whether its owner asked it to remove itself.
+// A runner that has not yet sent a heartbeat has no row and is not marked.
+func (s *Store) RunnerClaimSeen(ctx context.Context, keyID string) (bool, error) {
+	var asked bool
+	err := s.Pool.QueryRow(ctx, `UPDATE runners SET seen_at = now() WHERE key_id = $1 RETURNING remove_requested_at IS NOT NULL`, keyID).Scan(&asked)
+	if err == pgx.ErrNoRows {
+		return false, nil
+	}
+	return asked, err
+}
+
 // finishRemovals forgets memberID's runners that were asked to remove
 // themselves and went offline instead, or did not within RemoveGrace (a
 // kolo from before 0088), revoking their runner keys.

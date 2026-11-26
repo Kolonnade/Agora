@@ -68,6 +68,11 @@ type fake struct {
 	// 0050 does.
 	legacy      bool
 	legacyKinds bool
+	// legacyHash refuses the heartbeat's runtimes_hash, as an Agora from
+	// before 0118 does; storedHash is the hash of the runtimes report it
+	// last stored, as a newer one keeps it.
+	legacyHash bool
+	storedHash string
 	// remove answers heartbeats with remove: true, as Agora does for a
 	// runner its owner removed (0088).
 	remove bool
@@ -170,11 +175,30 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 400, map[string]any{"error": map[string]string{"code": "bad_request", "message": `invalid JSON body: json: unknown field "kinds"`}})
 			return
 		}
+		hash, hasHash := body["runtimes_hash"].(string)
+		f.mu.Lock()
+		legacyHash := f.legacyHash
+		f.mu.Unlock()
+		if hasHash && legacyHash {
+			writeJSON(w, 400, map[string]any{"error": map[string]string{"code": "bad_request", "message": `invalid JSON body: json: unknown field "runtimes_hash"`}})
+			return
+		}
 		if remove {
 			writeJSON(w, 200, map[string]any{"agents": []any{}, "lease_seconds": 120, "remove": true})
 			return
 		}
-		writeJSON(w, 200, map[string]any{"agents": []any{map[string]any{"handle": "elliot"}}, "lease_seconds": 120})
+		out := map[string]any{"agents": []any{map[string]any{"handle": "elliot"}}, "lease_seconds": 120}
+		if hasHash {
+			f.mu.Lock()
+			if _, full := body["runtimes"]; full {
+				f.storedHash = hash
+				out["need_runtimes"] = false
+			} else {
+				out["need_runtimes"] = hash != f.storedHash
+			}
+			f.mu.Unlock()
+		}
+		writeJSON(w, 200, out)
 	case p == "/api/v1/runner/git":
 		writeJSON(w, 200, map[string]any{"ok": true, "changed": true})
 	case p == "/api/v1/runner/claim":

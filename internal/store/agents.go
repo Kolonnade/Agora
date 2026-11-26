@@ -553,6 +553,11 @@ type RunnerLoad struct {
 	// its owner's notes for it (0067); nil and "" from an older kolo.
 	Environment *RunnerEnvironment
 	Notes       string
+	// RuntimesHash is the runner's hash of its runtimes report (0118),
+	// and KeepRuntimes keeps the stored report: the heartbeat left it out
+	// because the hash had not changed.
+	RuntimesHash string
+	KeepRuntimes bool
 }
 
 // RunnerHeartbeat records that a runner is alive and what it can run.
@@ -581,13 +586,26 @@ func (s *Store) RunnerReport(ctx context.Context, keyID, memberID, name, hostnam
 			return err
 		}
 	}
-	_, err = s.Pool.Exec(ctx, `INSERT INTO runners (key_id, member_id, name, hostname, runtimes, version, concurrency, workers, kinds, environment, notes, seen_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now())
-		ON CONFLICT (key_id) DO UPDATE SET name = EXCLUDED.name, hostname = EXCLUDED.hostname, runtimes = EXCLUDED.runtimes,
+	_, err = s.Pool.Exec(ctx, `INSERT INTO runners (key_id, member_id, name, hostname, runtimes, version, concurrency, workers, kinds, environment, notes, runtimes_hash, seen_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, CASE WHEN $13 THEN '' ELSE $12 END, now())
+		ON CONFLICT (key_id) DO UPDATE SET name = EXCLUDED.name, hostname = EXCLUDED.hostname,
+			runtimes = CASE WHEN $13 THEN runners.runtimes ELSE EXCLUDED.runtimes END,
+			runtimes_hash = CASE WHEN $13 THEN runners.runtimes_hash ELSE EXCLUDED.runtimes_hash END,
 			version = EXCLUDED.version, concurrency = EXCLUDED.concurrency, workers = EXCLUDED.workers, kinds = EXCLUDED.kinds,
 			environment = EXCLUDED.environment, notes = EXCLUDED.notes, seen_at = now()`,
-		keyID, memberID, name, hostname, runtimes, version, load.Concurrency, workers, load.Kinds, env, load.Notes)
+		keyID, memberID, name, hostname, runtimes, version, load.Concurrency, workers, load.Kinds, env, load.Notes, load.RuntimesHash, load.KeepRuntimes)
 	return err
+}
+
+// RunnerRuntimesHash is the hash of the runtimes report last stored for
+// the runner, "" when there is none (0118).
+func (s *Store) RunnerRuntimesHash(ctx context.Context, keyID string) (string, error) {
+	var h string
+	err := s.Pool.QueryRow(ctx, `SELECT runtimes_hash FROM runners WHERE key_id = $1`, keyID).Scan(&h)
+	if err == pgx.ErrNoRows {
+		return "", nil
+	}
+	return h, err
 }
 
 // Runners lists a person's runners whose keys are live, most recently seen

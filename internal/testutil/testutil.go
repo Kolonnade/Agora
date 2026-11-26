@@ -46,6 +46,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/stream"
 	"github.com/Kolonnade/Agora/internal/system1"
 	"github.com/Kolonnade/Agora/internal/testdb"
+	"github.com/Kolonnade/Agora/internal/wake"
 )
 
 // SessionHeader carries a member id, standing in for a signed-in browser.
@@ -242,6 +243,7 @@ func NewEnv(t testing.TB, o Options) *Env {
 	e.Hub.Origins = []string{strings.TrimPrefix(e.URL, "http://")}
 	e.Hub.Recheck = o.Recheck
 	e.Hub.RecheckEvery = o.RecheckEvery
+	e.Hub.Claims = wake.New()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go e.Hub.Run(ctx)
@@ -252,6 +254,7 @@ func NewEnv(t testing.TB, o Options) *Env {
 		Sessions:      e.session,
 		OnRoomDeleted: func() { e.RoomDeletions.Add(1) },
 		Wait:          e.Hub.Wait,
+		ClaimWake:     e.Hub.Claims.Chan,
 		Posted:        o.Posted,
 		Guard:         o.Guard,
 		Routes:        o.Routes,
