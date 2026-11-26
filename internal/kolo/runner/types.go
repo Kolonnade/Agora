@@ -115,28 +115,29 @@ type Run struct {
 	Agents []Person `json:"agents"`
 
 	// Set by the runner's policy (see policy.go), not by Agora.
-	effAccess  string            // the access the CLI really gets
-	ownAgents  map[string]bool   // ids of the owner's agents (from the heartbeat)
-	ws         *Workspace        // where the CLI works (nil: the private work directory)
-	baseSeq    int64             // the room's last seq when the CLI started
-	tasksDir   string            // where the room's team's tasks are mirrored ("" for none)
-	seen       map[string]bool   // messages the resumed CLI session already has (nil: use lastSeq)
-	filesDir   string            // the run's files folder ("" for none)
-	kept       []KeptFile        // what a task's folder held when the run started (0053)
-	taskFiles  bool              // filesDir is the task's folder, kept between its runs (0053)
-	taskFolder string            // the task's folder (task-<id8>), checked once the run is finished (0053)
-	fetched    map[string]string // trigger attachment id → local path, or why it was not downloaded
-	noFetch    bool              // fetch_file cannot save files (no local MCP)
-	repoDir    string            // the agent's checkout of Repo ("" when none was found)
-	startDir   string            // where the CLI starts when not the workspace: the agent's worktree of repoDir (0098, 0116)
-	worktree   string            // the task's worktree, for a pipeline coder ("" otherwise)
-	wtNote     string            // why a pipeline coder has no worktree ("" when it has one)
-	wtStart    string            // how a moved task's worktree was made here, for the coder ("" when not moved)
-	live       *liveness         // when the run last showed progress (0064)
-	budget     time.Duration     // the time the agent is told it has (0064)
-	envNote    string            // the "Your environment" section (0067; "" for none)
-	usage      *Usage            // what the run used, sent with its finish (0097)
-	steps      *stepSender       // live step batching and fast stop (0101)
+	effAccess   string            // the access the CLI really gets
+	ownAgents   map[string]bool   // ids of the owner's agents (from the heartbeat)
+	ws          *Workspace        // where the CLI works (nil: the private work directory)
+	baseSeq     int64             // the room's last seq when the CLI started
+	tasksDir    string            // where the room's team's tasks are mirrored ("" for none)
+	seen        map[string]bool   // messages the resumed CLI session already has (nil: use lastSeq)
+	filesDir    string            // the run's files folder ("" for none)
+	kept        []KeptFile        // what a task's folder held when the run started (0053)
+	taskFiles   bool              // filesDir is the task's folder, kept between its runs (0053)
+	taskFolder  string            // the task's folder (task-<id8>), checked once the run is finished (0053)
+	fetched     map[string]string // trigger attachment id → local path, or why it was not downloaded
+	noFetch     bool              // fetch_file cannot save files (no local MCP)
+	toolProfile string            // the Agora tool profile its MCP serves (0117)
+	repoDir     string            // the agent's checkout of Repo ("" when none was found)
+	startDir    string            // where the CLI starts when not the workspace: the agent's worktree of repoDir (0098, 0116)
+	worktree    string            // the task's worktree, for a pipeline coder ("" otherwise)
+	wtNote      string            // why a pipeline coder has no worktree ("" when it has one)
+	wtStart     string            // how a moved task's worktree was made here, for the coder ("" when not moved)
+	live        *liveness         // when the run last showed progress (0064)
+	budget      time.Duration     // the time the agent is told it has (0064)
+	envNote     string            // the "Your environment" section (0067; "" for none)
+	usage       *Usage            // what the run used, sent with its finish (0097)
+	steps       *stepSender       // live step batching and fast stop (0101)
 }
 
 // Selection is how a run's context was chosen.

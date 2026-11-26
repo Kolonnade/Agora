@@ -57,7 +57,9 @@ func (r *Runner) serveMCP(ctx context.Context, run *Run, files *runFiles) (*loca
 	if !slices.Contains(scopes, mcp.RunScope) {
 		scopes = append(scopes, mcp.RunScope)
 	}
-	srv := mcp.BuildWithOptions(caller, scopes, orStr(r.Version, "kolo"), nil)
+	prof := r.toolProfile(run)
+	run.toolProfile = prof.String()
+	srv := mcp.BuildProfile(caller, scopes, orStr(r.Version, "kolo"), nil, prof)
 	if files != nil && slices.Contains(scopes, "assets:read") {
 		addFetchFile(srv, c, files)
 	}
@@ -69,6 +71,27 @@ func (r *Runner) serveMCP(ctx context.Context, run *Run, files *runFiles) (*loca
 		r.addGenerateImage(srv, run)
 	}
 	return startLocalMCP(srv, run.Token)
+}
+
+// toolProfile is the run's tool profile (0117): what --tool-profile says,
+// or with auto: core for a local model (prompt reading is most of its
+// time), work for a task run, chat otherwise.
+func (r *Runner) toolProfile(run *Run) mcp.Profile {
+	if p := strings.TrimSpace(r.ToolProfile); p != "" && p != "auto" {
+		if prof, err := mcp.ParseProfile(p); err == nil {
+			return prof
+		}
+		r.noteOnce("tool-profile "+p, "unknown --tool-profile %q: using full", p)
+		return mcp.ProfileFull
+	}
+	m := strings.ToLower(run.Agent.Model)
+	if strings.HasPrefix(m, "mlx/") || strings.HasPrefix(m, "lmstudio/") {
+		return mcp.ProfileCore
+	}
+	if run.TaskID != "" || run.Task != nil {
+		return mcp.ProfileWork
+	}
+	return mcp.ProfileChat
 }
 
 // startLocalMCP serves srv at http://127.0.0.1:<port>/mcp for requests

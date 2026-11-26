@@ -191,7 +191,10 @@ type Runner struct {
 	GitCommits   int
 	GitEvery     time.Duration
 	GitOff       bool
-	gitst        gitState
+	// ToolProfile is the Agora tools a run's tool list carries (0117):
+	// "auto" or "" picks per run (toolProfile), or a profile name.
+	ToolProfile string
+	gitst       gitState
 
 	// Pipeline (0018): claim build and merge jobs (task_job) for the
 	// owner's agents' task worktrees. PipelinePush pushes the main branch
@@ -1333,6 +1336,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	} else {
 		defer lm.Close()
 		mcpURL = lm.URL
+		r.logf("run %s: Agora tools: %s profile", short(run.ID), run.toolProfile)
 	}
 	r.noteURL(run)
 	agentNames, agentSet := r.agentEnvFor(run)

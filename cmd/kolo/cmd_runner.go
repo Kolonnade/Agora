@@ -35,7 +35,7 @@ const helpRunner = `usage: kolo runner [--profile name] [--name NAME] [--notes T
                    [--workspace DIR] [--workspace-for HANDLE=DIR ...] [--workspace-deny GLOB ...] [--workspace-allow GLOB ...]
                    [--codex-network] [--allow-host HOST ...] [--outer-sandbox=false]
                    [--sandbox-read PATH ...] [--sandbox-write PATH ...] [--tool-preset NAME ...]
-                   [--git-status=false]
+                   [--git-status=false] [--tool-profile auto|core|chat|work|manager|full]
                    [--pipeline] [--pipeline-push] [--verify-timeout 15m]
                    [--broker] [--broker-command JSON ...] [--broker-max-calls 30]
                    [--opencode-auth PATH]
@@ -252,6 +252,7 @@ type runnerOpts struct {
 	noFullFromOthers, unsandboxed, codexNet     *bool
 	outer, launchd, systemd                     *bool
 	gitStatus                                   *bool
+	toolProfile                                 *string
 	rts, envs, passEnv, agentEnv, agentSecret   list
 	wsFor, wsDeny, wsAllow                      list
 	allowHosts, sbRead, sbWrite                 list
@@ -305,6 +306,7 @@ func newRunnerFlags() (*flags, *runnerOpts) {
 	f.Var(&o.allowHosts, "allow-host", "another host runs may reach through the outer sandbox (repeatable; *.example.com for subdomains)")
 	f.Var(&o.sbRead, "sandbox-read", "another home path the outer sandbox lets CLIs read (repeatable)")
 	f.Var(&o.sbWrite, "sandbox-write", "another home path the outer sandbox lets CLIs read and write (repeatable)")
+	o.toolProfile = f.String("tool-profile", "auto", "the Agora tools a run's tool list carries: auto (core for local models, work for task runs, chat otherwise), core, chat, work, manager or full; agora_read and agora_call reach the rest")
 	o.gitStatus = f.Bool("git-status", true, "report the git status of agents' checkouts of their room's repository (see kolo config set --repo-path)")
 	o.broker = f.Bool("broker", false, "run the commands you allow (--broker-command, approved .agora/config.json scripts) outside the sandbox for your agents")
 	f.Var(&o.brokerCmds, "broker-command", `a command agents may run through the broker, as JSON: {"name":"aws_whoami","argv":["aws","sts","get-caller-identity"]} (repeatable)`)
@@ -616,6 +618,7 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 		RepoPathsFor:   gitCfg.RepoPathsFor,
 		GitCommits:     gitCfg.LogCount,
 		GitOff:         !*o.gitStatus,
+		ToolProfile:    *o.toolProfile,
 		Client:         c,
 		Name:           n,
 		Notes:          strings.TrimSpace(*o.notes),

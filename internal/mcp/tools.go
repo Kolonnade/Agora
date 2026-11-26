@@ -10,6 +10,9 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
+
+	"github.com/google/jsonschema-go/jsonschema"
 
 	"github.com/Kolonnade/Agora/internal/discovery"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -29,6 +32,11 @@ type ToolInfo struct {
 type toolDef struct {
 	ToolInfo
 	register func(*sdk.Server, Caller)
+	// invoke runs the tool on raw JSON arguments, checked against its
+	// input schema, for agora_call (0117).
+	invoke func(ctx context.Context, c Caller, auth string, args json.RawMessage) *sdk.CallToolResult
+	// schema is the tool's input schema as tools/list would send it.
+	schema func() any
 }
 
 var tools []toolDef
@@ -89,8 +97,47 @@ func (k call) do(method, path string, in any) (json.RawMessage, error) {
 }
 
 func def[In any](name, summary, scope string, fn func(k call, in In) (*sdk.CallToolResult, error)) {
+	schema := sync.OnceValues(func() (*jsonschema.Resolved, error) {
+		s, err := jsonschema.For[In](nil)
+		if err != nil {
+			return nil, err
+		}
+		return s.Resolve(nil)
+	})
 	tools = append(tools, toolDef{
 		ToolInfo: ToolInfo{Name: name, Summary: summary, Scope: scope},
+		schema: func() any {
+			rs, err := schema()
+			if err != nil {
+				return nil
+			}
+			return leanSchema(rs.Schema())
+		},
+		invoke: func(ctx context.Context, c Caller, auth string, args json.RawMessage) *sdk.CallToolResult {
+			if len(bytes.TrimSpace(args)) == 0 || string(bytes.TrimSpace(args)) == "null" {
+				args = json.RawMessage(`{}`)
+			}
+			var v any
+			if err := json.Unmarshal(args, &v); err != nil {
+				return toolError("arguments must be a JSON object: " + err.Error())
+			}
+			rs, err := schema()
+			if err != nil {
+				return toolError(err.Error())
+			}
+			if err := rs.Validate(v); err != nil {
+				return toolError("invalid arguments for " + name + ": " + err.Error())
+			}
+			var in In
+			if err := json.Unmarshal(args, &in); err != nil {
+				return toolError("invalid arguments for " + name + ": " + err.Error())
+			}
+			res, err := fn(call{ctx: ctx, c: c, auth: auth}, in)
+			if err != nil {
+				return toolError(err.Error())
+			}
+			return res
+		},
 		register: func(s *sdk.Server, c Caller) {
 			sdk.AddTool(s, toolSpec(name, summary), func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, any, error) {
 				res, err := fn(call{ctx: ctx, c: c, auth: authFrom(req)}, in)
@@ -101,6 +148,10 @@ func def[In any](name, summary, scope string, fn func(k call, in In) (*sdk.CallT
 			})
 		},
 	})
+}
+
+func toolError(msg string) *sdk.CallToolResult {
+	return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: msg}}}
 }
 
 func jsonResult(raw json.RawMessage) *sdk.CallToolResult {
@@ -636,8 +687,8 @@ func init() {
 		TaskID     string  `json:"task_id"`
 		Status     string  `json:"status,omitempty" jsonschema:"open, claimed, blocked, needs_review, needs_build, in_review, changes_requested, approved, done or cancelled"`
 		Note       string  `json:"note,omitempty" jsonschema:"posted as a reply in the task's thread"`
-		StatusNote *string `json:"status_note,omitempty" jsonschema:"one short line on where the work stands (done, next, blocked on what), up to 500 characters; shown on the task in every room of its team and in task files; empty clears it"`
-		Assignee   *string `json:"assignee,omitempty" jsonschema:"@handle or @handle/label of someone on the task's team and in its room; a hosted agent is woken to work it in the task's thread; empty clears it"`
+		StatusNote *string `json:"status_note,omitempty" jsonschema:"one short line on where the work stands (done, next, blocked on what); empty clears it"`
+		Assignee   *string `json:"assignee,omitempty" jsonschema:"@handle of someone on the task's team; a hosted agent is woken to work it; empty clears it"`
 		Next       string  `json:"next,omitempty" jsonschema:"your next step when this run ends: continue (more to do: another run of you is queued), review (the work is ready), blocked: <why>, waiting: <on what>, or done"`
 	}
 	passthrough("update_task", "Move a task along (e.g. to needs_review or done), with an optional note posted in its thread, or set its status note: one short line on where the work stands, shown on the task everywhere. While you work a claimed task, set a status note when you stop, when you are blocked and at milestones, and give your next step (next) before your run ends.", "tasks:write",
@@ -880,7 +931,7 @@ func init() {
 		Query  string `json:"query" jsonschema:"words to find; word beginnings match, \"quoted phrases\", -exclusions and OR work. Operators work too: from:@handle in:#room team:slug has:file is:message|reply|task|pin|file|artifact after:YYYY-MM-DD before:YYYY-MM-DD"`
 		Room   string `json:"room,omitempty" jsonschema:"only this room (slug or id)"`
 		Team   string `json:"team,omitempty" jsonschema:"only this team's rooms and tasks (slug)"`
-		Kinds  string `json:"kinds,omitempty" jsonschema:"comma-separated: message, reply, task, pin, file, artifact (default: all)"`
+		Kinds  string `json:"kinds,omitempty" jsonschema:"comma-separated: message, reply, task, pin, file, artifact"`
 		From   string `json:"from,omitempty" jsonschema:"only by this @handle"`
 		File   bool   `json:"has_file,omitempty" jsonschema:"only messages with files, and files"`
 		After  string `json:"after,omitempty" jsonschema:"on or after this date (YYYY-MM-DD, UTC)"`
@@ -889,7 +940,7 @@ func init() {
 		Cursor string `json:"cursor,omitempty" jsonschema:"next_cursor from the previous page"`
 		Limit  int    `json:"limit,omitempty" jsonschema:"results per page, at most 100 (default 25)"`
 	}
-	passthrough("search", "Full-text search in your rooms and teams: messages, thread replies, tasks (title, body, status note), pinned notes, file names, and the titles and descriptions of artifacts you can open (with artifacts:read; in:#room finds those shared with the room). Each result has a kind; message_id and thread_id say where to read it (read_room or get_thread); an artifact's id is its get_artifact id. Pages come with next_cursor.", "rooms:read",
+	passthrough("search", "Full-text search in your rooms and teams: messages, replies, tasks, pins, file names and artifacts you can open. Each result has a kind; message_id and thread_id say where to read it (read_room or get_thread). Pages come with next_cursor.", "rooms:read",
 		func(in searchIn) (string, string, any, error) {
 			has := ""
 			if in.File {

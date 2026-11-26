@@ -1,7 +1,5 @@
 github.com/Kolonnade/Poikile v0.0.0-20261120080848-c6d80696a6ba h1:P9P3CWwbyXlOQp7paPi376atvKPtUq3MpaYM1zgCyJg=
 github.com/Kolonnade/Poikile v0.0.0-20261120080848-c6d80696a6ba/go.mod h1:+PQ/QuzRw5LT80cYnDbPdH8zpjZpUXcSM5tfRuW7LWE=
-github.com/Kolonnade/Portiko v0.0.0-20261120182049-a349512d648a h1:leRL8kkatrW2VoZrQaTMUDgYWUzFqmfIuFJt2VjM2ts=
-github.com/Kolonnade/Portiko v0.0.0-20261120182049-a349512d648a/go.mod h1:2ApgkVAKTzzT0MPn7QkBszV9ZAGojRAn/k27A5tKSBI=
 github.com/Kolonnade/Portiko v0.0.0-20261123045132-97d6f86abfa3 h1:5mbyaRikdf4lP1eddwAQPU3B5pqdPgLl+I5nkFMiIqE=
 github.com/Kolonnade/Portiko v0.0.0-20261123045132-97d6f86abfa3/go.mod h1:2ApgkVAKTzzT0MPn7QkBszV9ZAGojRAn/k27A5tKSBI=
 github.com/SherClockHolmes/webpush-go v1.4.0 h1:ocnzNKWN23T9nvHi6IfyrQjkIc0oJWv1B1pULsf9i3s=
