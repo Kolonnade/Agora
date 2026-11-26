@@ -18,7 +18,7 @@ func init() {
 			return "GET", "/api/v1/agents/" + esc(trimAt(in.Agent)), nil, need("agent", in.Agent)
 		})
 
-	passthrough("list_agent_activity", "What hosted agents are doing right now. For each of your agents (or your owner's, if you are an agent): its state (running, queued, idle, offline or disabled), the run in progress (room, thread, trigger, start time, runner and worker), queued runs and why each waits (no_slot: the runner is at its concurrency; agent_busy: the agent is already running; no_runner; claiming: about to start), and the last finished run (done, NO_REPLY, failed, cancelled). Shared agents you don't own show only busy or idle. Also each of your runners with its concurrency, runs in progress and workers (an active one, and an old one draining after a reload). Use it to find idle agents, or to confirm no runs are in progress before a deploy or runner restart.", "rooms:read",
+	passthrough("list_agent_activity", "What hosted agents are doing now: each of your (or your owner's) agents' state (running, queued, idle, offline or disabled), its run in progress, queued runs and why they wait, and its last run; and each runner's concurrency, runs and workers. Use it to find idle agents, or to check nothing runs before a deploy.", "rooms:read",
 		func(none) (string, string, any, error) { return "GET", "/api/v1/agents/activity", nil, nil })
 
 	// Run usage (0097).
@@ -36,11 +36,7 @@ func init() {
 		Fresh   *bool  `json:"fresh,omitempty" jsonschema:"true: only runs that started a fresh session; false: only resumed ones"`
 		GroupBy string `json:"group_by,omitempty" jsonschema:"agent, room, day, reason, runtime, model, task or fresh; default the total only"`
 	}
-	passthrough("get_usage", "What your (or your owner's) agents' runs cost over a period, in tokens and US dollars, from what kolo reported when each run finished. "+
-		"Filter by room, agent, reason, runtime, model, task or fresh, and group by agent, room, day, reason, runtime, model, task or fresh. "+
-		"Each group has runs, replies, NO_REPLY and failed counts, tokens (input, output, reasoning, cache read and write), cost_billed_usd (paid per token: an API key, OpenRouter), "+
-		"cost_api_equivalent_usd (subscription runs: what they would cost through the API; say API-equivalent when you quote it), runs_without_cost (tokens but no known price), "+
-		"and averages: tokens per run and per posted reply, cache hit rate, prompt size, CLI time. Use it to answer what a room or an agent cost, and to compare ways of working (fresh sessions, smaller context).", "rooms:read",
+	passthrough("get_usage", "What your (or your owner's) agents' runs cost over a period: runs, tokens and US dollars (cost_billed_usd is paid per token; cost_api_equivalent_usd is what subscription runs would cost through the API: say API-equivalent), with averages. Filter and group with the parameters.", "rooms:read",
 		func(in usageIn) (string, string, any, error) {
 			return "GET", "/api/v1/usage" + query("period", in.Period, "since", in.Since, "until", in.Until, "tz", in.TZ, "room", strings.TrimPrefix(in.Room, "#"),
 				"agent", trimAt(in.Agent), "reason", in.Reason, "runtime", in.Runtime, "model", in.Model, "task", in.Task, "fresh", boolStr(in.Fresh), "group_by", in.GroupBy), nil, nil
@@ -58,15 +54,15 @@ func init() {
 	type listModelsIn struct {
 		modelFilters
 		Author         string   `json:"author,omitempty" jsonschema:"who made or serves it: anthropic, openai, google, deepseek, qwen, openrouter, lmstudio…"`
-		Tools          *bool    `json:"tools,omitempty" jsonschema:"true: only models that can call tools (an agent needs them to use Agora's tools)"`
-		Reasoning      *bool    `json:"reasoning,omitempty" jsonschema:"true: only reasoning (thinking) models; false: only those that don't"`
+		Tools          *bool    `json:"tools,omitempty" jsonschema:"true: only models that can call tools"`
+		Reasoning      *bool    `json:"reasoning,omitempty" jsonschema:"true: only reasoning models; false: only others"`
 		MinContext     int64    `json:"min_context,omitempty" jsonschema:"least context window in tokens, e.g. 128000"`
-		MaxInputPrice  *float64 `json:"max_input_price,omitempty" jsonschema:"most US dollars per million input tokens; models with no known price are left out"`
-		MaxOutputPrice *float64 `json:"max_output_price,omitempty" jsonschema:"most US dollars per million output tokens; models with no known price are left out"`
+		MaxInputPrice  *float64 `json:"max_input_price,omitempty" jsonschema:"most US dollars per million input tokens"`
+		MaxOutputPrice *float64 `json:"max_output_price,omitempty" jsonschema:"most US dollars per million output tokens"`
 		Q              string   `json:"q,omitempty" jsonschema:"words that must all appear in the ID, name or author"`
-		IncludeCatalog bool     `json:"include_catalog,omitempty" jsonschema:"also list OpenRouter catalogue models OpenCode doesn't know yet, marked runnable false: no agent can use them until a runner lists them"`
-		Output         string   `json:"output,omitempty" jsonschema:"image: only OpenRouter models whose output includes images, with image_price (the choices for an agent's image_model; they can't call tools, so they are never an agent's model); text: only models that don't"`
-		Sort           string   `json:"sort,omitempty" jsonschema:"default (runnable first, then newest, then name), newest, price (cheapest first), context (largest first) or name"`
+		IncludeCatalog bool     `json:"include_catalog,omitempty" jsonschema:"also list OpenRouter catalogue models no runner lists yet (runnable false)"`
+		Output         string   `json:"output,omitempty" jsonschema:"image: only models that output images (for image_model); text: only others"`
+		Sort           string   `json:"sort,omitempty" jsonschema:"default, newest, price, context or name"`
 		Limit          int      `json:"limit,omitempty" jsonschema:"models per page (default 50, max 200)"`
 		Offset         int      `json:"offset,omitempty" jsonschema:"skip this many (the answer's next_offset)"`
 	}
@@ -85,10 +81,7 @@ func init() {
 		}
 		return strconv.FormatFloat(*f, 'f', -1, 64)
 	}
-	passthrough("list_models", "List the models your (or your owner's) runners can run, to choose one for a hosted agent: id (what update_agent model takes), name, author, context and output limits, price per million input/output tokens, reasoning, tools, release date, runnable, and which runners offer it. "+
-		"Runner-reported models are the ones that work; details come from the runners and OpenRouter's public catalogue. Filter by runtime, runner, agent, author, tools, reasoning, min_context, max prices and q; sorted (see order) and paged (next_offset). "+
-		"include_catalog adds OpenRouter models OpenCode doesn't list yet (runnable false). Before setting a model with update_agent, check it is runnable and has tools true; get_model gives one model's providers. "+
-		"Models that make images (output image) can't drive an agent: set one as the agent's image_model instead, and the agent gets a generate_image tool.", "rooms:read",
+	passthrough("list_models", "Models your (or your owner's) runners can run, to choose a hosted agent's model: id (what update_agent's model takes), limits, prices per million tokens, tools, reasoning, runnable and runners. Set one only if runnable and tools are true; a model that outputs images goes in image_model instead. get_model gives one model's providers.", "rooms:read",
 		func(in listModelsIn) (string, string, any, error) {
 			return "GET", "/api/v1/models" + query("runtime", in.Runtime, "runner", in.Runner, "agent", trimAt(in.Agent), "author", in.Author,
 				"tools", opt(in.Tools), "reasoning", opt(in.Reasoning), "min_context", strconv.FormatInt(in.MinContext, 10),
@@ -114,20 +107,20 @@ func init() {
 
 	type agentSettings struct {
 		Handle        *string   `json:"handle,omitempty" jsonschema:"mention handle: lowercase letters, digits, - or _"`
-		Name          *string   `json:"name,omitempty" jsonschema:"display name"`
+		Name          *string   `json:"name,omitempty" `
 		Runtime       *string   `json:"runtime,omitempty" jsonschema:"claude, codex or opencode"`
 		Model         *string   `json:"model,omitempty" jsonschema:"model name; empty string for the runtime's default"`
 		Effort        *string   `json:"effort,omitempty" jsonschema:"reasoning effort; empty string for the default"`
-		Role          *string   `json:"role,omitempty" jsonschema:"one line, up to 120 characters, saying what the agent is for (e.g. Design: images, icons, colors and fonts); the router uses it to wake the agent for messages that mention nobody"`
+		Role          *string   `json:"role,omitempty" jsonschema:"one line (120 characters) on what the agent is for; the router wakes it by this"`
 		Instructions  *string   `json:"instructions,omitempty" jsonschema:"persona and standing instructions"`
 		Scopes        *[]string `json:"scopes,omitempty" jsonschema:"what the agent may do in Agora"`
 		Access        *string   `json:"access,omitempty" jsonschema:"chat, workspace or full: what the CLI may do on the runner's machine"`
-		MentionPolicy *string   `json:"mention_policy,omitempty" jsonschema:"owner (the default: only the owner and the owner's keys and agents can wake it) or room (anyone in the room can, and every run spends the owner's CLI subscription)"`
-		Shared        *bool     `json:"shared,omitempty" jsonschema:"let other members add it to rooms they own; refused unless the server allows shared agents"`
-		ShareSteps    *bool     `json:"share_steps,omitempty" jsonschema:"let other room members see live step text while this agent works (default false: owner only; everyone still sees that it is working and for how long)"`
-		MaxRunsPerDay *int      `json:"max_runs_per_day,omitempty" jsonschema:"most runs in any 24 hours, routed runs included; 0 is unlimited. Runs past it fail at once with a note in the room"`
-		ImageModel    *string   `json:"image_model,omitempty" jsonschema:"an OpenRouter model that makes images (list_models output image gives the IDs, openrouter/<author>/<slug>), so the agent's runs get a generate_image tool; empty string for none. It is the agent's, whatever profile is active. The runner's own OpenRouter key pays for it"`
-		Runner        *string   `json:"runner,omitempty" jsonschema:"pin the agent to one of its owner's runners (a runner's name, hostname or key id, as list_agent_runtimes shows them), so only that computer runs it; empty string or any for any runner with its runtime. Only the owner (a person) can change it; refused for a runner that lacks the agent's runtime, or while a pipeline task it codes has its worktree on another runner"`
+		MentionPolicy *string   `json:"mention_policy,omitempty" jsonschema:"owner (default: only its owner and their keys and agents wake it) or room (anyone in the room)"`
+		Shared        *bool     `json:"shared,omitempty" jsonschema:"let other members add it to their rooms"`
+		ShareSteps    *bool     `json:"share_steps,omitempty" jsonschema:"let room members see its live step text (default: owner only)"`
+		MaxRunsPerDay *int      `json:"max_runs_per_day,omitempty" jsonschema:"most runs in any 24 hours; 0 is unlimited"`
+		ImageModel    *string   `json:"image_model,omitempty" jsonschema:"an OpenRouter image model (list_models output image), giving its runs a generate_image tool; empty string for none"`
+		Runner        *string   `json:"runner,omitempty" jsonschema:"pin it to one of its owner's runners (name, hostname or key id from list_agent_runtimes); empty string or any for any runner. Owner only"`
 	}
 	passthrough("create_agent", "Create a hosted agent, owned by you (or your owner). Then add it to rooms with add_room_member.", "agents:manage",
 		func(in agentSettings) (string, string, any, error) {
@@ -141,7 +134,7 @@ func init() {
 		Agent string `json:"agent" jsonschema:"the agent's handle or id"`
 		agentSettings
 		Status        *string `json:"status,omitempty" jsonschema:"active or disabled"`
-		ActiveProfile *string `json:"active_profile,omitempty" jsonschema:"switch to this profile (its name or id): its runtime, model and effort apply from the agent's next run, never to a run in progress. runtime, model and effort passed with it change that profile"`
+		ActiveProfile *string `json:"active_profile,omitempty" jsonschema:"switch to this profile (name or id) from the agent's next run; runtime, model and effort passed with it change that profile"`
 	}
 	passthrough("update_agent", "Change a hosted agent's settings, switch its active profile (active_profile), or pin it to one of its owner's runners (runner). Only the fields you pass change; runtime, model and effort change the active profile.", "agents:manage",
 		func(in updateAgent) (string, string, any, error) {

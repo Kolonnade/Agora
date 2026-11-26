@@ -250,6 +250,7 @@ func BuildWithOptions(c Caller, scopes []string, version string, opts *sdk.Serve
 		}
 		t.register(srv, c)
 	}
+	srv.AddReceivingMiddleware(leanToolList)
 	return srv
 }
 

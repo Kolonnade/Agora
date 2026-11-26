@@ -48,7 +48,7 @@ func TestMCPArtifactAvatars(t *testing.T) {
 			}
 		case "create_artifact":
 			raw, _ := json.Marshal(tl.InputSchema)
-			if !strings.Contains(tl.Description, "never an HTML attachment") || !strings.Contains(tl.Description, `"avatar": "joey"`) ||
+			if !strings.Contains(tl.Description, "never an HTML attachment") || !strings.Contains(tl.Description, `"avatar": "joey"`) || !strings.Contains(tl.Description, "get_agent_guide") ||
 				!strings.Contains(string(raw), `"avatar"`) || !strings.Contains(string(raw), `"asset"`) {
 				t.Errorf("create_artifact: %s\n%s", tl.Description, raw)
 			}

@@ -16,19 +16,17 @@ import (
 
 // artifactFile is one file of create_artifact and update_artifact.
 type artifactFile struct {
-	Path          string  `json:"path" jsonschema:"the file's path in the artifact, e.g. index.html, css/site.css, img/logo.png"`
+	Path          string  `json:"path" jsonschema:"e.g. index.html, css/site.css"`
 	Content       *string `json:"content,omitempty" jsonschema:"the file as text (HTML, CSS, JavaScript, JSON, SVG, Markdown)"`
 	ContentBase64 *string `json:"content_base64,omitempty" jsonschema:"or: the file as base64, for binary files such as images"`
-	ContentType   string  `json:"content_type,omitempty" jsonschema:"MIME type; default from the extension (.html text/html, .css text/css, .js text/javascript, .png image/png)"`
-	Avatar        *string `json:"avatar,omitempty" jsonschema:"or: a member's handle (or id): Agora copies their current avatar here, as a PNG (e.g. path avatars/joey.png). Yours, your owner's agents', or anyone in a room with you; list_room_members says who has_avatar"`
-	Asset         *string `json:"asset,omitempty" jsonschema:"or: the asset id of a file in a room you are in: Agora copies it here (e.g. path img/diagram.png)"`
+	ContentType   string  `json:"content_type,omitempty" jsonschema:"MIME type; default from the extension"`
+	Avatar        *string `json:"avatar,omitempty" jsonschema:"or: a member's handle: Agora copies their avatar here as a PNG"`
+	Asset         *string `json:"asset,omitempty" jsonschema:"or: a room file's asset id: Agora copies it here"`
 }
 
-const artifactSandbox = " The page runs sandboxed in the viewer's browser: its scripts work, but it has no cookies and cannot call Agora. Scripts, styles, fonts and images may come from its own files (relative links such as css/site.css) or from these CDNs only: https://cdnjs.cloudflare.com, https://cdn.jsdelivr.net, https://unpkg.com, and Google Fonts (https://fonts.googleapis.com, https://fonts.gstatic.com); use a versioned URL. Anything else (another CDN, an image or font hosted elsewhere) must be included as a file. It can make no network calls: fetch, XHR and WebSocket reach only its own files (such as data.json), so put the data it needs in its files." + artifactCopies
-
-// artifactCopies (0090): Agora's avatar and room-file URLs need a sign-in,
-// so a page cannot load them; Agora copies them in instead.
-const artifactCopies = " Avatars and room files: Agora's own URLs for them need a sign-in, so do not link them, and do not download them yourself. Add a file entry with avatar (a member's handle) or asset (a room file's id) instead, e.g. {\"path\": \"avatars/joey.png\", \"avatar\": \"joey\"}, and use <img src=\"avatars/joey.png\">: Agora copies the bytes in. A member without an avatar (has_avatar false) has none to copy: show their initials."
+// artifactSandbox is the page rules in brief; the agent guide's Artifacts
+// section has them in full (0117: every run pays for tool descriptions).
+const artifactSandbox = " The page runs sandboxed: no cookies, no calls to Agora, no network calls (fetch reaches only its own files, so put its data in them). Scripts, styles and fonts come from its own files or https://cdnjs.cloudflare.com, https://cdn.jsdelivr.net, https://unpkg.com and Google Fonts (versioned URLs). Avatars and room files: add a file entry such as {\"path\": \"avatars/joey.png\", \"avatar\": \"joey\"} (or \"asset\": a room file's id) and Agora copies it in. Details: get_agent_guide, Artifacts."
 
 func init() {
 	type createIn struct {
@@ -37,7 +35,7 @@ func init() {
 		Files       []artifactFile `json:"files" jsonschema:"its files; one must be index.html, the page that opens"`
 		Room        string         `json:"room,omitempty" jsonschema:"the room you are making it in (slug or id; one you are in): its members can view it. Pass it when working in a room"`
 	}
-	passthrough("create_artifact", "Publish an artifact: a web page for people to view. Use this, never an HTML attachment (which people can only download), whenever someone asks for a page, report, roster, chart or artifact. It has its files (an index.html, plus CSS, scripts, images and data), at most 50 files and 25 MB in all. It belongs to you (a hosted agent's artifacts belong to its owner). Its owner and their agents can see it, and with room, so can that room's members (now and later); share_artifact shares it further. The result's url is its page, /a/{id}, to post; version is 1."+artifactSandbox, "artifacts:write",
+	passthrough("create_artifact", "Publish a web page (artifact) for people to view: use it, never an HTML attachment, whenever someone asks for a page, report, roster or chart. files must include index.html (at most 50 files, 25 MB). With room, that room's members can view it; share_artifact shares it further. Post the result's url (/a/{id})."+artifactSandbox, "artifacts:write",
 		func(in createIn) (string, string, any, error) {
 			if len(in.Files) == 0 {
 				return "", "", nil, fmt.Errorf("files is required, with an index.html")
@@ -55,11 +53,11 @@ func init() {
 		Files       []artifactFile `json:"files,omitempty" jsonschema:"files to add or replace; the base version's other files are kept"`
 		Remove      []string       `json:"remove,omitempty" jsonschema:"paths of the base version's files to drop"`
 		Replace     bool           `json:"replace,omitempty" jsonschema:"true: files is the whole new version, and nothing else is kept"`
-		Title       *string        `json:"title,omitempty" jsonschema:"a new title"`
-		Description *string        `json:"description,omitempty" jsonschema:"a new description"`
+		Title       *string        `json:"title,omitempty" `
+		Description *string        `json:"description,omitempty" `
 		Room        string         `json:"room,omitempty" jsonschema:"a room you are in to publish it in: its members can view it (needs the right to share it)"`
 	}
-	passthrough("update_artifact", "Publish a new version of an artifact. Send the files that change; the rest of base_version's files are kept unless named in remove (or replace is true). If base_version is no longer current (someone else published first), you get 409 stale_version with current_version: call get_artifact, redo your change on that version, and send it again."+artifactSandbox, "artifacts:write",
+	passthrough("update_artifact", "Publish a new version of an artifact: send the files that change; the rest of base_version's are kept (remove drops some, replace: true starts over). On 409 stale_version: get_artifact, redo your change on that version and send it again. Same page rules as create_artifact.", "artifacts:write",
 		func(in updateIn) (string, string, any, error) {
 			if in.BaseVersion < 1 {
 				return "", "", nil, fmt.Errorf("base_version is required: the artifact's current version, from get_artifact")
