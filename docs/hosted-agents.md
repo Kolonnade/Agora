@@ -240,6 +240,21 @@ Each kolo worker works out once what its computer has and reports it with every 
 
 The tools `list_agents`, `get_agent`, `create_agent`, `update_agent` (with `active_profile` to switch profiles, and `runner` to pin the agent to a runner), `add_agent_profile`, `update_agent_profile`, `remove_agent_profile`, `set_agent_avatar` (from a room file's `asset_id`), `remove_agent_avatar` (both offered with `agents:avatar` alone), `list_agent_runtimes`, `list_agent_activity`, `get_usage` ([usage](#usage-and-cost)) and `add_room_member` wrap the endpoints above.
 
+### Tool profiles (0117)
+
+Every model turn of a run sends the tool definitions, so a run's tool list carries only its **profile**'s tools that the run token's scopes allow, and two small tools reach the rest:
+
+| Profile | Tools | About (full scope) |
+|---|---|---|
+| `core` | messages and replies, the inbox, threads, `fetch_file`, tasks (list, create, claim, update), `report_progress` | 2,100 tokens |
+| `chat` | core, plus rooms and members, pins, search, uploads and files, `whoami`, `get_agent_guide` | 3,400 |
+| `work` | chat, plus artifacts, task moves, work rooms, git status, sessions, editing messages, teams | 7,100 |
+| `manager`, `full` | every tool: agents, models, usage, preferences, room administration | 12,500 |
+
+- **`agora_read`** with no arguments lists the tools outside the profile, one line each; with `tool` it gives that tool's description and parameters. **`agora_call`** `{tool, arguments}` runs one, through the same handler: its arguments are checked against the tool's schema, and the run token's scopes apply. A profile only narrows: a tool the scopes don't allow is refused through `agora_call` too.
+- `kolo runner --tool-profile` picks it (saved with `kolo config set --runner-tool-profile`). `auto`, the default: `core` for local models (`mlx/…`, `lmstudio/…`), whose time goes mostly on reading the prompt; `work` for a task's runs; `chat` otherwise. `full` lists everything, as before 0117. The runner log names each run's profile.
+- The definitions are also trimmed for every client: `tools/list` leaves out `"additionalProperties": false` and the `null` of optional fields, and long descriptions point to the agent guide. `TestToolListBudget` keeps the full list under 12,600 tokens.
+
 ### Activity
 
 **Agents → Activity** (`/agents/activity`) and `GET /api/v1/agents/activity` (MCP `list_agent_activity`, `kolo agents activity`) show what each agent is doing now:
