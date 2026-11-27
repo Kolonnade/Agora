@@ -42,6 +42,8 @@ const [CHROME, BASE, SEED, SHOTS] = process.argv.slice(2);
 if (!SHOTS) { console.error('usage: chromium.mjs <chrome> <base URL> <seed.json> <screenshot dir>'); process.exit(2); }
 const seed = JSON.parse(readFileSync(SEED, 'utf8'));
 const BUSY = seed.rooms[0], QUIET = seed.rooms[1];
+// The stand-in Earshot (scripts/ui/earshot.py), to queue error answers (0120).
+const ES = process.env.EARSHOT_STANDIN || '';
 mkdirSync(SHOTS, { recursive: true });
 
 const W = 390, H = 844, KEYBOARD = 336; // iPhone 15-sized window and keyboard
@@ -222,20 +224,110 @@ try {
   check(r.shown, 'a typed message appears after Send', r);
   check(r.cleared, 'the composer is empty after sending', r);
   // Voice messages (0120): the microphone records, the clip is attached,
-  // and Earshot's text lands in the box to check before sending.
-  check(await ev(`!document.querySelector('form.composer [data-voice]').hidden`), 'the composer has a microphone button', null);
-  await ev(`(() => { const s = document.querySelector('form.composer [data-voice-lang]'); s.value = 'ko'; s.dispatchEvent(new Event('change')); })()`);
-  await ev(`document.querySelector('form.composer [data-voice-btn]').click()`);
-  check(await waitFor(`document.querySelector('form.composer [data-voice-btn]').getAttribute('aria-pressed') === 'true'`, 5000), 'pressing it starts recording', await ev(`document.querySelector('form.composer [data-composer-error]').textContent`));
-  await sleep(1500);
-  await ev(`document.querySelector('form.composer [data-voice-btn]').click()`);
+  // and Earshot's text lands in the box to check before sending. The
+  // language chip remembers the room's choice and sets the person's
+  // preference; errors and the 375px phone width are covered too.
+  console.log('desktop: voice messages');
+  const VC = sel => `document.querySelector('form.composer ${sel}')`;
+  const chipText = () => ev(`${VC('[data-voice-lang-label]')}.textContent`);
+  const pickLang = code => ev(`(() => { const s = ${VC('select[data-voice-lang]')}; s.value = ${JSON.stringify(code)}; s.dispatchEvent(new Event('change')); return s.value; })()`);
   const said = '안녕하세요, 오늘 날씨가 좋네요.';
-  check(await waitFor(`document.querySelector('form.composer textarea').value === ${JSON.stringify(said)}`, 15000), 'the transcript lands in the message box', await ev(`[document.querySelector('form.composer textarea').value, document.querySelector('form.composer [data-composer-error]').textContent]`));
-  check(await ev(`/^voice-\\d{8}-\\d{6}\\.(webm|m4a|ogg)$/.test(document.querySelector('form.composer .file-chip-name')?.textContent || '')`), 'the recording is attached', await ev(`document.querySelector('form.composer .file-chip-name')?.textContent`));
-  await ev(`document.querySelector('form.composer [data-send]').click()`);
+  const taVal = () => ev(`${VC('textarea')}.value`);
+  const errText = () => ev(`${VC('[data-composer-error]')}.textContent`);
+  const startRec = async () => {
+    await ev(`${VC('[data-voice-btn]')}.click()`);
+    return waitFor(`${VC('[data-voice-btn]')}.getAttribute('aria-pressed') === 'true'`, 5000);
+  };
+  const record = async (ms = 1200) => { const ok = await startRec(); await sleep(ms); await ev(`${VC('[data-voice-btn]')}.click()`); return ok; };
+  const esNext = async (status, code) => { if (ES) await fetch(ES + '/_next', { method: 'POST', body: JSON.stringify({ status, code }) }); };
+  const clearComposer = () => ev(`(() => { document.querySelectorAll('form.composer .file-chip button').forEach(b => b.click()); const t = ${VC('textarea')}; t.value = ''; t.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  check(await ev(`!${VC('[data-voice]')}.hidden`), 'the composer has a microphone button', null);
+  check(await chipText() === 'Auto', 'the language chip reads Auto', await chipText());
+  check(await ev(`getComputedStyle(${VC('select[data-voice-lang]')}).fontSize === '16px'`), 'the language select is 16px, so iOS does not zoom', await ev(`getComputedStyle(${VC('select[data-voice-lang]')}).fontSize`));
+  await pickLang('ko');
+  check(await chipText() === '한국어' && await ev(`${VC('[data-voice-lang-label]')}.lang === 'ko'`), 'choosing ko makes the chip read 한국어', await chipText());
+  const prefLang = () => ev(`fetch('/api/v1/me/prefs', { credentials: 'same-origin' }).then(r => r.json()).then(j => j.prefs.voice_language)`);
+  check(await waitFor(`fetch('/api/v1/me/prefs', { credentials: 'same-origin' }).then(r => r.json()).then(j => j.prefs.voice_language === 'ko')`, 5000), 'the first choice becomes the voice_language preference', await prefLang());
+  check(await ev(`!!document.querySelector('form.composer select[data-voice-lang] optgroup[label="Yours"] option[value="ko"]')`), 'the select lists 한국어 under Yours', null);
+  await go(`/r/${QUIET.slug}`);
+  check(await chipText() === '한국어', 'after a reload the chip still reads 한국어', await chipText());
+  await go(`/r/${BUSY.slug}`);
+  check(await chipText() === '한국어', 'another room starts on the preference, 한국어', await chipText());
+  await go(`/r/${QUIET.slug}`);
+  // A spy on the transcribe requests, for the language each one asked for.
+  await ev(`(() => { window.__tx = []; const f = window.fetch; window.fetch = (u, o) => { if (String(u).includes('/transcribe')) window.__tx.push(JSON.parse(o.body).language); return f(u, o); }; return true; })()`);
+  check(await startRec(), 'pressing the microphone starts recording', await errText());
+  await sleep(1100);
+  const recSt = await ev(`({ status: ${VC('[data-voice-status]')}.textContent, chip: ${VC('[data-voice-chip]')}.hidden, send: ${VC('[data-send]')}.disabled, cancel: ${VC('[data-voice-cancel]')}.hidden, live: ${VC('[data-voice-live]')}.textContent })`);
+  check(/^● \d:\d\d \/ 5:00$/.test(recSt.status), 'while recording the status shows the timer and the limit', recSt);
+  check(recSt.chip && recSt.send && !recSt.cancel, 'while recording the chip is hidden, Send is disabled and Discard shows', recSt);
+  check(recSt.live.startsWith('Recording.'), 'the live region says recording started, once', recSt);
+  await ev(`${VC('[data-voice-cancel]')}.click()`);
+  check(await waitFor(`${VC('[data-voice-btn]')}.getAttribute('aria-pressed') === 'false' && !${VC('[data-send]')}.disabled`, 5000), 'Discard stops recording', null);
+  await sleep(800);
+  check(await ev(`!document.querySelector('form.composer .file-chip')`) && await taVal() === '', 'a discarded recording attaches nothing and leaves the box alone', await taVal());
+  check((await ev(`window.__tx.length`)) === 0, 'nothing is transcribed after Discard', await ev('window.__tx'));
+  await ev(`document.activeElement && document.activeElement.blur()`);
+  await record();
+  check(await waitFor(`${VC('textarea')}.value === ${JSON.stringify(said)}`, 15000), 'the transcript lands in the message box', [await taVal(), await errText()]);
+  check(await ev(`/^voice-\\d{8}-\\d{6}\\.(webm|m4a|ogg)$/.test(${VC('.file-chip-name')}?.textContent || '')`), 'the recording is attached', await ev(`${VC('.file-chip-name')}?.textContent`));
+  check(await ev(`${VC('[data-voice-status]')}.textContent === 'Check the text'`), 'the status says Check the text', await ev(`${VC('[data-voice-status]')}.textContent`));
+  check(await ev(`document.activeElement === ${VC('textarea')}`), 'focus moves to the message box on a desktop', await ev('document.activeElement && document.activeElement.outerHTML.slice(0, 80)'));
+  check(await waitFor(`${VC('[data-voice-live]')}.textContent.includes('Transcript added')`, 2000), 'the live region says the transcript was added', await ev(`${VC('[data-voice-live]')}.textContent`));
+  await shot('desktop-voice-review');
+  check((await ev(`window.__tx[window.__tx.length - 1]`)) === 'ko', 'the transcription asked for ko', await ev('window.__tx'));
+  // Wrong language: changing the chip while checking transcribes it again.
+  await pickLang('en');
+  check(await waitFor(`window.__tx[window.__tx.length - 1] === 'en' && ${VC('textarea')}.value === ${JSON.stringify(said)} && ${VC('[data-voice-status]')}.textContent === 'Check the text'`, 10000), 'changing the chip to English transcribes the clip again with en and replaces the text', [await ev('window.__tx'), await taVal()]);
+  await pickLang('ko');
+  check(await waitFor(`window.__tx[window.__tx.length - 1] === 'ko' && window.__tx.length === 3 && ${VC('textarea')}.value === ${JSON.stringify(said)}`, 10000), 'and back to 한국어', [await ev('window.__tx'), await taVal()]);
+  check(await prefLang() === 'ko', 'a later choice in a room leaves the preference alone', await prefLang());
+  await ev(`${VC('[data-send]')}.click()`);
   check(await waitFor(`[...document.querySelectorAll('[data-main-list] .msg')].some(m => m.textContent.includes(${JSON.stringify(said)}) && !!m.querySelector('audio.attach-audio'))`, 10000), 'the voice message shows its text and a player', null);
+  const tag = await waitFor(`(() => { const m = [...document.querySelectorAll('[data-main-list] .msg')].reverse().find(m => m.querySelector('audio.attach-audio')); const t = m && m.querySelector('.voice-tag'); return t && { text: t.textContent, lang: t.lang, title: t.title }; })()`, 5000);
+  check(tag && tag.text.endsWith('한국어') && tag.lang === 'ko' && tag.title === 'Spoken language: Korean', 'the sent message has a 한국어 language tag', tag);
+  check(await ev(`${VC('[data-voice-status]')}.textContent === ''`), 'the status clears after sending', await ev(`${VC('[data-voice-status]')}.textContent`));
   const ranged = await ev(`fetch(document.querySelector('[data-main-list] audio.attach-audio').getAttribute('src'), { headers: { Range: 'bytes=0-9' } }).then(r => r.status)`);
   check(ranged === 206, 'the recording answers byte ranges, so Safari can play it', ranged);
+  // Auto: the status names the language Earshot heard.
+  await pickLang('auto');
+  check(await chipText() === 'Auto', 'Auto can be chosen again', await chipText());
+  await record();
+  check(await waitFor(`${VC('[data-voice-status]')}.textContent === 'Heard as 한국어'`, 15000), 'with Auto the status says Heard as 한국어', [await ev(`${VC('[data-voice-status]')}.textContent`), await errText()]);
+  check((await ev(`window.__tx[window.__tx.length - 1]`)) === '', 'Auto sends no language', await ev('window.__tx'));
+  await clearComposer();
+  if (ES) {
+    // No speech: the clip is taken off the message.
+    await esNext(422, 'no_speech');
+    await record();
+    check(await waitFor(`${VC('[data-composer-error]')}.textContent.startsWith('No speech was heard')`, 15000), 'no speech: the error says so', await errText());
+    check(await waitFor(`!document.querySelector('form.composer .file-chip')`, 5000), 'no speech: the clip is removed', null);
+    check(await taVal() === '', 'no speech: nothing is added to the box', await taVal());
+    // Unavailable: the clip stays, and Try again transcribes it.
+    await esNext(503, 'busy');
+    await record();
+    check(await waitFor(`!${VC('[data-voice-retry]')}.hidden`, 15000), 'unavailable: Try again is shown', await errText());
+    check(await ev(`!!document.querySelector('form.composer .file-chip')`) && (await errText()).startsWith('Transcription is unavailable right now.'), 'unavailable: the clip stays attached and the error says so', await errText());
+    await ev(`${VC('[data-voice-retry]')}.click()`);
+    check(await waitFor(`${VC('textarea')}.value === ${JSON.stringify(said)} && ${VC('[data-voice-retry]')}.hidden`, 15000), 'Try again inserts the transcript', [await taVal(), await errText()]);
+    await clearComposer();
+  } else {
+    console.log('  skip  voice errors (no EARSHOT_STANDIN)');
+  }
+  // A 375px phone: the bar fits, idle and recording.
+  await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: false });
+  await settle();
+  const fits = () => ev(`(() => { const b = ${VC('.composer-bar')}; return { ok: b.scrollWidth <= b.clientWidth, scroll: b.scrollWidth, client: b.clientWidth }; })()`);
+  let fit = await fits();
+  check(fit.ok, 'at 375px the composer bar fits when idle', fit);
+  await startRec(); await sleep(1100);
+  fit = await fits();
+  check(fit.ok, 'at 375px the composer bar fits while recording', fit);
+  await shot('phone375-voice-recording');
+  await ev(`${VC('[data-voice-cancel]')}.click()`);
+  await waitFor(`${VC('[data-voice-btn]')}.getAttribute('aria-pressed') === 'false'`, 5000);
+  await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await settle();
   // #room completion (0111): # lists the person's rooms; C#, "# " and code don't.
   const typeIn = async t => { await press('form.composer textarea'); await sleep(100); await send('Input.insertText', { text: t }); await sleep(250); };
   const clearTa = () => ev(`(() => { const t = document.querySelector('form.composer textarea'); t.value = ''; t.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);

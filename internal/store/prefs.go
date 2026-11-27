@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/Kolonnade/Agora/internal/voice"
 )
 
 // Prefs are a person's preferences.
@@ -27,10 +29,14 @@ type Prefs struct {
 	// AgentsView is how the Agents page shows agents: "list" (the
 	// default) or "grid", cards with large avatars (0039).
 	AgentsView string `json:"agents_view"`
+	// VoiceLanguage is the language the person speaks in voice messages
+	// (0120): "auto" (Earshot detects it, the default) or a code from
+	// voice.Languages. A choice made in a room's composer overrides it there.
+	VoiceLanguage string `json:"voice_language"`
 }
 
 // DefaultPrefs apply until a person changes them.
-var DefaultPrefs = Prefs{SendKey: "mod", SendKeyTouch: "button", Theme: "phosphor", Appearance: "system", AgentsView: "list"}
+var DefaultPrefs = Prefs{SendKey: "mod", SendKeyTouch: "button", Theme: "phosphor", Appearance: "system", AgentsView: "list", VoiceLanguage: "auto"}
 
 // PrefValue is one value a setting may take.
 type PrefValue struct {
@@ -99,6 +105,24 @@ var PrefSettings = []PrefSetting{
 		},
 		field: func(p *Prefs) *string { return &p.AgentsView },
 	},
+	{
+		Key: "voice_language", Description: "The language you speak in voice messages", Default: DefaultPrefs.VoiceLanguage,
+		Values: voiceLanguageValues(),
+		field:  func(p *Prefs) *string { return &p.VoiceLanguage },
+	},
+}
+
+// voiceLanguageValues are auto and one value per voice.Languages.
+func voiceLanguageValues() []PrefValue {
+	vs := []PrefValue{{"auto", "Detect the language"}}
+	for _, l := range voice.Languages {
+		d := l.English
+		if l.Native != l.English {
+			d = l.Native + " (" + l.English + ")"
+		}
+		vs = append(vs, PrefValue{l.Code, d})
+	}
+	return vs
 }
 
 // PrefSettingByKey finds a setting.
@@ -181,8 +205,8 @@ func ValidSendKey(k string, touch bool) bool {
 // Prefs returns a member's preferences, or the defaults.
 func (s *Store) Prefs(ctx context.Context, memberID string) (Prefs, error) {
 	p := DefaultPrefs
-	err := s.Pool.QueryRow(ctx, `SELECT send_key, send_key_touch, theme, appearance, agents_view FROM member_prefs WHERE member_id = $1`, memberID).
-		Scan(&p.SendKey, &p.SendKeyTouch, &p.Theme, &p.Appearance, &p.AgentsView)
+	err := s.Pool.QueryRow(ctx, `SELECT send_key, send_key_touch, theme, appearance, agents_view, voice_language FROM member_prefs WHERE member_id = $1`, memberID).
+		Scan(&p.SendKey, &p.SendKeyTouch, &p.Theme, &p.Appearance, &p.AgentsView, &p.VoiceLanguage)
 	if err == pgx.ErrNoRows {
 		return DefaultPrefs, nil
 	}
@@ -196,10 +220,14 @@ func (s *Store) SetPrefs(ctx context.Context, memberID string, p Prefs) (Prefs, 
 		if p.AgentsView == "" {
 			p.AgentsView = DefaultPrefs.AgentsView
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO member_prefs (member_id, send_key, send_key_touch, theme, appearance, agents_view) VALUES ($1, $2, $3, $4, $5, $6)
+		if p.VoiceLanguage == "" {
+			p.VoiceLanguage = DefaultPrefs.VoiceLanguage
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO member_prefs (member_id, send_key, send_key_touch, theme, appearance, agents_view, voice_language) VALUES ($1, $2, $3, $4, $5, $6, $7)
 			ON CONFLICT (member_id) DO UPDATE SET send_key = EXCLUDED.send_key, send_key_touch = EXCLUDED.send_key_touch,
-				theme = EXCLUDED.theme, appearance = EXCLUDED.appearance, agents_view = EXCLUDED.agents_view, updated_at = now()`,
-			memberID, p.SendKey, p.SendKeyTouch, p.Theme, p.Appearance, p.AgentsView)
+				theme = EXCLUDED.theme, appearance = EXCLUDED.appearance, agents_view = EXCLUDED.agents_view,
+				voice_language = EXCLUDED.voice_language, updated_at = now()`,
+			memberID, p.SendKey, p.SendKeyTouch, p.Theme, p.Appearance, p.AgentsView, p.VoiceLanguage)
 		if err != nil {
 			return err
 		}

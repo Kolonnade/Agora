@@ -15,6 +15,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/assets"
 	"github.com/Kolonnade/Agora/internal/shortid"
 	"github.com/Kolonnade/Agora/internal/store"
+	"github.com/Kolonnade/Agora/internal/voice"
 )
 
 const pageSize = 50
@@ -202,8 +203,13 @@ type composerData struct {
 	SendKeyTouch string
 	// Retired: the room is read-only (0024), so there is no composer.
 	Retired bool
-	// Voice: the server transcribes voice messages (0120).
-	Voice bool
+	// Voice: the server transcribes voice messages (0120). VoiceLang is
+	// the viewer's voice_language preference ("auto" or a code), the
+	// composer's choice until one is made in the room; Languages fill the
+	// language select.
+	Voice     bool
+	VoiceLang string
+	Languages []voice.Language
 }
 
 func roomURL(slug string) string { return "/r/" + url.PathEscape(slug) }
@@ -257,8 +263,7 @@ func (u *UI) room(w http.ResponseWriter, r *http.Request, v *viewer, threadID, c
 	}
 	data := &roomPageData{Composer: composerData{Action: base + "/messages", Room: rm.Slug, InputID: "composer-input",
 		Placeholder: "Message #" + rm.Slug, Retired: rm.Retired()}}
-	data.Composer.SendKey, data.Composer.SendKeyTouch = u.sendKeys(ctx, v)
-	data.Composer.Voice = u.cfg.Voice
+	u.composerPrefs(ctx, v, &data.Composer)
 	b.loadUsage(msgs...)
 	for _, m := range msgs {
 		data.Msgs = append(data.Msgs, b.build(m))
@@ -364,8 +369,7 @@ func (u *UI) thread(r *http.Request, v *viewer, rc *roomContext, id string) (*th
 	b.loadUsage(append([]store.Message{root}, replies...)...)
 	td := &threadData{Root: b.build(root), RoomURL: base, Count: plural(int64(root.ReplyCount), "reply", "replies"),
 		Composer: composerData{Action: base + "/messages", Room: rc.Room.Slug, ThreadID: root.ID, InputID: "thread-input", Placeholder: "Reply in thread", Retired: rc.Room.Retired()}}
-	td.Composer.SendKey, td.Composer.SendKeyTouch = u.sendKeys(r.Context(), v)
-	td.Composer.Voice = u.cfg.Voice
+	u.composerPrefs(r.Context(), v, &td.Composer)
 	if root.ReplyCount == 0 {
 		td.Count = "No replies yet"
 	}
@@ -704,11 +708,16 @@ func guessType(name string) string {
 	return "application/octet-stream"
 }
 
-// sendKeys are the viewer's send keys, or the defaults.
-func (u *UI) sendKeys(ctx context.Context, v *viewer) (string, string) {
+// composerPrefs fills a composer from the viewer's preferences (or the
+// defaults): its send keys and, when the server has voice, its language.
+func (u *UI) composerPrefs(ctx context.Context, v *viewer, c *composerData) {
 	p, err := u.st.Prefs(ctx, v.M.ID)
 	if err != nil {
 		p = store.DefaultPrefs
 	}
-	return p.SendKey, p.SendKeyTouch
+	c.SendKey, c.SendKeyTouch = p.SendKey, p.SendKeyTouch
+	c.Voice, c.VoiceLang = u.cfg.Voice, p.VoiceLanguage
+	if c.Voice {
+		c.Languages = voice.ByEnglish()
+	}
 }

@@ -87,6 +87,14 @@
                 <span class="choice-body"><span class="choice-title">Return sends</span><span class="choice-desc">Use the Send button too; there's no way to add a new line.</span></span></label>
             </div>
           </fieldset>
+          {{if .Voice}}<div class="field">{{$vl := .Prefs.VoiceLanguage}}
+            <label class="label" for="p-voice-lang">Voice messages</label>
+            <select class="select" id="p-voice-lang" name="voice_language" aria-describedby="p-voice-lang-hint">
+              <option value="auto"{{if eq $vl "auto"}} selected{{end}}>Auto: detect the language</option>{{range .Languages}}
+              <option value="{{.Code}}" lang="{{.Code}}"{{if eq $vl .Code}} selected{{end}}>{{if eq .Native .English}}{{.Native}}{{else}}{{.Native}} · {{.English}}{{end}}</option>{{end}}
+            </select>
+            <span class="hint" id="p-voice-lang-hint">The language you speak when you record a voice message. A language picked in a room's composer is kept for that room on that device.</span>
+          </div>{{end}}
           <div><button class="btn btn-primary" type="submit">Save</button></div>
         </form>
       </section>

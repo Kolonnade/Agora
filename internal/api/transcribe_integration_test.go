@@ -14,6 +14,7 @@ type fakeEarshot struct {
 	err               error
 	got               []byte
 	contentType, lang string
+	reportNone        bool // answer without a language
 }
 
 func (f *fakeEarshot) Transcribe(_ context.Context, audio []byte, _, contentType, language string) (earshot.Result, error) {
@@ -21,7 +22,13 @@ func (f *fakeEarshot) Transcribe(_ context.Context, audio []byte, _, contentType
 	if f.err != nil {
 		return earshot.Result{}, f.err
 	}
-	return earshot.Result{Text: "안녕하세요", Language: "ko", DurationS: 1.5}, nil
+	lang := "ko"
+	if f.reportNone {
+		lang = ""
+	} else if language != "" {
+		lang = language
+	}
+	return earshot.Result{Text: "안녕하세요", Language: lang, DurationS: 1.5}, nil
 }
 
 // TestTranscribe (0120): an audio file in a room the caller can read comes
@@ -48,10 +55,50 @@ func TestTranscribe(t *testing.T) {
 	if !bytes.Equal(fake.got, audio) || fake.contentType != "audio/mp4" || fake.lang != "ko" {
 		t.Fatalf("sent %q %q %q", fake.got, fake.contentType, fake.lang)
 	}
+	// The language is kept on the asset only when its uploader transcribes
+	// it: blake's transcription leaves the tag alone.
+	langOf := func() string {
+		t.Helper()
+		var got struct {
+			Asset struct {
+				Language *string `json:"language"`
+			} `json:"asset"`
+		}
+		e.As(alex).Do("GET", "/api/v1/assets/"+clip.ID, nil).Expect(t, http.StatusOK).JSON(t, &got)
+		if got.Asset.Language == nil {
+			return ""
+		}
+		if *got.Asset.Language == "" {
+			t.Fatal("language is sent empty, want it left out")
+		}
+		return *got.Asset.Language
+	}
+	if l := langOf(); l != "" {
+		t.Fatalf("after a non-uploader's transcription, language %q", l)
+	}
 	// No body, or "auto": detect the language.
 	e.As(alex).Do("POST", path, nil).Expect(t, http.StatusOK)
 	if fake.lang != "" {
 		t.Fatalf("language %q, want detection", fake.lang)
+	}
+	if l := langOf(); l != "ko" {
+		t.Fatalf("after the uploader's transcription, language %q, want the detected ko", l)
+	}
+	// A later transcription by the uploader overwrites it; an answer with no
+	// language keeps the one asked for.
+	e.As(alex).Do("POST", path, map[string]any{"language": "en"}).Expect(t, http.StatusOK)
+	if l := langOf(); l != "en" {
+		t.Fatalf("language %q, want en", l)
+	}
+	fake.reportNone = true
+	e.As(alex).Do("POST", path, map[string]any{"language": "ja"}).Expect(t, http.StatusOK)
+	if l := langOf(); l != "ja" {
+		t.Fatalf("language %q, want the asked-for ja", l)
+	}
+	fake.reportNone = false
+	e.As(blake).Do("POST", path, map[string]any{"language": "es"}).Expect(t, http.StatusOK)
+	if l := langOf(); l != "ja" {
+		t.Fatalf("a non-uploader changed the language to %q", l)
 	}
 	e.As(alex).Do("POST", path, map[string]any{"language": "auto"}).Expect(t, http.StatusOK)
 	e.As(alex).Do("POST", path, map[string]any{"language": "korean"}).Expect(t, http.StatusBadRequest)

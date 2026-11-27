@@ -1212,8 +1212,28 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .composer-voice { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
 .composer-voice[hidden] { display: none; }
 .composer-voice .icon-btn.is-recording { color: var(--danger); }
-.composer-voice-lang { max-width: 7.5em; padding: 2px 4px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--text-muted); font: inherit; font-size: var(--fs-xs); }
-.composer-voice-status { color: var(--text-faint); font-size: var(--fs-xs); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.composer-voice .icon-btn:disabled { opacity: .5; cursor: default; }
+.icon-btn .icon-mic { display: inline-flex; }
+.icon-btn .icon-stop, .icon-btn.is-recording .icon-mic { display: none; }
+.icon-btn.is-recording .icon-stop { display: inline-flex; }
+/* The language chip: a small label, with the native select laid over it
+   invisibly at 16px, so the phone's own picker opens without zooming. */
+.voice-lang { position: relative; display: inline-flex; align-items: center; flex: none; height: 28px; max-width: 6.5em; padding: 0 6px; border: var(--border-w) solid var(--border); border-radius: var(--radius); color: var(--text-muted); font-size: var(--fs-xs); }
+.voice-lang:hover { background: var(--bg-subtle); color: var(--text); }
+.voice-lang:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.voice-lang.is-disabled { opacity: .5; }
+.voice-lang-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.voice-lang-label::after { content: " ▾"; }
+.voice-lang-select { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; opacity: 0; font-size: 16px; cursor: pointer; -webkit-appearance: none; appearance: none; }
+.voice-lang-select:disabled { cursor: default; }
+.composer-voice-status { min-width: 0; overflow: hidden; color: var(--text-muted); font-size: var(--fs-xs); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.composer-voice-status .voice-dot { color: var(--danger); }
+.composer-voice-status.is-near-limit { color: var(--warning); }
+@media (prefers-reduced-motion: no-preference) {
+  .composer-voice-status.is-recording .voice-dot { animation: voice-pulse 1.2s ease-in-out infinite; }
+}
+@keyframes voice-pulse { 50% { opacity: .3; } }
+.attachments > .voice-tag { margin: 4px; align-self: center; }
 .attach-audio { display: block; width: 100%; max-width: 320px; height: 36px; margin: 4px; }
 .composer-hint { flex: 1 1 0; min-width: 0; margin: 0 var(--space-3); overflow: hidden; color: var(--text-faint); font-size: var(--fs-xs); text-align: right; white-space: nowrap; }
 .composer-bar > .btn { flex: none; margin-left: auto; }

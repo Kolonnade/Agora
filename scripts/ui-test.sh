@@ -161,7 +161,7 @@ FAILED=0
 # ---- Chromium ---------------------------------------------------------------
 
 say "Chromium: desktop and phone ($CHROME_BIN)"
-if AGORA_REDEPLOY="$ROOT/scripts/ui/redeploy.sh $WORK $BASE" node "$ROOT/scripts/ui/chromium.mjs" "$CHROME_BIN" "$BASE" "$WORK/seed.json" "$OUT/chromium"; then
+if AGORA_REDEPLOY="$ROOT/scripts/ui/redeploy.sh $WORK $BASE" EARSHOT_STANDIN="http://127.0.0.1:$ES_PORT/earshot" node "$ROOT/scripts/ui/chromium.mjs" "$CHROME_BIN" "$BASE" "$WORK/seed.json" "$OUT/chromium"; then
     RESULTS+=("chromium passed")
 else
     RESULTS+=("chromium FAILED"); FAILED=1

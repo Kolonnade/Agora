@@ -89,7 +89,7 @@
       {{if .Deleted}}<div class="msg-text text-faint"><p>This message was deleted.</p></div>{{else if .HTML}}<div class="msg-text">{{.HTML}}{{if .Edited}}<span class="msg-edited">(edited)</span>{{end}}</div>{{end}}
       {{if or .Images .Files}}<div class="attachments">
         {{range .Images}}<a class="attach-image" href="{{.Href}}" target="_blank" rel="noopener"><img src="{{.Src}}" width="{{.Width}}" height="{{.Height}}" alt="{{.Alt}}" loading="lazy"><span class="attach-image-caption">{{.Caption}}</span></a>
-        {{end}}{{range .Files}}{{if .Audio}}<audio class="attach-audio" controls preload="metadata" src="{{.Href}}"></audio>{{end}}<a class="file-chip" href="{{.Href}}" download><span class="file-chip-icon">{{icon "file"}}</span><span class="file-chip-main"><span class="file-chip-name">{{.Name}}</span><span class="file-chip-meta">{{.Meta}}</span></span></a>
+        {{end}}{{range .Files}}{{if .Audio}}<audio class="attach-audio" controls preload="metadata" src="{{.Href}}"></audio>{{if .Lang}}<span class="tag voice-tag" lang="{{.Lang}}" title="Spoken language: {{.LangEnglish}}"><span class="sr-only">Spoken language: </span>{{.LangName}}</span>{{end}}{{end}}<a class="file-chip" href="{{.Href}}" download><span class="file-chip-icon">{{icon "file"}}</span><span class="file-chip-main"><span class="file-chip-name">{{.Name}}</span><span class="file-chip-meta">{{.Meta}}</span></span></a>
         {{end}}</div>{{end}}
       {{if .Artifacts}}<div class="artifact-cards">{{range .Artifacts}}{{template "artifact-card" .}}{{end}}</div>{{end}}
       {{with .Task}}{{template "task-card" .}}{{end}}
@@ -128,7 +128,7 @@
         {{if .Claimable}}<form class="task-card-actions" method="post" action="{{.Action}}"><input type="hidden" name="next" value="{{.Next}}"><button class="btn btn-sm" type="submit">Claim</button></form>{{end}}
       </div>{{end}}
 
-{{define "composer"}}{{if .Retired}}<p class="composer-retired" role="note">{{icon "clock"}}This room is retired and read-only: nothing new can be posted.</p>{{else}}<form class="composer" method="post" action="{{.Action}}" enctype="multipart/form-data" data-composer data-room="{{.Room}}" data-thread="{{.ThreadID}}" data-send-key="{{.SendKey}}" data-send-key-touch="{{.SendKeyTouch}}">
+{{define "composer"}}{{if .Retired}}<p class="composer-retired" role="note">{{icon "clock"}}This room is retired and read-only: nothing new can be posted.</p>{{else}}<form class="composer" method="post" action="{{.Action}}" enctype="multipart/form-data" data-composer data-room="{{.Room}}" data-thread="{{.ThreadID}}" data-send-key="{{.SendKey}}" data-send-key-touch="{{.SendKeyTouch}}"{{if .Voice}} data-voice-lang="{{.VoiceLang}}"{{end}}>
     <input type="hidden" name="thread_id" value="{{.ThreadID}}">
     {{if .Error}}<p class="field-error composer-error" role="alert" data-composer-error>{{.Error}}</p>{{else}}<p class="field-error composer-error" role="alert" data-composer-error hidden></p>{{end}}
     <div class="composer-box">
@@ -138,7 +138,17 @@
       <textarea class="composer-input" id="{{.InputID}}" name="body" rows="1" enterkeyhint="enter" placeholder="{{.Placeholder}}" maxlength="40000">{{.Body}}</textarea>
       <div class="composer-bar">
         <label class="icon-btn" title="Attach files">{{icon "paperclip"}}<span class="sr-only">Attach files</span><input class="sr-only" type="file" name="files" multiple data-file-input></label>
-        {{if .Voice}}<span class="composer-voice" data-voice hidden><button class="icon-btn" type="button" title="Record a voice message" aria-pressed="false" data-voice-btn>{{icon "mic"}}<span class="sr-only">Record a voice message</span></button><label class="sr-only" for="{{.InputID}}-lang">Language spoken</label><select class="composer-voice-lang" id="{{.InputID}}-lang" title="Language spoken" autocomplete="off" data-voice-lang><option value="">Auto</option><option value="ko">한국어</option><option value="en">English</option></select><span class="composer-voice-status" role="status" data-voice-status></span></span>{{end}}
+        {{if .Voice}}<span class="composer-voice" data-voice hidden>
+          <button class="icon-btn" type="button" title="Record a voice message" aria-pressed="false" data-voice-btn><span class="icon-mic">{{icon "mic"}}</span><span class="icon-stop">{{icon "stop"}}</span><span class="sr-only" data-voice-btn-label>Record a voice message</span></button>
+          <button class="icon-btn" type="button" title="Discard recording" data-voice-cancel hidden>{{icon "x"}}<span class="sr-only">Discard recording</span></button>
+          <span class="voice-lang" data-voice-chip><span class="voice-lang-label" aria-hidden="true" data-voice-lang-label>Auto</span><label class="sr-only" for="{{.InputID}}-lang">Language spoken</label><select class="voice-lang-select" id="{{.InputID}}-lang" title="Language spoken" autocomplete="off" data-voice-lang>
+            <option value="auto">Auto</option>
+            <optgroup label="All languages" data-voice-all>{{range .Languages}}<option value="{{.Code}}" lang="{{.Code}}" data-native="{{.Native}}" data-english="{{.English}}">{{if eq .Native .English}}{{.Native}}{{else}}{{.Native}} · {{.English}}{{end}}</option>{{end}}</optgroup>
+          </select></span>
+          <span class="composer-voice-status" aria-hidden="true" data-voice-status></span>
+          <button class="btn btn-sm" type="button" data-voice-retry hidden>Try again</button>
+          <span class="sr-only" role="status" data-voice-live></span>
+        </span>{{end}}
         <span class="composer-hint hide-phone"><kbd>⌘</kbd><kbd>Return</kbd> to send</span>
         <button class="btn btn-primary" type="submit" data-send>{{icon "send"}}Send</button>
       </div>

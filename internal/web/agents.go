@@ -16,6 +16,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/api"
 	"github.com/Kolonnade/Agora/internal/authz"
 	"github.com/Kolonnade/Agora/internal/store"
+	"github.com/Kolonnade/Agora/internal/voice"
 )
 
 // Hosted agents: members backed by a coding-agent CLI. Every read and change
@@ -1380,6 +1381,10 @@ type profileData struct {
 	// Sessions are the viewer's own live sessions (0035), shown here whether
 	// or not they work in a room's repository.
 	Sessions []sessionChip
+	// Voice: the server has voice messages (0120), so the voice_language
+	// choice is shown, with Languages as its options.
+	Voice     bool
+	Languages []voice.Language
 }
 
 // detailsForm is the profile's Name and handle form.
@@ -1477,6 +1482,9 @@ func (u *UI) renderProfileWith(w http.ResponseWriter, r *http.Request, v *viewer
 	}
 	d.PushOn, d.PushKey = u.cfg.PushKey != "", u.cfg.PushKey
 	d.EmailOn = u.cfg.EmailOn
+	if u.cfg.Voice {
+		d.Voice, d.Languages = true, voice.ByEnglish()
+	}
 	if ls, err := u.st.SessionsOf(r.Context(), v.M.ID); err == nil {
 		for _, l := range ls {
 			d.Sessions = append(d.Sessions, chipOf(l, "", v.M.ID, time.Now()))

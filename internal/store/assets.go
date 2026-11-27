@@ -34,17 +34,20 @@ type Asset struct {
 	Variants    []Variant `json:"variants"`
 	Width       *int      `json:"width,omitempty"`
 	Height      *int      `json:"height,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
+	// Language is the language a voice clip was transcribed in, set when
+	// its uploader transcribes it (0120); empty when never transcribed.
+	Language  string    `json:"language,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
-const assetCols = `s.id, s.room_id, s.uploader_id, s.via_key_id, s.filename, s.content_type, s.sniffed_type, s.size, s.sha256, s.kind, s.status, s.variants, s.width, s.height, s.created_at`
+const assetCols = `s.id, s.room_id, s.uploader_id, s.via_key_id, s.filename, s.content_type, s.sniffed_type, s.size, s.sha256, s.kind, s.status, s.variants, s.width, s.height, s.language, s.created_at`
 
 func scanAssetWith(row pgx.Row, extra ...any) (Asset, error) {
 	var (
 		a  Asset
 		vb []byte
 	)
-	dst := append(extra, &a.ID, &a.RoomID, &a.UploaderID, &a.ViaKeyID, &a.Filename, &a.ContentType, &a.SniffedType, &a.Size, &a.SHA256, &a.Kind, &a.Status, &vb, &a.Width, &a.Height, &a.CreatedAt)
+	dst := append(extra, &a.ID, &a.RoomID, &a.UploaderID, &a.ViaKeyID, &a.Filename, &a.ContentType, &a.SniffedType, &a.Size, &a.SHA256, &a.Kind, &a.Status, &vb, &a.Width, &a.Height, &a.Language, &a.CreatedAt)
 	if err := row.Scan(dst...); err != nil {
 		return a, notFound(err)
 	}
@@ -65,6 +68,17 @@ func (s *Store) CreateAsset(ctx context.Context, roomID, uploaderID, keyID, file
 func (s *Store) Asset(ctx context.Context, id string) (Asset, error) {
 	return scanAssetWith(s.Pool.QueryRow(ctx, `SELECT `+assetCols+` FROM assets s JOIN rooms r ON r.id = s.room_id
 		WHERE s.id = $1 AND r.status = 'active'`, id))
+}
+
+// SetAssetLanguage records the language a voice clip was transcribed in, if
+// uploaderID uploaded it; anyone else's transcription leaves it alone. It
+// reports whether the asset changed.
+func (s *Store) SetAssetLanguage(ctx context.Context, assetID, uploaderID, lang string) (bool, error) {
+	tag, err := s.Pool.Exec(ctx, `UPDATE assets SET language = $3 WHERE id = $1 AND uploader_id = $2`, assetID, uploaderID, lang)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
 }
 
 // Ready is what an upload turned out to be.

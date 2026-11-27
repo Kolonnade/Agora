@@ -28,8 +28,10 @@ func Audio(contentType string) bool {
 var langCode = regexp.MustCompile(`^[a-z]{2}$`)
 
 // transcribe answers POST /api/v1/assets/{id}/transcribe {language}: the
-// text of an audio file in a room the caller can read. Nothing is stored;
-// the composer puts the text in the message box to check before sending.
+// text of an audio file in a room the caller can read. The text is not
+// stored; the composer puts it in the message box to check before sending.
+// When the caller uploaded the clip, the language it was transcribed in
+// (Earshot's, or the one asked for) is kept on the asset for its tag.
 func (a *API) transcribe(w http.ResponseWriter, r *http.Request) {
 	if a.cfg.Transcriber == nil {
 		writeErr(w, http.StatusNotImplemented, "voice_off", "voice messages are not set up on this server (EARSHOT_URL)")
@@ -85,6 +87,15 @@ func (a *API) transcribe(w http.ResponseWriter, r *http.Request) {
 	res, err := a.cfg.Transcriber.Transcribe(ctx, audio, as.Filename, assets.BaseType(as.ContentType), in.Language)
 	switch {
 	case err == nil:
+		lang := strings.ToLower(res.Language)
+		if lang == "" {
+			lang = in.Language
+		}
+		if lang != "" && langCode.MatchString(lang) {
+			if _, err := a.st.SetAssetLanguage(r.Context(), as.ID, principal(r).MemberID, lang); err != nil {
+				a.log.Warn("transcribe: language", "asset", as.ID, "err", err)
+			}
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"text": res.Text, "language": res.Language, "duration_s": res.DurationS})
 	case errors.Is(err, earshot.ErrNoSpeech):
 		writeErr(w, http.StatusUnprocessableEntity, "no_speech", "no speech was heard in the recording")

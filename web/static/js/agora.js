@@ -2145,6 +2145,9 @@
 
   // sendKeyWatchers re-read each composer's send key after prefs.updated.
   var sendKeyWatchers = [];
+  // voiceWatchers re-read each composer's voice language: after another
+  // composer of the same room picked one, or after prefs.updated (0120).
+  var voiceWatchers = [];
 
   function setupComposer(form) {
     var ta = $('textarea', form);
@@ -2277,9 +2280,12 @@
     });
     on(ta, 'input', function () {
       if (ta.value && cleared) { cleared = ''; showHint(''); }
+      if (voiceCtl) { voiceCtl.edited(); }
     });
 
     var transcribing = 0; // voice messages still being turned into text (0120)
+    var voiceCtl = null; // the voice controls, when the composer has them
+    var voiceBusy = false; // recording: nothing is sent until it stops
     function pending() {
       if (transcribing > 0) { return true; }
       for (var i = 0; i < uploads.length; i++) { if (uploads[i].state === 'uploading') { return true; } }
@@ -2290,21 +2296,28 @@
       filesBox.hidden = uploads.length === 0;
     }
 
+    // removeUpload takes a file off the message: its chip's ✕, or a voice
+    // clip with no speech in it (0120).
+    function removeUpload(up) {
+      if (up.state === 'removed') { return; }
+      if (up.xhr) { try { up.xhr.abort(); } catch (e) {} }
+      if (up.id) { api('DELETE', '/api/v1/assets/' + enc(up.id), null, function () {}); }
+      up.state = 'removed';
+      var i = uploads.indexOf(up);
+      if (i >= 0) { uploads.splice(i, 1); }
+      remove(up.el);
+      refreshFiles();
+      if (voiceCtl) { voiceCtl.removed(up); }
+      if (wantSend && !pending()) { submit(); }
+    }
+
     function addFile(file, onReady) {
       var type = typeOf(file);
       var up = { file: file, type: type, state: 'uploading', id: '', el: chip(file.name, type + ' · ' + humanSize(file.size) + ' · uploading') };
       uploads.push(up);
       filesBox.appendChild(up.el);
       refreshFiles();
-      on($('button', up.el), 'click', function () {
-        if (up.xhr) { try { up.xhr.abort(); } catch (e) {} }
-        if (up.id) { api('DELETE', '/api/v1/assets/' + enc(up.id), null, function () {}); }
-        up.state = 'removed';
-        uploads.splice(uploads.indexOf(up), 1);
-        remove(up.el);
-        refreshFiles();
-        if (wantSend && !pending()) { submit(); }
-      });
+      on($('button', up.el), 'click', function () { removeUpload(up); });
       function fail(msg) {
         up.state = 'failed';
         up.el.className = 'file-chip is-failed';
@@ -2361,43 +2374,163 @@
     // The microphone button records a clip, attaches it like any file, and
     // asks the server (Earshot) for its text, which lands in the box to
     // check before sending: people and agents then read it as a message.
+    // The language is the room's choice on this device, else the person's
+    // voice_language preference (form[data-voice-lang]), else Auto.
     var voice = $('[data-voice]', form);
     if (voice && hasFetch && window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-      setupVoice(voice);
+      voiceCtl = setupVoice(voice);
     }
     function setupVoice(box) {
       var btn = $('[data-voice-btn]', box);
-      var langSel = $('[data-voice-lang]', box);
+      var btnLabel = $('[data-voice-btn-label]', box);
+      var cancelBtn = $('[data-voice-cancel]', box);
+      var retryBtn = $('[data-voice-retry]', box);
+      var chipEl = $('[data-voice-chip]', box);
+      var chipLabel = $('[data-voice-lang-label]', box);
+      var langSel = $('select[data-voice-lang]', box);
+      var allGroup = $('[data-voice-all]', box);
       var status = $('[data-voice-status]', box);
+      var live = $('[data-voice-live]', box);
       var langKey = 'agora.voice-lang.' + formRoom;
+      var recentKey = 'agora.voice-lang.recent';
       var store = null;
       try { store = window.localStorage || null; } catch (e) {}
+      function load(k) { if (!store) { return ''; } try { return store.getItem(k) || ''; } catch (e) { return ''; } }
+      function save(k, v) { if (store) { try { store.setItem(k, v); } catch (e) {} } }
+      function known(code) {
+        if (code === 'auto') { return true; }
+        for (var i = 0; i < allGroup.children.length; i++) { if (allGroup.children[i].value === code) { return true; } }
+        return false;
+      }
+      function names(code) {
+        for (var i = 0; i < allGroup.children.length; i++) {
+          var o = allGroup.children[i];
+          if (o.value === code) { return { native: attr(o, 'data-native'), english: attr(o, 'data-english') }; }
+        }
+        var up = (code || '').toUpperCase();
+        return { native: up, english: up };
+      }
+      function pref() { var p = attr(form, 'data-voice-lang') || 'auto'; return known(p) ? p : 'auto'; }
+      // effectiveLang: the room's choice ('' from an older build is unset;
+      // 'auto' is a real choice), else the preference, else Auto.
+      function effectiveLang() {
+        var v = load(langKey);
+        return v && known(v) ? v : pref();
+      }
+      // The "Yours" group: the preference, this room's choice and the last
+      // three languages used on this device.
+      function buildYours() {
+        var old = $('[data-voice-yours]', langSel);
+        if (old) { remove(old); }
+        var codes = [];
+        var add = function (c) { if (c && c !== 'auto' && known(c) && codes.indexOf(c) < 0) { codes.push(c); } };
+        add(pref());
+        add(load(langKey));
+        each(load(recentKey).split(','), add);
+        if (!codes.length) { return; }
+        var g = d.createElement('optgroup');
+        g.label = 'Yours';
+        g.setAttribute('data-voice-yours', '');
+        each(codes, function (c) {
+          var o = d.createElement('option');
+          o.value = c;
+          o.lang = c;
+          text(o, names(c).native);
+          g.appendChild(o);
+        });
+        langSel.insertBefore(g, allGroup);
+      }
       // The remembered language is a setting, not unsaved input: make it
       // the select's default, so the tab still counts as idle for a reload
       // onto a new build (0080).
       function settle() { each(langSel.options, function (o) { o.defaultSelected = o.selected; }); }
-      if (store) {
-        try { langSel.value = store.getItem(langKey) || ''; } catch (e) {}
-      }
-      settle();
-      on(langSel, 'change', function () {
-        if (store) { try { store.setItem(langKey, langSel.value); } catch (e) {} }
+      function showLang(code) {
+        buildYours();
+        langSel.value = code;
+        if (langSel.value !== code) { langSel.value = 'auto'; }
         settle();
-      });
-      var maxMs = 5 * 60 * 1000;
-      var rec = null, stream = null, chunks = [], started = 0, tick = null;
-      box.hidden = false;
-
-      function setStatus(s) { text(status, s || ''); }
-      function clock() {
-        var s = Math.floor((Date.now() - started) / 1000);
-        setStatus('● ' + Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2));
-        if (Date.now() - started >= maxMs) { stop(); }
+        var auto = langSel.value === 'auto';
+        text(chipLabel, auto ? 'Auto' : names(langSel.value).native);
+        if (auto) { chipLabel.removeAttribute('lang'); } else { chipLabel.lang = langSel.value; }
       }
-      function recording(on_) {
-        btn.className = on_ ? 'icon-btn is-recording' : 'icon-btn';
-        btn.setAttribute('aria-pressed', on_ ? 'true' : 'false');
-        btn.title = on_ ? 'Stop recording' : 'Record a voice message';
+      function setLang(code, fromUser) {
+        showLang(code);
+        if (!fromUser) { return; }
+        save(langKey, code);
+        if (code !== 'auto') {
+          var rec_ = load(recentKey).split(',').filter(function (c) { return c && c !== code; });
+          rec_.unshift(code);
+          save(recentKey, rec_.slice(0, 3).join(','));
+          // The first language picked becomes the person's preference, so
+          // it is there on their other devices and rooms.
+          if (pref() === 'auto') {
+            each($$('form[data-composer][data-voice-lang]'), function (f) { f.setAttribute('data-voice-lang', code); });
+            api('PATCH', '/api/v1/me/prefs', { voice_language: code }, function () {});
+          }
+        }
+        buildYours();
+        settle();
+        each(voiceWatchers, function (w) { if (w.room === formRoom && w.form !== form) { w.refresh(); } });
+        if (state === 'review') { redo(); }
+      }
+      on(langSel, 'change', function () { setLang(langSel.value, true); });
+      voiceWatchers.push({ room: formRoom, form: form, refresh: function () { if (state !== 'recording') { showLang(effectiveLang()); } } });
+
+      var maxMs = 5 * 60 * 1000, warnMs = 4.5 * 60 * 1000;
+      var rec = null, stream = null, chunks = [], started = 0, tick = null;
+      var discarded = false, hitLimit = false;
+      var state = 'idle';
+      var job = null; // the clip being uploaded, transcribed or checked
+      box.hidden = false;
+      showLang(effectiveLang());
+
+      function say(s) {
+        // Cleared first, so the same sentence twice is still announced.
+        text(live, '');
+        if (s) { window.setTimeout(function () { text(live, s); }, 60); }
+      }
+      function setStatus(s, cls) {
+        status.className = 'composer-voice-status' + (cls ? ' ' + cls : '');
+        text(status, s || '');
+      }
+      // setState: idle | recording | uploading | transcribing | review | error.
+      function setState(name, detail) {
+        state = name;
+        detail = detail || {};
+        var recording = name === 'recording', busy = name === 'uploading' || name === 'transcribing';
+        btn.className = recording ? 'icon-btn is-recording' : 'icon-btn';
+        btn.setAttribute('aria-pressed', recording ? 'true' : 'false');
+        btn.title = recording ? 'Stop recording' : 'Record a voice message';
+        text(btnLabel, btn.title);
+        btn.disabled = busy;
+        chipEl.hidden = recording;
+        langSel.disabled = busy;
+        chipEl.className = 'voice-lang' + (busy ? ' is-disabled' : '');
+        cancelBtn.hidden = !recording;
+        retryBtn.hidden = !(name === 'error' && detail.retry);
+        voiceBusy = recording;
+        if (!sending) { sendBtn.disabled = recording; }
+        if (name === 'recording') {
+          setStatus('');
+        } else if (busy) {
+          // On a phone the Send label already says it while a send waits.
+          var s = name === 'uploading' ? (hitLimit ? 'Stopped at 5:00' : 'Uploading…') : 'Transcribing…';
+          setStatus(wantSend ? '' : s);
+        } else if (name === 'review') {
+          setStatus(detail.heard ? 'Heard as ' + detail.heard : 'Check the text');
+        } else {
+          setStatus('');
+        }
+        if (detail.say !== undefined) { say(detail.say); }
+      }
+      function clock() {
+        var ms = Date.now() - started;
+        var s = Math.floor(ms / 1000);
+        var t = Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2) + ' / 5:00';
+        status.className = 'composer-voice-status is-recording' + (ms >= warnMs ? ' is-near-limit' : '');
+        status.innerHTML = '<span class="voice-dot">●</span> ';
+        status.appendChild(d.createTextNode(t));
+        if (ms >= maxMs) { hitLimit = true; stop(); }
       }
       // Safari records MP4 (AAC); Chrome and Firefox record WebM (Opus).
       function pickType() {
@@ -2407,28 +2540,41 @@
         }
         return '';
       }
+      function failIdle(msg) {
+        setState('error');
+        showError(msg);
+        if (!d.activeElement || d.activeElement === d.body) { btn.focus(); }
+      }
       function start() {
         showError('');
+        if (job) { leaveReview(); }
         navigator.mediaDevices.getUserMedia({ audio: true }).then(function (s) {
           stream = s;
           chunks = [];
+          discarded = false;
+          hitLimit = false;
           var type = pickType();
           try {
             rec = type ? new window.MediaRecorder(s, { mimeType: type }) : new window.MediaRecorder(s);
           } catch (e) {
             release();
-            showError('This browser cannot record audio.');
+            failIdle('This browser cannot record audio.');
             return;
           }
           rec.ondataavailable = function (ev) { if (ev.data && ev.data.size) { chunks.push(ev.data); } };
           rec.onstop = finish;
           rec.start(1000);
           started = Date.now();
-          recording(true);
+          setState('recording', { say: 'Recording. Press the microphone again to stop.' });
           clock();
           tick = window.setInterval(clock, 500);
-        })['catch'](function () {
-          showError('Agora could not use the microphone. Allow microphone access for this site, then try again.');
+        })['catch'](function (e) {
+          var n = e && e.name;
+          if (n === 'NotFoundError' || n === 'OverconstrainedError' || n === 'DevicesNotFoundError') {
+            failIdle('No microphone was found.');
+          } else {
+            failIdle("Agora can't use the microphone. Allow microphone access for this site in the browser's settings, then press the microphone again.");
+          }
         });
       }
       function release() {
@@ -2438,62 +2584,161 @@
       function stop() {
         if (tick) { window.clearInterval(tick); tick = null; }
         if (rec && rec.state !== 'inactive') { rec.stop(); }
-        recording(false);
+      }
+      // cancel stops and throws the clip away: nothing is uploaded.
+      function cancel() {
+        if (!rec) { return; }
+        discarded = true;
+        stop();
       }
       function finish() {
         release();
         var type = ((rec && rec.mimeType) || chunks.length && chunks[0].type || 'audio/webm').split(';')[0];
+        var ms = Date.now() - started;
         rec = null;
-        if (!chunks.length) { setStatus(''); showError('Nothing was recorded.'); return; }
+        if (discarded) {
+          chunks = [];
+          discarded = false;
+          setState('idle', { say: 'Recording discarded.' });
+          btn.focus();
+          return;
+        }
+        if (!chunks.length || ms < 500) {
+          chunks = [];
+          failIdle('Nothing was recorded. Press the microphone, speak, then press it again.');
+          return;
+        }
         var blob = new window.Blob(chunks, { type: type });
         chunks = [];
         var ext = type === 'audio/mp4' ? 'm4a' : type === 'audio/ogg' ? 'ogg' : 'webm';
-        var d = new Date();
-        var name = 'voice-' + d.getFullYear() + ('0' + (d.getMonth() + 1)).slice(-2) + ('0' + d.getDate()).slice(-2) + '-' +
-          ('0' + d.getHours()).slice(-2) + ('0' + d.getMinutes()).slice(-2) + ('0' + d.getSeconds()).slice(-2) + '.' + ext;
+        var dt = new Date();
+        var name = 'voice-' + dt.getFullYear() + ('0' + (dt.getMonth() + 1)).slice(-2) + ('0' + dt.getDate()).slice(-2) + '-' +
+          ('0' + dt.getHours()).slice(-2) + ('0' + dt.getMinutes()).slice(-2) + ('0' + dt.getSeconds()).slice(-2) + '.' + ext;
         var file;
         try { file = new window.File([blob], name, { type: type }); } catch (e) { blob.name = name; file = blob; }
+        var j = { file: file, up: null, busy: true, inserted: '' };
+        job = j;
         transcribing++;
-        setStatus('Transcribing…');
-        addFile(file, transcribe);
-        // An upload that fails never calls transcribe: stop waiting for it.
+        setState('uploading', { say: hitLimit ? 'Recording stopped at the 5 minute limit.' : 'Recording stopped. Uploading.' });
+        addFile(file, function (up) { j.up = up; transcribe(j); });
+        // An upload that fails or is removed never calls transcribe.
         window.setTimeout(function check() {
+          if (j.up) { return; }
           var up = null;
           for (var i = 0; i < uploads.length; i++) { if (uploads[i].file === file) { up = uploads[i]; } }
-          if (!up || up.state === 'failed' || up.state === 'removed') { done(); return; }
-          if (up.state === 'uploading') { window.setTimeout(check, 500); }
+          if (!up || up.state === 'failed' || up.state === 'removed') {
+            endJob(j);
+            if (job === j) { job = null; setState('idle'); }
+            return;
+          }
+          window.setTimeout(check, 500);
         }, 500);
-        var finished = false;
-        function done() {
-          if (finished) { return; }
-          finished = true;
-          transcribing--;
-          if (transcribing === 0) { setStatus(''); }
-          if (wantSend && !pending()) { submit(); }
-        }
-        function transcribe(up) {
-          api('POST', '/api/v1/assets/' + enc(up.id) + '/transcribe', { language: langSel.value }, function (err, data) {
-            if (!finished) {
-              if (err) {
-                showError((err.message || 'The recording was not transcribed.') + ' The recording is still attached.');
-              } else if (data && data.text) {
-                var cur = ta.value.replace(/\s+$/, '');
-                ta.value = cur ? cur + '\n' + data.text : data.text;
-                grow();
-                if (draft) { draftSet(draft, ta.value); }
-              }
+      }
+      function endJob(j) {
+        if (!j.busy) { return; }
+        j.busy = false;
+        transcribing--;
+      }
+      // Errors cancel a queued send: nothing goes out without its text.
+      function dropSend() {
+        if (!wantSend) { return; }
+        wantSend = false;
+        text(sendBtn.lastChild, 'Send');
+      }
+      function transcribe(j) {
+        if (!j.busy) { j.busy = true; transcribing++; }
+        var lang = effectiveLang();
+        showError('');
+        setState('transcribing', { say: 'Transcribing.' });
+        api('POST', '/api/v1/assets/' + enc(j.up.id) + '/transcribe', { language: lang === 'auto' ? '' : lang }, function (err, data, code) {
+          endJob(j);
+          if (job !== j || j.up.state === 'removed') { if (wantSend && !pending()) { submit(); } return; }
+          var ecode = data && data.error && data.error.code;
+          if (!err && data && data.text) {
+            var cur = ta.value.replace(/\s+$/, '');
+            var next = cur ? cur + '\n' + data.text : data.text;
+            j.inserted = next.slice(cur.length);
+            ta.value = next;
+            grow();
+            if (draft) { draftSet(draft, ta.value); }
+            var heard = '', heardEn = '';
+            if (lang === 'auto' && data.language) { heard = names(data.language).native; heardEn = names(data.language).english; }
+            setState('review', { heard: heard, say: 'Transcript added to the message.' + (heardEn ? ' Heard as ' + heardEn + '.' : '') + ' Check it, then send.' });
+            var a = d.activeElement;
+            if (!touch && (!a || a === d.body || a === btn)) {
+              ta.focus();
+              try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (e) {}
             }
-            done();
-          });
-        }
+            if (wantSend && !pending()) { submit(); }
+            return;
+          }
+          dropSend();
+          if (!err) {
+            job = null;
+            failIdle('No text came back. The recording is still attached.');
+          } else if (ecode === 'no_speech') {
+            job = null;
+            removeUpload(j.up);
+            failIdle('No speech was heard, so nothing was added. Try again, closer to the microphone.');
+          } else if (ecode === 'too_large' || code === 413) {
+            job = null;
+            failIdle('The recording is too long to transcribe. It is still attached.');
+          } else if (ecode === 'unsupported_media' || code === 415) {
+            job = null;
+            failIdle("The recording's format could not be read. It is still attached.");
+          } else if (!code || code === 501 || code === 502 || code === 503 || code === 504 || ecode === 'voice_unavailable' || ecode === 'voice_off') {
+            setState('error', { retry: true });
+            showError('Transcription is unavailable right now. The recording is still attached: try again, or send it as it is.');
+            if (!d.activeElement || d.activeElement === d.body) { btn.focus(); }
+          } else {
+            job = null;
+            failIdle((err.message || 'The recording was not transcribed.') + ' The recording is still attached.');
+          }
+        });
+      }
+      // redo transcribes the same clip again in the newly chosen language,
+      // replacing the inserted text, if it is still untouched.
+      function redo() {
+        var j = job;
+        if (!j || !j.up || !j.inserted) { return; }
+        var v = ta.value;
+        if (v.slice(v.length - j.inserted.length) !== j.inserted) { leaveReview(); return; }
+        ta.value = v.slice(0, v.length - j.inserted.length);
+        j.inserted = '';
+        grow();
+        if (draft) { draftSet(draft, ta.value); }
+        transcribe(j);
+      }
+      function leaveReview() {
+        job = null;
+        if (state === 'review' || state === 'error') { setState('idle'); }
       }
       on(btn, 'click', function () {
-        if (rec) { stop(); } else { start(); }
+        if (rec) { stop(); } else if (!btn.disabled) { start(); }
       });
+      on(cancelBtn, 'click', cancel);
+      on(retryBtn, 'click', function () {
+        if (job && job.up && job.up.state === 'ready') { transcribe(job); } else { leaveReview(); }
+      });
+      // Escape anywhere in the composer discards a recording (before the
+      // box's own Escape, which clears the text).
+      form.addEventListener('keydown', function (e) {
+        if (!rec || !(e.key === 'Escape' || e.key === 'Esc' || e.keyCode === 27)) { return; }
+        e.preventDefault();
+        e.stopPropagation();
+        cancel();
+      }, true);
+      return {
+        // edited: the person changed the text, so it is checked.
+        edited: function () { if (state === 'review') { job = null; setState('idle'); } },
+        removed: function (up) { if (job && job.up === up) { job = null; if (state !== 'recording') { setState('idle'); } } },
+        sent: function () { if (state === 'review' || state === 'error') { leaveReview(); } },
+        waiting: function () { if (state === 'uploading' || state === 'transcribing') { setStatus(''); } }
+      };
     }
 
     function submit() {
-      if (sending) { return; }
+      if (sending || voiceBusy) { return; }
       var body = ta.value.replace(/\s+$/, '');
       var ids = [];
       for (var i = 0; i < uploads.length; i++) {
@@ -2503,6 +2748,7 @@
       if (pending()) {
         wantSend = true;
         text(sendBtn.lastChild, transcribing > 0 ? 'Transcribing…' : 'Uploading…');
+        if (voiceCtl) { voiceCtl.waiting(); }
         return;
       }
       wantSend = false;
@@ -2528,6 +2774,7 @@
         each(uploads, function (u) { remove(u.el); });
         uploads = [];
         refreshFiles();
+        if (voiceCtl) { voiceCtl.sent(); }
         var msg = data && data.message;
         if (msg && formRoom === room) {
           var list = formThread ? threadList : mainList;
@@ -3458,8 +3705,10 @@
           each($$('form[data-composer]'), function (f) {
             if (data.prefs.send_key) { f.setAttribute('data-send-key', data.prefs.send_key); }
             if (data.prefs.send_key_touch) { f.setAttribute('data-send-key-touch', data.prefs.send_key_touch); }
+            if (data.prefs.voice_language && f.hasAttribute('data-voice-lang')) { f.setAttribute('data-voice-lang', data.prefs.voice_language); }
           });
           each(sendKeyWatchers, function (fn) { fn(); });
+          each(voiceWatchers, function (w) { w.refresh(); });
           applyTheme(data.prefs.theme, data.prefs.appearance);
           applyAgentsView(data.prefs.agents_view);
         }

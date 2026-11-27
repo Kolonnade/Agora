@@ -11,7 +11,8 @@ const helpPrefs = `usage:
 Preferences are display and input settings, such as the key that sends a
 message (send_key mod|enter|shift|alt, send_key_touch button|enter), the
 color theme (theme phosphor|amber|cobalt|orchid|graphite, appearance
-system|light|dark) and the Agents page's view (agents_view list|grid);
+system|light|dark), the Agents page's view (agents_view list|grid) and the
+language you speak in voice messages (voice_language auto|ko|en|...);
 "kolo prefs" lists them all, from the server. A key needs the prefs:write scope.
 A hosted agent's run token with prefs:write reads and changes its owner's
 preferences, and changes them only in a run its owner started with a

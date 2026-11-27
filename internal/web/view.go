@@ -17,6 +17,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/mention"
 	"github.com/Kolonnade/Agora/internal/shortid"
 	"github.com/Kolonnade/Agora/internal/store"
+	"github.com/Kolonnade/Agora/internal/voice"
 )
 
 // --- sidebar ---
@@ -494,6 +495,9 @@ type imageView struct {
 type fileView struct {
 	Href, Name, Meta string
 	Audio            bool // a voice message: shown with a player (0120)
+	// Lang is the language a voice clip was transcribed in (0120), with
+	// its native and English names for the tag; empty when it never was.
+	Lang, LangName, LangEnglish string
 }
 
 type taskView struct {
@@ -831,7 +835,12 @@ func (b *msgBuilder) attachment(mv *msgView, a store.Asset) {
 			return
 		}
 	}
-	mv.Files = append(mv.Files, fileView{Href: href, Name: a.Filename, Meta: meta, Audio: api.Audio(a.ContentType)})
+	fv := fileView{Href: href, Name: a.Filename, Meta: meta, Audio: api.Audio(a.ContentType)}
+	if fv.Audio && a.Language != "" {
+		fv.Lang = a.Language
+		fv.LangName, fv.LangEnglish = voice.Name(a.Language)
+	}
+	mv.Files = append(mv.Files, fv)
 }
 
 // taskView shows a task. Its link opens its thread in the room it was
