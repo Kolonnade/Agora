@@ -228,7 +228,8 @@ func (a *API) createRoom(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, "storage_unavailable", "could not create the room's storage; try again")
 		return
 	}
-	rm, err := a.st.CreateRoom(r.Context(), id, p.MemberID, strings.TrimSpace(in.Name), strings.TrimSpace(in.Topic), bkt)
+	// A hosted agent's room belongs to its owner (0121).
+	rm, err := a.st.CreateRoomAs(r.Context(), id, p.Person(), p.MemberID, strings.TrimSpace(in.Name), strings.TrimSpace(in.Topic), bkt)
 	if err != nil {
 		a.fail(w, r, err)
 		return

@@ -52,7 +52,12 @@ type Room struct {
 // Retired reports whether the room is retired (read-only).
 func (r Room) Retired() bool { return r.RetiredAt != nil }
 
-const roomCols = `r.id, r.slug, r.name, r.topic, r.owner_id, r.bucket, r.status, r.last_seq, r.bytes_used, r.created_at, rm.role, rm.last_read_seq,
+// effectiveRoleSQL is a member's role in a room (rm, of rooms r): the
+// agent that created a room its owner owns acts as owner there too (0121),
+// so it can still manage the room it made. Its stored role is member.
+const effectiveRoleSQL = `CASE WHEN rm.role <> 'owner' AND r.created_by = rm.member_id AND r.created_by <> r.owner_id THEN 'owner' ELSE rm.role END`
+
+const roomCols = `r.id, r.slug, r.name, r.topic, r.owner_id, r.bucket, r.status, r.last_seq, r.bytes_used, r.created_at, `+effectiveRoleSQL+`, rm.last_read_seq,
 	r.agent_hops, r.agent_budget, r.route_agent_messages, r.agent_hops_check, r.team_id, (SELECT slug FROM teams WHERE id = r.team_id),
 	(SELECT handle FROM members WHERE id = r.opened_by),
 	r.retired_at, (SELECT handle FROM members WHERE id = r.retired_by),
@@ -74,11 +79,31 @@ func scanRoom(row pgx.Row) (Room, error) {
 // CreateRoom creates a room owned by memberID. The id is chosen by the caller,
 // because the room's bucket is named from it and created first.
 func (s *Store) CreateRoom(ctx context.Context, roomID, memberID, name, topic, bucket string) (Room, error) {
+	return s.CreateRoomAs(ctx, roomID, memberID, memberID, name, topic, bucket)
+}
+
+// CreateRoomAs creates a room owned by ownerID and made by memberID: a
+// hosted agent's room belongs to its owner (0121), and the agent joins it
+// as a member that keeps owner rights there (created_by). The room is
+// returned as memberID sees it.
+func (s *Store) CreateRoomAs(ctx context.Context, roomID, ownerID, memberID, name, topic, bucket string) (Room, error) {
 	var r Room
 	err := s.tx(ctx, func(tx pgx.Tx) error {
-		id, err := insertRoom(ctx, tx, roomID, memberID, name, topic, bucket)
+		id, err := insertRoom(ctx, tx, roomID, ownerID, name, topic, bucket)
 		if err != nil {
 			return err
+		}
+		if memberID != ownerID {
+			if _, err := tx.Exec(ctx, `UPDATE rooms SET created_by = $2 WHERE id = $1`, id, memberID); err != nil {
+				return err
+			}
+			fid, err := groundFloorTx(ctx, tx, memberID)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO room_members (room_id, member_id, role, floor_id) VALUES ($1, $2, 'member', $3)`, id, memberID, fid); err != nil {
+				return err
+			}
 		}
 		r, err = scanRoom(tx.QueryRow(ctx, `SELECT `+roomCols+` FROM rooms r JOIN room_members rm ON rm.room_id = r.id AND rm.member_id = $2 WHERE r.id = $1`, id, memberID))
 		if err != nil {

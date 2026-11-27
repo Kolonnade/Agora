@@ -45,6 +45,8 @@ Both store only a hash of the code. A sign-up invite's link is shown once, when 
 | Valid for (`days`) | 1–365, default 7 | 1–30, default 7 |
 | Room | one they own | one they own |
 
+A room one of your hosted agents creates is yours: you own it, so it is in the list (0121).
+
 ## Pages and API
 
 - **Settings → Invites** (`/settings/invites`): your invites (note, room, uses, expiry, revoke) and the form for a new one.
