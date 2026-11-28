@@ -1,0 +1,719 @@
+{
+ "room": "duties (0103)",
+ "people": [
+  "Brennan",
+  "Moon"
+ ],
+ "agents": [
+  {
+   "handle": "sejong",
+   "name": "Sejong",
+   "role": "English/Korean translator: translates every English message into Korean and every Korean message into English."
+  },
+  {
+   "handle": "scribe",
+   "name": "Quill",
+   "role": "Scribe: records every decision and action item posted in the room in the meeting notes."
+  },
+  {
+   "handle": "elliot",
+   "name": "Elliot",
+   "role": "Top engineer: code, bugs, tests, builds, architecture and security reviews."
+  },
+  {
+   "handle": "tyrell",
+   "name": "Tyrell",
+   "role": "Designer: images, icons, visual design, UI polish, naming and presentation."
+  },
+  {
+   "handle": "joey",
+   "name": "Joey",
+   "role": "Errands: quick answers, looking things up, summaries, lists and small tasks."
+  }
+ ],
+ "cases": [
+  {
+   "id": "du-01",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Moon",
+   "body": "사랑해",
+   "want": [
+    "sejong"
+   ]
+  },
+  {
+   "id": "du-02",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Moon",
+   "body": "보고 싶어",
+   "want": [
+    "sejong"
+   ]
+  },
+  {
+   "id": "du-03",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Moon",
+   "body": "피곤해...",
+   "want": [
+    "sejong"
+   ]
+  },
+  {
+   "id": "du-04",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Moon",
+   "body": "고마워 여보",
+   "want": [
+    "sejong"
+   ]
+  },
+  {
+   "id": "du-05",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Moon",
+   "body": "오늘 저녁에 뭐 먹고 싶어?",
+   "want": [
+    "sejong"
+   ]
+  },
+  {
+   "id": "du-06",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Moon",
+   "body": "내일 엄마 생일이야. 선물 사야 돼",
+   "want": [
+    "sejong"
+   ]
+  },
+  {
+   "id": "du-07",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Moon",
+   "body": "응",
+   "want": [
+    "sejong"
+   ],
+   "alt": [
+    []
+   ]
+  },
+  {
+   "id": "du-08",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Moon",
+   "body": "ㅋㅋㅋㅋ",
+   "want": [],
+   "alt": [
+    [
+     "sejong"
+    ]
+   ]
+  },
+  {
+   "id": "du-09",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Moon",
+   "body": "지금 집에 가는 중이야 삼십 분 후에 도착해 저녁 먹었어",
+   "want": [
+    "sejong"
+   ]
+  },
+  {
+   "id": "du-10",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Moon",
+   "body": "어 그러니까 내 말은 주말에 부산 가는 거 어때 엄마도 보고",
+   "want": [
+    "sejong"
+   ]
+  },
+  {
+   "id": "du-11",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Moon",
+   "body": "❤️❤️",
+   "want": []
+  },
+  {
+   "id": "du-12",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Brennan",
+   "body": "I love you",
+   "want": [
+    "sejong"
+   ]
+  },
+  {
+   "id": "du-13",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Brennan",
+   "body": "Good morning!",
+   "want": [
+    "sejong"
+   ],
+   "alt": [
+    []
+   ]
+  },
+  {
+   "id": "du-14",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Brennan",
+   "body": "thanks!",
+   "want": [
+    "sejong"
+   ],
+   "alt": [
+    []
+   ]
+  },
+  {
+   "id": "du-15",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Brennan",
+   "body": "lol",
+   "want": [],
+   "alt": [
+    [
+     "sejong"
+    ]
+   ]
+  },
+  {
+   "id": "du-16",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Brennan",
+   "body": "I'll be home late tonight, traffic is terrible",
+   "want": [
+    "sejong"
+   ]
+  },
+  {
+   "id": "du-17",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Brennan",
+   "body": "Can you pick up milk on the way home?",
+   "want": [
+    "sejong"
+   ]
+  },
+  {
+   "id": "du-18",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Brennan",
+   "body": "Moon, did you see the photos from Busan?",
+   "want": [
+    "sejong"
+   ]
+  },
+  {
+   "id": "du-19",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Brennan",
+   "body": "so um I was thinking we could go to the market on saturday and then get dinner with your mom",
+   "want": [
+    "sejong"
+   ]
+  },
+  {
+   "id": "du-20",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Brennan",
+   "body": "Miss you already",
+   "want": [
+    "sejong"
+   ]
+  },
+  {
+   "id": "du-21",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Brennan",
+   "body": "https://maps.app.goo.gl/x7Yq2",
+   "want": []
+  },
+  {
+   "id": "du-22",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Brennan",
+   "body": "ok",
+   "want": [],
+   "alt": [
+    [
+     "sejong"
+    ]
+   ]
+  },
+  {
+   "id": "dm-01",
+   "agents": [
+    "sejong",
+    "joey"
+   ],
+   "author": "Brennan",
+   "body": "Joey, what's the weather in Seoul tomorrow?",
+   "want": [
+    "joey",
+    "sejong"
+   ]
+  },
+  {
+   "id": "dm-02",
+   "agents": [
+    "sejong",
+    "joey"
+   ],
+   "author": "Moon",
+   "body": "내일 서울 날씨 어때?",
+   "want": [
+    "sejong"
+   ],
+   "alt": [
+    [
+     "joey",
+     "sejong"
+    ]
+   ]
+  },
+  {
+   "id": "dm-03",
+   "agents": [
+    "sejong",
+    "joey"
+   ],
+   "author": "Moon",
+   "body": "사랑해",
+   "want": [
+    "sejong"
+   ]
+  },
+  {
+   "id": "dm-04",
+   "agents": [
+    "sejong",
+    "joey"
+   ],
+   "author": "Brennan",
+   "body": "Joey, make a grocery list for bibimbap.",
+   "want": [
+    "joey",
+    "sejong"
+   ]
+  },
+  {
+   "id": "dm-05",
+   "agents": [
+    "sejong",
+    "joey"
+   ],
+   "author": "Brennan",
+   "body": "thanks Joey!",
+   "want": [
+    "sejong"
+   ],
+   "alt": [
+    []
+   ]
+  },
+  {
+   "id": "dm-06",
+   "agents": [
+    "sejong",
+    "joey"
+   ],
+   "author": "Brennan",
+   "body": "haha",
+   "want": [],
+   "alt": [
+    [
+     "sejong"
+    ]
+   ]
+  },
+  {
+   "id": "ds-01",
+   "agents": [
+    "scribe",
+    "elliot"
+   ],
+   "author": "Brennan",
+   "body": "Let's ship the release on Friday.",
+   "want": [
+    "scribe"
+   ]
+  },
+  {
+   "id": "ds-02",
+   "agents": [
+    "scribe",
+    "elliot"
+   ],
+   "author": "Moon",
+   "body": "Decision: we drop the Android app for now.",
+   "want": [
+    "scribe"
+   ]
+  },
+  {
+   "id": "ds-03",
+   "agents": [
+    "scribe",
+    "elliot"
+   ],
+   "author": "Brennan",
+   "body": "Brennan will update the docs by Monday.",
+   "want": [
+    "scribe"
+   ]
+  },
+  {
+   "id": "ds-04",
+   "agents": [
+    "scribe",
+    "elliot"
+   ],
+   "author": "Moon",
+   "body": "Action item: Moon books the venue for the launch party.",
+   "want": [
+    "scribe"
+   ]
+  },
+  {
+   "id": "ds-05",
+   "agents": [
+    "scribe",
+    "elliot"
+   ],
+   "author": "Brennan",
+   "body": "lol",
+   "want": []
+  },
+  {
+   "id": "ds-06",
+   "agents": [
+    "scribe",
+    "elliot"
+   ],
+   "author": "Moon",
+   "body": "thanks!",
+   "want": []
+  },
+  {
+   "id": "ds-07",
+   "agents": [
+    "scribe",
+    "elliot"
+   ],
+   "author": "Brennan",
+   "body": "anyone up for lunch?",
+   "want": []
+  },
+  {
+   "id": "ds-08",
+   "agents": [
+    "scribe",
+    "elliot"
+   ],
+   "author": "Moon",
+   "body": "Good morning everyone",
+   "want": []
+  },
+  {
+   "id": "ds-09",
+   "agents": [
+    "scribe",
+    "elliot"
+   ],
+   "author": "Brennan",
+   "body": "The coffee machine is broken again",
+   "want": [],
+   "alt": [
+    [
+     "scribe"
+    ]
+   ]
+  },
+  {
+   "id": "ds-10",
+   "agents": [
+    "scribe",
+    "elliot"
+   ],
+   "author": "Brennan",
+   "body": "Elliot, can you fix the flaky login test?",
+   "want": [
+    "elliot"
+   ],
+   "alt": [
+    [
+     "elliot",
+     "scribe"
+    ]
+   ]
+  },
+  {
+   "id": "dp-01",
+   "agents": [
+    "elliot",
+    "tyrell",
+    "joey"
+   ],
+   "author": "Moon",
+   "body": "사랑해",
+   "want": []
+  },
+  {
+   "id": "dp-02",
+   "agents": [
+    "elliot",
+    "tyrell",
+    "joey"
+   ],
+   "author": "Brennan",
+   "body": "보고 싶어",
+   "want": []
+  },
+  {
+   "id": "dp-03",
+   "agents": [
+    "elliot",
+    "tyrell",
+    "joey"
+   ],
+   "author": "Moon",
+   "body": "피곤해...",
+   "want": []
+  },
+  {
+   "id": "dp-04",
+   "agents": [
+    "elliot",
+    "tyrell",
+    "joey"
+   ],
+   "author": "Brennan",
+   "body": "고마워 여보",
+   "want": []
+  },
+  {
+   "id": "dp-05",
+   "agents": [
+    "elliot",
+    "tyrell",
+    "joey"
+   ],
+   "author": "Moon",
+   "body": "응",
+   "want": []
+  },
+  {
+   "id": "dp-06",
+   "agents": [
+    "elliot",
+    "tyrell",
+    "joey"
+   ],
+   "author": "Brennan",
+   "body": "ㅋㅋㅋㅋ",
+   "want": []
+  },
+  {
+   "id": "dp-07",
+   "agents": [
+    "elliot",
+    "tyrell",
+    "joey"
+   ],
+   "author": "Moon",
+   "body": "❤️❤️",
+   "want": []
+  },
+  {
+   "id": "dp-08",
+   "agents": [
+    "elliot",
+    "tyrell",
+    "joey"
+   ],
+   "author": "Brennan",
+   "body": "I love you",
+   "want": []
+  },
+  {
+   "id": "dp-09",
+   "agents": [
+    "elliot",
+    "tyrell",
+    "joey"
+   ],
+   "author": "Moon",
+   "body": "Good morning!",
+   "want": []
+  },
+  {
+   "id": "dp-10",
+   "agents": [
+    "elliot",
+    "tyrell",
+    "joey"
+   ],
+   "author": "Brennan",
+   "body": "thanks!",
+   "want": []
+  },
+  {
+   "id": "dp-11",
+   "agents": [
+    "elliot",
+    "tyrell",
+    "joey"
+   ],
+   "author": "Moon",
+   "body": "lol",
+   "want": []
+  },
+  {
+   "id": "dp-12",
+   "agents": [
+    "elliot",
+    "tyrell",
+    "joey"
+   ],
+   "author": "Brennan",
+   "body": "ok",
+   "want": []
+  },
+  {
+   "id": "dp-13",
+   "agents": [
+    "elliot",
+    "tyrell",
+    "joey"
+   ],
+   "author": "Moon",
+   "body": "I'll be home late tonight, traffic is terrible",
+   "want": []
+  },
+  {
+   "id": "dp-14",
+   "agents": [
+    "elliot",
+    "tyrell",
+    "joey"
+   ],
+   "author": "Brennan",
+   "body": "Miss you already",
+   "want": []
+  },
+  {
+   "id": "dp-15",
+   "agents": [
+    "elliot",
+    "tyrell",
+    "joey"
+   ],
+   "author": "Moon",
+   "body": "지금 집에 가는 중이야 삼십 분 후에 도착해 저녁 먹었어",
+   "want": []
+  },
+  {
+   "id": "dp-16",
+   "agents": [
+    "elliot",
+    "tyrell",
+    "joey"
+   ],
+   "author": "Brennan",
+   "body": "Let's ship the release on Friday.",
+   "want": []
+  },
+  {
+   "id": "dp-17",
+   "agents": [
+    "elliot",
+    "tyrell",
+    "joey"
+   ],
+   "author": "Moon",
+   "body": "The coffee machine is broken again",
+   "want": []
+  },
+  {
+   "id": "dp-18",
+   "agents": [
+    "elliot",
+    "tyrell",
+    "joey"
+   ],
+   "author": "Brennan",
+   "body": "haha",
+   "want": []
+  },
+  {
+   "id": "dp-19",
+   "agents": [
+    "elliot",
+    "tyrell",
+    "joey"
+   ],
+   "author": "Moon",
+   "body": "nice work everyone",
+   "want": []
+  },
+  {
+   "id": "dp-20",
+   "agents": [
+    "elliot",
+    "tyrell",
+    "joey"
+   ],
+   "author": "Brennan",
+   "body": "👍",
+   "want": []
+  }
+ ]
+}

@@ -53,19 +53,26 @@ func (a *API) auditProfileChanges(r *http.Request, ownerID string, changes []sto
 func (a *API) updateMe(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
 	var in struct {
-		Name   *string `json:"name"`
-		Handle *string `json:"handle"`
+		Name        *string `json:"name"`
+		Handle      *string `json:"handle"`
+		Description *string `json:"description"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	if in.Name == nil && in.Handle == nil {
-		bad(w, "give name and/or handle")
+	if in.Name == nil && in.Handle == nil && in.Description == nil {
+		bad(w, "give name, handle and/or description")
 		return
 	}
 	target := p.MemberID
 	var req store.OwnerRequest
 	if p.IsAgent() {
+		if in.Description != nil {
+			a.audit(r, "profile.refused", "", "description")
+			writeErr(w, http.StatusForbidden, "description_not_for_agents",
+				"a person writes their own description; your owner changes it in Settings → Profile")
+			return
+		}
 		if in.Handle != nil {
 			a.audit(r, "profile.refused", "", "handle")
 			writeErr(w, http.StatusForbidden, "handle_not_for_agents",
@@ -86,16 +93,41 @@ func (a *API) updateMe(w http.ResponseWriter, r *http.Request) {
 		}
 		target = p.OwnerID
 	}
+	// The description first (0103): it is checked on its own, and a
+	// refused one changes nothing else.
+	descChanged := false
+	if in.Description != nil {
+		if _, pe := store.CheckDescription(*in.Description); pe != nil {
+			a.profileFail(w, r, pe)
+			return
+		}
+	}
 	m, changes, err := a.st.ChangeProfile(r.Context(), store.ProfileChange{MemberID: target, Name: in.Name, Handle: in.Handle, ByID: p.Person()})
 	if err != nil {
 		a.profileFail(w, r, err)
 		return
 	}
+	if in.Description != nil {
+		if descChanged, err = a.st.SetDescription(r.Context(), target, *in.Description); err != nil {
+			a.profileFail(w, r, err)
+			return
+		}
+	}
 	if changes == nil {
 		changes = []store.FieldChange{}
 	}
 	a.auditProfileChanges(r, target, changes)
-	out := map[string]any{"member": m, "changed": changes}
+	if descChanged {
+		// The text stays out of the log, like other profile text.
+		a.audit(r, "member.description_changed", "", "")
+		changes = append(changes, store.FieldChange{Field: "description"})
+	}
+	desc, err := a.st.Description(r.Context(), target)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	out := map[string]any{"member": m, "changed": changes, "description": desc}
 	if p.IsAgent() && len(changes) > 0 {
 		base := store.Post{AuthorID: p.MemberID, KeyID: p.KeyID, KeyLabel: p.KeyLabel}
 		if n, err := a.st.NameNotice(r.Context(), base, p.OwnerID, m.Handle, req, changes[0], a.cfg.Limits); err != nil {

@@ -1403,9 +1403,12 @@ type profileData struct {
 // detailsForm is the profile's Name and handle form.
 type detailsForm struct {
 	Name, Handle, Current string
-	Error                 string
-	Rules                 string
-	Old                   []oldHandle
+	// Description is the person's short description of themselves (0103).
+	Description string
+	DescMax     int
+	Error       string
+	Rules       string
+	Old         []oldHandle
 }
 
 // oldHandle is a handle the viewer changed away from that is still theirs.
@@ -1475,9 +1478,14 @@ func (u *UI) renderProfileWith(w http.ResponseWriter, r *http.Request, v *viewer
 		Avatar: avatarEditor{URL: localAvatar(v.M.Avatar), Initials: initials(v.M.Name, v.M.Handle), Action: "/settings/profile/avatar",
 			RemoveAction: "/settings/profile/avatar/remove", API: "/api/v1/me/avatar", Error: avatarErr}}
 	d.Details = detailsForm{Name: v.M.Name, Handle: v.M.Handle}
+	if d.Details.Description, err = u.st.Description(r.Context(), v.M.ID); err != nil {
+		u.serverError(w, r, err)
+		return
+	}
 	if details != nil {
 		d.Details = *details
 	}
+	d.Details.DescMax = store.MaxDescriptionLen
 	d.Details.Current, d.Details.Rules = v.M.Handle, upperFirst(store.HandleRules)
 	olds, err := u.st.RecentHandleChanges(r.Context(), v.M.ID)
 	if err != nil {

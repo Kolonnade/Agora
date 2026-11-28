@@ -1216,6 +1216,12 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .mention-item.is-active { background: var(--accent-subtle); }
 .mention-item-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .mention-item-handle { color: var(--text-muted); font-family: var(--font-mono); font-size: var(--fs-sm); white-space: nowrap; }
+.mention-item-desc { color: var(--text-faint); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* A person System 1 found a message asks for (0103), offered to its author only. */
+.mention-suggest { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: var(--space-1) 0 0; padding: 6px var(--space-3);
+  border: 1px dashed var(--border); border-radius: var(--radius, 8px); font-size: var(--fs-sm); color: var(--text-muted); max-width: 100%; }
+.mention-suggest-who { min-width: 0; overflow-wrap: anywhere; }
+.mention-suggest-desc { color: var(--text-faint); }
 .composer-files { display: flex; flex-wrap: wrap; padding: var(--space-2) var(--space-2) 0; }
 .composer-files > * { margin: 0 var(--space-2) var(--space-2) 0; }
 .composer-input { display: block; width: 100%; min-height: 40px; max-height: 40vh; padding: 10px var(--space-3) var(--space-1); border: 0; border-radius: var(--radius-lg); background: transparent; color: var(--text); font-family: var(--font); font-size: var(--fs-base); line-height: var(--lh); resize: none; -webkit-appearance: none; appearance: none; }
@@ -2208,6 +2214,8 @@ a.artifact-card:hover { border-color: var(--border-strong); background: var(--bg
 .members-peek-head:first-child { margin-top: 0; }
 .members-peek-row { display: flex; gap: var(--space-2); align-items: center; padding: 4px var(--space-3); font-size: var(--fs-sm); }
 .members-peek-name { min-width: 0; color: var(--text); }
+.members-peek-who { display: flex; flex-direction: column; min-width: 0; }
+.members-peek-desc { min-width: 0; color: var(--text-muted); font-size: var(--fs-xs); }
 .members-peek-meta { min-width: 0; margin-left: auto; color: var(--text-faint); font-size: var(--fs-sm); }
 .members-peek-more { margin: var(--space-1) var(--space-3) 0; font-size: var(--fs-sm); }
 .members-peek-all { display: block; margin-top: var(--space-2); padding: var(--space-2) var(--space-3) 0; border-top: var(--border-w) solid var(--border); font-size: var(--fs-sm); }

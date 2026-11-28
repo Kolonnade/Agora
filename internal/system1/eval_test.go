@@ -19,6 +19,12 @@ import (
 // SYSTEM1_EVAL_GRID=1 also searches the settings.
 type evalFile struct {
 	People []string `json:"people"`
+	// Persons are people with descriptions (0103), for suggestions.
+	Persons []struct {
+		Handle      string `json:"handle"`
+		Name        string `json:"name"`
+		Description string `json:"description"`
+	} `json:"persons"`
 	Agents []struct {
 		Handle string `json:"handle"`
 		Name   string `json:"name"`
@@ -40,6 +46,13 @@ type evalCase struct {
 	} `json:"prev"`
 	Want []string   `json:"want"`
 	Alt  [][]string `json:"alt"`
+	// Agents, when set, are the handles of the file's agents in this
+	// case's room (one file can hold several rooms, 0103).
+	Agents []string `json:"agents"`
+	// Suggest are the people (handles) the router should suggest
+	// mentioning; SuggestAlt other acceptable answers (0103).
+	Suggest    []string   `json:"suggest"`
+	SuggestAlt [][]string `json:"suggest_alt"`
 }
 
 func loadEval(t *testing.T) (evalFile, []Situation) {
@@ -69,6 +82,9 @@ func loadEvalFile(t *testing.T, path string) (evalFile, []Situation) {
 		}
 		var agents []Agent
 		for _, a := range e.Agents {
+			if c.Agents != nil && !slices.Contains(c.Agents, a.Handle) {
+				continue
+			}
 			agents = append(agents, Agent{ID: a.Handle, Handle: a.Handle, Name: a.Name, Role: a.Role, Foreign: a.Owner != "" && a.Owner != author})
 		}
 		now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
@@ -76,6 +92,11 @@ func loadEvalFile(t *testing.T, path string) (evalFile, []Situation) {
 		for _, p := range e.People {
 			if p != author {
 				s.People = append(s.People, p)
+			}
+		}
+		for _, p := range e.Persons {
+			if p.Name != author {
+				s.Persons = append(s.Persons, Person{ID: p.Handle, Handle: p.Handle, Name: p.Name, Description: p.Description})
 			}
 		}
 		for _, p := range c.Prev {
@@ -167,6 +188,9 @@ func evaluate(e evalFile, sits []Situation, facts []Facts, ans []Answers, set Se
 			for _, a := range sits[i].Agents {
 				if p, ok := d.Fit[a.Handle]; ok {
 					fits = append(fits, fmt.Sprintf("%s=%.2f", a.Handle[:min(4, len(a.Handle))], p))
+				}
+				if p, ok := d.Duty[a.Handle]; ok {
+					fits = append(fits, fmt.Sprintf("d:%s=%.2f", a.Handle[:min(4, len(a.Handle))], p))
 				}
 				if p, ok := d.Member[a.Handle]; ok {
 					fits = append(fits, fmt.Sprintf("m:%s=%.2f", a.Handle[:min(4, len(a.Handle))], p))

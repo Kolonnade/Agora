@@ -415,6 +415,10 @@ func (u *UI) loadRoom(ctx context.Context, v *viewer, ref string) (*roomContext,
 		}
 		if m.Kind == "agent" {
 			mp.Agent = true
+		} else {
+			mp.Description = m.Description
+		}
+		if mp.Agent {
 			rc.View.Agents = append(rc.View.Agents, mp)
 		} else {
 			rc.View.People = append(rc.View.People, mp)
@@ -587,7 +591,9 @@ func firstName(s string) string {
 // memberPeek is one member in the room header's hover list (0083).
 type memberPeek struct {
 	Name, Handle, Initials, AvatarURL string
-	Agent, Owner, Me                  bool
+	// Description is a person's short description of themselves (0103).
+	Description      string
+	Agent, Owner, Me bool
 }
 
 // memberPeekMax is how many members the hover list shows; the rest are a

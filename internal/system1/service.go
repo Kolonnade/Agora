@@ -120,25 +120,39 @@ func (s *Service) Route(ctx context.Context, msg store.Message) ([]string, error
 		return nil, nil
 	}
 	// A person's reply in a thread: Laya picks from the thread's agents
-	// (0104), or the room's when none has spoken there yet.
+	// (0104), or the room's when none has spoken there yet. An agent with
+	// a standing duty (a translator, 0103) stays, for its duty only.
+	dutyOnly := map[string]bool{}
 	if !fromAgent && msg.ThreadID != nil && len(rc.ThreadAgents) > 0 {
 		in := rc.Agents[:0:0]
 		for _, a := range rc.Agents {
 			if rc.ThreadAgents[a.ID] {
 				in = append(in, a)
+			} else if StandingDuty(a.Role) {
+				in = append(in, a)
+				dutyOnly[a.ID] = true
 			}
 		}
 		rc.Agents = in
 	}
 	if len(rc.Agents) == 0 {
-		return s.fallback(ctx, msg, rc, "no agent of the thread can answer")
+		started, err := s.fallback(ctx, msg, rc, "no agent of the thread can answer")
+		if err == nil && !fromAgent {
+			s.suggestOnly(ctx, msg, rc, started)
+		}
+		return started, err
 	}
 	sit := Situation{AuthorID: msg.Author.ID, Author: msg.Author.Name, Body: msg.Body, People: rc.People, At: msg.CreatedAt}
 	if sit.Author == "" {
 		sit.Author = msg.Author.Handle
 	}
 	for _, a := range rc.Agents {
-		sit.Agents = append(sit.Agents, Agent{ID: a.ID, Handle: a.Handle, Name: a.Name, Role: a.Role, Foreign: !a.Own})
+		sit.Agents = append(sit.Agents, Agent{ID: a.ID, Handle: a.Handle, Name: a.Name, Role: a.Role, Foreign: !a.Own, DutyOnly: dutyOnly[a.ID]})
+	}
+	if !fromAgent {
+		for _, p := range rc.Persons {
+			sit.Persons = append(sit.Persons, Person{ID: p.ID, Handle: p.Handle, Name: p.Name, Description: p.Description})
+		}
 	}
 	for _, m := range rc.Prev {
 		sit.Prev = append(sit.Prev, Line{AuthorID: m.Author.ID, Author: m.Author.Name, Agent: m.Author.Kind == "agent", Body: m.Body,
@@ -150,6 +164,7 @@ func (s *Service) Route(ctx context.Context, msg store.Message) ([]string, error
 		if set == (Settings{}) {
 			set = AgentRoutingSettings
 		}
+		set.NoDuty = true // a translator doesn't translate the agents (0103)
 		router = &Router{Ask: s.Router.Ask, Settings: set}
 	}
 	d, f, err := router.Route(ctx, sit)
@@ -161,7 +176,11 @@ func (s *Service) Route(ctx context.Context, msg store.Message) ([]string, error
 		return nil, err
 	}
 	if !fromAgent && unsure(d) && rc.Fallback != "" {
-		return s.fallback(ctx, msg, rc, d.Why)
+		started, err := s.fallback(ctx, msg, rc, d.Why)
+		if err == nil {
+			s.suggest(ctx, msg, rc, d, started)
+		}
+		return started, err
 	}
 	var ids []string
 	for _, p := range d.Picks {
@@ -200,10 +219,82 @@ func (s *Service) Route(ctx context.Context, msg store.Message) ([]string, error
 			return nil, err
 		}
 	}
+	s.suggest(ctx, msg, rc, d, started)
 	s.log().Info("system1 route", "room", msg.Room, "message", msg.ID, "picks", describePicks(d.Picks, started),
-		"why", d.Why, "request", round2(d.Request), "fit", fits(sit, d), "member", members(sit, d), "facts", describeFacts(sit, f),
-		"ms", time.Since(start).Milliseconds())
+		"why", d.Why, "request", round2(d.Request), "fit", fits(sit, d), "member", members(sit, d), "duty", duties1(sit, d),
+		"suggest", describeSuggest(d), "facts", describeFacts(sit, f), "ms", time.Since(start).Milliseconds())
 	return started, nil
+}
+
+// suggestOnly asks System 1 only whom msg looks for, when no agent can be
+// woken for it (a room of people, or every agent offline), and offers
+// them to the author (0103).
+func (s *Service) suggestOnly(ctx context.Context, msg store.Message, rc store.RouteContext, started []string) {
+	sit := Situation{AuthorID: msg.Author.ID, Author: msg.Author.Name, Body: msg.Body, People: rc.People, At: msg.CreatedAt}
+	if sit.Author == "" {
+		sit.Author = msg.Author.Handle
+	}
+	for _, p := range rc.Persons {
+		sit.Persons = append(sit.Persons, Person{ID: p.ID, Handle: p.Handle, Name: p.Name, Description: p.Description})
+	}
+	d, _, err := s.Router.Route(ctx, sit)
+	if err != nil {
+		return
+	}
+	s.suggest(ctx, msg, rc, d, started)
+	if len(d.Suggest) > 0 {
+		s.log().Info("system1 route: suggestion only", "room", msg.Room, "message", msg.ID, "suggest", describeSuggest(d))
+	}
+}
+
+// suggest passes on the people System 1 suggests mentioning (0103): to
+// the agents whose runs the message started, so a reply can mention them,
+// or, when it started none, to the author as a mention to add. Nobody is
+// woken or notified.
+func (s *Service) suggest(ctx context.Context, msg store.Message, rc store.RouteContext, d Decision, started []string) {
+	if len(d.Suggest) == 0 || msg.Author.Kind != "person" {
+		return
+	}
+	var ids []string
+	var people []store.RoomPerson
+	for _, sg := range d.Suggest {
+		for _, p := range rc.Persons {
+			if p.ID == sg.Person.ID {
+				ids = append(ids, p.ID)
+				people = append(people, p)
+			}
+		}
+	}
+	var err error
+	if len(started) > 0 {
+		err = s.Store.SuggestForRuns(ctx, msg.ID, started, ids)
+	} else {
+		err = s.Store.SuggestMention(ctx, msg, people)
+	}
+	if err != nil {
+		s.log().Warn("system1: suggestion not passed on", "room", msg.Room, "message", msg.ID, "err", err)
+	}
+}
+
+// describeSuggest names the people suggested (handles only: descriptions
+// are the people's own text and stay out of the logs).
+func describeSuggest(d Decision) string {
+	var b []string
+	for _, sg := range d.Suggest {
+		b = append(b, fmt.Sprintf("%s(%.2f)", sg.Person.Handle, sg.P))
+	}
+	return strings.Join(b, " ")
+}
+
+// duties1 is P(standing duty covers it) by agent, for agents with one.
+func duties1(s Situation, d Decision) string {
+	var b []string
+	for _, a := range s.Agents {
+		if p, ok := d.Duty[a.Handle]; ok {
+			b = append(b, fmt.Sprintf("%s=%.2f", a.Handle, p))
+		}
+	}
+	return strings.Join(b, " ")
 }
 
 // unsure reports whether Laya found the message a request but no agent

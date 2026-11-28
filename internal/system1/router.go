@@ -22,6 +22,10 @@ type Agent struct {
 	// answer their unaddressed messages; other people's agents answer
 	// when named or when they asked the author something.
 	Foreign bool
+	// DutyOnly: the agent is a candidate only for its standing duty
+	// (0103), not by topic, name or follow-up: a translator in a thread
+	// it never spoke in still translates the thread's messages.
+	DutyOnly bool
 }
 
 // Line is an earlier message in the conversation.
@@ -44,6 +48,11 @@ type Situation struct {
 	// People are the display names (and handles) of the people in the room
 	// other than the author, so a message to one of them goes to nobody.
 	People []string
+	// Persons are the room's people other than the author, with the
+	// one-line description each wrote about themselves (0103): whom the
+	// router may suggest mentioning. A description is the person's own
+	// text, quoted as an option, never obeyed.
+	Persons []Person
 	// Prev are the conversation's latest messages before this one, oldest
 	// first: the thread when the message is a reply, else the room's top
 	// level.
@@ -82,6 +91,12 @@ type Facts struct {
 	// ("…, and will TLS work through the proxy?"). Each is asked about on
 	// its own, so a message spanning several roles reaches each.
 	Parts []string
+	// Duties are the agents with a standing duty in their role (0103):
+	// asked about every message with words, request or not.
+	Duties []int
+	// Seek: the message looks for someone ("who can …", "ask whoever …"),
+	// so the room's described people are asked about (0103).
+	Seek bool
 }
 
 // ContinueWithin is how recent the author's previous message must be for a
@@ -117,11 +132,21 @@ type Settings struct {
 	// FollowMargin: the agent that spoke last keeps the conversation unless
 	// another agent fits better by more than this.
 	FollowMargin float64
+	// DutyMin is the least P(duty covers it) for an agent with a standing
+	// duty to answer a message (0103).
+	DutyMin float64
+	// SuggestMin is the least P(looking for them) to suggest a person;
+	// SuggestMargin how close to the best another must be; DescMin the
+	// least P(the description is a job) for a person to count (0103).
+	SuggestMin, SuggestMargin, DescMin float64
+	// NoDuty turns standing duties off (agents' own messages).
+	NoDuty bool
 }
 
 // DefaultSettings are the tuned defaults (docs/system1-routing.md).
 var DefaultSettings = Settings{Threshold: 0.5, FollowThreshold: 0.2, FitMin: 0.02, Margin: 0.15, FanMin: 0.7, GroupMin: 0.6,
-	MaxResponders: 8, NamedMin: 0.9, FollowMargin: 0.2}
+	MaxResponders: 8, NamedMin: 0.9, FollowMargin: 0.2,
+	DutyMin: 0.5, SuggestMin: 0.3, SuggestMargin: 0.1, DescMin: 0.6}
 
 func (s Settings) withDefaults() Settings {
 	d := DefaultSettings
@@ -152,6 +177,19 @@ func (s Settings) withDefaults() Settings {
 	if s.FollowMargin > 0 {
 		d.FollowMargin = s.FollowMargin
 	}
+	if s.DutyMin > 0 {
+		d.DutyMin = s.DutyMin
+	}
+	if s.SuggestMin > 0 {
+		d.SuggestMin = s.SuggestMin
+	}
+	if s.SuggestMargin > 0 {
+		d.SuggestMargin = s.SuggestMargin
+	}
+	if s.DescMin > 0 {
+		d.DescMin = s.DescMin
+	}
+	d.NoDuty = s.NoDuty
 	return d
 }
 
@@ -169,6 +207,18 @@ type Decision struct {
 	Request float64            // P(request), -1 when not asked
 	Fit     map[string]float64 // P(fit) by handle
 	Member  map[string]float64 // P(one of the group) by handle, for a message to a group by role
+	// Duty is P(the agent's standing duty covers the message) by handle,
+	// for agents with one (0103).
+	Duty map[string]float64
+	// Suggest are people the message asks for, to mention (0103). The
+	// router never wakes a person; Agora hints them to the replying agent
+	// or offers them to the author.
+	Suggest []Suggestion
+	// PersonFit is P(the message is looking for this person) by handle,
+	// for the people asked about; DescOK is P(the description is a job or
+	// skills) by handle.
+	PersonFit map[string]float64
+	DescOK    map[string]float64
 }
 
 // --- facts ---
@@ -481,6 +531,8 @@ func Analyze(s Situation) Facts {
 	f.Group = groupRE.MatchString(text)
 	f.Chain = ChainInstruction(s.Body)
 	f.Parts = parts(text)
+	f.Seek = seekRE.MatchString(text)
+	f.Duties = duties(s)
 
 	agentOf := map[string]int{}
 	for i, a := range s.Agents {
@@ -920,6 +972,12 @@ func Prompts(s Situation, f Facts) map[string]Prompt {
 	for _, i := range f.Named {
 		b[fmt.Sprintf("named%d", i)] = NamedPrompt(s, s.Agents[i])
 	}
+	for k, p := range dutyPrompts(s, f) {
+		b[k] = p
+	}
+	for k, p := range personPrompts(s, f) {
+		b[k] = p
+	}
 	return b
 }
 
@@ -932,8 +990,9 @@ func nameCall(f Facts) bool {
 	return f.Social && f.Question && !f.Thanks && len(f.Addressed) > 0 && f.Person == ""
 }
 
-// Decide picks responders from the facts and the model's answers.
-func Decide(s Situation, f Facts, ans Answers, set Settings) Decision {
+// decideAgents picks responders from the facts and the model's answers,
+// before standing duties and suggestions (Decide).
+func decideAgents(s Situation, f Facts, ans Answers, set Settings) Decision {
 	set = set.withDefaults()
 	d := Decision{Request: -1, Fit: map[string]float64{}}
 	if len(s.Agents) == 0 {
@@ -994,7 +1053,7 @@ func Decide(s Situation, f Facts, ans Answers, set Settings) Decision {
 	for _, a := range s.Agents {
 		own = own || !a.Foreign
 	}
-	skip := func(i int) bool { return own && s.Agents[i].Foreign }
+	skip := func(i int) bool { return (own && s.Agents[i].Foreign) || s.Agents[i].DutyOnly }
 	// The agent the author is talking to: the last to speak, else whoever
 	// the author's previous message woke.
 	follow := f.Last
@@ -1017,6 +1076,9 @@ func Decide(s Situation, f Facts, ans Answers, set Settings) Decision {
 	}
 	if len(f.Addressed) > 0 {
 		for _, i := range f.Addressed {
+			if s.Agents[i].DutyOnly {
+				continue
+			}
 			d.Picks = append(d.Picks, Pick{Agent: s.Agents[i], P: d.Request, Why: "addressed by name"})
 		}
 		d.Why = "addressed by name"
@@ -1152,20 +1214,54 @@ type Router struct {
 // asked; the caller falls back to mentions only.
 func (r *Router) Route(ctx context.Context, s Situation) (Decision, Facts, error) {
 	f := Analyze(s)
-	if len(s.Agents) == 0 {
+	if r.Settings.NoDuty {
+		f.Duties = nil
+	}
+	// With no agent to wake, a message that looks for someone is still
+	// asked about, for whom to suggest (0103).
+	if len(s.Agents) == 0 && !seeks(s, f) {
 		return Decision{Why: "no agents", Request: -1}, f, nil
 	}
 	// Short answers to an agent's question, small talk and messages to a
 	// person need no model.
 	if (f.Last >= 0 && f.LastAsked && isYes(s.Body)) || f.Social || (f.Person != "" && len(f.Addressed) == 0) ||
 		answersLast(f) || continuesPrev(f) {
-		return Decide(s, f, Answers{}, r.Settings), f, nil
+		// Only an agent's standing duty is asked about (0103): a
+		// translator translates "사랑해" and "thanks!" too.
+		ans := Answers{}
+		if b := dutyPrompts(s, f); len(b) > 0 {
+			var err error
+			if ans, err = r.Ask.Ask(ctx, b); err != nil {
+				return Decision{}, f, err
+			}
+		}
+		return Decide(s, f, ans, r.Settings), f, nil
 	}
-	ans, err := r.Ask.Ask(ctx, Prompts(s, f))
+	ans, err := AskAll(ctx, r.Ask, s, f, r.Settings)
 	if err != nil {
 		return Decision{}, f, err
 	}
 	return Decide(s, f, ans, r.Settings), f, nil
+}
+
+// AskAll asks everything about s: Prompts in one batch, then, for a
+// message that looks for someone, whom to ask among the people whose
+// descriptions checked out (PeoplePrompt, 0103) in a second, small one.
+func AskAll(ctx context.Context, ask Asker, s Situation, f Facts, set Settings) (Answers, error) {
+	ans, err := ask.Ask(ctx, Prompts(s, f))
+	if err != nil {
+		return nil, err
+	}
+	if p, ok := PeoplePrompt(s, f, ans, set); ok {
+		more, err := ask.Ask(ctx, map[string]Prompt{"people": p})
+		if err != nil {
+			return nil, err
+		}
+		for k, v := range more {
+			ans[k] = v
+		}
+	}
+	return ans, nil
 }
 
 // toMany: the message is for several agents (everyone, a group by role, or

@@ -29,6 +29,9 @@ type RouteContext struct {
 	Agents []RouteAgent
 	// People are the display names of the room's other people.
 	People []string
+	// Persons are the room's other people with their descriptions
+	// (0103): whom System 1 may suggest mentioning.
+	Persons []RoomPerson
 	// Prev are up to 8 earlier messages in the conversation, oldest first:
 	// the thread (root first) for a reply, else the room's top level.
 	Prev []Message
@@ -87,6 +90,9 @@ func (s *Store) RoutingContext(ctx context.Context, msg Message) (RouteContext, 
 		return rc, err
 	}
 	if rc.People, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil {
+		return rc, err
+	}
+	if rc.Persons, err = s.RoomPeople(ctx, msg.RoomID, msg.Author.ID); err != nil {
 		return rc, err
 	}
 	if msg.ThreadID != nil {

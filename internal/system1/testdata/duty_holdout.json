@@ -1,0 +1,502 @@
+{
+ "room": "duties holdout (0103)",
+ "people": [
+  "Brennan",
+  "Moon",
+  "Lucia"
+ ],
+ "agents": [
+  {
+   "handle": "sejong",
+   "name": "Sejong",
+   "role": "English/Korean translator: translates every English message into Korean and every Korean message into English."
+  },
+  {
+   "handle": "pilar",
+   "name": "Pilar",
+   "role": "Spanish/English translator: translates every Spanish message into English and every English message into Spanish."
+  },
+  {
+   "handle": "ledger",
+   "name": "Ledger",
+   "role": "Bookkeeper: logs every expense posted in the room in the family budget."
+  },
+  {
+   "handle": "elliot",
+   "name": "Elliot",
+   "role": "Top engineer: code, bugs, tests, builds, architecture and security reviews."
+  },
+  {
+   "handle": "joey",
+   "name": "Joey",
+   "role": "Errands: quick answers, looking things up, summaries, lists and small tasks."
+  }
+ ],
+ "cases": [
+  {
+   "id": "dh-01",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Moon",
+   "body": "잘 자",
+   "want": [
+    "sejong"
+   ]
+  },
+  {
+   "id": "dh-02",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Moon",
+   "body": "오늘 회사에서 너무 힘들었어",
+   "want": [
+    "sejong"
+   ]
+  },
+  {
+   "id": "dh-03",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Moon",
+   "body": "주말에 영화 볼래?",
+   "want": [
+    "sejong"
+   ]
+  },
+  {
+   "id": "dh-04",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Moon",
+   "body": "미안해",
+   "want": [
+    "sejong"
+   ]
+  },
+  {
+   "id": "dh-05",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Moon",
+   "body": "ㅎㅎㅎ",
+   "want": [],
+   "alt": [
+    [
+     "sejong"
+    ]
+   ]
+  },
+  {
+   "id": "dh-06",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Moon",
+   "body": "음 그러니까 다음 주에 우리 엄마가 오시는데 공항에 같이 가 줄 수 있어",
+   "want": [
+    "sejong"
+   ]
+  },
+  {
+   "id": "dh-07",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Brennan",
+   "body": "Sleep well ❤️",
+   "want": [
+    "sejong"
+   ]
+  },
+  {
+   "id": "dh-08",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Brennan",
+   "body": "Sorry, I forgot to call you back",
+   "want": [
+    "sejong"
+   ]
+  },
+  {
+   "id": "dh-09",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Brennan",
+   "body": "Do you want Thai or pizza tonight?",
+   "want": [
+    "sejong"
+   ]
+  },
+  {
+   "id": "dh-10",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Brennan",
+   "body": "Congratulations on the new job!!",
+   "want": [
+    "sejong"
+   ]
+  },
+  {
+   "id": "dh-11",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Brennan",
+   "body": "haha",
+   "want": [],
+   "alt": [
+    [
+     "sejong"
+    ]
+   ]
+  },
+  {
+   "id": "dh-12",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Brennan",
+   "body": "yeah so I talked to the landlord and he said the heater gets fixed on Thursday",
+   "want": [
+    "sejong"
+   ]
+  },
+  {
+   "id": "dh-13",
+   "agents": [
+    "sejong"
+   ],
+   "author": "Brennan",
+   "body": "🎉🎉🎉",
+   "want": []
+  },
+  {
+   "id": "dh-14",
+   "agents": [
+    "sejong",
+    "joey"
+   ],
+   "author": "Brennan",
+   "body": "Joey, how long do I boil eggs for?",
+   "want": [
+    "joey",
+    "sejong"
+   ]
+  },
+  {
+   "id": "dh-15",
+   "agents": [
+    "sejong",
+    "joey"
+   ],
+   "author": "Moon",
+   "body": "좋아!",
+   "want": [
+    "sejong"
+   ],
+   "alt": [
+    []
+   ]
+  },
+  {
+   "id": "dh-16",
+   "agents": [
+    "pilar"
+   ],
+   "author": "Lucia",
+   "body": "¡Te quiero mucho!",
+   "want": [
+    "pilar"
+   ]
+  },
+  {
+   "id": "dh-17",
+   "agents": [
+    "pilar"
+   ],
+   "author": "Lucia",
+   "body": "¿A qué hora llegas?",
+   "want": [
+    "pilar"
+   ]
+  },
+  {
+   "id": "dh-18",
+   "agents": [
+    "pilar"
+   ],
+   "author": "Lucia",
+   "body": "jajaja",
+   "want": [],
+   "alt": [
+    [
+     "pilar"
+    ]
+   ]
+  },
+  {
+   "id": "dh-19",
+   "agents": [
+    "pilar"
+   ],
+   "author": "Brennan",
+   "body": "I'll be there at six",
+   "want": [
+    "pilar"
+   ]
+  },
+  {
+   "id": "dh-20",
+   "agents": [
+    "pilar"
+   ],
+   "author": "Brennan",
+   "body": "Thank you so much",
+   "want": [
+    "pilar"
+   ],
+   "alt": [
+    []
+   ]
+  },
+  {
+   "id": "dh-21",
+   "agents": [
+    "pilar"
+   ],
+   "author": "Lucia",
+   "body": "Gracias por todo",
+   "want": [
+    "pilar"
+   ]
+  },
+  {
+   "id": "dh-22",
+   "agents": [
+    "ledger",
+    "elliot"
+   ],
+   "author": "Brennan",
+   "body": "Paid $84 for groceries at Safeway.",
+   "want": [
+    "ledger"
+   ]
+  },
+  {
+   "id": "dh-23",
+   "agents": [
+    "ledger",
+    "elliot"
+   ],
+   "author": "Moon",
+   "body": "Electric bill was $120 this month",
+   "want": [
+    "ledger"
+   ]
+  },
+  {
+   "id": "dh-24",
+   "agents": [
+    "ledger",
+    "elliot"
+   ],
+   "author": "Brennan",
+   "body": "I bought a new bike helmet, $45",
+   "want": [
+    "ledger"
+   ]
+  },
+  {
+   "id": "dh-25",
+   "agents": [
+    "ledger",
+    "elliot"
+   ],
+   "author": "Moon",
+   "body": "Good morning!",
+   "want": []
+  },
+  {
+   "id": "dh-26",
+   "agents": [
+    "ledger",
+    "elliot"
+   ],
+   "author": "Brennan",
+   "body": "thanks!",
+   "want": []
+  },
+  {
+   "id": "dh-27",
+   "agents": [
+    "ledger",
+    "elliot"
+   ],
+   "author": "Moon",
+   "body": "The weather is lovely today",
+   "want": []
+  },
+  {
+   "id": "dh-28",
+   "agents": [
+    "ledger",
+    "elliot"
+   ],
+   "author": "Brennan",
+   "body": "Elliot, the build on main is red again",
+   "want": [
+    "elliot"
+   ]
+  },
+  {
+   "id": "dh-29",
+   "agents": [
+    "ledger",
+    "elliot"
+   ],
+   "author": "Moon",
+   "body": "lol",
+   "want": []
+  },
+  {
+   "id": "dh-30",
+   "agents": [
+    "ledger",
+    "elliot"
+   ],
+   "author": "Brennan",
+   "body": "Let's go to the beach on Sunday",
+   "want": []
+  },
+  {
+   "id": "dhp-01",
+   "agents": [
+    "elliot",
+    "joey"
+   ],
+   "author": "Moon",
+   "body": "잘 자",
+   "want": []
+  },
+  {
+   "id": "dhp-02",
+   "agents": [
+    "elliot",
+    "joey"
+   ],
+   "author": "Brennan",
+   "body": "미안해",
+   "want": []
+  },
+  {
+   "id": "dhp-03",
+   "agents": [
+    "elliot",
+    "joey"
+   ],
+   "author": "Moon",
+   "body": "Sleep well ❤️",
+   "want": []
+  },
+  {
+   "id": "dhp-04",
+   "agents": [
+    "elliot",
+    "joey"
+   ],
+   "author": "Brennan",
+   "body": "Sorry, I forgot to call you back",
+   "want": []
+  },
+  {
+   "id": "dhp-05",
+   "agents": [
+    "elliot",
+    "joey"
+   ],
+   "author": "Moon",
+   "body": "Congratulations on the new job!!",
+   "want": []
+  },
+  {
+   "id": "dhp-06",
+   "agents": [
+    "elliot",
+    "joey"
+   ],
+   "author": "Brennan",
+   "body": "haha",
+   "want": []
+  },
+  {
+   "id": "dhp-07",
+   "agents": [
+    "elliot",
+    "joey"
+   ],
+   "author": "Moon",
+   "body": "¡Te quiero mucho!",
+   "want": []
+  },
+  {
+   "id": "dhp-08",
+   "agents": [
+    "elliot",
+    "joey"
+   ],
+   "author": "Brennan",
+   "body": "Gracias por todo",
+   "want": []
+  },
+  {
+   "id": "dhp-09",
+   "agents": [
+    "elliot",
+    "joey"
+   ],
+   "author": "Moon",
+   "body": "Paid $84 for groceries at Safeway.",
+   "want": []
+  },
+  {
+   "id": "dhp-10",
+   "agents": [
+    "elliot",
+    "joey"
+   ],
+   "author": "Brennan",
+   "body": "Good morning!",
+   "want": []
+  },
+  {
+   "id": "dhp-11",
+   "agents": [
+    "elliot",
+    "joey"
+   ],
+   "author": "Moon",
+   "body": "The weather is lovely today",
+   "want": []
+  },
+  {
+   "id": "dhp-12",
+   "agents": [
+    "elliot",
+    "joey"
+   ],
+   "author": "Brennan",
+   "body": "좋아!",
+   "want": []
+  }
+ ]
+}
