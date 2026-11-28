@@ -120,7 +120,7 @@ func TestStarterRoomAndOnboarding(t *testing.T) {
 	}
 	n.Do("POST", "/api/v1/agents/setup", nil).Expect(t, http.StatusCreated).JSON(t, &made)
 	ag := made.Agent
-	if ag.Handle != "setup" || ag.Runtime != "codex" || ag.Effort != "medium" || ag.Access != "workspace" || ag.MentionPolicy != "owner" ||
+	if ag.Handle != "setup" || ag.Runtime != "codex" || ag.Effort != "medium" || ag.Access != "workspace" || ag.MentionPolicy != "owner_only" ||
 		ag.Role != api.SetupAgentRole || !strings.Contains(ag.Instructions, "standard-teams") || made.Room != rm.Slug {
 		t.Fatalf("setup agent %+v in %q", ag, made.Room)
 	}

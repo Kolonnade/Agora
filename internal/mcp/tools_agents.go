@@ -36,7 +36,7 @@ func init() {
 		Fresh   *bool  `json:"fresh,omitempty" jsonschema:"true: only runs that started a fresh session; false: only resumed ones"`
 		GroupBy string `json:"group_by,omitempty" jsonschema:"agent, room, day, reason, runtime, model, task or fresh; default the total only"`
 	}
-	passthrough("get_usage", "What your (or your owner's) agents' runs cost over a period: runs, tokens and US dollars (cost_billed_usd is paid per token; cost_api_equivalent_usd is what subscription runs would cost through the API: say API-equivalent), with averages. Filter and group with the parameters.", "rooms:read",
+	passthrough("get_usage", "What your (or your owner's) agents' runs cost over a period: runs, tokens, US dollars (cost_billed_usd: paid per token; cost_api_equivalent_usd: subscription runs at API prices, say API-equivalent) and averages.", "rooms:read",
 		func(in usageIn) (string, string, any, error) {
 			return "GET", "/api/v1/usage" + query("period", in.Period, "since", in.Since, "until", in.Until, "tz", in.TZ, "room", strings.TrimPrefix(in.Room, "#"),
 				"agent", trimAt(in.Agent), "reason", in.Reason, "runtime", in.Runtime, "model", in.Model, "task", in.Task, "fresh", boolStr(in.Fresh), "group_by", in.GroupBy), nil, nil
@@ -81,7 +81,7 @@ func init() {
 		}
 		return strconv.FormatFloat(*f, 'f', -1, 64)
 	}
-	passthrough("list_models", "Models your (or your owner's) runners can run, to choose a hosted agent's model: id (what update_agent's model takes), limits, prices per million tokens, tools, reasoning, runnable and runners. Set one only if runnable and tools are true; a model that outputs images goes in image_model instead. get_model gives one model's providers.", "rooms:read",
+	passthrough("list_models", "Models your (or your owner's) runners can run: id (for update_agent's model), limits, prices per million tokens, tools, reasoning, runnable, runners. Use one only if runnable and tools are true; image models go in image_model.", "rooms:read",
 		func(in listModelsIn) (string, string, any, error) {
 			return "GET", "/api/v1/models" + query("runtime", in.Runtime, "runner", in.Runner, "agent", trimAt(in.Agent), "author", in.Author,
 				"tools", opt(in.Tools), "reasoning", opt(in.Reasoning), "min_context", strconv.FormatInt(in.MinContext, 10),
@@ -93,7 +93,7 @@ func init() {
 		ID string `json:"id" jsonschema:"the model's ID as list_models gives it (e.g. openrouter/~anthropic/claude-fable-latest), or an OpenRouter ID (anthropic/claude-sonnet-5.5)"`
 		modelFilters
 	}
-	passthrough("get_model", "One model in full: what list_models gives, plus OpenRouter's description, supported parameters, modalities and providers (each one's price, context, output limit, status, and uptime, latency and throughput when OpenRouter has them). Use it to compare a shortlist before recommending one; only a model with runnable true (and tools true) works for an agent.", "rooms:read",
+	passthrough("get_model", "One model in full: list_models' fields plus OpenRouter's description, parameters, modalities and providers (price, context, limits, status, uptime, latency, throughput). For comparing a shortlist; only runnable models with tools work for an agent.", "rooms:read",
 		func(in getModelIn) (string, string, any, error) {
 			if err := need("id", in.ID); err != nil {
 				return "", "", nil, err
@@ -109,20 +109,20 @@ func init() {
 		Handle        *string   `json:"handle,omitempty" jsonschema:"mention handle: lowercase letters, digits, - or _"`
 		Name          *string   `json:"name,omitempty" `
 		Runtime       *string   `json:"runtime,omitempty" jsonschema:"claude, codex or opencode"`
-		Model         *string   `json:"model,omitempty" jsonschema:"model name; empty string for the runtime's default"`
+		Model         *string   `json:"model,omitempty" jsonschema:"model; empty string for the runtime's default"`
 		Effort        *string   `json:"effort,omitempty" jsonschema:"reasoning effort; empty string for the default"`
-		Role          *string   `json:"role,omitempty" jsonschema:"one line (120 characters) on what the agent is for; the router wakes it by this"`
+		Role          *string   `json:"role,omitempty" jsonschema:"one line (120 characters) on what it is for; the router wakes it by this"`
 		Instructions  *string   `json:"instructions,omitempty" jsonschema:"persona and standing instructions"`
 		Scopes        *[]string `json:"scopes,omitempty" jsonschema:"what the agent may do in Agora"`
 		Access        *string   `json:"access,omitempty" jsonschema:"chat, workspace or full: what the CLI may do on the runner's machine"`
-		MentionPolicy *string   `json:"mention_policy,omitempty" jsonschema:"owner (default: only its owner and their keys and agents wake it), owner_only (only messages its owner posts, never an agent; for full access) or room (anyone in the room)"`
+		MentionPolicy *string   `json:"mention_policy,omitempty" jsonschema:"owner (default: owner, their keys and agents), owner_only (owner's own messages only) or room (anyone in the room)"`
 		Shared        *bool     `json:"shared,omitempty" jsonschema:"let other members add it to their rooms"`
-		ShareSteps    *bool     `json:"share_steps,omitempty" jsonschema:"let room members see its live step text (default: owner only)"`
+		ShareSteps    *bool     `json:"share_steps,omitempty" jsonschema:"let room members see its live steps (default: owner only)"`
 		MaxRunsPerDay *int      `json:"max_runs_per_day,omitempty" jsonschema:"most runs in any 24 hours; 0 is unlimited"`
-		ImageModel    *string   `json:"image_model,omitempty" jsonschema:"an OpenRouter image model (list_models output image), giving its runs a generate_image tool; empty string for none"`
-		Runner        *string   `json:"runner,omitempty" jsonschema:"pin it to one of its owner's runners (name, hostname or key id from list_agent_runtimes); empty string or any for any runner. Owner only"`
+		ImageModel    *string   `json:"image_model,omitempty" jsonschema:"an OpenRouter image model (from list_models): adds a generate_image tool; empty string for none"`
+		Runner        *string   `json:"runner,omitempty" jsonschema:"pin to one of its owner's runners (name, hostname or key id); empty string or any for any. Owner only"`
 	}
-	passthrough("create_agent", "Create a hosted agent, owned by you (or your owner). Then add it to rooms with add_room_member. A full-access agent may come back with warnings[] (others can wake it, a model below Opus level), each with fixes: tell your owner.", "agents:manage",
+	passthrough("create_agent", "Create a hosted agent, owned by you (or your owner). Then add it to rooms with add_room_member. Risky full-access setups return warnings[] with fixes: tell your owner.", "agents:manage",
 		func(in agentSettings) (string, string, any, error) {
 			if in.Handle == nil || in.Runtime == nil {
 				return "", "", nil, need("handle and runtime", "")
@@ -134,7 +134,7 @@ func init() {
 		Agent string `json:"agent" jsonschema:"the agent's handle or id"`
 		agentSettings
 		Status        *string `json:"status,omitempty" jsonschema:"active or disabled"`
-		ActiveProfile *string `json:"active_profile,omitempty" jsonschema:"switch to this profile (name or id) from the agent's next run; runtime, model and effort passed with it change that profile"`
+		ActiveProfile *string `json:"active_profile,omitempty" jsonschema:"switch to this profile (name or id) from its next run; runtime, model and effort passed with it change it"`
 	}
 	passthrough("update_agent", "Change a hosted agent's settings, switch its active profile (active_profile), or pin it to one of its owner's runners (runner). Only the fields you pass change; runtime, model and effort change the active profile. Risky full-access setups come back as warnings[].", "agents:manage",
 		func(in updateAgent) (string, string, any, error) {
@@ -154,7 +154,7 @@ func init() {
 	type profileFields struct {
 		Name    *string `json:"name,omitempty" jsonschema:"the profile's name, up to 40 characters, e.g. B or codex-high"`
 		Runtime *string `json:"runtime,omitempty" jsonschema:"claude, codex or opencode"`
-		Model   *string `json:"model,omitempty" jsonschema:"model name; empty string for the runtime's default"`
+		Model   *string `json:"model,omitempty" jsonschema:"model; empty string for the runtime's default"`
 		Effort  *string `json:"effort,omitempty" jsonschema:"reasoning effort; empty string for the default"`
 	}
 	type addProfile struct {
