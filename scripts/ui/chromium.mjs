@@ -1388,6 +1388,9 @@ try {
   check(!!dot && !dot.hidden && dot.mention && dot.w > 0, 'phone: a dot on ☰ says a mention waits in another room', dot);
   // The room picker on a phone (0122): tapping the room's title opens it
   // as a tall sheet from the bottom, without the keyboard.
+  // A short room name shows in full in the phone header (it was cut to "Ago…").
+  const tn = await ev(`(() => { const n = document.querySelector('.room-head [data-room-name]'); return n ? { text: n.textContent, sw: n.scrollWidth, cw: n.clientWidth } : null; })()`);
+  check(!!tn && tn.sw <= tn.cw + 1, 'phone: the room name in the header is not cut off', tn);
   await press('.room-head .room-title-link');
   const sheet = await waitFor(`(() => { const b = document.querySelector('.jump-backdrop'), j = document.querySelector('.jump'); if (!b || b.hidden) return null;
     const r = j.getBoundingClientRect();

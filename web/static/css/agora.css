@@ -1932,9 +1932,14 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .room-title-chev .icon { margin: 0 0 0 2px; }
 .room-floor { margin-left: var(--space-2); color: var(--text-faint); font-size: var(--fs-xs); font-weight: 400; }
 @media (max-width: 800px) {
-  .room-title { min-width: 0; overflow: hidden; }
-  .room-title-link { min-height: var(--tap); max-width: 100%; padding: 0 var(--space-1); margin-left: calc(var(--space-1) * -1); }
-  .room-title-link > [data-room-name] { overflow: hidden; text-overflow: ellipsis; }
+  /* The title shrinks only when the header is really full. The pull to the
+     left is on the h1, not the link: a negative margin on the link made the
+     h1 a few pixels narrower than its own text, so even "Agora" showed as
+     "Ago…" (2026-11-28). */
+  .room-title { display: flex; min-width: 0; overflow: hidden; margin-left: calc(var(--space-1) * -1); }
+  .room-title-link { flex: 0 1 auto; min-height: var(--tap); min-width: 0; padding: 0 var(--space-1); }
+  .room-title-link > .icon, .room-title-link > .room-title-chev { flex: none; }
+  .room-title-link > [data-room-name] { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .room-title-link:active { background: var(--bg-subtle); }
 }
 /* The room's own menu (Move to floor…, 0099). */
