@@ -8,12 +8,12 @@ import (
 func TestCheckDescription(t *testing.T) {
 	for in, want := range map[string]string{
 		"  Runs the homelab\n and\tdeploys ": "Runs the homelab and deploys",
-		"Frontend, Swift, iOS":              "Frontend, Swift, iOS",
-		"evil‮gnp text\u0000":          "evilgnp text",
-		"ASP.NET and Node.js":               "ASP.NET and Node.js",
-		"me@home? no, just me":              "me@home? no, just me",
-		"":                                  "",
-		strings.Repeat("한", 140):           strings.Repeat("한", 140),
+		"Frontend, Swift, iOS":               "Frontend, Swift, iOS",
+		"evil‮gnp text\u0000":                "evilgnp text",
+		"ASP.NET and Node.js":                "ASP.NET and Node.js",
+		"me@home? no, just me":               "me@home? no, just me",
+		"":                                   "",
+		strings.Repeat("한", 140):             strings.Repeat("한", 140),
 	} {
 		got, pe := CheckDescription(in)
 		if pe != nil || got != want {
