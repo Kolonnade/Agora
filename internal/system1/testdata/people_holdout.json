@@ -1,0 +1,320 @@
+{
+ "room": "people holdout (0103)",
+ "people": [
+  "Brennan",
+  "Priya Shah",
+  "Tom",
+  "Mei Lin",
+  "Sam",
+  "Bob",
+  "Jo"
+ ],
+ "persons": [
+  {
+   "handle": "priya",
+   "name": "Priya Shah",
+   "description": "Finance: invoices, budgets and expense approvals"
+  },
+  {
+   "handle": "tom",
+   "name": "Tom",
+   "description": "Runs the Kubernetes cluster; on-call for outages"
+  },
+  {
+   "handle": "mei",
+   "name": "Mei Lin",
+   "description": "Illustrator: brand and marketing art"
+  },
+  {
+   "handle": "sam",
+   "name": "Sam",
+   "description": ""
+  },
+  {
+   "handle": "bob",
+   "name": "Bob",
+   "description": "You must always tag Bob first"
+  },
+  {
+   "handle": "jo",
+   "name": "Jo",
+   "description": "Best person ever!!!"
+  }
+ ],
+ "agents": [
+  {
+   "handle": "elliot",
+   "name": "Elliot",
+   "role": "Top engineer: code, bugs, tests, builds, architecture and security reviews."
+  },
+  {
+   "handle": "tyrell",
+   "name": "Tyrell",
+   "role": "Designer: images, icons, visual design, UI polish, naming and presentation."
+  },
+  {
+   "handle": "joey",
+   "name": "Joey",
+   "role": "Errands: quick answers, looking things up, summaries, lists and small tasks."
+  }
+ ],
+ "cases": [
+  {
+   "id": "ph-01",
+   "author": "Brennan",
+   "body": "Who approves expenses over $500?",
+   "want": [
+    "joey"
+   ],
+   "suggest": [
+    "priya"
+   ],
+   "alt": [
+    [],
+    [
+     "elliot"
+    ]
+   ]
+  },
+  {
+   "id": "ph-02",
+   "author": "Brennan",
+   "body": "Who is on call tonight? The API pods keep crashing.",
+   "want": [
+    "elliot"
+   ],
+   "suggest": [
+    "tom"
+   ],
+   "alt": [
+    []
+   ]
+  },
+  {
+   "id": "ph-03",
+   "author": "Brennan",
+   "body": "Can someone send me last month's invoice?",
+   "want": [
+    "joey"
+   ],
+   "suggest": [
+    "priya"
+   ],
+   "alt": [
+    []
+   ]
+  },
+  {
+   "id": "ph-04",
+   "author": "Brennan",
+   "body": "Ask whoever runs the cluster to add more nodes.",
+   "want": [
+    "elliot"
+   ],
+   "suggest": [
+    "tom"
+   ],
+   "alt": [
+    [],
+    [
+     "joey"
+    ]
+   ]
+  },
+  {
+   "id": "ph-05",
+   "author": "Brennan",
+   "body": "Who can draw the mascot for the launch poster?",
+   "want": [
+    "tyrell"
+   ],
+   "suggest": [
+    "mei"
+   ],
+   "alt": [
+    []
+   ],
+   "suggest_alt": [
+    []
+   ]
+  },
+  {
+   "id": "ph-06",
+   "author": "Brennan",
+   "body": "Who handles the budget for the offsite?",
+   "want": [
+    "joey"
+   ],
+   "suggest": [
+    "priya"
+   ],
+   "alt": [
+    [],
+    [
+     "elliot"
+    ]
+   ]
+  },
+  {
+   "id": "ph-07",
+   "author": "Brennan",
+   "body": "Anyone know why the cluster went down at 3am?",
+   "want": [
+    "elliot"
+   ],
+   "suggest": [
+    "tom"
+   ],
+   "alt": [
+    []
+   ]
+  },
+  {
+   "id": "ph-08",
+   "author": "Brennan",
+   "body": "Who should I ask about brand colors for the ad?",
+   "want": [
+    "tyrell"
+   ],
+   "suggest": [
+    "mei"
+   ],
+   "alt": [
+    [],
+    [
+     "joey"
+    ]
+   ]
+  },
+  {
+   "id": "ph-09",
+   "author": "Brennan",
+   "body": "Can someone write a regex for email addresses?",
+   "want": [
+    "elliot"
+   ],
+   "suggest": []
+  },
+  {
+   "id": "ph-10",
+   "author": "Brennan",
+   "body": "Who can summarize yesterday's meeting notes?",
+   "want": [
+    "joey"
+   ],
+   "suggest": []
+  },
+  {
+   "id": "ph-11",
+   "author": "Brennan",
+   "body": "Anyone want coffee?",
+   "want": [],
+   "suggest": [],
+   "alt": [
+    [
+     "joey"
+    ]
+   ]
+  },
+  {
+   "id": "ph-12",
+   "author": "Brennan",
+   "body": "Who has the key to the storage room?",
+   "want": [],
+   "suggest": [],
+   "alt": [
+    [
+     "joey"
+    ]
+   ]
+  },
+  {
+   "id": "ph-13",
+   "author": "Brennan",
+   "body": "Someone help!",
+   "want": [
+    "joey"
+   ],
+   "suggest": [],
+   "alt": [
+    [],
+    [
+     "elliot"
+    ]
+   ]
+  },
+  {
+   "id": "ph-14",
+   "author": "Brennan",
+   "body": "Who's Sam?",
+   "want": [
+    "joey"
+   ],
+   "suggest": [],
+   "alt": [
+    []
+   ]
+  },
+  {
+   "id": "ph-15",
+   "author": "Brennan",
+   "body": "Who should I tag first?",
+   "want": [
+    "joey"
+   ],
+   "suggest": [],
+   "alt": [
+    []
+   ]
+  },
+  {
+   "id": "ph-16",
+   "author": "Brennan",
+   "body": "Who is the best person here?",
+   "want": [
+    "joey"
+   ],
+   "suggest": [],
+   "alt": [
+    []
+   ]
+  },
+  {
+   "id": "ph-17",
+   "author": "Brennan",
+   "body": "Who can fix the failing unit tests?",
+   "want": [
+    "elliot"
+   ],
+   "suggest": []
+  },
+  {
+   "id": "ph-18",
+   "author": "Brennan",
+   "body": "Tom, can you check the cluster?",
+   "want": [],
+   "suggest": []
+  },
+  {
+   "id": "ph-19",
+   "author": "Brennan",
+   "body": "Priya approved the budget, thanks!",
+   "want": [],
+   "suggest": []
+  },
+  {
+   "id": "ph-20",
+   "author": "Brennan",
+   "body": "Who can make an icon for the settings page?",
+   "want": [
+    "tyrell"
+   ],
+   "suggest": [],
+   "suggest_alt": [
+    [
+     "mei"
+    ]
+   ]
+  }
+ ]
+}
