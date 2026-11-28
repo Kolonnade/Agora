@@ -57,6 +57,17 @@ type Agent struct {
 	ImageModel string `json:"image_model"`
 }
 
+// RoomPerson is one of a run's room's people (0103).
+type RoomPerson struct {
+	ID          string `json:"id"`
+	Handle      string `json:"handle"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	// Suggested: System 1 found the message the run answers asks for this
+	// person.
+	Suggested bool `json:"suggested"`
+}
+
 // Room is the room a run belongs to.
 type Room struct {
 	ID    string `json:"id"`
@@ -101,9 +112,13 @@ type Run struct {
 	// task (or room) belongs to (0048), or nil. It is not a message, so
 	// context selection never drops it.
 	TeamInstruction *TeamInstruction `json:"team_instruction"`
-	Token           string           `json:"token"`
-	APIURL          string           `json:"api_url"`
-	MCPURL          string           `json:"mcp_url"`
+	// People are the room's people with their own short descriptions
+	// (0103), the ones System 1 suggested mentioning first (nil from older
+	// servers).
+	People []RoomPerson `json:"people"`
+	Token  string       `json:"token"`
+	APIURL string       `json:"api_url"`
+	MCPURL string       `json:"mcp_url"`
 
 	// Kind is "agent" (or "" from older servers) for a run of the agent,
 	// or KindGitStatus: report the git status of Agents' checkouts in

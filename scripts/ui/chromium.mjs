@@ -391,6 +391,23 @@ try {
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 600, y: 500 });
   check(await waitFor(`getComputedStyle(document.querySelector('.members-peek-list')).visibility === 'hidden'`, 3000), 'moving away hides it', null);
 
+  // A short description on Profile (0103): set, saved, shown in the
+  // room's member list, and cleared again.
+  console.log('desktop: a short description on Profile');
+  const desc = `Runs the homelab ${stamp}`;
+  await go('/settings/profile');
+  check(await waitFor(`!!document.querySelector('input[name=description]')`), 'Profile has a description field', await ev('location.pathname'));
+  await ev(`(() => { const i = document.querySelector('input[name=description]'); i.value = ${JSON.stringify(desc)}; return true; })()`);
+  await press('form[action="/settings/profile/details"] button[type=submit]');
+  check(await waitFor(`location.search.includes('done=details') && document.querySelector('input[name=description]').value === ${JSON.stringify(desc)}`, 5000), 'the description is saved', await ev(`document.querySelector('input[name=description]')?.value`));
+  await shot('desktop-profile-description');
+  await go(`/r/${QUIET.slug}`);
+  check(await ev(`[...document.querySelectorAll('.members-peek-desc')].some(e => e.textContent === ${JSON.stringify(desc)})`), 'the member list shows the description', null);
+  await go('/settings/profile');
+  await ev(`document.querySelector('input[name=description]').value = ''`);
+  await press('form[action="/settings/profile/details"] button[type=submit]');
+  check(await waitFor(`location.search.includes('done=details') && document.querySelector('input[name=description]').value === ''`, 5000), 'the description can be cleared', null);
+
   // ---- the pinned Account section (0100) ---------------------------------
   console.log('desktop: the Account section is unchanged when the sidebar fits, pinned and collapsed when it overflows');
   const account = `(() => {

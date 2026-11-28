@@ -2095,7 +2095,8 @@
         each(data.members, function (m) {
           if (m.status && m.status !== 'active') { return; }
           if (!m.handle || m.handle === me) { return; }
-          list.push({ handle: m.handle, name: m.name || m.handle, agent: m.kind === 'agent' });
+          // A person's own short description (0103); an agent's is its role.
+          list.push({ handle: m.handle, name: m.name || m.handle, agent: m.kind === 'agent', desc: m.kind === 'agent' ? '' : (m.description || '') });
         });
       } else {
         delete memberCache[slug]; // try again on the next @
@@ -2184,6 +2185,13 @@
           tag.className = 'via';
           text(tag, 'agent');
           li.appendChild(tag);
+        }
+        if (m.desc) {
+          var desc = d.createElement('span');
+          desc.className = 'mention-item-desc';
+          text(desc, m.desc);
+          li.title = m.desc;
+          li.appendChild(desc);
         }
         // mousedown, so the textarea keeps focus.
         on(li, 'mousedown', function (e) { e.preventDefault(); pick(i); });
@@ -3692,6 +3700,74 @@
     if (!staleBuild) { checkBuild(); }
   });
 
+  // suggestMention shows, under the viewer's own message, the people
+  // System 1 found it asks for (0103), each with their description and a
+  // Mention button that puts @handle in the composer of the message's
+  // conversation. The message may not be on the page yet: try again.
+  function suggestMention(data, tries) {
+    if (!data || !data.message_id || !data.people || !data.people.length) { return; }
+    var el = $('#m-' + data.message_id) || $('#tm-' + data.message_id);
+    if (!el) {
+      if (tries < 5) { setTimeout(function () { suggestMention(data, tries + 1); }, 800); }
+      return;
+    }
+    if (el.nextElementSibling && attr(el.nextElementSibling, 'data-suggest-for') === data.message_id) { return; }
+    var box = d.createElement('li');
+    box.className = 'mention-suggest';
+    box.setAttribute('data-suggest-for', data.message_id);
+    box.setAttribute('role', 'note');
+    var lead = d.createElement('span');
+    text(lead, 'Ask');
+    box.appendChild(lead);
+    each(data.people, function (p, i) {
+      var who = d.createElement('span');
+      who.className = 'mention-suggest-who';
+      var h = d.createElement('strong');
+      text(h, '@' + p.handle);
+      who.appendChild(h);
+      if (p.description) {
+        var ds = d.createElement('span');
+        ds.className = 'mention-suggest-desc';
+        text(ds, ' · ' + p.description);
+        who.appendChild(ds);
+      }
+      box.appendChild(who);
+      var b = d.createElement('button');
+      b.type = 'button';
+      b.className = 'btn btn-sm';
+      text(b, 'Mention');
+      b.setAttribute('aria-label', 'Mention @' + p.handle);
+      on(b, 'click', function () {
+        var form = null;
+        each($$('form[data-composer]'), function (f) {
+          if ((attr(f, 'data-thread') || '') === (data.thread_id || '')) { form = form || f; }
+        });
+        var ta = form && $('textarea[name="body"]', form);
+        if (ta) {
+          var tag = '@' + p.handle + ' ';
+          if (ta.value.indexOf(tag) < 0) { ta.value = tag + ta.value; }
+          ta.focus();
+          ta.setSelectionRange(ta.value.length, ta.value.length);
+          ta.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        dropNode(box);
+      });
+      box.appendChild(b);
+    });
+    var note = d.createElement('span');
+    note.className = 'text-faint';
+    text(note, 'Suggested from their descriptions; nobody was notified.');
+    box.appendChild(note);
+    var x = d.createElement('button');
+    x.type = 'button';
+    x.className = 'btn btn-sm';
+    text(x, 'Dismiss');
+    on(x, 'click', function () { dropNode(box); });
+    box.appendChild(x);
+    el.parentNode.insertBefore(box, el.nextSibling);
+  }
+  function dropNode(n) { if (n && n.parentNode) { n.parentNode.removeChild(n); } }
+
   // ── the live stream ────────────────────────────────────────────────────
   function handle(ev) {
     var data = ev.data || {};
@@ -3798,6 +3874,11 @@
         break;
       case 'agent.run':
         if (pageKind === 'agent-activity') { refreshActivity(400); }
+        break;
+      case 'mention.suggested':
+        // System 1 found whom the viewer's message asks for (0103): offered
+        // to the author only, under the message, to mention or dismiss.
+        if (here) { suggestMention(data, 0); }
         break;
       case 'member.updated':
         // An avatar or name changed: the next page load shows it everywhere.

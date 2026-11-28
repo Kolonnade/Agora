@@ -98,8 +98,8 @@ func (u *UI) handleCheck(w http.ResponseWriter, r *http.Request, v *viewer) {
 // (PATCH /api/v1/me) like every other change. A refusal is shown on the
 // form, with what the person typed.
 func (u *UI) profileDetails(w http.ResponseWriter, r *http.Request, v *viewer) {
-	name, handle := r.PostFormValue("name"), r.PostFormValue("handle")
-	res := u.apiCall(r, "PATCH", "/api/v1/me", map[string]string{"name": name, "handle": handle})
+	name, handle, desc := r.PostFormValue("name"), r.PostFormValue("handle"), r.PostFormValue("description")
+	res := u.apiCall(r, "PATCH", "/api/v1/me", map[string]string{"name": name, "handle": handle, "description": desc})
 	if res.OK() {
 		http.Redirect(w, r, "/settings/profile?done=details#p-details", http.StatusSeeOther)
 		return
@@ -108,7 +108,7 @@ func (u *UI) profileDetails(w http.ResponseWriter, r *http.Request, v *viewer) {
 		u.apiFailure(w, r, res)
 		return
 	}
-	u.renderProfileWith(w, r, v, http.StatusUnprocessableEntity, "", &detailsForm{Name: name, Handle: handle, Error: res.Message() + "."})
+	u.renderProfileWith(w, r, v, http.StatusUnprocessableEntity, "", &detailsForm{Name: name, Handle: handle, Description: desc, Error: res.Message() + "."})
 }
 
 // adminRename changes a person's handle from the admin's Members page.

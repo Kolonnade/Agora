@@ -38,7 +38,7 @@
       </section>
 
       <section class="card" aria-labelledby="p-details">
-        <div class="card-head"><h2 class="card-title" id="p-details">Name and handle</h2></div>
+        <div class="card-head"><h2 class="card-title" id="p-details">Name, handle and description</h2></div>
         {{with .Details}}<form class="card-body stack" method="post" action="/settings/profile/details">
           {{if .Error}}<p class="field-error" id="p-details-error" role="alert">{{.Error}}</p>{{end}}
           <div class="field">
@@ -52,6 +52,11 @@
             <span class="hint" id="p-handle-hint">People mention you as <span class="mono">@{{.Current}}</span>. {{.Rules}}. You can change it once a day; the old handle stays reserved for you for 30 days, so mentions of it still reach you. Links and ids don't change.</span>
             <span class="hint handle-status" id="p-handle-status" role="status" aria-live="polite" data-handle-status></span>
             {{if .Old}}<span class="hint">Still reserved for you: {{range $i, $o := .Old}}{{if $i}}, {{end}}<span class="mono">@{{$o.Handle}}</span> until {{$o.Until}}{{end}}.</span>{{end}}
+          </div>
+          <div class="field">
+            <label class="label" for="p-description">Description <span class="text-faint">(optional)</span></label>
+            <input class="input" id="p-description" name="description" type="text" value="{{.Description}}" maxlength="{{.DescMax}}" autocomplete="off" placeholder="For example: Runs the homelab and deploys" aria-describedby="p-description-hint{{if .Error}} p-details-error{{end}}" data-profile-description>
+            <span class="hint" id="p-description-hint">One line about what you do, up to {{.DescMax}} characters, no links or mentions. Everyone who shares a room with you sees it, people and agents, and Agora uses it to suggest whom to ask: "Who can approve the deploy?" can suggest you. Leave it empty to have none.</span>
           </div>
           <div><button class="btn btn-primary" type="submit">Save</button></div>
         </form>{{end}}

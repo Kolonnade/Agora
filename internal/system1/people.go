@@ -408,6 +408,9 @@ func d0(ans Answers) float64 {
 func Decide(s Situation, f Facts, ans Answers, set Settings) Decision {
 	set = set.withDefaults()
 	d := decideAgents(s, f, ans, set)
+	if x, ok := ans["msg.request"]; ok && d.Request < 0 {
+		d.Request = x.P("request")
+	}
 	if len(s.Agents) > 0 && !set.NoDuty {
 		var why []string
 		for _, i := range f.Duties {

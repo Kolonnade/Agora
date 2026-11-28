@@ -1217,7 +1217,9 @@ func (r *Router) Route(ctx context.Context, s Situation) (Decision, Facts, error
 	if r.Settings.NoDuty {
 		f.Duties = nil
 	}
-	if len(s.Agents) == 0 {
+	// With no agent to wake, a message that looks for someone is still
+	// asked about, for whom to suggest (0103).
+	if len(s.Agents) == 0 && !seeks(s, f) {
 		return Decision{Why: "no agents", Request: -1}, f, nil
 	}
 	// Short answers to an agent's question, small talk and messages to a

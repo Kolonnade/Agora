@@ -1385,6 +1385,7 @@ func (a *API) writeClaim(w http.ResponseWriter, r *http.Request, c *store.Claime
 		p := principal(r)
 		a.pinCoderRun(ctx, task, pl, p.KeyID, p.MemberID)
 	}
+	people := a.runPeople(ctx, c.Run.ID, c.Run.RoomID)
 	base := strings.TrimSuffix(a.cfg.BaseURL, "/")
 	// The run's instructions carry the note on artifacts (0090), which
 	// reaches the agent without a kolo update.
@@ -1397,8 +1398,47 @@ func (a *API) writeClaim(w http.ResponseWriter, r *http.Request, c *store.Claime
 		"task_id": taskID, "task": task, "pipeline": pl,
 		"context": sel.Messages, "context_selection": sel.Info, "pins": pins, "tasks": sel.Tasks,
 		"team_instruction": a.runTeamInstruction(ctx, c.Run.RoomID, task),
+		"people":           people,
 		"token":            token, "api_url": base, "mcp_url": base + "/mcp",
 	}})
+}
+
+// runPerson is one of the room's people as a run reads them (0103): their
+// own short description, and whether System 1 suggested mentioning them
+// for the message the run answers.
+type runPerson struct {
+	store.RoomPerson
+	Suggested bool `json:"suggested,omitempty"`
+}
+
+// maxRunPeople bounds the people a run is given; suggested and described
+// people come first.
+const maxRunPeople = 30
+
+// runPeople lists the room's people for a run, the suggested ones first.
+func (a *API) runPeople(ctx context.Context, runID, roomID string) []runPerson {
+	out := []runPerson{}
+	ps, err := a.st.RoomPeople(ctx, roomID, "")
+	if err != nil {
+		a.log.Warn("run people", "run", runID, "err", err)
+		return out
+	}
+	sug, err := a.st.RunSuggestions(ctx, runID)
+	if err != nil {
+		a.log.Warn("run suggestions", "run", runID, "err", err)
+	}
+	var first, rest []runPerson
+	for _, p := range ps {
+		rp := runPerson{RoomPerson: p, Suggested: slices.Contains(sug, p.ID)}
+		if rp.Suggested {
+			first = append(first, rp)
+		} else {
+			rest = append(rest, rp)
+		}
+	}
+	out = append(out, first...)
+	out = append(out, rest...)
+	return out[:min(len(out), maxRunPeople)]
 }
 
 // runContext is what a run is given of the conversation.

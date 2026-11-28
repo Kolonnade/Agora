@@ -23,6 +23,13 @@ func (a *API) me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := map[string]any{"member": m}
+	if m.Kind == "person" {
+		// A person's own short description (0103).
+		if out["description"], err = a.st.Description(r.Context(), m.ID); err != nil {
+			a.fail(w, r, err)
+			return
+		}
+	}
 	if p.IsKey() {
 		sc := make([]string, len(p.Scopes))
 		for i, s := range p.Scopes {

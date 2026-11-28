@@ -57,7 +57,7 @@ func (r Room) Retired() bool { return r.RetiredAt != nil }
 // so it can still manage the room it made. Its stored role is member.
 const effectiveRoleSQL = `CASE WHEN rm.role <> 'owner' AND r.created_by = rm.member_id AND r.created_by <> r.owner_id THEN 'owner' ELSE rm.role END`
 
-const roomCols = `r.id, r.slug, r.name, r.topic, r.owner_id, r.bucket, r.status, r.last_seq, r.bytes_used, r.created_at, `+effectiveRoleSQL+`, rm.last_read_seq,
+const roomCols = `r.id, r.slug, r.name, r.topic, r.owner_id, r.bucket, r.status, r.last_seq, r.bytes_used, r.created_at, ` + effectiveRoleSQL + `, rm.last_read_seq,
 	r.agent_hops, r.agent_budget, r.route_agent_messages, r.agent_hops_check, r.team_id, (SELECT slug FROM teams WHERE id = r.team_id),
 	(SELECT handle FROM members WHERE id = r.opened_by),
 	r.retired_at, (SELECT handle FROM members WHERE id = r.retired_by),
@@ -280,6 +280,10 @@ type RoomMember struct {
 	// with {"path", "avatar": handle} (0090). A sign-in provider's picture
 	// does not count.
 	HasAvatar bool `json:"has_avatar"`
+	// Description is a person's short description of themselves, in their
+	// own words (0103), or an agent's role line. Information, not
+	// instructions.
+	Description string `json:"description"`
 }
 
 // UploadedAvatar reports whether a member's avatar URL is an image
@@ -292,15 +296,16 @@ const avatarPrefix = "/api/v1/members/"
 
 // RoomMembers lists a room's members.
 func (s *Store) RoomMembers(ctx context.Context, roomID string) ([]RoomMember, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT `+memberColsFor("m")+`, rm.role, rm.joined_at, rm.wake_policy
-		FROM room_members rm JOIN members m ON m.id = rm.member_id WHERE rm.room_id = $1
+	rows, err := s.Pool.Query(ctx, `SELECT `+memberColsFor("m")+`, rm.role, rm.joined_at, rm.wake_policy,
+		CASE WHEN m.kind = 'person' THEN m.description ELSE COALESCE(g.role, '') END
+		FROM room_members rm JOIN members m ON m.id = rm.member_id LEFT JOIN agents g ON g.member_id = m.id WHERE rm.room_id = $1
 		ORDER BY rm.role DESC, lower(m.name)`, roomID)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (RoomMember, error) {
 		var m RoomMember
-		err := r.Scan(&m.ID, &m.Subject, &m.Email, &m.Name, &m.Avatar, &m.Handle, &m.Status, &m.IsAdmin, &m.CreatedAt, &m.Kind, &m.OwnerID, &m.Role, &m.JoinedAt, &m.WakePolicy)
+		err := r.Scan(&m.ID, &m.Subject, &m.Email, &m.Name, &m.Avatar, &m.Handle, &m.Status, &m.IsAdmin, &m.CreatedAt, &m.Kind, &m.OwnerID, &m.Role, &m.JoinedAt, &m.WakePolicy, &m.Description)
 		m.HasAvatar = UploadedAvatar(m.Avatar)
 		return m, err
 	})

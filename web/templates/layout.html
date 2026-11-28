@@ -115,7 +115,7 @@
      link still opens the full list in the room's settings. */}}
 {{define "members-peek"}}<div class="members-peek-list" role="group" aria-label="Members of #{{.Slug}}">
   {{if .People}}<p class="members-peek-head">People · {{len .People}}</p>
-  <ul>{{range .People}}<li class="members-peek-row">{{template "avatar" (av .AvatarURL .Initials false "sm")}}<span class="members-peek-name truncate">{{.Name}}{{if .Me}} <span class="text-faint">(you)</span>{{end}}</span><span class="members-peek-meta mono truncate">@{{.Handle}}</span>{{if .Owner}}<span class="pill">owner</span>{{end}}</li>{{end}}</ul>{{end}}
+  <ul>{{range .People}}<li class="members-peek-row">{{template "avatar" (av .AvatarURL .Initials false "sm")}}<span class="members-peek-who"><span class="members-peek-name truncate">{{.Name}}{{if .Me}} <span class="text-faint">(you)</span>{{end}}</span>{{if .Description}}<span class="members-peek-desc truncate" title="{{.Description}}">{{.Description}}</span>{{end}}</span><span class="members-peek-meta mono truncate">@{{.Handle}}</span>{{if .Owner}}<span class="pill">owner</span>{{end}}</li>{{end}}</ul>{{end}}
   {{if .Agents}}<p class="members-peek-head">Agents · {{len .Agents}}</p>
   <ul>{{range .Agents}}<li class="members-peek-row">{{template "avatar" (av .AvatarURL .Initials true "sm")}}<span class="members-peek-name truncate">{{.Name}}</span><span class="members-peek-meta mono truncate">@{{.Handle}}</span></li>{{end}}</ul>{{end}}
   {{if .MembersMore}}<p class="members-peek-more text-muted">and {{.MembersMore}} more</p>{{end}}
