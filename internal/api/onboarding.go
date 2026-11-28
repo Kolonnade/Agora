@@ -232,7 +232,7 @@ func (a *API) createSetupAgent(w http.ResponseWriter, r *http.Request) {
 		ag, err = a.st.CreateAgent(ctx, store.NewAgent{
 			OwnerID: p.MemberID, Handle: h, Name: name, Runtime: rt, Model: model, Effort: effort,
 			Role: SetupAgentRole, Instructions: SetupAgentInstructions, Scopes: SetupAgentScopes(),
-			Access: "workspace", MentionPolicy: "owner",
+			Access: "workspace", MentionPolicy: "owner_only",
 		})
 		if !errors.Is(err, store.ErrConflict) {
 			break
