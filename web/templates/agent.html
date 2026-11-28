@@ -23,6 +23,7 @@
           </p>
         </div>
       </div>
+      {{if .Agent.Warnings}}<div class="risk-warnings" id="warnings">{{template "risk-warnings" .Agent.Warnings}}</div>{{end}}
       {{if and .Agent.Mine (not .Agent.Online) (not .Agent.Disabled)}}{{if .Agent.Pinned}}<section class="notice notice-warning" role="status" data-runner-offline>{{icon "alert"}}<div class="notice-body"><h2 class="notice-title">{{if .Agent.PinWarning}}Its runner, {{.Agent.Pinned}}, lacks {{.Agent.Runtime}}.{{else}}Its runner, {{.Agent.Pinned}}, is offline.{{end}}</h2><p>{{if .Agent.PinWarning}}{{.Agent.PinWarning}}{{else}}{{.Agent.Name}} is pinned to {{.Agent.Pinned}}, so only that computer runs it. Mentions wait for it, then give up. Start <code>kolo runner</code> there, or choose another runner under Run on below.{{end}} <a href="/agents/runners">Your runners</a></p></div></section>{{else}}<section class="notice notice-warning" role="status" data-runner-offline>{{icon "alert"}}<div class="notice-body"><h2 class="notice-title">No runner of yours is online for {{.Agent.Runtime}}.</h2><p>{{.Agent.Name}} answers only while <code>kolo runner</code> runs on a computer of yours where {{.Agent.Runtime}} is signed in. Mentions wait for it, then give up. <a href="/agents/runners">Run your agents</a></p></div></section>{{end}}{{end}}
       {{if and .Agent.Mine .Agent.Pinned (or .Agent.EnvSummary .Agent.Notes)}}<section class="card" aria-labelledby="a-env" data-pinned-env>
         <div class="card-head"><h2 class="card-title" id="a-env">Runs on {{.Agent.Pinned}}</h2></div>
@@ -140,13 +141,14 @@
                 <span class="choice-body"><span class="choice-title"><code>full</code></span><span class="choice-desc">No permission checks. It can run anything as the runner's user.</span></span>
               </label>
             </div>
-            <div class="notice notice-warning access-warning" role="note" data-access-warning{{if ne $f.Access "full"}} hidden{{end}}>{{icon "alert"}}<div class="notice-body"><h3 class="notice-title">Full access runs every command without asking.</h3><p>Anyone who can mention this agent can make it read, change or delete anything the runner's user can, and send it out. Use it only for agents whose rooms you fully trust, and prefer “Only me” below.</p></div></div>
+            <div class="notice notice-warning access-warning" role="note" data-access-warning{{if ne $f.Access "full"}} hidden{{end}}>{{icon "alert"}}<div class="notice-body"><h3 class="notice-title">Full access runs every command without asking.</h3><p>Anyone who can mention this agent can make it read, change or delete anything the runner's user can, and send it out. Use it only for agents whose rooms you fully trust, with “Only me” below and an Opus-level model.</p></div></div>
             {{if eq $f.Field "access"}}<span class="field-error">{{$f.Error}}</span>{{end}}
           </fieldset>
 
           <fieldset class="field">
             <legend class="label">Who may wake it</legend>
-            <label class="check"><input type="radio" name="mention_policy" value="owner"{{if ne $f.MentionPolicy "room"}} checked{{end}}><span class="check-text">Only me<span class="hint">Only you, your API keys and your other agents can wake it. Other people's mentions are not delivered.</span></span></label>
+            <label class="check"><input type="radio" name="mention_policy" value="owner_only"{{if eq $f.MentionPolicy "owner_only"}} checked{{end}}><span class="check-text">Only me<span class="hint">Only messages you post yourself wake it. Your other agents and other people can't, so nothing they read can reach it. Best for full access.</span></span></label>
+            <label class="check"><input type="radio" name="mention_policy" value="owner"{{if and (ne $f.MentionPolicy "room") (ne $f.MentionPolicy "owner_only")}} checked{{end}}><span class="check-text">Me and my agents<span class="hint">You, your API keys and your other agents can wake it. Other people's mentions are not delivered.</span></span></label>
             <label class="check"><input type="radio" name="mention_policy" value="room"{{if eq $f.MentionPolicy "room"}} checked{{end}}><span class="check-text">Anyone in the room<span class="hint">Everyone in its rooms can mention it, or reply in a thread it started, to hand it work. Every run uses your CLI subscription (your Claude or Codex limits), so other people spend it. Set a daily limit below.</span></span></label>
             {{if eq $f.Field "mention"}}<span class="field-error">{{$f.Error}}</span>{{end}}
           </fieldset>
@@ -196,7 +198,7 @@
             <dt>Effort</dt><dd class="mono">{{.Agent.Effort}}</dd>
             {{with .Agent.ImageModel}}<dt>Image model</dt><dd class="mono">{{.}}</dd>{{end}}
             <dt>Access</dt><dd class="mono">{{.Access}}</dd>
-            <dt>Wakes for</dt><dd>{{if eq .Policy "owner"}}Only its owner{{else}}Anyone in the room{{end}}</dd>
+            <dt>Wakes for</dt><dd>{{if eq .Policy "owner_only"}}Only its owner's own messages{{else if eq .Policy "owner"}}Its owner and the owner's agents{{else}}Anyone in the room{{end}}</dd>
             <dt>Runs a day</dt><dd>{{if .Agent.MaxRunsPerDay}}{{.Agent.MaxRunsPerDay}}{{else}}No limit{{end}}</dd>
             <dt>Scopes</dt><dd><span class="tag-list">{{range .Scopes}}<span class="tag">{{.}}</span>{{end}}</span></dd>
           </dl>

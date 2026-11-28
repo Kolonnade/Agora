@@ -46,6 +46,10 @@ type Agent struct {
 	Instructions string   `json:"instructions"`
 	Scopes       []string `json:"scopes"`
 	Access       string   `json:"access"`
+	// MentionPolicy is who may wake it: owner, room, or owner_only (0107):
+	// only its owner's own messages, so the owner's other agents count as
+	// others here (FromOwner).
+	MentionPolicy string `json:"mention_policy"`
 	// ActiveProfile names the profile Runtime, Model and Effort come
 	// from, and ActiveProfileID is its id (0037; empty from older
 	// servers).

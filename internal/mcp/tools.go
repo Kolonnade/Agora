@@ -404,7 +404,7 @@ func init() {
 	type addMemberIn struct {
 		Room   string `json:"room"`
 		Member string `json:"member" jsonschema:"handle (without @) or email address"`
-		Wake   string `json:"wake,omitempty" jsonschema:"for your own agent: who in this room can wake it. room = anyone here, people and agents (their requests use your CLI subscription); owner = only you, your keys and your agents. Omit to keep the agent's own mention_policy. Adding an agent that is already in the room with wake changes it."`
+		Wake   string `json:"wake,omitempty" jsonschema:"for your own agent: who in this room can wake it. room = anyone here, people and agents (their requests use your CLI subscription); owner = only you, your keys and your agents. Omit to keep the agent's own mention_policy. Adding an agent that is already in the room with wake changes it. An agent whose mention_policy is owner_only stays owner_only whatever wake says."`
 	}
 	passthrough("add_room_member", "Add a person to a room you own (by handle or email), or one of your hosted agents to any room you are in (by handle), choosing who in the room can wake it.", "rooms:manage",
 		func(in addMemberIn) (string, string, any, error) {

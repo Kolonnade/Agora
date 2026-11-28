@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Kolonnade/Agora/internal/agentrisk"
 	"github.com/Kolonnade/Agora/internal/api"
 	"github.com/Kolonnade/Agora/internal/authz"
 	"github.com/Kolonnade/Agora/internal/store"
@@ -67,6 +68,8 @@ type apiAgent struct {
 	// The active profile and all of them (0037).
 	ActiveProfile string       `json:"active_profile"`
 	Profiles      []apiProfile `json:"profiles"`
+	// Warnings are its full-access warnings (0107), for its owner.
+	Warnings []agentrisk.Warning `json:"warnings"`
 }
 
 // apiRun is one row of GET /agents/{agent}/runs. The room may be an object
@@ -258,6 +261,8 @@ type agentRow struct {
 	// (the owner's view only).
 	Pinned, RunnerText, PinWarning string
 	EnvSummary, Notes              string
+	// Warnings are its full-access warnings not dismissed (0107), compact.
+	Warnings []warningView
 }
 
 func agentRowOf(a apiAgent, meID string) agentRow {
@@ -292,6 +297,7 @@ func agentRowOf(a apiAgent, meID string) agentRow {
 	if len(a.Profiles) > 1 {
 		row.Profile = a.ActiveProfile
 	}
+	row.Warnings = warningViews(a.Warnings, a.Handle, row.URL, true)
 	return row
 }
 
@@ -383,6 +389,7 @@ func (u *UI) agentsPage(w http.ResponseWriter, r *http.Request, v *viewer) {
 	for _, a := range agents {
 		row := agentRowOf(a, v.M.ID)
 		row.Busy = busy[a.Handle]
+		row.Warnings = withBack(row.Warnings, "/agents")
 		if lacksArtifacts(a, row) {
 			d.NoArtifacts++
 		}
@@ -449,6 +456,10 @@ func agentNotice(r *http.Request) *notice {
 		return &notice{Kind: "success", Title: "Profile saved.", Text: "If it is the active one, runs that start from now on use it."}
 	case "profile-removed":
 		return &notice{Kind: "success", Title: "Profile removed."}
+	case "risk-fixed":
+		return &notice{Kind: "success", Title: "Changes saved.", Text: "Runs that start from now on use them."}
+	case "risk-dismissed":
+		return &notice{Kind: "success", Title: "Warning hidden for 7 days.", Text: "It comes back sooner if the agent's setup gets riskier. kolo doctor still lists it."}
 	}
 	return nil
 }
@@ -762,7 +773,7 @@ func readAgentForm(r *http.Request) agentForm {
 	if f.Access != "chat" && f.Access != "full" {
 		f.Access = "workspace"
 	}
-	if f.MentionPolicy != "room" {
+	if f.MentionPolicy != "room" && f.MentionPolicy != agentrisk.PolicyOwnerOnly {
 		f.MentionPolicy = "owner"
 	}
 	return f
@@ -1053,6 +1064,8 @@ func (u *UI) renderAgentWith(w http.ResponseWriter, r *http.Request, v *viewer, 
 	base := "/agents/" + url.PathEscape(a.Handle)
 	d := &agentPageData{Agent: agentRowOf(a, v.M.ID), Owner: a.Owner, CanManage: a.Owner.ID == v.M.ID || v.M.IsAdmin, RoomError: roomErr,
 		Access: a.Access, Policy: a.MentionPolicy, Instr: a.Instructions}
+	// On its own page a warning explains itself (0107).
+	d.Agent.Warnings = warningViews(a.Warnings, a.Handle, base, false)
 	d.Scopes = append(d.Scopes, a.Scopes...)
 	slices.Sort(d.Scopes)
 	if form != nil {

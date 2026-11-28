@@ -679,6 +679,11 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 		if policy == "owner" && authorOwner != owner {
 			return nil
 		}
+		if policy == "owner_only" && p.AuthorID != owner {
+			// Only messages its owner posts (0107): no agent, the
+			// owner's own included, and no one else.
+			return nil
+		}
 		if slices.Contains(heldIDs, agentID) || slices.Contains(guardIDs, agentID) {
 			// Already held by this message (an assignee also mentioned).
 			return nil
@@ -702,7 +707,7 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 	}
 	// agentIn looks up an active agent (with an active owner) in this room.
 	agentIn := func(where string, arg any) (id, owner, policy string, ok bool, err error) {
-		err = tx.QueryRow(ctx, `SELECT m.id, m.owner_id, COALESCE(rm.wake_policy, g.mention_policy) FROM members m
+		err = tx.QueryRow(ctx, `SELECT m.id, m.owner_id, `+wakePolicySQL("rm", "g")+` FROM members m
 			JOIN agents g ON g.member_id = m.id JOIN members o ON o.id = m.owner_id
 			JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $2
 			WHERE `+where+` AND m.status = 'active' AND o.status = 'active'`, arg, p.RoomID).Scan(&id, &owner, &policy)

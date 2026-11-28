@@ -22,12 +22,14 @@
 //            the room picker: floors are headings, only rooms are options,
 //            typing a floor's name lists its rooms, opening another floor's
 //            room moves the sidebar there, Waiting elsewhere, "/", the
-//            search box, Alt+↓/↑ and Alt+Shift+↓ (0122)
+//            search box, Alt+↓/↑ and Alt+Shift+↓ (0122); a risky
+//            full-access agent's warnings on its page and card (0107)
 //   phone    open a room from the menu, type, send; the ☰ dot; the room
 //            picker from the room's title, a bottom sheet that opens
 //            without focusing its field (0122); the page fits the
 //            screen; a stand-in on-screen keyboard (0072); the artifact
-//            viewer fills the screen below its bar, signed in and out (0092)
+//            viewer fills the screen below its bar, signed in and out (0092);
+//            full-access warnings fit, and their fix and Dismiss work (0107)
 //
 // Chromium has no on-screen keyboard, so the phone suite stands in for one
 // the ways iOS Safari behaves: the window keeps its full height and
@@ -828,6 +830,20 @@ try {
   check(Array.isArray(spill) && spill.length === 0, 'nothing on an agent card spills outside it, even a long runner line', spill);
   await shot('desktop-agents-grid');
 
+  // ---- full-access warnings (0107) ------------------------------------------
+  console.log('desktop: a risky full-access agent shows its warnings and fixes');
+  const risky = `risky-${stamp}`;
+  const riskyRes = await ev(`fetch('/api/v1/agents', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Risky Probe', handle: '${risky}', runtime: 'claude', model: 'claude-haiku-5-5', access: 'full', mention_policy: 'room' }) }).then(r => r.status)`);
+  check(riskyRes === 201, 'a full-access agent on Haiku is created', riskyRes);
+  await go(`/agents/${risky}`);
+  const riskW = await ev(`[...document.querySelectorAll('[data-risk-warning]')].map(e => e.getAttribute('data-risk-warning'))`);
+  check(Array.isArray(riskW) && riskW.join() === 'others_can_wake,small_model', 'the agent page shows both warnings', riskW);
+  await shot('desktop-agent-warnings');
+  await go('/agents?view=grid');
+  check(await ev(`document.querySelectorAll('.agent-card-warnings [data-risk-warning]').length`) === 2, 'its card in the grid shows them, compact', null);
+  await shot('desktop-agents-grid-warnings');
+
   // ---- removing a runner (0088) ---------------------------------------------
   console.log('desktop: Remove a runner on Run your agents');
   await go('/agents/runners');
@@ -1474,6 +1490,34 @@ try {
   } else {
     check(false, 'phone: fake runner claimed run', null);
   }
+
+  // ---- phone: full-access warnings (0107) ------------------------------------
+  console.log('phone: full-access warnings fit, and Only I can wake it works by touch');
+  const riskFit = () => ev(`(() => {
+    const ws = [...document.querySelectorAll('[data-risk-warning]')].filter(e => e.getBoundingClientRect().width > 0);
+    const off = [];
+    for (const w of ws) for (const el of [w, ...w.querySelectorAll('button')]) {
+      const b = el.getBoundingClientRect();
+      if (b.left < -0.5 || b.right > innerWidth + 0.5) off.push(el.textContent.trim().slice(0, 30));
+    }
+    return { n: ws.length, off, scrollWidth: document.documentElement.scrollWidth };
+  })()`);
+  await go(`/agents/${risky}`);
+  let rf = await riskFit();
+  check(rf.n === 2 && rf.off.length === 0 && rf.scrollWidth <= W, 'phone: the agent page\'s warnings and their buttons fit the screen', rf);
+  await shot('phone-agent-warnings');
+  await go('/agents?view=grid');
+  rf = await riskFit();
+  check(rf.n === 2 && rf.off.length === 0 && rf.scrollWidth <= W, 'phone: the agent card\'s warnings fit the screen', rf);
+  await shot('phone-agents-grid-warnings');
+  await go(`/agents/${risky}`);
+  await press('[data-risk-warning="others_can_wake"] [data-risk-fix="owner_only"]');
+  check(await waitFor(`location.search.includes('done=risk-fixed') && !document.querySelector('[data-risk-warning="others_can_wake"]') && !!document.querySelector('[data-risk-warning="small_model"]')`, 10000),
+    'phone: Only I can wake it fixes the first warning, the model warning stays', await ev('location.href'));
+  const pol = await ev(`fetch('/api/v1/agents/${risky}').then(r => r.json()).then(j => j.agent.mention_policy)`);
+  check(pol === 'owner_only', 'phone: the agent now responds only to its owner', pol);
+  await press('[data-risk-warning="small_model"] [data-risk-dismiss]');
+  check(await waitFor(`location.search.includes('done=risk-dismissed') && !document.querySelector('[data-risk-warning]')`, 10000), 'phone: Dismiss hides the model warning', null);
 
   // ---- the artifact viewer on a phone (0092) --------------------------------
   console.log('phone: the artifact fills the screen below its bar, signed in and signed out');

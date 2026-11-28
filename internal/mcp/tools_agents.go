@@ -115,14 +115,14 @@ func init() {
 		Instructions  *string   `json:"instructions,omitempty" jsonschema:"persona and standing instructions"`
 		Scopes        *[]string `json:"scopes,omitempty" jsonschema:"what the agent may do in Agora"`
 		Access        *string   `json:"access,omitempty" jsonschema:"chat, workspace or full: what the CLI may do on the runner's machine"`
-		MentionPolicy *string   `json:"mention_policy,omitempty" jsonschema:"owner (default: only its owner and their keys and agents wake it) or room (anyone in the room)"`
+		MentionPolicy *string   `json:"mention_policy,omitempty" jsonschema:"owner (default: only its owner and their keys and agents wake it), owner_only (only messages its owner posts, never an agent; for full access) or room (anyone in the room)"`
 		Shared        *bool     `json:"shared,omitempty" jsonschema:"let other members add it to their rooms"`
 		ShareSteps    *bool     `json:"share_steps,omitempty" jsonschema:"let room members see its live step text (default: owner only)"`
 		MaxRunsPerDay *int      `json:"max_runs_per_day,omitempty" jsonschema:"most runs in any 24 hours; 0 is unlimited"`
 		ImageModel    *string   `json:"image_model,omitempty" jsonschema:"an OpenRouter image model (list_models output image), giving its runs a generate_image tool; empty string for none"`
 		Runner        *string   `json:"runner,omitempty" jsonschema:"pin it to one of its owner's runners (name, hostname or key id from list_agent_runtimes); empty string or any for any runner. Owner only"`
 	}
-	passthrough("create_agent", "Create a hosted agent, owned by you (or your owner). Then add it to rooms with add_room_member.", "agents:manage",
+	passthrough("create_agent", "Create a hosted agent, owned by you (or your owner). Then add it to rooms with add_room_member. A full-access agent may come back with warnings[] (others can wake it, a model below Opus level), each with fixes: tell your owner.", "agents:manage",
 		func(in agentSettings) (string, string, any, error) {
 			if in.Handle == nil || in.Runtime == nil {
 				return "", "", nil, need("handle and runtime", "")
@@ -136,7 +136,7 @@ func init() {
 		Status        *string `json:"status,omitempty" jsonschema:"active or disabled"`
 		ActiveProfile *string `json:"active_profile,omitempty" jsonschema:"switch to this profile (name or id) from the agent's next run; runtime, model and effort passed with it change that profile"`
 	}
-	passthrough("update_agent", "Change a hosted agent's settings, switch its active profile (active_profile), or pin it to one of its owner's runners (runner). Only the fields you pass change; runtime, model and effort change the active profile.", "agents:manage",
+	passthrough("update_agent", "Change a hosted agent's settings, switch its active profile (active_profile), or pin it to one of its owner's runners (runner). Only the fields you pass change; runtime, model and effort change the active profile. Risky full-access setups come back as warnings[].", "agents:manage",
 		func(in updateAgent) (string, string, any, error) {
 			if err := need("agent", in.Agent); err != nil {
 				return "", "", nil, err

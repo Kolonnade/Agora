@@ -153,6 +153,8 @@ type agentActivityRow struct {
 	MissingRuntime bool
 	// Held is work a team instruction's pause holds back (0048).
 	Held []heldView
+	// Warnings are its full-access warnings (0107), compact.
+	Warnings []warningView
 }
 
 // heldView is a wake held by a team's pause, on the activity page.
@@ -267,6 +269,7 @@ func activityOf(act store.Activity, now time.Time) *agentActivityData {
 		if row.Name == "" {
 			row.Name = "@" + a.Handle
 		}
+		row.Warnings = warningViews(a.Warnings, a.Handle, "/agents/activity", true)
 		if a.Runner != nil {
 			row.RunnerName = a.Runner.Name
 			if a.Runner.Pinned {
