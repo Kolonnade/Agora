@@ -745,6 +745,11 @@ func (u *UI) render(w http.ResponseWriter, r *http.Request, status int, name str
 			p.Side.Here = r.URL.RequestURI()
 		}
 		p.Side.accountMoreNum()
+		// The floor follows the room (0122): opening a room on another
+		// floor moves this device's sidebar to that floor.
+		if p.Side.FloorFollow {
+			rememberFloor(w, p.Side.FloorChoice)
+		}
 	}
 	var buf bytes.Buffer
 	if err := t.ExecuteTemplate(&buf, p.Frame, p); err != nil {

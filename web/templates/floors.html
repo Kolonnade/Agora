@@ -1,6 +1,6 @@
-{{/* Room floors (0099): the sidebar shows one floor's rooms at a time.
-      ?floor= chooses (a link: sets the per-device cookie and comes back);
-      the forms below manage the floors — everything works without
+{{/* Room floors (0099): the sidebar shows one floor's rooms at a time,
+      the floor of the room you open (0122: you always choose a room, and
+      the floor follows). The forms below manage the floors — everything works without
       JavaScript. The Ground floor is permanent (renameable); a floor is
       removed only once it holds no rooms; the Basement holds the viewer's
       rooms pending deletion, with Restore. */}}
@@ -10,25 +10,7 @@
     <div class="page-inner">
       {{template "notice" .Notice}}
       {{with .Data}}
-      <p class="text-muted">Floors are your own arrangement of your rooms: the sidebar shows one floor's rooms at a time (the room you are in stays listed; what waits on the others shows as a count). Nobody else's sidebar changes. <span class="hide-phone">{{template "floors-key"}} or the {{icon "floors"}} button in the sidebar opens the switcher.</span></p>
-      <section class="card" aria-labelledby="f-choose">
-        <div class="card-head"><h2 class="card-title" id="f-choose">Show in the sidebar</h2></div>
-        <div class="card-body stack-sm">
-          <ul class="rows">
-            {{if .SecondFloor}}<li class="row row-nowrap spread floor-row{{if .All}} is-current{{end}}">
-              <a class="row-main" href="/floors?floor=&amp;next={{$.Side.Here}}"><span class="row-title">All rooms</span></a>
-              {{if .All}}<span class="row-side"><span class="tag">shown</span></span>{{end}}
-            </li>{{end}}
-            {{range .Floors}}<li class="row row-nowrap spread floor-row{{if eq .ID $.Data.FloorChoice}} is-current{{end}}">
-              <a class="row-main" href="/floors?floor={{.ID}}&amp;next={{$.Side.Here}}">
-                <span class="row-title">{{.Name}}{{if gt .Rooms 0}}<span class="text-faint"> · {{.Rooms}} room{{if ne .Rooms 1}}s{{end}}</span>{{end}}</span>
-                {{if or .Mentions .Unread}}<span class="row-sub">{{if .Mentions}}<span class="count count-mention">@{{.Mentions}}<span class="sr-only"> mentions</span></span>{{else}}<span class="count">{{.Unread}}<span class="sr-only"> unread</span></span>{{end}}</span>{{end}}
-              </a>
-              {{if eq .ID $.Data.FloorChoice}}<span class="row-side"><span class="tag">shown</span></span>{{end}}
-            </li>{{end}}
-          </ul>
-        </div>
-      </section>
+      <p class="text-muted">Floors are your own arrangement of your rooms: the sidebar shows the rooms on the floor of the room you are in, and rooms elsewhere with something waiting under "Waiting elsewhere". You always choose a room, never a floor: <span class="hide-phone">{{template "jump-key"}}, </span>the floor's name above the room list or the search box opens the room picker, which lists every floor's rooms. Nobody else's sidebar changes.</p>
       <section class="card" aria-labelledby="f-new">
         <div class="card-head"><h2 class="card-title" id="f-new">New floor</h2></div>
         <form class="card-body stack-sm" method="post" action="/floors">
@@ -113,4 +95,4 @@
   </div>
 </main>{{end}}
 
-{{define "floors-key"}}⌘⇧K{{end}}
+{{define "jump-key"}}⌘K{{end}}

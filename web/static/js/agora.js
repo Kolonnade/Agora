@@ -264,36 +264,46 @@
   });
 
   // ── search shortcut ────────────────────────────────────────────────────
-  // "/" (outside a text field) focuses the search box: the search page's
-  // own field, else the sidebar's; on a phone, where the sidebar is hidden,
-  // it opens the search page. Cmd/Ctrl+K is the quick switcher's (0052).
+  // "/" (outside a text field) focuses the search page's own field there;
+  // everywhere else it opens the room picker (0122), whose last row
+  // searches messages for what was typed. Cmd/Ctrl+K opens the picker too.
   on(d, 'keydown', function (e) {
     var k = e.key || '';
     if (k !== '/' || e.metaKey || e.ctrlKey || e.altKey) { return; }
     var t = e.target;
     if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) { return; }
-    var box = $('[data-search-page-input]') || $('[data-search-input]');
+    if (jumpIsOpen()) { return; }
+    var box = $('[data-search-page-input]');
     e.preventDefault();
-    if (!box || box.offsetParent === null) {
-      window.location.href = '/search';
+    if (box && box.offsetParent !== null) {
+      box.focus();
+      if (box.select) { box.select(); }
       return;
     }
-    box.focus();
-    if (box.select) { box.select(); }
+    if ($('#room-list-wrap')) { jumpOpen({ focus: true }); return; }
+    window.location.href = '/search';
   });
 
-  // ── quick switcher (0052) ──────────────────────────────────────────────
-  // Cmd+K (Apple) or Ctrl+K (elsewhere), or the sidebar's "Jump to…"
-  // button, opens a dialog listing the viewer's rooms from the sidebar
-  // already on the page (no request; the stream keeps that list current).
-  // Typing narrows it with the ranking of rankRooms in internal/web/jump.go:
-  // keep the two in step. Recently visited rooms are kept in localStorage.
-  // Without script the button is a link to /jump?q=.
+  // ── room picker (0052, 0122) ───────────────────────────────────────────
+  // You always choose a room, never a floor: floors are headings, only
+  // rooms can be chosen, and opening a room on another floor moves the
+  // sidebar to that floor (the server does it, from the room you open).
+  // Cmd+K (Apple) or Ctrl+K (elsewhere), "/", the sidebar's search box, the
+  // floor's name above the room list and, on a phone, the room's title open
+  // it. It lists the rooms from the room list's data-rooms and data-floors
+  // (every room on any floor; swapped with the list on a live refresh), so
+  // it needs no request. With nothing typed: Waiting (mentions, then
+  // unread, from every floor), then each floor with its rooms by name, the
+  // shown floor first, then retired rooms. Typing matches room and floor
+  // names: a matching floor lists all its rooms. groupRooms and rankRooms
+  // in internal/web/jump.go do the same for /jump, the page without
+  // script: keep them in step. Recently visited rooms are kept in
+  // localStorage and break ties while typing.
   var apple = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || '');
   var jumpKeyLabel = apple ? '⌘K' : 'Ctrl+K';
   var RECENT_KEY = 'agora.jump.recent';
-  each($$('[data-jump-open]'), function (btn) {
-    btn.setAttribute('title', 'Jump to… (' + jumpKeyLabel + ')');
+  each($$('.jump-btn[data-jump-open]'), function (btn) {
+    btn.setAttribute('title', 'Find a room (' + jumpKeyLabel + ')');
     btn.setAttribute('aria-keyshortcuts', apple ? 'Meta+K' : 'Control+K');
   });
 
@@ -334,66 +344,37 @@
     for (var k = 0; k < s.length && j < q.length; k++) { if (s.charAt(k) === q.charAt(j)) { j++; } }
     return j === q.length ? 3 : 4;
   }
-  function jumpRooms() {
-    // Every room, on any floor (0099): ⌘K stays global wherever a floor is
-    // chosen, so it reads the room list's data-rooms (rendered with it and
-    // swapped with it on a live refresh), not the filtered links.
+  // liveLink is a room's row in the sidebar, if it has one: the stream
+  // bumps its counts there (bump), between live refreshes of data-rooms.
+  function liveLink(slug) {
+    var found = null;
+    each($$('#room-list-wrap a.room-link'), function (a) { if (!found && attr(a, 'data-slug') === slug) { found = a; } });
+    return found;
+  }
+  // pickerData reads the rooms and floors from the room list.
+  function pickerData() {
     var wrap = $('#room-list-wrap');
-    var data = null;
-    try { data = JSON.parse(attr(wrap, 'data-rooms') || 'null'); } catch (e) { data = null; }
-    var out = [];
-    if (data) {
-      each(data, function (r) {
-        out.push({ slug: r.slug, name: r.name, team: r.team || '', retired: !!r.retired,
-          href: '/r/' + enc(r.slug), unread: r.unread || 0, mentions: r.mentions || 0,
-          current: !!r.current, visiting: !!r.visiting });
-      });
-      return out;
-    }
-    each($$('#room-list-wrap a.room-link'), function (a) {
-      out.push({
-        slug: attr(a, 'data-slug'), name: roomNameOf(a), team: attr(a, 'data-team'),
-        retired: attr(a, 'data-retired') === '1', href: attr(a, 'href'),
-        unread: parseInt(attr(a, 'data-unread'), 10) || 0, mentions: parseInt(attr(a, 'data-mentions'), 10) || 0,
-        current: attr(a, 'aria-current') === 'page'
-      });
+    var rooms = null, fl = null;
+    try { rooms = JSON.parse(attr(wrap, 'data-rooms') || 'null'); } catch (e) { rooms = null; }
+    try { fl = JSON.parse(attr(wrap, 'data-floors') || 'null'); } catch (e) { fl = null; }
+    var out = { rooms: [], floors: (fl && fl.floors) || [], shown: (fl && fl.shown) || '', names: {} };
+    each(out.floors, function (f) { out.names[f.id] = f.name; });
+    each(rooms || [], function (r) {
+      var room = { slug: r.slug, name: r.name, team: r.team || '', retired: !!r.retired,
+        href: '/r/' + enc(r.slug), unread: r.unread || 0, mentions: r.mentions || 0,
+        current: !!r.current, floor: r.floor || '' };
+      var a = liveLink(r.slug);
+      if (a && !room.current) {
+        room.unread = parseInt(attr(a, 'data-unread'), 10) || 0;
+        room.mentions = parseInt(attr(a, 'data-mentions'), 10) || 0;
+      }
+      out.rooms.push(room);
     });
     return out;
   }
-  // The floors switcher (0099): the same dialog in a second mode. The
-  // floors come from the sidebar button's data-floors (rendered with the
-  // page), the choice from the agora_floor cookie. Enter navigates to
-  // /floors?floor=…&next=…, which sets the cookie and comes back -- the
-  // same path as the page's links, so it works without script too.
-  function floorsData() {
-    var btn = $('[data-floors-open]');
-    if (!btn) { return null; }
-    try { return JSON.parse(btn.getAttribute('data-floors') || 'null'); } catch (e) { return null; }
-  }
-  function floorsHere() { return location.pathname + location.search; }
-  function floorsRows(q) {
-    var data = floorsData();
-    if (!data) { return []; }
-    var rows = [];
-    if ((data.floors || []).length > 1) {
-      rows.push({ floorAll: true, name: 'All rooms', href: '/floors?floor=&next=' + enc(floorsHere()) });
-    }
-    each(data.floors || [], function (f) {
-      rows.push({ floor: true, id: f.id, name: f.name, ground: !!f.ground,
-        unread: f.unread || 0, mentions: f.mentions || 0, current: data.choice === f.id,
-        href: '/floors?floor=' + enc(f.id) + '&next=' + enc(floorsHere()) });
-    });
-    if (data.basement) {
-      // The Basement (0099): the owner's rooms pending deletion.
-      rows.push({ basement: true, name: 'Basement', count: data.basement, href: '/floors#basement' });
-    }
-    var out = [];
-    each(rows, function (r) {
-      if (!q || jumpTier(jumpFold(r.name), q) < 4) { out.push(r); }
-    });
-    return out;
-  }
-  function roomNameOf(a) { var n = $('.room-name', a); return n ? n.textContent : ''; }
+  // jumpRooms is every room, on any floor, for the search box's and the
+  // composer's #room suggestions.
+  function jumpRooms() { return pickerData().rooms; }
   function jumpRank(rooms, q, recent) {
     q = jumpFold(String(q).replace(/^\s*#?/, '').replace(/^\s+|\s+$/g, ''));
     var pos = {}, out = [];
@@ -416,10 +397,96 @@
       if (a.current !== b.current) { return a.current ? 1 : -1; }
       return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
     });
-    return out.slice(0, 50);
+    return out;
+  }
+  function byName(rs) {
+    rs.sort(function (a, b) { var x = jumpFold(a.name), y = jumpFold(b.name); return x < y ? -1 : x > y ? 1 : 0; });
+    return rs;
+  }
+  function byWaiting(rs) {
+    rs.sort(function (a, b) {
+      if (a.mentions !== b.mentions) { return b.mentions - a.mentions; }
+      if (a.unread !== b.unread) { return b.unread - a.unread; }
+      var x = jumpFold(a.name), y = jumpFold(b.name);
+      return x < y ? -1 : x > y ? 1 : 0;
+    });
+    return rs;
+  }
+  // waitingRooms: rooms with mentions, then unread, from every floor, not
+  // the one you're in.
+  function waitingRooms(data) {
+    var out = [];
+    each(data.rooms, function (r) { if (!r.retired && !r.current && (r.mentions || r.unread)) { out.push(r); } });
+    return byWaiting(out);
+  }
+  // pickerGroups groups the rooms as groupRooms in jump.go does.
+  function pickerGroups(data, q, recent) {
+    var fq = jumpFold(String(q).replace(/^\s*#?/, '').replace(/^\s+|\s+$/g, ''));
+    var order = [], known = {}, active = [], retired = [], out = [];
+    each(data.floors, function (f) {
+      known[f.id] = true;
+      if (f.id === data.shown) { order.unshift({ id: f.id, name: f.name }); } else { order.push({ id: f.id, name: f.name }); }
+    });
+    order.push({ id: '', name: 'Rooms' });
+    each(data.rooms, function (r) {
+      if (!known[r.floor]) { r.floor = ''; }
+      (r.retired ? retired : active).push(r);
+    });
+    function on_(fid) { var rs = []; each(active, function (r) { if (r.floor === fid) { rs.push(r); } }); return rs; }
+    if (!fq) {
+      var w = waitingRooms(data);
+      if (w.length) { out.push({ title: 'Waiting', waiting: true, rooms: w }); }
+      each(order, function (f) {
+        var rs = on_(f.id);
+        if (rs.length) { out.push({ title: f.name, here: !!f.id && f.id === data.shown, rooms: byName(rs) }); }
+      });
+      if (retired.length) { out.push({ title: 'Retired', rooms: byName(retired) }); }
+      return out;
+    }
+    each(order, function (f, i) {
+      var rs = on_(f.id);
+      if (!rs.length) { return; }
+      var g = { title: f.name, here: !!f.id && f.id === data.shown, order: i };
+      // A floor's name matches by prefix, word or substring, not fuzzily.
+      var t = jumpTier(jumpFold(f.name), fq);
+      if (f.id && t < 3) {
+        g.match = true; g.best = t; g.rooms = byName(rs);
+      } else {
+        g.rooms = jumpRank(rs, q, recent);
+        if (!g.rooms.length) { return; }
+        g.best = g.rooms[0].tier;
+      }
+      out.push(g);
+    });
+    out.sort(function (a, b) { return a.best !== b.best ? a.best - b.best : a.order - b.order; });
+    var rr = jumpRank(retired, q, recent);
+    if (rr.length) { out.push({ title: 'Retired', rooms: rr }); }
+    return out;
+  }
+  // markText puts text in el with the first match of q marked.
+  function markText(el, s, q) {
+    var i = q ? s.toLowerCase().indexOf(q.toLowerCase()) : -1;
+    if (i < 0) { el.appendChild(d.createTextNode(s)); return; }
+    var m = d.createElement('mark');
+    m.textContent = s.slice(i, i + q.length);
+    el.appendChild(d.createTextNode(s.slice(0, i)));
+    el.appendChild(m);
+    el.appendChild(d.createTextNode(s.slice(i + q.length)));
+  }
+  function countSpan(r) {
+    var c = d.createElement('span');
+    var sr = d.createElement('span');
+    sr.className = 'sr-only';
+    c.className = r.mentions ? 'count count-mention' : 'count';
+    c.appendChild(d.createTextNode(r.mentions ? '@' + r.mentions : String(r.unread)));
+    sr.textContent = r.mentions ? ' mentions' : ' unread';
+    c.appendChild(sr);
+    return c;
   }
 
   var jump = null; // the dialog's elements, built on first open
+  var jumpReturning = false; // focus going back to where the picker opened from
+  function isPhone() { return !!(window.matchMedia && window.matchMedia('(max-width: 800px)').matches); }
   function jumpBuild() {
     var back = d.createElement('div');
     back.className = 'jump-backdrop';
@@ -428,7 +495,10 @@
     box.className = 'jump';
     box.setAttribute('role', 'dialog');
     box.setAttribute('aria-modal', 'true');
-    box.setAttribute('aria-label', 'Jump to a room');
+    box.setAttribute('aria-label', 'Find a room');
+    var grab = d.createElement('div');
+    grab.className = 'jump-grab only-phone';
+    grab.setAttribute('aria-hidden', 'true');
     var input = d.createElement('input');
     input.className = 'jump-input';
     input.type = 'text';
@@ -437,11 +507,12 @@
     input.setAttribute('aria-autocomplete', 'list');
     input.setAttribute('aria-expanded', 'true');
     input.setAttribute('aria-controls', 'jump-list');
-    input.setAttribute('aria-label', 'Jump to a room');
+    input.setAttribute('aria-label', 'Find a room');
     input.setAttribute('autocomplete', 'off');
     input.setAttribute('autocapitalize', 'off');
     input.setAttribute('spellcheck', 'false');
-    input.placeholder = 'Jump to…';
+    input.setAttribute('enterkeyhint', 'go');
+    input.placeholder = 'Find a room, or type a floor';
     var head = d.createElement('div');
     head.className = 'jump-head';
     var kbd = d.createElement('kbd');
@@ -455,167 +526,154 @@
     head.appendChild(input);
     head.appendChild(kbd);
     head.appendChild(close);
-    // The phone's mode tabs (0099): on a phone there is no Tab key to flip
-    // the switcher between rooms and floors.
-    var tabs = d.createElement('div');
-    tabs.className = 'jump-tabs only-phone';
-    tabs.setAttribute('role', 'group');
-    tabs.setAttribute('aria-label', 'Switcher mode');
-    var tabRooms = d.createElement('button');
-    tabRooms.type = 'button';
-    tabRooms.textContent = 'Rooms';
-    var tabFloors = d.createElement('button');
-    tabFloors.type = 'button';
-    tabFloors.textContent = 'Floors';
-    tabRooms.setAttribute('data-jump-tab', 'rooms');
-    tabFloors.setAttribute('data-jump-tab', 'floors');
-    tabs.appendChild(tabRooms);
-    tabs.appendChild(tabFloors);
-    on(tabRooms, 'click', function () { jumpOpen('rooms'); });
-    on(tabFloors, 'click', function () { jumpOpen('floors'); });
-    if (!$('[data-floors-open]')) { tabs.hidden = true; } // no floors: rooms only
-    var list = d.createElement('ul');
+    var list = d.createElement('div');
     list.className = 'jump-list';
     list.id = 'jump-list';
     list.setAttribute('role', 'listbox');
     list.setAttribute('aria-label', 'Rooms');
     var foot = d.createElement('p');
     foot.className = 'jump-foot text-faint text-sm hide-phone';
-    foot.textContent = '↑↓ to move, Enter to open, ' + (apple ? '⌘' : 'Ctrl+') + 'Enter for a new tab';
+    foot.textContent = '↑↓ move between rooms · Enter open · ' + (apple ? '⌘' : 'Ctrl+') + 'Enter new tab · Type a room or a floor · ' +
+      (apple ? '⌥' : 'Alt+') + '↓ next room';
+    box.appendChild(grab);
     box.appendChild(head);
-    box.appendChild(tabs);
     box.appendChild(list);
     box.appendChild(foot);
     back.appendChild(box);
     d.body.appendChild(back);
-    jump = { back: back, box: box, input: input, list: list, tabRooms: tabRooms, tabFloors: tabFloors, rows: [], sel: 0, prev: null };
-    on(input, 'input', jumpRender);
+    jump = { back: back, box: box, input: input, list: list, rows: [], sel: 0, prev: null };
+    on(input, 'input', function () { jumpRender(true); });
     on(input, 'keydown', jumpKey);
     on(close, 'click', jumpClose);
     on(back, 'mousedown', function (e) { if (e.target === back) { e.preventDefault(); jumpClose(); } });
+    on(back, 'click', function (e) { if (e.target === back) { jumpClose(); } });
     on(list, 'mousemove', function (e) {
       var li = jumpRowOf(e.target);
       if (li && li.jumpIndex !== jump.sel) { jumpSelect(li.jumpIndex, false); }
     });
-    on(list, 'mousedown', function (e) { e.preventDefault(); }); // keep focus in the field
+    on(list, 'mousedown', function (e) { e.preventDefault(); }); // keep focus where it is
     on(list, 'click', function (e) {
       var li = jumpRowOf(e.target);
       if (li) { jumpGo(li.jumpIndex, e.metaKey || e.ctrlKey); }
+    });
+    // Escape closes it when the field isn't focused (a phone, before the
+    // field is tapped).
+    on(d, 'keydown', function (e) {
+      if (jumpIsOpen() && e.target !== input && (e.key === 'Escape' || e.key === 'Esc' || e.keyCode === 27)) { e.preventDefault(); jumpClose(); }
     });
   }
   function jumpRowOf(el) {
     while (el && el !== jump.list) { if (el.jumpIndex !== undefined) { return el; } el = el.parentNode; }
     return null;
   }
-  function jumpRender() {
-    var label = jump.mode === 'floors' ? 'Show a floor' : 'Jump to a room';
-    jump.box.setAttribute('aria-label', label);
-    jump.input.setAttribute('aria-label', label);
-    if (jump.mode === 'floors') { jump.input.placeholder = 'Show which rooms?'; } else { jump.input.placeholder = 'Jump to…'; }
-    if (jump.tabRooms) {
-      jump.tabRooms.className = 'jump-tab' + (jump.mode === 'floors' ? '' : ' is-active');
-      jump.tabRooms.setAttribute('aria-pressed', jump.mode === 'floors' ? 'false' : 'true');
-      jump.tabFloors.className = 'jump-tab' + (jump.mode === 'floors' ? ' is-active' : '');
-      jump.tabFloors.setAttribute('aria-pressed', jump.mode === 'floors' ? 'true' : 'false');
-    }
+  // jumpRender lists the groups; typed (a change to the field) selects the
+  // first room, else the first that isn't the room you're in.
+  function jumpRender(typed) {
     var q = jump.input.value;
-    var rows;
-    if (jump.mode === 'floors') {
-      var fq = jumpFold(String(q).replace(/^\s+|\s+$/g, ''));
-      rows = floorsRows(fq);
-      var trimmed = q.replace(/^\s+|\s+$/g, '');
-      if (trimmed) {
-        var taken = false;
-        each(rows, function (r) { if (r.name === trimmed) { taken = true; } });
-        if (!taken) {
-          // Typing a new name offers a new floor (0099); Enter opens the
-          // floor's room checklist on /floors.
-          rows.push({ newFloor: true, name: trimmed, href: '/floors/new?name=' + enc(trimmed) + '&next=' + enc(floorsHere()) });
-        }
-      }
-    } else {
-      rows = jumpRank(jumpRooms(), q, jumpRecent());
-      var trimmed2 = q.replace(/^\s+|\s+$/g, '');
-      if (trimmed2) { rows.push({ search: true, href: '/search?q=' + enc(trimmed2), q: trimmed2 }); }
-    }
-    jump.rows = rows;
+    var trimmed = q.replace(/^\s*#?/, '').replace(/^\s+|\s+$/g, '');
+    var data = pickerData();
+    var groups = pickerGroups(data, q, jumpRecent());
+    var many = data.floors.length > 1;
+    var rows = [];
     while (jump.list.firstChild) { jump.list.removeChild(jump.list.firstChild); }
-    if (!rows.length) {
-      var none = d.createElement('li');
+    if (!groups.length) {
+      var none = d.createElement('p');
       none.className = 'jump-empty text-muted';
-      none.textContent = jump.mode === 'floors' ? 'No floor matches. Type a name to make one.' : 'No rooms yet.';
+      none.textContent = trimmed ? 'No room or floor matches.' : 'No rooms yet.';
       jump.list.appendChild(none);
     }
-    each(rows, function (r, i) {
-      var li = d.createElement('li');
-      li.id = 'jump-opt-' + i;
-      li.className = 'jump-row' + (r.search ? ' jump-row-search' : '') + (r.newFloor ? ' jump-row-newfloor' : '') + (r.retired ? ' is-retired' : '');
-      li.setAttribute('role', 'option');
-      li.jumpIndex = i;
-      var name = d.createElement('span');
-      name.className = 'jump-name';
-      if (r.search) {
-        name.textContent = 'Search messages for “' + r.q + '”';
+    each(groups, function (g, gi) {
+      var grp = d.createElement('div');
+      grp.className = 'jump-group';
+      grp.setAttribute('role', 'group');
+      grp.setAttribute('aria-labelledby', 'jump-sec-' + gi);
+      var sec = d.createElement('div');
+      sec.className = 'jump-section' + (g.match ? ' is-match' : '');
+      sec.id = 'jump-sec-' + gi;
+      var st = d.createElement('span');
+      st.className = 'jump-section-name';
+      markText(st, g.title, g.match ? trimmed : '');
+      sec.appendChild(st);
+      if (g.here) {
+        var here = d.createElement('span');
+        here.className = 'jump-here';
+        here.textContent = "you're here";
+        sec.appendChild(here);
+      }
+      if (g.match) {
+        var n = d.createElement('span');
+        n.className = 'jump-here jump-section-count';
+        n.textContent = g.rooms.length + (g.rooms.length === 1 ? ' room' : ' rooms');
+        sec.appendChild(n);
+      }
+      grp.appendChild(sec);
+      each(g.rooms, function (r) {
+        var i = rows.length;
+        rows.push(r);
+        var li = d.createElement('div');
+        li.id = 'jump-opt-' + i;
+        li.className = 'jump-row' + (r.retired ? ' is-retired' : '') + (r.current ? ' is-current' : '');
+        li.setAttribute('role', 'option');
+        li.jumpIndex = i;
+        var name = d.createElement('span');
+        name.className = 'jump-name';
+        var hash = d.createElement('span');
+        hash.className = 'jump-hash';
+        hash.setAttribute('aria-hidden', 'true');
+        hash.textContent = '#';
+        name.appendChild(hash);
+        markText(name, r.name, g.match ? '' : trimmed);
         li.appendChild(name);
-      } else if (r.newFloor) {
-        name.textContent = 'New floor: ' + r.name;
-        li.appendChild(name);
-      } else if (r.basement) {
-        name.textContent = 'Basement';
-        li.appendChild(name);
-        var b = d.createElement('span');
-        b.className = 'count';
-        b.appendChild(d.createTextNode(String(r.count)));
-        var bsr = d.createElement('span');
-        bsr.className = 'sr-only';
-        bsr.textContent = ' deleted rooms waiting';
-        b.appendChild(bsr);
-        li.appendChild(b);
-      } else if (r.floor || r.floorAll) {
-        name.textContent = r.name;
-        li.appendChild(name);
-        if (r.ground) { var g = d.createElement('span'); g.className = 'tag'; g.textContent = 'Ground'; li.appendChild(g); }
+        var meta = g.waiting && many ? data.names[r.floor] : r.team;
+        if (meta) {
+          var t = d.createElement('span');
+          t.className = 'jump-team';
+          if (g.waiting && many) {
+            var srOn = d.createElement('span');
+            srOn.className = 'sr-only';
+            srOn.textContent = 'on ';
+            t.appendChild(srOn);
+          }
+          t.appendChild(d.createTextNode(meta));
+          li.appendChild(t);
+        }
+        if (r.retired) { var tag = d.createElement('span'); tag.className = 'tag'; tag.textContent = 'Retired'; li.appendChild(tag); }
         if (r.current) {
           var cur = d.createElement('span');
-          cur.className = 'tag';
-          cur.textContent = 'shown';
+          cur.className = 'jump-team jump-open-now';
+          cur.textContent = 'open now';
           li.appendChild(cur);
         } else if (r.mentions || r.unread) {
-          var c2 = d.createElement('span');
-          var sr2 = d.createElement('span');
-          sr2.className = 'sr-only';
-          c2.className = r.mentions ? 'count count-mention' : 'count';
-          c2.appendChild(d.createTextNode(r.mentions ? '@' + r.mentions : String(r.unread)));
-          sr2.textContent = r.mentions ? ' mentions' : ' unread';
-          c2.appendChild(sr2);
-          li.appendChild(c2);
+          li.appendChild(countSpan(r));
         }
-      } else {
-        name.textContent = '# ' + r.name;
-        li.appendChild(name);
-        if (r.team) { var t = d.createElement('span'); t.className = 'jump-team'; t.textContent = r.team; li.appendChild(t); }
-        if (r.retired) { var tag = d.createElement('span'); tag.className = 'tag'; tag.textContent = 'Retired'; li.appendChild(tag); }
-        if (r.visiting) {
-          // The room you are in, on another floor (0099): kept, and marked.
-          var vt = d.createElement('span');
-          vt.className = 'tag';
-          vt.textContent = 'visiting';
-          li.appendChild(vt);
-        }
-        if (r.mentions || r.unread) {
-          var c = d.createElement('span');
-          var sr = d.createElement('span');
-          sr.className = 'sr-only';
-          c.className = r.mentions ? 'count count-mention' : 'count';
-          c.appendChild(d.createTextNode(r.mentions ? '@' + r.mentions : String(r.unread)));
-          sr.textContent = r.mentions ? ' mentions' : ' unread';
-          c.appendChild(sr);
-          li.appendChild(c);
-        }
-      }
-      jump.list.appendChild(li);
+        grp.appendChild(li);
+      });
+      jump.list.appendChild(grp);
     });
-    jumpSelect(0, true);
+    if (trimmed) {
+      // A search made from a room offers "Only #room" (here=), as the
+      // sidebar's search form did.
+      var hereRoom = attr($('#shell'), 'data-room');
+      var sr = { search: true, href: '/search?q=' + enc(q.replace(/^\s+|\s+$/g, '')) + (hereRoom ? '&here=' + enc(hereRoom) : ''), q: trimmed };
+      var srow = d.createElement('div');
+      srow.id = 'jump-opt-' + rows.length;
+      srow.className = 'jump-row jump-row-search';
+      srow.setAttribute('role', 'option');
+      srow.jumpIndex = rows.length;
+      var sn = d.createElement('span');
+      sn.className = 'jump-name';
+      sn.textContent = 'Search messages for “' + trimmed + '”';
+      srow.appendChild(sn);
+      rows.push(sr);
+      jump.list.appendChild(srow);
+    }
+    jump.rows = rows;
+    var first = 0;
+    if (!typed) {
+      for (var i = 0; i < rows.length; i++) { if (!rows[i].current) { first = i; break; } }
+    }
+    jumpSelect(first, true);
+    if (!typed) { jump.list.scrollTop = 0; }
   }
   function jumpSelect(i, scroll) {
     var n = jump.rows.length;
@@ -625,9 +683,12 @@
       var on_ = li.jumpIndex === jump.sel;
       li.setAttribute('aria-selected', on_ ? 'true' : 'false');
       li.className = li.className.replace(/\s*is-selected/g, '') + (on_ ? ' is-selected' : '');
-      if (on_ && scroll && li.scrollIntoView) {
-        var lt = li.offsetTop, lb = lt + li.offsetHeight, st = jump.list.scrollTop, sb = st + jump.list.clientHeight;
-        if (lt < st) { jump.list.scrollTop = lt; } else if (lb > sb) { jump.list.scrollTop = lb - jump.list.clientHeight; }
+      if (on_ && scroll) {
+        var lt = li.offsetTop, lb = lt + li.offsetHeight, st = jump.list.scrollTop;
+        // Leave room for the sticky floor heading above the row.
+        var sec = li.parentNode !== jump.list ? $('.jump-section', li.parentNode) : null;
+        var pad = sec ? sec.offsetHeight : 0;
+        if (lt - pad < st) { jump.list.scrollTop = Math.max(0, lt - pad); } else if (lb > st + jump.list.clientHeight) { jump.list.scrollTop = lb - jump.list.clientHeight; }
       }
     });
     jump.input.setAttribute('aria-activedescendant', 'jump-opt-' + jump.sel);
@@ -656,90 +717,131 @@
       e.preventDefault(); e.stopPropagation(); jumpClose();
     } else if (k === 'Tab') {
       e.preventDefault(); // the field is the dialog's only stop
-      // Tab flips the switcher between rooms and floors (0099); only
-      // where the page knows the viewer's floors.
-      if (floorsData()) {
-        jump.mode = jump.mode === 'floors' ? 'rooms' : 'floors';
-        jumpRender();
-      }
     }
   }
   function jumpIsOpen() { return !!(jump && !jump.back.hidden); }
-  // jumpOpen opens the switcher in a mode: 'rooms' (the quick switcher,
-  // 0052) or 'floors' (the same dialog's second mode, 0099). The dialog's
-  // labels and hint follow the mode.
-  function jumpOpen(mode) {
+  // jumpOpen opens the picker. It focuses its field on a desktop, or when
+  // asked (the search box, "/", ⌘K); on a phone otherwise it doesn't, so
+  // the keyboard stays down until the field is tapped (0122).
+  function jumpOpen(opts) {
+    opts = opts || {};
     if (!jump) { jumpBuild(); }
-    if (mode !== 'floors') { mode = 'rooms'; }
+    var focus = opts.focus || !isPhone();
     if (jumpIsOpen()) {
-      if (jump.mode !== mode) { jump.mode = mode; jumpRender(); }
-      jump.input.focus(); jump.input.select(); return;
+      if (focus) { jump.input.focus(); jump.input.select(); }
+      return;
     }
-    jump.mode = mode;
     jump.prev = d.activeElement;
     closeSidebar();
     jump.input.value = '';
-    jumpRender();
     jump.back.hidden = false;
     d.documentElement.className += ' jump-open';
-    jump.input.focus();
+    jumpRender(false);
+    if (focus) { jump.input.focus(); } else if (d.activeElement && d.activeElement.blur) { d.activeElement.blur(); }
   }
   function jumpClose() {
     if (!jumpIsOpen()) { return; }
     jump.back.hidden = true;
+    jump.input.blur();
     d.documentElement.className = d.documentElement.className.replace(/\s*jump-open/g, '');
     var p = jump.prev;
     jump.prev = null;
-    if (p && p.focus && p !== d.body) { try { p.focus(); } catch (e) {} }
+    if (p && p.focus && p !== d.body) {
+      jumpReturning = true;
+      try { p.focus(); } catch (e) {}
+      jumpReturning = false;
+    }
   }
   // Capture phase, so it works while the composer (or anything else) has
-  // focus and overrides the browser's own Ctrl+K. Shift opens the floors
-  // mode: Cmd+Shift+K / Ctrl+Shift+K (0099).
+  // focus and overrides the browser's own Ctrl+K. Cmd/Ctrl+Shift+K is left
+  // to the browser (0122: there is no floors mode).
   d.addEventListener('keydown', function (e) {
     var k = e.key || '';
-    if ((k !== 'k' && k !== 'K' && e.keyCode !== 75) || e.altKey) { return; }
+    if ((k !== 'k' && k !== 'K' && e.keyCode !== 75) || e.altKey || e.shiftKey) { return; }
     if (apple ? !(e.metaKey && !e.ctrlKey) : !(e.ctrlKey && !e.metaKey)) { return; }
-    if (e.shiftKey) {
-      if (!$('[data-floors-open]')) { return; }
-      e.preventDefault();
-      e.stopPropagation();
-      jumpOpen('floors');
-      return;
-    }
     if (!$('#room-list-wrap')) { return; } // not a signed-in page
     e.preventDefault();
     e.stopPropagation();
-    jumpOpen('rooms');
+    jumpOpen({ focus: true });
   }, true);
-  each($$('[data-jump-open]'), function (btn) {
-    on(btn, 'click', function (e) {
-      if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) { return; }
-      e.preventDefault();
-      jumpOpen('rooms');
-    });
-  });
-  // The floors button (0099) and the room list's label, a button naming
-  // the chosen floor, open the same dialog in floors mode; without script
-  // the icon is a link to /floors, which does everything with forms. The
-  // label is swapped with the room list on a live refresh, so its clicks
-  // are delegated.
-  each($$('[data-floors-open]'), function (btn) {
-    on(btn, 'click', function (e) {
-      if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) { return; }
-      e.preventDefault();
-      jumpOpen('floors');
-    });
-  });
+  // The openers are links to /jump without script: the sidebar's search
+  // icon, the floor's name above the room list (swapped with the list on a
+  // live refresh, so clicks are delegated) and the room's title.
   on(d, 'click', function (e) {
-    var btn = closest(e.target, '[data-floor-open]');
-    if (!btn) { return; }
+    var btn = closest(e.target, '[data-jump-open]');
+    if (!btn || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button) { return; }
+    if (!$('#room-list-wrap')) { return; }
     e.preventDefault();
-    jumpOpen('floors');
+    // On a phone, the floor's name and the room's title open it to
+    // browse, without the keyboard; the search icon to type.
+    jumpOpen({ focus: /\bjump-btn\b/.test(btn.className) });
   });
+  // The sidebar's search box opens the picker, which takes the typing; its
+  // last row searches messages. Without script it is a plain search form.
+  each($$('[data-side-search]'), function (box) {
+    on(box, 'focus', function () {
+      if (jumpReturning) { return; }
+      jumpOpen({ focus: true });
+    });
+  });
+
+  // ── stepping through rooms (0122) ──────────────────────────────────────
+  // Alt+↓ / Alt+↑: the next or previous room on the shown floor (the
+  // sidebar's list, wrapping round); Alt+Shift+↓: the room waiting most
+  // (mentions, then unread) on any floor. Not in a field with text in it,
+  // where Alt (Option)+↑/↓ moves the caret by paragraph.
+  function nextRoomHref(step) {
+    var links = $$('#floor-rooms a.room-link');
+    if (!links.length) { return null; }
+    var at = -1;
+    each(links, function (a, i) { if (attr(a, 'aria-current') === 'page') { at = i; } });
+    var i = at < 0 ? (step > 0 ? 0 : links.length - 1) : (at + step + links.length) % links.length;
+    return i === at ? null : attr(links[i], 'href');
+  }
+  function nextWaitingHref() {
+    var w = waitingRooms(pickerData());
+    return w.length ? w[0].href : null;
+  }
+  on(d, 'keydown', function (e) {
+    var k = e.key || '';
+    if (!e.altKey || e.ctrlKey || e.metaKey) { return; }
+    var down = k === 'ArrowDown' || k === 'Down', up = k === 'ArrowUp' || k === 'Up';
+    if ((!down && !up) || jumpIsOpen() || !$('#room-list-wrap')) { return; }
+    var t = e.target;
+    if (t && t.tagName === 'SELECT') { return; }
+    if (t && (/^(INPUT|TEXTAREA)$/.test(t.tagName) && t.value || t.isContentEditable && t.textContent)) { return; }
+    if (e.shiftKey && !down) { return; }
+    var href = e.shiftKey ? nextWaitingHref() : nextRoomHref(down ? 1 : -1);
+    if (!href) { return; }
+    e.preventDefault();
+    window.location.href = href;
+  });
+
+  // ── the phone's menu dot (0122) ────────────────────────────────────────
+  // A dot on ☰ when a room other than this one has something waiting:
+  // accent for a mention. The server renders it; the stream's counts and
+  // live refreshes keep it current.
+  function menuDot() {
+    var any = false, mention = false;
+    each(pickerData().rooms, function (r) {
+      if (r.current || r.retired) { return; }
+      if (r.mentions) { mention = true; }
+      if (r.mentions || r.unread) { any = true; }
+    });
+    each($$('[data-menu-dot]'), function (dot) {
+      dot.hidden = !any;
+      dot.className = 'menu-dot' + (mention ? ' is-mention' : '');
+      var btn = dot.parentNode;
+      if (btn) { btn.setAttribute('aria-label', 'Rooms' + (mention ? ', a mention waiting' : any ? ', unread messages waiting' : '')); }
+    });
+  }
+  if ($('[data-menu-dot]') && $('#room-list-wrap')) { menuDot(); }
+
   // Rooms added or removed over the stream swap the sidebar's list; an
-  // open dialog follows it.
+  // open picker follows it.
   function jumpRefresh() {
-    if (jumpIsOpen()) { jumpRender(); }
+    if (jumpIsOpen()) { jumpRender(true); }
+    menuDot();
     accountApply();
   }
 
@@ -2825,6 +2927,7 @@
     if (attr(link, 'aria-current') === 'page') { return; }
     link.setAttribute(field, String((parseInt(attr(link, field), 10) || 0) + 1));
     renderCount(link);
+    menuDot();
   }
 
   var sidebarTimer = null;

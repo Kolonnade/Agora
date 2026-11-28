@@ -24,9 +24,9 @@ func TestSideAccountWeb(t *testing.T) {
 	e.createRoom(e.alex, "shop")
 	// How many links sit behind the toggle: the sections after the
 	// essentials, plus the admin pair for an admin.
-	more := 4
+	more := 5
 	if e.alex.IsAdmin {
-		more = 6
+		more = 7
 	}
 
 	// Every link is on the page, so a short sidebar looks as before; the
@@ -36,6 +36,7 @@ func TestSideAccountWeb(t *testing.T) {
 		`<li><a class="side-link" href="/teams"`, `<li><a class="side-link" href="/agents"`, `<li><a class="side-link" href="/a" data-side-artifacts`,
 		`<li data-account-more><a class="side-link" href="/settings/keys"`,
 		`<li data-account-more><a class="side-link" href="/settings/invites"`,
+		`<li data-account-more><a class="side-link" href="/floors"`,
 		`<li data-account-more><a class="side-link" href="/settings/activity"`,
 		`<li data-account-more><a class="side-link" href="/docs">`,
 		`href="/settings/sidebar?account=open&amp;next=%2fr%2fhome" hidden data-account-toggle="open"`,
@@ -87,9 +88,9 @@ func TestSideAccountWeb(t *testing.T) {
 func TestSideAccountEveryTheme(t *testing.T) {
 	e := newEnv(t)
 	e.createRoom(e.alex, "home")
-	more := 4
+	more := 5
 	if e.alex.IsAdmin {
-		more = 6
+		more = 7
 	}
 	for _, theme := range []string{"phosphor", "amber", "cobalt", "orchid", "graphite"} {
 		for _, ap := range []string{"light", "dark"} {

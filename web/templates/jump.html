@@ -1,20 +1,26 @@
+{{/* The room picker without script (0052, 0122): the viewer's rooms
+     grouped as the picker groups them -- Waiting, then each floor as a
+     heading with its rooms, then Retired -- each room a link. */}}
 {{define "main"}}<main class="main" id="main">
   {{template "plain-head" .}}
   <div class="page">
     <div class="page-inner">
       {{with .Data}}<form class="card card-body search-form" role="search" method="get" action="/jump">
         <div class="input-row">
-          <label class="sr-only" for="jump-q">Room name</label>
-          <input class="input" id="jump-q" type="search" name="q" value="{{.Q}}" placeholder="Part of a room's name" autocomplete="off" autocapitalize="off" autofocus>
+          <label class="sr-only" for="jump-q">Room or floor name</label>
+          <input class="input" id="jump-q" type="search" name="q" value="{{.Q}}" placeholder="Part of a room's or a floor's name" autocomplete="off" autocapitalize="off" autofocus>
           <button class="btn btn-primary" type="submit">{{icon "search"}}Find</button>
         </div>
       </form>
       <section class="jump-results" aria-labelledby="jump-summary">
-        <p class="text-muted text-sm" id="jump-summary">{{if .Q}}{{len .Results}} of your {{.Total}} rooms match.{{else}}Your {{.Total}} rooms.{{end}}</p>
-        {{if .Results}}<ul class="card jump-page-list">
-          {{range .Results}}<li><a class="jump-page-link" href="/r/{{pathEscape .Slug}}">{{icon "hash"}}<span class="room-name">{{.Name}}</span>{{if .Team}}<span class="jump-team text-faint">{{.Team}}</span>{{end}}{{if .Retired}}<span class="tag">Retired</span>{{end}}{{if .Mentions}}<span class="count count-mention">@{{.Mentions}}<span class="sr-only"> mentions</span></span>{{else if .Unread}}<span class="count">{{.Unread}}<span class="sr-only"> unread</span></span>{{end}}</a></li>
+        <p class="text-muted text-sm" id="jump-summary">{{if .Q}}{{.Matches}} of your {{.Total}} rooms match.{{else}}Your {{.Total}} rooms.{{end}}</p>
+        {{$floors := .Floors}}
+        {{range $i, $g := .Groups}}<h2 class="jump-page-head{{if .Match}} is-match{{end}}" id="jump-g{{$i}}">{{.Title}}{{if .Here}} <span class="jump-here">you're here</span>{{end}}</h2>
+        <ul class="card jump-page-list" aria-labelledby="jump-g{{$i}}">
+          {{range .Rooms}}<li><a class="jump-page-link" href="/r/{{pathEscape .Slug}}">{{icon "hash"}}<span class="room-name">{{.Name}}</span>{{if and $g.Waiting $floors .FloorName}}<span class="jump-team text-faint">{{.FloorName}}</span>{{else if .Team}}<span class="jump-team text-faint">{{.Team}}</span>{{end}}{{if .Retired}}<span class="tag">Retired</span>{{end}}{{if .Mentions}}<span class="count count-mention">@{{.Mentions}}<span class="sr-only"> mentions</span></span>{{else if .Unread}}<span class="count">{{.Unread}}<span class="sr-only"> unread</span></span>{{end}}</a></li>
           {{end}}
-        </ul>{{else}}<div class="card card-body"><p class="text-muted">No room's name matches. Try fewer letters.</p></div>{{end}}
+        </ul>
+        {{else}}<div class="card card-body"><p class="text-muted">No room's or floor's name matches. Try fewer letters.</p></div>{{end}}
         {{if .Q}}<p class="text-sm"><a href="/search?q={{.Q}}">Search messages for “{{.Q}}”</a></p>{{end}}
       </section>{{end}}
     </div>

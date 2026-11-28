@@ -19,7 +19,7 @@
   {{with .Data.Newer}}<li class="load-earlier" data-newer-link><a class="btn btn-sm" href="{{.}}">Jump to the latest messages</a></li>{{end}}
   </ol>
   <div class="agent-work status-list" data-agent-work data-status-list aria-label="System status" aria-live="polite" hidden></div>
-  <div class="jump-row" data-jump-row hidden><button class="btn btn-sm" type="button" data-jump>New messages</button></div>
+  <div class="new-msgs-bar" data-jump-row hidden><button class="btn btn-sm" type="button" data-jump>New messages</button></div>
   {{template "composer" .Data.Composer}}
 </main>{{end}}
 

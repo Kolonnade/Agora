@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -33,29 +34,34 @@ type sidebarView struct {
 	// FeedUnread is the notifications bell's number (0030), set by render.
 	FeedUnread int
 
-	// Room floors (0099). Floors are the viewer's own, with how many of
-	// their active rooms are on each and what is waiting in them;
-	// FloorChoice is the one the sidebar shows ("" is all rooms), FloorName
-	// its name for the label, and OtherUnread and OtherMentions count what
-	// waits outside it, for the icon's dot and the Other floors line.
-	// Basement is how many of the viewer's rooms wait in it (the
-	// switcher's Basement row); FloorsData is the choice, the floors and
-	// that count as JSON for the switcher (⌘K's second mode). RoomsData is
-	// every room, on any floor, as JSON for ⌘K's rooms (it stays global,
-	// 0052): it is on the room list, so a live refresh brings it along.
-	// RoomFloor is the floor the current room is on, for its menu's Move
-	// to floor….
-	Floors            []store.Floor
-	FloorChoice       string
-	FloorName         string
-	OtherUnread       int64
-	OtherMentions     int64
-	OtherFloors       []store.Floor // the floors the choice leaves out
-	Basement          int           // rooms pending deletion, in the Basement
-	SecondFloorExists bool          // All rooms becomes a row once a second floor exists
-	FloorsData        string
-	RoomsData         string
-	RoomFloor         string
+	// Room floors (0099, 0122). Floors are the viewer's own, with how
+	// many of their active rooms are on each and what is waiting in them.
+	// You always choose a room, never a floor (0122): FloorChoice is the
+	// floor the sidebar shows -- the current room's floor when there is
+	// one, else the per-device agora_floor cookie ("" is all rooms) --
+	// and FloorName its name for the label. FloorFollow says the choice
+	// moved to the current room's floor, so render sets the cookie.
+	// Elsewhere are up to four rooms on other floors with mentions or
+	// unread (mentions first), for the "Waiting elsewhere" list;
+	// AnyUnread and AnyMentions say whether any room but the current one
+	// has something waiting, for the dot on the phone's menu button.
+	// FloorsData is the floors as JSON for the room picker's headings;
+	// RoomsData is every room, on any floor, with its floor, for the
+	// picker: both are on the room list, so a live refresh brings them
+	// along. RoomFloor is the floor the current room is on, for its
+	// menu's Move to floor…, and RoomFloorName its name, shown beside the
+	// room's title once a second floor exists.
+	Floors        []store.Floor
+	FloorChoice   string
+	FloorName     string
+	FloorFollow   bool
+	Elsewhere     []sideRoom
+	AnyUnread     bool
+	AnyMentions   bool
+	FloorsData    string
+	RoomsData     string
+	RoomFloor     string
+	RoomFloorName string
 
 	// The pinned Account section (0100): AccountAll is every link, in
 	// order; the essentials are its first three, so nothing reorders
@@ -86,6 +92,9 @@ var accountSections = []struct{ href, name, icon, section string }{
 	{"/a", "Artifacts", "grid", "artifacts"},
 	{"/settings/keys", "API keys", "key", "keys"},
 	{"/settings/invites", "Invites", "plus", "invites"},
+	// Floors (0099): managing them. Choosing one is never needed (0122):
+	// opening a room shows its floor.
+	{"/floors", "Floors", "floors", "floors"},
 	{"/settings/activity", "Activity", "clock", "activity"},
 	{"/docs", "Help", "help", ""},
 }
@@ -109,6 +118,10 @@ func (sb *sidebarView) accountMoreNum() {
 	sb.AccountMoreNum = n
 }
 
+// maxElsewhere is how many rooms the sidebar's "Waiting elsewhere" list
+// shows (0122); the room picker lists them all.
+const maxElsewhere = 4
+
 type sideRoom struct {
 	ID   string `json:"-"`
 	Slug string `json:"slug"`
@@ -118,9 +131,13 @@ type sideRoom struct {
 	Team     string `json:"team,omitempty"`
 	Current  bool   `json:"current"`
 	Retired  bool   `json:"retired"`
-	Visiting bool   `json:"visiting"` // on another floor than the chosen one (0099)
 	Unread   int64  `json:"unread"`
 	Mentions int64  `json:"mentions"`
+	// Floor is the id of the viewer's floor the room is on (0099), for
+	// the room picker's grouping (0122); FloorName names it on a
+	// "Waiting elsewhere" row.
+	Floor     string `json:"floor,omitempty"`
+	FloorName string `json:"-"`
 }
 
 func (u *UI) sidebar(ctx context.Context, v *viewer, current, section string) (*sidebarView, []store.Room, error) {
@@ -141,76 +158,99 @@ func (u *UI) sidebar(ctx context.Context, v *viewer, current, section string) (*
 	if has, err := u.st.HasRunner(ctx, v.M.ID); err == nil && !has {
 		sb.Connect = true
 	}
-	// Floors (0099): the choice is a per-device cookie (v.Floor), not a
-	// pref, so it never follows the person to another device.
+	// Floors (0099): the viewer's own arrangement, and which floor each
+	// room is on.
 	if sb.Floors, err = u.st.ListFloors(ctx, v.M.ID); err != nil {
 		return nil, nil, err
 	}
-	sb.FloorChoice = v.Floor
+	floorOf, err := u.st.FloorIDByRoom(ctx, v.M.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	floorName := map[string]string{}
 	for _, f := range sb.Floors {
-		if f.ID == v.Floor {
-			sb.FloorName = f.Name
-		} else {
-			sb.OtherFloors = append(sb.OtherFloors, f)
-		}
+		floorName[f.ID] = f.Name
 	}
-	if len(sb.Floors) > 1 {
-		sb.SecondFloorExists = true // All rooms becomes a row (0099)
-	}
-	var on map[string]bool
-	if sb.FloorName != "" { // the choice is one of the viewer's floors
-		if on, err = u.st.FloorRooms(ctx, v.M.ID, v.Floor); err != nil {
-			return nil, nil, err
-		}
-	}
-	// Which floor each room sits on: for the "visiting" mark, on the
-	// current room's row and in the switcher, when its floor is not the
-	// chosen one, and for the current room's Move to floor… (0099).
-	floorOf := map[string]string{}
-	if sb.FloorName != "" || current != "" {
-		if floorOf, err = u.st.FloorIDByRoom(ctx, v.M.ID); err != nil {
-			return nil, nil, err
-		}
-	}
-	if n, err := u.st.BasementCount(ctx, v.M.ID); err == nil {
-		sb.Basement = n
-	}
-	var all []sideRoom
+	// The floor follows the room (0122): in a room, the sidebar shows the
+	// room's floor, and render remembers it on this device. Elsewhere it
+	// is the per-device cookie (v.Floor), not a pref, so it never follows
+	// the person to another device. With one floor there is nothing to
+	// follow.
+	sb.FloorChoice = v.Floor
 	for _, rm := range rooms {
-		s := sideRoom{ID: rm.ID, Slug: rm.Slug, Name: rm.Name, Current: rm.Slug == current, Retired: rm.Retired(), Unread: rm.Unread, Mentions: rm.Mentions}
+		if rm.Slug != current || current == "" {
+			continue
+		}
+		sb.RoomFloor = floorOf[rm.ID]
+		sb.RoomFloorName = floorName[sb.RoomFloor]
+		if len(sb.Floors) > 1 && sb.RoomFloor != "" && sb.RoomFloor != v.Floor {
+			sb.FloorChoice = sb.RoomFloor
+			sb.FloorFollow = true
+		}
+	}
+	sb.FloorName = floorName[sb.FloorChoice] // "" for all rooms, or a stale or forged cookie
+	if len(sb.Floors) < 2 {
+		sb.RoomFloorName = "" // only worth saying once there is a choice
+	}
+	var all, elsewhere []sideRoom
+	for _, rm := range rooms {
+		s := sideRoom{ID: rm.ID, Slug: rm.Slug, Name: rm.Name, Current: rm.Slug == current, Retired: rm.Retired(), Unread: rm.Unread, Mentions: rm.Mentions,
+			Floor: floorOf[rm.ID]}
+		s.FloorName = floorName[s.Floor]
 		if rm.Team != nil {
 			s.Team = *rm.Team
 		}
 		if s.Current {
 			s.Unread, s.Mentions = 0, 0
-			sb.RoomFloor = floorOf[rm.ID]
-			if sb.FloorName != "" && floorOf[rm.ID] != sb.FloorChoice {
-				s.Visiting = true // on another floor (0099)
-			}
 		}
 		all = append(all, s)
 		if rm.Retired() {
 			sb.Retired = append(sb.Retired, s)
 			continue
 		}
-		if on != nil && !on[rm.ID] && !s.Current {
-			// On another floor: signalled on the icon's dot and the
-			// Other floors line instead (0099), but never hidden when
-			// it is the room you are in.
-			sb.OtherUnread += rm.Unread
-			sb.OtherMentions += rm.Mentions
+		if !s.Current {
+			sb.AnyUnread = sb.AnyUnread || s.Unread > 0 || s.Mentions > 0
+			sb.AnyMentions = sb.AnyMentions || s.Mentions > 0
+		}
+		if sb.FloorName != "" && s.Floor != sb.FloorChoice && !s.Current {
+			// On another floor: listed under "Waiting elsewhere" when
+			// something waits in it (0122).
+			if s.Unread > 0 || s.Mentions > 0 {
+				elsewhere = append(elsewhere, s)
+			}
 			continue
 		}
 		sb.Rooms = append(sb.Rooms, s)
 	}
-	// The switcher's data (0099): the choice, the floors and the Basement
-	// count for its floors mode; every room, on any floor, for its rooms
-	// mode, so ⌘K stays global (0052) wherever a floor is chosen.
+	sort.SliceStable(elsewhere, func(i, j int) bool {
+		a, b := elsewhere[i], elsewhere[j]
+		if a.Mentions != b.Mentions {
+			return a.Mentions > b.Mentions
+		}
+		if a.Unread != b.Unread {
+			return a.Unread > b.Unread
+		}
+		return foldJump(a.Name) < foldJump(b.Name)
+	})
+	if len(elsewhere) > maxElsewhere {
+		elsewhere = elsewhere[:maxElsewhere]
+	}
+	sb.Elsewhere = elsewhere
+	// The room picker's data (0122): the floors, in order, for its
+	// headings, with the one the sidebar shows; every room, on any floor,
+	// with its floor.
+	type pickFloor struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	}
+	pf := []pickFloor{}
+	for _, f := range sb.Floors {
+		pf = append(pf, pickFloor{f.ID, f.Name})
+	}
 	if data, err := json.Marshal(struct {
-		Choice   string        `json:"choice"`
-		Basement int           `json:"basement"`
-		Floors   []store.Floor `json:"floors"`
-	}{sb.FloorChoice, sb.Basement, sb.Floors}); err == nil {
+		Shown  string      `json:"shown"`
+		Floors []pickFloor `json:"floors"`
+	}{sb.FloorChoice, pf}); err == nil {
 		sb.FloorsData = string(data)
 	}
 	if all == nil {

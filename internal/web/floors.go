@@ -13,9 +13,11 @@ import (
 
 // Room floors (issue 0099): each person's own arrangement of the rooms
 // they belong to. /floors is a plain page (every control a form or link,
-// so it works without JavaScript); the sidebar shows one floor's rooms at
-// a time; ⌘K's second mode switches floors. The choice is per device, in
-// the agora_floor cookie — like the sidebar toggle's (0092), not a pref.
+// so it works without JavaScript) to make, rename, reorder and remove
+// floors and move rooms between them. The sidebar shows one floor's rooms
+// at a time: the floor of the room you open (0122) -- you always choose a
+// room, and the floor follows. It is remembered per device, in the
+// agora_floor cookie — like the sidebar toggle's (0092), not a pref.
 
 // floorCookieName is the per-device chosen floor: a floor id, or "" for
 // all rooms.
@@ -32,11 +34,17 @@ func floorCookie(r *http.Request) string {
 	return c.Value
 }
 
-// setFloorCookie remembers the chosen floor on this device and redirects
-// back: one path for the page's links and the switcher's Enter.
-func setFloorCookie(w http.ResponseWriter, r *http.Request, floor, next string) {
+// rememberFloor remembers the floor the sidebar shows on this device.
+func rememberFloor(w http.ResponseWriter, floor string) {
 	http.SetCookie(w, &http.Cookie{Name: floorCookieName, Value: floor, Path: "/",
 		MaxAge: int((365 * 24 * time.Hour) / time.Second), SameSite: http.SameSiteLaxMode})
+}
+
+// setFloorCookie remembers the chosen floor on this device and redirects
+// back. Nothing in the app links to it any more (0122: opening a room
+// moves the sidebar to its floor); it stays for old bookmarks.
+func setFloorCookie(w http.ResponseWriter, r *http.Request, floor, next string) {
+	rememberFloor(w, floor)
 	http.Redirect(w, r, localNext(next, "/"), http.StatusSeeOther)
 }
 
@@ -71,9 +79,6 @@ type basementRoom struct {
 type floorsData struct {
 	Floors      []floorCard
 	Basement    []basementRoom
-	All         bool // the choice is all rooms
-	FloorChoice string
-	SecondFloor bool             // All rooms becomes a row once a second floor exists
 	Teams       []teamFloorOffer // "Make a floor for each team"
 	HasBasement bool
 }
@@ -84,13 +89,13 @@ type teamFloorOffer struct {
 	Rooms      int
 }
 
-// floorsPage lists the viewer's floors and manages them: choose one for
-// the sidebar (?floor=, a link), create, rename, reorder and remove
-// floors, move rooms between floors, and restore Basement rooms.
+// floorsPage lists the viewer's floors and manages them: create, rename,
+// reorder and remove floors, move rooms between floors, and restore
+// Basement rooms. ?floor= (old links) still chooses the sidebar's floor.
 func (u *UI) floorsPage(w http.ResponseWriter, r *http.Request, v *viewer) {
 	ctx := r.Context()
-	// ?floor= chooses (the page's links and the switcher's Enter): set
-	// the per-device cookie and come back.
+	// ?floor= chooses (old links; 0122 removed choosing a floor on its
+	// own): set the per-device cookie and come back.
 	if r.URL.Query().Has("floor") {
 		setFloorCookie(w, r, r.URL.Query().Get("floor"), r.URL.Query().Get("next"))
 		return
@@ -162,14 +167,6 @@ func (u *UI) floorsPage(w http.ResponseWriter, r *http.Request, v *viewer) {
 	d.HasBasement = len(d.Basement) > 0
 	// "Make a floor for each team": one offer per team with rooms.
 	d.Teams = u.teamFloors(ctx, v, allRooms)
-	d.FloorChoice = v.Floor
-	d.All = true
-	for _, f := range fs {
-		if f.ID == v.Floor {
-			d.All = false
-		}
-	}
-	d.SecondFloor = len(fs) > 1
 	p := &page{Title: "Floors · Agora", Me: &v.M, Heading: "Floors", Data: d}
 	side, _, err := u.sidebar(ctx, v, "", "floors")
 	if err != nil {

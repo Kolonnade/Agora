@@ -70,8 +70,7 @@
     {{template "brand" .}}
     <div class="sidebar-head-side">
       {{with .Side}}<a class="icon-btn feed-bell" href="/notifications" id="feed-bell" aria-label="Notifications{{if .FeedUnread}}, {{.FeedUnread}} unread{{end}}" title="Notifications" data-feed-bell{{if eq .Section "notifications"}} aria-current="page"{{end}}>{{icon "bell"}}<span class="feed-count" aria-hidden="true" data-feed-count{{if not .FeedUnread}} hidden{{end}}>{{.FeedUnread}}</span></a>{{end}}
-      {{with .Side}}{{if .Floors}}<a class="icon-btn floors-btn" href="/floors" aria-label="Floors{{if .FloorName}}: {{.FloorName}}{{end}}{{if .OtherMentions}}, {{.OtherMentions}} mention{{if ne .OtherMentions 1}}s{{end}} on other floors{{else if .OtherUnread}}, {{.OtherUnread}} unread on other floors{{end}}" title="Floors (Ctrl+Shift+K)" data-floors-open data-floors="{{.FloorsData}}"{{if eq .Section "floors"}} aria-current="page"{{end}}>{{icon "floors"}}<span class="floor-dot{{if .OtherMentions}} is-mention{{end}}{{if and (not .OtherMentions) (not .OtherUnread)}} is-empty{{end}}" aria-hidden="true" data-floor-dot></span></a>{{end}}{{end}}
-      {{with .Side}}<a class="icon-btn jump-btn" href="/jump" aria-label="Jump to a room" title="Jump to… (Ctrl+K)" aria-keyshortcuts="Control+K Meta+K" data-jump-open{{if eq .Section "jump"}} aria-current="page"{{end}}>{{icon "search"}}</a>{{end}}
+      {{with .Side}}<a class="icon-btn jump-btn" href="/jump" aria-label="Find a room" title="Find a room (Ctrl+K)" aria-keyshortcuts="Control+K Meta+K" data-jump-open{{if eq .Section "jump"}} aria-current="page"{{end}}>{{icon "search"}}</a>{{end}}
       <a class="icon-btn only-phone" href="#" aria-label="Close menu" title="Close menu" data-close-sidebar>{{icon "x"}}</a>
     </div>
   </div>
@@ -123,18 +122,32 @@
   <a class="members-peek-all" href="/r/{{pathEscape .Slug}}/settings#s-members">Manage members</a>
 </div>{{end}}
 
-{{/* The room list, also served alone at /sidebar for live refresh. */}}
-{{define "room-list"}}<div id="room-list-wrap" data-rooms="{{.RoomsData}}">
-      <div class="sidebar-label">{{if .FloorName}}<button type="button" class="sidebar-label-floor" id="rooms-label" data-floor-open title="Open the floors switcher (Ctrl+Shift+K)">{{.FloorName}}</button>{{else}}<span id="rooms-label">Rooms</span>{{end}}<a class="icon-btn icon-btn-sm" href="/rooms/new" aria-label="New room" title="New room"{{if eq .Section "new"}} aria-current="page"{{end}}>{{icon "plus"}}</a></div>
-      {{if .Rooms}}<ul class="room-list" aria-labelledby="rooms-label">
-      {{range .Rooms}}<li><a class="room-link{{if or .Unread .Mentions}} is-unread{{end}}{{if .Visiting}} is-visiting{{end}}" href="/r/{{pathEscape .Slug}}" data-room-id="{{.ID}}" data-slug="{{.Slug}}"{{if .Team}} data-team="{{.Team}}"{{end}} data-unread="{{.Unread}}" data-mentions="{{.Mentions}}"{{if .Current}} aria-current="page"{{end}} title="{{if .Visiting}}On another floor — visiting. {{end}}{{if .Mentions}}{{.Mentions}} mentions{{else if .Unread}}{{.Unread}} unread{{end}}">{{icon "hash"}}<span class="room-name">{{.Name}}</span>{{if .Visiting}}<span class="tag room-visiting">visiting</span>{{end}}{{if .Mentions}}<span class="count count-mention">@{{.Mentions}}<span class="sr-only"> mentions</span></span>{{else if .Unread}}<span class="count">{{.Unread}}<span class="sr-only"> unread</span></span>{{end}}</a></li>
+{{/* The room list, also served alone at /sidebar for live refresh: the
+     shown floor's rooms under its name (a link to the room picker, 0122),
+     then up to four rooms on other floors with something waiting, then
+     retired rooms. data-rooms and data-floors feed the picker;
+     data-any-unread the phone's menu dot. */}}
+{{define "room-list"}}<div id="room-list-wrap" data-rooms="{{.RoomsData}}" data-floors="{{.FloorsData}}" data-any-unread="{{if .AnyMentions}}mention{{else if .AnyUnread}}unread{{end}}">
+      <div class="sidebar-label"><a class="sidebar-label-floor" id="rooms-label" href="/jump" data-jump-open title="Find a room on any floor">{{if .FloorName}}{{.FloorName}}{{else}}Rooms{{end}}{{icon "chevron-down"}}</a><a class="icon-btn icon-btn-sm" href="/rooms/new" aria-label="New room" title="New room"{{if eq .Section "new"}} aria-current="page"{{end}}>{{icon "plus"}}</a></div>
+      {{if .Rooms}}<ul class="room-list" id="floor-rooms" aria-labelledby="rooms-label">
+      {{range .Rooms}}<li>{{template "room-link" .}}</li>
       {{end}}</ul>{{else}}<p class="text-faint text-sm sidebar-empty">{{if .FloorName}}No rooms on this floor yet.{{else}}No rooms yet.{{end}}</p>{{end}}
-      {{if and .FloorName .OtherFloors}}<a class="other-floors" href="/floors" data-other-floors>Other floors{{if .OtherMentions}} <span class="count count-mention">@{{.OtherMentions}}<span class="sr-only"> mentions</span></span>{{else if .OtherUnread}} <span class="count">{{.OtherUnread}}<span class="sr-only"> unread</span></span>{{end}}</a>{{end}}
+      {{if .Elsewhere}}<div class="sidebar-label sidebar-label-elsewhere"><span id="elsewhere-label">Waiting elsewhere</span></div>
+      <ul class="room-list room-list-elsewhere" aria-labelledby="elsewhere-label">
+      {{range .Elsewhere}}<li>{{template "room-link-elsewhere" .}}</li>
+      {{end}}</ul>{{end}}
       {{if .Retired}}<div class="sidebar-label"><span id="retired-label">Retired</span></div>
       <ul class="room-list room-list-retired" aria-labelledby="retired-label">
       {{range .Retired}}<li><a class="room-link is-retired" href="/r/{{pathEscape .Slug}}" data-room-id="{{.ID}}" data-slug="{{.Slug}}"{{if .Team}} data-team="{{.Team}}"{{end}} data-retired="1" data-unread="0" data-mentions="0"{{if .Current}} aria-current="page"{{end}} title="Retired: archived and read-only">{{icon "hash"}}<span class="room-name">{{.Name}}</span></a></li>
       {{end}}</ul>{{end}}
     </div>{{end}}
+
+{{/* One room in the sidebar's room list. */}}
+{{define "room-link"}}<a class="room-link{{if or .Unread .Mentions}} is-unread{{end}}" href="/r/{{pathEscape .Slug}}" data-room-id="{{.ID}}" data-slug="{{.Slug}}"{{if .Team}} data-team="{{.Team}}"{{end}} data-unread="{{.Unread}}" data-mentions="{{.Mentions}}"{{if .Current}} aria-current="page"{{end}} title="{{if .Mentions}}{{.Mentions}} mentions{{else if .Unread}}{{.Unread}} unread{{end}}">{{icon "hash"}}<span class="room-name">{{.Name}}</span>{{if .Mentions}}<span class="count count-mention">@{{.Mentions}}<span class="sr-only"> mentions</span></span>{{else if .Unread}}<span class="count">{{.Unread}}<span class="sr-only"> unread</span></span>{{end}}</a>{{end}}
+
+{{/* A room on another floor with something waiting ("Waiting elsewhere",
+     0122): it names its floor; opening it moves the sidebar there. */}}
+{{define "room-link-elsewhere"}}<a class="room-link is-unread is-elsewhere" href="/r/{{pathEscape .Slug}}" data-room-id="{{.ID}}" data-slug="{{.Slug}}"{{if .Team}} data-team="{{.Team}}"{{end}} data-unread="{{.Unread}}" data-mentions="{{.Mentions}}" data-elsewhere title="On {{.FloorName}}{{if .Mentions}} · {{.Mentions}} mentions{{else if .Unread}} · {{.Unread}} unread{{end}}">{{icon "hash"}}<span class="room-name">{{.Name}}</span><span class="room-floor-tag"><span class="sr-only">on </span>{{.FloorName}}</span>{{if .Mentions}}<span class="count count-mention">@{{.Mentions}}<span class="sr-only"> mentions</span></span>{{else if .Unread}}<span class="count">{{.Unread}}<span class="sr-only"> unread</span></span>{{end}}</a>{{end}}
 
 {{/* Room header with tabs. */}}
 {{define "team-instruction"}}{{with .}}<section class="team-instruction{{if .Paused}} is-paused{{end}}" aria-label="Team instruction">
@@ -180,8 +193,8 @@
 
 {{define "room-head"}}<header class="room-head">
     <div class="room-head-top">
-      <a class="icon-btn only-phone" href="#sidebar" aria-label="Rooms" title="Rooms" data-open-sidebar>{{icon "menu"}}</a>
-      <h1 class="room-title">{{icon "hash"}}<span data-room-name>{{.Room.Name}}</span></h1>
+      {{template "menu-btn" .}}
+      <h1 class="room-title"><a class="room-title-link" href="/jump" data-jump-open title="Find a room">{{icon "hash"}}<span data-room-name>{{.Room.Name}}</span><span class="only-phone room-title-chev">{{icon "chevron-down"}}</span></a>{{with .Side}}{{if .RoomFloorName}}<span class="room-floor hide-phone"><span class="sr-only">on </span>{{.RoomFloorName}}</span>{{end}}{{end}}</h1>
       <p class="room-topic" data-room-topic>{{if .Room.Topic}}{{.Room.Topic}}{{else}}No topic yet.{{end}}</p>
       <div class="room-head-side hide-phone"><div class="members-peek" data-members-peek><a class="side-count" href="/r/{{pathEscape .Room.Slug}}/settings#s-members">{{icon "users"}}{{plural (int64 .Room.Members) "member" "members"}}</a>{{template "members-peek" .Room}}</div>{{if not .Room.Retired}}<a class="btn btn-sm" href="/r/{{pathEscape .Room.Slug}}/settings#s-agents">{{icon "agent"}}Add agent</a>{{end}}</div>
       <a class="icon-btn only-phone room-head-members" href="/r/{{pathEscape .Room.Slug}}/settings#s-members" aria-label="Members and agents" title="Members and agents">{{icon "users"}}</a>
@@ -313,10 +326,15 @@
         </form>
       </section>{{end}}{{end}}{{end}}
 
+{{/* The phone's menu button (☰), with a dot when a room other than this
+     one has something waiting (0122): accent for a mention. agora.js keeps
+     it current from the room list's data-any-unread. */}}
+{{define "menu-btn"}}<a class="icon-btn only-phone menu-btn" href="#sidebar" aria-label="Rooms{{with .Side}}{{if .AnyMentions}}, a mention waiting{{else if .AnyUnread}}, unread messages waiting{{end}}{{end}}" title="Rooms" data-open-sidebar>{{icon "menu"}}<span class="menu-dot{{with .Side}}{{if .AnyMentions}} is-mention{{end}}{{end}}" aria-hidden="true" data-menu-dot{{with .Side}}{{if not .AnyUnread}} hidden{{end}}{{else}} hidden{{end}}></span></a>{{end}}
+
 {{/* Account pages: the same header without tabs or the hash. */}}
 {{define "plain-head"}}<header class="room-head">
     <div class="room-head-top">
-      <a class="icon-btn only-phone" href="#sidebar" aria-label="Rooms" title="Rooms" data-open-sidebar>{{icon "menu"}}</a>
+      {{template "menu-btn" .}}
       <h1 class="room-title">{{.Heading}}</h1>
     </div>
   </header>{{end}}
@@ -349,13 +367,15 @@
           </div>
         </div>{{end}}
 
-{{/* The sidebar's search box (0026): a plain GET form; / focuses it.
-     Filters are typed (in:, from:, #room…) with autocomplete from agora.js
-     (0070). In a room it sends here=, so the results page can offer
-     "Only this room" and "Only this team". */}}
+{{/* The sidebar's search box (0026). With script it opens the room
+     picker (0122), whose last row searches messages for what was typed;
+     without, it is a plain GET form to /search (filters like in:, from:,
+     #room…, with autocomplete on the search page, 0070). In a room it
+     sends here=, so the results page can offer "Only this room" and
+     "Only this team". */}}
 {{define "search-box"}}<form class="side-search" role="search" method="get" action="/search">
     <label class="sr-only" for="side-search-q">Search</label>
-    <div class="side-search-box">{{icon "search"}}<input class="side-search-input" id="side-search-q" type="search" name="q" placeholder="Search, or #room" autocomplete="off" autocapitalize="off" spellcheck="false" data-search-input><kbd class="side-search-key hide-phone" aria-hidden="true">/</kbd></div>
+    <div class="side-search-box">{{icon "search"}}<input class="side-search-input" id="side-search-q" type="search" name="q" placeholder="Find a room, or search" autocomplete="off" autocapitalize="off" spellcheck="false" data-side-search><kbd class="side-search-key hide-phone" aria-hidden="true">/</kbd></div>
     {{with .Room}}<input type="hidden" name="here" value="{{.Slug}}">{{end}}
   </form>{{end}}
 

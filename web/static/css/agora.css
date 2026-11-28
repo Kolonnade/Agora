@@ -1507,7 +1507,7 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .msg-edited { margin-left: var(--space-1); }
 
 /* "New messages" button above the composer when the reader scrolled up. */
-.jump-row { flex: none; display: flex; justify-content: center; padding: var(--space-1) var(--space-4) 0; background: var(--bg-panel); }
+.new-msgs-bar { flex: none; display: flex; justify-content: center; padding: var(--space-1) var(--space-4) 0; background: var(--bg-panel); }
 
 /* Composer: errors and upload chips while they upload. */
 .composer-error { margin: 0 0 var(--space-2); }
@@ -1868,32 +1868,37 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .feed-bell { position: relative; }
 .feed-bell[aria-current="page"], .feed-bell[aria-expanded="true"] { background: var(--bg-header); color: var(--text); }
 
-/* The floors button (0099): the icon between the bell and Jump; its dot
-   says what waits outside the shown floor (accent for a mention, grey for
-   unread). The Rooms label names the floor and opens the switcher. */
-.floors-btn { position: relative; }
-.floors-btn[aria-current="page"] { background: var(--bg-header); color: var(--text); }
-.floor-dot { position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: var(--radius-pill); background: var(--text-faint); }
-.floor-dot.is-mention { background: var(--accent); }
-.floor-dot.is-empty { display: none; }
-/* The floor's name is a real button (keyboard-focusable), styled as the
-   label it replaces. */
-.sidebar-label-floor { min-width: 0; margin: 0 0 0 -4px; padding: 2px 4px; border: 0; border-radius: var(--radius); background: transparent; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+/* The floor's name above the room list (0122): a link to the room picker
+   (/jump without script), styled as the label it replaces, with a
+   chevron. You choose a room in the picker; the floor follows. */
+.sidebar-label-floor { display: inline-flex; align-items: center; min-width: 0; margin: 0 0 0 -4px; padding: 2px 4px; border-radius: var(--radius); color: inherit; text-decoration: none; overflow: hidden; white-space: nowrap; cursor: pointer; }
+.sidebar-label-floor .icon { flex: none; width: 12px; height: 12px; margin-left: 2px; }
 .sidebar-label-floor:hover { background: var(--bg-subtle); color: var(--text); }
 .sidebar-label-floor:focus { outline: 2px solid var(--text); outline-offset: 0; }
 .sidebar-label-floor:focus:not(:focus-visible) { outline: none; }
-/* The room you are in, on another floor: kept in the list, marked. */
-.room-link > .room-visiting { flex: none; margin-left: var(--space-2); }
-/* The switcher's mode tabs on a phone (0099): no Tab key there. */
-.jump-tabs { display: flex; flex: none; padding: var(--space-2) var(--space-3) 0; }
-.jump-tabs.only-phone { display: none !important; }
-.jump-tab { -webkit-tap-highlight-color: transparent; flex: 1 1 0; min-height: var(--tap); margin: 0; padding: 0 var(--space-3); border: var(--border-w) solid var(--border); background: var(--bg-subtle); color: var(--text-muted); font: inherit; font-weight: 600; cursor: pointer; }
-.jump-tab:first-child { border-radius: var(--radius) 0 0 var(--radius); }
-.jump-tab + .jump-tab { margin-left: calc(var(--border-w) * -1); border-radius: 0 var(--radius) var(--radius) 0; }
-.jump-tab.is-active { border-color: var(--accent); background: var(--accent); color: var(--accent-text); }
+/* "Waiting elsewhere" (0122): rooms on other floors with something
+   waiting, each naming its floor. */
+.sidebar-label-elsewhere { margin-top: var(--space-3); }
+.room-list-elsewhere { margin-bottom: var(--space-3); }
+.room-link > .room-floor-tag { flex: none; max-width: 40%; margin-left: auto; padding-left: var(--space-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-faint); font-family: var(--font-mono); font-size: var(--fs-xs); font-weight: 400; }
+/* The phone's menu button (☰) with its dot (0122): grey for unread in
+   another room, accent for a mention. */
+.menu-btn { position: relative; }
+.menu-dot { position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: var(--radius-pill); background: var(--text-faint); box-shadow: 0 0 0 2px var(--bg-panel); }
+.menu-dot.is-mention { background: var(--accent); }
+/* The room's title opens the room picker (0122): on a phone it shows a
+   chevron; on a desktop it looks as it did, with the room's floor beside
+   it once a second floor exists. */
+.room-title-link { -webkit-tap-highlight-color: transparent; display: inline-flex; align-items: center; min-width: 0; color: inherit; text-decoration: none; border-radius: var(--radius); }
+.room-title-link:focus { outline: 2px solid var(--text); outline-offset: 2px; }
+.room-title-link:focus:not(:focus-visible) { outline: none; }
+.room-title-chev .icon { margin: 0 0 0 2px; }
+.room-floor { margin-left: var(--space-2); color: var(--text-faint); font-size: var(--fs-xs); font-weight: 400; }
 @media (max-width: 800px) {
-  .jump-tabs.only-phone { display: flex !important; }
-  .jump-tabs.only-phone[hidden] { display: none !important; }
+  .room-title { min-width: 0; overflow: hidden; }
+  .room-title-link { min-height: var(--tap); max-width: 100%; padding: 0 var(--space-1); margin-left: calc(var(--space-1) * -1); }
+  .room-title-link > [data-room-name] { overflow: hidden; text-overflow: ellipsis; }
+  .room-title-link:active { background: var(--bg-subtle); }
 }
 /* The room's own menu (Move to floor…, 0099). */
 .room-menu { flex: none; margin-left: var(--space-1); }
@@ -1930,12 +1935,6 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 @media (prefers-reduced-motion: reduce) {
   .is-crumbling, .is-dropping { animation: floors-fade-out 300ms linear both !important; }
   .is-raising { animation: floors-fade-in 300ms linear both !important; }
-}
-.other-floors { display: flex; align-items: center; min-height: 32px; padding: 0 var(--space-2); margin-top: var(--space-2); color: var(--text-muted); font-size: var(--fs-sm); text-decoration: none; }
-.other-floors:hover { color: var(--text); }
-.other-floors .count { margin-left: var(--space-1); }
-@media (max-width: 800px) {
-  .other-floors { min-height: var(--tap); }
 }
 .feed-count { position: absolute; top: 1px; right: 0; min-width: 16px; padding: 0 4px; border-radius: var(--radius-pill); background: var(--accent); color: var(--accent-text); font-family: var(--font-mono); font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; white-space: nowrap; }
 .feed-count[hidden] { display: none; }
@@ -2016,8 +2015,9 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .session-approval > * { margin-right: var(--space-1); }
 .session-row.is-offline { opacity: 0.6; }
 
-/* ── Quick switcher (0052) ─────────────────────────────────────────────── */
-/* Cmd/Ctrl+K: a centred dialog near the top; a full-width sheet on phones. */
+/* ── Room picker (0052, 0122) ─────────────────────────────────────────── */
+/* Cmd/Ctrl+K: a centred dialog near the top; a tall sheet from the bottom
+   on phones. Floors are sticky headings; only rooms can be chosen. */
 .jump-open, .jump-open body { overflow: hidden; }
 .jump-backdrop { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 60; padding: 12vh var(--space-4) var(--space-4); background: rgba(0, 0, 0, 0.35); }
 .jump-backdrop[hidden] { display: none; }
@@ -2027,28 +2027,41 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .jump-input { flex: 1 1 0; min-width: 0; height: 40px; padding: 0; border: 0; background: transparent; color: var(--text); font-family: var(--font); font-size: var(--fs-lg); -webkit-appearance: none; appearance: none; }
 .jump-input:focus { outline: none; }
 .jump-key { flex: none; margin-left: var(--space-2); }
-.jump-list { flex: 1 1 auto; min-height: 0; margin: 0; padding: var(--space-1) 0; overflow-y: auto; -webkit-overflow-scrolling: touch; list-style: none; }
-.jump-row { display: flex; align-items: center; min-height: 36px; padding: var(--space-1) var(--space-3); cursor: pointer; }
+.jump-grab { display: none; }
+.jump-list { position: relative; flex: 1 1 auto; min-height: 0; margin: 0; padding: 0 var(--space-1) var(--space-2); overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+.jump-section { position: -webkit-sticky; position: sticky; top: 0; z-index: 1; display: flex; align-items: center; padding: var(--space-3) var(--space-2) var(--space-1); background: var(--bg-panel); color: var(--text-muted); font-family: var(--font-mono); font-size: var(--fs-xs); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.jump-section.is-match { color: var(--text); }
+.jump-section-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jump-here { flex: none; margin-left: var(--space-2); color: var(--accent); font-weight: 400; letter-spacing: 0; text-transform: none; }
+.jump-section-count { margin-left: auto; color: var(--text-faint); }
+.jump-list mark { border-radius: 2px; background: var(--accent-subtle); color: inherit; }
+.jump-row { display: flex; align-items: center; min-height: 36px; padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3); border-radius: var(--radius); cursor: pointer; }
 .jump-row > * + * { margin-left: var(--space-2); }
-.jump-row.is-selected { background: var(--accent); color: var(--accent-text); }
-.jump-row.is-selected .jump-team, .jump-row.is-selected .tag { color: inherit; }
+.jump-row.is-selected { background: var(--accent-subtle); box-shadow: inset 2px 0 0 var(--accent); }
 .jump-row.is-retired .jump-name { color: var(--text-muted); }
-.jump-row.is-retired.is-selected .jump-name { color: inherit; }
-.jump-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.jump-team { flex: none; color: var(--text-faint); font-size: var(--fs-sm); }
-.jump-row > .count { margin-left: auto; }
-.jump-row-search { border-top: var(--border-w) solid var(--border); color: var(--text-muted); }
-.jump-empty { padding: var(--space-2) var(--space-3); }
+.jump-hash { margin-right: var(--space-1); color: var(--text-faint); }
+.jump-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jump-team { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-faint); font-family: var(--font-mono); font-size: var(--fs-xs); }
+.jump-row > .count { flex: none; }
+.jump-row-search { margin-top: var(--space-2); border-top: var(--border-w) solid var(--border); border-radius: 0; color: var(--text-muted); }
+.jump-empty { margin: 0; padding: var(--space-3); }
 .jump-foot { flex: none; margin: 0; padding: var(--space-2) var(--space-3); border-top: var(--border-w) solid var(--border); }
-/* The no-script page, /jump. */
-.jump-page-list { margin: var(--space-3) 0; padding: var(--space-1) 0; list-style: none; }
+/* The no-script page, /jump: the same groups, as headings and links. */
+.jump-page-head { display: flex; align-items: baseline; margin: var(--space-4) 0 0; color: var(--text-muted); font-family: var(--font-mono); font-size: var(--fs-xs); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.jump-page-head.is-match { color: var(--text); }
+.jump-page-list { margin: var(--space-2) 0 var(--space-3); padding: var(--space-1) 0; list-style: none; }
 .jump-page-link { display: flex; align-items: center; min-height: 40px; padding: var(--space-1) var(--space-3); color: var(--text); }
 .jump-page-link > * + * { margin-left: var(--space-2); }
 .jump-page-link > .count { margin-left: auto; }
 @media (max-width: 800px) {
-  .jump-backdrop { padding: 0; }
-  .jump { width: 100%; max-height: 100%; height: 100%; border: 0; border-radius: 0; }
-  .jump-row { min-height: 44px; }
+  /* A tall sheet from the bottom, in thumb reach; the field doesn't take
+     focus on open, so the keyboard stays down until it is tapped. */
+  .jump-backdrop { display: flex; flex-direction: column; justify-content: flex-end; padding: 0; }
+  .jump { width: 100%; height: 88%; height: calc(100% - env(safe-area-inset-top, 0px) - 44px); max-height: none; margin: 0; border: 0; border-radius: 14px 14px 0 0; padding-bottom: env(safe-area-inset-bottom, 0px); }
+  .jump-grab { display: block; flex: none; width: 40px; height: 5px; margin: var(--space-2) auto 0; border-radius: 3px; background: var(--border-strong); }
+  .jump-head { border-bottom: 0; }
+  .jump-input { height: var(--tap); padding: 0 var(--space-3); border: var(--border-w) solid var(--border); border-radius: var(--radius); background: var(--bg-subtle); font-size: 16px; }
+  .jump-row { min-height: var(--tap); font-size: 16px; }
 }
 
 /* A newer build is serving (0080): offered, never forced on someone typing. */
