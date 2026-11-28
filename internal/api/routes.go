@@ -17,7 +17,8 @@ type Route struct {
 
 // Routes lists every endpoint, in the order the docs show them.
 var Routes = []Route{
-	{"GET", "/api/v1/me", "", false, "The caller: member, key label and scopes"},
+	{"GET", "/api/v1/me", "", false, "The caller: member, key label and scopes, and onboarding (0106; for a hosted agent, its owner's): {stage connect_computer|setup_agent|build_team|done, next (the next step in a sentence, \"\" when done), getting_started (no runner, agents or rooms besides the starter room), runners, runners_online, agents, rooms, teams, starter_room, setup_agent, install_command, guide, teams_doc}"},
+	{"POST", "/api/v1/me/starter-room", authz.RoomsCreate, false, "Create your starter room, \"Getting started\" (0106), with pinned notes walking through connecting a computer, creating the setup agent and asking it for a team. Made once: again answers 200 with the room (created false). The web makes it when a new person finishes Welcome. People only"},
 	{"PATCH", "/api/v1/me", authz.PrefsWrite, false, "Change your name and handle {name, handle}. Name: 1–64 characters, no control or text-direction characters. Handle: 2–24 lowercase letters, digits, - and _, starting with a letter, not reserved (admin, api, everyone, …) and not taken; at most one change a day (429 handle_rate_limited), and the old handle stays reserved for you for 30 days (mentions and lookups of it still find you). Ids never change. A hosted agent with prefs:write changes its owner's name only, in a run its owner started with a message of their own (else 403 not_from_owner), and the owner is told in that thread; a handle is refused (403 handle_not_for_agents)"},
 	{"GET", "/api/v1/me/prefs", "", false, "The caller's preferences, with every setting's values and descriptions (settings). A hosted agent needs prefs:write and reads its owner's"},
 	{"PATCH", "/api/v1/me/prefs", authz.PrefsWrite, false, "Change preferences {setting: value}: send_key mod|enter|shift|alt, send_key_touch button|enter, theme phosphor|amber|cobalt|orchid|graphite, appearance system|light|dark, agents_view list|grid, voice_language auto or a language code (ko, en, ja, …; the list is under settings). A hosted agent changes its owner's, only in a run its owner started with a message of their own (else 403 not_from_owner); each change is posted in that thread and put in the owner's inbox"},
@@ -117,6 +118,7 @@ var Routes = []Route{
 	{"GET", "/api/v1/stream", authz.RoomsRead, false, "WebSocket event stream: ?since=cursor, ?firehose=1"},
 	{"GET", "/api/v1/agents", authz.RoomsRead, false, "Hosted agents the caller can see: their own, and shared ones (?all=1 for the admin)"},
 	{"POST", "/api/v1/agents", authz.AgentsManage, false, "Create a hosted agent: {handle, name, runtime, model, effort, role, instructions, scopes, access, mention_policy (default owner), shared, max_runs_per_day, image_model (an OpenRouter image-output model, openrouter/<author>/<slug>, for generate_image)}"},
+	{"POST", "/api/v1/agents/setup", authz.AgentsManage, false, "Create your setup agent in one step (0106) {handle?, name?, runtime?, model?, effort?}: every scope an agent may hold but prefs:write, workspace access, owner mention policy, and instructions to build teams from docs/standard-teams.md after confirming the plan with you. Defaults: handle setup (or setup-<you>, …), the first of claude (Sonnet), codex, opencode your runners have. It joins your starter room. One per person (409 setup_agent_exists). People only"},
 	{"GET", "/api/v1/agents/runtimes", authz.RoomsRead, false, "Runtimes (claude, codex, opencode) with suggested models and efforts, and the caller's runners"},
 	{"GET", "/api/v1/models", authz.RoomsRead, false, "Models your runners can run, to choose one for an agent (0094): ?runtime=opencode|claude|codex, runner (name, hostname or key id; default all of yours, or a hosted agent's owner's), agent (the runner that agent is pinned to), author (or provider: anthropic, openai, openrouter, lmstudio…), tools, reasoning (true|false), min_context (tokens), max_input_price and max_output_price (US dollars per million tokens), q (words in the ID or name), include_catalog (true adds OpenRouter catalogue models OpenCode doesn't list, runnable false), output=image (only OpenRouter catalogue models whose output includes images: the choices for an agent's image_model, with image_price; they can't be an agent's model) or output=text, sort default|newest|price|context|name, limit (default 50, max 200), offset. Each model: id (what an agent's model takes), runtime, provider, author, name, context and output limits, price {input, output} per million tokens, reasoning, tools, released, runnable, source runner|suggested|catalog, image (its output includes images), image_price when OpenRouter gives one, and the runners that offer it. The answer has total, next_offset, order and, when OpenRouter couldn't be reached, a warning"},
 	{"GET", "/api/v1/models/{id}", authz.RoomsRead, false, "One model by ID (slashes allowed: /api/v1/models/openrouter/~anthropic/claude-fable-latest; an OpenRouter ID without openrouter/ works too): everything list_models gives, plus OpenRouter's description, supported_parameters, modalities and endpoints (each provider's price, context, output limit, status and, when OpenRouter gives them, uptime, latency and throughput over the last 30 minutes). Same runner, agent and runtime parameters as the list"},
@@ -200,6 +202,7 @@ func (a *API) routes() {
 		"GET /api/v1/me/rooms/pending-deletion":        a.pendingDeletions,
 		"GET /api/v1/me/floors":                        a.listFloors,
 		"POST /api/v1/me/floors":                       a.createFloor,
+		"POST /api/v1/me/starter-room":                 a.createStarterRoom,
 		"PATCH /api/v1/floors/{floor}":                 a.updateFloor,
 		"DELETE /api/v1/floors/{floor}":                a.removeFloor,
 		"PUT /api/v1/floors/{floor}/rooms/{room}":      a.moveRoomToFloor,
@@ -264,6 +267,7 @@ func (a *API) routes() {
 		"GET /api/v1/search":                           a.search,
 		"GET /api/v1/agents":                           a.listAgents,
 		"POST /api/v1/agents":                          a.createAgent,
+		"POST /api/v1/agents/setup":                    a.createSetupAgent,
 		"GET /api/v1/agents/runtimes":                  a.agentRuntimes,
 		"GET /api/v1/agents/activity":                  a.agentActivity,
 		"GET /api/v1/models":                           a.listModels,

@@ -1497,6 +1497,22 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .secret pre { min-width: 0; margin: 0; white-space: pre-wrap; word-break: break-all; }
 .room-notice { flex: none; padding: var(--space-2) var(--space-4) 0; }
 
+/* The starter room's Getting started card (0106). */
+.onboard { max-height: 45vh; overflow-y: auto; padding: var(--space-3) var(--space-4); border: var(--border-w) solid var(--accent); border-radius: var(--radius); background: var(--accent-subtle); }
+.onboard-head { display: flex; align-items: baseline; gap: var(--space-2); cursor: pointer; list-style: none; }
+.onboard-head::-webkit-details-marker { display: none; }
+.onboard-title { margin: 0; font-size: var(--fs-md); font-weight: 700; }
+.onboard-steps { margin: var(--space-2) 0 0; padding: 0; list-style: none; }
+.onboard-step { display: flex; align-items: flex-start; gap: var(--space-3); }
+.onboard-step + .onboard-step { margin-top: var(--space-3); }
+.onboard-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border: var(--border-w) solid var(--accent); border-radius: var(--radius-pill); background: var(--bg-panel); font-weight: 700; font-size: var(--fs-sm); }
+.onboard-step.is-done .onboard-mark { background: var(--accent); color: var(--bg-panel); }
+.onboard-step.is-done .onboard-text { color: var(--text-muted); }
+.onboard-text { min-width: 0; flex: 1 1 0; }
+.onboard-text code { overflow-wrap: anywhere; }
+.onboard-cmd, .onboard-form { margin-top: var(--space-2); }
+.onboard-foot { margin: var(--space-3) 0 0; }
+
 /* Message list extras: the empty state lives inside the list so live
    messages can replace it; "load earlier" sits at the top. */
 .msg-empty { list-style: none; }

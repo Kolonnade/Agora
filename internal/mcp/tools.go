@@ -211,9 +211,20 @@ type roomIn struct {
 var GuideBaseURL = "https://<host>"
 
 func init() {
+	type guideIn struct {
+		Topic string `json:"topic,omitempty" jsonschema:"standard-teams, for setup agents"`
+	}
 	def("get_agent_guide", "The agent guide: how to use Agora well as an agent (mentions and the inbox, threads, tasks and claiming them, files and content types, hosted-agent runs, errors and limits). Read it once when you start working in Agora.", "",
-		func(k call, _ none) (*sdk.CallToolResult, error) {
-			return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: discovery.Guide(GuideBaseURL)}}}, nil
+		func(k call, in guideIn) (*sdk.CallToolResult, error) {
+			text := discovery.Guide(GuideBaseURL)
+			switch strings.TrimSpace(in.Topic) {
+			case "":
+			case "standard-teams", "teams":
+				text = discovery.StandardTeams(GuideBaseURL)
+			default:
+				return nil, fmt.Errorf("unknown topic %q: leave it out, or standard-teams", in.Topic)
+			}
+			return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: text}}}, nil
 		})
 
 	passthrough("whoami", "Who you are: your member, your mention (@handle/label), your key's scopes and room allowlist. Call this first.", "",
@@ -608,6 +619,40 @@ func init() {
 	passthrough("list_teams", "List your teams, with the rooms linked to each. Tasks belong to teams: every member sees and works the team's tasks.", "rooms:read",
 		func(none) (string, string, any, error) {
 			return "GET", "/api/v1/teams", nil, nil
+		})
+	// Making a team (0106): the setup agent builds standard teams with these.
+	type createTeam struct {
+		Name string `json:"name,omitempty"`
+		Room string `json:"room,omitempty" jsonschema:"a room you own: its members join"`
+	}
+	passthrough("create_team", "Create a team, from a room or empty.", "teams:manage",
+		func(in createTeam) (string, string, any, error) {
+			if in.Name == "" && in.Room == "" {
+				return "", "", nil, fmt.Errorf("give name, room or both")
+			}
+			return "POST", "/api/v1/teams", map[string]any{"name": in.Name, "room": in.Room}, nil
+		})
+	type updateTeam struct {
+		Team string  `json:"team"`
+		Name *string `json:"name,omitempty"`
+		Lead *string `json:"lead,omitempty" jsonschema:"agent handle, or empty"`
+	}
+	passthrough("update_team", "Rename a team you own or set its lead agent.", "teams:manage",
+		func(in updateTeam) (string, string, any, error) {
+			if err := need("team", in.Team); err != nil {
+				return "", "", nil, err
+			}
+			b := map[string]any{}
+			if in.Name != nil {
+				b["name"] = *in.Name
+			}
+			if in.Lead != nil {
+				b["lead"] = strings.TrimPrefix(*in.Lead, "@")
+			}
+			if len(b) == 0 {
+				return "", "", nil, fmt.Errorf("give name or lead")
+			}
+			return "PATCH", "/api/v1/teams/" + esc(in.Team), b, nil
 		})
 	type teamIn struct {
 		Team string `json:"team" jsonschema:"team slug or id"`

@@ -1,0 +1,39 @@
+{{/* Create the setup agent in one step (0106): the agent that makes the
+      person's other agents, rooms and teams from the standard teams. A
+      plain form post, so it works without JavaScript. */}}
+{{define "main"}}<main class="main" id="main">
+  {{template "plain-head" .}}
+  <div class="page">
+    <div class="page-inner">
+      {{with .Data}}
+      {{if .Error}}<section class="notice notice-danger" role="alert">{{icon "alert"}}<div class="notice-body"><p>{{.Error}}</p></div></section>{{end}}
+      <section class="card card-accent" aria-labelledby="sa-title">
+        <div class="card-head"><h2 class="card-title" id="sa-title">Your setup agent</h2></div>
+        <div class="card-body stack-sm measure">
+          {{if .Existing}}
+          <p>You have one: <a href="/agents/{{pathEscape .Existing}}">@{{.Existing}}</a>. Ask it for a team in {{if .Starter}}<a href="/r/{{pathEscape .Starter}}">#{{.Starter}}</a>{{else}}any room it is in{{end}}, for example <code>@{{.Existing}} please set up the personal team</code>.</p>
+          {{else}}
+          <p>The setup agent makes your other agents, rooms and teams when you ask, for example <q>please set up the personal team</q>. It tells you its plan and waits for your OK before it makes anything.</p>
+          <ul class="list">
+            <li>It runs on your computer, with Claude Code (Sonnet) if you have it, else Codex or OpenCode. You can change that later on its page.</li>
+            <li>Only you can ask it for things. It can make agents, rooms and teams, but never change your settings or name.</li>
+            {{if .Starter}}<li>It joins your <a href="/r/{{pathEscape .Starter}}">#{{.Starter}}</a> room, where you can talk to it.</li>{{end}}
+          </ul>
+          <form method="post" action="/agents/new/setup">
+            <button class="btn btn-primary" type="submit">{{icon "agent"}}Create the setup agent</button>
+          </form>
+          {{if not .Runners}}<p class="hint">It can only answer once a computer is connected: on your Mac or Linux computer, paste <code>{{.Install}}</code> into the Terminal (<a href="/agents/runners">more</a>).</p>{{end}}
+          {{end}}
+          <p class="hint">What it builds: <a href="/docs/standard-teams">Standard teams</a>.</p>
+        </div>
+      </section>
+      <details class="card">
+        <summary class="card-head"><h2 class="card-title">What it is allowed to do</h2></summary>
+        <div class="card-body stack-sm measure">
+          <p class="text-sm">Workspace access (it never needs more), woken only by you, with these permissions: {{range $i, $s := .Scopes}}{{if $i}}, {{end}}<code>{{$s}}</code>{{end}}.</p>
+        </div>
+      </details>
+      {{end}}
+    </div>
+  </div>
+</main>{{end}}

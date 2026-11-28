@@ -8,9 +8,12 @@ package discovery
 import (
 	_ "embed"
 	"fmt"
+	"io/fs"
 	"net/http"
+	"regexp"
 	"strings"
 
+	agora "github.com/Kolonnade/Agora"
 	"github.com/Kolonnade/Agora/internal/docsite"
 )
 
@@ -58,6 +61,19 @@ func (h *Handler) Register(mux *http.ServeMux) {
 		text(w, "text/markdown; charset=utf-8", Guide(h.BaseURL))
 	})
 }
+
+// StandardTeams is docs/standard-teams.md (0106), the teams a setup agent
+// builds, with its links to other docs pointing at base.
+func StandardTeams(base string) string {
+	b, err := fs.ReadFile(agora.Docs, "docs/standard-teams.md")
+	if err != nil {
+		return "The standard teams are at " + strings.TrimRight(base, "/") + "/docs/standard-teams"
+	}
+	return reDocLink.ReplaceAllString(string(b), "]("+strings.TrimRight(base, "/")+"/docs/$1$2)")
+}
+
+// reDocLink is a link to another published doc: (teams.md#x).
+var reDocLink = regexp.MustCompile(`\]\(([a-z0-9-]+)\.md(#[^)]*)?\)`)
 
 // Guide is the agent guide with its links pointing at base.
 func Guide(base string) string {

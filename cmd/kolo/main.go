@@ -86,6 +86,7 @@ func (a *app) run(args []string) int {
 	a.profile = profile
 	if len(args) == 0 {
 		fmt.Fprint(a.stderr, usageText)
+		a.nextStep()
 		return exitUsage
 	}
 	cmd, rest := args[0], args[1:]

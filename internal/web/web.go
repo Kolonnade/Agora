@@ -93,7 +93,7 @@ type UI struct {
 
 // pageFiles are the templates under web/templates that are full pages. Each
 // is parsed together with layout.html.
-var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "pins", "git", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agents_activity", "agent", "runners", "profile", "join", "invites", "connect", "teams", "team", "search", "jump", "unsubscribe", "notifications", "welcome", "docs", "artifact", "artifacts", "floors", "floors_new"}
+var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "pins", "git", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agents_activity", "agent", "runners", "profile", "join", "invites", "connect", "teams", "team", "search", "jump", "unsubscribe", "notifications", "welcome", "docs", "artifact", "artifacts", "floors", "floors_new", "setup_agent"}
 
 // New parses the templates and fingerprints the static files.
 func New(cfg Config) (*UI, error) {
@@ -383,6 +383,8 @@ func (u *UI) Register(mux *http.ServeMux) {
 
 	get("/agents", u.agentsPage)
 	get("/agents/new", u.agentNew)
+	get("/agents/new/setup", u.setupAgentPage)
+	post("/agents/new/setup", u.createSetupAgent)
 	get("/agents/activity", u.agentActivityPage)
 	post("/agents/runs/{id}/cancel", u.cancelAgentRun)
 	get("/agents/runners", u.runnersPage)

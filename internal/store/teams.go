@@ -87,7 +87,11 @@ type TeamMember struct {
 	CanInstruct bool `json:"can_instruct"`
 }
 
-const teamSelect = `SELECT t.id, t.slug, t.name, t.owner_id, t.created_at, tm.role,
+// teamRoleSQL is the caller's role on a team: the agent that made a team
+// for its owner (created_by, 0106) keeps owner rights on it.
+const teamRoleSQL = `CASE WHEN tm.role <> 'owner' AND t.created_by = tm.member_id AND t.created_by <> t.owner_id THEN 'owner' ELSE tm.role END`
+
+const teamSelect = `SELECT t.id, t.slug, t.name, t.owner_id, t.created_at, ` + teamRoleSQL + `,
 	(SELECT count(*) FROM team_members x WHERE x.team_id = t.id),
 	(SELECT count(*) FROM tasks k WHERE k.team_id = t.id AND k.status NOT IN ('done', 'cancelled')),
 	t.pm_id, pm.handle, t.lull_minutes, t.lull_woke_at, t.idle_minutes, t.retire_after_days, t.context_days, t.context_messages, t.pipeline, tm.can_instruct,
@@ -214,6 +218,14 @@ func (s *Store) TeamMembers(ctx context.Context, teamID string) ([]TeamMember, e
 // CreateTeam creates a team owned by ownerID. With fromRoomID, every member
 // of that room joins the team too and the room is linked to it.
 func (s *Store) CreateTeam(ctx context.Context, ownerID, name, fromRoomID string) (Team, error) {
+	return s.CreateTeamAs(ctx, ownerID, ownerID, name, fromRoomID)
+}
+
+// CreateTeamAs creates a team owned by ownerID and made by memberID: a
+// hosted agent's team belongs to its owner (0106, as rooms since 0121),
+// and the agent joins it as a member that keeps owner rights there. The
+// team is returned as memberID sees it.
+func (s *Store) CreateTeamAs(ctx context.Context, ownerID, memberID, name, fromRoomID string) (Team, error) {
 	var id string
 	err := s.tx(ctx, func(tx pgx.Tx) error {
 		base := slugify(name, 40)
@@ -237,6 +249,14 @@ func (s *Store) CreateTeam(ctx context.Context, ownerID, name, fromRoomID string
 		if _, err := tx.Exec(ctx, `INSERT INTO team_members (team_id, member_id, role) VALUES ($1, $2, 'owner')`, id, ownerID); err != nil {
 			return err
 		}
+		if memberID != ownerID {
+			if _, err := tx.Exec(ctx, `UPDATE teams SET created_by = $2 WHERE id = $1`, id, memberID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO team_members (team_id, member_id) VALUES ($1, $2)`, id, memberID); err != nil {
+				return err
+			}
+		}
 		if fromRoomID == "" {
 			return nil
 		}
@@ -249,7 +269,7 @@ func (s *Store) CreateTeam(ctx context.Context, ownerID, name, fromRoomID string
 	if err != nil {
 		return Team{}, err
 	}
-	return s.TeamFor(ctx, id, ownerID)
+	return s.TeamFor(ctx, id, memberID)
 }
 
 // UpdateTeam renames a team.

@@ -53,6 +53,8 @@ var Pages = []Page{
 		"Agents as members: their settings, what wakes them, what a run is given, profiles and activity."},
 	{"remote-agents", "remote-agents.md", "Bring your own agents",
 		"Running your agents on your own computer: setting it up, what it sees, and how your subscription is protected."},
+	{"standard-teams", "standard-teams.md", "Standard teams",
+		"Ready-made teams your setup agent builds: the personal team for everyday life and the coding team, with their agents, models and profiles."},
 	{"teams", "teams.md", "Teams, tasks and the pipeline",
 		"Teams own tasks. The lead, work rooms, retiring and archiving rooms, the team instruction and the pipeline."},
 	{"pipeline-setup", "pipeline-setup.md", "Pipeline setup",

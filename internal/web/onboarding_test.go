@@ -1,0 +1,77 @@
+package web
+
+import (
+	"context"
+	"net/url"
+	"strings"
+	"testing"
+)
+
+// A new person's guided start (0106): finishing Welcome makes the starter
+// room, which opens first and shows the Getting started card; the setup
+// agent is made with one button and joins it. People who were members
+// before never get a starter room.
+func TestStarterRoomOnWelcome(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+
+	// An existing member: no starter room, ever.
+	e.createRoom(e.alex, "Studio")
+	if id, err := e.st.StarterRoomOf(ctx, e.alex.ID); err != nil || id != "" {
+		t.Fatalf("existing member's starter room %q %v", id, err)
+	}
+
+	nia, err := e.st.UpsertMember(ctx, "sub-nia", "nia@example.org", "Nia", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := e.post("/welcome", nia, url.Values{"name": {"Nia"}, "handle": {"nia"}})
+	if w.Code != 303 || w.Header().Get("Location") != "/" {
+		t.Fatalf("welcome: %d %q", w.Code, w.Header().Get("Location"))
+	}
+	id, err := e.st.StarterRoomOf(ctx, nia.ID)
+	if err != nil || id == "" {
+		t.Fatalf("no starter room: %v", err)
+	}
+	// Home opens it: it is her only room.
+	w = e.get("/", nia)
+	if w.Code != 302 || w.Header().Get("Location") != "/r/getting-started" {
+		t.Fatalf("home: %d %q", w.Code, w.Header().Get("Location"))
+	}
+	body := expect(t, e.get("/r/getting-started", nia), 200, "data-onboarding", "Getting started", "0 of 3 done",
+		"curl -fsSL "+testBase+"/install | sh", `action="/agents/new/setup"`, "Create the setup agent", "@setup please set up the personal team",
+		`href="/r/getting-started/pins"`, `href="/docs/standard-teams"`)
+	if strings.Contains(body, "Nothing here yet.") {
+		t.Error("the starter room shows the empty state under the card")
+	}
+	expect(t, e.get("/r/getting-started/pins", nia), 200, "Step 1: Connect a computer.", "Step 3: Ask for a team.")
+
+	// Another person in her room sees no card; nor does she in other rooms.
+	e.addMember("getting-started", nia, e.alex)
+	if b := expect(t, e.get("/r/getting-started", e.alex), 200); strings.Contains(b, "data-onboarding") {
+		t.Error("someone else sees her Getting started card")
+	}
+	other := e.createRoom(nia, "Groceries")
+	if b := expect(t, e.get("/r/"+other, nia), 200); strings.Contains(b, "data-onboarding") {
+		t.Error("the card shows outside the starter room")
+	}
+
+	// The setup agent page, then one button.
+	expect(t, e.get("/agents/new/setup", nia), 200, "Create the setup agent", "#getting-started", "agents:manage", "curl -fsSL "+testBase+"/install | sh")
+	w = e.post("/agents/new/setup", nia, url.Values{})
+	if w.Code != 303 || w.Header().Get("Location") != "/r/getting-started" {
+		t.Fatalf("create setup agent: %d %q %s", w.Code, w.Header().Get("Location"), clip(w.Body.String()))
+	}
+	expect(t, e.get("/r/getting-started", nia), 200, "1 of 3 done", `href="/agents/setup"`, "@setup</a> is in this room", "<code>@setup please set up the personal team</code>")
+	expect(t, e.get("/agents/new/setup", nia), 200, "You have one:", "@setup")
+	// Again: the API's refusal, on the page.
+	expect(t, e.post("/agents/new/setup", nia, url.Values{}), 422, "already have a setup agent")
+
+	// Welcome happens once, so the starter room does too.
+	if w := e.post("/welcome", nia, url.Values{"name": {"Nia"}, "handle": {"nia"}}); w.Code != 303 {
+		t.Fatalf("welcome again: %d", w.Code)
+	}
+	if id2, _ := e.st.StarterRoomOf(ctx, nia.ID); id2 != id {
+		t.Fatalf("starter room changed %q → %q", id, id2)
+	}
+}

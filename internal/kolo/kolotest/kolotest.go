@@ -41,6 +41,8 @@ type Server struct {
 	// DropFirst closes the first stream connection right after hello.
 	DropFirst bool
 	assets    map[string]map[string]any
+	// Onboarding is GET /api/v1/me's onboarding (0106), when set.
+	Onboarding map[string]any
 }
 
 // New starts a fake server.
@@ -141,8 +143,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == "GET" && p == "/api/v1/me":
 		writeJSON(w, 200, map[string]any{
-			"member": map[string]any{"id": "u0", "handle": "brennan", "name": "Brennan"},
-			"key":    map[string]any{"id": "k1", "label": "fizz", "scopes": s.Scopes, "room_ids": nil, "mention": "@brennan/fizz"},
+			"member":     map[string]any{"id": "u0", "handle": "brennan", "name": "Brennan"},
+			"key":        map[string]any{"id": "k1", "label": "fizz", "scopes": s.Scopes, "room_ids": nil, "mention": "@brennan/fizz"},
+			"onboarding": s.Onboarding,
 		})
 	case r.Method == "GET" && p == "/api/v1/rooms":
 		writeJSON(w, 200, map[string]any{"rooms": []any{map[string]any{"slug": "general", "name": "General", "unread": 2}}})

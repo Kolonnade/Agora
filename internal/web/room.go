@@ -36,6 +36,8 @@ type roomPageData struct {
 	Thread    *threadData
 	Composer  composerData
 	RoomAgent string // an agent in the room, for the empty state's example
+	// Onboarding is the starter room's Getting started card (0106).
+	Onboarding *onboardingCard
 }
 
 type threadData struct {
@@ -264,6 +266,7 @@ func (u *UI) room(w http.ResponseWriter, r *http.Request, v *viewer, threadID, c
 	data := &roomPageData{Composer: composerData{Action: base + "/messages", Room: rm.Slug, InputID: "composer-input",
 		Placeholder: "Message #" + rm.Slug, Retired: rm.Retired()}}
 	u.composerPrefs(ctx, v, &data.Composer)
+	data.Onboarding = u.starterCard(ctx, v, rm)
 	b.loadUsage(msgs...)
 	for _, m := range msgs {
 		data.Msgs = append(data.Msgs, b.build(m))

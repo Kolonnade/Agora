@@ -12,7 +12,7 @@ import "embed"
 // Docs holds the published documents, their screenshots and the examples.
 //
 //go:embed docs/getting-started.md docs/kolo.md docs/hosted-agents.md docs/remote-agents.md
-//go:embed docs/teams.md docs/pipeline-setup.md docs/broker.md docs/api.md
+//go:embed docs/teams.md docs/standard-teams.md docs/pipeline-setup.md docs/broker.md docs/api.md
 //go:embed docs/notifications.md docs/invites.md docs/configuration.md
 //go:embed docs/screenshots/*.png
 //go:embed scripts/verify.sh .agora/config.json

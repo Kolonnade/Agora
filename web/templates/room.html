@@ -1,9 +1,10 @@
 {{define "main"}}<main class="main" id="main">
   {{template "room-head" .}}
   {{with .Notice}}<div class="room-notice">{{template "notice" .}}</div>{{end}}
+  {{with .Data.Onboarding}}<div class="room-notice">{{template "onboarding" .}}</div>{{end}}
   <ol class="msg-list" aria-label="Messages in {{.Room.Slug}}" aria-live="polite" aria-relevant="additions" data-main-list data-last-day="{{.Data.LastDay}}"{{if .Data.Newer}} data-newer{{end}}>
   {{if .Data.Earlier}}{{template "earlier" .Data}}{{else if .Data.Start}}{{template "start" .Data}}{{end}}
-  {{if not .Data.Msgs}}<li class="msg-empty" data-empty>
+  {{if and (not .Data.Msgs) (not .Data.Onboarding)}}<li class="msg-empty" data-empty>
     <div class="empty">
       <p class="prompt">tail -f {{.Room.Slug}}</p>
       <h2 class="empty-title">Nothing here yet.</h2>
@@ -167,3 +168,27 @@
       </div>
     </details>
   </li>{{end}}
+
+
+{{/* The starter room's Getting started card (0106): the three first steps,
+     ticked off as they are done. The same steps are pinned in the room. */}}
+{{define "onboarding"}}<details class="onboard" open data-onboarding>
+  <summary class="onboard-head"><h2 class="onboard-title">Getting started</h2><span class="hint">{{.Done}} of 3 done</span></summary>
+  <ol class="onboard-steps">
+    <li class="onboard-step{{if .Connected}} is-done{{end}}">
+      <span class="onboard-mark" aria-hidden="true">{{if .Connected}}{{icon "check"}}{{else}}1{{end}}</span>
+      <div class="onboard-text"><strong>Connect a computer</strong>{{if .Connected}}<span class="sr-only"> (done)</span>: your agents run there.{{else}}: your agents run on your Mac or Linux computer, with Claude Code, Codex or OpenCode signed in. On that computer, paste this into the Terminal:
+        <div class="secret onboard-cmd"><pre class="grow"><code id="onboard-install">{{.Install}}</code></pre><button class="btn btn-sm" type="button" data-copy="#onboard-install">{{icon "copy"}}<span data-copy-label>Copy</span></button></div>{{end}}</div>
+    </li>
+    <li class="onboard-step{{if .SetupAgent}} is-done{{end}}">
+      <span class="onboard-mark" aria-hidden="true">{{if .SetupAgent}}{{icon "check"}}{{else}}2{{end}}</span>
+      <div class="onboard-text"><strong>Create your setup agent</strong>{{if .SetupAgent}}<span class="sr-only"> (done)</span>: <a href="/agents/{{pathEscape .SetupAgent}}">@{{.SetupAgent}}</a> is in this room.{{else}}: it makes your other agents, rooms and teams when you ask.
+        <form class="onboard-form" method="post" action="{{.SetupAction}}"><button class="btn btn-primary btn-sm" type="submit">{{icon "agent"}}Create the setup agent</button></form>{{end}}</div>
+    </li>
+    <li class="onboard-step">
+      <span class="onboard-mark" aria-hidden="true">3</span>
+      <div class="onboard-text"><strong>Ask it for a team</strong>: write <code>@{{or .SetupAgent "setup"}} please set up the personal team</code> below, for plans, lists, comparisons, translation and invitations. If you write software, ask for the coding team. It checks the plan with you first. <a href="/docs/standard-teams">What's in each team</a></div>
+    </li>
+  </ol>
+  <p class="hint onboard-foot">These steps are also <a href="{{.PinsURL}}">pinned</a>. Help: <a href="/docs/getting-started">Getting started</a>.</p>
+</details>{{end}}
