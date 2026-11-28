@@ -61,9 +61,9 @@ func peopleLaya(t *testing.T, asked *[]system1.Prompt) *httptest.Server {
 
 type claimedPeople struct {
 	Run struct {
-		ID     string                  `json:"id"`
-		Agent  struct{ Handle string } `json:"agent"`
-		Reason string                  `json:"reason"`
+		ID     string                                `json:"id"`
+		Agent  struct{ Handle, Instructions string } `json:"agent"`
+		Reason string                                `json:"reason"`
 		People []struct {
 			Handle      string `json:"handle"`
 			Description string `json:"description"`
@@ -177,5 +177,41 @@ func TestSuggestionReachesRun(t *testing.T) {
 	}
 	if err := e.Store.Pool.QueryRow(ctx, `SELECT count(*) FROM events WHERE type = 'mention.suggested' AND member_id <> $1`, blake.ID).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("suggestion sent to others: %d %v", n, err)
+	}
+}
+
+// TestStandingDutyWhenLayaIsDown: with the decision servers down, a
+// translator still translates a message nobody mentioned it in, and its
+// routed run tells it to do its duty rather than stay quiet.
+func TestStandingDutyWhenLayaIsDown(t *testing.T) {
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "busy", http.StatusServiceUnavailable)
+	}))
+	defer down.Close()
+	e, svc, brennan, blake, rm, runner := setup(t, down.URL)
+	b := e.As(brennan)
+	b.Do("POST", "/api/v1/agents", map[string]any{"handle": "sejong", "runtime": "claude", "mention_policy": "room",
+		"role": "English/Korean translator: translates every English message into Korean and every Korean message into English."}).Expect(t, http.StatusCreated)
+	seoul := e.Room(brennan, "Seoul", blake)
+	b.Do("POST", "/api/v1/rooms/"+seoul.Slug+"/members", map[string]string{"member": "sejong"}).Expect(t, http.StatusOK)
+
+	e.As(blake).Post(seoul.Slug, "앉으세요.")
+	svc.Wait()
+	c := claimPeople(t, runner)
+	if c == nil || c.Run.Agent.Handle != "sejong" || c.Run.Reason != "routed" {
+		t.Fatalf("앉으세요 in Seoul with Laya down: %+v", c)
+	}
+	if !strings.Contains(c.Run.Agent.Instructions, "## Your standing duty") {
+		t.Errorf("the routed run has no standing-duty note:\n%s", c.Run.Agent.Instructions)
+	}
+	e.As(blake).Post(seoul.Slug, "ㅋㅋㅋ")
+	svc.Wait()
+	if c := claimPeople(t, runner); c != nil {
+		t.Fatalf("ㅋㅋㅋ woke %s", c.Run.Agent.Handle)
+	}
+	e.As(blake).Post(rm.Slug, "Can someone look at this?")
+	svc.Wait()
+	if c := claimPeople(t, runner); c != nil {
+		t.Fatalf("with Laya down, a room without a duty woke %s", c.Run.Agent.Handle)
 	}
 }

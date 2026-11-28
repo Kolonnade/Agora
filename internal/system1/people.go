@@ -255,6 +255,24 @@ func dutyOf(s Situation, f Facts, ans Answers, i int) (float64, bool) {
 	return (yesP(k) + yesP(c)) / 2, true
 }
 
+// CodeDuties are the agents whose standing duty code settles for the
+// message (one for every message, or a translator's) at DutyMin or more.
+// When the decision servers can't be asked, these still run: a translator
+// still translates.
+func CodeDuties(s Situation, f Facts, set Settings) []Agent {
+	set = set.withDefaults()
+	if set.NoDuty {
+		return nil
+	}
+	var out []Agent
+	for _, i := range f.Duties {
+		if p, ok := dutyOf(s, f, nil, i); ok && p >= set.DutyMin {
+			out = append(out, s.Agents[i])
+		}
+	}
+	return out
+}
+
 // yesP is the sum of an answer's "yes…" options.
 func yesP(x Answer) float64 {
 	sum := 0.0

@@ -1411,7 +1411,7 @@ func (a *API) writeClaim(w http.ResponseWriter, r *http.Request, c *store.Claime
 	// The run's instructions carry the note on artifacts (0090), which
 	// reaches the agent without a kolo update.
 	ag := a.view(c.Agent)
-	ag.Instructions = runInstructions(ag)
+	ag.Instructions = runInstructions(ag, c.Run.Reason)
 	writeJSON(w, http.StatusOK, map[string]any{"run": map[string]any{
 		"kind": "agent", "repo": repo,
 		"id": c.Run.ID, "attempt": c.Attempt, "lease_seconds": int(store.LeaseFor.Seconds()),

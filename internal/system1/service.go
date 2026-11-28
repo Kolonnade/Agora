@@ -169,11 +169,7 @@ func (s *Service) Route(ctx context.Context, msg store.Message) ([]string, error
 	}
 	d, f, err := router.Route(ctx, sit)
 	if err != nil {
-		if !fromAgent && rc.Fallback != "" {
-			s.log().Warn("system1: routing failed; waking the thread's fallback", "room", msg.Room, "message", msg.ID, "err", err)
-			return s.fallback(ctx, msg, rc, "System 1 not asked: "+err.Error())
-		}
-		return nil, err
+		return s.routeDown(ctx, msg, rc, sit, f, router.Settings, fromAgent, err)
 	}
 	if !fromAgent && unsure(d) && rc.Fallback != "" {
 		started, err := s.fallback(ctx, msg, rc, d.Why)
@@ -224,6 +220,41 @@ func (s *Service) Route(ctx context.Context, msg store.Message) ([]string, error
 		"why", d.Why, "request", round2(d.Request), "fit", fits(sit, d), "member", members(sit, d), "duty", duties1(sit, d),
 		"suggest", describeSuggest(d), "facts", describeFacts(sit, f), "ms", time.Since(start).Milliseconds())
 	return started, nil
+}
+
+// routeDown is Route when the decision servers can't be asked: the
+// thread's fallback wakes, and so does each agent whose standing duty code
+// settles (CodeDuties), so a translator still translates. With neither,
+// err is returned and only mentions wake anyone.
+func (s *Service) routeDown(ctx context.Context, msg store.Message, rc store.RouteContext, sit Situation, f Facts, set Settings,
+	fromAgent bool, err error) ([]string, error) {
+	var started []string
+	if !fromAgent && rc.Fallback != "" {
+		s.log().Warn("system1: routing failed; waking the thread's fallback", "room", msg.Room, "message", msg.ID, "err", err)
+		var ferr error
+		if started, ferr = s.fallback(ctx, msg, rc, "System 1 not asked: "+err.Error()); ferr != nil {
+			return started, ferr
+		}
+	}
+	duty := CodeDuties(sit, f, set)
+	if len(duty) == 0 {
+		if !fromAgent && rc.Fallback != "" {
+			return started, nil
+		}
+		return nil, err
+	}
+	var ids, names []string
+	for _, a := range duty {
+		ids = append(ids, a.ID)
+		names = append(names, a.Handle)
+	}
+	more, rerr := s.Store.RouteRuns(ctx, msg, ids, s.Limits, s.Burst)
+	if rerr != nil {
+		return started, rerr
+	}
+	s.log().Warn("system1: routing failed; waking standing duties only", "room", msg.Room, "message", msg.ID,
+		"duty", strings.Join(names, " "), "started", len(more), "err", err)
+	return append(started, more...), nil
 }
 
 // suggestOnly asks System 1 only whom msg looks for, when no agent can be

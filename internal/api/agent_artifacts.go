@@ -7,11 +7,13 @@ package api
 // artifacts:write is told so.
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/Kolonnade/Agora/internal/authz"
 	"github.com/Kolonnade/Agora/internal/store"
+	"github.com/Kolonnade/Agora/internal/system1"
 )
 
 // artifactScopes are what "Enable artifacts for all my agents" adds.
@@ -52,7 +54,7 @@ const ArtifactsOnNote = "A web page for people to look at (a report, a roster, a
 
 // runInstructions is an agent's instructions as its run is given them,
 // with the note on artifacts (0090) that fits its scopes.
-func runInstructions(ag store.Agent) string {
+func runInstructions(ag store.Agent, reason string) string {
 	note := ArtifactsOffNote
 	if authz.Grants(ag.Scopes, authz.ArtifactsWrite) {
 		note = ArtifactsOnNote
@@ -61,5 +63,19 @@ func runInstructions(ag store.Agent) string {
 	if s != "" {
 		s += "\n\n"
 	}
-	return s + "## Artifacts\n\n" + note
+	s += "## Artifacts\n\n" + note
+	// A routed run of an agent with a standing duty (a translator, 0103):
+	// the routed-run note tells it to stay quiet unless the message is for
+	// it, and Sejong did, for a Korean message nobody mentioned it in.
+	if reason == "routed" && system1.StandingDuty(ag.Role) {
+		s += "\n\n## Your standing duty\n\n" + fmt.Sprintf(StandingDutyNote, strings.TrimSpace(ag.Role))
+	}
+	return s
 }
+
+// StandingDutyNote is added to a routed run's instructions when the
+// agent's role gives it a standing duty; %s is the role.
+const StandingDutyNote = "Your role: %s\n\n" +
+	"Messages nobody @mentions are routed to you for this duty. When the message falls under it, do it, " +
+	"even though it isn't addressed to you, and even when it repeats an earlier message (a repeat is a new message). " +
+	"Reply NO_REPLY only when the duty doesn't cover it."
