@@ -31,6 +31,17 @@ func (a *API) agentActivity(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, err)
 		return
 	}
+	// The owner's full-access warnings (0107).
+	wr := a.warner(r.Context(), p)
+	byID := map[string]store.Agent{}
+	for _, ag := range visible {
+		byID[ag.ID] = ag
+	}
+	for i := range act.Agents {
+		if ag, ok := byID[act.Agents[i].ID]; ok {
+			act.Agents[i].Warnings = wr.of(ag)
+		}
+	}
 	writeJSON(w, http.StatusOK, act)
 }
 

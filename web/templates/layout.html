@@ -176,6 +176,20 @@
       </div>
     </section>{{end}}{{end}}
 
+{{/* Full-access warnings (0107), for the agent's owner: each with its
+      fixes as buttons and Dismiss (hidden 7 days, for you). Compact ones
+      (cards, rows, members, activity) leave the explanation out. */}}
+{{define "risk-warnings"}}{{range $w := .}}<section class="risk-warning{{if .Compact}} is-compact{{end}}" role="status" aria-label="Warning about @{{.Handle}}" data-risk-warning="{{.Kind}}">
+      <div class="risk-warning-main">
+        <p class="risk-warning-title">{{icon "alert"}}{{.Title}}</p>
+        {{if not .Compact}}<p class="risk-warning-text">{{.Message}}</p>{{end}}
+      </div>
+      <div class="risk-warning-actions">
+        {{range .Fixes}}<form method="post" action="{{$w.FixAction}}"><input type="hidden" name="action" value="{{.Action}}">{{if .Value}}<input type="hidden" name="model" value="{{.Value}}">{{end}}<input type="hidden" name="back" value="{{$w.Back}}"><button class="btn btn-sm{{if eq .Action "owner_only" "model"}} btn-primary{{end}}" type="submit" data-risk-fix="{{.Action}}">{{.Label}}</button></form>{{end}}
+        <form method="post" action="{{.DismissAction}}"><input type="hidden" name="back" value="{{.Back}}"><button class="btn btn-sm btn-ghost" type="submit" title="Hide this warning for 7 days" data-risk-dismiss>Dismiss</button></form>
+      </div>
+    </section>{{end}}{{end}}
+
 {{/* The room's own menu (0099): Move to floor… lists the viewer's
       floors (floors are personal, so every member gets it), each a button
       in one plain form; the floor the room is on is marked, not offered. */}}

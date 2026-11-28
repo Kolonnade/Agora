@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Kolonnade/Agora/internal/agentrisk"
 	"github.com/Kolonnade/Agora/internal/authz"
 	"github.com/Kolonnade/Agora/internal/avatar"
 	"github.com/Kolonnade/Agora/internal/keys"
@@ -217,6 +218,10 @@ func (a *API) checkImageModel(ctx context.Context, id string) string {
 	return "image_model: " + id + " is not in OpenRouter's catalogue; list_models with output image lists the image models"
 }
 
+// policyRank orders mention policies from the narrowest: an agent may
+// only narrow another agent's.
+var policyRank = map[string]int{agentrisk.PolicyOwnerOnly: 0, agentrisk.PolicyOwner: 1, agentrisk.PolicyRoom: 2}
+
 // MaxRunsPerDay is the highest daily run limit an agent may have.
 const MaxRunsPerDay = 10000
 
@@ -279,8 +284,8 @@ func (in *agentInput) check(runtime string) string {
 	if in.Access != nil && !slices.Contains([]string{"chat", "workspace", "full"}, *in.Access) {
 		return "access must be chat, workspace or full"
 	}
-	if in.MentionPolicy != nil && *in.MentionPolicy != "room" && *in.MentionPolicy != "owner" {
-		return "mention_policy must be owner (only you, your keys and your agents can wake it) or room (anyone in the room can, and their requests spend your CLI subscription)"
+	if in.MentionPolicy != nil && !slices.Contains(agentrisk.Policies, *in.MentionPolicy) {
+		return "mention_policy must be owner (only you, your keys and your agents can wake it), owner_only (only messages you post yourself; no agent, not even yours) or room (anyone in the room can, and their requests spend your CLI subscription)"
 	}
 	if in.MaxRunsPerDay != nil && (*in.MaxRunsPerDay < 0 || *in.MaxRunsPerDay > MaxRunsPerDay) {
 		return "max_runs_per_day must be 0 (unlimited) to " + strconv.Itoa(MaxRunsPerDay)
@@ -328,6 +333,10 @@ func (a *API) listAgents(w http.ResponseWriter, r *http.Request) {
 			continue // someone else's shared agent, with sharing off
 		}
 		out = append(out, ownerView(p, a.view(ag)))
+	}
+	wr := a.warner(r.Context(), p)
+	for i := range out {
+		out[i] = wr.set(out[i])
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"agents": out})
 }
@@ -410,7 +419,7 @@ func (a *API) createAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.audit(r, "agent.create", "", ag.Handle)
-	writeJSON(w, http.StatusCreated, map[string]any{"agent": a.view(ag)})
+	writeJSON(w, http.StatusCreated, map[string]any{"agent": a.withWarnings(r, a.view(ag))})
 }
 
 // personOnlyScopes are scopes only a person may grant an agent: an agent
@@ -536,7 +545,7 @@ func (a *API) agentMayCreate(w http.ResponseWriter, r *http.Request, in *agentIn
 	if accessRank[*in.Access] > accessRank[me.Access] {
 		return a.refuseAgent(w, r, h, "access "+*in.Access, "an agent can't give a new agent "+*in.Access+" access; it has "+me.Access+" itself")
 	}
-	if in.MentionPolicy != nil && *in.MentionPolicy != "owner" {
+	if in.MentionPolicy != nil && *in.MentionPolicy == agentrisk.PolicyRoom {
 		return a.refuseAgent(w, r, h, "mention_policy "+*in.MentionPolicy, "an agent can't create an agent that anyone in a room can wake")
 	}
 	if in.Shared != nil && *in.Shared {
@@ -608,8 +617,11 @@ func (a *API) agentMayUpdate(w http.ResponseWriter, r *http.Request, ag store.Ag
 	if runs && runLimitAbove(*in.MaxRunsPerDay, ag.MaxRunsPerDay) {
 		return a.refuseAgent(w, r, ag.Handle, "max_runs_per_day "+strconv.Itoa(*in.MaxRunsPerDay), "an agent can only lower another agent's run limit")
 	}
-	if policy && *in.MentionPolicy != "owner" {
+	if policy && *in.MentionPolicy == agentrisk.PolicyRoom {
 		return a.refuseAgent(w, r, ag.Handle, "mention_policy "+*in.MentionPolicy, "an agent can't let anyone in a room wake another agent")
+	}
+	if policy && policyRank[*in.MentionPolicy] > policyRank[ag.MentionPolicy] {
+		return a.refuseAgent(w, r, ag.Handle, "mention_policy "+*in.MentionPolicy, "an agent can't let other agents wake an agent only its owner wakes (owner_only)")
 	}
 	if shared && *in.Shared {
 		return a.refuseAgent(w, r, ag.Handle, "shared", "an agent can't share another agent")
@@ -673,7 +685,7 @@ func (a *API) getAgent(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"agent": ag})
+	writeJSON(w, http.StatusOK, map[string]any{"agent": a.withWarnings(r, ag)})
 }
 
 func (a *API) updateAgent(w http.ResponseWriter, r *http.Request) {
@@ -799,7 +811,7 @@ func (a *API) updateAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		a.auditProfile(r, out, "agent.profile.switch", from+" → "+profileDesc(out.ActiveProfile, out.Runtime, out.Model, out.Effort))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"agent": ownerView(principal(r), a.view(out))})
+	writeJSON(w, http.StatusOK, map[string]any{"agent": a.withWarnings(r, ownerView(principal(r), a.view(out)))})
 }
 
 func (a *API) deleteAgent(w http.ResponseWriter, r *http.Request) {
@@ -840,11 +852,20 @@ func (a *API) agentRuns(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) agentRuntimes(w http.ResponseWriter, r *http.Request) {
-	p := principal(r)
-	runners, err := a.st.Runners(r.Context(), p.Person())
+	out, runners, err := a.runtimesFor(r.Context(), principal(r).Person())
 	if err != nil {
 		a.fail(w, r, err)
 		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"runtimes": out, "runners": runners})
+}
+
+// runtimesFor is the runtimes with the models suggested for each and those
+// the owner's online runners report, and the owner's runners.
+func (a *API) runtimesFor(ctx context.Context, owner string) ([]Runtime, []store.Runner, error) {
+	runners, err := a.st.Runners(ctx, owner)
+	if err != nil {
+		return nil, nil, err
 	}
 	if runners == nil {
 		runners = []store.Runner{}
@@ -889,7 +910,7 @@ func (a *API) agentRuntimes(w http.ResponseWriter, r *http.Request) {
 		}
 		out[i] = rt
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"runtimes": out, "runners": runners})
+	return out, runners, nil
 }
 
 // --- avatars ---

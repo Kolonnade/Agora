@@ -86,6 +86,31 @@ func TestFromOwner(t *testing.T) {
 	}
 }
 
+// An owner_only agent (0107) counts only its owner as the owner: the
+// owner's other agents are someone else, so a full-access run they wake
+// gets workspace access.
+func TestFromOwnerOwnerOnly(t *testing.T) {
+	r := sampleRun()
+	r.Agent.Owner = Person{ID: "u-owner", Handle: "brennan"}
+	r.Agent.Access, r.Agent.MentionPolicy = AccessFull, PolicyOwnerOnly
+	r.ownAgents = map[string]bool{"ag-joey": true}
+	r.Trigger.Author = client.Author{ID: "u-owner", Handle: "brennan"}
+	if !r.FromOwner() {
+		t.Error("owner")
+	}
+	if notes := (Policy{}).Decide(r); r.access() != AccessFull || len(notes) != 0 {
+		t.Errorf("owner's run: access %s, notes %q", r.access(), notes)
+	}
+	r.Trigger.Author = client.Author{ID: "ag-joey", Handle: "joey"}
+	if r.FromOwner() {
+		t.Error("the owner's own agent must not count as the owner of an owner_only agent")
+	}
+	notes := (Policy{}).Decide(r)
+	if r.access() != AccessWorkspace || len(notes) != 2 || !strings.Contains(notes[0], "responds only to its owner") {
+		t.Errorf("agent's run: access %s, notes %q", r.access(), notes)
+	}
+}
+
 func TestPolicyDecide(t *testing.T) {
 	mk := func(rt, access string, owner bool) *Run {
 		r := sampleRun()

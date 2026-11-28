@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Kolonnade/Agora/internal/agentrisk"
 	"github.com/Kolonnade/Agora/internal/api"
 	"github.com/Kolonnade/Agora/internal/store"
 )
@@ -599,6 +600,8 @@ type memberRow struct {
 	// and whether the viewer (its owner) may change that.
 	Wake, WakeText, WakeAction string
 	WakeEdit                   bool
+	// Warnings are the viewer's own full-access agent's warnings (0107).
+	Warnings []warningView
 }
 
 func (u *UI) roomSettings(w http.ResponseWriter, r *http.Request, v *viewer) {
@@ -619,6 +622,19 @@ func (u *UI) renderSettings(w http.ResponseWriter, r *http.Request, v *viewer, s
 		d.Name, d.Topic = rc.Room.Name, rc.Room.Topic
 	}
 	base := roomURL(rc.Room.Slug)
+	// The viewer's own agents here, for their mention policy and
+	// full-access warnings (0107).
+	mine := map[string]apiAgent{}
+	for _, m := range rc.Members {
+		if m.Kind == "agent" && m.OwnerID == v.M.ID {
+			if as, res := u.listAgents(r); res.OK() {
+				for _, a := range as {
+					mine[a.ID] = a
+				}
+			}
+			break
+		}
+	}
 	for _, m := range rc.Members {
 		row := memberRow{ID: m.ID, Handle: m.Handle, Name: m.Name, Email: m.Email, Initials: initials(m.Name, m.Handle), AvatarURL: localAvatar(m.Avatar),
 			Role: m.Role, You: m.ID == v.M.ID, Agent: m.Kind == "agent"}
@@ -645,6 +661,13 @@ func (u *UI) renderSettings(w http.ResponseWriter, r *http.Request, v *viewer, s
 				row.Wake = *m.WakePolicy
 			}
 			row.WakeText = wakeText(row.Wake)
+			if ag, ok := mine[m.ID]; ok {
+				if ag.MentionPolicy == agentrisk.PolicyOwnerOnly {
+					// Owner only wins over the room's setting.
+					row.WakeText, row.WakeEdit = "only your own messages wake it (set on the agent)", false
+				}
+				row.Warnings = warningViews(ag.Warnings, ag.Handle, base+"/settings#s-members", true)
+			}
 		}
 		if rc.View.IsOwner && m.Role != "owner" && !row.You {
 			row.Removable = true

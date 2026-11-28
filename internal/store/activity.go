@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/Kolonnade/Agora/internal/agentrisk"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -97,6 +98,9 @@ type AgentActivity struct {
 	// BusyIn is, for someone else's busy agent, the room it is busy in when
 	// the caller is a member there.
 	BusyIn *ActivityRoom `json:"busy_in,omitempty"`
+	// Warnings are the risky setups of the caller's own full-access agent
+	// (0107), dismissed ones included and marked.
+	Warnings []agentrisk.Warning `json:"warnings,omitempty"`
 }
 
 // ActivityRoom is the room a run is in.

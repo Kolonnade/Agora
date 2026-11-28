@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/Kolonnade/Agora/internal/agentrisk"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -56,6 +57,9 @@ type Agent struct {
 	// PinKeyID is the runner the agent is pinned to (0067), "" for any of
 	// its owner's runners; Runner describes it.
 	PinKeyID string `json:"-"`
+	// Warnings are the risky setups of a full-access agent (0107), for
+	// its owner only; set by the API, never stored.
+	Warnings []agentrisk.Warning `json:"warnings,omitempty"`
 }
 
 // AgentOwner is the person an agent belongs to.

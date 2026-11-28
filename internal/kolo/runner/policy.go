@@ -21,18 +21,26 @@ type Policy struct {
 }
 
 // FromOwner reports whether the run was asked for by the agent's owner, or
-// by one of the owner's own agents. A run with an unknown requester counts
-// as someone else's.
+// by one of the owner's own agents. For an agent whose mention policy is
+// owner_only (0107) the owner's agents don't count: only the owner. A run
+// with an unknown requester counts as someone else's.
 func (r *Run) FromOwner() bool {
 	a, o := r.Trigger.Author, r.Agent.Owner
 	switch {
 	case a.ID != "" && o.ID != "":
+		if r.Agent.MentionPolicy == PolicyOwnerOnly {
+			return a.ID == o.ID
+		}
 		return a.ID == o.ID || r.ownAgents[a.ID]
 	case a.Handle != "" && o.Handle != "":
 		return a.Handle == o.Handle
 	}
 	return false
 }
+
+// PolicyOwnerOnly is the mention policy under which only the agent's owner
+// wakes it, never another agent (0107).
+const PolicyOwnerOnly = "owner_only"
 
 // Requester names who woke the agent, for the prompt and the log.
 func (r *Run) Requester() string {
@@ -53,6 +61,11 @@ func (r *Run) Requester() string {
 func (p Policy) Decide(r *Run) []string {
 	access := r.Agent.accessLevel()
 	var notes []string
+	if r.Agent.MentionPolicy == PolicyOwnerOnly && !r.FromOwner() {
+		// Agora never queues such a run; if one comes (an older server),
+		// it runs as for anyone else: without full access.
+		notes = append(notes, fmt.Sprintf("WARNING: @%s responds only to its owner, but %s woke it", r.Agent.Handle, r.Requester()))
+	}
 	if access == AccessFull && !r.FromOwner() {
 		if p.FullFromOthers {
 			notes = append(notes, fmt.Sprintf("WARNING: @%s runs with FULL access (no permission checks on this computer) for %s, who is not its owner", r.Agent.Handle, r.Requester()))

@@ -110,7 +110,7 @@ func (a *API) writeAgent(w http.ResponseWriter, r *http.Request, id string, stat
 		a.fail(w, r, err)
 		return
 	}
-	writeJSON(w, status, map[string]any{"agent": a.view(out)})
+	writeJSON(w, status, map[string]any{"agent": a.withWarnings(r, a.view(out))})
 }
 
 func (a *API) addAgentProfile(w http.ResponseWriter, r *http.Request) {

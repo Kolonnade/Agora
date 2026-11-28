@@ -31,6 +31,8 @@ type fakeAgora struct {
 	leadWarning string
 	pmWarning   string // a server from before 0069 sends only this
 	methods     []string
+	agents      []any // GET /api/v1/agents
+
 }
 
 const (
@@ -76,6 +78,8 @@ func (f *fakeAgora) serve(skillH http.Handler) http.HandlerFunc {
 			js(map[string]any{"team": map[string]any{"slug": "app", "pipeline": true}, "duties": f.duties, "lead_warning": f.leadWarning, "pm_warning": f.pmWarning})
 		case "/api/v1/rooms":
 			js(map[string]any{"rooms": []any{map[string]any{"slug": "dev", "repo": map[string]any{"remote": "github.com/you/app"}}}})
+		case "/api/v1/agents":
+			js(map[string]any{"agents": f.agents})
 		case "/api/v1/agents/runtimes":
 			var rs []any
 			for _, n := range f.pipeRunners {
@@ -543,5 +547,44 @@ func TestDoctorCheckout(t *testing.T) {
 	f := check()
 	if f.Status != statusWarn || !strings.Contains(f.Message, "on branch agent/elliot/x, not main") || !strings.Contains(f.Message, "1 untracked") {
 		t.Errorf("off main and dirty: %+v", f)
+	}
+}
+
+// kolo doctor reports full-access warnings (0107), dismissed ones as
+// dismissed until their date, and an ok line when there are none.
+func TestDoctorFullAccessWarnings(t *testing.T) {
+	x := newDoctorFixture(t)
+	until := time.Now().Add(72 * time.Hour)
+	x.fa.agents = []any{
+		map[string]any{"handle": "elliot", "access": "full", "warnings": []any{
+			map[string]any{"kind": "others_can_wake", "title": "Full access: other agents or people can direct this agent.", "message": "Your other agents can wake it.",
+				"fixes": []any{map[string]any{"label": "Only I can wake it", "patch": map[string]any{"mention_policy": "owner_only"}}}},
+			map[string]any{"kind": "small_model", "title": "Full access needs an Opus-level model.", "message": "It runs on haiku.", "dismissed": true, "dismissed_until": until},
+		}},
+		map[string]any{"handle": "vera", "access": "workspace"},
+	}
+	_, fs := x.run(t)
+	var got []finding
+	for _, f := range fs {
+		if f.Check == "full access" {
+			got = append(got, f)
+		}
+	}
+	if len(got) != 2 {
+		t.Fatalf("full access findings: %+v", got)
+	}
+	if got[0].Subject != "@elliot" || got[0].Status != statusWarn || !strings.Contains(got[0].Fix, `"Only I can wake it" (mention_policy owner_only)`) || got[0].NeedsApproval {
+		t.Errorf("wake finding: %+v", got[0])
+	}
+	if !strings.Contains(got[1].Message, "Opus-level") || !strings.Contains(got[1].Message, "dismissed until "+until.Local().Format("Jan 2")) {
+		t.Errorf("model finding: %+v", got[1])
+	}
+
+	x.fa.agents = []any{map[string]any{"handle": "elliot", "access": "full"}}
+	x.ta.out.Reset()
+	x.ta.errb.Reset()
+	_, fs = x.run(t)
+	if f := find(fs, "full access", statusOK); f == nil || !strings.Contains(f.Message, "1 full-access agent") {
+		t.Errorf("no ok line for a safe full-access agent: %+v", fs)
 	}
 }

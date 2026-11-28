@@ -77,6 +77,7 @@
               {{if .Role}}<div class="agent-role">{{.Role}}</div>{{end}}
               <div class="row-sub agent-meta">{{with .Profile}}profile <span class="mono">{{.}}</span> · {{end}}<span class="mono">{{.Runtime}}</span> · model <span class="mono">{{.Model}}</span> · effort <span class="mono">{{.Effort}}</span>{{if not .Mine}} · owned by <span class="mono">@{{.Owner}}</span>{{end}}</div>
               <div class="row-sub">{{if .Rooms}}{{range $i, $r := .Rooms}}{{if $i}}, {{end}}<a class="mono" href="/r/{{pathEscape $r.Slug}}">{{$r.Slug}}</a>{{end}}{{else}}Not in any rooms{{end}}</div>
+              {{template "risk-warnings" .Warnings}}
             </div>
             <div class="row-side">
               <span class="runner{{if .Online}} is-online{{end}}"{{if .RunnerName}} title="{{.RunnerName}}"{{end}}><span class="dot" aria-hidden="true"></span>{{.RunnerText}}</span>
@@ -97,5 +98,5 @@
               <span class="runner{{if .Online}} is-online{{end}}" title="{{.RunnerText}}"><span class="dot" aria-hidden="true"></span>{{if .Online}}online{{else}}offline{{end}}</span>
               <span class="tag-list"><span class="tag">{{if .Status}}{{.Status}}{{else}}active{{end}}</span>{{if .Shared}}<span class="tag">shared</span>{{end}}</span>
             </span>
-          </a></li>
+          </a>{{if .Warnings}}<div class="agent-card-warnings">{{template "risk-warnings" .Warnings}}</div>{{end}}</li>
 {{end}}

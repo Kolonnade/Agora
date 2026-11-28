@@ -206,6 +206,23 @@ func (s *Store) UpdateRoom(ctx context.Context, roomID string, name, topic *stri
 	})
 }
 
+// wakePolicySQL is an agent's effective wake policy in a room: its
+// mention_policy owner_only (0107) wins over the room's wake_policy, which
+// otherwise overrides the mention_policy. rm is the room_members row, g
+// the agents row.
+func wakePolicySQL(rm, g string) string {
+	return `CASE WHEN ` + g + `.mention_policy = 'owner_only' THEN 'owner_only' ELSE COALESCE(` + rm + `.wake_policy, ` + g + `.mention_policy) END`
+}
+
+// wakeAllowedSQL is true when the author (a member id expression) may wake
+// agent m, whose owner is m.owner_id: anyone under room, the owner or the
+// owner's agents and keys under owner (authorOwner is the author's owner,
+// or the author when a person), and only the owner under owner_only.
+func wakeAllowedSQL(rm, g, m, author, authorOwner string) string {
+	pol := wakePolicySQL(rm, g)
+	return `(` + pol + ` = 'room' OR (` + pol + ` = 'owner' AND ` + m + `.owner_id = ` + authorOwner + `) OR (` + pol + ` = 'owner_only' AND ` + m + `.owner_id = ` + author + `))`
+}
+
 // SetWakePolicy sets who in a room may wake an agent: "room", "owner", or
 // "" to fall back to the agent's mention_policy.
 func (s *Store) SetWakePolicy(ctx context.Context, roomID, memberID, wake string) error {

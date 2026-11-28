@@ -1060,6 +1060,21 @@ body.app { height: 100%; overflow: hidden; overflow: clip; }
 .lead-warning-meta { margin: var(--space-1) 0 0; max-width: var(--measure); color: var(--text-muted); font-size: var(--fs-sm); }
 .lead-warning-actions { display: flex; flex: none; gap: var(--space-2); align-items: center; }
 .lead-warning-actions form { margin: 0; }
+/* A risky full-access agent (0107), for its owner: on the agent's page in
+   full; compact on its card and row, the room's members and Activity. */
+.risk-warning { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) var(--space-3); background: var(--warning-subtle); color: var(--text); border: var(--border-w) solid var(--border); border-left: 3px solid var(--warning); border-radius: var(--radius); text-align: left; }
+.risk-warning + .risk-warning { margin-top: var(--space-2); }
+.risk-warning-main { flex: 1 1 16rem; min-width: 0; }
+.risk-warning-title { margin: 0; font-size: var(--fs-sm); font-weight: 700; color: var(--text); }
+.risk-warning-title .icon { color: var(--warning); margin-right: var(--space-1); vertical-align: -2px; }
+.risk-warning-text { margin: var(--space-1) 0 0; max-width: var(--measure); }
+.risk-warning-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.risk-warning-actions form { margin: 0; }
+.risk-warning.is-compact { padding: var(--space-1) var(--space-2); }
+.risk-warning.is-compact .risk-warning-main { flex-basis: 12rem; }
+.row-main > .risk-warning, .row-main > .risk-warnings { margin-top: var(--space-2); }
+.agent-card-warnings { margin-top: var(--space-2); }
+.agent-card-warnings .risk-warning-main { flex-basis: 100%; }
 .room-retired { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) var(--space-4); background: var(--warning-subtle); color: var(--text); border-top: var(--border-w) solid var(--border); }
 .room-retired p { margin: 0; flex: 1 1 20rem; }
 .room-retired .icon { color: var(--warning); margin-right: var(--space-1); vertical-align: -2px; }
@@ -1608,7 +1623,7 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
   grid-gap: var(--space-3); gap: var(--space-3);
   padding: var(--space-4);
 }
-.agent-grid > li { display: flex; min-width: 0; }
+.agent-grid > li { display: flex; flex-direction: column; min-width: 0; }
 .agent-card {
   display: flex; flex-direction: column; align-items: center; flex: 1 1 auto; min-width: 0;
   padding: var(--space-4) var(--space-3);

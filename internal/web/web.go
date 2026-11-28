@@ -402,6 +402,8 @@ func (u *UI) Register(mux *http.ServeMux) {
 	get("/agents/{agent}", u.agentPage)
 	post("/agents/{agent}", u.updateAgent)
 	post("/agents/{agent}/status", u.setAgentStatus)
+	post("/agents/{agent}/fix", u.fixAgentRisk)
+	post("/agents/{agent}/warnings/{kind}/dismiss", u.dismissAgentRisk)
 	post("/agents/{agent}/delete", u.deleteAgent)
 	post("/agents/{agent}/avatar", u.agentAvatar)
 	post("/agents/{agent}/avatar/remove", u.agentAvatarRemove)

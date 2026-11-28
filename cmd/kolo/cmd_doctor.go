@@ -55,6 +55,9 @@ It checks:
     runner that holds its worktree, 0055);
   - your teams with no lead, or a lead that can't do the job (0063): their
     stalled tasks, finished runs and quiet rooms go to your inbox;
+  - your full-access agents (0107): one that other agents or people can
+    wake, or that runs on a model below Opus level, with the fix Agora
+    offers; a warning you dismissed is shown as dismissed until its date;
   - the Agora skill, if kolo skill install put it here: current or not;
   - kolo mcp registered with Claude Code, Codex or OpenCode (read from
     their config files), and whether its profile can read rooms (kolo
@@ -718,6 +721,7 @@ func (d *doctorRun) checkServer() {
 			d.add("runners", "", statusOK, "online: "+strings.Join(online, ", "), "", false)
 		}
 	}
+	d.checkAgentWarnings(ctx, c)
 	teamOf := map[string]doctorTeam{}
 	for _, t := range teams.Teams {
 		for _, r := range t.Rooms {
@@ -787,6 +791,63 @@ func (d *doctorRun) checkServer() {
 		if t, ok := teamOf[r.Slug]; ok && t.Pipeline {
 			x.pipeline = true
 		}
+	}
+}
+
+// checkAgentWarnings: the full-access warnings Agora reports for the
+// member's agents (0107): a full-access agent others can direct, or one on
+// a model below Opus level. A dismissed warning is still reported, as
+// dismissed until its date. Nothing is changed: the fixes are the owner's.
+func (d *doctorRun) checkAgentWarnings(ctx context.Context, c *client.Client) {
+	var list struct {
+		Agents []struct {
+			Handle   string `json:"handle"`
+			Access   string `json:"access"`
+			Warnings []struct {
+				Kind           string     `json:"kind"`
+				Title          string     `json:"title"`
+				Message        string     `json:"message"`
+				Dismissed      bool       `json:"dismissed"`
+				DismissedUntil *time.Time `json:"dismissed_until"`
+				Fixes          []struct {
+					Label string         `json:"label"`
+					Patch map[string]any `json:"patch"`
+				} `json:"fixes"`
+			} `json:"warnings"`
+		} `json:"agents"`
+	}
+	if _, err := c.JSON(ctx, "GET", "/api/v1/agents", nil, &list); err != nil {
+		d.add("full access", "", statusWarn, "cannot list your agents: "+err.Error(), "", false)
+		return
+	}
+	full := 0
+	for _, ag := range list.Agents {
+		if ag.Access == "full" {
+			full++
+		}
+		for _, w := range ag.Warnings {
+			msg := w.Title + " " + w.Message
+			if w.Dismissed && w.DismissedUntil != nil {
+				msg += " (dismissed until " + w.DismissedUntil.Local().Format("Jan 2") + ")"
+			}
+			var fixes []string
+			for _, f := range w.Fixes {
+				var kv []string
+				for k, v := range f.Patch {
+					kv = append(kv, fmt.Sprintf("%s %v", k, v))
+				}
+				slices.Sort(kv)
+				fixes = append(fixes, fmt.Sprintf("%q (%s)", f.Label, strings.Join(kv, ", ")))
+			}
+			fix := ""
+			if len(fixes) > 0 {
+				fix = "on the agent's page in Agora (Agents → @" + ag.Handle + "): " + strings.Join(fixes, " or ") + "; the owner decides, or dismisses it there for 7 days"
+			}
+			d.add("full access", "@"+ag.Handle, statusWarn, msg, fix, false)
+		}
+	}
+	if full > 0 && !slices.ContainsFunc(d.out, func(f finding) bool { return f.Check == "full access" && f.Status == statusWarn }) {
+		d.add("full access", "", statusOK, fmt.Sprintf("%d full-access agent(s): only you can wake them, on Opus-level models", full), "", false)
 	}
 }
 

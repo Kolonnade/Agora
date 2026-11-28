@@ -118,7 +118,8 @@
                   <option value="default"{{if eq .Wake "default"}} selected{{end}}>The agent's own setting</option>
                 </select>
                 <button class="btn btn-sm" type="submit">Save</button>
-              </form>{{end}}</div>
+              </form>{{end}}
+              {{template "risk-warnings" .Warnings}}</div>
             <div class="row-side">{{if not .Agent}}<span class="tag">{{.Role}}</span>{{end}}{{if .Removable}}<details class="confirm">
               <summary class="btn btn-sm btn-danger">Remove</summary>
               <form class="confirm-body" method="post" action="{{.Action}}">
