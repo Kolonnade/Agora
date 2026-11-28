@@ -237,6 +237,18 @@ type Me struct {
 		RoomIDs []string `json:"room_ids"`
 		Mention string   `json:"mention"`
 	} `json:"key"`
+	// Onboarding is how far the person (an agent's owner) is with
+	// getting started (0106); nil from servers before it.
+	Onboarding *Onboarding `json:"onboarding"`
+}
+
+// Onboarding is the person's getting-started stage: connect_computer,
+// setup_agent, build_team or done, and the next step in a sentence.
+type Onboarding struct {
+	Stage          string `json:"stage"`
+	Next           string `json:"next"`
+	Runners        int    `json:"runners"`
+	InstallCommand string `json:"install_command"`
 }
 
 // Whoami fetches the caller.

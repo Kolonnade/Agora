@@ -34,6 +34,9 @@ func describeMe(a *app, me *client.Me) {
 			a.printf("rooms:   limited to %s\n", strings.Join(me.Key.RoomIDs, ", "))
 		}
 	}
+	if o := me.Onboarding; o != nil && o.Stage != "done" && o.Next != "" {
+		a.printf("next:    %s\n", o.Next)
+	}
 }
 
 func cmdWhoami(a *app, args []string) error {

@@ -139,7 +139,8 @@ func (a *API) createTeam(w http.ResponseWriter, r *http.Request) {
 		bad(w, "name is required, up to 80 characters, one line")
 		return
 	}
-	t, err := a.st.CreateTeam(r.Context(), p.MemberID, strings.TrimSpace(in.Name), roomID)
+	// A hosted agent's team belongs to its owner (0106, as rooms do).
+	t, err := a.st.CreateTeamAs(r.Context(), p.Person(), p.MemberID, strings.TrimSpace(in.Name), roomID)
 	if err != nil {
 		a.fail(w, r, err)
 		return

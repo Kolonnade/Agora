@@ -68,7 +68,11 @@ func (u *UI) welcomeSubmit(w http.ResponseWriter, r *http.Request, v *viewer) {
 	_, err := u.st.CompleteOnboarding(r.Context(), v.M.ID, d.Name, d.Handle)
 	var pe *store.ProfileError
 	switch {
-	case err == nil, errors.Is(err, store.ErrConflict):
+	case err == nil:
+		// A new person gets a starter room with the first steps (0106).
+		u.makeStarterRoom(r, v)
+		http.Redirect(w, r, next, http.StatusSeeOther)
+	case errors.Is(err, store.ErrConflict):
 		http.Redirect(w, r, next, http.StatusSeeOther)
 	case errors.As(err, &pe):
 		if pe.Code == "invalid_name" {

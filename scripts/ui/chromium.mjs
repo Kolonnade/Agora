@@ -1518,6 +1518,25 @@ try {
   check(pol === 'owner_only', 'phone: the agent now responds only to its owner', pol);
   await press('[data-risk-warning="small_model"] [data-risk-dismiss]');
   check(await waitFor(`location.search.includes('done=risk-dismissed') && !document.querySelector('[data-risk-warning]')`, 10000), 'phone: Dismiss hides the model warning', null);
+  // ---- the starter room's Getting started card on a phone (0106) ------------
+  // The seeded account signed up through Welcome, so it has a starter room;
+  // its runner reported in, so the card is at step 2 with the button.
+  console.log('phone: the starter room\'s Getting started card fits the screen');
+  await go('/r/getting-started');
+  const card = await waitFor(`(() => {
+    const c = document.querySelector('[data-onboarding]');
+    const input = document.querySelector('#composer-input');
+    if (!c || !input) return null;
+    const b = c.getBoundingClientRect(), ib = input.getBoundingClientRect();
+    const btn = c.querySelector('form[action="/agents/new/setup"] button');
+    const bb = btn && btn.getBoundingClientRect();
+    return { left: b.left, right: b.right, height: Math.round(b.height), scrollWidth: document.documentElement.scrollWidth,
+      button: !!bb && bb.right <= innerWidth + 1 && bb.height >= 28, done: c.querySelector('.onboard-head .hint').textContent,
+      composer: ib.bottom <= innerHeight + 1 && ib.top > b.bottom };
+  })()`, 4000);
+  check(!!card && card.left >= 0 && card.right <= W + 1 && card.scrollWidth <= W && card.height <= H * 0.5 && card.button && card.composer && card.done === '1 of 3 done',
+    'phone: the Getting started card fits, with the setup agent button and the composer below it', card);
+  await shot('phone-starter-room');
 
   // ---- the artifact viewer on a phone (0092) --------------------------------
   console.log('phone: the artifact fills the screen below its bar, signed in and signed out');

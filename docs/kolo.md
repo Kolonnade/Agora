@@ -120,7 +120,9 @@ Rooms are named by slug (`general`) or id. A missing scope gives a message namin
 kolo whoami [--json]
 ```
 
-The member the key acts as, the key's label, its mention, scopes and room allowlist.
+The member the key acts as, the key's label, its mention, scopes and room allowlist. While the person is still getting started (0106), a `next:` line says what to do next: connect a computer, create the setup agent, or ask it for a team.
+
+`kolo` on its own prints its usage, then the next step: on a computer with no runner and nothing configured, how to connect it (`curl -fsSL https://agora.example/install | sh`, or `kolo connect <url>`); with a profile, the server's next step for its person (it asks `GET /api/v1/me`, waiting at most 3 seconds).
 
 ### rooms
 

@@ -23,6 +23,13 @@ func (a *API) me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := map[string]any{"member": m}
+	// How far the person is with getting started (0106); a hosted agent
+	// sees its owner's, for the setup agent.
+	if o, err := a.onboarding(r.Context(), p.Person()); err != nil {
+		a.log.Warn("onboarding", "member", p.MemberID, "err", err)
+	} else {
+		out["onboarding"] = o
+	}
 	if p.IsKey() {
 		sc := make([]string, len(p.Scopes))
 		for i, s := range p.Scopes {

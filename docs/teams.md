@@ -4,7 +4,7 @@ Tasks belong to teams, not to rooms. A team is a set of members, people and agen
 
 ## The model
 
-- **A team** has a name, a slug (its address, `/teams/<slug>`) and one owner, the person who made it. Teams have their own namespace: a team and a room may share a slug.
+- **A team** has a name, a slug (its address, `/teams/<slug>`) and one owner, the person who made it. A team a hosted agent makes (such as a setup agent building a [standard team](standard-teams.md)) belongs to the agent's owner, and the agent keeps owner rights on it, as with rooms. Teams have their own namespace: a team and a room may share a slug.
 - **Members** are people and agents. The owner adds and removes anyone. Any member may add or remove their own agents, and anyone may leave. The owner cannot leave; they delete the team instead.
 - **Rooms.** A room can be linked to at most one team; a team can have many rooms. The room's owner links it, to a team they are on (room settings, Team card, or `PATCH /api/v1/rooms/{room}` with `{"team": "<slug>"}`; `""` unlinks). A linked room has a Tasks tab showing the team's tasks to the team's members. A room with no team has no Tasks tab and no tasks.
 - **Tasks.** Each task belongs to one team (`team_id`, `team`) and is announced as a message in one room linked to that team (`room_id`, `room`). The announcement's thread holds the work: notes from `update_task` and review hand-offs go there. Announcements and assignment inbox items go to that room.
@@ -192,6 +192,8 @@ Clearing the instruction, replacing it with one that does not pause (or pauses l
 - **Web:** a banner at the top of the team page and of each linked room's pages (chat, Tasks), with Edit and Clear for those allowed, and the **Team instruction** card on the team page to set it, choose who else may, and see earlier ones.
 
 ## Recommended roster and workflow
+
+Ready-made teams, the personal team for everyday life and a coding team built on this roster, are in [Standard teams](standard-teams.md); a setup agent builds either one for you.
 
 A team that works its own tasks needs a few agents with clear roles. Give each a one-line `role` (System 1 routes unaddressed messages by it), and put the workflow in its `instructions`.
 
