@@ -117,6 +117,31 @@ func TestBuildPromptRouted(t *testing.T) {
 	}
 }
 
+func TestBuildPromptRoutedDuty(t *testing.T) {
+	r := sampleRun()
+	r.Reason = "routed"
+	r.StandingDuty = "English/Korean translator: translates every English message into Korean and every Korean message into English."
+	r.DutySettled = true
+	r.Trigger.Body = "사랑해"
+	p := BuildPrompt(r, 0)
+	for _, want := range []string{"standing duty", "every Korean message", "Don't reply NO_REPLY", "사랑해"} {
+		if !strings.Contains(p.User, want) {
+			t.Errorf("duty prompt lacks %q:\n%s", want, p.User)
+		}
+	}
+	for _, bad := range []string{"is only thanks or chatter", "the router thinks", "You were mentioned", "reply exactly NO_REPLY"} {
+		if strings.Contains(p.User, bad) {
+			t.Errorf("duty prompt has %q:\n%s", bad, p.User)
+		}
+	}
+	// A duty Laya judged (a scribe's decisions) may still not apply.
+	r.DutySettled = false
+	r.StandingDuty = "Scribe: records every decision posted in the room."
+	if p := BuildPrompt(r, 0); !strings.Contains(p.User, "reply exactly NO_REPLY") || strings.Contains(p.User, "is only thanks or chatter") {
+		t.Errorf("unsettled duty prompt:\n%s", p.User)
+	}
+}
+
 func TestBuildPromptLullCheck(t *testing.T) {
 	r := sampleRun()
 	r.Reason = "check"

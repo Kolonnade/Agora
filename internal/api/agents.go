@@ -1418,9 +1418,11 @@ func (a *API) writeClaim(w http.ResponseWriter, r *http.Request, c *store.Claime
 		"agent": ag, "room": room, "trigger": trigger, "reason": c.Run.Reason, "thread_id": threadID,
 		"task_id": taskID, "task": task, "pipeline": pl,
 		"context": sel.Messages, "context_selection": sel.Info, "pins": pins, "tasks": sel.Tasks,
-		"team_instruction": a.runTeamInstruction(ctx, c.Run.RoomID, task),
-		"people":           people,
-		"token":            token, "api_url": base, "mcp_url": base + "/mcp",
+		"team_instruction":      a.runTeamInstruction(ctx, c.Run.RoomID, task),
+		"people":                people,
+		"standing_duty":         runStandingDuty(c.Run.Reason, ag.Role),
+		"standing_duty_settled": dutySettled(runStandingDuty(c.Run.Reason, ag.Role)),
+		"token":                 token, "api_url": base, "mcp_url": base + "/mcp",
 	}})
 }
 

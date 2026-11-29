@@ -146,6 +146,21 @@ func BuildPrompt(r *Run, lastSeq int64) Prompt {
 	case "reply", "thread_reply", "thread":
 		why = "Someone replied in your thread"
 	case "routed":
+		if r.StandingDuty != "" {
+			u.WriteString("\n## Your standing duty: do it for this message\n\n")
+			fmt.Fprintf(&u, "Nobody @mentioned you. Agora sent you this message because your role gives you a standing duty for it: %s\n\n", r.StandingDuty)
+			if r.DutySettled {
+				u.WriteString("Do that duty for the message below now, exactly as your instructions say (for a translator: post its translation, not an answer to it). " +
+					"Agora has already checked that the duty covers it, so don't decide whether to answer: short messages, greetings, thanks, " +
+					"feelings (\"사랑해\") and repeats of earlier messages all get their own reply. Don't reply NO_REPLY.\n\n")
+			} else {
+				u.WriteString("If the message below is one your duty covers, do the duty for it now, exactly as your instructions say, even though nobody addressed you " +
+					"and even when it repeats an earlier message. If the duty doesn't cover it, reply exactly NO_REPLY.\n\n")
+			}
+			writeMessageFiles(&u, r.Trigger, r.fetched)
+			writeLater(&u, later)
+			return Prompt{System: strings.TrimSpace(sys.String()), User: strings.TrimSpace(u.String())}
+		}
 		u.WriteString("\n## Nobody mentioned you: the router thinks this message may be for you\n\n")
 		u.WriteString("This message did not @mention anyone. Agora's router (a fast classifier) guessed from your role and the conversation that it concerns you, " +
 			"and it can be wrong. Answer only if the message really is for you and you have something useful to add. " +

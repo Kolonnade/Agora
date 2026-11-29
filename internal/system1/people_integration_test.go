@@ -61,10 +61,12 @@ func peopleLaya(t *testing.T, asked *[]system1.Prompt) *httptest.Server {
 
 type claimedPeople struct {
 	Run struct {
-		ID     string                                `json:"id"`
-		Agent  struct{ Handle, Instructions string } `json:"agent"`
-		Reason string                                `json:"reason"`
-		People []struct {
+		ID      string                                `json:"id"`
+		Agent   struct{ Handle, Instructions string } `json:"agent"`
+		Reason  string                                `json:"reason"`
+		Duty    string                                `json:"standing_duty"`
+		Settled bool                                  `json:"standing_duty_settled"`
+		People  []struct {
 			Handle      string `json:"handle"`
 			Description string `json:"description"`
 			Suggested   bool   `json:"suggested"`
@@ -200,6 +202,9 @@ func TestStandingDutyWhenLayaIsDown(t *testing.T) {
 	c := claimPeople(t, runner)
 	if c == nil || c.Run.Agent.Handle != "sejong" || c.Run.Reason != "routed" {
 		t.Fatalf("앉으세요 in Seoul with Laya down: %+v", c)
+	}
+	if !strings.Contains(c.Run.Duty, "every Korean message") || !c.Run.Settled {
+		t.Errorf("the routed run has no standing_duty: %q", c.Run.Duty)
 	}
 	if !strings.Contains(c.Run.Agent.Instructions, "## Your standing duty") {
 		t.Errorf("the routed run has no standing-duty note:\n%s", c.Run.Agent.Instructions)

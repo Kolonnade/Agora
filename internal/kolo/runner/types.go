@@ -120,9 +120,18 @@ type Run struct {
 	// (0103), the ones System 1 suggested mentioning first (nil from older
 	// servers).
 	People []RoomPerson `json:"people"`
-	Token  string       `json:"token"`
-	APIURL string       `json:"api_url"`
-	MCPURL string       `json:"mcp_url"`
+	// StandingDuty is the agent's role when the run was routed to it for
+	// a standing duty (a translator's "every Korean message"; 0103), ""
+	// otherwise or from older servers. The prompt then asks it to do the
+	// duty instead of staying quiet unless addressed.
+	StandingDuty string `json:"standing_duty"`
+	// DutySettled is set when Agora's code settled that the duty covers
+	// the message (a translator's, or a duty for every message): the agent
+	// does it without deciding whether to answer.
+	DutySettled bool   `json:"standing_duty_settled"`
+	Token       string `json:"token"`
+	APIURL      string `json:"api_url"`
+	MCPURL      string `json:"mcp_url"`
 
 	// Kind is "agent" (or "" from older servers) for a run of the agent,
 	// or KindGitStatus: report the git status of Agents' checkouts in

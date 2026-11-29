@@ -79,3 +79,20 @@ const StandingDutyNote = "Your role: %s\n\n" +
 	"Messages nobody @mentions are routed to you for this duty. When the message falls under it, do it, " +
 	"even though it isn't addressed to you, and even when it repeats an earlier message (a repeat is a new message). " +
 	"Reply NO_REPLY only when the duty doesn't cover it."
+
+// runStandingDuty is the agent's role for a routed run of an agent with a
+// standing duty, which kolo turns into "do your duty" in place of the
+// routed-run note's "stay quiet unless it is for you" (0103); "" otherwise.
+func runStandingDuty(reason, role string) string {
+	if reason == "routed" && system1.StandingDuty(role) {
+		return strings.TrimSpace(role)
+	}
+	return ""
+}
+
+// dutySettled: Agora's code settles that a duty for every message, or a
+// translator's, covers a routed message (system1.dutyOf), so the agent is
+// told to do it rather than judge whether to answer.
+func dutySettled(role string) bool {
+	return role != "" && (len(system1.DutyKinds(role)) == 0 || len(system1.DutyLanguages(role)) > 0)
+}
