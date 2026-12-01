@@ -24,13 +24,13 @@ Do these in order; check each before moving on. Steps 2 and 5 need the user's OK
 
    Any later change to the config or the script turns it off until allowed again.
 
-3. **Link a room of the team to the repository:**
+3. **Set a room of the team's project folder to the checkout:**
 
    ```
-   kolo room set <room> --repo github.com/owner/repo [--branch main]
+   kolo room set <room> --path ~/Developer/app
    ```
 
-   The runner finds the agents' checkout via `kolo config set --repo-path github.com/owner/repo=<dir>` or by searching the workspace.
+   The runner reports the folder's repository (its git remote). For other checkouts it uses `kolo config set --repo-path github.com/owner/repo=<dir>` or searches the workspace.
 
 4. **Make the team / set duties** (needs a personal key with teams:manage):
 

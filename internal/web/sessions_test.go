@@ -22,9 +22,7 @@ func TestSessionChips(t *testing.T) {
 	slug := e.createRoom(e.alex, "code")
 	e.addMember(slug, e.alex, e.mina)
 	other := e.createRoom(e.alex, "elsewhere")
-	if w := e.post("/r/"+slug+"/settings", e.alex, url.Values{"section": {"repo"}, "remote": {"github.com/brennanMKE/Agora"}}); w.Code != http.StatusSeeOther {
-		t.Fatalf("link repo: %d", w.Code)
-	}
+	e.linkRepo(slug, "github.com/brennanMKE/Agora")
 	// No session yet: no strip.
 	if body := expect(t, e.get("/r/"+slug, e.mina), 200); strings.Contains(body, "session-strip") {
 		t.Fatal("strip without sessions")

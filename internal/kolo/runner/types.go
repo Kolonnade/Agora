@@ -78,6 +78,9 @@ type Room struct {
 	Slug  string `json:"slug"`
 	Name  string `json:"name"`
 	Topic string `json:"topic"`
+	// ProjectPath is the room's project folder (0128): a run starts and
+	// works there when it is inside the agent's workspace. "" for none.
+	ProjectPath string `json:"project_path"`
 }
 
 // Run is a claimed run (POST /api/v1/runner/claim).
@@ -157,7 +160,9 @@ type Run struct {
 	noFetch     bool              // fetch_file cannot save files (no local MCP)
 	toolProfile string            // the Agora tool profile its MCP serves (0117)
 	repoDir     string            // the agent's checkout of Repo ("" when none was found)
-	startDir    string            // where the CLI starts when not the workspace: the agent's worktree of repoDir (0098, 0116)
+	startDir    string            // where the CLI starts when not the workspace: the room's project folder (0128), or the agent's worktree of repoDir (0098, 0116)
+	projectDir  string            // the room's project folder, when the run works there (0128)
+	projectNote string            // why the room's project folder was not used ("" when it was, or there is none)
 	worktree    string            // the task's worktree, for a pipeline coder ("" otherwise)
 	wtNote      string            // why a pipeline coder has no worktree ("" when it has one)
 	wtStart     string            // how a moved task's worktree was made here, for the coder ("" when not moved)

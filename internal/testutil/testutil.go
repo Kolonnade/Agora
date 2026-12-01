@@ -41,6 +41,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/assets"
 	"github.com/Kolonnade/Agora/internal/authz"
 	"github.com/Kolonnade/Agora/internal/db"
+	"github.com/Kolonnade/Agora/internal/gitstatus"
 	"github.com/Kolonnade/Agora/internal/mcp"
 	"github.com/Kolonnade/Agora/internal/store"
 	"github.com/Kolonnade/Agora/internal/stream"
@@ -607,5 +608,26 @@ func Eventually(t testing.TB, timeout time.Duration, what string, fn func() bool
 			t.Fatalf("timed out waiting for %s", what)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// LinkRepo records remote (any form git uses) as the repository of the
+// room with slug, as a runner's report of its project folder does (0128).
+func (e *Env) LinkRepo(slug, remote string, branch ...string) {
+	e.T.Helper()
+	r, err := gitstatus.NormalizeRemote(remote)
+	if err != nil {
+		e.T.Fatalf("LinkRepo %q: %v", remote, err)
+	}
+	b := "main"
+	if len(branch) > 0 && branch[0] != "" {
+		b = branch[0]
+	}
+	var id string
+	if err := e.Pool.QueryRow(context.Background(), `SELECT id FROM rooms WHERE slug = $1`, slug).Scan(&id); err != nil {
+		e.T.Fatalf("LinkRepo #%s: %v", slug, err)
+	}
+	if err := e.Store.SetRoomRepo(context.Background(), id, &store.RoomRepo{Remote: r, Branch: b}); err != nil {
+		e.T.Fatalf("LinkRepo #%s: %v", slug, err)
 	}
 }

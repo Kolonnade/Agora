@@ -47,6 +47,9 @@ type Room struct {
 	RetiredBy *string    `json:"retired_by,omitempty"`
 	// Repo is the git repository the room is linked to (0034), or nil.
 	Repo *RoomRepo `json:"repo"`
+	// ProjectPath is the room's project folder on its owner's computers
+	// (0128): agents working in the room start and work there. "" for none.
+	ProjectPath string `json:"project_path"`
 }
 
 // Retired reports whether the room is retired (read-only).
@@ -61,14 +64,14 @@ const roomCols = `r.id, r.slug, r.name, r.topic, r.owner_id, r.bucket, r.status,
 	r.agent_hops, r.agent_budget, r.route_agent_messages, r.agent_hops_check, r.team_id, (SELECT slug FROM teams WHERE id = r.team_id),
 	(SELECT handle FROM members WHERE id = r.opened_by),
 	r.retired_at, (SELECT handle FROM members WHERE id = r.retired_by),
-	r.repo_remote, r.repo_branch, r.repo_name`
+	r.repo_remote, r.repo_branch, r.repo_name, r.project_path`
 
 func scanRoom(row pgx.Row) (Room, error) {
 	var r Room
 	var repo repoCols
 	err := row.Scan(&r.ID, &r.Slug, &r.Name, &r.Topic, &r.OwnerID, &r.Bucket, &r.Status, &r.LastSeq, &r.BytesUsed, &r.CreatedAt, &r.Role, &r.LastReadSeq,
 		&r.AgentHops, &r.AgentBudget, &r.RouteAgentMessages, &r.AgentHopsCheck, &r.TeamID, &r.Team, &r.OpenedBy,
-		&r.RetiredAt, &r.RetiredBy, &repo.remote, &repo.branch, &repo.name)
+		&r.RetiredAt, &r.RetiredBy, &repo.remote, &repo.branch, &repo.name, &r.ProjectPath)
 	if err == nil {
 		r.Unread = max(r.LastSeq-r.LastReadSeq, 0)
 		r.Repo = repo.repo()
@@ -160,7 +163,7 @@ func (s *Store) RoomsFor(ctx context.Context, memberID string) ([]Room, error) {
 		var repo repoCols
 		err := row.Scan(&r.ID, &r.Slug, &r.Name, &r.Topic, &r.OwnerID, &r.Bucket, &r.Status, &r.LastSeq, &r.BytesUsed, &r.CreatedAt, &r.Role, &r.LastReadSeq,
 			&r.AgentHops, &r.AgentBudget, &r.RouteAgentMessages, &r.AgentHopsCheck, &r.TeamID, &r.Team, &r.OpenedBy,
-			&r.RetiredAt, &r.RetiredBy, &repo.remote, &repo.branch, &repo.name, &r.Mentions)
+			&r.RetiredAt, &r.RetiredBy, &repo.remote, &repo.branch, &repo.name, &r.ProjectPath, &r.Mentions)
 		r.Unread = max(r.LastSeq-r.LastReadSeq, 0)
 		r.Repo = repo.repo()
 		return r, err

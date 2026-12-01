@@ -1366,6 +1366,8 @@ func (a *API) writeClaim(w http.ResponseWriter, r *http.Request, c *store.Claime
 	var repo *store.RoomRepo
 	if rm, err := a.st.RoomFor(ctx, c.Run.RoomID, c.Agent.ID); err == nil {
 		room["name"], room["topic"] = rm.Name, rm.Topic
+		// The room's project folder (0128): the runner starts the run there.
+		room["project_path"] = rm.ProjectPath
 		repo = rm.Repo
 	}
 	if c.Run.MessageID != nil {

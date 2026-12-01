@@ -20,9 +20,7 @@ func TestViaSessionLabel(t *testing.T) {
 	ctx := context.Background()
 	slug := e.createRoom(e.alex, "code")
 	e.addMember(slug, e.alex, e.mina)
-	if w := e.post("/r/"+slug+"/settings", e.alex, url.Values{"section": {"repo"}, "remote": {"github.com/brennanMKE/Agora"}}); w.Code != http.StatusSeeOther {
-		t.Fatalf("link repo: %d", w.Code)
-	}
+	e.linkRepo(slug, "github.com/brennanMKE/Agora")
 	key, err := e.st.CreateKey(ctx, store.NewKey{MemberID: e.alex.ID, Label: "mini", Hash: []byte("h-mini-via-0123456789abcdef012345"), Hint: "agora_x", Scopes: []string{"rooms:read", "messages:write"}})
 	if err != nil {
 		t.Fatal(err)

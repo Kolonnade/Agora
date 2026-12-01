@@ -13,7 +13,8 @@ import (
 	"github.com/Kolonnade/Agora/internal/store"
 )
 
-// TestGitTab links a room to a repository through its settings and shows
+// TestGitTab sets a room's project folder through its settings, takes its
+// repository from a runner's report (0128), and shows
 // several checkouts, one of them stale, on the Git tab (0034).
 func TestGitTab(t *testing.T) {
 	e := newEnv(t)
@@ -27,24 +28,23 @@ func TestGitTab(t *testing.T) {
 	if strings.Contains(body, `/r/`+slug+`/git"`) {
 		t.Fatal("Git tab shown for a room without a repo")
 	}
-	expect(t, e.get("/r/"+slug+"/settings", e.alex), 200, "Repository", "Link repository")
-	expect(t, e.get("/r/"+slug+"/settings", e.mina), 200, "can link or change the repository.")
+	expect(t, e.get("/r/"+slug+"/settings", e.alex), 200, "Project folder", "Save folder")
+	expect(t, e.get("/r/"+slug+"/settings", e.mina), 200, "can set the project folder.")
 
-	// A bad remote is shown again with the error.
-	expect(t, e.post("/r/"+slug+"/settings", e.alex, url.Values{"section": {"repo"}, "remote": {"/Users/alex/Developer/Agora"}}), 422, "remote", `aria-invalid="true"`)
+	// A bad folder is shown again with the error.
+	expect(t, e.post("/r/"+slug+"/settings", e.alex, url.Values{"section": {"project"}, "project_path": {"Developer/Agora"}}), 422, "project_path", `aria-invalid="true"`)
 	// Mina is not the owner.
-	if w := e.post("/r/"+slug+"/settings", e.mina, url.Values{"section": {"repo"}, "remote": {"github.com/o/r"}}); w.Code < 400 {
-		t.Fatalf("non-owner linked a repo: %d", w.Code)
+	if w := e.post("/r/"+slug+"/settings", e.mina, url.Values{"section": {"project"}, "project_path": {"~/Developer/Agora"}}); w.Code < 400 {
+		t.Fatalf("non-owner set the folder: %d", w.Code)
 	}
-	w := e.post("/r/"+slug+"/settings", e.alex, url.Values{"section": {"repo"}, "remote": {"https://alex:ghp_tok@github.com/brennanMKE/Agora.git"},
-		"branch": {"main"}, "repo_name": {"Agora"}})
-	if w.Code != http.StatusSeeOther || !strings.Contains(w.Header().Get("Location"), "/git?done=repo") {
-		t.Fatalf("link repo: %d %s", w.Code, w.Header().Get("Location"))
+	w := e.post("/r/"+slug+"/settings", e.alex, url.Values{"section": {"project"}, "project_path": {"~/Developer/Agora"}})
+	if w.Code != http.StatusSeeOther || !strings.Contains(w.Header().Get("Location"), "#s-project") {
+		t.Fatalf("set folder: %d %s", w.Code, w.Header().Get("Location"))
 	}
-	body = expect(t, e.get("/r/"+slug+"/settings", e.alex), 200, "github.com/brennanMKE/Agora", "Save repository", "Unlink")
-	if strings.Contains(body, "ghp_tok") {
-		t.Fatal("credentials shown in settings")
-	}
+	expect(t, e.get("/r/"+slug+"/settings", e.alex), 200, "~/Developer/Agora", "Save folder", "Clear")
+	// A runner reports the folder is a checkout of the repository.
+	e.linkRepo(slug, "github.com/brennanMKE/Agora")
+	expect(t, e.get("/r/"+slug+"/settings", e.alex), 200, "github.com/brennanMKE/Agora", "Git tab")
 	// The Git tab, before anyone reported.
 	expect(t, e.get("/r/"+slug+"/git", e.mina), 200, `aria-current="page">Git</a>`, "No checkout has reported yet", `href="https://github.com/brennanMKE/Agora"`)
 
@@ -97,10 +97,10 @@ func TestGitTab(t *testing.T) {
 	}
 	expect(t, e.get(w.Header().Get("Location"), e.mina), 200, "Refresh asked.")
 
-	// Unlinking hides the tab.
-	w = e.post("/r/"+slug+"/settings", e.alex, url.Values{"section": {"repo"}, "remote": {remote}, "action": {"unlink"}})
+	// Clearing the folder hides the tab.
+	w = e.post("/r/"+slug+"/settings", e.alex, url.Values{"section": {"project"}, "project_path": {"~/Developer/Agora"}, "action": {"clear"}})
 	if w.Code != http.StatusSeeOther {
-		t.Fatalf("unlink: %d", w.Code)
+		t.Fatalf("clear: %d", w.Code)
 	}
-	expect(t, e.get("/r/"+slug+"/git", e.alex), 200, "This room is not linked to a git repository.")
+	expect(t, e.get("/r/"+slug+"/git", e.alex), 200, "This room has no git repository.")
 }

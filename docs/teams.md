@@ -297,7 +297,7 @@ With `kolo runner --pipeline` on more than one computer, **each task lives on on
 
 #### Setting up the pipeline for a repository
 
-[Pipeline setup](pipeline-setup.md) walks through it: write and approve a verify script, link a room to the repository, make the team, let your runner take pipeline jobs, and create the tasks from the repository's issues.
+[Pipeline setup](pipeline-setup.md) walks through it: write and approve a verify script, set a room's project folder to your checkout, make the team, let your runner take pipeline jobs, and create the tasks from the repository's issues.
 
 ### Issues and tasks
 

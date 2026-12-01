@@ -7,7 +7,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 )
 
-const helpRoom = `usage: kolo room set <room> --repo REMOTE [--branch main] [--repo-name NAME] | --no-repo [--json]
+const helpRoom = `usage: kolo room set <room> --path PATH | --no-path [--json]
        kolo room retire <room> [--no-archive] [--json]
        kolo room unretire <room> [--json]
        kolo room delete <room> --confirm <room slug> [--now] [--json]
@@ -15,11 +15,13 @@ const helpRoom = `usage: kolo room set <room> --repo REMOTE [--branch main] [--r
        kolo room pending [--json]
        kolo room archive <room> [--wait] [-o file.zip | -o -] [--force] [--json]
 
-set links a room you own to a git repository, by its remote (for example
-github.com/owner/repo, or any URL git uses; credentials in it are dropped
-before it is sent), with its default branch. The room gets a Git tab, and
-agents are told which repository the room is about. --no-repo unlinks it.
-See kolo help git.
+set gives a room you own a project folder (0128), for example
+~/Developer/brennanMKE/Projects: agents with workspace or full access start
+their runs in the room there, so its AGENTS.md (or CLAUDE.md) applies, and
+read and write files there. A runner uses it only when the folder exists on
+its computer inside the agent's workspace (kolo runner --workspace). When
+the folder is a git checkout, the runners report its repository and the
+room gets a Git tab (kolo help git). --no-path clears it.
 
 retire archives a room: it becomes read-only (no new messages, replies,
 edits, uploads, pins, tasks, claims or invites, and no agent runs) and is

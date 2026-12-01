@@ -579,9 +579,12 @@ type settingsData struct {
 	ArchiveKeep string
 	// The room's git repository (0034): the form's values, and the linked
 	// repository's web page and Git tab.
-	RepoRemote, RepoBranch, RepoName, RepoError string
-	RepoURL, GitURL                             string
-	HasRepo                                     bool
+	// The project folder card (0128), and the repository the runners
+	// found it is a checkout of.
+	ProjectPath, PathError string
+	RepoRemote, RepoBranch string
+	RepoURL, GitURL        string
+	HasRepo                bool
 	// Public: the room is readable without an account (0019), since
 	// PublishedOn, at PublicURL.
 	Public                               bool
@@ -795,8 +798,8 @@ func (u *UI) updateRoom(w http.ResponseWriter, r *http.Request, v *viewer) {
 	case "agents":
 		u.updateRoomAgents(w, r, v)
 		return
-	case "repo":
-		u.updateRoomRepo(w, r, v)
+	case "project":
+		u.updateRoomPath(w, r, v)
 		return
 	}
 	name, topic := r.PostFormValue("name"), r.PostFormValue("topic")

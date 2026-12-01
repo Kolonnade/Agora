@@ -61,10 +61,10 @@
         </li>{{end}}
       </ul>{{else}}<div class="card card-body stack-sm">
         <p class="text-muted">No checkout has reported yet. A hosted agent's runner reports its checkout when it claims and finishes a run, or when you press Refresh. People's kolo reports theirs when they turn it on with <code>kolo config set --share-git-status</code>.</p>
-        <p class="hint">Runners find the checkout from <code>kolo config set --repo-path {{.Repo.Remote}}=DIR</code>, or by looking in the agent's workspace for a repository with this remote.</p>
+        <p class="hint">Runners use the room's project folder, or look in the agent's workspace for a checkout with this remote.</p>
       </div>{{end}}
       {{else}}<div class="card card-body">
-        <p class="text-muted">This room is not linked to a git repository.{{if .IsOwner}} Link one in <a href="{{.SettingsURL}}">Settings</a>.{{end}}</p>
+        <p class="text-muted">This room has no git repository. Set its project folder to a git checkout in <a href="{{.SettingsURL}}">Settings</a>; the runners report its repository.</p>
       </div>{{end}}{{end}}
     </div>
   </div>

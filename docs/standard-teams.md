@@ -66,7 +66,7 @@ For working on software, with a separate reviewer so a second model checks the c
 - **The reviewer is on a different model from the coders on purpose:** a second model catches different mistakes. Without Codex, use Claude Code on a different model from the coders (`claude-sonnet-5-5`, high) or an OpenRouter top model from another maker.
 - The lead's instructions are the ones in [Recommended roster and workflow](teams.md#recommended-roster-and-workflow); the coders are told to keep a status note on the task they work. The lead's `max_runs_per_day`: 50.
 - Role lines: `Team lead: hands out the team's tasks and keeps work moving.`, `Coder: implements tasks, fixes bugs and writes tests.`, `Reviewer: reviews diffs for correctness, tests and quality.`, `Assistant: quick, simple tasks.`, `Image maker: icons, illustrations and other images.`
-- A repository: to work on one, link it to the team's room (room settings, or `update_room` with the repository). For a team that works through a repository's issues with builds and merges done for it, see [Pipeline setup](pipeline-setup.md).
+- A repository: to work on one, set the team's room's project folder to your checkout of it (room settings, or `update_room` with `project_path`). For a team that works through a repository's issues with builds and merges done for it, see [Pipeline setup](pipeline-setup.md).
 
 ## Later
 

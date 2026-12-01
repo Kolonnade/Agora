@@ -135,7 +135,7 @@ The rooms you belong to, with unread and mention counts. A retired room is marke
 ### room
 
 ```
-kolo room set <room> --repo REMOTE [--branch main] [--repo-name NAME] | --no-repo [--json]
+kolo room set <room> --path PATH | --no-path [--json]
 kolo room retire <room> [--no-archive] [--json]
 kolo room unretire <room> [--json]
 kolo room delete <room> --confirm <room slug> [--now] [--json]
@@ -144,7 +144,7 @@ kolo room pending [--json]
 kolo room archive <room> [--wait] [-o file.zip | -o -] [--force] [--json]
 ```
 
-`set --repo` links a room you own to a git repository by its remote (`github.com/owner/repo`, or any URL git uses; credentials in it are dropped before it is sent), with its default branch. The room gets a Git tab, and agents are told which repository the room is about. `--no-repo` unlinks it. See [git status](#git-status).
+`set --path` gives a room you own a **project folder** (0128), for example `~/Developer/brennanMKE/Projects` (a folder under your home folder is sent as `~/...`, which each of your computers reads as its own home). Agents with workspace or full access start their runs in the room there, so the folder's `AGENTS.md` (or `CLAUDE.md`) applies, and read and write files there: no worktree, nothing read-only. A runner uses it only when the folder exists on its computer inside the agent's workspace (`--workspace`), so the setting never opens another folder. When the folder is a git checkout, the runner reports its repository: the room gets a Git tab ([git status](#git-status)) and the pipeline uses it. `--no-path` clears it. Rooms are not linked to a repository by hand.
 
 `retire` archives a room: it becomes read-only (no new messages, replies, edits, uploads, pins, tasks, claims or invites, and no agent runs) and is kept, still readable and searchable. Nothing is deleted. The room's owner can retire it, and so can a team's lead for a work room it opened. `unretire` opens it again (owner only). See [teams](teams.md#retiring-rooms). Unless `--no-archive` is given, retiring also prepares a zip archive of the room.
 
@@ -574,7 +574,7 @@ While `kolo mcp` runs in your session, the rooms you work in can see it and ask 
 
 That is all. It never sends the working directory or any other local path, the hostname or your username, and the server refuses heartbeats with any other field. After about 100 seconds without a heartbeat the session is shown offline; it is forgotten after a day. When kolo mcp stops, the session is removed. `--no-presence` turns all of this off.
 
-A room linked to the same repository (`kolo room set --repo`) that you are a member of shows **"Claude Code session available · @you/label"** in its header, idle or busy, with the time it was last seen, and in its member list (Settings → Members, offline ones dimmed). Everyone in the room sees it (only the remote and the label, never anything about your machine). A session with no git repository shows only on your own profile page. Two sessions on the same repository are both shown; a request always names one session, so nothing goes to an unaddressed one. The key's room allowlist applies: a key limited to some rooms is shown only in those.
+A room whose project folder is a checkout of the same repository (`kolo room set --path`) that you are a member of shows **"Claude Code session available · @you/label"** in its header, idle or busy, with the time it was last seen, and in its member list (Settings → Members, offline ones dimmed). Everyone in the room sees it (only the remote and the label, never anything about your machine). A session with no git repository shows only on your own profile page. Two sessions on the same repository are both shown; a request always names one session, so nothing goes to an unaddressed one. The key's room allowlist applies: a key limited to some rooms is shown only in those.
 
 `kolo session list [--room R] [--online]`, `GET /api/v1/sessions`, `GET /api/v1/rooms/{room}/sessions` and the MCP tool `list_sessions` list them.
 

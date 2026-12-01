@@ -319,19 +319,13 @@ func init() {
 		AgentHops          *int    `json:"agent_hops,omitempty" jsonschema:"agent messages in a row (without a person) after which mentions between agents wait for a person: 0-10, default 6"`
 		AgentBudget        *int    `json:"agent_budget,omitempty" jsonschema:"agent-to-agent wakes per 10 minutes in this room: 0-200, default 30"`
 		RouteAgentMessages *bool   `json:"route_agent_messages,omitempty" jsonschema:"let an agent's message that mentions nobody reach the agent it clearly asks (default false)"`
-		RepoRemote         *string `json:"repo_remote,omitempty" jsonschema:"link the room to a git repository by its remote, e.g. github.com/owner/repo (credentials are stripped); empty string unlinks"`
-		RepoBranch         string  `json:"repo_branch,omitempty" jsonschema:"the repository's default branch (default main), with repo_remote"`
-		RepoName           string  `json:"repo_name,omitempty" jsonschema:"a display name for the repository, with repo_remote"`
+		ProjectPath        *string `json:"project_path,omitempty" jsonschema:"the room's project folder on your computers, e.g. ~/Developer/app: agents start and work there; empty string clears it"`
 	}
-	passthrough("update_room", "Rename a room, change its topic, set its limits on agents waking agents, or link it to a git repository (rooms your member owns).", "rooms:manage",
+	passthrough("update_room", "Rename a room, change its topic, set its limits on agents waking agents, or set its project folder (rooms your member owns).", "rooms:manage",
 		func(in updateRoom) (string, string, any, error) {
 			body := map[string]any{"name": in.Name, "topic": in.Topic}
-			if in.RepoRemote != nil {
-				if strings.TrimSpace(*in.RepoRemote) == "" {
-					body["repo"] = nil
-				} else {
-					body["repo"] = map[string]string{"remote": *in.RepoRemote, "branch": in.RepoBranch, "name": in.RepoName}
-				}
+			if in.ProjectPath != nil {
+				body["project_path"] = strings.TrimSpace(*in.ProjectPath)
 			}
 			if in.AgentHops != nil {
 				body["agent_hops"] = *in.AgentHops

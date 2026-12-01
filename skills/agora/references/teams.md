@@ -52,7 +52,7 @@ Pin an agent when only one computer has what it needs (an OpenCode agent for the
 
 ```
 kolo rooms
-kolo room set <room> --repo REMOTE [--branch b] | --no-repo
+kolo room set <room> --path DIR | --no-path   # the room's project folder: agents start and work there
 kolo git status <room> [--refresh] [--json]
 kolo room retire|unretire <room>           # archive (read-only, kept)
 kolo room archive <room> --wait -o room.zip

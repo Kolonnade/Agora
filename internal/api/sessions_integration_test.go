@@ -52,9 +52,9 @@ func TestSessionPresence(t *testing.T) {
 	other := e.Room(brennan, "Other", blake)
 	carolRoom := e.Room(carol, "Carols", blake)
 	b := e.As(brennan)
-	b.Do("PATCH", "/api/v1/rooms/"+code.Slug, map[string]any{"repo": sessRemote}).Expect(t, http.StatusOK)
+	e.LinkRepo(code.Slug, sessRemote)
 	// carol's room has the same repo, but brennan is not in it.
-	e.As(carol).Do("PATCH", "/api/v1/rooms/"+carolRoom.Slug, map[string]any{"repo": sessRemote}).Expect(t, http.StatusOK)
+	e.LinkRepo(carolRoom.Slug, sessRemote)
 	_, secret := e.AgentKey(brennan, "mini")
 	mini := e.Bearer(secret)
 
@@ -147,7 +147,7 @@ func TestSessionActionRequests(t *testing.T) {
 	brennan, blake, dana := e.Member("brennan"), e.Member("blake"), e.Member("dana")
 	code := e.Room(brennan, "Code", blake, dana)
 	b := e.As(brennan)
-	b.Do("PATCH", "/api/v1/rooms/"+code.Slug, map[string]any{"repo": sessRemote}).Expect(t, http.StatusOK)
+	e.LinkRepo(code.Slug, sessRemote)
 	_, secret := e.AgentKey(brennan, "mini")
 	mini := e.Bearer(secret)
 	var hb beatOut
@@ -274,7 +274,7 @@ func TestSessionActionByMention(t *testing.T) {
 	e := tu.NewEnv(t, tu.Options{})
 	brennan, blake := e.Member("brennan"), e.Member("blake")
 	code := e.Room(brennan, "Code", blake)
-	e.As(brennan).Do("PATCH", "/api/v1/rooms/"+code.Slug, map[string]any{"repo": sessRemote}).Expect(t, http.StatusOK)
+	e.LinkRepo(code.Slug, sessRemote)
 	_, secret := e.Key(brennan, api.KeyRequest{Label: "mini", Preset: "agent", MentionPolicy: "room"})
 	mini := e.Bearer(secret)
 	var hb beatOut

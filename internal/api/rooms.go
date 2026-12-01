@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -297,16 +298,18 @@ func (a *API) updateRoom(w http.ResponseWriter, r *http.Request) {
 		// Team links the room to a team (slug or id) the caller is on;
 		// "" unlinks it.
 		Team *string `json:"team"`
-		// Repo links the room to a git repository (0034); null unlinks.
-		Repo optRepo `json:"repo"`
+		// ProjectPath is the room's project folder (0128); "" clears it.
+		ProjectPath *string `json:"project_path"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
-	repo, msg := roomRepo(in.Repo.Repo)
-	if msg != "" {
-		bad(w, msg)
-		return
+	var msg, projectPath string
+	if in.ProjectPath != nil {
+		if projectPath, msg = cleanProjectPath(*in.ProjectPath); msg != "" {
+			bad(w, msg)
+			return
+		}
 	}
 	teamID := ""
 	if in.Team != nil && *in.Team != "" {
@@ -355,8 +358,8 @@ func (a *API) updateRoom(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if in.Repo.Set {
-		if err := a.st.SetRoomRepo(r.Context(), rm.ID, repo); err != nil {
+	if in.ProjectPath != nil {
+		if err := a.st.SetRoomProjectPath(r.Context(), rm.ID, projectPath); err != nil {
 			a.fail(w, r, err)
 			return
 		}
@@ -587,4 +590,37 @@ func (o optInt) limit() *int {
 		return &reset
 	}
 	return o.V
+}
+
+// cleanProjectPath checks a room's project folder (0128): an absolute path
+// or one under the home folder (~/...), at most 500 characters, no ".."
+// and no control characters. "" clears it. The runner decides whether the
+// folder exists and is inside the agent's workspace on its computer.
+func cleanProjectPath(p string) (string, string) {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return "", ""
+	}
+	const msg = "project_path is a folder on your computers: an absolute path or ~/..., like ~/Developer/brennanMKE/Projects"
+	if len(p) > 500 || strings.ContainsFunc(p, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return "", msg
+	}
+	home := strings.HasPrefix(p, "~/")
+	rest := p
+	if home {
+		rest = p[1:]
+	}
+	if !strings.HasPrefix(rest, "/") || rest == "/" {
+		return "", msg
+	}
+	for _, seg := range strings.Split(rest, "/") {
+		if seg == ".." {
+			return "", msg
+		}
+	}
+	c := path.Clean(rest)
+	if home {
+		c = "~" + c
+	}
+	return c, ""
 }

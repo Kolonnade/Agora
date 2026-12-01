@@ -1142,3 +1142,17 @@ func TestNotificationSettingsWeb(t *testing.T) {
 	// Every signed-in page tells the script to report presence and clear.
 	expect(t, e.get("/r/"+slug, e.mina), 200, `data-notify="1"`)
 }
+
+// linkRepo records remote as the room's repository, as a runner's report
+// of its project folder does (0128).
+func (e *env) linkRepo(slug, remote string) {
+	e.t.Helper()
+	ctx := context.Background()
+	var id string
+	if err := e.st.Pool.QueryRow(ctx, `SELECT id FROM rooms WHERE slug = $1`, slug).Scan(&id); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := e.st.SetRoomRepo(ctx, id, &store.RoomRepo{Remote: remote, Branch: "main"}); err != nil {
+		e.t.Fatal(err)
+	}
+}

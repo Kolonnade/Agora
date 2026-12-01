@@ -20,57 +20,62 @@ type roomGit struct {
 	Requested *int                `json:"requested"`
 }
 
-func TestRoomRepoSetting(t *testing.T) {
+// TestRoomProjectPath: a room's project folder (0128) is set by its owner;
+// it has no repository until a runner reports the folder is a checkout of
+// one, and setting another folder clears it.
+func TestRoomProjectPath(t *testing.T) {
 	e := tu.NewEnv(t, tu.Options{})
 	brennan, blake := e.Member("brennan"), e.Member("blake")
 	rm := e.Room(brennan, "Code", blake)
 	b := e.As(brennan)
-
-	// A room without a repo is unchanged.
 	var got struct {
 		Room store.Room `json:"room"`
 	}
-	b.Do("GET", "/api/v1/rooms/"+rm.Slug, nil).Expect(t, http.StatusOK).JSON(t, &got)
-	if got.Room.Repo != nil {
-		t.Fatalf("new room has a repo: %+v", got.Room.Repo)
+	b.Do("PATCH", "/api/v1/rooms/"+rm.Slug, map[string]any{"project_path": " ~/Developer/brennanMKE/Projects/ "}).Expect(t, http.StatusOK).JSON(t, &got)
+	if got.Room.ProjectPath != "~/Developer/brennanMKE/Projects" || got.Room.Repo != nil {
+		t.Fatalf("room %+v", got.Room)
 	}
-
-	// The owner links it; credentials are stripped and the remote normalized.
-	b.Do("PATCH", "/api/v1/rooms/"+rm.Slug, map[string]any{"repo": map[string]string{
-		"remote": "https://bot:ghp_secretToken@github.com/brennanMKE/Agora.git", "branch": "main", "name": "Agora"}}).
-		Expect(t, http.StatusOK).JSON(t, &got)
-	if got.Room.Repo == nil || got.Room.Repo.Remote != "github.com/brennanMKE/Agora" || got.Room.Repo.Branch != "main" ||
-		got.Room.Repo.Name != "Agora" || got.Room.Repo.URL != "https://github.com/brennanMKE/Agora" {
-		t.Fatalf("repo %+v", got.Room.Repo)
+	for _, bad := range []string{"Developer/x", "~/../etc", "/a/../b", "~", "/", "~/x\ny"} {
+		b.Do("PATCH", "/api/v1/rooms/"+rm.Slug, map[string]any{"project_path": bad}).Expect(t, http.StatusBadRequest)
 	}
-	// A remote string alone works too; the branch defaults to main.
-	b.Do("PATCH", "/api/v1/rooms/"+rm.Slug, map[string]any{"repo": "git@github.com:brennanMKE/Agora.git"}).Expect(t, http.StatusOK).JSON(t, &got)
-	if got.Room.Repo == nil || got.Room.Repo.Remote != "github.com/brennanMKE/Agora" || got.Room.Repo.Branch != "main" {
-		t.Fatalf("repo %+v", got.Room.Repo)
-	}
-	for _, bad := range []map[string]string{
-		{"remote": "/Users/brennan/Developer/Agora"},
-		{"remote": "github.com/o/r; rm -rf /"},
-		{"remote": "github.com/o/r", "branch": "--upload-pack=touch /tmp/x"},
-		{"remote": "github.com/o/r", "branch": "main...HEAD"},
-	} {
-		b.Do("PATCH", "/api/v1/rooms/"+rm.Slug, map[string]any{"repo": bad}).Expect(t, http.StatusBadRequest)
-	}
-	// Only the owner may change it.
-	e.As(blake).Do("PATCH", "/api/v1/rooms/"+rm.Slug, map[string]any{"repo": "github.com/x/y"}).Expect(t, http.StatusForbidden)
-	// Everyone in the room sees it.
+	// The repository link is gone from the API.
+	b.Do("PATCH", "/api/v1/rooms/"+rm.Slug, map[string]any{"repo": "github.com/x/y"}).Expect(t, http.StatusBadRequest)
+	// Only the owner may change it; everyone in the room sees it.
+	e.As(blake).Do("PATCH", "/api/v1/rooms/"+rm.Slug, map[string]any{"project_path": "/tmp"}).Expect(t, http.StatusForbidden)
 	var list struct {
 		Rooms []store.Room `json:"rooms"`
 	}
 	e.As(blake).Do("GET", "/api/v1/rooms", nil).Expect(t, http.StatusOK).JSON(t, &list)
-	if len(list.Rooms) != 1 || list.Rooms[0].Repo == nil || list.Rooms[0].Repo.Remote != "github.com/brennanMKE/Agora" {
+	if len(list.Rooms) != 1 || list.Rooms[0].ProjectPath != "~/Developer/brennanMKE/Projects" {
 		t.Fatalf("rooms %+v", list.Rooms)
 	}
-	// null unlinks.
-	b.Do("PATCH", "/api/v1/rooms/"+rm.Slug, map[string]any{"repo": nil}).Expect(t, http.StatusOK).JSON(t, &got)
-	if got.Room.Repo != nil {
-		t.Fatalf("repo not unlinked: %+v", got.Room.Repo)
+
+	// A runner reports the folder is a checkout: the room takes its
+	// repository, with the default branch it found.
+	createAgent(t, b, map[string]any{"handle": "darlene", "runtime": "claude"})
+	b.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": "@darlene"}).Expect(t, http.StatusOK)
+	_, rs := e.Key(brennan, api.KeyRequest{Label: "mac", Preset: "runner"})
+	sum := summary("git@github.com:brennanMKE/Projects.git", "main", 0)
+	sum.DefaultBranch = "trunk"
+	e.Bearer(rs).Do("POST", "/api/v1/runner/git", map[string]any{"room": rm.Slug, "agent": "darlene", "checkout": "abcdef0123456789", "summary": sum}).
+		Expect(t, http.StatusOK)
+	b.Do("GET", "/api/v1/rooms/"+rm.Slug, nil).Expect(t, http.StatusOK).JSON(t, &got)
+	if got.Room.Repo == nil || got.Room.Repo.Remote != "github.com/brennanMKE/Projects" || got.Room.Repo.Branch != "trunk" {
+		t.Fatalf("repo %+v", got.Room.Repo)
 	}
+	// Another folder: the repository goes until a runner reports again.
+	b.Do("PATCH", "/api/v1/rooms/"+rm.Slug, map[string]any{"project_path": "~/Developer/other"}).Expect(t, http.StatusOK).JSON(t, &got)
+	if got.Room.Repo != nil {
+		t.Fatalf("repo kept: %+v", got.Room.Repo)
+	}
+	// Cleared.
+	b.Do("PATCH", "/api/v1/rooms/"+rm.Slug, map[string]any{"project_path": ""}).Expect(t, http.StatusOK).JSON(t, &got)
+	if got.Room.ProjectPath != "" || got.Room.Repo != nil {
+		t.Fatalf("not cleared: %+v", got.Room)
+	}
+	// A room without a folder never takes a repository from a report.
+	e.Bearer(rs).Do("POST", "/api/v1/runner/git", map[string]any{"room": rm.Slug, "agent": "darlene", "checkout": "abcdef0123456789", "summary": sum}).
+		Expect(t, http.StatusConflict)
 }
 
 func summary(remote, branch string, ahead int) gitstatus.Summary {
@@ -93,7 +98,7 @@ func TestRoomGitReports(t *testing.T) {
 	// No repo yet: reports are refused.
 	runner.Do("POST", "/api/v1/runner/git", map[string]any{"room": rm.Slug, "agent": "elliot", "checkout": "abcdef0123456789",
 		"summary": summary(remote, "main", 0)}).Expect(t, http.StatusConflict)
-	b.Do("PATCH", "/api/v1/rooms/"+rm.Slug, map[string]any{"repo": remote}).Expect(t, http.StatusOK)
+	e.LinkRepo(rm.Slug, remote)
 
 	// The runner reports Elliot's checkout.
 	r := runner.Do("POST", "/api/v1/runner/git", map[string]any{"room": rm.Slug, "agent": "elliot", "checkout": "abcdef0123456789",
@@ -160,7 +165,7 @@ func TestRoomGitReports(t *testing.T) {
 	}
 
 	// Changing the repo drops the old remote's snapshots.
-	b.Do("PATCH", "/api/v1/rooms/"+rm.Slug, map[string]any{"repo": "github.com/brennanMKE/Other"}).Expect(t, http.StatusOK)
+	e.LinkRepo(rm.Slug, "github.com/brennanMKE/Other")
 	e.As(blake).Do("GET", "/api/v1/rooms/"+rm.Slug+"/git", nil).Expect(t, http.StatusOK).JSON(t, &g)
 	if len(g.Snapshots) != 0 {
 		t.Fatalf("old snapshots kept: %+v", g.Snapshots)
@@ -178,8 +183,7 @@ func TestRoomGitRefreshClaim(t *testing.T) {
 	runner := e.Bearer(runnerSecret)
 
 	e.As(blake).Do("POST", "/api/v1/rooms/"+rm.Slug+"/git/refresh", nil).Expect(t, http.StatusConflict)
-	b.Do("PATCH", "/api/v1/rooms/"+rm.Slug, map[string]any{"repo": map[string]string{"remote": "github.com/brennanMKE/Agora", "branch": "develop"}}).
-		Expect(t, http.StatusOK)
+	e.LinkRepo(rm.Slug, "github.com/brennanMKE/Agora", "develop")
 
 	var g roomGit
 	e.As(blake).Do("POST", "/api/v1/rooms/"+rm.Slug+"/git/refresh", nil).Expect(t, http.StatusOK).JSON(t, &g)

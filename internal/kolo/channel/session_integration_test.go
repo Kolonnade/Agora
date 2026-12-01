@@ -83,7 +83,7 @@ func TestSessionEndToEnd(t *testing.T) {
 	e := tu.NewEnv(t, tu.Options{})
 	brennan, blake := e.Member("brennan"), e.Member("blake")
 	code := e.Room(brennan, "Code", blake)
-	e.As(brennan).Do("PATCH", "/api/v1/rooms/"+code.Slug, map[string]any{"repo": "github.com/brennanMKE/Agora"}).Expect(t, http.StatusOK)
+	e.LinkRepo(code.Slug, "github.com/brennanMKE/Agora")
 	_, secret := e.Key(brennan, api.KeyRequest{Label: "mini", Preset: "agent", MentionPolicy: "room"})
 
 	// A checkout of the room's repository, with its actions.

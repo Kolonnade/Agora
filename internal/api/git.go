@@ -1,13 +1,11 @@
 package api
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"regexp"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/Kolonnade/Agora/internal/gitstatus"
 	"github.com/Kolonnade/Agora/internal/store"
@@ -17,67 +15,6 @@ import (
 
 // GitStaleAfter is the age after which a git snapshot is shown as stale.
 const GitStaleAfter = time.Hour
-
-// optRepo is the repo field of PATCH /api/v1/rooms/{room}: an object
-// {remote, branch, name}, a remote string, or null to unlink.
-type optRepo struct {
-	Set  bool
-	Repo *repoIn
-}
-
-type repoIn struct {
-	Remote string `json:"remote"`
-	Branch string `json:"branch"`
-	Name   string `json:"name"`
-}
-
-func (o *optRepo) UnmarshalJSON(b []byte) error {
-	o.Set = true
-	if string(b) == "null" {
-		return nil
-	}
-	var s string
-	if json.Unmarshal(b, &s) == nil {
-		if strings.TrimSpace(s) != "" {
-			o.Repo = &repoIn{Remote: s}
-		}
-		return nil
-	}
-	var in repoIn
-	dec := json.NewDecoder(strings.NewReader(string(b)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&in); err != nil {
-		return err
-	}
-	if strings.TrimSpace(in.Remote) != "" {
-		o.Repo = &in
-	}
-	return nil
-}
-
-// roomRepo checks a repo setting and returns the store's form (nil to
-// unlink), or an error message.
-func roomRepo(in *repoIn) (*store.RoomRepo, string) {
-	if in == nil {
-		return nil, ""
-	}
-	remote, err := gitstatus.NormalizeRemote(in.Remote)
-	if err != nil {
-		return nil, "repo.remote: " + err.Error()
-	}
-	branch := strings.TrimSpace(in.Branch)
-	if branch == "" {
-		branch = "main"
-	}
-	if !gitstatus.ValidBranch(branch) {
-		return nil, "repo.branch must be a plain branch name such as main (letters, digits, . _ - and /)"
-	}
-	name := strings.TrimSpace(in.Name)
-	if utf8.RuneCountInString(name) > 80 || strings.ContainsAny(name, "\r\n") {
-		return nil, "repo.name is at most 80 characters, one line"
-	}
-	return &store.RoomRepo{Remote: remote, Branch: branch, Name: name}, ""
-}
 
 // GitStatusView is the answer of GET /api/v1/rooms/{room}/git.
 type GitStatusView struct {
@@ -178,7 +115,7 @@ func (a *API) refreshRoomGit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if rm.Repo == nil {
-		writeErr(w, http.StatusConflict, "no_repo", "room #"+rm.Slug+" is not linked to a git repository (PATCH /api/v1/rooms/"+rm.Slug+" {repo})")
+		writeErr(w, http.StatusConflict, "no_repo", "room #"+rm.Slug+" has no git repository: set its project folder to a git checkout (PATCH /api/v1/rooms/"+rm.Slug+" {project_path})")
 		return
 	}
 	n := 0
@@ -208,7 +145,7 @@ type gitReportIn struct {
 // error to answer with (status 0 when it is fine).
 func checkReport(in *gitReportIn, repo *store.RoomRepo, slug string) (int, string, string) {
 	if repo == nil {
-		return http.StatusConflict, "no_repo", "room #" + slug + " is not linked to a git repository"
+		return http.StatusConflict, "no_repo", "room #" + slug + " has no git repository (its project folder is not a git checkout, or none is set)"
 	}
 	if !checkoutRE.MatchString(in.Checkout) {
 		return http.StatusBadRequest, "invalid", "checkout is an opaque id: 8 to 64 lower-case hex digits (never a path)"
@@ -284,6 +221,20 @@ func (a *API) runnerGit(w http.ResponseWriter, r *http.Request) {
 	if retired {
 		writeErr(w, http.StatusConflict, "room_retired", "the room is retired")
 		return
+	}
+	// A room with a project folder takes its repository from the folder,
+	// as the agent's runner reports it (0128).
+	if remote, err := gitstatus.NormalizeRemote(in.Summary.Remote); err == nil && remote != "" {
+		branch := ""
+		if gitstatus.ValidBranch(in.Summary.DefaultBranch) {
+			branch = in.Summary.DefaultBranch
+		}
+		if adopted, ok, err := a.st.AdoptProjectRepo(r.Context(), roomID, remote, branch); err != nil {
+			a.fail(w, r, err)
+			return
+		} else if ok {
+			repo = adopted
+		}
 	}
 	if st, code, msg := checkReport(&in, repo, in.Room); st != 0 {
 		writeErr(w, st, code, msg)

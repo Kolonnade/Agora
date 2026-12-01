@@ -4,8 +4,11 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -147,6 +150,15 @@ func (r *Runner) CheckoutFor(handle, remote string) string {
 
 // repoNote is the prompt's line about the room's repository.
 func (run *Run) repoNote() string {
+	if run.projectDir != "" {
+		// The room's project folder (0128): the run starts and works there.
+		s := fmt.Sprintf("This room's project folder: `%s`. You started there: it is where this room's work lives. "+
+			"Follow its AGENTS.md (or CLAUDE.md). You can read and write files there.", run.projectDir)
+		if run.Repo != nil && run.Repo.Remote != "" {
+			s += fmt.Sprintf(" The room's repository is `%s`.", run.Repo.Remote)
+		}
+		return s
+	}
 	if run.Repo == nil || run.Repo.Remote == "" {
 		return ""
 	}
@@ -203,7 +215,7 @@ func (r *Runner) RelayGit(ctx context.Context, room Room, agent Agent, repo *Run
 	if r.GitOff || repo == nil || repo.Remote == "" || room.ID == "" && room.Slug == "" {
 		return
 	}
-	dir := r.CheckoutFor(agent.Handle, repo.Remote)
+	dir := r.roomCheckout(room, agent.Handle, repo.Remote)
 	if dir == "" {
 		r.noteOnce("none "+agent.Handle+" "+repo.Remote, "git status: no checkout of %s for @%s (set kolo config set --repo-path %s=DIR, or put one in its workspace)",
 			repo.Remote, agent.Handle, repo.Remote)
@@ -278,4 +290,50 @@ func (r *Runner) answerGit(ctx context.Context, run *Run) {
 	for _, a := range run.Agents {
 		r.RelayGit(ctx, run.Room, Agent{ID: a.ID, Handle: a.Handle, Name: a.Name}, run.Repo, true)
 	}
+}
+
+// roomFolder is the room's project folder on this computer (0128), when it
+// is a folder inside the agent's workspace; "" otherwise.
+func (r *Runner) roomFolder(room Room, handle string) string {
+	p := strings.TrimSpace(room.ProjectPath)
+	ws := r.agentWorkspace(handle)
+	if p == "" || ws == "" {
+		return ""
+	}
+	dir, root := realPath(ExpandHome(p, r.Home)), realPath(ExpandHome(ws, r.Home))
+	if dir == "" || root == "" || (dir != root && !within(dir, root)) {
+		return ""
+	}
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return ""
+	}
+	return dir
+}
+
+// roomCheckout is the agent's checkout of the room's repository: the
+// room's project folder when it is one (0128), else CheckoutFor.
+func (r *Runner) roomCheckout(room Room, handle, remote string) string {
+	if f := r.roomFolder(room, handle); f != "" && gitstatus.HasRemote(f, remote) {
+		return f
+	}
+	return r.CheckoutFor(handle, remote)
+}
+
+// folderRepo is the repository of a room's project folder (0128), when it
+// is a git checkout: its first remote, and origin's default branch when
+// git knows it. nil when it isn't a checkout.
+func folderRepo(ctx context.Context, dir string) *RunRepo {
+	remotes := gitstatus.Remotes(dir)
+	if len(remotes) == 0 {
+		return nil
+	}
+	repo := &RunRepo{Remote: remotes[0]}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if out, err := exec.CommandContext(ctx, "git", "-C", dir, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").Output(); err == nil {
+		if b := strings.TrimPrefix(strings.TrimSpace(string(out)), "origin/"); gitstatus.ValidBranch(b) {
+			repo.Branch = b
+		}
+	}
+	return repo
 }

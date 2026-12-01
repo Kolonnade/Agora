@@ -61,12 +61,7 @@ func newGitFake(t *testing.T) *gitFake {
 		case r.Method == "GET" && r.URL.Path == "/api/v1/rooms/code":
 			w.Write([]byte(`{"room":{"id":"r1","slug":"code","repo":{"remote":"github.com/brennanMKE/Agora","branch":"main","url":"https://github.com/brennanMKE/Agora"}}}`))
 		case r.Method == "PATCH" && r.URL.Path == "/api/v1/rooms/code":
-			repo := body["repo"]
-			if repo == nil {
-				w.Write([]byte(`{"room":{"slug":"code","repo":null}}`))
-				return
-			}
-			b, _ := json.Marshal(map[string]any{"room": map[string]any{"slug": "code", "repo": map[string]any{"remote": repo.(map[string]any)["remote"], "branch": "main"}}})
+			b, _ := json.Marshal(map[string]any{"room": map[string]any{"slug": "code", "project_path": body["project_path"]}})
 			w.Write(b)
 		case r.Method == "POST" && r.URL.Path == "/api/v1/rooms/code/git":
 			w.Write([]byte(`{"ok":true,"changed":true}`))
@@ -136,29 +131,32 @@ func TestConfigRepoPath(t *testing.T) {
 	}
 }
 
-func TestRoomSetRepo(t *testing.T) {
+// TestRoomSetPath: kolo room set --path sets a room's project folder
+// (0128), sending a folder under the home folder as ~/...
+func TestRoomSetPath(t *testing.T) {
 	f := newGitFake(t)
 	ta := newTestApp(t)
 	ta.stdin = strings.NewReader(kolotest.Key + "\n")
 	if code := ta.do("config", "set", "--url", f.URL, "--key", "-", "--no-verify"); code != 0 {
 		t.Fatalf("config: %d %s", code, ta.errb)
 	}
-	if code := ta.do("room", "set", "code", "--repo", "https://me:ghp_tokenXYZ@github.com/brennanMKE/Agora.git", "--branch", "main"); code != 0 ||
-		!strings.Contains(ta.out.String(), "#code is linked to github.com/brennanMKE/Agora") {
+	home, _ := os.UserHomeDir()
+	if code := ta.do("room", "set", "code", "--path", filepath.Join(home, "Developer", "brennanMKE", "Projects")); code != 0 ||
+		!strings.Contains(ta.out.String(), "#code's project folder is ~/Developer/brennanMKE/Projects") {
 		t.Fatalf("room set: %d %s %s", code, ta.out, ta.errb)
 	}
 	last := f.reqs[len(f.reqs)-1]
-	if last.Method != "PATCH" || strings.Contains(last.Raw, "ghp_tokenXYZ") || !strings.Contains(last.Raw, `"remote":"github.com/brennanMKE/Agora"`) {
+	if last.Method != "PATCH" || !strings.Contains(last.Raw, `"project_path":"~/Developer/brennanMKE/Projects"`) || strings.Contains(last.Raw, "repo") {
 		t.Fatalf("PATCH %s", last.Raw)
 	}
-	if code := ta.do("room", "set", "code", "--no-repo"); code != 0 || !strings.Contains(ta.out.String(), "no longer linked") {
-		t.Fatalf("--no-repo: %d %s %s", code, ta.out, ta.errb)
+	if code := ta.do("room", "set", "code", "--no-path"); code != 0 || !strings.Contains(ta.out.String(), "no project folder") {
+		t.Fatalf("--no-path: %d %s %s", code, ta.out, ta.errb)
 	}
 	if code := ta.do("room", "set", "code"); code != exitUsage {
-		t.Fatalf("room set without --repo: %d", code)
+		t.Fatalf("room set without --path: %d", code)
 	}
-	if code := ta.do("room", "set", "code", "--repo", "~/Developer/Agora"); code != exitUsage {
-		t.Fatalf("room set with a path: %d", code)
+	if code := ta.do("room", "set", "code", "--repo", "github.com/o/r"); code != exitUsage {
+		t.Fatalf("room set --repo is gone: %d", code)
 	}
 }
 

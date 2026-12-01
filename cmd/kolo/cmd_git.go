@@ -200,7 +200,9 @@ func (a *app) relayGit(c *client.Client, res *config.Resolved, room string, forc
 
 const helpGit = `usage: kolo git status [<room>] [--room ROOM] [--refresh] [--wait 5s] [--json]
 
-status shows the git status of a room's repository: for each member's
+status shows the git status of a room's repository (when its project
+folder is a git checkout, its runners report the repository; kolo room
+set --path): for each member's
 checkout (agents' through their runners, people's who share theirs) the
 branch, HEAD, upstream and ahead/behind counts, uncommitted changes,
 stashes and recent commits, and which branches are not pushed. Never
@@ -327,7 +329,7 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 
 func printGit(a *app, room string, v gitView) {
 	if v.Repo == nil {
-		a.printf("#%s is not linked to a git repository (kolo room set %s --repo github.com/owner/repo)\n", room, room)
+		a.printf("#%s has no git repository: set its project folder to a git checkout (kolo room set %s --path DIR)\n", room, room)
 		return
 	}
 	a.printf("#%s: %s (default branch %s)\n", room, v.Repo.Remote, v.Repo.Branch)
@@ -398,10 +400,8 @@ func printGit(a *app, room string, v gitView) {
 // roomSet changes a room's settings: for now its repository.
 func roomSet(a *app, args []string) error {
 	f := newFlags("room set")
-	repo := f.String("repo", "", "link the room to this repository (github.com/owner/repo or any git remote URL)")
-	branch := f.String("branch", "", "the repository's default branch (default main)")
-	name := f.String("repo-name", "", "a display name for the repository")
-	noRepo := f.Bool("no-repo", false, "unlink the room's repository")
+	path := f.String("path", "", "the room's project folder on your computers, e.g. ~/Developer/brennanMKE/Projects: agents start and work there")
+	noPath := f.Bool("no-path", false, "clear the room's project folder")
 	asJSON := f.Bool("json", false, "print the JSON answer")
 	pos, err := f.parse(args)
 	if err != nil {
@@ -410,18 +410,18 @@ func roomSet(a *app, args []string) error {
 	if len(pos) != 1 {
 		return usagef("room set needs one room")
 	}
-	if (*repo == "") == !*noRepo {
-		return usagef("room set needs --repo REMOTE or --no-repo")
+	if (*path == "") == !*noPath {
+		return usagef("room set needs --path PATH or --no-path")
 	}
-	body := map[string]any{"repo": nil}
-	if *repo != "" {
-		// Normalized here too, so a remote with a token in it never leaves
-		// this machine.
-		remote, err := gitstatus.NormalizeRemote(*repo)
-		if err != nil {
-			return usagef("--repo: %v", err)
+	p := *path
+	if p != "" {
+		// A folder under the home folder is sent as ~/..., which each of
+		// your computers reads as its own home.
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			if abs, err := filepath.Abs(p); err == nil && (abs == home || strings.HasPrefix(abs, home+string(filepath.Separator))) {
+				p = "~" + strings.TrimPrefix(abs, home)
+			}
 		}
-		body["repo"] = map[string]string{"remote": remote, "branch": *branch, "name": *name}
 	}
 	c, _, err := a.client(f)
 	if err != nil {
@@ -429,24 +429,21 @@ func roomSet(a *app, args []string) error {
 	}
 	var out struct {
 		Room struct {
-			Slug string `json:"slug"`
-			Repo *struct {
-				Remote string `json:"remote"`
-				Branch string `json:"branch"`
-			} `json:"repo"`
+			Slug        string `json:"slug"`
+			ProjectPath string `json:"project_path"`
 		} `json:"room"`
 	}
-	raw, err := c.JSON(a.ctx, "PATCH", "/api/v1/rooms/"+client.Esc(pos[0]), body, &out)
+	raw, err := c.JSON(a.ctx, "PATCH", "/api/v1/rooms/"+client.Esc(pos[0]), map[string]any{"project_path": p}, &out)
 	if err != nil {
 		return err
 	}
 	if *asJSON {
 		return a.printJSON(raw)
 	}
-	if out.Room.Repo == nil {
-		a.printf("#%s is no longer linked to a repository\n", out.Room.Slug)
+	if out.Room.ProjectPath == "" {
+		a.printf("#%s has no project folder\n", out.Room.Slug)
 		return nil
 	}
-	a.printf("#%s is linked to %s (default branch %s)\n", out.Room.Slug, out.Room.Repo.Remote, out.Room.Repo.Branch)
+	a.printf("#%s's project folder is %s: agents with workspace or full access start and work there, when it is inside their workspace\n", out.Room.Slug, out.Room.ProjectPath)
 	return nil
 }

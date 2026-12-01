@@ -67,6 +67,31 @@ func (s *Store) SetRoomRepo(ctx context.Context, roomID string, repo *RoomRepo) 
 	})
 }
 
+// SetRoomProjectPath sets a room's project folder (0128); "" clears it.
+// The room's repository is the folder's (AdoptProjectRepo), so a new
+// folder clears it until a runner reports the new one.
+func (s *Store) SetRoomProjectPath(ctx context.Context, roomID, path string) error {
+	var cur string
+	if err := s.Pool.QueryRow(ctx, `SELECT project_path FROM rooms WHERE id = $1`, roomID).Scan(&cur); err != nil {
+		return notFound(err)
+	}
+	if cur != path {
+		if err := s.SetRoomRepo(ctx, roomID, nil); err != nil {
+			return err
+		}
+	}
+	return s.tx(ctx, func(tx pgx.Tx) error {
+		var slug, n, topic string
+		err := tx.QueryRow(ctx, `UPDATE rooms SET project_path = $2, updated_at = now()
+			WHERE id = $1 AND status = 'active' RETURNING slug, name, topic`, roomID, path).Scan(&slug, &n, &topic)
+		if err != nil {
+			return notFound(err)
+		}
+		_, err = emit(ctx, tx, roomID, "", "room.updated", map[string]any{"room": slug, "name": n, "topic": topic, "project_path": path})
+		return err
+	})
+}
+
 // GitReport is one checkout's summary as kolo sent it.
 type GitReport struct {
 	RoomID   string
@@ -269,6 +294,35 @@ func (s *Store) ClaimGitRequest(ctx context.Context, ownerID string) (*GitReques
 // OwnAgentInRoom finds, for a runner reporting git status, the active
 // room (by slug or id) and the agent (by handle or id) of ownerID in it.
 // The owner need not be in the room. ErrNotFound when any of that fails.
+// AdoptProjectRepo makes remote (with its default branch) the repository
+// of a room with a project folder (0128), when it isn't already: a runner
+// found the folder is a checkout of it. It reports the room's repository
+// after, and false for a room without a project folder.
+func (s *Store) AdoptProjectRepo(ctx context.Context, roomID, remote, branch string) (*RoomRepo, bool, error) {
+	var path string
+	var rc repoCols
+	err := s.Pool.QueryRow(ctx, `SELECT project_path, repo_remote, repo_branch, repo_name FROM rooms WHERE id = $1`, roomID).
+		Scan(&path, &rc.remote, &rc.branch, &rc.name)
+	if err != nil {
+		return nil, false, notFound(err)
+	}
+	if path == "" {
+		return rc.repo(), false, nil
+	}
+	if cur := rc.repo(); cur != nil && cur.Remote == remote && (branch == "" || cur.Branch == branch) {
+		return cur, true, nil
+	}
+	if branch == "" {
+		branch = "main"
+	}
+	repo := &RoomRepo{Remote: remote, Branch: branch}
+	if err := s.SetRoomRepo(ctx, roomID, repo); err != nil {
+		return nil, true, err
+	}
+	repo.URL = gitstatus.WebURL(remote)
+	return repo, true, nil
+}
+
 func (s *Store) OwnAgentInRoom(ctx context.Context, roomRef, agentRef, ownerID string) (roomID, agentID string, repo *RoomRepo, retired bool, err error) {
 	var rc repoCols
 	var retiredAt *time.Time

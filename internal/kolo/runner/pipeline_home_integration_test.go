@@ -40,7 +40,7 @@ func TestPipelineTwoComputers(t *testing.T) {
 		b.Do("POST", "/api/v1/rooms/"+core.Slug+"/members", map[string]string{"member": h}).Expect(t, http.StatusOK)
 	}
 	team := e.Team(brennan, core)
-	b.Do("PATCH", "/api/v1/rooms/"+core.Slug, map[string]any{"repo": "github.com/acme/demo"}).Expect(t, http.StatusOK)
+	e.LinkRepo(core.Slug, "github.com/acme/demo")
 	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"pipeline": true,
 		"duties": map[string]string{"elliot": "coder", "vera": "reviewer"}}).Expect(t, http.StatusOK)
 

@@ -286,7 +286,7 @@ func (s *Store) RoomsOnFloor(ctx context.Context, memberID, floorID string) ([]R
 		var repo repoCols
 		err := row.Scan(&r.ID, &r.Slug, &r.Name, &r.Topic, &r.OwnerID, &r.Bucket, &r.Status, &r.LastSeq, &r.BytesUsed, &r.CreatedAt, &r.Role, &r.LastReadSeq,
 			&r.AgentHops, &r.AgentBudget, &r.RouteAgentMessages, &r.AgentHopsCheck, &r.TeamID, &r.Team, &r.OpenedBy,
-			&r.RetiredAt, &r.RetiredBy, &repo.remote, &repo.branch, &repo.name)
+			&r.RetiredAt, &r.RetiredBy, &repo.remote, &repo.branch, &repo.name, &r.ProjectPath)
 		r.Unread = max(r.LastSeq-r.LastReadSeq, 0)
 		r.Repo = repo.repo()
 		return r, err

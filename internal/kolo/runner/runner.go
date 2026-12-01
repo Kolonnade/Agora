@@ -1102,9 +1102,18 @@ func (r *Runner) Handle(ctx context.Context, run *Run) {
 	}
 	start := time.Now()
 	run.baseSeq = r.lastSeq(rctx, run)
-	if run.Repo != nil && !r.GitOff {
-		run.repoDir = r.CheckoutFor(run.Agent.Handle, run.Repo.Remote)
-		r.goGit(func(gctx context.Context) { r.RelayGit(gctx, run.Room, run.Agent, run.Repo, false) })
+	if !r.GitOff {
+		// A room's project folder that is a git checkout is the room's
+		// repository (0128), until Agora has it from a report.
+		if run.Repo == nil || run.Repo.Remote == "" {
+			if f := r.roomFolder(run.Room, run.Agent.Handle); f != "" {
+				run.Repo = folderRepo(rctx, f)
+			}
+		}
+		if run.Repo != nil {
+			run.repoDir = r.roomCheckout(run.Room, run.Agent.Handle, run.Repo.Remote)
+			r.goGit(func(gctx context.Context) { r.RelayGit(gctx, run.Room, run.Agent, run.Repo, false) })
+		}
 	}
 	out, err := r.Execute(rctx, run)
 	lock.Unlock()
@@ -1255,9 +1264,16 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		}
 	}
 	run.ws = ws
+	// A room with a project folder: the run starts and works there (0128).
+	if dir, why := r.projectDir(run, ws); dir != "" {
+		run.projectDir, run.startDir = dir, dir
+	} else if why != "" {
+		run.projectNote = why
+		r.logf("run %s: not starting in #%s's project folder %s: %s", short(run.ID), run.Room.Slug, run.Room.ProjectPath, why)
+	}
 	// Any other run in a room linked to a repository starts in the agent's
 	// own worktree of it, never in the owner's checkout (0116).
-	if checkout := chatStartDir(run, ws.Dir); checkout != "" {
+	if checkout := chatStartDir(run, ws.Dir); run.startDir == "" && checkout != "" {
 		if wt, err := r.chatWorktree(ctx, run, checkout, work); err != nil {
 			r.logf("run %s: no worktree of %s: %v; starting in the workspace", short(run.ID), checkout, err)
 		} else {
@@ -2048,6 +2064,11 @@ func (r *Runner) ownerCheckouts(run *Run, ws *Workspace) []string {
 		if d == "" || d == root || !within(d, root) || slices.Contains(out, d) {
 			continue
 		}
+		// The room's project folder, and checkouts inside it, are the
+		// run's to work in (0128).
+		if p := run.projectDir; p != "" && (d == p || within(d, p)) {
+			continue
+		}
 		out = append(out, d)
 	}
 	slices.Sort(out)
@@ -2260,7 +2281,7 @@ func sessionFingerprint(run *Run) string {
 // the CLI loads the repository's AGENTS.md or CLAUDE.md. A task worktree
 // run already starts in its worktree. "" starts in the workspace.
 func chatStartDir(run *Run, ws string) string {
-	if run.worktree != "" || run.repoDir == "" || ws == "" {
+	if run.worktree != "" || run.projectDir != "" || run.repoDir == "" || ws == "" {
 		return ""
 	}
 	real := func(p string) string {
@@ -2278,4 +2299,35 @@ func chatStartDir(run *Run, ws string) string {
 		return ""
 	}
 	return dir
+}
+
+// projectDir is the room's project folder a run starts and works in
+// (0128), or "" with why not ("" for both when the room has none). The
+// runner keeps its sandbox: the folder must be inside the agent's
+// workspace on this computer, so a room's setting never opens another
+// folder. Chat-access runs and pipeline task worktrees don't use it.
+func (r *Runner) projectDir(run *Run, ws *Workspace) (string, string) {
+	p := strings.TrimSpace(run.Room.ProjectPath)
+	switch {
+	case p == "":
+		return "", ""
+	case run.worktree != "":
+		return "", "" // a pipeline coder works in its task's worktree
+	case run.access() == AccessChat:
+		return "", "@" + run.Agent.Handle + " has chat access, which has no folder"
+	case ws == nil || !ws.Shared:
+		return "", "this runner has no --workspace for @" + run.Agent.Handle
+	}
+	dir := realPath(ExpandHome(p, r.Home))
+	if dir == "" {
+		return "", "it isn't on this computer"
+	}
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return "", "it isn't a folder on this computer"
+	}
+	root := realPath(ws.Dir)
+	if root == "" || (dir != root && !within(dir, root)) {
+		return "", "it is outside @" + run.Agent.Handle + "'s workspace " + ws.Dir
+	}
+	return dir, ""
 }

@@ -166,19 +166,19 @@ func TestCheckKolo(t *testing.T) {
 		}
 	})
 	for line, bad := range map[string]bool{
-		"config set --runner-pipeline":           false,
-		"config set --runner-pipeline true":      true,
-		"config set --runner-concurrency 5":      false,
-		"config set --runner-nonsense 5":         true,
-		"broker allow ~/Developer/app":           false,
-		"broker approve":                         true,
-		"frobnicate --now":                       true,
-		"task issues --team app --state f":       false,
-		"room set dev --repo github.com/you/app": false,
-		"room set dev --remote x":                true,
-		"--profile me team roster app":           false,
-		"runner reload":                          false,
-		"runner: reload: starting":               false,
+		"config set --runner-pipeline":        false,
+		"config set --runner-pipeline true":   true,
+		"config set --runner-concurrency 5":   false,
+		"config set --runner-nonsense 5":      true,
+		"broker allow ~/Developer/app":        false,
+		"broker approve":                      true,
+		"frobnicate --now":                    true,
+		"task issues --team app --state f":    false,
+		"room set dev --path ~/Developer/app": false,
+		"room set dev --remote x":             true,
+		"--profile me team roster app":        false,
+		"runner reload":                       false,
+		"runner: reload: starting":            false,
 	} {
 		if got := checkKolo(strings.Fields(line), bools); (got != "") != bad {
 			t.Errorf("kolo %s: %q, want bad=%v", line, got, bad)

@@ -56,7 +56,7 @@ func (u *UI) gitPage(w http.ResponseWriter, r *http.Request, v *viewer) {
 		return
 	}
 	base := roomURL(rc.Room.Slug)
-	d := &gitPageData{Repo: rc.Room.Repo, RefreshAction: base + "/git/refresh", SettingsURL: base + "/settings#s-repo", IsOwner: rc.View.IsOwner,
+	d := &gitPageData{Repo: rc.Room.Repo, RefreshAction: base + "/git/refresh", SettingsURL: base + "/settings#s-project", IsOwner: rc.View.IsOwner,
 		StaleAfter: plural(int64(api.GitStaleAfter/time.Minute), "minute", "minutes")}
 	if rc.Room.Repo != nil {
 		snaps, err := u.st.GitSnapshots(ctx, rc.Room.ID, rc.Room.Repo.Remote)
@@ -162,8 +162,6 @@ func gitNotice(r *http.Request) *notice {
 			return &notice{Kind: "success", Title: "Refresh asked.", Text: "No runner needed asking just now (one was asked within the last minute, or no agent here has a runner). The cards update as reports arrive."}
 		}
 		return &notice{Kind: "success", Title: "Refresh asked.", Text: "The runners of this room's agents report within seconds, without starting a model. The cards update as reports arrive."}
-	case "repo":
-		return &notice{Kind: "success", Title: "Repository saved."}
 	}
 	return nil
 }
@@ -182,40 +180,35 @@ func (u *UI) refreshGit(w http.ResponseWriter, r *http.Request, v *viewer) {
 	http.Redirect(w, r, roomURL(r.PathValue("room"))+"/git?done=refresh&asked="+strconv.Itoa(out.Requested), http.StatusSeeOther)
 }
 
-// updateRoomRepo saves the Repository card of the room's settings: a
-// remote (blank unlinks), a default branch and a display name.
-func (u *UI) updateRoomRepo(w http.ResponseWriter, r *http.Request, v *viewer) {
-	remote := strings.TrimSpace(r.PostFormValue("remote"))
-	branch := strings.TrimSpace(r.PostFormValue("branch"))
-	name := strings.TrimSpace(r.PostFormValue("repo_name"))
-	var repo any
-	if remote != "" && r.PostFormValue("action") != "unlink" {
-		repo = map[string]string{"remote": remote, "branch": branch, "name": name}
+// updateRoomPath saves the Project folder card of the room's settings
+// (0128): a folder on the owner's computers; blank, or Clear, clears it.
+func (u *UI) updateRoomPath(w http.ResponseWriter, r *http.Request, v *viewer) {
+	p := strings.TrimSpace(r.PostFormValue("project_path"))
+	if r.PostFormValue("action") == "clear" {
+		p = ""
 	}
-	res := u.apiCall(r, "PATCH", u.roomPath(r), map[string]any{"repo": repo})
+	res := u.apiCall(r, "PATCH", u.roomPath(r), map[string]any{"project_path": p})
 	if !res.OK() {
 		if res.Status == http.StatusNotFound || res.Status == http.StatusForbidden {
 			u.apiFailure(w, r, res)
 			return
 		}
-		u.renderSettings(w, r, v, http.StatusUnprocessableEntity, &settingsData{RepoRemote: remote, RepoBranch: branch, RepoName: name,
-			RepoError: strings.TrimPrefix(res.Message(), "repo.")})
+		u.renderSettings(w, r, v, http.StatusUnprocessableEntity, &settingsData{ProjectPath: p, PathError: res.Message()})
 		return
 	}
-	dest := roomURL(r.PathValue("room")) + "/settings?done=saved#s-repo"
-	if repo != nil {
-		dest = roomURL(r.PathValue("room")) + "/git?done=repo"
-	}
-	http.Redirect(w, r, dest, http.StatusSeeOther)
+	http.Redirect(w, r, roomURL(r.PathValue("room"))+"/settings?done=saved#s-project", http.StatusSeeOther)
 }
 
-// repoSettings fills the Repository card from the room, unless the form is
-// being shown again with an error.
+// repoSettings fills the Project folder card from the room, unless the form
+// is being shown again with an error. The repository, when the folder is a
+// git checkout, is what the runners reported (0128).
 func repoSettings(d *settingsData, rm store.Room) {
-	if d.RepoError != "" || rm.Repo == nil {
-		return
+	if d.PathError == "" {
+		d.ProjectPath = rm.ProjectPath
 	}
-	d.RepoRemote, d.RepoBranch, d.RepoName, d.RepoURL = rm.Repo.Remote, rm.Repo.Branch, rm.Repo.Name, rm.Repo.URL
-	d.HasRepo = true
-	d.GitURL = roomURL(rm.Slug) + "/git"
+	if rm.Repo != nil {
+		d.RepoRemote, d.RepoBranch, d.RepoURL = rm.Repo.Remote, rm.Repo.Branch, rm.Repo.URL
+		d.HasRepo = true
+		d.GitURL = roomURL(rm.Slug) + "/git"
+	}
 }

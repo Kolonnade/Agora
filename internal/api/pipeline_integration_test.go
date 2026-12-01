@@ -37,7 +37,7 @@ func newPipeEnv(t *testing.T) *pipeEnv {
 		b.Do("POST", "/api/v1/rooms/"+core.Slug+"/members", map[string]string{"member": h}).Expect(t, http.StatusOK)
 	}
 	team := e.Team(brennan, core)
-	b.Do("PATCH", "/api/v1/rooms/"+core.Slug, map[string]any{"repo": "https://github.com/acme/demo.git"}).Expect(t, http.StatusOK)
+	e.LinkRepo(core.Slug, "https://github.com/acme/demo.git")
 	var out struct {
 		Team   store.Team        `json:"team"`
 		Duties map[string]string `json:"duties"`

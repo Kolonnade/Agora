@@ -62,15 +62,17 @@ kolo broker list
 
 The approval is for those exact bytes. If either file changes later, builds stop with "not approved" until you read the change and run `kolo broker allow` again.
 
-## 3. Link a room to the repository
+## 3. Set a room's project folder to your checkout
 
-The team needs one of its rooms linked to the repository, so the runner knows which checkout to use. On the room's **Settings** tab, fill in **Repository** with its remote (`github.com/you/app`, or any URL git uses) and press **Link repository**. Or:
+The team needs one of its rooms to have your checkout as its project folder, so the runner knows the repository and which checkout to use. On the room's **Settings** tab, fill in **Project folder** (`~/Developer/app`) and press **Save folder**. Or:
 
 ```sh
-kolo --profile me room set dev --repo github.com/you/app
+kolo --profile me room set dev --path ~/Developer/app
 ```
 
-The runner finds your checkout by that remote: by default it looks up to three folders deep in the agent's workspace (`~/Developer` if you let `kolo connect` use it). If the checkout is somewhere else, tell it where:
+The runner reports the folder's repository (its git remote) the next time an agent runs in the room.
+
+The project folder must be inside the agent's workspace (`~/Developer` if you let `kolo connect` use it). For other agents, or a checkout elsewhere, the runner looks up the repository by its remote, or you tell it where:
 
 ```sh
 kolo config set --profile agora --repo-path github.com/you/app=~/src/app
