@@ -172,6 +172,33 @@ func TestSchedules(t *testing.T) {
 	if missed != 2 {
 		t.Fatalf("want 2 missed slots, got %d: %+v", missed, h.History)
 	}
+	// A runner turned away from the slot (here the Pi, without the agent's
+	// runtime) explains a missed slot; it is not an outcome of its own
+	// (0133).
+	var missedAt time.Time
+	for _, f := range h.History {
+		if f.Status == "missed" {
+			missedAt = f.SlotAt
+			break
+		}
+	}
+	if _, err := e.Pool.Exec(ctx, `INSERT INTO schedule_fires (schedule_id, slot_at, runner, error) VALUES ($1, $2, 'pi', 'turned away: this runner''s last heartbeat didn''t report claude, @elliot''s runtime')`, sc.ID, missedAt); err != nil {
+		t.Fatal(err)
+	}
+	h = schedHistory{}
+	b.Do("GET", "/api/v1/schedules/"+sc.ID+"/history", nil).Expect(t, http.StatusOK).JSON(t, &h)
+	explained := false
+	for _, f := range h.History {
+		if strings.HasPrefix(f.Error, "turned away") {
+			t.Errorf("turned-away fire listed on its own: %+v", f)
+		}
+		if f.Status == "missed" && f.SlotAt.Equal(missedAt) && strings.Contains(f.Error, "fired, but no runner could run it: pi: this runner's last heartbeat didn't report claude") {
+			explained = true
+		}
+	}
+	if !explained {
+		t.Fatalf("missed slot not explained: %+v", h.History)
+	}
 
 	// Paused: no run, and the slot isn't taken.
 	b.Do("PATCH", "/api/v1/schedules/"+sc.ID, map[string]any{"enabled": false}).Expect(t, http.StatusOK)

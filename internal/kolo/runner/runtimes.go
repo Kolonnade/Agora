@@ -108,6 +108,9 @@ func (d *Detector) Get(ctx context.Context) map[string]RuntimeInfo {
 		return c
 	}
 	d.mu.Unlock()
+	d.mu.Lock()
+	prev := d.cache
+	d.mu.Unlock()
 	out := map[string]RuntimeInfo{}
 	for _, rt := range AllRuntimes {
 		if d.Only != nil && !slices.Contains(d.Only, rt) {
@@ -115,12 +118,30 @@ func (d *Detector) Get(ctx context.Context) map[string]RuntimeInfo {
 		}
 		if info, ok := d.detect(ctx, rt); ok {
 			out[rt] = info
+		} else if old, had := prev[rt]; had && stillInstalled(d.Bin(rt)) {
+			// Its CLI is still installed but didn't answer --version in
+			// time (a busy or waking computer): keep what was known, so
+			// the runner doesn't report it gone and turn its agents away
+			// (0133). A CLI that is gone is dropped.
+			out[rt] = old
+			if d.Logf != nil {
+				d.Logf("runtimes: %s --version didn't answer; still reporting %s %s", rt, rt, old.Version)
+			}
 		}
 	}
 	d.mu.Lock()
 	d.cache, d.at = out, time.Now()
 	d.mu.Unlock()
 	return out
+}
+
+// stillInstalled reports whether bin is an executable file.
+func stillInstalled(bin string) bool {
+	if bin == "" {
+		return false
+	}
+	fi, err := os.Stat(bin)
+	return err == nil && !fi.IsDir() && fi.Mode()&0o111 != 0
 }
 
 // Names lists the detected runtimes in a stable order.

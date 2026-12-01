@@ -2,10 +2,13 @@ package runner
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseVersion(t *testing.T) {
@@ -97,5 +100,34 @@ func TestDetectorFindsInstallDirs(t *testing.T) {
 	}
 	if got := d.Bin(OpenCode); got != "" {
 		t.Errorf("a file that isn't executable was found: %q", got)
+	}
+}
+
+// A CLI that is still installed but doesn't answer --version (a busy or
+// waking computer) keeps its last detection; a CLI that is gone is
+// dropped (0133).
+func TestDetectorKeepsRuntimeThatDidNotAnswer(t *testing.T) {
+	bin := t.TempDir()
+	home := t.TempDir()
+	script(t, bin, "claude", `echo "2.1.329 (Claude Code)"`)
+	script(t, bin, "codex", `echo "codex-cli 0.167.2"`)
+	var logged []string
+	d := &Detector{Home: home, Env: []string{"PATH=/usr/bin:/bin"}, Only: []string{Claude, Codex}, TTL: time.Nanosecond,
+		Bins: map[string]string{Claude: filepath.Join(bin, "claude"), Codex: filepath.Join(bin, "codex")},
+		Logf: func(f string, a ...any) { logged = append(logged, fmt.Sprintf(f, a...)) }}
+	if n := Names(d.Get(context.Background())); !slices.Equal(n, []string{Claude, Codex}) {
+		t.Fatalf("first: %q", n)
+	}
+	script(t, bin, "codex", `exit 1`)
+	os.Remove(filepath.Join(bin, "claude"))
+	got := d.Get(context.Background())
+	if _, ok := got[Claude]; ok {
+		t.Error("claude is gone but still reported")
+	}
+	if got[Codex].Version != "0.167.2" {
+		t.Errorf("codex dropped: %+v", got)
+	}
+	if len(logged) != 1 || !strings.Contains(logged[0], "codex --version didn't answer") {
+		t.Errorf("logged %q", logged)
 	}
 }

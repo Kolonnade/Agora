@@ -32,6 +32,10 @@ const ScheduleLabel = "scheduled"
 // since changed) is refused: no catch-up (0126).
 const ScheduleSlack = 3 * time.Minute
 
+// turnedAwayPrefix marks a fire a runner made that was turned away (pinned
+// elsewhere, runtime not reported): kept to explain a missed slot.
+const turnedAwayPrefix = "turned away: "
+
 // MaxSchedulesPerAgent bounds an agent's schedules.
 const MaxSchedulesPerAgent = 20
 
@@ -459,7 +463,7 @@ func (s *Store) fillSchedules(ctx context.Context, xs []Schedule, now time.Time)
 		return nil
 	}
 	rows, err := s.Pool.Query(ctx, `SELECT DISTINCT ON (f.schedule_id) f.schedule_id::text, `+fireCols+fireFrom+`
-		WHERE f.schedule_id = ANY($1::uuid[]) ORDER BY f.schedule_id, f.slot_at DESC, f.created_at DESC`, ids)
+		WHERE f.schedule_id = ANY($1::uuid[]) AND f.error NOT LIKE '`+turnedAwayPrefix+`%' ORDER BY f.schedule_id, f.slot_at DESC, f.created_at DESC`, ids)
 	if err != nil {
 		return err
 	}
@@ -534,11 +538,19 @@ func (s *Store) ScheduleHistory(ctx context.Context, x Schedule, since, now time
 	if err != nil {
 		return nil, err
 	}
+	// A runner turned away is not the slot's outcome: it only explains a
+	// slot nobody ran (0133).
 	seen := map[int64]bool{}
+	turned := map[int64][]string{}
+	var out []ScheduleFire
 	for _, f := range fires {
+		if why, ok := strings.CutPrefix(f.Error, turnedAwayPrefix); ok {
+			turned[f.SlotAt.Unix()] = append(turned[f.SlotAt.Unix()], orStr(f.Runner, "a runner")+": "+why)
+			continue
+		}
 		seen[f.SlotAt.Unix()] = true
+		out = append(out, f)
 	}
-	out := fires
 	// Missed slots: from when it last became active (or since) until now
 	// less the slack; while paused, until it was paused.
 	from := since
@@ -557,7 +569,12 @@ func (s *Store) ScheduleHistory(ctx context.Context, x Schedule, since, now time
 				break
 			}
 			if !seen[t.Unix()] {
-				out = append(out, ScheduleFire{SlotAt: t, Status: "missed", Error: "no runner fired it: every runner was off, asleep or offline"})
+				why := "no runner fired it: every runner was off, asleep or offline"
+				if ts := turned[t.Unix()]; len(ts) > 0 {
+					slices.Sort(ts)
+					why = "fired, but no runner could run it: " + strings.Join(ts, "; ")
+				}
+				out = append(out, ScheduleFire{SlotAt: t, Status: "missed", Error: why})
 			}
 			at = t
 		}
@@ -707,19 +724,26 @@ func (s *Store) FireSchedule(ctx context.Context, id, runnerKeyID, ownerID strin
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
+		turnAway := func(reason string) error {
+			// Kept once per runner and slot, so a slot nobody ran says
+			// which runners fired it and why they were turned away (0133).
+			d = FireDecision{SlotAt: slot, Reason: reason}
+			_, err := tx.Exec(ctx, `INSERT INTO schedule_fires (schedule_id, slot_at, runner_key_id, runner, error)
+				SELECT $1, $2, $3, $4, $5 WHERE NOT EXISTS (SELECT 1 FROM schedule_fires WHERE schedule_id = $1 AND slot_at = $2 AND runner_key_id = $3)`,
+				id, slot, runnerKeyID, runner, turnedAwayPrefix+reason)
+			return err
+		}
 		if pin != nil && *pin != runnerKeyID {
-			d = FireDecision{SlotAt: slot, Reason: "@" + handle + " is pinned to another runner"}
-			return nil
+			return turnAway("@" + handle + " is pinned to another runner")
 		}
 		if !hasRuntime {
-			d = FireDecision{SlotAt: slot, Reason: "this runner does not run " + runtime + ", @" + handle + "'s runtime"}
-			return nil
+			return turnAway("this runner's last heartbeat didn't report " + runtime + ", @" + handle + "'s runtime")
 		}
 		if !canRun {
 			// Recorded once per slot, so the history says why nothing ran.
 			msg := "refused: @" + handle + " can no longer run in #" + slug
 			_, err := tx.Exec(ctx, `INSERT INTO schedule_fires (schedule_id, slot_at, runner_key_id, runner, error)
-				SELECT $1, $2, $3, $4, $5 WHERE NOT EXISTS (SELECT 1 FROM schedule_fires WHERE schedule_id = $1 AND slot_at = $2)`,
+				SELECT $1, $2, $3, $4, $5 WHERE NOT EXISTS (SELECT 1 FROM schedule_fires WHERE schedule_id = $1 AND slot_at = $2 AND error NOT LIKE '`+turnedAwayPrefix+`%')`,
 				id, slot, runnerKeyID, runner, msg)
 			d = FireDecision{SlotAt: slot, Reason: strings.TrimPrefix(msg, "refused: ")}
 			return err
