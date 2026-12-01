@@ -819,7 +819,7 @@ On Linux, `--print-systemd` prints a systemd user unit, `kolo-runner.service`. `
 | `--concurrency` | 3 | Most runs at once. An agent never runs two at a time. |
 | `--budget` | 60m | The time agents are told they have for a run. The prompt asks them to call `report_progress` about every 5 minutes and to wrap up near the budget; reaching it stops nothing ([progress, budget and stall](hosted-agents.md#progress-budget-and-stall)) |
 | `--agent-budget HANDLE=DURATION` | | One agent's `--budget` (repeatable), e.g. a short one for a chat agent: `--agent-budget fizz=15m` |
-| `--stall` | 15m | Stop a run that shows no progress for this long: no event on the CLI's output (a tool call, a message, a thinking block) and no `report_progress` call. Its thread gets a notice with its last report. |
+| `--stall` | 15m | Stop a run that shows no progress for this long: no event on the CLI's output (a tool call, a message, a thinking block) and no `report_progress` call. Its thread gets a notice with its last report. A run caught in a tool-call loop is stopped sooner, whatever this says ([loops](hosted-agents.md)). |
 | `--timeout` | 3h | A cost backstop: stop any run (and everything it started) after this long, even one making progress. 0 means 24h. A `--runner-timeout` you saved before keeps its value. |
 | `--drain-timeout` | `--timeout` | On a [reload](#reloading-the-runner), stop the old worker's runs still going after this long (until then a draining run is stopped only if it stalls) |
 | `--runtime` | all found | Offer only these runtimes, e.g. `--runtime claude,codex` |

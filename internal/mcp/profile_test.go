@@ -82,6 +82,23 @@ func TestToolProfileAndFallback(t *testing.T) {
 	if res := call(t, cs, "agora_call", map[string]any{"tool": "create_artifact", "arguments": map[string]any{"title": "x"}}); !res.IsError {
 		t.Errorf("missing files accepted: %s", text(res, 0))
 	}
+	// 0130: models that can't send a nested object pass the parameters
+	// next to tool, or arguments as a JSON string.
+	flat := call(t, cs, "agora_call", map[string]any{"tool": "create_artifact", "title": "Flat", "room": rm.Slug, "files": []map[string]any{{"path": "index.html", "content": "<h1>flat</h1>"}}})
+	if flat.IsError || !strings.Contains(text(flat, 0), "/a/") {
+		t.Errorf("flat create_artifact: %s", text(flat, 0))
+	}
+	str := call(t, cs, "agora_call", map[string]any{"tool": "create_artifact", "arguments": `{"title":"Str","room":"` + rm.Slug + `","files":[{"path":"index.html","content":"<p>s</p>"}]}`})
+	if str.IsError || !strings.Contains(text(str, 0), "/a/") {
+		t.Errorf("string arguments: %s", text(str, 0))
+	}
+	// A wrong call says how to make it right.
+	if res := call(t, cs, "agora_call", map[string]any{"tool": "create_artifact"}); !res.IsError || !strings.Contains(text(res, 0), "Pass create_artifact's parameters in arguments") || !strings.Contains(text(res, 0), `"files"`) {
+		t.Errorf("hint: %s", text(res, 0))
+	}
+	if res := call(t, cs, "agora_call", map[string]any{"arguments": map[string]any{}}); !res.IsError || !strings.Contains(text(res, 0), "needs tool") {
+		t.Errorf("no tool: %s", text(res, 0))
+	}
 	// Scope parity: what the key can't call directly it can't call here.
 	for _, tool := range []string{"create_agent", "get_prefs", "no_such_tool"} {
 		if res := call(t, cs, "agora_call", map[string]any{"tool": tool, "arguments": map[string]any{}}); !res.IsError {

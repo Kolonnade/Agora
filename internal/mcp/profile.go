@@ -129,17 +129,13 @@ type agoraReadIn struct {
 	Tool string `json:"tool,omitempty" jsonschema:"a tool's name: its description and parameters. Omit for the list"`
 }
 
-type agoraCallIn struct {
-	Tool      string         `json:"tool" jsonschema:"the tool's name, from agora_read"`
-	Arguments map[string]any `json:"arguments,omitempty" jsonschema:"its arguments"`
-}
-
 // AgoraReadDescription and AgoraCallDescription are the fallback tools'
 // descriptions.
 const (
 	AgoraReadDescription = "Agora has more tools than are listed here (artifacts, agents and models, usage, preferences, room administration and more). " +
 		"Call agora_read with no arguments for the list, or with tool for one tool's description and parameters; then run it with agora_call."
-	AgoraCallDescription = "Run one of Agora's tools that isn't listed here (see agora_read) with its arguments. The same scopes and checks apply."
+	AgoraCallDescription = "Run one of Agora's tools not listed here (see agora_read), with the same scopes and checks. " +
+		`E.g. {"tool": "get_agent", "arguments": {"agent": "elliot"}} or {"tool": "get_agent", "agent": "elliot"}.`
 )
 
 // addFallback adds agora_read and agora_call for rest, the tools the
@@ -162,18 +158,87 @@ func addFallback(srv *sdk.Server, c Caller, rest []toolDef, listed map[string]bo
 			b, _ := json.MarshalIndent(map[string]any{"name": t.Name, "description": t.Summary, "inputSchema": t.schema()}, "", "  ")
 			return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: string(b)}}}, nil, nil
 		})
-	sdk.AddTool(srv, &sdk.Tool{Name: "agora_call", Description: AgoraCallDescription},
-		func(ctx context.Context, req *sdk.CallToolRequest, in agoraCallIn) (*sdk.CallToolResult, any, error) {
-			t, ok := byName[strings.TrimSpace(in.Tool)]
-			if !ok {
-				return toolError(unknownTool(in.Tool, listed)), nil, nil
-			}
-			args, err := json.Marshal(in.Arguments)
+	// agora_call takes its own input schema and no SDK validation, so a
+	// model whose tool calls drop a nested object (DeepSeek through
+	// OpenRouter sent only {"tool": ...}, 170 times, 0130) can still pass
+	// the parameters next to tool, or arguments as a JSON string.
+	srv.AddTool(&sdk.Tool{Name: "agora_call", Description: AgoraCallDescription, InputSchema: agoraCallSchema},
+		func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+			name, args, err := agoraCallArgs(req.Params.Arguments)
 			if err != nil {
-				return toolError(err.Error()), nil, nil
+				return toolError(err.Error()), nil
 			}
-			return t.invoke(ctx, c, authFrom(req), args), nil, nil
+			t, ok := byName[name]
+			if !ok {
+				return toolError(unknownTool(name, listed)), nil
+			}
+			res := t.invoke(ctx, c, authFrom(req), args)
+			if res != nil && res.IsError {
+				res = withCallHint(res, t)
+			}
+			return res, nil
 		})
+}
+
+var agoraCallSchema = json.RawMessage(`{"type":"object","properties":{` +
+	`"tool":{"type":"string","description":"the tool's name, from agora_read"},` +
+	`"arguments":{"type":"object","description":"the tool's parameters"}},` +
+	`"required":["tool"],"additionalProperties":true}`)
+
+// agoraCallArgs reads agora_call's input: the tool's name and its
+// arguments, given as an object, as a JSON string, or as the other
+// top-level fields. Fields in arguments win over top-level ones.
+func agoraCallArgs(raw json.RawMessage) (string, json.RawMessage, error) {
+	var in map[string]json.RawMessage
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return "", nil, fmt.Errorf("agora_call takes a JSON object: %v", err)
+		}
+	}
+	var name string
+	if err := json.Unmarshal(in["tool"], &name); err != nil || strings.TrimSpace(name) == "" {
+		return "", nil, fmt.Errorf(`agora_call needs tool, the name of the tool to run, e.g. {"tool": "get_agent", "arguments": {"agent": "elliot"}}`)
+	}
+	args := map[string]json.RawMessage{}
+	for k, v := range in {
+		if k != "tool" && k != "arguments" {
+			args[k] = v
+		}
+	}
+	if a := in["arguments"]; len(a) > 0 && string(a) != "null" {
+		var nested map[string]json.RawMessage
+		if err := json.Unmarshal(a, &nested); err != nil {
+			// A JSON string holding the object.
+			var s string
+			if json.Unmarshal(a, &s) != nil || json.Unmarshal([]byte(s), &nested) != nil {
+				return "", nil, fmt.Errorf("arguments must be an object of %s's parameters", name)
+			}
+		}
+		for k, v := range nested {
+			args[k] = v
+		}
+	}
+	b, _ := json.Marshal(args)
+	return strings.TrimSpace(name), b, nil
+}
+
+// withCallHint adds to a failed agora_call the tool's parameters and how
+// to pass them, so a model that called it wrongly can see the fix rather
+// than retry the same call.
+func withCallHint(res *sdk.CallToolResult, t toolDef) *sdk.CallToolResult {
+	msg := ""
+	if len(res.Content) > 0 {
+		if tc, ok := res.Content[0].(*sdk.TextContent); ok {
+			msg = tc.Text
+		}
+	}
+	if !strings.Contains(msg, "invalid arguments") && !strings.Contains(msg, "arguments must") {
+		return res
+	}
+	schema, _ := json.Marshal(t.schema())
+	hint := fmt.Sprintf("%s\nPass %s's parameters in arguments, e.g. {\"tool\": %q, \"arguments\": {...}}, or next to tool. Its input schema: %s",
+		msg, t.Name, t.Name, schema)
+	return toolError(hint)
 }
 
 func unknownTool(name string, listed map[string]bool) string {

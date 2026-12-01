@@ -1452,6 +1452,13 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		if errors.Is(runErr, errStalled) {
 			return nil, runErr
 		}
+		if errors.Is(runErr, errLooping) {
+			// The session now holds the loop, and a resumed model tends to
+			// repeat it: the next run starts a new one (0130).
+			_ = r.state.Forget(agentKey, roomKey)
+			r.logf("run %s: %v", short(run.ID), runErr)
+			return nil, runErr
+		}
 		if ctx.Err() != nil {
 			if errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
 				return nil, fmt.Errorf("timed out after %s", r.Timeout)
@@ -1635,7 +1642,11 @@ func (r *Runner) runCLI(ctx context.Context, inv *Invocation, env []string, run 
 	if run.Agent.Runtime == Claude {
 		liveUsage = &claudeLiveUsage{}
 	}
+	guard := newLoopGuard(run.Agent.Runtime)
 	out.onLine = func(line []byte) {
+		if err := guard.Feed(line); err != nil {
+			stop(err)
+		}
 		if run.steps != nil {
 			if st := extractor.Feed(line); len(st) > 0 {
 				run.steps.Push(st...)
@@ -1653,7 +1664,7 @@ func (r *Runner) runCLI(ctx context.Context, inv *Invocation, env []string, run 
 	cmd.Cancel = func() error { return killGroup(cmd, syscall.SIGTERM) }
 	cmd.WaitDelay = 5 * time.Second
 	err = cmd.Run()
-	if cause := context.Cause(rctx); errors.Is(cause, errStalled) && ctx.Err() == nil {
+	if cause := context.Cause(rctx); (errors.Is(cause, errStalled) || errors.Is(cause, errLooping)) && ctx.Err() == nil {
 		err = cause
 	} else if rctx.Err() != nil && ctx.Err() == nil {
 		err = context.DeadlineExceeded
