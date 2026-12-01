@@ -57,8 +57,10 @@ func toolTokens(t *testing.T, tl *sdk.Tool) int {
 // ToolBudget is the most a full-scope key's tool list may cost, in tokens
 // (chars / 4 of the compact JSON, as a client receives it). It was about
 // 15,400 before 0117's trim and 12,450 after. Raise it only on purpose:
-// every model turn of every run pays for it.
-const ToolBudget = 12600
+// every model turn of every run pays for it. 0126 raised it by 100 for
+// list_schedules (about 85 tokens), which is in the manager profile: hosted
+// runs on the chat and work profiles don't pay for it.
+const ToolBudget = 12700
 
 func TestToolListBudget(t *testing.T) {
 	tools := listedTools(t, allScopes())

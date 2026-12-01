@@ -685,6 +685,10 @@ type Run struct {
 	EndAction string `json:"end_action,omitempty"`
 	EndReason string `json:"end_reason,omitempty"`
 	EndBy     string `json:"end_by,omitempty"`
+	// ScheduleID and Schedule are the schedule that fired a run with
+	// reason "schedule" (0126), and its name.
+	ScheduleID string `json:"schedule_id,omitempty"`
+	Schedule   string `json:"schedule,omitempty"`
 	// Usage is what the run used, as kolo reported it (0097); nil when it
 	// reported none. Only the agent's owner sees it.
 	Usage *RunUsage `json:"usage,omitempty"`
@@ -693,7 +697,8 @@ type Run struct {
 }
 
 const runCols = `x.id, x.agent_id, m.handle, x.room_id, r.slug, x.message_id, x.thread_id, x.reason, x.status, x.attempts,
-	x.reply_message_id, x.error, x.created_at, x.started_at, x.finished_at, x.next_step, x.end_action, x.end_reason, x.end_by, ` + usageCols
+	x.reply_message_id, x.error, x.created_at, x.started_at, x.finished_at, x.next_step, x.end_action, x.end_reason, x.end_by,
+	COALESCE(x.schedule_id::text, ''), COALESCE((SELECT sc.name FROM agent_schedules sc WHERE sc.id = x.schedule_id), ''), ` + usageCols
 
 const runFrom = ` FROM agent_runs x JOIN members m ON m.id = x.agent_id JOIN rooms r ON r.id = x.room_id`
 
@@ -708,7 +713,7 @@ func scanRun(row pgx.Row) (Run, error) {
 func (x *Run) dest(more ...any) []any {
 	x.usageScan = &usageScan{}
 	d := append([]any{&x.ID, &x.AgentID, &x.AgentHandle, &x.RoomID, &x.Room, &x.MessageID, &x.ThreadID, &x.Reason, &x.Status, &x.Attempts,
-		&x.ReplyMessageID, &x.Error, &x.CreatedAt, &x.StartedAt, &x.FinishedAt, &x.NextStep, &x.EndAction, &x.EndReason, &x.EndBy},
+		&x.ReplyMessageID, &x.Error, &x.CreatedAt, &x.StartedAt, &x.FinishedAt, &x.NextStep, &x.EndAction, &x.EndReason, &x.EndBy, &x.ScheduleID, &x.Schedule},
 		x.usageScan.dest()...)
 	return append(d, more...)
 }
@@ -784,21 +789,24 @@ func insertTaskRun(ctx context.Context, tx pgx.Tx, agentID, roomID, msgID, threa
 // say it will answer when the runner reconnects.
 func emitRun(ctx context.Context, q querier, runID string) error {
 	var (
-		roomID, slug, status, errText, agentID, handle, name, avatar, reason, ownerID string
-		thread, msg                                                                   *string
-		online                                                                        bool
+		roomID, slug, status, errText, agentID, handle, name, avatar, reason, ownerID, schedule string
+		thread, msg                                                                             *string
+		online                                                                                  bool
 	)
 	err := q.QueryRow(ctx, `SELECT x.room_id, r.slug, x.status, x.error, x.thread_id, x.message_id, x.reason, m.id, m.handle, m.name, `+avatarExpr("m")+`, m.owner_id::text,
-		`+runnerOnlineSQL("m.owner_id", "g.runtime", "g.runner_key_id")+`
+		`+runnerOnlineSQL("m.owner_id", "g.runtime", "g.runner_key_id")+`,
+		COALESCE((SELECT sc.name FROM agent_schedules sc WHERE sc.id = x.schedule_id), '')
 		FROM agent_runs x JOIN rooms r ON r.id = x.room_id JOIN members m ON m.id = x.agent_id JOIN agents g ON g.member_id = m.id
 		WHERE x.id = $1`, runID).
-		Scan(&roomID, &slug, &status, &errText, &thread, &msg, &reason, &agentID, &handle, &name, &avatar, &ownerID, &online)
+		Scan(&roomID, &slug, &status, &errText, &thread, &msg, &reason, &agentID, &handle, &name, &avatar, &ownerID, &online, &schedule)
 	if err != nil {
 		return err
 	}
 	_, err = emit(ctx, q, roomID, "", "agent.run", map[string]any{
 		"run_id": runID, "room": slug, "status": status, "reason": reason, "error": errText, "thread_id": thread, "message_id": msg,
 		"offline": status == "queued" && !online,
+		// The schedule that fired the run (0126), for "working (scheduled: …)".
+		"schedule": schedule,
 		// owner_id lets the stream send the event to the agent's owner
 		// even when they are not in the room, for the agents activity page
 		// (0038).
@@ -819,14 +827,16 @@ func (s *Store) ExpireQueuedRuns(ctx context.Context, ttl time.Duration) (int, e
 	var n int
 	err := s.tx(ctx, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `WITH stale AS (
-			SELECT x.id, m.handle, `+runnerOnlineSQL("m.owner_id", "g.runtime", "g.runner_key_id")+` AS online,
+			SELECT x.id, m.handle, `+runnerOnlineSQL("m.owner_id", "g.runtime", "COALESCE(x.bound_runner_key_id, g.runner_key_id)")+` AS online,
 				(SELECT `+runnerNameSQL("pu")+` FROM runners pu WHERE pu.key_id = g.runner_key_id) AS pin,
+				(SELECT `+runnerNameSQL("bu")+` FROM runners bu WHERE bu.key_id = x.bound_runner_key_id) AS bound,
 				(m.status = 'active' AND r.status = 'active' AND r.retired_at IS NULL AND EXISTS (SELECT 1 FROM room_members rm WHERE rm.room_id = x.room_id AND rm.member_id = x.agent_id)) AS can_run
 			FROM agent_runs x JOIN members m ON m.id = x.agent_id JOIN agents g ON g.member_id = m.id JOIN rooms r ON r.id = x.room_id
 			WHERE x.status = 'queued' AND x.created_at < now() - make_interval(secs => $1)
 			FOR UPDATE OF x SKIP LOCKED)
 			UPDATE agent_runs x SET status = 'failed', finished_at = now(), lease_until = NULL,
 				error = CASE WHEN NOT stale.can_run THEN '@' || stale.handle || ' can no longer run in this room'
+					WHEN stale.bound IS NOT NULL THEN 'runner ' || stale.bound || ' fired this scheduled run, then went offline before running it'
 					WHEN stale.pin IS NOT NULL THEN '@' || stale.handle || ' is pinned to runner ' || stale.pin || ', which was offline'
 					ELSE 'no runner was online for @' || stale.handle END
 			FROM stale WHERE x.id = stale.id AND (NOT stale.online OR NOT stale.can_run)
@@ -925,6 +935,7 @@ func (s *Store) ClaimRun(ctx context.Context, runnerKeyID, ownerID string, runti
 			JOIN room_members rm ON rm.room_id = x.room_id AND rm.member_id = x.agent_id
 			WHERE x.status = 'queued' AND m.owner_id = $1 AND g.runtime = ANY($2)
 			  AND (g.runner_key_id IS NULL OR g.runner_key_id = $3::uuid)
+			  AND (x.bound_runner_key_id IS NULL OR x.bound_runner_key_id = $3::uuid)
 			  AND NOT EXISTS (SELECT 1 FROM agent_runs y WHERE y.agent_id = x.agent_id AND y.status = 'running')
 			  AND NOT EXISTS (SELECT 1 FROM tasks pt WHERE pt.id = `+runTaskSQL+` AND `+pinnedAwaySQL("x.agent_id", "$1", "$3::uuid")+`)
 			ORDER BY x.created_at LIMIT 1 FOR UPDATE OF x SKIP LOCKED`, ownerID, runtimes, runnerKeyID).

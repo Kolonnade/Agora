@@ -378,3 +378,24 @@ func TestBuildPromptTaskRun(t *testing.T) {
 		t.Errorf("task section in a non-task run:\n%s", p.User)
 	}
 }
+
+// TestBuildPromptSchedule: a scheduled run (0126) has no message to
+// answer; its request is the schedule's prompt, from the owner, and it may
+// answer NO_REPLY.
+func TestBuildPromptSchedule(t *testing.T) {
+	r := sampleRun()
+	r.Reason = "schedule"
+	o := r.Agent.Owner
+	r.Trigger = client.Message{Author: client.Author{ID: o.ID, Handle: o.Handle, Name: o.Name, Kind: "person"}, Body: "Report on the homelab's health.", Via: &client.Via{Label: "scheduled · Morning report"}}
+	p := BuildPrompt(r, 0)
+	for _, want := range []string{"## Scheduled run: Morning report", "Report on the homelab's health.", "NO_REPLY", "your owner"} {
+		if !strings.Contains(p.User, want) {
+			t.Errorf("scheduled prompt lacks %q:\n%s", want, p.User)
+		}
+	}
+	for _, not := range []string{"You were mentioned", "respond to this message", "asked for this, not your owner"} {
+		if strings.Contains(p.User, not) {
+			t.Errorf("scheduled prompt has %q:\n%s", not, p.User)
+		}
+	}
+}

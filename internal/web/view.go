@@ -482,8 +482,10 @@ type msgView struct {
 	AvatarURL   string
 	Agent       bool // clay avatar: posted by an agent member or with a key
 	AgentMember bool // the author is an agent member (badge, no "via")
-	AuthorID    string
-	Via         string
+	// Scheduled is "scheduled · <name>" on a scheduled run's message (0126).
+	Scheduled string
+	AuthorID  string
+	Via       string
 	// Check is a notice the server posted for a team (a lull, idle,
 	// free, pipeline or run-end check): it is stored under the team
 	// owner's account with a label and no key, and shown as a marker
@@ -712,8 +714,12 @@ func (b *msgBuilder) build(m store.Message) msgView {
 	}
 	switch {
 	case m.Author.Kind == "agent":
-		// An agent member posts with a run token; its label is noise.
+		// An agent member posts with a run token; its label is noise,
+		// except a scheduled run's, which names the schedule (0126).
 		mv.Agent, mv.AgentMember = true, true
+		if m.Via != nil && strings.HasPrefix(m.Via.Label, store.ScheduleLabel+" · ") {
+			mv.Scheduled = m.Via.Label
+		}
 	case m.Via != nil && m.Via.KeyID == "":
 		// Posted by the server itself (a check), not by a key or a person.
 		mv.Check = true

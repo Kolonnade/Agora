@@ -32,10 +32,14 @@ import (
 // Runner claims runs and runs them.
 type Runner struct {
 	// Client uses the runner key (scope agents:run).
-	Client   *client.Client
-	Name     string
-	Hostname string
-	Version  string
+	Client *client.Client
+	// OnSchedules is called after each heartbeat with the version of the
+	// owner's schedules (0126), to keep this computer's OS jobs in step.
+	// It must not block.
+	OnSchedules func(version string)
+	Name        string
+	Hostname    string
+	Version     string
 	// Notes are the owner's notes for this computer (--notes, kolo
 	// config set --runner-notes; at most MaxNotes characters), reported
 	// to Agora and given to every run (0067).
@@ -774,6 +778,9 @@ func (r *Runner) heartbeat(ctx context.Context) error {
 		// NeedRuntimes: the server's stored runtimes report isn't the
 		// one this heartbeat's hash names; send it in full (0118).
 		NeedRuntimes bool `json:"need_runtimes"`
+		// SchedulesVersion names the owner's schedules (0126); nil from
+		// servers without them.
+		SchedulesVersion *string `json:"schedules_version"`
 	}
 	body := map[string]any{"name": r.Name, "hostname": r.Hostname, "version": r.Version, "runtimes": rts}
 	r.mu.Lock()
@@ -876,6 +883,9 @@ func (r *Runner) heartbeat(ctx context.Context) error {
 				r.OnRemove()
 			}
 		})
+	}
+	if out.SchedulesVersion != nil && r.OnSchedules != nil && !out.Remove {
+		r.OnSchedules(*out.SchedulesVersion)
 	}
 	var hs []string
 	own := map[string]bool{}

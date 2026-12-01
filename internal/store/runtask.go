@@ -118,7 +118,7 @@ func (s *Store) RunTask(ctx context.Context, run Run, trigger *Message) (*Task, 
 	if err := s.Pool.QueryRow(ctx, `SELECT task_id::text FROM agent_runs WHERE id = $1`, run.ID).Scan(&id); err != nil {
 		return nil, "", notFound(err)
 	}
-	if id == nil && trigger != nil {
+	if id == nil && trigger != nil && trigger.ID != "" { // a scheduled run's request is no message (0126)
 		// The trigger is a task's announcement, or is in the thread of a
 		// task's announcement (or of the message a task was announced
 		// under: TaskThreadRoot).

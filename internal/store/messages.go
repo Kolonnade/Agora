@@ -519,6 +519,12 @@ func (s *Store) postTx(ctx context.Context, tx pgx.Tx, p Post, lim Limits) (Mess
 		if p.SequenceHop > 0 && task == nil && hop == p.SequenceHop && hop > lim.MaxHops && hop <= HopCeiling(lim.MaxHops) {
 			lim.allowHop = hop
 		}
+		// A scheduled run's messages are labelled with its schedule (0126).
+		if sl, err := scheduleLabelFor(ctx, tx, p.KeyID); err != nil {
+			return err
+		} else if sl != "" {
+			p.KeyLabel = sl
+		}
 		var id string
 		err = tx.QueryRow(ctx, `INSERT INTO messages (room_id, seq, thread_id, author_id, via_key_id, via_label, body, hop, via_session)
 			VALUES ($1, $2, NULLIF($3,'')::uuid, $4, NULLIF($5,'')::uuid, $6, $7, $8, $9) RETURNING id`,

@@ -42,6 +42,20 @@ func init() {
 				"agent", trimAt(in.Agent), "reason", in.Reason, "runtime", in.Runtime, "model", in.Model, "task", in.Task, "fresh", boolStr(in.Fresh), "group_by", in.GroupBy), nil, nil
 		})
 
+	// Schedules (0126), read-only: kolo schedule manages them.
+	type schedulesIn struct {
+		Agent    string `json:"agent,omitempty"`
+		Room     string `json:"room,omitempty"`
+		Schedule string `json:"schedule,omitempty" jsonschema:"an id: its past runs instead"`
+	}
+	passthrough("list_schedules", "Your agents' schedules (next run, last result), or one's past runs.", "rooms:read",
+		func(in schedulesIn) (string, string, any, error) {
+			if in.Schedule != "" {
+				return "GET", "/api/v1/schedules/" + esc(in.Schedule) + "/history", nil, nil
+			}
+			return "GET", "/api/v1/schedules" + query("agent", trimAt(in.Agent), "room", strings.TrimPrefix(in.Room, "#")), nil, nil
+		})
+
 	passthrough("list_agent_runtimes", "The runtimes an agent can use (claude, codex, opencode), with model suggestions and effort levels, and which runners are online.", "rooms:read",
 		func(none) (string, string, any, error) { return "GET", "/api/v1/agents/runtimes", nil, nil })
 

@@ -1,0 +1,290 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/Kolonnade/Agora/internal/store"
+)
+
+// Schedules (0126): an agent runs in a room at set local times with a
+// fixed prompt. Whoever may change the agent manages its schedules: its
+// owner, the owner's agents with agents:manage, the admin in a browser.
+
+type scheduleInput struct {
+	Room    *string  `json:"room"`
+	Name    *string  `json:"name"`
+	Prompt  *string  `json:"prompt"`
+	Times   []string `json:"times"`
+	Days    *string  `json:"days"`
+	TZ      *string  `json:"tz"`
+	Enabled *bool    `json:"enabled"`
+}
+
+func (in scheduleInput) store() store.ScheduleInput {
+	return store.ScheduleInput{Name: in.Name, Prompt: in.Prompt, Times: in.Times, Days: in.Days, TZ: in.TZ, Enabled: in.Enabled}
+}
+
+// scheduleFail answers a store error: a ScheduleError is the caller's to fix.
+func (a *API) scheduleFail(w http.ResponseWriter, r *http.Request, err error) {
+	var se *store.ScheduleError
+	switch {
+	case errors.As(err, &se):
+		bad(w, se.Msg)
+	case errors.Is(err, store.ErrNotFound):
+		notFound(w)
+	default:
+		a.fail(w, r, err)
+	}
+}
+
+// listAgentSchedules serves GET /api/v1/agents/{agent}/schedules.
+func (a *API) listAgentSchedules(w http.ResponseWriter, r *http.Request) {
+	ag, ok := a.managedAgent(w, r)
+	if !ok {
+		return
+	}
+	out, err := a.st.SchedulesFor(r.Context(), ag.ID, time.Now())
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"schedules": out})
+}
+
+// listSchedules serves GET /api/v1/schedules: every schedule of the
+// caller's agents (a hosted agent: its owner's), ?room= and ?agent= to
+// narrow it.
+func (a *API) listSchedules(w http.ResponseWriter, r *http.Request) {
+	p := principal(r)
+	all, err := a.st.SchedulesOwnedBy(r.Context(), p.Person(), time.Now())
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	room := strings.TrimPrefix(r.URL.Query().Get("room"), "#")
+	agent := strings.TrimPrefix(r.URL.Query().Get("agent"), "@")
+	out := []store.Schedule{}
+	for _, s := range all {
+		if room != "" && s.Room != room && s.RoomID != room {
+			continue
+		}
+		if agent != "" && s.Agent != agent && s.AgentID != agent {
+			continue
+		}
+		out = append(out, s)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"schedules": out})
+}
+
+// createSchedule serves POST /api/v1/agents/{agent}/schedules.
+func (a *API) createSchedule(w http.ResponseWriter, r *http.Request) {
+	ag, ok := a.managedAgent(w, r)
+	if !ok {
+		return
+	}
+	var in scheduleInput
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.Room == nil || strings.TrimSpace(*in.Room) == "" {
+		bad(w, "give the room the agent runs in")
+		return
+	}
+	p := principal(r)
+	if in.TZ == nil || *in.TZ == "" {
+		// The caller's time zone, as their browser last reported it.
+		tz := "UTC"
+		if n, err := a.st.NotifySettingsFor(r.Context(), p.Person()); err == nil && n.Timezone != "" {
+			tz = n.Timezone
+		}
+		in.TZ = &tz
+	}
+	room := strings.TrimPrefix(strings.TrimSpace(*in.Room), "#")
+	sc, err := a.st.CreateSchedule(r.Context(), ag.ID, room, p.MemberID, in.store(), time.Now())
+	if err != nil {
+		a.scheduleFail(w, r, err)
+		return
+	}
+	a.auditSchedule(r, ag, "agent.schedule.add", sc)
+	writeJSON(w, http.StatusCreated, map[string]any{"schedule": sc})
+}
+
+// managedSchedule loads schedule {id} for a caller who may manage its agent.
+func (a *API) managedSchedule(w http.ResponseWriter, r *http.Request) (store.Schedule, store.Agent, bool) {
+	sc, err := a.st.ScheduleByID(r.Context(), r.PathValue("id"), time.Now())
+	if err != nil {
+		a.scheduleFail(w, r, err)
+		return sc, store.Agent{}, false
+	}
+	ag, err := a.st.AgentByRef(r.Context(), sc.AgentID)
+	if err != nil {
+		a.scheduleFail(w, r, err)
+		return sc, ag, false
+	}
+	if !canManage(principal(r), ag) {
+		// Someone else's schedules don't exist for the caller.
+		notFound(w)
+		return sc, ag, false
+	}
+	return sc, ag, true
+}
+
+// getSchedule serves GET /api/v1/schedules/{id}.
+func (a *API) getSchedule(w http.ResponseWriter, r *http.Request) {
+	sc, _, ok := a.managedSchedule(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"schedule": sc})
+}
+
+// updateSchedule serves PATCH /api/v1/schedules/{id}: any of name, prompt,
+// times, days, tz, enabled (false pauses, true resumes).
+func (a *API) updateSchedule(w http.ResponseWriter, r *http.Request) {
+	cur, ag, ok := a.managedSchedule(w, r)
+	if !ok {
+		return
+	}
+	var in scheduleInput
+	if !decode(w, r, &in) {
+		return
+	}
+	if in.Room != nil {
+		bad(w, "a schedule's room can't change: remove it and add one in the other room")
+		return
+	}
+	sc, err := a.st.UpdateSchedule(r.Context(), cur.ID, in.store(), time.Now())
+	if err != nil {
+		a.scheduleFail(w, r, err)
+		return
+	}
+	action := "agent.schedule.update"
+	switch {
+	case in.Enabled != nil && *in.Enabled && !cur.Enabled:
+		action = "agent.schedule.resume"
+	case in.Enabled != nil && !*in.Enabled && cur.Enabled:
+		action = "agent.schedule.pause"
+	}
+	a.auditSchedule(r, ag, action, sc)
+	writeJSON(w, http.StatusOK, map[string]any{"schedule": sc})
+}
+
+// deleteSchedule serves DELETE /api/v1/schedules/{id}.
+func (a *API) deleteSchedule(w http.ResponseWriter, r *http.Request) {
+	sc, ag, ok := a.managedSchedule(w, r)
+	if !ok {
+		return
+	}
+	if err := a.st.DeleteSchedule(r.Context(), sc.ID); err != nil {
+		a.scheduleFail(w, r, err)
+		return
+	}
+	a.auditSchedule(r, ag, "agent.schedule.delete", sc)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// runScheduleNow serves POST /api/v1/schedules/{id}/run: run it now, for
+// testing, paused or not. Any of the owner's runners may run it.
+func (a *API) runScheduleNow(w http.ResponseWriter, r *http.Request) {
+	sc, ag, ok := a.managedSchedule(w, r)
+	if !ok {
+		return
+	}
+	runID, err := a.st.RunScheduleNow(r.Context(), sc.ID, time.Now())
+	if err != nil {
+		a.scheduleFail(w, r, err)
+		return
+	}
+	a.auditSchedule(r, ag, "agent.schedule.run", sc)
+	writeJSON(w, http.StatusAccepted, map[string]any{"run_id": runID})
+}
+
+// scheduleHistory serves GET /api/v1/schedules/{id}/history.
+func (a *API) scheduleHistory(w http.ResponseWriter, r *http.Request) {
+	sc, _, ok := a.managedSchedule(w, r)
+	if !ok {
+		return
+	}
+	days := int(qint(r, "days"))
+	if days <= 0 {
+		days = 7
+	}
+	days = min(days, 90)
+	now := time.Now()
+	fires, err := a.st.ScheduleHistory(r.Context(), sc, now.AddDate(0, 0, -days), now, int(qint(r, "limit")))
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"schedule": sc, "history": fires})
+}
+
+// runnerSchedules serves GET /api/v1/runner/schedules: what the runner
+// installs as OS jobs.
+func (a *API) runnerSchedules(w http.ResponseWriter, r *http.Request) {
+	xs, v, err := a.st.RunnerSchedules(r.Context(), principal(r).MemberID)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	type job struct {
+		ID    string   `json:"id"`
+		Agent string   `json:"agent"`
+		Room  string   `json:"room"`
+		Name  string   `json:"name"`
+		Times []string `json:"times"`
+		Days  string   `json:"days"`
+		TZ    string   `json:"tz"`
+	}
+	out := make([]job, 0, len(xs))
+	for _, x := range xs {
+		out = append(out, job{x.ID, x.Agent, x.Room, x.Name, x.Times, x.Days, x.TZ})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"schedules": out, "version": v})
+}
+
+// runnerFireSchedule serves POST /api/v1/runner/schedules/{id}/fire.
+func (a *API) runnerFireSchedule(w http.ResponseWriter, r *http.Request) {
+	p := principal(r)
+	d, err := a.st.FireSchedule(r.Context(), r.PathValue("id"), p.KeyID, p.MemberID, time.Now())
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	a.log.Info("schedule fire", "schedule", r.PathValue("id"), "runner", p.KeyID, "run", d.Run, "reason", d.Reason)
+	writeJSON(w, http.StatusOK, d)
+}
+
+// runnerScheduleFailed serves POST /api/v1/runner/schedules/{id}/failed.
+func (a *API) runnerScheduleFailed(w http.ResponseWriter, r *http.Request) {
+	p := principal(r)
+	var in struct {
+		At    *time.Time `json:"at"`
+		Error string     `json:"error"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	at := time.Now()
+	if in.At != nil && in.At.Before(at) && in.At.After(at.AddDate(0, 0, -7)) {
+		at = *in.At
+	}
+	if err := a.st.ReportFireFailure(r.Context(), r.PathValue("id"), p.KeyID, p.MemberID, at, in.Error); err != nil {
+		a.scheduleFail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// auditSchedule records a schedule change in the owner's activity, as
+// profile changes are: an agent's change shows under its owner too.
+func (a *API) auditSchedule(r *http.Request, ag store.Agent, action string, sc store.Schedule) {
+	what := `"` + sc.Name + `" in #` + sc.Room + " at " + strings.Join(sc.Times, ", ") + " " + sc.Days + " " + sc.TZ
+	if !sc.Enabled {
+		what += " (paused)"
+	}
+	a.auditProfile(r, ag, action, what)
+}

@@ -89,6 +89,8 @@ A run is not stopped by a wall clock (0064). The prompt tells the agent its **bu
 - **Backstop.** `--timeout` (default 3 hours) stops any run, progress or not, as a cost limit.
 - **Shown.** Agents → Activity shows a running run's last report, "doing: … · 40% · ETA ~12 min · last report 3 min ago", and so does its task's card. A run 15 minutes or more past its ETA is marked **overdue**; it is not stopped. The run objects in `GET /api/v1/agents/activity` and the task in `GET /api/v1/tasks` carry `progress` (`doing`, `at`, `eta_at`, `percent`).
 
+A **schedule** (0126) wakes an agent at set local times with a fixed prompt, with reason `schedule` and no trigger message: the claim's `trigger` is the schedule's prompt as from the agent's owner (no `id`; `via.label` is `scheduled · <name>`), and the messages the run posts carry that label. The owner's runners fire schedules from launchd or systemd and the server lets the first eligible one run each slot; the run is bound to that runner (`bound_runner_key_id`). It acts for the owner, so wake policies let it through and the room's agent hand-off budget doesn't count it; `max_runs_per_day` does. The room's status line says "is working (scheduled: <name>)". See [kolo schedule](kolo.md#schedule).
+
 Every change of status emits an `agent.run` event to the room (with the run's `reason`) and updates the room's **system status entries** (0101). A run whose lease expires is requeued once and then fails. A run still queued after `RUN_QUEUE_TTL` (default 15 minutes) with no runner online fails with "no runner was online for @elliot" ([offline behaviour](remote-agents.md#when-your-runner-is-offline)).
 
 ### Watching and stopping runs (system status entries)
@@ -116,6 +118,14 @@ While an agent run is queued or working, the room (or its thread, when the reply
 | PUT | `/api/v1/agents/{agent}/avatar` | agents:avatar | Set the avatar: image bytes, or JSON `{"asset_id"}` naming a file in a room the caller is in (also needs assets:read). agents:manage works too ([who](#avatar-scope)) |
 | DELETE | `/api/v1/agents/{agent}/avatar` | agents:avatar | Remove the avatar (agents:manage works too) |
 | GET | `/api/v1/agents/{agent}/runs` | rooms:read | Recent runs |
+| GET/POST | `/api/v1/agents/{agent}/schedules` | rooms:read / agents:manage | An agent's schedules; add one `{room, name, prompt, times, days, tz, enabled}` ([kolo schedule](kolo.md#schedule)) |
+| GET | `/api/v1/schedules` | rooms:read | All the caller's agents' schedules, `?agent=` `?room=`, with `next_at` and `last_fire`. MCP `list_schedules` |
+| GET/PATCH/DELETE | `/api/v1/schedules/{id}` | rooms:read / agents:manage | One schedule; change it (`enabled` false pauses); remove it |
+| GET | `/api/v1/schedules/{id}/history` | rooms:read | Past slots with their outcomes, and missed ones (`?days=` up to 90) |
+| POST | `/api/v1/schedules/{id}/run` | agents:manage | Run it now (any of the owner's runners) |
+| GET | `/api/v1/runner/schedules` | agents:run | The schedules a runner installs as OS jobs, and their `version` (the heartbeat's `schedules_version`) |
+| POST | `/api/v1/runner/schedules/{id}/fire` | agents:run | A job fired: `{run, run_id, slot_at, reason, remove, sync}`; only `run: true` runs it |
+| POST | `/api/v1/runner/schedules/{id}/failed` | agents:run | `{at, error}`: a slot the runner could not fire |
 | GET | `/api/v1/agents/activity` | rooms:read | What each agent the caller can see is doing now, and how full the caller's runners are ([below](#activity)) |
 | POST | `/api/v1/runs/{id}/progress` | the run's own token | `report_progress`: `{doing, eta_minutes, percent, task_id}`; `{id}` may be `current`. Renews the lease; answers with the budget left and, near it, a reminder to wrap up ([progress, budget and stall](#progress-budget-and-stall)) |
 | POST | `/api/v1/runs/{id}/cancel` | agents:manage / rooms:manage | Cancel a queued or running run (the agent's owner with `agents:manage`, or the room's owner as a person with `rooms:manage`). A running one stops promptly at the runner's next `/steps` poll or run heartbeat (0101) |

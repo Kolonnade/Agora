@@ -52,14 +52,16 @@ type StatusActor struct {
 // StatusEntry is one system status entry in a room (or thread). It has no
 // author field.
 type StatusEntry struct {
-	ID          string         `json:"id"`
-	Kind        string         `json:"kind"`
-	RoomID      string         `json:"room_id"`
-	Room        string         `json:"room"`
-	ThreadID    *string        `json:"thread_id"`
-	RunID       *string        `json:"run_id,omitempty"`
-	State       string         `json:"state"`
-	Reason      string         `json:"reason,omitempty"`
+	ID       string  `json:"id"`
+	Kind     string  `json:"kind"`
+	RoomID   string  `json:"room_id"`
+	Room     string  `json:"room"`
+	ThreadID *string `json:"thread_id"`
+	RunID    *string `json:"run_id,omitempty"`
+	State    string  `json:"state"`
+	Reason   string  `json:"reason,omitempty"`
+	// Schedule names the schedule that fired the run (0126).
+	Schedule    string         `json:"schedule,omitempty"`
 	WaitReason  string         `json:"wait_reason,omitempty"`
 	Subject     *StatusSubject `json:"subject,omitempty"`
 	Actor       *StatusActor   `json:"actor,omitempty"`
@@ -138,7 +140,7 @@ func statusWaitReasonSQL() string {
 }
 
 var statusEntryCols = `e.id, e.kind, e.room_id, r.slug, e.thread_id, e.run_id, e.state,
-	COALESCE(x.reason, ''), ` + statusWaitReasonSQL() + `,
+	COALESCE(x.reason, ''), COALESCE((SELECT sc.name FROM agent_schedules sc WHERE sc.id = x.schedule_id), ''), ` + statusWaitReasonSQL() + `,
 	e.summary, e.steps, x.started_at, e.created_at, e.updated_at, e.settled_at,
 	sm.id, sm.handle, sm.name, ` + avatarExpr("sm") + `, COALESCE(sm.owner_id::text, ''),
 	COALESCE(g.share_steps, false), r.owner_id::text,
@@ -160,7 +162,7 @@ func scanStatusEntry(row pgx.Row) (StatusEntry, error) {
 	)
 	err := row.Scan(
 		&e.ID, &e.Kind, &e.RoomID, &e.Room, &e.ThreadID, &e.RunID, &e.State,
-		&e.Reason, &e.WaitReason,
+		&e.Reason, &e.Schedule, &e.WaitReason,
 		&e.Summary, &stepsRaw, &e.StartedAt, &e.CreatedAt, &e.UpdatedAt, &e.SettledAt,
 		&subID, &subH, &subN, &subAv, &e.SubjectOwnerID,
 		&e.ShareSteps, &e.RoomOwnerID,

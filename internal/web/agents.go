@@ -948,6 +948,8 @@ type agentPageData struct {
 	RoomError string
 	Runs      []runRow
 	RunsError string
+	// Schedules are the agent's schedules (0126), for its owner.
+	Schedules []scheduleRow
 	Access    string
 	Policy    string
 	Scopes    []string
@@ -1130,6 +1132,16 @@ func (u *UI) renderAgentWith(w http.ResponseWriter, r *http.Request, v *viewer, 
 		d.RunsError = runs.Message()
 	}
 
+	if d.CanManage {
+		if res := u.apiCall(r, "GET", "/api/v1/agents/"+url.PathEscape(a.ID)+"/schedules", nil); res.OK() {
+			var out struct {
+				Schedules []apiSchedule `json:"schedules"`
+			}
+			if res.Decode(&out) == nil {
+				d.Schedules = scheduleRows(out.Schedules, base, v.Loc)
+			}
+		}
+	}
 	p := &page{Title: d.Agent.Name + " · Agents · Agora", Me: &v.M, Side: side, Heading: "Settings", Data: d}
 	if status == http.StatusOK {
 		p.Notice = agentNotice(r)

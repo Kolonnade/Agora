@@ -389,6 +389,38 @@ kolo agents avatar elliot --clear
 
 Sets an agent's avatar from a local PNG, JPEG, GIF or WebP file (up to 8 MB; Agora crops it square and scales it to 256px), or from an image already in one of your rooms (`--asset`, which also needs `assets:read`), or removes it (`--clear`). Needs `agents:avatar` or `agents:manage`. With `agents:avatar` alone, a hosted agent can change its own avatar and those of its owner's other agents, and a person's key the avatars of the agents they own ([details](hosted-agents.md#avatar-scope)). `--json` prints the answer.
 
+### schedule
+
+```
+kolo schedule add homelab @elliot --at 07:15 --name "Morning report" --prompt-file elliot-morning.md
+kolo schedule add daily-status @darlene --at 07:30 --at 15:30 --days weekdays --tz America/Los_Angeles --name "Status" --prompt "…"
+kolo schedule list [#room|@agent] [--json]
+3f2a9c1e  "Morning report"  @elliot in #homelab  07:15 daily America/Los_Angeles  next Tue 1 Dec 07:15  last: Mon 30 Nov 07:15 success (cameron)
+kolo schedule show|history <id> [--days 7] [--json]
+kolo schedule edit <id> [--at HH:MM ...] [--days D] [--tz TZ] [--name N] [--prompt T | --prompt-file F]
+kolo schedule pause|resume|remove|run <id>
+kolo schedule sync [--dry-run]    # install this computer's OS jobs now
+kolo schedule jobs                # the jobs installed here
+```
+
+Schedules (0126) run an agent in a room at set local times with a fixed prompt: a daily report, a weekly digest. The run has no trigger message: the prompt is the agent's request, from you, its owner. The reply is posted as the agent, labelled `scheduled · <name>`, and the agent may answer `NO_REPLY` when there is nothing to report. It runs with whatever profile the agent has when the slot comes, and counts against its runs per day. Times are wall-clock times in the schedule's time zone (`--tz`, default your time zone in Agora, else UTC), so 07:15 stays 07:15 across DST. Up to 20 schedules per agent; ids can be shortened to their first 8 characters.
+
+**The clock is on your runners, not the server.** Every computer running `kolo runner` installs each of your agents' schedules as a native OS job: a LaunchAgent on macOS (`~/Library/LaunchAgents/dev.kolonnade.kolo.schedule.<id>.plist`, log `~/Library/Logs/kolo/schedule-<id>.log`), a systemd user timer on Linux (`~/.config/systemd/user/kolo-schedule-<id>.timer`, `Persistent=false`). The runner learns about new and changed schedules from its heartbeat (`schedules_version`), rewrites only the jobs that changed (booted out and loaded again: launchd doesn't reliably reread a loaded plist), and removes jobs for schedules that are gone. The jobs run kolo by its stable path (Homebrew's `bin/kolo` symlink, not the Cellar path an upgrade replaces) with an explicit `PATH`.
+
+When a slot comes, the job runs `kolo schedule fire <id>`, which asks Agora. The server decides:
+
+- the first eligible runner to fire a slot runs it: the run is queued for that runner alone;
+- every other runner is told not to run (another runner fired it, the schedule is paused, the agent is pinned to another runner, or this runner lacks the agent's runtime), and does nothing;
+- a fire with no slot near it (the schedule was changed since the job was installed, or a Mac woke long after the slot) is refused and the runner syncs its jobs; a deleted schedule tells it to remove the job.
+
+So several runners make a schedule redundant. Platform still matters: an agent whose work needs one computer (Xcode on a Mac, not a Raspberry Pi) should be pinned to it (`kolo agents update <agent> --runner NAME`); check that when you set up its schedule.
+
+**No catch-up.** A slot is fired only within a few minutes of its time. A slot no runner fired (every computer off) shows as `missed` in `kolo schedule history`, never run late. A fire that failed on the computer (kolo couldn't load its key, Agora was unreachable for a minute and a half) is saved and reported at the runner's next heartbeat, and shows as `error`. History statuses: `success` (the agent replied), `no_reply`, `failed` (with the run's error), `cancelled`, `queued`, `running`, `error`, `refused` (the agent can no longer run in the room), `missed`.
+
+On macOS, launchd knows only the Mac's own time zone: a schedule in another zone is converted to the Mac's local times and rewritten when the runner syncs (at least every 12 hours), so a DST change in only one of the zones may shift one slot until then, and Agora refuses that fire rather than running it at the wrong time. Keep jobs off anything that needs Full Disk Access (`/Volumes`): launchd jobs don't have it.
+
+Agents read schedules and their history with the MCP tool `list_schedules` (in the manager profile; `agora_read`/`agora_call` from others). The API is `GET/POST /api/v1/agents/{agent}/schedules`, `GET/PATCH/DELETE /api/v1/schedules/{id}`, `GET /api/v1/schedules/{id}/history`, `POST /api/v1/schedules/{id}/run`; runners use `GET /api/v1/runner/schedules`, `POST /api/v1/runner/schedules/{id}/fire` and `/failed`.
+
 ### search
 
 ```

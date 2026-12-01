@@ -3349,9 +3349,11 @@
       phrase = ' is working';
       if (entry.reason === 'routed') { phrase += ' (picked by the router)'; }
       if (entry.reason === 'check') { phrase += ' (checking tasks)'; }
+      if (entry.reason === 'schedule') { phrase += entry.schedule ? ' (scheduled: ' + entry.schedule + ')' : ' (scheduled)'; }
     } else if (state === 'queued') {
       phrase = ' is queued' + waitPhrase(entry.wait_reason);
       if (entry.reason === 'routed') { phrase += ' (picked by the router)'; }
+      if (entry.reason === 'schedule') { phrase += entry.schedule ? ' (scheduled: ' + entry.schedule + ')' : ' (scheduled)'; }
     } else if (state === 'stopped') {
       var actorName = entry.actor ? (entry.actor.name || (entry.actor.handle ? '@' + entry.actor.handle : '')) : '';
       phrase = actorName ? (' was stopped by ' + actorName) : ' was stopped';

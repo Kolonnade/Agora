@@ -1200,6 +1200,13 @@ func (a *API) runnerHeartbeat(w http.ResponseWriter, r *http.Request) {
 	if in.RuntimesHash != "" {
 		out["need_runtimes"] = needRuntimes
 	}
+	// The version of the schedules its OS jobs should match (0126): when
+	// it changes, the runner fetches GET /api/v1/runner/schedules.
+	if v, err := a.st.ScheduleVersion(r.Context(), p.MemberID); err != nil {
+		a.log.Warn("schedule version", "err", err)
+	} else {
+		out["schedules_version"] = v
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -1363,6 +1370,15 @@ func (a *API) writeClaim(w http.ResponseWriter, r *http.Request, c *store.Claime
 	}
 	if c.Run.MessageID != nil {
 		if m, err := a.st.MessageByID(ctx, *c.Run.MessageID); err == nil {
+			trigger = &m
+		}
+	}
+	// A scheduled run has no trigger message (0126): its request is the
+	// schedule's prompt, from the agent's owner, whom it acts for. It is
+	// not stored: no id, and the room's latest seq, so the room's messages
+	// read as earlier context.
+	if c.Run.Reason == "schedule" && trigger == nil {
+		if m, ok := a.scheduleTrigger(ctx, c); ok {
 			trigger = &m
 		}
 	}
@@ -1538,9 +1554,12 @@ func (a *API) runContext(ctx context.Context, roomID, agentID string, trigger st
 	}
 	// The hand-off chain that led to the trigger is always sent, from
 	// the runs that posted it, however old (0015, 0025).
-	chain, err := a.st.HandoffChain(ctx, roomID, trigger)
-	if err != nil {
-		a.log.Warn("hand-off chain", "message", trigger.ID, "err", err)
+	var chain []store.Message
+	if trigger.ID != "" { // a scheduled run's request is not a message
+		chain, err = a.st.HandoffChain(ctx, roomID, trigger)
+		if err != nil {
+			a.log.Warn("hand-off chain", "message", trigger.ID, "err", err)
+		}
 	}
 	inChain := map[string]bool{}
 	for _, m := range chain {
@@ -1561,7 +1580,7 @@ func (a *API) runContext(ctx context.Context, roomID, agentID string, trigger st
 		}
 	}
 	method := "recent"
-	if a.cfg.SelectContext != nil && len(before) > 0 {
+	if a.cfg.SelectContext != nil && len(before) > 0 && trigger.ID != "" {
 		if k, err := a.cfg.SelectContext(ctx, trigger, before, thread); err == nil && len(k) == len(before) {
 			method = "system1"
 			for j, i := range beforeIdx {
@@ -1827,4 +1846,26 @@ func (a *API) roomRuns(w http.ResponseWriter, r *http.Request) {
 		runs = []store.RoomRun{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"runs": runs})
+}
+
+// scheduleTrigger is the request of scheduled run c (0126): its
+// schedule's prompt, as from the agent's owner.
+func (a *API) scheduleTrigger(ctx context.Context, c *store.ClaimedRun) (store.Message, bool) {
+	prompt, name, err := a.st.ScheduleTrigger(ctx, c.Run.ID)
+	if err != nil {
+		a.log.Warn("schedule trigger", "run", c.Run.ID, "err", err)
+		return store.Message{}, false
+	}
+	seq, err := a.st.RoomLastSeq(ctx, c.Run.RoomID)
+	if err != nil {
+		a.log.Warn("schedule trigger", "run", c.Run.ID, "err", err)
+	}
+	return store.Message{
+		RoomID: c.Run.RoomID, Room: c.Run.Room, Seq: seq,
+		Author:    store.Author{ID: c.Agent.Owner.ID, Handle: c.Agent.Owner.Handle, Name: c.Agent.Owner.Name, Kind: "person"},
+		Via:       &store.Via{Label: store.ScheduleLabel + " · " + name},
+		Body:      prompt,
+		Mentions:  []string{},
+		CreatedAt: time.Now(),
+	}, true
 }

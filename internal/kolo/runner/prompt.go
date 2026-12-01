@@ -210,6 +210,24 @@ func BuildPrompt(r *Run, lastSeq int64) Prompt {
 		writeMessageFiles(&u, r.Trigger, r.fetched)
 		writeLater(&u, later)
 		return Prompt{System: strings.TrimSpace(sys.String()), User: strings.TrimSpace(u.String())}
+	case "schedule":
+		// A scheduled run (0126): nobody posted anything; the owner set
+		// this request to run at fixed times. The trigger is not a message.
+		name := ""
+		if r.Trigger.Via != nil {
+			name = strings.TrimSpace(strings.TrimPrefix(r.Trigger.Via.Label, "scheduled · "))
+		}
+		u.WriteString("\n## Scheduled run")
+		if name != "" {
+			fmt.Fprintf(&u, ": %s", name)
+		}
+		u.WriteString("\n\n")
+		u.WriteString("Your owner scheduled this request to run at set times; nobody posted a message just now, and nobody is waiting in the room for a reply to a question. " +
+			"Do what it asks now. Your reply is posted to the room as your own message, labelled with the schedule's name. " +
+			"If there is nothing worth reporting this time (the request says to stay quiet unless something changed, and nothing did), reply exactly NO_REPLY.\n\n")
+		fmt.Fprintf(&u, "Request (from %s, your owner, set in the schedule):\n\n%s\n", r.Requester(), strings.TrimSpace(r.Trigger.Body))
+		writeLater(&u, later)
+		return Prompt{System: strings.TrimSpace(sys.String()), User: strings.TrimSpace(u.String())}
 	case "mention", "":
 	default:
 		why = "This message is for you (" + r.Reason + ")"

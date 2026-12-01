@@ -281,6 +281,18 @@
         </form>{{else if .RoomError}}<div class="card-foot"><span class="field-error">{{.RoomError}}</span></div>{{end}}
       </section>
 
+      {{if and .CanManage .Schedules}}<section class="card" aria-labelledby="a-schedules" id="schedules">
+        <div class="card-head"><h2 class="card-title" id="a-schedules">Schedules · {{len .Schedules}}</h2></div>
+        <p class="card-body hint">Runs at set times, fired by your runners. Add and change them with <code>kolo schedule</code>; <code>kolo schedule history</code> lists past runs.</p>
+        <ul class="rows">
+          {{range .Schedules}}<li>
+            <div class="row-main"><div class="row-title">{{.Name}} <span class="text-muted">in <a class="mono" href="{{.RoomURL}}">#{{.Room}}</a></span></div>
+              <div class="row-sub">{{.When}} · next {{if .Next}}{{.Next}}{{else}}-{{end}}{{if .Last}} · last <span{{if .Failed}} class="text-danger"{{end}}{{if .LastError}} title="{{.LastError}}"{{end}}>{{.Last}}</span>{{end}} · <span class="mono">{{slice .ID 0 8}}</span></div></div>
+            <div class="row-side"><form method="post" action="{{.Action}}"><input type="hidden" name="enabled" value="{{if .Enabled}}false{{else}}true{{end}}"><button class="btn btn-sm" type="submit">{{if .Enabled}}Pause{{else}}Resume{{end}}</button></form></div>
+          </li>
+          {{end}}
+        </ul>
+      </section>{{end}}
       {{if .CanManage}}<section class="card" aria-labelledby="a-runs">
         <div class="card-head"><h2 class="card-title" id="a-runs">Recent runs</h2></div>
         {{if .Runs}}<div class="table-wrap">

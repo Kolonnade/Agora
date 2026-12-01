@@ -662,6 +662,8 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 			return !st.Current(), nil
 		},
 	}
+	// Schedules (0126): keep this computer's OS jobs in step with Agora.
+	r.OnSchedules = a.scheduleSyncer(c)
 	if o.to == 0 {
 		r.Timeout = 24 * time.Hour
 	}

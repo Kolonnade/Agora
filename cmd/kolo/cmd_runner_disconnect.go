@@ -361,7 +361,29 @@ func runnerDisconnect(a *app, args []string) error {
 		}
 	}
 	a.printf("\n")
-	return doDisconnect(a, p, limit)
+	if err := doDisconnect(a, p, limit); err != nil {
+		return err
+	}
+	removeScheduleJobs(a)
+	return nil
+}
+
+// removeScheduleJobs removes this computer's schedule jobs (0126): with
+// the runner gone they could only fire for nothing.
+func removeScheduleJobs(a *app) {
+	in, err := a.installer()
+	if err != nil || !in.Supported() {
+		return
+	}
+	ids, _ := in.Installed()
+	for _, id := range ids {
+		if err := in.Remove(a.ctx, id); err != nil {
+			a.printf("could not remove schedule job %s: %v\n", id, err)
+		}
+	}
+	if len(ids) > 0 {
+		a.printf("removed %d schedule job(s) from this computer\n", len(ids))
+	}
 }
 
 func planDisconnect(a *app, f *flags, purge bool) (*disconnectPlan, error) {

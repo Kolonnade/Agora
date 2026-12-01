@@ -230,6 +230,7 @@ func init() {
 		"daemon":     {cmdDaemon, helpDaemon},
 		"runner":     {cmdRunner, helpRunner},
 		"agents":     {cmdAgents, helpAgents},
+		"schedule":   {cmdSchedule, helpSchedule},
 		"session":    {cmdSession, helpSession},
 		"git":        {cmdGit, helpGit},
 		"broker":     {cmdBroker, helpBroker},
@@ -290,6 +291,7 @@ Agents
   agents activity                  what your hosted agents are doing now: running, queued, idle
   agents profiles|use <agent>      an agent's profiles; switch its active one (use <agent> <profile>)
   agents avatar <agent> <file>     set (or --clear) an agent's avatar
+  schedule add|list|history ...    run agents at set times, fired by your runners (kolo help schedule)
 
   version, help [command | --all | --json]
 

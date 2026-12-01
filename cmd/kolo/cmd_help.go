@@ -70,6 +70,9 @@ func init() {
 		inv(true, "pipeline", "check"),
 		inv(true, "agents", "activity"), inv(true, "agents", "profiles"), inv(false, "agents", "use"), inv(false, "agents", "update"), inv(false, "agents", "avatar"),
 		inv(true, "skill", "status"), inv(false, "skill", "install"), inv(false, "skill", "update"),
+		inv(false, "schedule", "add"), inv(true, "schedule", "list"), inv(true, "schedule", "show"), inv(true, "schedule", "history"),
+		inv(false, "schedule", "edit"), inv(false, "schedule", "pause"), inv(false, "schedule", "resume"), inv(false, "schedule", "remove"),
+		inv(false, "schedule", "run"), inv(false, "schedule", "sync"), inv(true, "schedule", "jobs"), inv(false, "schedule", "fire"),
 	}
 }
 
