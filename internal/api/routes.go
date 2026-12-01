@@ -68,7 +68,7 @@ var Routes = []Route{
 	{"GET", "/api/v1/messages/{id}", authz.RoomsRead, false, "One message"},
 	{"GET", "/api/v1/messages/{id}/thread", authz.RoomsRead, false, "A message and its replies"},
 	{"PATCH", "/api/v1/messages/{id}", authz.MessagesWrite, false, "Edit the caller's own message"},
-	{"DELETE", "/api/v1/messages/{id}", authz.MessagesWrite, false, "Delete the caller's own message"},
+	{"DELETE", "/api/v1/messages/{id}", authz.MessagesWrite, false, "Delete a message (0129): a person their own and their agents'; an agent its own, and its owner's or the owner's other agents' only in a run its owner started with a message of their own (else 403 not_from_owner). The message becomes a tombstone (\"This message was deleted.\"); its files are unlinked"},
 	{"POST", "/api/v1/messages/{id}/continue", authz.MessagesWrite, false, "Let the agents a message held (hop limit, budget, going in circles) continue: people only; the room owner releases all, others their own agents"},
 	{"GET", "/api/v1/rooms/{room}/pins", authz.RoomsRead, false, "A room's pinned notes: pinned messages and standalone notes, oldest first. Every agent run in the room is given them"},
 	{"POST", "/api/v1/rooms/{room}/pins", authz.MessagesWrite, false, "Pin a message {message_id} or write a standalone note {body} (any room member; announced in the room)"},

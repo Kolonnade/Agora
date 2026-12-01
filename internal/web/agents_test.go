@@ -144,10 +144,17 @@ func TestAgents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.st.PostMessage(ctx, store.Post{RoomID: rm.ID, AuthorID: ag.ID, KeyLabel: "run-1a2b", Body: "Bisect done."}, store.DefaultLimits); err != nil {
+	bisect, err := e.st.PostMessage(ctx, store.Post{RoomID: rm.ID, AuthorID: ag.ID, KeyLabel: "run-1a2b", Body: "Bisect done."}, store.DefaultLimits)
+	if err != nil {
 		t.Fatal(err)
 	}
-	body = expect(t, e.get("/r/"+slug, e.alex), 200, "Bisect done.", `<span class="msg-author">Elliot Ross</span><span class="via">`, ">agent</span>", "avatar-agent", "data-agent-work")
+	body = expect(t, e.get("/r/"+slug, e.alex), 200, "Bisect done.", `<span class="msg-author">Elliot Ross</span><span class="via">`, ">agent</span>", "avatar-agent", "data-agent-work",
+		// Its owner may delete it (0129).
+		"Delete @elliot&#39;s message?", "/m/"+bisect.ID+"/delete")
+	if w := e.post("/r/"+slug+"/m/"+bisect.ID+"/delete", e.alex, url.Values{}); w.Code != http.StatusSeeOther {
+		t.Fatalf("delete the agent's message: %d %s", w.Code, clip(w.Body.String()))
+	}
+	expect(t, e.get("/r/"+slug, e.alex), 200, "This message was deleted.")
 	if strings.Contains(body, "run-1a2b") {
 		t.Error("agent post shows its run token label")
 	}

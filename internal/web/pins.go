@@ -163,3 +163,15 @@ func (u *UI) removePin(w http.ResponseWriter, r *http.Request, v *viewer) {
 	}
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
+
+// deleteMessage deletes a message (0129): the viewer's own, or one of
+// their agents'. The API decides; the room shows the tombstone.
+func (u *UI) deleteMessage(w http.ResponseWriter, r *http.Request, v *viewer) {
+	room, id := r.PathValue("room"), r.PathValue("id")
+	res := u.apiCall(r, "DELETE", "/api/v1/messages/"+url.PathEscape(id), nil)
+	if !res.OK() {
+		u.apiFailure(w, r, res)
+		return
+	}
+	http.Redirect(w, r, localNext(r.PostFormValue("next"), roomURL(room))+"#m-"+url.PathEscape(id), http.StatusSeeOther)
+}

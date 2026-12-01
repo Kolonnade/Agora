@@ -957,12 +957,22 @@ func (s *Store) EditMessage(ctx context.Context, id, authorID, body string) (Mes
 // DeleteMessage removes a member's own message, leaving a tombstone so threads
 // keep their shape.
 func (s *Store) DeleteMessage(ctx context.Context, id, authorID string) error {
+	return s.DeleteMessageFor(ctx, id, authorID, "")
+}
+
+// DeleteMessageFor deletes a message as selfID, which may delete its own
+// messages; with personID set, also that person's messages and those of
+// the agents they own (0129: a person deletes their agents' messages, and
+// an agent does it when its owner asks). Any other message is ErrNotFound.
+func (s *Store) DeleteMessageFor(ctx context.Context, id, selfID, personID string) error {
 	return s.tx(ctx, func(tx pgx.Tx) error {
 		var roomID, slug string
 		var thread *string
 		err := tx.QueryRow(ctx, `UPDATE messages m SET body = '', deleted_at = now() FROM rooms r
-			WHERE m.id = $1 AND m.author_id = $2 AND m.deleted_at IS NULL AND r.id = m.room_id AND r.status = 'active' AND r.retired_at IS NULL
-			RETURNING m.room_id, r.slug, m.thread_id`, id, authorID).Scan(&roomID, &slug, &thread)
+			WHERE m.id = $1 AND m.deleted_at IS NULL AND r.id = m.room_id AND r.status = 'active' AND r.retired_at IS NULL
+			  AND (m.author_id = $2 OR ($3 <> '' AND (m.author_id = $3::uuid
+			    OR EXISTS (SELECT 1 FROM members a WHERE a.id = m.author_id AND a.kind = 'agent' AND a.owner_id = $3::uuid))))
+			RETURNING m.room_id, r.slug, m.thread_id`, id, selfID, personID).Scan(&roomID, &slug, &thread)
 		if err != nil {
 			return notFound(err)
 		}

@@ -493,7 +493,7 @@ func init() {
 	type msgIn struct {
 		MessageID string `json:"message_id"`
 	}
-	passthrough("delete_message", "Delete one of your own messages.", "messages:write",
+	passthrough("delete_message", "Delete a message: your own, or, when your owner asks you in their own message, theirs or their other agents'.", "messages:write",
 		func(in msgIn) (string, string, any, error) {
 			return "DELETE", "/api/v1/messages/" + esc(in.MessageID), nil, need("message_id", in.MessageID)
 		})

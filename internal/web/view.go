@@ -511,6 +511,9 @@ type msgView struct {
 	ThreadURL                         string
 	LinkURL                           string // the message's short link, /m/{id} (0074)
 	TaskURL                           string
+	// DeleteURL deletes the message (0129): the viewer's own, or one of
+	// their agents'. DeleteWhose names it for the confirmation.
+	DeleteURL, DeleteWhose string
 	// PinURL pins the message; UnpinURL (set when it is pinned) unpins it.
 	PinURL, UnpinURL string
 	Pinned           bool
@@ -754,6 +757,13 @@ func (b *msgBuilder) build(m store.Message) msgView {
 			mv.Pinned, mv.UnpinURL = true, base+"/pins/"+url.PathEscape(id)+"/remove"
 		} else {
 			mv.PinURL = base + "/pins"
+		}
+	}
+	if !m.Deleted && !rc.Room.Retired() {
+		if m.Author.ID == v.M.ID {
+			mv.DeleteURL, mv.DeleteWhose = base+"/m/"+url.PathEscape(m.ID)+"/delete", "your message"
+		} else if a, ok := rc.ByID[m.Author.ID]; ok && a.Kind == "agent" && a.OwnerID == v.M.ID {
+			mv.DeleteURL, mv.DeleteWhose = base+"/m/"+url.PathEscape(m.ID)+"/delete", "@"+a.Handle+"'s message"
 		}
 	}
 	if !m.Deleted {

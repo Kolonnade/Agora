@@ -308,6 +308,7 @@ func (u *UI) Register(mux *http.ServeMux) {
 
 	get("/r/{room}/pins", u.pinsPage)
 	post("/r/{room}/pins", u.createPin)
+	post("/r/{room}/m/{id}/delete", u.deleteMessage)
 	post("/r/{room}/pins/{id}", u.updatePin)
 	post("/r/{room}/pins/{id}/remove", u.removePin)
 

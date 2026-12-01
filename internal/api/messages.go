@@ -317,15 +317,40 @@ func (a *API) deleteMessage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := a.st.DeleteMessage(r.Context(), m.ID, principal(r).MemberID); err != nil {
+	p := principal(r)
+	// A person deletes their own messages and their agents' (0129). An
+	// agent deletes its own; its owner's and its owner's other agents'
+	// only in a run its owner started with a message of their own.
+	person := ""
+	switch {
+	case !p.IsAgent():
+		person = p.MemberID
+	case m.Author.ID != p.MemberID:
+		if _, err := a.st.OwnerRequestedRun(r.Context(), p.KeyID, p.OwnerID); err == nil {
+			person = p.OwnerID
+		} else if !errors.Is(err, store.ErrNotFound) {
+			a.fail(w, r, err)
+			return
+		} else {
+			a.audit(r, "message.delete_refused", m.RoomID, m.ID+" by @"+p.Handle+": not asked by the owner")
+			writeErr(w, http.StatusForbidden, "not_from_owner",
+				"an agent deletes messages other than its own only in a run its owner started with a message of their own, and only the owner's and the owner's agents' messages")
+			return
+		}
+	}
+	if err := a.st.DeleteMessageFor(r.Context(), m.ID, p.MemberID, person); err != nil {
 		if err == store.ErrNotFound {
-			writeErr(w, http.StatusForbidden, "forbidden", "you can only delete your own messages")
+			writeErr(w, http.StatusForbidden, "forbidden", "you can delete only your own messages and your agents' messages")
 			return
 		}
 		a.fail(w, r, err)
 		return
 	}
-	a.audit(r, "message.delete", m.RoomID, m.ID)
+	a.audit(r, "message.delete", m.RoomID, m.ID+" by @"+m.Author.Handle)
+	if p.IsAgent() && person != "" {
+		// The owner sees what their agent deleted for them.
+		a.st.Audit(r.Context(), p.OwnerID, p.KeyID, p.KeyLabel, "message.delete", m.RoomID, m.ID+" by @"+m.Author.Handle+", deleted by @"+p.Handle)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
