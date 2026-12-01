@@ -44,9 +44,10 @@ func TestViaSessionLabel(t *testing.T) {
 	post("from a session that has gone", "codex::0123abcd4567")
 	post("no session named", "")
 
+	// A live session without actions has no chip in the header (0132), so
+	// its label is plain text, like a gone session's.
 	body := expect(t, e.get("/r/"+slug, e.mina), 200,
-		`id="session-`+sess.ID+`"`,
-		`<a class="via via-session" href="#session-`+sess.ID+`" title="Claude Code session 5f1c2d3e-aaaa-4bbb-8ccc-0123456789ab">via Claude Code · 5f1c2d3e</a>`,
+		`<span class="via via-session" title="Claude Code session 5f1c2d3e-aaaa-4bbb-8ccc-0123456789ab">via Claude Code · 5f1c2d3e</span>`,
 		`<span class="via via-session" title="Codex session 0123abcd4567">via Codex · 0123abcd</span>`)
 	if n := strings.Count(body, "via-session"); n != 2 {
 		t.Errorf("%d session labels, want 2", n)

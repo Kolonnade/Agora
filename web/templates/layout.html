@@ -216,7 +216,7 @@
     </div>
     {{if or .Room.Sessions .Room.Approvals}}<div class="session-strip" role="group" aria-label="Live sessions">
       {{range .Room.Sessions}}{{$s := .}}<details class="session-chip{{if .Busy}} is-busy{{end}}" id="session-{{.ID}}" data-session-id="{{.ID}}">
-        <summary><span class="session-dot" aria-hidden="true"></span><span>{{.Harness}} session available · <span class="mono">{{.Mention}}</span></span> <span class="session-state">{{if .Busy}}busy{{else}}idle{{end}} · seen <time datetime="{{.SeenISO}}">{{.Seen}}</time></span></summary>
+        <summary><span class="session-dot" aria-hidden="true"></span><span>{{.Harness}} session available · <span class="mono">{{.Mention}}</span></span>{{if .Busy}} <span class="session-state">busy</span>{{end}}</summary>
         <div class="session-menu stack-sm">
           {{if .Actions}}<p class="hint">Actions this session offers. Each call is posted here as a thread with its result.{{if .Busy}} It is busy: hold back what can wait.{{end}}</p>
           {{range .Actions}}<form class="session-action stack-sm" method="post" action="{{$s.RunAction}}">

@@ -79,7 +79,7 @@ func chipOf(l store.LiveSession, slug, viewerID string, now time.Time) sessionCh
 }
 
 // loadSessions fills the room's session chips (online sessions in the
-// header, every one in the member list) and the viewer's approvals.
+// header when they offer actions, every one in the member list) and the viewer's approvals.
 func (u *UI) loadSessions(ctx context.Context, rc *roomContext, v *viewer) error {
 	if rc.Room.Repo == nil {
 		return nil
@@ -92,7 +92,10 @@ func (u *UI) loadSessions(ctx context.Context, rc *roomContext, v *viewer) error
 	for _, l := range ls {
 		c := chipOf(l, rc.Room.Slug, v.M.ID, now)
 		rc.View.AllSessions = append(rc.View.AllSessions, c)
-		if l.Online {
+		// The header shows only sessions with actions to run; a session
+		// that offers none is just presence, listed with the members
+		// (0132).
+		if l.Online && len(c.Actions) > 0 {
 			rc.View.Sessions = append(rc.View.Sessions, c)
 		}
 	}

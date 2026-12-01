@@ -42,7 +42,7 @@ func TestSessionChips(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	body := expect(t, e.get("/r/"+slug, e.mina), 200, "Claude Code session available", "@alex/mini", "busy", "Run run-tests", "Run &lt;the&gt; tests",
+	body := expect(t, e.get("/r/"+slug, e.mina), 200, "Claude Code session available", "@alex/mini", "Run run-tests", "Run &lt;the&gt; tests",
 		"needs approval", "[pkg=…]")
 	if bad := regexp.MustCompile(`(?i)<script>|\son[a-z]+=|\sstyle=`).FindString(body); bad != "" {
 		t.Errorf("inline code: %q", bad)
@@ -51,6 +51,23 @@ func TestSessionChips(t *testing.T) {
 	if body := expect(t, e.get("/r/"+other, e.alex), 200); strings.Contains(body, "session available") {
 		t.Fatal("session shown in a room on another repository")
 	}
+
+	// 0132: a session with no actions is presence only: listed with the
+	// members, never in the room's header, and the header never says
+	// "idle · seen …".
+	key2, err := e.st.CreateKey(ctx, store.NewKey{MemberID: e.alex.ID, Label: "air", Hash: []byte("h-air-0123456789abcdef01234567890"), Hint: "agora_y", Scopes: []string{"rooms:read", "messages:write"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.SessionHeartbeat(ctx, store.SessionBeat{MemberID: e.alex.ID, KeyID: key2.ID, Instance: "fedcba9876543210", Harness: "mcp-client",
+		Remote: "github.com/brennanMKE/Agora", StartedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	head := expect(t, e.get("/r/"+slug, e.mina), 200, "@alex/mini")
+	if strings.Contains(head, "@alex/air") || strings.Contains(head, "idle ·") || strings.Contains(head, "· seen") {
+		t.Error("header shows a session without actions, or its idle state")
+	}
+	expect(t, e.get("/r/"+slug+"/settings", e.mina), 200, "@alex/air")
 
 	// Mina runs an action from the menu: it lands in a thread.
 	w := e.post("/r/"+slug+"/sessions/"+sess.ID+"/run", e.mina, url.Values{"action": {"run-tests"}, "args": {"pkg=./internal"}})
