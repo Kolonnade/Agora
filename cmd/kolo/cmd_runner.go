@@ -38,7 +38,7 @@ const helpRunner = `usage: kolo runner [--profile name] [--name NAME] [--notes T
                    [--git-status=false] [--tool-profile auto|core|chat|work|manager|full]
                    [--pipeline] [--pipeline-push] [--verify-timeout 15m]
                    [--broker] [--broker-command JSON ...] [--broker-max-calls 30]
-                   [--opencode-auth PATH]
+                   [--mcp-server JSON ...] [--opencode-auth PATH]
                    [--print-launchd | --print-systemd]
        kolo runner reload [--profile name] [--no-wait] [--wait 2m]
        kolo runner status [--profile name] [--json]
@@ -46,6 +46,7 @@ const helpRunner = `usage: kolo runner [--profile name] [--name NAME] [--notes T
        kolo runner list [--json]
        kolo runner remove <name|id> [--yes]
        kolo runner models [--refresh] [--json]
+       kolo runner mcp-key NAME [--delete]
 
 Switches (--pipeline, --broker, ...) take no value, or =true/=false;
 "--pipeline true" works too.
@@ -201,6 +202,15 @@ owner or the owner's agents started; at most --broker-max-calls (30) a
 run. Every call, refused ones too, goes to <dir>/.broker/audit.jsonl
 (kolo broker log). See docs/broker.md.
 
+Connected MCP servers. --mcp-server JSON ({"name":"mailbroker",
+"url":"http://localhost:8025/mcp","agents":["joey"],"tools":[...]}) gives
+the agents named the server's tools, as NAME_TOOL on the run's own MCP
+server: the runner connects with the key you stored with kolo runner
+mcp-key NAME and passes calls through, so the agent never sees the key and
+its sandbox needs no network access to the server. "tools" limits which
+are offered. Only runs the owner or the owner's agents started; plain http
+only to this machine. See docs/broker.md.
+
 --no-full-from-others (on by default) runs an agent with full access at
 workspace access when someone other than its owner, or the owner's own
 agents, woke it; --no-full-from-others=false keeps full access and logs a
@@ -237,7 +247,7 @@ runner: kolo agents update <agent> --runner NAME.
 Ask the owner first. --outer-sandbox=false, --unsandboxed-shell,
 --sandbox-write, --allow-host, --tool-preset, --codex-network,
 --pass-env, --agent-secret-env, --no-full-from-others=false, --broker,
---broker-command, --pipeline and --pipeline-push each widen what agents
+--broker-command, --mcp-server, --pipeline and --pipeline-push each widen what agents
 can do on this computer.
 `
 
@@ -262,6 +272,7 @@ type runnerOpts struct {
 	verifyTimeout                               *string
 	openCodeAuth                                *string
 	brokerCmds, toolPresets                     list
+	mcpServers                                  list
 
 	// Checked and derived values (check).
 	to, drainTo     time.Duration
@@ -270,6 +281,7 @@ type runnerOpts struct {
 	only            []string
 	agentEnvMap     map[string][]string
 	brokerCmd       []runner.BrokerCommand
+	mcpServer       []runner.MCPServer
 	presets         []string
 }
 
@@ -310,6 +322,7 @@ func newRunnerFlags() (*flags, *runnerOpts) {
 	o.gitStatus = f.Bool("git-status", true, "report the git status of agents' checkouts of their room's repository (see kolo config set --repo-path)")
 	o.broker = f.Bool("broker", false, "run the commands you allow (--broker-command, approved .agora/config.json scripts) outside the sandbox for your agents")
 	f.Var(&o.brokerCmds, "broker-command", `a command agents may run through the broker, as JSON: {"name":"aws_whoami","argv":["aws","sts","get-caller-identity"]} (repeatable)`)
+	f.Var(&o.mcpServers, "mcp-server", `an MCP server whose tools these agents get, called by the runner with the key from kolo runner mcp-key NAME, as JSON: {"name":"mailbroker","url":"http://localhost:8025/mcp","agents":["joey"]} (repeatable)`)
 	o.brokerMax = f.Int("broker-max-calls", runner.DefaultBrokerMaxCalls, "most broker calls in one run")
 	f.Var(&o.toolPresets, "tool-preset", "make a tool work inside the sandbox: npm, pip, go, cargo, gem, brew or all (repeatable or comma-separated)")
 	o.pipeline = f.Bool("pipeline", false, "build, test and merge your agents' pipeline tasks (task worktrees, the repository's approved verify script; see docs/teams.md)")
@@ -450,6 +463,19 @@ func (o *runnerOpts) check() error {
 		seen[c.Name] = true
 		o.brokerCmd = append(o.brokerCmd, *c)
 	}
+	o.mcpServer = nil
+	seenMCP := map[string]bool{}
+	for _, v := range o.mcpServers {
+		m, err := runner.ParseMCPServer(v)
+		if err != nil {
+			return usagef("--mcp-server: %v", err)
+		}
+		if seenMCP[m.Name] {
+			return usagef("--mcp-server: %s is given twice", m.Name)
+		}
+		seenMCP[m.Name] = true
+		o.mcpServer = append(o.mcpServer, *m)
+	}
 	if *o.brokerMax < 1 {
 		return usagef("--broker-max-calls must be at least 1")
 	}
@@ -497,6 +523,8 @@ func cmdRunner(a *app, args []string) error {
 			return runnerRemove(a, args[1:])
 		case "models":
 			return runnerModels(a, args[1:])
+		case "mcp-key":
+			return runnerMCPKey(a, args[1:])
 		}
 	}
 	f, o := newRunnerFlags()
@@ -673,6 +701,15 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 			return err
 		}
 		r.Broker = &runner.Broker{Enabled: *o.broker, Commands: o.brokerCmd, Approvals: approvals, MaxCalls: *o.brokerMax}
+	}
+	if len(o.mcpServer) > 0 {
+		dir, err := config.Dir()
+		if err != nil {
+			return err
+		}
+		ks := config.MCPKeyStore(dir)
+		r.MCPServers = o.mcpServer
+		r.MCPKey = func(name string) (string, error) { return ks.Get(runner.MCPKeyAccount(name)) }
 	}
 	if *o.pipeline {
 		approvals, err := brokerApprovalsPath(a)

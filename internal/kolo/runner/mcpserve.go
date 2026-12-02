@@ -24,13 +24,20 @@ import (
 // own token are served: other local processes, other agents' sandboxes
 // among them, cannot use it.
 type localMCP struct {
-	URL string
-	srv *http.Server
+	URL      string
+	srv      *http.Server
+	upstream []*sdk.ClientSession // connected MCP servers (0136)
 }
 
 func (m *localMCP) Close() {
-	if m != nil && m.srv != nil {
+	if m == nil {
+		return
+	}
+	if m.srv != nil {
 		_ = m.srv.Close()
+	}
+	for _, cs := range m.upstream {
+		_ = cs.Close()
 	}
 }
 
@@ -70,7 +77,16 @@ func (r *Runner) serveMCP(ctx context.Context, run *Run, files *runFiles) (*loca
 	if strings.TrimSpace(run.Agent.ImageModel) != "" {
 		r.addGenerateImage(srv, run)
 	}
-	return startLocalMCP(srv, run.Token)
+	upstream := r.addMCPServers(ctx, srv, run)
+	lm, err := startLocalMCP(srv, run.Token)
+	if err != nil {
+		for _, cs := range upstream {
+			_ = cs.Close()
+		}
+		return nil, err
+	}
+	lm.upstream = upstream
+	return lm, nil
 }
 
 // toolProfile is the run's tool profile (0117): what --tool-profile says,

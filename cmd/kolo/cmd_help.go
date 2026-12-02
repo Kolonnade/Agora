@@ -65,6 +65,7 @@ func init() {
 		{args: []string{"runner", "list"}, help: helpRunnerList, state: true},
 		{args: []string{"runner", "remove"}, help: helpRunnerRemove},
 		{args: []string{"runner", "models"}, help: helpRunnerModels, state: true},
+		{args: []string{"runner", "mcp-key"}, help: helpRunnerMCPKey},
 		{args: []string{"runner", "models"}, help: helpRunnerModels, state: true},
 		inv(false, "broker", "allow"), inv(false, "broker", "revoke"), inv(true, "broker", "list"), inv(true, "broker", "log"),
 		inv(true, "pipeline", "check"),

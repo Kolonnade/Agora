@@ -1,0 +1,206 @@
+package runner
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// Connected MCP servers (0136):
+//
+// The owner connects an MCP server they run or use (MailBroker on
+// localhost, say) to some of their agents. The runner, not the agent,
+// connects to it with the owner's key (kept in the Keychain), lists its
+// tools and offers each as <name>_<tool> on the run's local MCP server,
+// passing calls through. The agent never sees the key, and the sandbox
+// needs no network access to the server.
+
+// MCPServer is one connected MCP server (kolo runner --mcp-server).
+type MCPServer struct {
+	// Name prefixes its tools (mailbroker_list_groups) and names its key.
+	Name string `json:"name"`
+	// URL is the server's streamable HTTP endpoint. Plain http only to
+	// this machine (localhost, 127.0.0.1, ::1).
+	URL string `json:"url"`
+	// Agents may use it (handles). Required: a server is never offered to
+	// every agent by default.
+	Agents []string `json:"agents"`
+	// Tools, if set, are the only tools offered (the server's names).
+	Tools []string `json:"tools,omitempty"`
+	// NoKey connects without an Authorization header.
+	NoKey bool `json:"no_key,omitempty"`
+}
+
+var mcpServerNameRE = regexp.MustCompile(`^[a-z][a-z0-9_]{0,23}$`)
+
+// ParseMCPServer reads and checks one --mcp-server value.
+func ParseMCPServer(s string) (*MCPServer, error) {
+	var m MCPServer
+	d := json.NewDecoder(strings.NewReader(s))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&m); err != nil {
+		return nil, fmt.Errorf(`not an MCP server (want JSON like {"name":"mailbroker","url":"http://localhost:8025/mcp","agents":["joey"]}): %v`, err)
+	}
+	if err := m.check(); err != nil {
+		return nil, err
+	}
+	m.Agents = normHandles(m.Agents)
+	return &m, nil
+}
+
+func (m *MCPServer) check() error {
+	if !mcpServerNameRE.MatchString(m.Name) {
+		return fmt.Errorf("MCP server name %q: use lower-case letters, digits and _ (starting with a letter, at most 24)", m.Name)
+	}
+	u, err := url.Parse(m.URL)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return fmt.Errorf("MCP server %s: url %q is not an http(s) URL", m.Name, m.URL)
+	}
+	if u.User != nil {
+		return fmt.Errorf("MCP server %s: put the key in the Keychain (kolo runner mcp-key %s), not in the URL", m.Name, m.Name)
+	}
+	if u.Scheme == "http" && !loopbackHost(u.Hostname()) {
+		return fmt.Errorf("MCP server %s: plain http only to this machine (localhost); use https for %s", m.Name, u.Hostname())
+	}
+	if len(normHandles(m.Agents)) == 0 {
+		return fmt.Errorf("MCP server %s: name the agents that may use it (\"agents\":[\"joey\"])", m.Name)
+	}
+	return nil
+}
+
+func loopbackHost(h string) bool {
+	if h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
+// MCPKeyAccount is the key store account holding server name's key.
+func MCPKeyAccount(name string) string { return "mcp-" + name }
+
+func (m *MCPServer) allows(handle string) bool {
+	return slices.Contains(m.Agents, strings.ToLower(strings.TrimPrefix(handle, "@")))
+}
+
+// mcpConnectTimeout bounds connecting to and listing one server's tools.
+const mcpConnectTimeout = 10 * time.Second
+
+// bearerTransport adds the key to every request to the server.
+type bearerTransport struct {
+	key  string
+	base http.RoundTripper
+}
+
+func (t bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	if t.key != "" {
+		req.Header.Set("Authorization", "Bearer "+t.key)
+	}
+	return t.base.RoundTrip(req)
+}
+
+// addMCPServers connects the run's agent to the servers it may use and
+// offers their tools on srv. It returns the sessions to close when the run
+// ends. A server that is down or refuses is left out, and logged.
+func (r *Runner) addMCPServers(ctx context.Context, srv *sdk.Server, run *Run) []*sdk.ClientSession {
+	var sessions []*sdk.ClientSession
+	for i := range r.MCPServers {
+		m := &r.MCPServers[i]
+		if !m.allows(run.Agent.Handle) {
+			continue
+		}
+		if !run.FromOwner() {
+			r.logf("mcp %s: not offered to @%s: %s woke this run, not its owner", m.Name, run.Agent.Handle, run.Requester())
+			continue
+		}
+		key := ""
+		if !m.NoKey {
+			if r.MCPKey == nil {
+				r.logf("mcp %s: no key store", m.Name)
+				continue
+			}
+			k, err := r.MCPKey(m.Name)
+			if err != nil {
+				r.noteOnce("mcp-key "+m.Name, "mcp %s: no key (kolo runner mcp-key %s): %v", m.Name, m.Name, err)
+				continue
+			}
+			key = k
+		}
+		cs, err := r.addMCPServer(ctx, srv, m, key)
+		if err != nil {
+			r.logf("mcp %s: not offered to @%s: %v", m.Name, run.Agent.Handle, err)
+			continue
+		}
+		sessions = append(sessions, cs)
+	}
+	return sessions
+}
+
+func (r *Runner) addMCPServer(ctx context.Context, srv *sdk.Server, m *MCPServer, key string) (*sdk.ClientSession, error) {
+	base := http.DefaultTransport
+	hc := &http.Client{Transport: bearerTransport{key: key, base: base}}
+	c := sdk.NewClient(&sdk.Implementation{Name: "kolo", Version: orStr(r.Version, "kolo")}, nil)
+	cctx, cancel := context.WithTimeout(ctx, mcpConnectTimeout)
+	defer cancel()
+	cs, err := c.Connect(cctx, &sdk.StreamableClientTransport{Endpoint: m.URL, HTTPClient: hc, DisableStandaloneSSE: true}, nil)
+	if err != nil {
+		return nil, fmt.Errorf("connecting to %s: %v", m.URL, err)
+	}
+	var tools []*sdk.Tool
+	for t, err := range cs.Tools(cctx, nil) {
+		if err != nil {
+			_ = cs.Close()
+			return nil, fmt.Errorf("listing tools: %v", err)
+		}
+		if len(m.Tools) > 0 && !slices.Contains(m.Tools, t.Name) {
+			continue
+		}
+		tools = append(tools, t)
+	}
+	for _, t := range tools {
+		name := m.Name + "_" + t.Name
+		desc := fmt.Sprintf("(%s, connected by your owner) %s", m.Name, t.Description)
+		schema := t.InputSchema
+		if schema == nil {
+			schema = json.RawMessage(`{"type":"object"}`)
+		}
+		upstream := t.Name
+		srv.AddTool(&sdk.Tool{Name: name, Description: desc, InputSchema: schema, Annotations: t.Annotations},
+			func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+				var args any
+				if raw := req.Params.Arguments; len(raw) > 0 {
+					args = raw
+				}
+				res, err := cs.CallTool(ctx, &sdk.CallToolParams{Name: upstream, Arguments: args})
+				if err != nil {
+					return textResult(fmt.Sprintf("%s: %v", m.Name, scrub(err.Error(), key)), true), nil
+				}
+				for _, c := range res.Content {
+					if tc, ok := c.(*sdk.TextContent); ok {
+						tc.Text = scrub(tc.Text, key)
+					}
+				}
+				return res, nil
+			})
+	}
+	r.logf("mcp %s: %d tools", m.Name, len(tools))
+	return cs, nil
+}
+
+// scrub removes the server's key from text it sends back.
+func scrub(s, key string) string {
+	if key != "" {
+		s = strings.ReplaceAll(s, key, Redacted)
+	}
+	return s
+}

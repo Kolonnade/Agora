@@ -141,6 +141,26 @@ The design choices, and why:
 - **Where it lives in Agora's model:** per runner, so the machine's owner decides. The `agents` field narrows a command to particular agents. There's nothing per team yet.
 - **Untrusted code outside the sandbox:** `npx`, `npm install`, `pip install` and arbitrary `brew` commands are never sent to the broker; they run inside the sandbox with a preset. A broker command that installs something (`brew install {formula}` with a pattern listing the formulae you accept) runs that package's install code as you. That's your decision to make, one formula pattern at a time.
 
+## Connected MCP servers (0136)
+
+Some services already speak MCP, MailBroker for one. The broker would need a wrapper script per tool; instead, connect the server to the agents that should use it:
+
+```
+kolo runner mcp-key mailbroker            # paste the key; stored in the login Keychain (service kolo-mcp)
+kolo config set --profile runner \
+  --runner-mcp-server '{"name":"mailbroker","url":"http://localhost:8025/mcp","agents":["joey"],"tools":["list_groups","list_threads","get_thread","search","overdue"]}'
+kolo runner reload
+```
+
+At the start of each run of a listed agent, the runner connects to the server (streamable HTTP, `Authorization: Bearer <key>`), lists its tools and offers each as `<name>_<tool>` (`mailbroker_list_threads`) on the run's own MCP server, next to Agora's. A call goes from the CLI to the runner and on to the server; the answer comes back with the key, should it appear, replaced by `[redacted]`.
+
+- **The key stays with the runner.** It is read from the Keychain (elsewhere `mcp-keys.json`, mode 0600, in kolo's config folder, which the sandbox hides) and sent only to the server. The agent sees tools, never the key or the server's URL in its environment, and its sandbox needs no network access to the server.
+- **`agents` is required**: a server is never offered to every agent. `tools` limits which of its tools are offered; leave out tools that change things you don't want agents changing. MCP's tool annotations pass through.
+- **Owner's runs only**, as for the broker: a run someone else woke doesn't get the server's tools. Unlike the broker, chat-access runs get them (they are tools, not commands on your computer).
+- **Plain `http` only to this machine** (`localhost`, `127.0.0.1`, `::1`); anything else needs `https`. A key in the URL is refused.
+- A server that is down, or refuses the key, is left out of that run and logged (`mcp mailbroker: not offered to @joey: …`); the run goes on without it.
+- `kolo runner mcp-key NAME --delete` forgets the key; `--runner-unset mcp-server` forgets the servers.
+
 ## Not done yet
 
 - **Approve mode** (above).

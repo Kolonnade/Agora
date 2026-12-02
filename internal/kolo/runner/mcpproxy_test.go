@@ -1,0 +1,131 @@
+package runner
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/Kolonnade/Agora/internal/kolo/client"
+)
+
+const fakeMailKey = "mb_FakeMailKeyMustNotLeak123"
+
+type groupsIn struct {
+	Group string `json:"group" jsonschema:"the group"`
+}
+
+// fakeMail is an MCP server that wants fakeMailKey, like MailBroker.
+func fakeMail(t *testing.T) *httptest.Server {
+	srv := sdk.NewServer(&sdk.Implementation{Name: "mail"}, nil)
+	sdk.AddTool(srv, &sdk.Tool{Name: "list_threads", Description: "Threads in a group"},
+		func(_ context.Context, _ *sdk.CallToolRequest, in groupsIn) (*sdk.CallToolResult, any, error) {
+			return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "threads of " + in.Group + " (key " + fakeMailKey + ")"}}}, nil, nil
+		})
+	sdk.AddTool(srv, &sdk.Tool{Name: "mark_no_reply_needed", Description: "Changes state"},
+		func(context.Context, *sdk.CallToolRequest, groupsIn) (*sdk.CallToolResult, any, error) {
+			t.Error("mark_no_reply_needed was called")
+			return nil, nil, nil
+		})
+	h := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv }, nil)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+fakeMailKey {
+			http.Error(w, "no", http.StatusUnauthorized)
+			return
+		}
+		h.ServeHTTP(w, r)
+	}))
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+func TestParseMCPServer(t *testing.T) {
+	for _, bad := range []string{
+		`{"name":"Mail","url":"http://localhost:8025/mcp","agents":["joey"]}`,
+		`{"name":"mail","url":"http://example.com/mcp","agents":["joey"]}`,
+		`{"name":"mail","url":"https://u:p@example.com/mcp","agents":["joey"]}`,
+		`{"name":"mail","url":"http://localhost:8025/mcp"}`,
+		`{"name":"mail","url":"http://localhost:8025/mcp","agents":["joey"],"key":"x"}`,
+	} {
+		if _, err := ParseMCPServer(bad); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+	m, err := ParseMCPServer(`{"name":"mailbroker","url":"http://127.0.0.1:8025/mcp","agents":["@Joey"],"tools":["list_threads"]}`)
+	if err != nil || m.Agents[0] != "joey" {
+		t.Fatalf("%+v %v", m, err)
+	}
+}
+
+func TestConnectedMCPServer(t *testing.T) {
+	f, _ := filesFake(t)
+	mail := fakeMail(t)
+	e := newBrokerEnv(t)
+	e.r.Client, e.r.Version = client.New(f.URL, runnerKey), "test"
+	m, err := ParseMCPServer(`{"name":"mailbroker","url":"` + mail.URL + `","agents":["elliot"],"tools":["list_threads"]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.r.MCPServers = []MCPServer{*m}
+	e.r.MCPKey = func(name string) (string, error) {
+		if name != "mailbroker" {
+			return "", errors.New("no key")
+		}
+		return fakeMailKey, nil
+	}
+
+	tools := func(run *Run) (map[string]bool, *sdk.ClientSession) {
+		t.Helper()
+		lm, err := e.r.serveMCP(context.Background(), run, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(lm.Close)
+		cs, err := connectLocal(t, lm.URL, run.Token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { cs.Close() })
+		res, err := cs.ListTools(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := map[string]bool{}
+		for _, tl := range res.Tools {
+			names[tl.Name] = true
+		}
+		return names, cs
+	}
+
+	// The owner's run of an agent it is connected to gets its tools, only
+	// those listed, and the key never comes back.
+	names, cs := tools(e.session(nil).run)
+	if !names["mailbroker_list_threads"] || names["mailbroker_mark_no_reply_needed"] {
+		t.Fatalf("tools: %v", names)
+	}
+	out, isErr := callText(t, cs, "mailbroker_list_threads", map[string]any{"group": "Boat Project"})
+	if isErr || !strings.Contains(out, "threads of Boat Project") || strings.Contains(out, fakeMailKey) {
+		t.Fatalf("call: %v %s", isErr, out)
+	}
+
+	// Someone else woke it: no tools.
+	names, _ = tools(e.session(func(r *Run) { r.Trigger.Author = client.Author{Handle: "mallory"} }).run)
+	if names["mailbroker_list_threads"] {
+		t.Error("offered to a run someone else woke")
+	}
+	// Another agent: no tools.
+	names, _ = tools(e.session(func(r *Run) { r.Agent.Handle = "joey" }).run)
+	if names["mailbroker_list_threads"] {
+		t.Error("offered to an agent not listed")
+	}
+	// A wrong key: the server is left out, the run still starts.
+	e.r.MCPKey = func(string) (string, error) { return "mb_WrongKey0000", nil }
+	names, _ = tools(e.session(nil).run)
+	if names["mailbroker_list_threads"] || len(names) == 0 {
+		t.Errorf("wrong key: %v", names)
+	}
+}

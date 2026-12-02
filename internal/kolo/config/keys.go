@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -119,8 +120,10 @@ const KeychainService = "kolo"
 
 // Keychain keeps keys in the macOS login Keychain via /usr/bin/security.
 type Keychain struct {
-	// Service overrides KeychainService (for tests).
+	// Service overrides KeychainService (for tests, and kolo-mcp).
 	Service string
+	// Check validates a value before it is stored (default ValidKey).
+	Check func(string) error
 }
 
 // Kind implements KeyStore.
@@ -159,7 +162,11 @@ func (k *Keychain) Set(profile, key string) error {
 	if err := ValidProfile(profile); err != nil {
 		return err
 	}
-	if err := ValidKey(key); err != nil {
+	check := k.Check
+	if check == nil {
+		check = ValidKey
+	}
+	if err := check(key); err != nil {
 		return err
 	}
 	line := fmt.Sprintf("add-generic-password -U -s %s -a %s -l %s -w %s\n", k.service(), profile, k.service()+"-"+profile, key)
@@ -192,4 +199,36 @@ func (k *Keychain) Delete(profile string) error {
 		return fmt.Errorf("keychain: %v: %s", err, strings.TrimSpace(errb.String()))
 	}
 	return nil
+}
+
+// MCPKeychainService holds the keys of connected MCP servers (0136),
+// apart from Agora keys.
+const MCPKeychainService = "kolo-mcp"
+
+var bearerRE = regexp.MustCompile(`^[A-Za-z0-9._~+/=-]{8,1000}$`)
+
+// ValidBearer checks the shape of an MCP server's bearer token (RFC 6750
+// b64token, at least 8 characters).
+func ValidBearer(k string) error {
+	if !bearerRE.MatchString(k) {
+		return errors.New("a bearer token is 8 to 1000 letters, digits and . _ ~ + / = -")
+	}
+	return nil
+}
+
+// MCPKeyStore keeps MCP servers' keys: the Keychain (service kolo-mcp) on
+// darwin, else mcp-keys.json (0600) in dir. KOLO_KEYSTORE overrides it as
+// for PlatformKeyStore.
+func MCPKeyStore(dir string) KeyStore {
+	file := &FileKeys{Path: filepath.Join(dir, "mcp-keys.json")}
+	switch os.Getenv("KOLO_KEYSTORE") {
+	case "file":
+		return file
+	case "keychain":
+		return &Keychain{Service: MCPKeychainService, Check: ValidBearer}
+	}
+	if runtime.GOOS == "darwin" {
+		return &Keychain{Service: MCPKeychainService, Check: ValidBearer}
+	}
+	return file
 }

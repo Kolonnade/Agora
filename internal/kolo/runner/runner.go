@@ -101,6 +101,10 @@ type Runner struct {
 	// Broker runs the commands the owner allowed outside the sandbox
 	// (0022, broker.go); nil or not Enabled offers none.
 	Broker *Broker
+	// MCPServers are MCP servers the owner connected to some agents (0136,
+	// mcpproxy.go); MCPKey returns a server's key (from the Keychain).
+	MCPServers []MCPServer
+	MCPKey     func(name string) (string, error)
 	// ToolPresets are the in-sandbox tool presets (presets.go), e.g. npm.
 	ToolPresets []string
 
