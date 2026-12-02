@@ -114,18 +114,28 @@ func TestConnectedMCPServer(t *testing.T) {
 
 	// Someone else woke it: no tools.
 	names, _ = tools(e.session(func(r *Run) { r.Trigger.Author = client.Author{Handle: "mallory"} }).run)
-	if names["mailbroker_list_threads"] {
-		t.Error("offered to a run someone else woke")
+	if names["mailbroker_list_threads"] || !names["mailbroker_unavailable"] {
+		t.Errorf("someone else woke it: %v", names)
 	}
 	// Another agent: no tools.
 	names, _ = tools(e.session(func(r *Run) { r.Agent.Handle = "joey" }).run)
-	if names["mailbroker_list_threads"] {
+	if names["mailbroker_list_threads"] || names["mailbroker_unavailable"] {
 		t.Error("offered to an agent not listed")
 	}
 	// A wrong key: the server is left out, the run still starts.
 	e.r.MCPKey = func(string) (string, error) { return "mb_WrongKey0000", nil }
 	names, _ = tools(e.session(nil).run)
-	if names["mailbroker_list_threads"] || len(names) == 0 {
+	if names["mailbroker_list_threads"] || !names["mailbroker_unavailable"] {
 		t.Errorf("wrong key: %v", names)
+	}
+	// No key stored: the agent is told how its owner stores one.
+	e.r.MCPKey = func(string) (string, error) { return "", errors.New("no key stored") }
+	names, cs = tools(e.session(nil).run)
+	if !names["mailbroker_unavailable"] {
+		t.Fatalf("no key: %v", names)
+	}
+	out, _ = callText(t, cs, "mailbroker_unavailable", map[string]any{})
+	if !strings.Contains(out, "kolo runner mcp-key mailbroker") {
+		t.Errorf("unavailable: %s", out)
 	}
 }

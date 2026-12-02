@@ -158,7 +158,7 @@ At the start of each run of a listed agent, the runner connects to the server (s
 - **`agents` is required**: a server is never offered to every agent. `tools` limits which of its tools are offered; leave out tools that change things you don't want agents changing. MCP's tool annotations pass through.
 - **Owner's runs only**, as for the broker: a run someone else woke doesn't get the server's tools. Unlike the broker, chat-access runs get them (they are tools, not commands on your computer).
 - **Plain `http` only to this machine** (`localhost`, `127.0.0.1`, `::1`); anything else needs `https`. A key in the URL is refused.
-- A server that is down, or refuses the key, is left out of that run and logged (`mcp mailbroker: not offered to @joey: …`); the run goes on without it.
+- A server that can't be offered (no key stored, down, the key refused, or a run someone else woke) is replaced by one tool, `<name>_unavailable`, whose description tells the agent why (and, for a missing key, the command its owner runs), so it can explain instead of saying it has never heard of the server. The runner log says why too (`mcp mailbroker: not offered to @joey: …`); the run goes on.
 - `kolo runner mcp-key NAME --delete` forgets the key; `--runner-unset mcp-server` forgets the servers.
 
 ## Not done yet

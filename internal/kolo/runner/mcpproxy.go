@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -119,26 +120,34 @@ func (r *Runner) addMCPServers(ctx context.Context, srv *sdk.Server, run *Run) [
 		if !m.allows(run.Agent.Handle) {
 			continue
 		}
+		// Each way a server can be missing is logged, and told to the
+		// agent with a <name>_unavailable tool, so it can say why.
+		unavailable := func(why, agentWhy string) {
+			r.logf("mcp %s: not offered to @%s: %s", m.Name, run.Agent.Handle, why)
+			addMCPUnavailable(srv, m.Name, agentWhy)
+		}
 		if !run.FromOwner() {
-			r.logf("mcp %s: not offered to @%s: %s woke this run, not its owner", m.Name, run.Agent.Handle, run.Requester())
+			unavailable(run.Requester()+" woke this run, not its owner",
+				fmt.Sprintf("%s woke this run, not your owner, and %s's tools are only for runs your owner (or their agents) started.", run.Requester(), m.Name))
 			continue
 		}
 		key := ""
 		if !m.NoKey {
+			var err error
 			if r.MCPKey == nil {
-				r.logf("mcp %s: no key store", m.Name)
-				continue
+				err = errors.New("no key store")
+			} else {
+				key, err = r.MCPKey(m.Name)
 			}
-			k, err := r.MCPKey(m.Name)
 			if err != nil {
-				r.noteOnce("mcp-key "+m.Name, "mcp %s: no key (kolo runner mcp-key %s): %v", m.Name, m.Name, err)
+				unavailable(fmt.Sprintf("no key (kolo runner mcp-key %s): %v", m.Name, err),
+					fmt.Sprintf("your owner connected %s to you, but its key isn't stored on this runner yet. Your owner stores it with: kolo runner mcp-key %s", m.Name, m.Name))
 				continue
 			}
-			key = k
 		}
 		cs, err := r.addMCPServer(ctx, srv, m, key)
 		if err != nil {
-			r.logf("mcp %s: not offered to @%s: %v", m.Name, run.Agent.Handle, err)
+			unavailable(err.Error(), fmt.Sprintf("the runner couldn't reach %s for this run (%s). It may be down, or its key refused.", m.Name, scrub(err.Error(), key)))
 			continue
 		}
 		sessions = append(sessions, cs)
@@ -195,6 +204,17 @@ func (r *Runner) addMCPServer(ctx context.Context, srv *sdk.Server, m *MCPServer
 	}
 	r.logf("mcp %s: %d tools", m.Name, len(tools))
 	return cs, nil
+}
+
+// addMCPUnavailable offers <name>_unavailable in place of a connected
+// server's tools, so the agent knows the server is meant to be there and
+// why it isn't.
+func addMCPUnavailable(srv *sdk.Server, name, why string) {
+	desc := fmt.Sprintf("%s is connected to you by your owner, but is unavailable in this run: %s Tell your owner this if they ask you to use %s; calling this tool only repeats it.", name, why, name)
+	srv.AddTool(&sdk.Tool{Name: name + "_unavailable", Description: desc, InputSchema: json.RawMessage(`{"type":"object"}`)},
+		func(context.Context, *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+			return textResult(desc, true), nil
+		})
 }
 
 // scrub removes the server's key from text it sends back.
