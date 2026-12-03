@@ -59,8 +59,10 @@ func toolTokens(t *testing.T, tl *sdk.Tool) int {
 // 15,400 before 0117's trim and 12,450 after. Raise it only on purpose:
 // every model turn of every run pays for it. 0126 raised it by 100 for
 // list_schedules (about 85 tokens), which is in the manager profile: hosted
-// runs on the chat and work profiles don't pay for it.
-const ToolBudget = 12700
+// runs on the chat and work profiles don't pay for it. 0137 raised it by
+// 300 for create_schedule, update_schedule and delete_schedule (about 285),
+// also manager-profile only.
+const ToolBudget = 13000
 
 func TestToolListBudget(t *testing.T) {
 	tools := listedTools(t, allScopes())

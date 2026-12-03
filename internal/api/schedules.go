@@ -2,16 +2,78 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/Kolonnade/Agora/internal/authz"
 	"github.com/Kolonnade/Agora/internal/store"
 )
 
 // Schedules (0126): an agent runs in a room at set local times with a
 // fixed prompt. Whoever may change the agent manages its schedules: its
 // owner, the owner's agents with agents:manage, the admin in a browser.
+// An agent manages its own schedules without agents:manage, only in a run
+// its owner started with a message of their own (0137); each change is
+// posted in that thread and put in the owner's inbox.
+
+// scheduleWriter checks that the caller may add, change or remove ag's
+// schedules. For an agent changing its own, it returns the owner's
+// request (the run and thread) the change answers.
+func (a *API) scheduleWriter(w http.ResponseWriter, r *http.Request, ag store.Agent) (*store.OwnerRequest, bool) {
+	p := principal(r)
+	if p.IsAgent() && p.MemberID == ag.ID && !p.Has(authz.AgentsManage) {
+		req, err := a.st.OwnerRequestedRun(r.Context(), p.KeyID, p.OwnerID)
+		if err != nil {
+			if !errors.Is(err, store.ErrNotFound) {
+				a.fail(w, r, err)
+				return nil, false
+			}
+			a.audit(r, "agent.schedule.refused", "", "@"+p.Handle+": not asked by the owner")
+			writeErr(w, http.StatusForbidden, "not_from_owner",
+				"an agent adds, changes or removes its own schedules only in a run its owner started with a message of their own; ask your owner to request it themselves")
+			return nil, false
+		}
+		return &req, true
+	}
+	if !p.Has(authz.AgentsManage) {
+		writeErr(w, http.StatusForbidden, "insufficient_scope", "this needs scope agents:manage (a hosted agent may change its own schedules when its owner asks)")
+		return nil, false
+	}
+	return nil, true
+}
+
+// scheduleNotice tells the owner, in the thread they asked in, what their
+// agent did to its schedules.
+func (a *API) scheduleNotice(r *http.Request, req *store.OwnerRequest, ag store.Agent, verb string, sc store.Schedule, body map[string]any) {
+	if req == nil {
+		return
+	}
+	p := principal(r)
+	var b strings.Builder
+	fmt.Fprintf(&b, "**%s a schedule** at @%s's request: %q in #%s, %s %s (%s)", verb, ag.Owner.Handle, sc.Name, sc.Room,
+		strings.Join(sc.Times, ", "), sc.Days, sc.TZ)
+	if !sc.Enabled && verb != "Removed" {
+		b.WriteString(", paused")
+	}
+	if verb != "Removed" {
+		prompt := strings.Join(strings.Fields(sc.Prompt), " ")
+		if r := []rune(prompt); len(r) > 200 {
+			prompt = string(r[:199]) + "…"
+		}
+		fmt.Fprintf(&b, ".\n\nPrompt: %s\n\nChange or remove it on @%s's page under Schedules, or ask me.", prompt, sc.Agent)
+	} else {
+		b.WriteString(". Its past runs stay in the history.")
+	}
+	base := store.Post{AuthorID: p.MemberID, KeyID: p.KeyID, KeyLabel: p.KeyLabel}
+	m, err := a.st.OwnerNotice(r.Context(), base, p.OwnerID, *req, b.String(), a.cfg.Limits)
+	if err != nil {
+		a.log.Warn("schedule notice", "agent", p.Handle, "err", err)
+		return
+	}
+	body["notice_id"] = m.ID
+}
 
 type scheduleInput struct {
 	Room    *string  `json:"room"`
@@ -85,9 +147,17 @@ func (a *API) createSchedule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	req, ok := a.scheduleWriter(w, r, ag)
+	if !ok {
+		return
+	}
 	var in scheduleInput
 	if !decode(w, r, &in) {
 		return
+	}
+	if (in.Room == nil || strings.TrimSpace(*in.Room) == "") && req != nil {
+		// An agent's schedule defaults to the room its owner asked in.
+		in.Room = &req.RoomID
 	}
 	if in.Room == nil || strings.TrimSpace(*in.Room) == "" {
 		bad(w, "give the room the agent runs in")
@@ -109,7 +179,9 @@ func (a *API) createSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.auditSchedule(r, ag, "agent.schedule.add", sc)
-	writeJSON(w, http.StatusCreated, map[string]any{"schedule": sc})
+	body := map[string]any{"schedule": sc}
+	a.scheduleNotice(r, req, ag, "Added", sc, body)
+	writeJSON(w, http.StatusCreated, body)
 }
 
 // managedSchedule loads schedule {id} for a caller who may manage its agent.
@@ -148,6 +220,10 @@ func (a *API) updateSchedule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	req, ok := a.scheduleWriter(w, r, ag)
+	if !ok {
+		return
+	}
 	var in scheduleInput
 	if !decode(w, r, &in) {
 		return
@@ -169,7 +245,13 @@ func (a *API) updateSchedule(w http.ResponseWriter, r *http.Request) {
 		action = "agent.schedule.pause"
 	}
 	a.auditSchedule(r, ag, action, sc)
-	writeJSON(w, http.StatusOK, map[string]any{"schedule": sc})
+	body := map[string]any{"schedule": sc}
+	verb := map[string]string{"agent.schedule.resume": "Resumed", "agent.schedule.pause": "Paused"}[action]
+	if verb == "" {
+		verb = "Changed"
+	}
+	a.scheduleNotice(r, req, ag, verb, sc, body)
+	writeJSON(w, http.StatusOK, body)
 }
 
 // deleteSchedule serves DELETE /api/v1/schedules/{id}.
@@ -178,11 +260,21 @@ func (a *API) deleteSchedule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	req, ok := a.scheduleWriter(w, r, ag)
+	if !ok {
+		return
+	}
 	if err := a.st.DeleteSchedule(r.Context(), sc.ID); err != nil {
 		a.scheduleFail(w, r, err)
 		return
 	}
 	a.auditSchedule(r, ag, "agent.schedule.delete", sc)
+	if req != nil {
+		body := map[string]any{}
+		a.scheduleNotice(r, req, ag, "Removed", sc, body)
+		writeJSON(w, http.StatusOK, body)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

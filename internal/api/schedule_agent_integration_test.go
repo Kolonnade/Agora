@@ -1,0 +1,116 @@
+package api_test
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/Kolonnade/Agora/internal/api"
+	"github.com/Kolonnade/Agora/internal/store"
+	tu "github.com/Kolonnade/Agora/internal/testutil"
+)
+
+// 0137: an agent adds, changes and removes its own schedules when its
+// owner asks in person, and nobody else's.
+func TestAgentManagesOwnSchedules(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	brennan, blake := e.Member("brennan"), e.Member("blake")
+	rm := e.Room(brennan, "Studio", blake)
+	b := e.As(brennan)
+	scopes := []string{"rooms:read", "messages:write", "tasks:write"}
+	createAgent(t, b, map[string]any{"handle": "elliot", "runtime": "claude", "mention_policy": "room", "scopes": scopes})
+	createAgent(t, b, map[string]any{"handle": "joey", "runtime": "claude", "scopes": scopes})
+	for _, h := range []string{"elliot", "joey"} {
+		b.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": h}).Expect(t, http.StatusOK)
+	}
+	_, rs := e.Key(brennan, api.KeyRequest{Label: "mac", Preset: "runner"})
+	runner := e.Bearer(rs)
+	finish := func(c *claimed) {
+		runner.Do("POST", "/api/v1/runner/runs/"+c.Run.ID+"/finish", map[string]any{"status": "done"}).Expect(t, http.StatusOK)
+	}
+	type out struct {
+		Schedule store.Schedule `json:"schedule"`
+		NoticeID string         `json:"notice_id"`
+	}
+	add := map[string]any{"name": "Morning report", "prompt": "Post the morning report", "times": []string{"07:15"}, "days": "weekdays", "tz": "America/Los_Angeles"}
+
+	// Brennan asks in person: Elliot schedules itself, in this room by
+	// default, and Brennan is told in the thread and the inbox.
+	trigger := b.Post(rm.Slug, "@elliot post the morning report every weekday at 7:15")
+	c := claim(t, runner)
+	if c == nil || c.Run.Trigger.ID != trigger.ID {
+		t.Fatalf("claim %+v", c)
+	}
+	tok := e.Bearer(c.Run.Token)
+	var o out
+	tok.Do("POST", "/api/v1/agents/elliot/schedules", add).Expect(t, http.StatusCreated).JSON(t, &o)
+	if o.Schedule.Room != rm.Slug || o.Schedule.Agent != "elliot" || o.NoticeID == "" {
+		t.Fatalf("add %+v", o)
+	}
+	id := o.Schedule.ID
+	var thread struct {
+		Replies []store.Message `json:"replies"`
+	}
+	b.Do("GET", "/api/v1/messages/"+trigger.ID+"/thread", nil).Expect(t, http.StatusOK).JSON(t, &thread)
+	found := false
+	for _, m := range thread.Replies {
+		if m.ID == o.NoticeID && strings.Contains(m.Body, `Added a schedule** at @brennan's request: "Morning report" in #`+rm.Slug) &&
+			strings.Contains(m.Body, "07:15 weekdays (America/Los_Angeles)") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no notice in %+v", thread.Replies)
+	}
+	inbox := false
+	for _, it := range b.Inbox() {
+		if it.Message != nil && it.Message.ID == o.NoticeID {
+			inbox = true
+		}
+	}
+	if !inbox {
+		t.Fatal("notice not in the owner's inbox")
+	}
+
+	// Pause it; another agent's schedules are out of reach.
+	o = out{}
+	tok.Do("PATCH", "/api/v1/schedules/"+id, map[string]any{"enabled": false}).Expect(t, http.StatusOK).JSON(t, &o)
+	if o.Schedule.Enabled || o.NoticeID == "" {
+		t.Fatalf("pause %+v", o)
+	}
+	r := tok.Do("POST", "/api/v1/agents/joey/schedules", add).Expect(t, http.StatusForbidden)
+	if r.ErrCode() != "insufficient_scope" {
+		t.Fatalf("joey's schedule: %s", r.Body)
+	}
+	finish(c)
+
+	// Blake wakes Elliot: refused, audited, nothing changes.
+	b2 := e.As(blake)
+	b2.Post(rm.Slug, "@elliot remove your morning report")
+	c = claim(t, runner)
+	if c == nil {
+		t.Fatal("blake could not wake elliot")
+	}
+	r = e.Bearer(c.Run.Token).Do("DELETE", "/api/v1/schedules/"+id, nil).Expect(t, http.StatusForbidden)
+	if r.ErrCode() != "not_from_owner" {
+		t.Fatalf("blake's run: %s", r.Body)
+	}
+	e.Bearer(c.Run.Token).Do("POST", "/api/v1/agents/elliot/schedules", add).Expect(t, http.StatusForbidden)
+	finish(c)
+	b.Do("GET", "/api/v1/schedules/"+id, nil).Expect(t, http.StatusOK)
+
+	// Brennan asks again: removed, with a notice.
+	b.Post(rm.Slug, "@elliot drop the morning report")
+	c = claim(t, runner)
+	o = out{}
+	e.Bearer(c.Run.Token).Do("DELETE", "/api/v1/schedules/"+id, nil).Expect(t, http.StatusOK).JSON(t, &o)
+	if o.NoticeID == "" {
+		t.Fatalf("delete %+v", o)
+	}
+	finish(c)
+	b.Do("GET", "/api/v1/schedules/"+id, nil).Expect(t, http.StatusNotFound)
+
+	// A person's key still needs agents:manage.
+	_, k := e.Key(brennan, api.KeyRequest{Label: "ro", Scopes: []string{"rooms:read"}})
+	e.Bearer(k).Do("POST", "/api/v1/agents/elliot/schedules", add).Expect(t, http.StatusForbidden)
+}

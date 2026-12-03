@@ -294,7 +294,13 @@ func (s *Store) PrefsNotice(ctx context.Context, base Post, ownerID, ownerHandle
 		undo = append(undo, c.Key+"="+c.From)
 	}
 	fmt.Fprintf(&b, "\n\nTo undo, ask me to set %s, or change it in Settings → Profile.", strings.Join(undo, " "))
-	base.RoomID, base.Body, base.Notice, base.ThreadID, base.AssetIDs = o.RoomID, b.String(), true, o.ThreadID, nil
+	return s.OwnerNotice(ctx, base, ownerID, o, b.String(), lim)
+}
+
+// OwnerNotice posts body as the agent (a notice: it wakes nobody) in the
+// thread its owner asked in, and puts it in the owner's inbox.
+func (s *Store) OwnerNotice(ctx context.Context, base Post, ownerID string, o OwnerRequest, body string, lim Limits) (Message, error) {
+	base.RoomID, base.Body, base.Notice, base.ThreadID, base.AssetIDs = o.RoomID, body, true, o.ThreadID, nil
 	m, err := s.PostMessage(ctx, base, lim)
 	if err != nil {
 		return m, err
