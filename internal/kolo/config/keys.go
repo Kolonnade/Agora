@@ -216,19 +216,62 @@ func ValidBearer(k string) error {
 	return nil
 }
 
-// MCPKeyStore keeps MCP servers' keys: the Keychain (service kolo-mcp) on
-// darwin, else mcp-keys.json (0600) in dir. KOLO_KEYSTORE overrides it as
-// for PlatformKeyStore.
+// MCPKeyStore keeps MCP servers' keys in mcp-keys.json (mode 0600) in
+// kolo's config folder, which agents' sandboxes hide (0138). Not the login
+// Keychain: Claude runs may read it to sign in, and a shell in one could
+// ask the security tool for the key. A key an older kolo stored in the
+// Keychain (service kolo-mcp) is moved to the file the first time it is
+// read.
 func MCPKeyStore(dir string) KeyStore {
-	file := &FileKeys{Path: filepath.Join(dir, "mcp-keys.json")}
-	switch os.Getenv("KOLO_KEYSTORE") {
-	case "file":
-		return file
-	case "keychain":
-		return &Keychain{Service: MCPKeychainService, Check: ValidBearer}
+	m := &mcpKeys{file: &FileKeys{Path: filepath.Join(dir, "mcp-keys.json")}}
+	if runtime.GOOS == "darwin" && os.Getenv("KOLO_KEYSTORE") != "file" {
+		m.old = &Keychain{Service: MCPKeychainService, Check: ValidBearer}
 	}
-	if runtime.GOOS == "darwin" {
-		return &Keychain{Service: MCPKeychainService, Check: ValidBearer}
+	return m
+}
+
+// MCPKeysFile is where MCPKeyStore keeps keys (for the sandbox to hide).
+func MCPKeysFile(dir string) string { return filepath.Join(dir, "mcp-keys.json") }
+
+type mcpKeys struct {
+	file *FileKeys
+	old  KeyStore
+}
+
+func (m *mcpKeys) Kind() string { return "file" }
+
+func (m *mcpKeys) Get(name string) (string, error) {
+	k, err := m.file.Get(name)
+	if !errors.Is(err, ErrNoKey) || m.old == nil {
+		return k, err
 	}
-	return file
+	k, err = m.old.Get(name)
+	if err != nil {
+		return "", err
+	}
+	if err := m.file.Set(name, k); err != nil {
+		return "", err
+	}
+	_ = m.old.Delete(name)
+	return k, nil
+}
+
+func (m *mcpKeys) Set(name, key string) error {
+	if err := ValidBearer(key); err != nil {
+		return err
+	}
+	if err := m.file.Set(name, key); err != nil {
+		return err
+	}
+	if m.old != nil {
+		_ = m.old.Delete(name)
+	}
+	return nil
+}
+
+func (m *mcpKeys) Delete(name string) error {
+	if m.old != nil {
+		_ = m.old.Delete(name)
+	}
+	return m.file.Delete(name)
 }

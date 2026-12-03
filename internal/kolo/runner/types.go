@@ -5,6 +5,7 @@
 package runner
 
 import (
+	"sync/atomic"
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
@@ -159,18 +160,21 @@ type Run struct {
 	fetched     map[string]string // trigger attachment id → local path, or why it was not downloaded
 	noFetch     bool              // fetch_file cannot save files (no local MCP)
 	toolProfile string            // the Agora tool profile its MCP serves (0117)
-	repoDir     string            // the agent's checkout of Repo ("" when none was found)
-	startDir    string            // where the CLI starts when not the workspace: the room's project folder (0128), or the agent's worktree of repoDir (0098, 0116)
-	projectDir  string            // the room's project folder, when the run works there (0128)
-	projectNote string            // why the room's project folder was not used ("" when it was, or there is none)
-	worktree    string            // the task's worktree, for a pipeline coder ("" otherwise)
-	wtNote      string            // why a pipeline coder has no worktree ("" when it has one)
-	wtStart     string            // how a moved task's worktree was made here, for the coder ("" when not moved)
-	live        *liveness         // when the run last showed progress (0064)
-	budget      time.Duration     // the time the agent is told it has (0064)
-	envNote     string            // the "Your environment" section (0067; "" for none)
-	usage       *Usage            // what the run used, sent with its finish (0097)
-	steps       *stepSender       // live step batching and fast stop (0101)
+	// untrusted is set once the run has read a connected MCP server's
+	// results (0138): from then on its network and outward tools narrow.
+	untrusted   int32         // atomic
+	repoDir     string        // the agent's checkout of Repo ("" when none was found)
+	startDir    string        // where the CLI starts when not the workspace: the room's project folder (0128), or the agent's worktree of repoDir (0098, 0116)
+	projectDir  string        // the room's project folder, when the run works there (0128)
+	projectNote string        // why the room's project folder was not used ("" when it was, or there is none)
+	worktree    string        // the task's worktree, for a pipeline coder ("" otherwise)
+	wtNote      string        // why a pipeline coder has no worktree ("" when it has one)
+	wtStart     string        // how a moved task's worktree was made here, for the coder ("" when not moved)
+	live        *liveness     // when the run last showed progress (0064)
+	budget      time.Duration // the time the agent is told it has (0064)
+	envNote     string        // the "Your environment" section (0067; "" for none)
+	usage       *Usage        // what the run used, sent with its finish (0097)
+	steps       *stepSender   // live step batching and fast stop (0101)
 }
 
 // Selection is how a run's context was chosen.
@@ -287,3 +291,7 @@ func (a Agent) accessLevel() string {
 	}
 	return AccessWorkspace
 }
+
+// markUntrusted and isUntrusted: the run has read third-party content (0138).
+func (r *Run) markUntrusted()    { atomic.StoreInt32(&r.untrusted, 1) }
+func (r *Run) isUntrusted() bool { return atomic.LoadInt32(&r.untrusted) == 1 }

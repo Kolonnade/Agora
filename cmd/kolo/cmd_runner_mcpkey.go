@@ -16,9 +16,10 @@ const helpRunnerMCPKey = `kolo runner mcp-key NAME [--delete]
 Store the key (bearer token) of the MCP server NAME, connected to agents
 with kolo config set --profile runner --runner-mcp-server JSON (0136). The
 key is read from the terminal without echo, or from stdin
-(pbpaste | kolo runner mcp-key mailbroker), and kept in the login Keychain
-(service kolo-mcp; elsewhere mcp-keys.json, mode 0600, in kolo's config
-folder). The runner sends it to the server; agents never see it.
+(pbpaste | kolo runner mcp-key mailbroker), and kept in mcp-keys.json
+(mode 0600) in kolo's config folder, which agents' sandboxes hide (not the
+login Keychain, which Claude runs can read). The runner sends it to the
+server; agents never see it.
 --delete forgets it. Reload the runner afterwards (kolo runner reload).`
 
 func runnerMCPKey(a *app, args []string) error {

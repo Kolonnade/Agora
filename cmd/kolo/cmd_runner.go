@@ -710,6 +710,7 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 		ks := config.MCPKeyStore(dir)
 		r.MCPServers = o.mcpServer
 		r.MCPKey = func(name string) (string, error) { return ks.Get(runner.MCPKeyAccount(name)) }
+		r.MCPKeysFile = config.MCPKeysFile(dir)
 	}
 	if *o.pipeline {
 		approvals, err := brokerApprovalsPath(a)

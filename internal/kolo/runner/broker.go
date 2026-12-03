@@ -368,6 +368,9 @@ func (r *Runner) brokerJail(j *Jail, ws *Workspace) {
 	if r.Dir != "" {
 		j.Hide = append(j.Hide, filepath.Join(r.Dir, ".broker"))
 	}
+	if r.MCPKeysFile != "" {
+		j.Hide = append(j.Hide, r.MCPKeysFile)
+	}
 	if r.Broker == nil || r.Broker.Approvals == "" {
 		return
 	}

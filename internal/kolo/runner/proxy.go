@@ -19,6 +19,11 @@ type Proxy struct {
 	// host.
 	Allow []string
 	Logf  func(format string, args ...any)
+	// Narrow, once it reports true, limits the proxy to NarrowAllow (0138:
+	// a run that read untrusted content keeps only its model provider and
+	// Agora).
+	Narrow      func() bool
+	NarrowAllow []string
 
 	ln      net.Listener
 	mu      sync.Mutex
@@ -79,7 +84,11 @@ func (p *Proxy) Allowed(host string) bool {
 	if host == "localhost" || host == "127.0.0.1" || host == "::1" {
 		return true
 	}
-	for _, a := range p.Allow {
+	allow := p.Allow
+	if p.Narrow != nil && p.Narrow() {
+		allow = p.NarrowAllow
+	}
+	for _, a := range allow {
 		a = strings.ToLower(a)
 		switch {
 		case a == "*" || a == host:

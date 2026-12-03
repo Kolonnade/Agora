@@ -105,6 +105,8 @@ type Runner struct {
 	// mcpproxy.go); MCPKey returns a server's key (from the Keychain).
 	MCPServers []MCPServer
 	MCPKey     func(name string) (string, error)
+	// MCPKeysFile holds those keys; the sandbox hides it (0138).
+	MCPKeysFile string
 	// ToolPresets are the in-sandbox tool presets (presets.go), e.g. npm.
 	ToolPresets []string
 
@@ -2005,6 +2007,16 @@ func (r *Runner) netHosts(run *Run, rt string) []string {
 	return append(append(hosts, r.AllowHosts...), r.presetHosts(run)...)
 }
 
+// untrustedHosts are what a run may still reach once it has read a
+// connected server's content (0138): its model provider and Agora.
+func (r *Runner) untrustedHosts(rt string) []string {
+	hosts := slices.Clone(providerHosts[rt])
+	if u, err := url.Parse(r.Client.BaseURL); err == nil && u.Hostname() != "" {
+		hosts = append(hosts, u.Hostname())
+	}
+	return hosts
+}
+
 // confine wraps an invocation in the outer sandbox and starts the run's
 // network proxy. cleanup stops the proxy.
 func (r *Runner) confine(run *Run, rt string, inv *Invocation, ws *Workspace, stateDir, codexHome, codexEnvHome string) (*Invocation, func(), error) {
@@ -2033,7 +2045,8 @@ func (r *Runner) confine(run *Run, rt string, inv *Invocation, ws *Workspace, st
 	cleanup := func() {}
 	hosts := r.netHosts(run, rt)
 	if r.Outer == "seatbelt" && !slices.Contains(hosts, "*") {
-		p := &Proxy{Allow: hosts, Logf: func(f string, a ...any) { r.logf("run %s: "+f, append([]any{short(run.ID)}, a...)...) }}
+		p := &Proxy{Allow: hosts, Logf: func(f string, a ...any) { r.logf("run %s: "+f, append([]any{short(run.ID)}, a...)...) },
+			Narrow: run.isUntrusted, NarrowAllow: r.untrustedHosts(rt)}
 		if err := p.Start(); err != nil {
 			return nil, nil, err
 		}
