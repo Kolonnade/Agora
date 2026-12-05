@@ -197,15 +197,23 @@ func (g *Grants) For(agent, room string) []string {
 // capabilitiesFor are the capabilities a run has: granted to its agent in
 // its room, for runs with a shell, by the owner's grants file.
 func (r *Runner) capabilitiesFor(run *Run) []string {
-	if r.GrantsPath == "" || run.access() == AccessChat {
+	if run.access() == AccessChat {
 		return nil
 	}
-	g, err := LoadGrants(r.GrantsPath)
-	if err != nil {
-		r.logf("grants: %v", err)
-		return nil
+	var out []string
+	if r.Tart {
+		out = append(out, "tart")
 	}
-	return g.For(run.Agent.Handle, run.Room.Slug)
+	if r.GrantsPath != "" {
+		g, err := LoadGrants(r.GrantsPath)
+		if err != nil {
+			r.logf("grants: %v", err)
+		} else {
+			out = append(out, g.For(run.Agent.Handle, run.Room.Slug)...)
+		}
+	}
+	sort.Strings(out)
+	return slices.Compact(out)
 }
 
 // capabilityJail opens the sandbox for the run's capabilities.

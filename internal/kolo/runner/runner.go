@@ -204,6 +204,9 @@ type Runner struct {
 	// GrantsPath is the owner's capability grants file (0140); "" grants
 	// nothing.
 	GrantsPath string
+	// Tart gives every run with a shell the tart capability (VMs through
+	// the gateway), without per-agent grants: kolo runner --tart.
+	Tart bool
 	// ToolProfile is the Agora tools a run's tool list carries (0117):
 	// "auto" or "" picks per run (toolProfile), or a profile name.
 	ToolProfile string

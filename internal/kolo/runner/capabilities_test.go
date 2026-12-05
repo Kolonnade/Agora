@@ -138,3 +138,17 @@ func TestPreflight(t *testing.T) {
 		t.Errorf("task without requires stopped: %+v", out)
 	}
 }
+
+// TestRunnerTart (0149): --tart gives every run with a shell the tart
+// capability without grants; chat runs still get none.
+func TestRunnerTart(t *testing.T) {
+	r := &Runner{Tart: true}
+	run := &Run{Agent: Agent{Handle: "anyone"}, Room: Room{Slug: "r"}}
+	if got := r.capabilitiesFor(run); len(got) != 1 || got[0] != "tart" {
+		t.Errorf("workspace run: %v", got)
+	}
+	run.Agent.Access = AccessChat
+	if got := r.capabilitiesFor(run); len(got) != 0 {
+		t.Errorf("chat run: %v", got)
+	}
+}
