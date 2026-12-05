@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -62,8 +63,15 @@ func startTestGate(t *testing.T) (*vmGate, *fakeTart, *Workspace) {
 	g.execHook = f.run
 	t.Cleanup(g.Close)
 	env := g.Env("/usr/bin")
-	t.Setenv(VMGateEnv, strings.TrimPrefix(env[0], VMGateEnv+"="))
-	t.Setenv(TokenEnv, "run-token")
+	// The gateway's own secret, not the run's Agora token, which the
+	// runner keeps out of the agent's shell (envDrop).
+	secret := envValue(env, VMGateTokenEnv)
+	if secret == "" || secret == run.Token || slices.Contains(envDrop, VMGateTokenEnv) || slices.Contains(envDrop, VMGateEnv) {
+		t.Fatalf("gateway env: %v", env)
+	}
+	t.Setenv(VMGateEnv, envValue(env, VMGateEnv))
+	t.Setenv(VMGateTokenEnv, secret)
+	t.Setenv(TokenEnv, "")
 	return g, f, ws
 }
 
@@ -181,7 +189,7 @@ func TestVMGate(t *testing.T) {
 
 func TestVMGateWrongToken(t *testing.T) {
 	startTestGate(t)
-	t.Setenv(TokenEnv, "another-runs-token")
+	t.Setenv(VMGateTokenEnv, "another-runs-secret")
 	if code, _, _ := call(t, "", "tart", "list"); code == 0 {
 		t.Error("another run's token was served")
 	}

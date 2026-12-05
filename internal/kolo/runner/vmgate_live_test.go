@@ -65,7 +65,7 @@ echo done`
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "sandbox-exec", "-f", prof, "/bin/sh", "-c", script)
-	env := append(os.Environ(), "SCRATCH="+scratch, TokenEnv+"=live-token")
+	env := append(os.Environ(), "SCRATCH="+scratch)
 	cmd.Env = setEnv(env, gate.Env(os.Getenv("PATH")))
 	out, err := cmd.CombinedOutput()
 	t.Logf("%s", out)

@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,6 +51,11 @@ import (
 
 // VMGateEnv names the gateway's address in a run's environment.
 const VMGateEnv = "KOLO_VM_GATE"
+
+// VMGateTokenEnv carries the gateway's own secret for the run: the run's
+// Agora token is kept out of the agent's shell (envDrop), so the gateway
+// can't use it.
+const VMGateTokenEnv = "KOLO_VM_GATE_TOKEN"
 
 // VMGateTools are the commands the gateway serves; kolo run under one of
 // these names is a gateway client.
@@ -104,7 +111,11 @@ func (r *Runner) startVMGate(ctx context.Context, run *Run, ws *Workspace) (*vmG
 	if !slices.Contains(r.capabilitiesFor(run), "tart") || ws == nil || run.Token == "" {
 		return nil, nil
 	}
-	g := &vmGate{r: r, run: run, token: run.Token, clones: map[string]bool{}, running: map[string]context.CancelFunc{}}
+	secret := make([]byte, 24)
+	if _, err := rand.Read(secret); err != nil {
+		return nil, err
+	}
+	g := &vmGate{r: r, run: run, token: hex.EncodeToString(secret), clones: map[string]bool{}, running: map[string]context.CancelFunc{}}
 	if r.GrantsPath != "" {
 		g.helpers = VMHelpersDir(filepath.Dir(r.GrantsPath))
 	}
@@ -152,7 +163,7 @@ func (r *Runner) startVMGate(ctx context.Context, run *Run, ws *Workspace) (*vmG
 // Env is what the run's environment gains: the gateway's address and the
 // client commands first on PATH.
 func (g *vmGate) Env(path string) []string {
-	return []string{VMGateEnv + "=" + g.ln.Addr().String(), "PATH=" + g.bin + string(os.PathListSeparator) + path}
+	return []string{VMGateEnv + "=" + g.ln.Addr().String(), VMGateTokenEnv + "=" + g.token, "PATH=" + g.bin + string(os.PathListSeparator) + path}
 }
 
 // Close stops and deletes the run's VMs, releases its lease and stops
@@ -522,9 +533,23 @@ func (g *vmGate) tartCmd(ctx context.Context, args []string, in io.Reader, out, 
 			return 2
 		}
 		src, dst := rest[0], rest[1]
-		var gp bytes.Buffer
-		if g.exec(ctx, []string{"tart-golden", "path"}, nil, &gp, io.Discard) != 0 || strings.TrimSpace(gp.String()) != src {
-			return refuse(errw, "tart clone: clone only from the golden image, %s", orStr(strings.TrimSpace(gp.String()), "which tart-golden path names"))
+		var gp, ge bytes.Buffer
+		code := g.exec(ctx, []string{"tart-golden", "path"}, nil, &gp, &ge)
+		if code != 0 {
+			// Another project's tart-golden may hold its lock for a moment.
+			gp.Reset()
+			ge.Reset()
+			select {
+			case <-ctx.Done():
+			case <-time.After(3 * time.Second):
+			}
+			code = g.exec(ctx, []string{"tart-golden", "path"}, nil, &gp, &ge)
+		}
+		if code != 0 {
+			return refuse(errw, "tart clone: tart-golden path failed (exit %d): %s", code, strings.TrimSpace(ge.String()))
+		}
+		if strings.TrimSpace(gp.String()) != src {
+			return refuse(errw, "tart clone: clone only from the golden image, %s (you named %q)", orStr(strings.TrimSpace(gp.String()), "which tart-golden path names"), src)
 		}
 		if !vmNameRE.MatchString(dst) || strings.Contains(dst, "golden") {
 			return refuse(errw, "tart clone: name the clone with lower-case letters, digits, '.', '_' and '-', after your project, never with \"golden\"")
@@ -535,7 +560,7 @@ func (g *vmGate) tartCmd(ctx context.Context, args []string, in io.Reader, out, 
 		if n > 0 {
 			return refuse(errw, "tart clone: one VM per lease; tart delete your clone first")
 		}
-		code := g.exec(ctx, []string{"tart", "clone", src, dst}, nil, out, errw)
+		code = g.exec(ctx, []string{"tart", "clone", src, dst}, nil, out, errw)
 		if code == 0 {
 			g.mu.Lock()
 			g.clones[dst] = true
@@ -815,7 +840,7 @@ func CopyVMHelpers(configDir, home string, path string) ([]string, error) {
 // run: it passes the call to the runner's gateway and returns its exit
 // status.
 func VMGateClient(tool string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	addr, token := os.Getenv(VMGateEnv), os.Getenv(TokenEnv)
+	addr, token := os.Getenv(VMGateEnv), os.Getenv(VMGateTokenEnv)
 	if addr == "" || token == "" {
 		fmt.Fprintf(stderr, "%s: Tart VMs are not granted to you here. Your owner can grant them with kolo runner grant tart --agent <you>.\n", tool)
 		return 127
