@@ -41,6 +41,9 @@ type RunEndFacts struct {
 	MaxContinues  int
 	RunEndMinutes int
 	Pipeline      bool
+	// StartStatus is the task's status when the run was claimed ("" not
+	// known): a run that changed it chose its own next step (0153).
+	StartStatus string
 }
 
 // limitRE: a run error that is a stop at the CLI's time or turn limit.
@@ -62,7 +65,8 @@ func RunEndKind(status, errText string) string {
 // whether its agent had claimed that task then.
 func (s *Store) MarkRunTask(ctx context.Context, runID, taskID string) error {
 	_, err := s.Pool.Exec(ctx, `UPDATE agent_runs SET task_id = COALESCE(task_id, $2::uuid),
-		task_worker = EXISTS (SELECT 1 FROM tasks WHERE id = $2::uuid AND claimed_member_id = agent_runs.agent_id)
+		task_worker = EXISTS (SELECT 1 FROM tasks WHERE id = $2::uuid AND claimed_member_id = agent_runs.agent_id),
+		task_status = COALESCE((SELECT status FROM tasks WHERE id = $2::uuid), '')
 		WHERE id = $1`, runID, taskID)
 	return err
 }
@@ -87,14 +91,14 @@ func (s *Store) SetRunNext(ctx context.Context, keyID, taskID, next string) (boo
 func (s *Store) RunEnd(ctx context.Context, run Run, t Task, root string) (RunEndFacts, error) {
 	var f RunEndFacts
 	var worker bool
-	err := s.Pool.QueryRow(ctx, `SELECT x.task_worker OR k.claimed_member_id = x.agent_id OR x.next_step <> '', x.next_step,
+	err := s.Pool.QueryRow(ctx, `SELECT x.task_worker OR COALESCE(k.claimed_member_id = x.agent_id, false) OR x.next_step <> '', x.next_step, x.task_status,
 			COALESCE((SELECT body FROM messages WHERE id = x.reply_message_id AND deleted_at IS NULL), ''),
 			COALESCE(m.owner_id::text, ''), tm.owner_id, tm.slug, tm.pm_id::text, pm.handle, tm.max_continues, tm.run_end_minutes, tm.pipeline,
 			EXISTS (SELECT 1 FROM agent_runs o WHERE o.agent_id = x.agent_id AND o.id <> x.id AND o.status IN ('queued', 'running')
 				AND (o.task_id = k.id OR o.thread_id::text = $3))
 		FROM agent_runs x JOIN members m ON m.id = x.agent_id JOIN tasks k ON k.id = $2 JOIN teams tm ON tm.id = k.team_id
 		LEFT JOIN members pm ON pm.id = tm.pm_id AND pm.status = 'active'
-		WHERE x.id = $1`, run.ID, t.ID, root).Scan(&worker, &f.Next, &f.Final, &f.AgentOwnerID, &f.TeamOwnerID, &f.TeamSlug, &f.LeadID, &f.Lead,
+		WHERE x.id = $1`, run.ID, t.ID, root).Scan(&worker, &f.Next, &f.StartStatus, &f.Final, &f.AgentOwnerID, &f.TeamOwnerID, &f.TeamSlug, &f.LeadID, &f.Lead,
 		&f.MaxContinues, &f.RunEndMinutes, &f.Pipeline, &f.Pending)
 	if err != nil {
 		return f, notFound(err)
@@ -104,7 +108,7 @@ func (s *Store) RunEnd(ctx context.Context, run Run, t Task, root string) (RunEn
 	}
 	f.Worker = worker
 	// The agent's earlier finished runs on the task, newest first.
-	rows, err := s.Pool.Query(ctx, `SELECT status, error, end_action FROM agent_runs
+	rows, err := s.Pool.Query(ctx, `SELECT status, error, CASE WHEN end_by = 'rule' THEN 'rule:' || end_action ELSE end_action END FROM agent_runs
 		WHERE task_id = $1 AND agent_id = $2 AND id <> $3 AND finished_at IS NOT NULL AND status IN ('done', 'failed')
 		ORDER BY created_at DESC LIMIT 60`, t.ID, run.AgentID, run.ID)
 	if err != nil {

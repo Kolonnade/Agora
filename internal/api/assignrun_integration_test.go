@@ -120,6 +120,8 @@ func TestAssignmentQueuesTaskRun(t *testing.T) {
 	if tr := c.taskClaim.Run.Trigger; tr == nil || tr.ID != task.MessageID {
 		t.Fatalf("trigger %+v", tr)
 	}
+	// paige blocks it, so it rests when her run ends (0154).
+	x.e.Bearer(c.taskClaim.Run.Token).Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"status": "blocked", "status_note": "Waiting on legal."}).Expect(t, http.StatusOK)
 	x.finish(t, &c.taskClaim)
 	x.noRun(t, "the announcement")
 
@@ -181,60 +183,23 @@ func TestAssignmentQueuesTaskRun(t *testing.T) {
 	}
 }
 
-// An assignment goes through the limits a mention does: System 1's guard
-// (and Continue), the room's budget for agents waking agents, the agent's
-// daily runs, and a disabled agent can't be assigned (0045).
+// An assignment is never held by System 1's guard or the room's budget
+// for agents waking agents (0157, TestAssignmentAlwaysRuns); the agent's
+// daily runs still apply, and a disabled agent can't be assigned (0045).
 func TestAssignmentLimits(t *testing.T) {
-	hold := false
 	x := newAssignEnv(t, func(_ context.Context, p store.Post) store.Post {
-		if hold && p.Assign != "" {
+		if p.Assign != "" {
 			p.Hold, p.HoldReason = map[string]bool{p.Assign: true}, "going in circles"
 		}
 		return p
 	})
-
-	// The guard holds the assignee: no run, the announcement waits for a
-	// person, and Continue starts the assignment run.
-	hold = true
+	x.b.Do("PATCH", "/api/v1/rooms/"+x.room.Slug, map[string]any{"agent_budget": 0}).Expect(t, http.StatusOK)
 	task := newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": "Fix the upload retry", "assignee": "paige"})
-	x.noRun(t, "a held assignment")
-	var m struct {
-		Message store.Message `json:"message"`
-	}
-	x.b.Do("GET", "/api/v1/messages/"+task.MessageID, nil).Expect(t, http.StatusOK).JSON(t, &m)
-	if !m.Message.NeedsHuman || !slices.Contains(m.Message.Held, "paige") {
-		t.Fatalf("announcement %+v", m.Message)
-	}
-	x.b.Do("POST", "/api/v1/messages/"+task.MessageID+"/continue", nil).Expect(t, http.StatusOK)
 	c := x.claimRun(t)
 	x.assignmentRun(t, c, "paige", task)
+	x.e.Bearer(c.taskClaim.Run.Token).Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"status": "blocked"}).Expect(t, http.StatusOK)
 	x.finish(t, &c.taskClaim)
-	// So is a reassignment's notice.
-	x.b.Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"assignee": "elliot"}).Expect(t, http.StatusOK)
-	x.noRun(t, "a held reassignment")
-	hold = false
-
-	// An agent (elliot, through a run token) assigning work is a key
-	// delivery: the room's budget applies.
-	x.b.Post(x.room.Slug, "@elliot please plan the launch")
-	c = x.claimRun(t)
-	if c == nil || c.Run.Agent.Handle != "elliot" {
-		t.Fatalf("elliot's run %+v", c)
-	}
-	elliot := x.e.Bearer(c.taskClaim.Run.Token)
-	x.b.Do("PATCH", "/api/v1/rooms/"+x.room.Slug, map[string]any{"agent_budget": 0}).Expect(t, http.StatusOK)
-	held := newTask(t, elliot, map[string]any{"room": x.room.Slug, "title": "Book the band", "assignee": "paige"})
-	x.noRun(t, "an assignment over the room's budget")
-	x.b.Do("GET", "/api/v1/messages/"+held.MessageID, nil).Expect(t, http.StatusOK).JSON(t, &m)
-	if !m.Message.NeedsHuman || !slices.Contains(m.Message.Held, "paige") || !strings.Contains(m.Message.HeldReason, "budget") {
-		t.Fatalf("announcement %+v", m.Message)
-	}
-	x.b.Do("PATCH", "/api/v1/rooms/"+x.room.Slug, map[string]any{"agent_budget": nil}).Expect(t, http.StatusOK)
-	other := newTask(t, elliot, map[string]any{"room": x.room.Slug, "title": "Pick a date", "assignee": "paige"})
-	x.finish(t, &c.taskClaim)
-	c = x.claimRun(t)
-	x.assignmentRun(t, c, "paige", other)
-	x.finish(t, &c.taskClaim)
+	x.noRun(t, "a blocked task")
 
 	// The agent's daily runs: past them the run fails at once.
 	x.b.Do("PATCH", "/api/v1/agents/paige", map[string]any{"max_runs_per_day": 1}).Expect(t, http.StatusOK)
@@ -340,8 +305,8 @@ func TestAnnouncementRunThread(t *testing.T) {
 	x.finish(t, &c.taskClaim)
 }
 
-// A task run's thread leaves out the status-note notice that repeats the
-// current note (it is in "Your task"); earlier notes stay (0045).
+// A task run's thread has no status-note notices: the current note is in
+// "Your task", and notes are not posted (0045, 0155).
 func TestTaskRunOmitsCurrentNoteNotice(t *testing.T) {
 	x := newAssignEnv(t, nil)
 	task := newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": "Write the launch notes"})
@@ -353,17 +318,13 @@ func TestTaskRunOmitsCurrentNoteNotice(t *testing.T) {
 	if c == nil || c.taskClaim.Run.Task == nil || c.taskClaim.Run.Task.StatusNote != "Waiting on legal." {
 		t.Fatalf("run %+v", c)
 	}
+	// Status notes are kept on the task, not posted (0155): the thread
+	// has neither.
 	got := bodies(c.taskClaim.Run.Context)
-	if !slices.Contains(got, store.StatusNotePrefix+"Outline done.") {
-		t.Fatalf("the earlier note is history and stays: %q", got)
-	}
 	for _, b := range got {
-		if strings.Contains(b, "Waiting on legal.") {
-			t.Fatalf("the current note repeated in the thread: %q", got)
+		if strings.Contains(b, "Waiting on legal.") || strings.Contains(b, "Outline done.") {
+			t.Fatalf("a status note in the thread: %q", got)
 		}
-	}
-	if c.taskClaim.Run.Selection.Window != 2 {
-		t.Fatalf("selection %+v", c.taskClaim.Run.Selection)
 	}
 	x.finish(t, &c.taskClaim)
 }

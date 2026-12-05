@@ -928,6 +928,9 @@ func (u *UI) taskView(v *viewer, rc *roomContext, t store.Task, _ bool) taskView
 	case t.Assignee != nil:
 		tv.Who = append(tv.Who, whoLine{Prefix: "Assigned to", whoView: rc.who(*t.Assignee)})
 	}
+	if t.Reviewer != nil {
+		tv.Who = append(tv.Who, whoLine{Prefix: "Reviewer", whoView: rc.who(*t.Reviewer)})
+	}
 	if t.DueAt != nil {
 		tv.Due = "Due " + dayLabel(t.DueAt.In(v.Loc), now)
 		if dayKey(t.DueAt.In(v.Loc)) == dayKey(now) {

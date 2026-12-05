@@ -82,7 +82,7 @@ func TestIdleWakesLead(t *testing.T) {
 	}
 	// A recent status note: not idle, even with the run finished.
 	// The run ends waiting, so its end wakes nobody (0060).
-	el.Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"status_note": "Retry loop done; tests next.", "next": "waiting: on CI"}).Expect(t, http.StatusOK)
+	el.Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"status_note": "Retry loop done; tests next.", "waits_on": []string{mine.ID}}).Expect(t, http.StatusOK)
 	finish(runner, c)
 	b.Do("GET", "/api/v1/tasks/"+task.ID, nil).Expect(t, http.StatusOK).JSON(t, &got)
 	if got.Task.WorkingSince != nil {
@@ -100,7 +100,7 @@ func TestIdleWakesLead(t *testing.T) {
 	if c := openClaim(t, runner); c == nil || c.Run.Agent.Handle != "elliot" || c.Run.Reason != "reply" {
 		t.Fatalf("thread reply: %+v", c)
 	} else {
-		e.Bearer(c.Run.Token).Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"next": "waiting: on CI"}).Expect(t, http.StatusOK)
+		e.Bearer(c.Run.Token).Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"waits_on": []string{mine.ID}}).Expect(t, http.StatusOK)
 		finish(runner, c)
 	}
 	pass(10 * time.Minute)
@@ -208,13 +208,16 @@ func TestIdleCheckOnce(t *testing.T) {
 	}
 	b.Do("POST", "/api/v1/tasks", map[string]any{"room": rm.Slug, "title": "Fix the upload retry"}).Expect(t, http.StatusCreated).JSON(t, &out)
 	task := out.Task
+	// It waits on another task (0156), so its run end leaves it resting.
+	b.Do("POST", "/api/v1/tasks", map[string]any{"room": rm.Slug, "title": "Set up CI"}).Expect(t, http.StatusCreated).JSON(t, &out)
+	ci := out.Task
 	b.Post(rm.Slug, "@elliot please claim and do this", map[string]any{"thread_id": task.MessageID})
 	c := openClaim(t, runner)
 	if c == nil || c.Run.Agent.Handle != "elliot" {
 		t.Fatalf("elliot: %+v", c)
 	}
 	e.Bearer(c.Run.Token).Do("POST", "/api/v1/tasks/"+task.ID+"/claim", nil).Expect(t, http.StatusOK)
-	e.Bearer(c.Run.Token).Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"next": "waiting: on CI"}).Expect(t, http.StatusOK)
+	e.Bearer(c.Run.Token).Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"waits_on": []string{ci.ID}}).Expect(t, http.StatusOK)
 	finish(runner, c)
 	for _, q := range []string{
 		`UPDATE messages SET created_at = created_at - interval '40 minutes'`,

@@ -697,21 +697,22 @@ func init() {
 		Room     string `json:"room,omitempty" jsonschema:"a room: lists the tasks of the team it is linked to"`
 		Status   string `json:"status,omitempty" jsonschema:"open, claimed, blocked, needs_review, needs_build, in_review, changes_requested, approved, done or cancelled"`
 		Assignee string `json:"assignee,omitempty" jsonschema:"handle or handle/label"`
-		Query    string `json:"query,omitempty" jsonschema:"words that must all match the task's title (case and punctuation ignored); a number such as #0024, 0024 or 24 finds the task of that issue, and the start of a task id (4+ characters) finds that task. Not the body or thread: use search for those"`
+		Query    string `json:"query,omitempty" jsonschema:"words all in the title, an issue number (#0024 or 24), or the start of a task id (4+ characters); not the body (use search)"`
 	}
 	passthrough("list_tasks", "List the tasks of your teams, optionally by team, room (its team's tasks), status, assignee or a quick filter on title and number (query).", "rooms:read",
 		func(in listTasks) (string, string, any, error) {
 			return "GET", "/api/v1/tasks" + query("team", in.Team, "room", in.Room, "status", in.Status, "assignee", in.Assignee, "q", in.Query), nil, nil
 		})
 	type createTask struct {
-		Team     string   `json:"team,omitempty" jsonschema:"team slug or id; optional when room is given"`
-		Room     string   `json:"room,omitempty" jsonschema:"room to announce it in, linked to the team; optional when team is given"`
-		Title    string   `json:"title"`
-		Body     string   `json:"body,omitempty" jsonschema:"Markdown details"`
-		Assignee string   `json:"assignee,omitempty" jsonschema:"@handle or @handle/label of someone on the team and in the room"`
-		Requires []string `json:"requires,omitempty" jsonschema:"capabilities needed, e.g. tart"`
+		Team      string   `json:"team,omitempty" jsonschema:"team slug or id; optional when room is given"`
+		Room      string   `json:"room,omitempty" jsonschema:"room to announce it in, linked to the team; optional when team is given"`
+		Title     string   `json:"title"`
+		Body      string   `json:"body,omitempty" jsonschema:"Markdown details"`
+		Assignee  string   `json:"assignee,omitempty" jsonschema:"@handle on the team and in the room"`
+		Requires  []string `json:"requires,omitempty" jsonschema:"capabilities needed, e.g. tart"`
+		Reviewers []string `json:"reviewers,omitempty" jsonschema:"@handles who may review it, if the project reviews"`
 	}
-	passthrough("create_task", "Create a task for a team, by room (linked to the team) or team, or both. It is announced in the room; an assignee gets it in their inbox; a hosted agent assignee is woken in its thread.", "tasks:write",
+	passthrough("create_task", "Create a task for a team, by room (linked to the team) or team. It is announced in the room; an assignee is told, and a hosted agent woken in its thread.", "tasks:write",
 		func(in createTask) (string, string, any, error) {
 			if in.Team == "" && in.Room == "" {
 				return "", "", nil, fmt.Errorf("team or room is required")
@@ -726,14 +727,17 @@ func init() {
 			return "POST", "/api/v1/tasks/" + esc(in.TaskID) + "/claim", nil, need("task_id", in.TaskID)
 		})
 	type updateTask struct {
-		TaskID     string  `json:"task_id"`
-		Status     string  `json:"status,omitempty" jsonschema:"open, claimed, blocked, needs_review, needs_build, in_review, changes_requested, approved, done or cancelled"`
-		Note       string  `json:"note,omitempty" jsonschema:"posted as a reply in the task's thread"`
-		StatusNote *string `json:"status_note,omitempty" jsonschema:"one short line on where the work stands (done, next, blocked on what); empty clears it"`
-		Assignee   *string `json:"assignee,omitempty" jsonschema:"@handle of someone on the task's team; a hosted agent is woken to work it; empty clears it"`
-		Next       string  `json:"next,omitempty" jsonschema:"your next step when this run ends: continue (more to do: another run of you is queued), review (the work is ready), blocked: <why>, waiting: <on what>, or done"`
+		TaskID     string    `json:"task_id"`
+		Status     string    `json:"status,omitempty" jsonschema:"open, claimed, blocked, needs_review, needs_build, in_review, changes_requested, approved, done or cancelled"`
+		Note       string    `json:"note,omitempty" jsonschema:"a reply posted in its thread"`
+		StatusNote *string   `json:"status_note,omitempty" jsonschema:"one line: done, next, or blocked on what; empty clears it"`
+		Assignee   *string   `json:"assignee,omitempty" jsonschema:"@handle on the task's team (woken to work it); empty clears it"`
+		Next       string    `json:"next,omitempty" jsonschema:"your next step when this run ends: continue (another run of you is queued), blocked: <why>, waiting: #<issue or task>, or done"`
+		Reviewer   *string   `json:"reviewer,omitempty" jsonschema:"@handle who reviews it, with needs_review (one of reviewers)"`
+		Reviewers  *[]string `json:"reviewers,omitempty" jsonschema:"@handles who may review it"`
+		WaitsOn    *[]string `json:"waits_on,omitempty" jsonschema:"tasks it waits on: #issue or task id"`
 	}
-	passthrough("update_task", "Move a task along (e.g. to needs_review or done), with an optional note posted in its thread, or set its status note: one short line on where the work stands, shown on the task everywhere. While you work a claimed task, set a status note when you stop, when you are blocked and at milestones, and give your next step (next) before your run ends.", "tasks:write",
+	passthrough("update_task", "Move a task along (needs_review with a reviewer, or done): its status wakes whoever acts next. While you work it, keep its status note current and give your next step (next) before your run ends.", "tasks:write",
 		func(in updateTask) (string, string, any, error) {
 			b := map[string]any{"note": in.Note}
 			if in.Next != "" {
@@ -747,6 +751,15 @@ func init() {
 			}
 			if in.Assignee != nil {
 				b["assignee"] = *in.Assignee
+			}
+			if in.Reviewer != nil {
+				b["reviewer"] = *in.Reviewer
+			}
+			if in.Reviewers != nil {
+				b["reviewers"] = *in.Reviewers
+			}
+			if in.WaitsOn != nil {
+				b["waits_on"] = *in.WaitsOn
 			}
 			return "PATCH", "/api/v1/tasks/" + esc(in.TaskID), b, need("task_id", in.TaskID)
 		})

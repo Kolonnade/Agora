@@ -399,3 +399,39 @@ func TestBuildPromptSchedule(t *testing.T) {
 		}
 	}
 }
+
+// TestBuildPromptStatusDriven: runs a rule woke (0153, 0158) have no
+// message: a status change for the reviewer or coder, and the lead's
+// queue. Each says what to do, and the guidance tells coders, reviewers
+// and leads the flow.
+func TestBuildPromptStatusDriven(t *testing.T) {
+	r := sampleRun()
+	r.Reason = "status"
+	rv := "dennis"
+	r.Task = &TaskInfo{ID: "t-1234567890", Title: "Export", Status: "needs_review", Team: "core", Reviewer: &rv, Reviewers: []string{"dennis", "james"}, WaitsOn: []string{"abcdef0123456789"}}
+	o := r.Agent.Owner
+	r.Trigger = client.Message{Author: client.Author{Handle: o.Handle, Name: o.Name, Kind: "person"}, Via: &client.Via{Label: "task status"},
+		Body: "**Status → needs_review** (was claimed). You are this task's reviewer."}
+	p := BuildPrompt(r, 0)
+	for _, want := range []string{"## Your task's status changed: you act next", "Status → needs_review", "reviewer dennis", "Reviewers named for it: dennis, james", "Waits on: abcdef01"} {
+		if !strings.Contains(p.User, want) {
+			t.Errorf("status prompt lacks %q:\n%s", want, p.User)
+		}
+	}
+	for _, want := range []string{"needs_review with a reviewer", "after approved, merge and set done", "waits_on", "As a reviewer: set in_review", "never merge", "Status notes stay on the task"} {
+		if !strings.Contains(p.System, want) {
+			t.Errorf("guidance lacks %q", want)
+		}
+	}
+	r.Reason, r.Task, r.ThreadID = "queue", nil, nil
+	r.Trigger.Body = "Task \"Export\" (t-123456) is now done.\n\n**Free coders:** elliot."
+	p = BuildPrompt(r, 0)
+	for _, want := range []string{"## Your team's queue: you are this team's lead", "woken only when a task is done, cancelled or blocked", "Never review, merge or follow up", "**Free coders:** elliot.", "NO_REPLY"} {
+		if !strings.Contains(p.User, want) {
+			t.Errorf("queue prompt lacks %q:\n%s", want, p.User)
+		}
+	}
+	if strings.Contains(p.User, "respond to this message") {
+		t.Errorf("queue prompt answers a message:\n%s", p.User)
+	}
+}

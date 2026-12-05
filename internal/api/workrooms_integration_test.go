@@ -256,19 +256,17 @@ func TestStatusNotes(t *testing.T) {
 	if seen.StatusNote != "Done: retry loop. Next: tests." || seen.Room != out.Room.Slug || seen.ClaimedBy == nil {
 		t.Fatalf("from #%s: %+v", core.Slug, seen)
 	}
-	// Recorded in the thread as a notice: it wakes nobody.
-	rs := threadReplies(t, b, k.MessageID)
-	if last := rs[len(rs)-1]; last.Body != "**Status note:** Done: retry loop. Next: tests." || last.Author.Handle != "elliot" {
-		t.Fatalf("thread %+v", rs)
-	}
+	// Kept on the task only, never posted (0155); it wakes nobody.
+	before := len(threadReplies(t, b, k.MessageID))
 	if c := claim(t, runner); c != nil {
 		t.Fatalf("the note woke %s", c.Run.Agent.Handle)
 	}
-	// With a note and a status: one message; clearing the note.
+	// With a note and a status: one message, the note, not the status note.
 	el.Do("PATCH", "/api/v1/tasks/"+k.ID, map[string]any{"status": "needs_review", "note": "Ready.", "status_note": "Waiting for review."}).Expect(t, http.StatusOK)
-	rs = threadReplies(t, b, k.MessageID)
-	if last := rs[len(rs)-1]; !strings.Contains(last.Body, "Status → **needs_review**") || !strings.Contains(last.Body, "**Status note:** Waiting for review.") {
-		t.Fatalf("note and status %+v", last)
+	rs := threadReplies(t, b, k.MessageID)
+	if last := rs[len(rs)-1]; len(rs) != before+1 || !strings.Contains(last.Body, "Status → **needs_review**") || !strings.Contains(last.Body, "Ready.") ||
+		strings.Contains(last.Body, "Waiting for review.") {
+		t.Fatalf("note and status %+v", rs)
 	}
 	b.Do("PATCH", "/api/v1/tasks/"+k.ID, map[string]any{"status_note": ""}).Expect(t, http.StatusOK).JSON(t, &res)
 	if res.Task.StatusNote != "" || res.Task.StatusNoteAt != nil || res.Task.StatusNoteBy != nil {

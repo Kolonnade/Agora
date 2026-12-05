@@ -71,6 +71,11 @@ func (a *API) runEnded(ctx context.Context, run store.Run) {
 		a.log.Warn("run end", "run", run.ID, "err", err)
 		return
 	}
+	if !f.Pipeline {
+		// Without the pipeline, fixed rules only (0153, 0154).
+		a.ruleRunEnd(ctx, run, *task, f)
+		return
+	}
 	if !f.Worker {
 		return // another agent's run in the task's thread (a reviewer, the lead)
 	}
@@ -78,6 +83,14 @@ func (a *API) runEnded(ctx context.Context, run store.Run) {
 		// Someone already woke it again on the task (the pipeline, a
 		// mention): that run goes on with the work.
 		if _, err := a.st.RecordRunEnd(ctx, run.ID, system1.EndNone, "another run of it on this task is already queued", system1.ByStatus); err != nil {
+			a.log.Warn("run end: record", "run", run.ID, "err", err)
+		}
+		return
+	}
+	if f.StartStatus != "" && f.StartStatus != task.Status {
+		// The run changed its task's status: that is the next step, and
+		// System 1 is never asked about it (0153).
+		if _, err := a.st.RecordRunEnd(ctx, run.ID, system1.EndNone, "the run set the task "+task.Status, system1.ByStatus); err != nil {
 			a.log.Warn("run end: record", "run", run.ID, "err", err)
 		}
 		return
@@ -392,4 +405,143 @@ func (x *runEnd) record(ctx context.Context, action, why, by string) {
 // joiner after each @ breaks the mention and is invisible.
 func inertText(s string) string {
 	return strings.ReplaceAll(strings.Join(strings.Fields(s), " "), "@", "@⁠")
+}
+
+// ruleRunEnd is a run end on a task of a team without the pipeline
+// (0153, 0154): fixed rules only, no model, nothing posted.
+//
+//   - A run that changed its task's status chose its next step; the
+//     change already woke whom it is for.
+//   - Otherwise its worker's explicit step is honoured when it is not a
+//     status: continue queues another run of it (up to the team's
+//     max_continues), blocked sets the task blocked. A run that stopped at
+//     its time or turn limit goes on the same way; a failed run is retried
+//     once, and set blocked when it fails again.
+//   - Then the resting rule: a task whose status names someone to act,
+//     with nothing queued for them, wakes them once more, and is set
+//     blocked when that does not move it.
+func (a *API) ruleRunEnd(ctx context.Context, run store.Run, t store.Task, f store.RunEndFacts) {
+	action, why, by := "", "", ""
+	decide := func(ac, wh, b string) {
+		if action == "" {
+			action, why, by = ac, wh, b
+		}
+	}
+	changed := f.StartStatus != "" && f.StartStatus != t.Status
+	switch {
+	case changed:
+	case f.Pending:
+		decide(system1.EndNone, "another run of it on this task is already queued", system1.ByStatus)
+	case f.Worker:
+		a.workerStep(ctx, run, t, f, decide)
+	}
+	if action == "" {
+		res, err := a.st.ApplyRestRule(ctx, t.ID)
+		if err != nil {
+			a.log.Warn("run end: resting rule", "task", t.ID, "err", err)
+		}
+		switch res.Outcome {
+		case store.RestWoken:
+			decide(system1.NextContinue, "the task is still "+t.Status+" with nothing queued: its owner is woken once more", system1.ByRule)
+		case store.RestBlocked:
+			decide(system1.NextBlocked, "the task was left "+t.Status+" again: set blocked", system1.ByRule)
+		case store.RestPaused:
+			decide(system1.EndLeave, "new work is paused by the team instruction", system1.ByRule)
+		case store.RestPending:
+			decide(system1.EndNone, "a run on the task is queued for its owner ("+t.Status+")", system1.ByStatus)
+		default:
+			decide(system1.EndNone, "the task rests ("+t.Status+")", system1.ByStatus)
+		}
+		if changed && action == system1.EndNone {
+			why = "the run set the task " + t.Status + "; " + why
+		}
+	}
+	if _, err := a.st.RecordRunEnd(ctx, run.ID, action, why, by); err != nil {
+		a.log.Warn("run end: record", "run", run.ID, "err", err)
+	}
+	a.log.Info("run end", "run", run.ID, "agent", run.AgentHandle, "task", t.ID, "status", t.Status, "action", action, "by", by, "why", why)
+}
+
+// workerStep acts on the worker's own next step, when it is not a status
+// (continue, blocked), and on a stop at a limit or a failure. It calls
+// decide when it acted.
+func (a *API) workerStep(ctx context.Context, run store.Run, t store.Task, f store.RunEndFacts, decide func(action, why, by string)) {
+	raw := strings.TrimSpace(f.Next)
+	if raw == "" {
+		raw = system1.FinalNext(f.Final)
+	}
+	step, _ := system1.ParseNext(raw)
+	end := store.RunEndKind(run.Status, run.Error)
+	paused := a.teamPaused(ctx, t.TeamID) != nil
+	switch {
+	case end == system1.EndError && step.Kind != system1.NextBlocked:
+		if f.Errors >= 2 {
+			a.blockByRule(ctx, t, fmt.Sprintf("the run failed %d times in a row: %s", f.Errors, firstLine(run.Error, 200)))
+			decide(system1.NextBlocked, fmt.Sprintf("the run failed %d times in a row", f.Errors), system1.ByLimit)
+			return
+		}
+		if paused {
+			return
+		}
+		if _, err := a.st.WakeContinue(ctx, t, run.AgentID, "**Your previous run on this task failed** ("+firstLine(run.Error, 200)+"). "+
+			"Go on from where it stopped: read the task's status note and the end of its thread."); err != nil {
+			a.log.Warn("run end: retry", "task", t.ID, "err", err)
+			return
+		}
+		decide(system1.NextContinue, "the run failed: retried once", system1.ByRule)
+	case step.Kind == system1.NextContinue || (end == system1.EndLimit && raw == ""):
+		if f.Continues >= max(f.MaxContinues, 0) {
+			a.blockByRule(ctx, t, fmt.Sprintf("%d automatic continues in a row (the team allows %d); last status note: %s", f.Continues, f.MaxContinues, orStr(t.StatusNote, "none")))
+			decide(system1.NextBlocked, fmt.Sprintf("%d automatic continues in a row on this task (the team allows %d)", f.Continues, f.MaxContinues), system1.ByLimit)
+			return
+		}
+		if paused {
+			return
+		}
+		text := "**Continue your task** (run " + fmt.Sprint(f.Continues+1) + " of up to " + fmt.Sprint(f.MaxContinues) + " in a row)."
+		if n := strings.TrimSpace(t.StatusNote); n != "" {
+			text += " Last status note: " + n
+		}
+		if _, err := a.st.WakeContinue(ctx, t, run.AgentID, text); err != nil {
+			a.log.Warn("run end: continue", "task", t.ID, "err", err)
+			return
+		}
+		by := system1.ByAgent
+		if raw == "" {
+			by = system1.ByLimit
+		}
+		decide(system1.NextContinue, "the agent's next step: continue", by)
+	case step.Kind == system1.NextBlocked && t.Status != "blocked":
+		note := step.Detail
+		if note == "" {
+			note = t.StatusNote
+		}
+		st := "blocked"
+		cur, err := a.st.UpdateTask(ctx, t.ID, store.TaskUpdate{Status: &st, StatusNote: &note, NoteBy: run.AgentID})
+		if err != nil {
+			a.log.Warn("run end: blocked", "task", t.ID, "err", err)
+			return
+		}
+		a.statusChanged(ctx, t, cur, run.AgentID)
+		decide(system1.NextBlocked, "the agent's next step: "+step.String(), system1.ByAgent)
+	}
+}
+
+// blockByRule sets task t blocked with why as its status note: its
+// people are told (0139) and the lead woken (0153).
+func (a *API) blockByRule(ctx context.Context, t store.Task, why string) {
+	st, note := "blocked", firstLine(store.StoppedPrefix+why, store.MaxStatusNote-1)
+	cur, err := a.st.UpdateTask(ctx, t.ID, store.TaskUpdate{Status: &st, StatusNote: &note})
+	if err != nil {
+		a.log.Warn("run end: block", "task", t.ID, "err", err)
+		return
+	}
+	a.statusChanged(ctx, t, cur, "")
+}
+
+func orStr(s, d string) string {
+	if strings.TrimSpace(s) == "" {
+		return d
+	}
+	return s
 }

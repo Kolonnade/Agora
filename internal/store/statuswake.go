@@ -1,0 +1,380 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Status-driven tasks (0153, 0154, 0156; docs/status-driven-tasks.md). A
+// task's status says who acts next, so a status change wakes exactly that
+// one member by a fixed rule: no model decides it and nothing is posted.
+// The wake is a run on the task, in its thread, whose request is the
+// change (agent_runs.wake_text, in place of a trigger message).
+//
+//	needs_review              the task's reviewer
+//	approved, changes_req.    the assignee (its coder)
+//	in_review, claimed        nobody: the actor is already working
+//	done, cancelled, blocked  the team's lead, with the queue (one wake
+//	                          for several changes while it is queued)
+//
+// A change made by the member who would be woken wakes nobody. Teams with
+// the pipeline (0018) route their own changes. These wakes are bounded by
+// transitions, not loops, so the room's budget and hop limit don't apply;
+// the team pause and the agent's daily runs do.
+
+// Reasons of runs woken by a rule.
+const (
+	// ReasonStatus: the one member a status change is for.
+	ReasonStatus = "status"
+	// ReasonQueue: the team's lead, with the queue.
+	ReasonQueue = "queue"
+	// ReasonContinue: the owner of a task, woken again (0154), or a task
+	// whose dependencies are done (0156).
+	ReasonContinue = "continue"
+)
+
+// ownerSQL is the member who acts next on task t by the resting rule
+// (0154), or NULL when the task rests: done, cancelled, blocked, open
+// with no assignee, or waiting on a task that isn't finished (0156).
+const ownerSQL = `(CASE
+	WHEN t.status IN ('done', 'cancelled', 'blocked') THEN NULL
+	WHEN EXISTS (SELECT 1 FROM tasks wt WHERE wt.id = ANY(t.waits_on) AND wt.status NOT IN ('done', 'cancelled')) THEN NULL
+	WHEN t.status IN ('needs_review', 'in_review') THEN t.reviewer_member_id
+	WHEN t.status IN ('open', 'claimed', 'approved', 'changes_requested') THEN COALESCE(t.assignee_member_id, t.claimed_member_id)
+	END)`
+
+// hostedAgentSQL: member id expression m is an active hosted agent in
+// task t's room whose owner is active.
+func hostedAgentSQL(m string) string {
+	return `EXISTS (SELECT 1 FROM members ha JOIN agents hg ON hg.member_id = ha.id JOIN members ho ON ho.id = ha.owner_id
+		JOIN room_members hr ON hr.member_id = ha.id AND hr.room_id = t.room_id
+		WHERE ha.id = ` + m + ` AND ha.status = 'active' AND ho.status = 'active')`
+}
+
+// onTaskSQL: agent a has a run queued or running on task t (on the task,
+// or in its thread).
+func onTaskSQL(a string) string {
+	return `EXISTS (SELECT 1 FROM agent_runs ox WHERE ox.agent_id = ` + a + ` AND ox.status IN ('queued', 'running')
+		AND (ox.task_id = t.id OR ox.thread_id = COALESCE((SELECT tm.thread_id FROM messages tm WHERE tm.id = t.message_id), t.message_id)))`
+}
+
+// Wake is a member woken by a rule.
+type Wake struct {
+	AgentID, Handle, Reason, TaskID, RunID string
+}
+
+func (w Wake) String() string { return w.Handle + " " + w.Reason }
+
+// insertWakeRun queues a run of agentID with no trigger message, told
+// text. A run of it already queued for the same thing (the same task; for
+// the lead's queue, the same team) is the wake: nothing is added, and
+// the empty id says so. A run past the agent's daily limit is recorded
+// failed, as insertTaskRun does.
+func insertWakeRun(ctx context.Context, tx pgx.Tx, agentID, roomID, threadID, reason, taskID, text string) (string, error) {
+	var dup bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_runs x WHERE x.agent_id = $1 AND x.status = 'queued' AND
+		CASE WHEN $3 = '' THEN x.reason = 'queue' AND x.room_id IN (SELECT r2.id FROM rooms r1 JOIN rooms r2 ON r2.team_id = r1.team_id WHERE r1.id = $2)
+		ELSE x.task_id = NULLIF($3, '')::uuid END)`, agentID, roomID, taskID).Scan(&dup); err != nil {
+		return "", err
+	}
+	if dup {
+		return "", nil
+	}
+	limit, used, err := runBudget(ctx, tx, agentID)
+	if err != nil {
+		return "", err
+	}
+	status, errText := "queued", ""
+	if limit > 0 && used >= limit {
+		var handle string
+		if err := tx.QueryRow(ctx, `SELECT handle FROM members WHERE id = $1`, agentID).Scan(&handle); err != nil {
+			return "", err
+		}
+		status, errText = "failed", LimitError(handle, limit)
+	}
+	var id string
+	err = tx.QueryRow(ctx, `INSERT INTO agent_runs (agent_id, room_id, thread_id, reason, status, error, finished_at, task_id, wake_text)
+		VALUES ($1, $2, NULLIF($3,'')::uuid, $4, $5, $6, CASE WHEN $5 = 'failed' THEN now() END, NULLIF($7,'')::uuid, $8) RETURNING id`,
+		agentID, roomID, threadID, reason, status, errText, taskID, text).Scan(&id)
+	if err != nil {
+		return "", err
+	}
+	return id, emitRun(ctx, tx, id)
+}
+
+// teamPaused reports whether the team's instruction pauses new work now.
+func (s *Store) teamPaused(ctx context.Context, teamID string) (bool, error) {
+	in, err := s.ActiveInstruction(ctx, teamID, time.Now())
+	return in.PausedAt(time.Now()), err
+}
+
+// wakeAgent wakes agentID on task t (in its thread) with text, if it is a
+// hosted agent in the task's room. A person gets an assignment inbox item
+// on the task's announcement instead.
+func (s *Store) wakeAgent(ctx context.Context, t Task, agentID, reason, text string) (*Wake, error) {
+	var w *Wake
+	err := s.tx(ctx, func(tx pgx.Tx) error {
+		var handle string
+		var hosted, person bool
+		err := tx.QueryRow(ctx, `SELECT m.handle, `+strings.ReplaceAll(hostedAgentSQL("m.id"), "t.room_id", "$2")+`, m.kind = 'person'
+			FROM members m JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $2 WHERE m.id = $1 AND m.status = 'active'`,
+			agentID, t.RoomID).Scan(&handle, &hosted, &person)
+		if err == pgx.ErrNoRows {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if person {
+			return insertInbox(ctx, tx, recipient{memberID: agentID, reason: "assignment"}, t.RoomID, t.MessageID, t.ID)
+		}
+		if !hosted {
+			return nil
+		}
+		root := t.MessageID
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(thread_id, id)::text FROM messages WHERE id = $1`, t.MessageID).Scan(&root); err != nil {
+			return err
+		}
+		id, err := insertWakeRun(ctx, tx, agentID, t.RoomID, root, reason, t.ID, text)
+		if err != nil || id == "" {
+			return err
+		}
+		w = &Wake{AgentID: agentID, Handle: handle, Reason: reason, TaskID: t.ID, RunID: id}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if w != nil {
+		s.log().Info("status wake", "task", t.ID, "agent", w.Handle, "reason", reason, "status", t.Status)
+	}
+	return w, nil
+}
+
+// WakeOnStatus wakes the one member task t's change from status from to
+// its status is for, unless by (the member who made the change) is that
+// member. A task done also wakes the coders of tasks that were waiting on
+// it alone (0156). It does nothing for a pipeline team or while the
+// team's instruction pauses new work.
+func (s *Store) WakeOnStatus(ctx context.Context, t Task, from, by string) ([]Wake, error) {
+	if from == t.Status {
+		return nil, nil
+	}
+	var pipeline bool
+	var lead, assignee, reviewer string
+	err := s.Pool.QueryRow(ctx, `SELECT tm.pipeline, COALESCE(tm.pm_id::text, ''),
+			COALESCE(COALESCE(t.assignee_member_id, t.claimed_member_id)::text, ''), COALESCE(t.reviewer_member_id::text, '')
+		FROM tasks t JOIN teams tm ON tm.id = t.team_id WHERE t.id = $1`, t.ID).Scan(&pipeline, &lead, &assignee, &reviewer)
+	if err != nil {
+		return nil, notFound(err)
+	}
+	if pipeline {
+		return nil, nil
+	}
+	if paused, err := s.teamPaused(ctx, t.TeamID); err != nil || paused {
+		return nil, err
+	}
+	var out []Wake
+	add := func(w *Wake, err error) error {
+		if w != nil {
+			out = append(out, *w)
+		}
+		return err
+	}
+	switch t.Status {
+	case "needs_review":
+		if reviewer != "" && reviewer != by {
+			err = add(s.wakeAgent(ctx, t, reviewer, ReasonStatus, statusText(t, from)))
+		}
+	case "approved", "changes_requested":
+		if assignee != "" && assignee != by {
+			err = add(s.wakeAgent(ctx, t, assignee, ReasonStatus, statusText(t, from)))
+		}
+	case "done", "cancelled", "blocked":
+		if lead != "" && lead != by {
+			err = add(s.WakeLead(ctx, t.TeamID, t.RoomID, fmt.Sprintf("Task %q (%s) is now %s.", oneLine(t.Title), shortID(t.ID), t.Status)))
+		}
+		if err == nil && t.Status == "done" {
+			var ws []Wake
+			ws, err = s.wakeWaiting(ctx, t, by)
+			out = append(out, ws...)
+		}
+	}
+	return out, err
+}
+
+// statusText is what the member a status change is for is told: the
+// change and what to do now.
+func statusText(t Task, from string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "**Status → %s** (was %s).", t.Status, from)
+	if n := strings.TrimSpace(t.StatusNote); n != "" {
+		fmt.Fprintf(&b, " Status note: %s", oneLine(n))
+	}
+	b.WriteString("\n\n")
+	switch t.Status {
+	case "needs_review":
+		b.WriteString("You are this task's reviewer. Set it to in_review (update_task) and review the change following the project's workflow (AGENTS.md, issues/Issues.md). " +
+			"Then set approved, or changes_requested with your findings posted in this thread. Never merge, and don't fix the code yourself.")
+	case "approved":
+		b.WriteString("Your change was approved. Merge it following the project's workflow, then set the task to done with a status note saying what landed where.")
+	case "changes_requested":
+		b.WriteString("Changes were requested: read the reviewer's findings in this thread, make the changes, verify them, and set needs_review again (the same reviewer is kept).")
+	}
+	return b.String()
+}
+
+// WakeLead wakes team teamID's lead with the queue (its run's request is
+// built when it is claimed, so it is current), in room roomID at the top
+// level: one queued wake at a time, so several changes close together
+// make one. why says what changed.
+func (s *Store) WakeLead(ctx context.Context, teamID, roomID, why string) (*Wake, error) {
+	var w *Wake
+	err := s.tx(ctx, func(tx pgx.Tx) error {
+		var lead, handle string
+		err := tx.QueryRow(ctx, `SELECT m.id, m.handle FROM teams tm JOIN members m ON m.id = tm.pm_id AND m.status = 'active'
+			JOIN agents g ON g.member_id = m.id JOIN members o ON o.id = m.owner_id AND o.status = 'active'
+			JOIN room_members rm ON rm.member_id = m.id AND rm.room_id = $2
+			WHERE tm.id = $1`, teamID, roomID).Scan(&lead, &handle)
+		if err == pgx.ErrNoRows {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		id, err := insertWakeRun(ctx, tx, lead, roomID, "", ReasonQueue, "", why)
+		if err != nil || id == "" {
+			return err
+		}
+		w = &Wake{AgentID: lead, Handle: handle, Reason: ReasonQueue, RunID: id}
+		return nil
+	})
+	return w, err
+}
+
+// wakeWaiting wakes the owners of tasks waiting on t, now done, whose
+// every dependency is finished (0156), with reason continue.
+func (s *Store) wakeWaiting(ctx context.Context, t Task, by string) ([]Wake, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT t.id::text, `+ownerSQL+`::text FROM tasks t
+		WHERE $1::uuid = ANY(t.waits_on) AND `+ownerSQL+` IS NOT NULL`, t.ID)
+	if err != nil {
+		return nil, err
+	}
+	type waiting struct{ id, owner string }
+	ws, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (waiting, error) {
+		var w waiting
+		err := r.Scan(&w.id, &w.owner)
+		return w, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out []Wake
+	for _, x := range ws {
+		if x.owner == by {
+			continue
+		}
+		k, err := s.Task(ctx, x.id)
+		if err != nil {
+			continue
+		}
+		text := fmt.Sprintf("Task %q (%s), which this task waits on, is done. Go on with this task.", oneLine(t.Title), shortID(t.ID))
+		w, err := s.wakeAgent(ctx, k, x.owner, ReasonContinue, text)
+		if err != nil {
+			return out, err
+		}
+		if w != nil {
+			out = append(out, *w)
+		}
+	}
+	return out, nil
+}
+
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+func shortID(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}
+
+// LeadQueue is what a team's lead is woken with (0153): who is free and
+// what is waiting.
+type LeadQueue struct {
+	TeamID, Team, LeadID string
+	// Free are the free coders' handles: agents on the team, not its
+	// lead, that have worked a task of this team (claimed or were assigned
+	// one), with no task waiting on them (the resting rule's owner) and no
+	// run queued or running.
+	Free []string
+	// Tasks are the team's tasks not done or cancelled, oldest first.
+	Tasks []Task
+	// Stalled are the ids of tasks waiting on a task that rests (open
+	// with no assignee, or blocked, 0156).
+	Stalled map[string]bool
+	// Done counts the tasks done within DispatchWindow.
+	Done int
+}
+
+// TeamLeadQueue is team teamID's queue for its lead.
+func (s *Store) TeamLeadQueue(ctx context.Context, teamID string) (LeadQueue, error) {
+	q := LeadQueue{TeamID: teamID, Stalled: map[string]bool{}}
+	err := s.Pool.QueryRow(ctx, `SELECT tm.slug, COALESCE(tm.pm_id::text, ''),
+		ARRAY(SELECT c.handle FROM team_members tc JOIN members c ON c.id = tc.member_id AND c.status = 'active' AND c.kind = 'agent'
+			JOIN agents cg ON cg.member_id = c.id
+			WHERE tc.team_id = tm.id AND c.id IS DISTINCT FROM tm.pm_id AND tc.duty IN ('', 'coder')
+			  AND EXISTS (SELECT 1 FROM tasks k WHERE k.team_id = tm.id AND c.id IN (k.claimed_member_id, k.assignee_member_id))
+			  AND NOT EXISTS (SELECT 1 FROM agent_runs x WHERE x.agent_id = c.id AND x.status IN ('queued', 'running'))
+			  AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.team_id = tm.id AND `+ownerSQL+` = c.id)
+			ORDER BY c.handle),
+		(SELECT count(*) FROM tasks k WHERE k.team_id = tm.id AND k.status = 'done' AND k.updated_at > now() - $2::interval)
+		FROM teams tm WHERE tm.id = $1`, teamID, DispatchWindow).Scan(&q.Team, &q.LeadID, &q.Free, &q.Done)
+	if err != nil {
+		return q, notFound(err)
+	}
+	if q.Tasks, err = s.tasksWhere(ctx, s.Pool, `t.team_id = $1 AND t.status NOT IN ('done', 'cancelled')
+		AND r.status = 'active' AND r.retired_at IS NULL`, teamID); err != nil {
+		return q, err
+	}
+	for i, j := 0, len(q.Tasks)-1; i < j; i, j = i+1, j-1 {
+		q.Tasks[i], q.Tasks[j] = q.Tasks[j], q.Tasks[i]
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT t.id::text FROM tasks t WHERE t.team_id = $1 AND t.status NOT IN ('done', 'cancelled')
+		AND EXISTS (SELECT 1 FROM tasks w WHERE w.id = ANY(t.waits_on)
+			AND (w.status = 'blocked' OR (w.status = 'open' AND w.assignee_member_id IS NULL AND w.assignee_key_id IS NULL)))`, teamID)
+	if err != nil {
+		return q, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	for _, id := range ids {
+		q.Stalled[id] = true
+	}
+	return q, err
+}
+
+// RunTeam is the team a run is for: its task's team, else its room's;
+// and the team's owner, who the server acts for. ok is false for none.
+func (s *Store) RunTeam(ctx context.Context, runID string) (teamID, ownerID string, ok bool, err error) {
+	err = s.Pool.QueryRow(ctx, `SELECT tm.id::text, tm.owner_id::text FROM agent_runs x JOIN rooms r ON r.id = x.room_id
+		LEFT JOIN tasks k ON k.id = x.task_id
+		JOIN teams tm ON tm.id = COALESCE(k.team_id, r.team_id) WHERE x.id = $1`, runID).Scan(&teamID, &ownerID)
+	if err == pgx.ErrNoRows {
+		return "", "", false, nil
+	}
+	return teamID, ownerID, err == nil, err
+}
+
+// DispatchLabel is the via label of the dispatch checks (0142) that woke
+// a lead every minute before status wakes replaced them (0155); kept so
+// their old messages still read as server checks.
+const DispatchLabel = "dispatch check"
+
+// DispatchWindow is how recently a task must have changed for the resting
+// rule's sweep to look at it, and how far back the lead's queue counts
+// done tasks.
+const DispatchWindow = "3 hours"

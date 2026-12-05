@@ -1384,6 +1384,13 @@ func (a *API) writeClaim(w http.ResponseWriter, r *http.Request, c *store.Claime
 			trigger = &m
 		}
 	}
+	// A run a rule woke (0153) has no trigger message either: its request
+	// is the change, or for the lead the team's queue.
+	if trigger == nil && (c.Run.WakeText != "" || c.Run.Reason == store.ReasonQueue) {
+		if m, ok := a.wakeTrigger(ctx, c); ok {
+			trigger = &m
+		}
+	}
 	// A task run gets only its task (0043); other runs the room's recent
 	// activity.
 	threadID := c.Run.ThreadID

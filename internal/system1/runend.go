@@ -57,6 +57,7 @@ const (
 	ByLaya     = "laya"     // Laya
 	ByFallback = "fallback" // Laya unsure, down or not configured
 	ByLimit    = "limit"    // a cap turned a continue into a lead wake
+	ByRule     = "rule"     // the resting rule (0154)
 )
 
 // How a run ended.

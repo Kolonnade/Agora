@@ -81,8 +81,8 @@ func (s *Lulls) Run(ctx context.Context, every time.Duration) {
 		if _, err := s.JobTick(ctx); err != nil {
 			s.log().Error("job checks", "err", err)
 		}
-		if _, err := s.DispatchTick(ctx); err != nil {
-			s.log().Error("dispatch checks", "err", err)
+		if _, err := s.RestTick(ctx); err != nil {
+			s.log().Error("resting rule", "err", err)
 		}
 	}
 }

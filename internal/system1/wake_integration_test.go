@@ -188,12 +188,15 @@ func TestTaskThreadReplyFallsBackToTheWorker(t *testing.T) {
 	}
 	b.Do("POST", "/api/v1/tasks", map[string]any{"room": rm.Slug, "title": "Fix the upload retry"}).Expect(t, http.StatusCreated).JSON(t, &out)
 	task := out.Task
+	b.Do("POST", "/api/v1/tasks", map[string]any{"room": rm.Slug, "title": "Set up CI"}).Expect(t, http.StatusCreated).JSON(t, &out)
 	b.Post(rm.Slug, "@elliot please claim this", map[string]any{"thread_id": task.MessageID})
 	c := openClaim(t, runner)
 	if c == nil || c.Run.Agent.Handle != "elliot" {
 		t.Fatalf("elliot: %+v", c)
 	}
 	e.Bearer(c.Run.Token).Do("POST", "/api/v1/tasks/"+task.ID+"/claim", nil).Expect(t, http.StatusOK)
+	// Waiting on another task (0156), it rests when the run ends.
+	e.Bearer(c.Run.Token).Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"waits_on": []string{out.Task.ID}}).Expect(t, http.StatusOK)
 	finish(runner, c)
 	b.Post(rm.Slug, "@tyrell have a look too", map[string]any{"thread_id": task.MessageID})
 	c = openClaim(t, runner)

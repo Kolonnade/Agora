@@ -65,6 +65,14 @@ type Task struct {
 	// Requires are capabilities the agent working the task needs on its
 	// computer, such as "tart" (0141).
 	Requires []string `json:"requires,omitempty"`
+	// Reviewer reviews the task now: its coder picked them when it set
+	// needs_review (0152). Reviewers are whom the lead allowed (empty:
+	// anyone in the task's room but its coder). The assignee stays the
+	// coder throughout.
+	Reviewer  *string  `json:"reviewer"`
+	Reviewers []string `json:"reviewers"`
+	// WaitsOn are the ids of the tasks this one waits on (0156).
+	WaitsOn []string `json:"waits_on"`
 }
 
 // TaskRunner is a task's home runner as the task shows it.
@@ -84,12 +92,14 @@ const taskSelect = `SELECT t.id, t.team_id, tm.slug, t.room_id, r.slug, t.messag
 	t.issue, t.review_rounds, t.build_failures, t.merge_commit,
 	pr.key_id::text, CASE WHEN pr.name <> '' THEN pr.name ELSE pr.hostname END, pr.seen_at,
 	(prk.id IS NOT NULL AND prk.revoked_at IS NULL AND (prk.expires_at IS NULL OR prk.expires_at > now())), t.pipeline_move IS NOT NULL,
-	pg.progress_at, COALESCE(pg.progress_doing, ''), pg.progress_eta_at, pg.progress_percent, t.requires
+	pg.progress_at, COALESCE(pg.progress_doing, ''), pg.progress_eta_at, pg.progress_percent, t.requires,
+	rv.handle, ARRAY(SELECT x.handle FROM members x WHERE x.id = ANY(t.reviewers) ORDER BY x.handle), t.waits_on::text[]
 	FROM tasks t JOIN teams tm ON tm.id = t.team_id JOIN rooms r ON r.id = t.room_id JOIN members cb ON cb.id = t.created_by
 	LEFT JOIN runners pr ON pr.key_id = t.pipeline_runner_id LEFT JOIN api_keys prk ON prk.id = pr.key_id
 	LEFT JOIN members am ON am.id = t.assignee_member_id LEFT JOIN api_keys ak ON ak.id = t.assignee_key_id
 	LEFT JOIN members cm ON cm.id = t.claimed_member_id LEFT JOIN api_keys ck ON ck.id = t.claimed_key_id
 	LEFT JOIN members nb ON nb.id = t.status_note_by
+	LEFT JOIN members rv ON rv.id = t.reviewer_member_id
 	LEFT JOIN LATERAL (SELECT min(COALESCE(x.started_at, x.created_at)) AS since FROM agent_runs x
 		WHERE t.status IN ('claimed', 'changes_requested') AND x.agent_id = t.claimed_member_id AND x.status IN ('queued', 'running')) wr ON true
 	LEFT JOIN LATERAL (SELECT x.progress_at, x.progress_doing, x.progress_eta_at, x.progress_percent FROM agent_runs x
@@ -111,7 +121,7 @@ func (s *Store) tasksWhere(ctx context.Context, q querier, where string, args ..
 		err := r.Scan(&t.ID, &t.TeamID, &t.Team, &t.RoomID, &t.Room, &t.MessageID, &t.Title, &t.Body, &t.Status, &t.Assignee, &t.ClaimedBy, &t.CreatedBy, &t.DueAt, &t.CreatedAt, &t.UpdatedAt,
 			&t.ClaimedAt, &t.WorkingSince, &t.StatusNote, &t.StatusNoteAt, &t.StatusNoteBy,
 			&t.Issue, &t.ReviewRounds, &t.BuildFailures, &t.MergeCommit, &hid, &hname, &hseen, &hlive, &moving,
-			&pAt, &pDoing, &pETA, &pPct, &t.Requires)
+			&pAt, &pDoing, &pETA, &pPct, &t.Requires, &t.Reviewer, &t.Reviewers, &t.WaitsOn)
 		t.Progress = progressOf(pAt, pDoing, pETA, pPct)
 		if hid != nil {
 			t.PipelineRunner = &TaskRunner{ID: *hid, Online: hlive && hseen != nil && time.Since(*hseen) < RunnerFresh, Moving: moving}
@@ -183,6 +193,8 @@ type NewTask struct {
 	Issue string
 	// Requires are capabilities the task needs (0141).
 	Requires []string
+	// Reviewers are the member ids allowed to review it (0152).
+	Reviewers []string
 	// Guard, if set, checks the announcement before it is stored and may
 	// hold its agent wakes, the assignee's among them (System 1's guard).
 	Guard func(context.Context, Post) Post
@@ -291,9 +303,9 @@ func (s *Store) CreateTask(ctx context.Context, n NewTask, lim Limits) (Task, Me
 			return err
 		}
 		var id string
-		err = tx.QueryRow(ctx, `INSERT INTO tasks (team_id, room_id, message_id, title, body, assignee_member_id, assignee_key_id, created_by, due_at, issue, requires)
-			VALUES ($9, $1, $2, $3, $4, NULLIF($5,'')::uuid, NULLIF($6,'')::uuid, $7, $8, NULLIF($10, ''), COALESCE($11::text[], '{}')) RETURNING id`,
-			n.RoomID, msg.ID, n.Title, n.Body, a.member, a.key, n.AuthorID, n.DueAt, n.TeamID, n.Issue, n.Requires).Scan(&id)
+		err = tx.QueryRow(ctx, `INSERT INTO tasks (team_id, room_id, message_id, title, body, assignee_member_id, assignee_key_id, created_by, due_at, issue, requires, reviewers)
+			VALUES ($9, $1, $2, $3, $4, NULLIF($5,'')::uuid, NULLIF($6,'')::uuid, $7, $8, NULLIF($10, ''), COALESCE($11::text[], '{}'), COALESCE($12::uuid[], '{}')) RETURNING id`,
+			n.RoomID, msg.ID, n.Title, n.Body, a.member, a.key, n.AuthorID, n.DueAt, n.TeamID, n.Issue, n.Requires, n.Reviewers).Scan(&id)
 		if isUnique(err) {
 			return ErrIssueTaken
 		}
@@ -378,7 +390,7 @@ func (s *Store) AssignTask(ctx context.Context, id string, in TaskAssign, lim Li
 		}
 		if curMember != a.member || curKey != a.key {
 			changed = true
-			if _, err := tx.Exec(ctx, `UPDATE tasks SET assignee_member_id = NULLIF($2,'')::uuid, assignee_key_id = NULLIF($3,'')::uuid, updated_at = now() WHERE id = $1`,
+			if _, err := tx.Exec(ctx, `UPDATE tasks SET assignee_member_id = NULLIF($2,'')::uuid, assignee_key_id = NULLIF($3,'')::uuid, rest_wakes = 0, updated_at = now() WHERE id = $1`,
 				cur.ID, a.member, a.key); err != nil {
 				return err
 			}
@@ -452,6 +464,12 @@ type TaskUpdate struct {
 	MergeCommit *string
 	// Requires replaces what the task needs (0141); nil keeps it.
 	Requires *[]string
+	// Reviewer sets who reviews the task (a member id, "" clears it);
+	// Reviewers replaces the allowed reviewers (member ids, 0152).
+	Reviewer  *string
+	Reviewers *[]string
+	// WaitsOn replaces the tasks it waits on (task ids, 0156).
+	WaitsOn *[]string
 }
 
 // MaxStatusNote is the longest status note, in characters.
@@ -479,6 +497,10 @@ func (s *Store) UpdateTask(ctx context.Context, id string, u TaskUpdate) (Task, 
 				issue = CASE WHEN $7::text IS NULL THEN issue ELSE NULLIF($7, '') END,
 				merge_commit = COALESCE($8, merge_commit),
 				requires = COALESCE($9::text[], requires),
+				reviewer_member_id = CASE WHEN $10::text IS NULL THEN reviewer_member_id ELSE NULLIF($10, '')::uuid END,
+				reviewers = COALESCE($11::uuid[], reviewers),
+				waits_on = COALESCE($12::uuid[], waits_on),
+				rest_wakes = CASE WHEN $2::text IS NOT NULL AND $2 <> status THEN 0 ELSE rest_wakes END,
 				claimed_member_id = CASE WHEN $2 = 'open' THEN NULL ELSE claimed_member_id END,
 				claimed_key_id = CASE WHEN $2 = 'open' THEN NULL ELSE claimed_key_id END,
 				claimed_at = CASE WHEN $2 = 'open' THEN NULL WHEN $2 = 'claimed' THEN COALESCE(claimed_at, now()) ELSE claimed_at END,
@@ -488,7 +510,8 @@ func (s *Store) UpdateTask(ctx context.Context, id string, u TaskUpdate) (Task, 
 				run_end_agent_id = CASE WHEN $2::text IS NOT NULL AND $2 <> status THEN NULL ELSE run_end_agent_id END,
 				run_end_at = CASE WHEN $2::text IS NOT NULL AND $2 <> status THEN NULL ELSE run_end_at END,
 				updated_at = now()
-			WHERE id = $1 RETURNING room_id`, id, u.Status, u.Title, u.Body, u.StatusNote, u.NoteBy, u.Issue, u.MergeCommit, requiresArg(u.Requires)).Scan(&roomID)
+			WHERE id = $1 RETURNING room_id`, id, u.Status, u.Title, u.Body, u.StatusNote, u.NoteBy, u.Issue, u.MergeCommit, requiresArg(u.Requires),
+			u.Reviewer, requiresArg(u.Reviewers), requiresArg(u.WaitsOn)).Scan(&roomID)
 		if isUnique(err) {
 			return ErrIssueTaken
 		}

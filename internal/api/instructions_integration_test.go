@@ -247,6 +247,7 @@ type instructionClaim struct {
 			PauseLocal string `json:"pause_local"`
 		} `json:"team_instruction"`
 		Context []store.Message `json:"context"`
+		Reason  string          `json:"reason"`
 	} `json:"run"`
 }
 
@@ -308,6 +309,13 @@ func TestTeamInstructionInRuns(t *testing.T) {
 		t.Fatalf("task run %+v", c.Run)
 	}
 	check("task run", c)
+	// It ended with the task left open: the resting rule (0154) wakes
+	// elliot once more, with the instruction too; ending again blocks it.
+	c = claimOne()
+	if c.Run.Agent.Handle != "elliot" || c.Run.Reason != "continue" || c.Run.TaskID == nil {
+		t.Fatalf("continue run %+v", c.Run)
+	}
+	check("continue run", c)
 	// A room of no team: none.
 	other := e.Room(brennan, "Elsewhere")
 	b.Do("POST", "/api/v1/rooms/"+other.Slug+"/members", map[string]string{"member": "paige"}).Expect(t, http.StatusOK)

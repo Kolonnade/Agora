@@ -689,6 +689,9 @@ type Run struct {
 	// reason "schedule" (0126), and its name.
 	ScheduleID string `json:"schedule_id,omitempty"`
 	Schedule   string `json:"schedule,omitempty"`
+	// WakeText is the request of a run a rule woke, with no trigger
+	// message (0153): a status change, the lead's queue, a continue.
+	WakeText string `json:"wake_text,omitempty"`
 	// Usage is what the run used, as kolo reported it (0097); nil when it
 	// reported none. Only the agent's owner sees it.
 	Usage *RunUsage `json:"usage,omitempty"`
@@ -698,7 +701,7 @@ type Run struct {
 
 const runCols = `x.id, x.agent_id, m.handle, x.room_id, r.slug, x.message_id, x.thread_id, x.reason, x.status, x.attempts,
 	x.reply_message_id, x.error, x.created_at, x.started_at, x.finished_at, x.next_step, x.end_action, x.end_reason, x.end_by,
-	COALESCE(x.schedule_id::text, ''), COALESCE((SELECT sc.name FROM agent_schedules sc WHERE sc.id = x.schedule_id), ''), ` + usageCols
+	COALESCE(x.schedule_id::text, ''), COALESCE((SELECT sc.name FROM agent_schedules sc WHERE sc.id = x.schedule_id), ''), x.wake_text, ` + usageCols
 
 const runFrom = ` FROM agent_runs x JOIN members m ON m.id = x.agent_id JOIN rooms r ON r.id = x.room_id`
 
@@ -713,7 +716,7 @@ func scanRun(row pgx.Row) (Run, error) {
 func (x *Run) dest(more ...any) []any {
 	x.usageScan = &usageScan{}
 	d := append([]any{&x.ID, &x.AgentID, &x.AgentHandle, &x.RoomID, &x.Room, &x.MessageID, &x.ThreadID, &x.Reason, &x.Status, &x.Attempts,
-		&x.ReplyMessageID, &x.Error, &x.CreatedAt, &x.StartedAt, &x.FinishedAt, &x.NextStep, &x.EndAction, &x.EndReason, &x.EndBy, &x.ScheduleID, &x.Schedule},
+		&x.ReplyMessageID, &x.Error, &x.CreatedAt, &x.StartedAt, &x.FinishedAt, &x.NextStep, &x.EndAction, &x.EndReason, &x.EndBy, &x.ScheduleID, &x.Schedule, &x.WakeText},
 		x.usageScan.dest()...)
 	return append(d, more...)
 }

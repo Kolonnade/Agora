@@ -242,6 +242,11 @@ type TaskInfo struct {
 	StatusNoteBy *string    `json:"status_note_by"`
 	// Requires are capabilities the task needs on this computer (0141).
 	Requires []string `json:"requires,omitempty"`
+	// Reviewer reviews it now; Reviewers may (0152). WaitsOn are the
+	// tasks it waits on (0156).
+	Reviewer  *string  `json:"reviewer,omitempty"`
+	Reviewers []string `json:"reviewers,omitempty"`
+	WaitsOn   []string `json:"waits_on,omitempty"`
 }
 
 // sessionScope is what the run's CLI session is kept for: "task:<id>" for a

@@ -17,6 +17,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/mention"
 	"github.com/Kolonnade/Agora/internal/shortid"
 	"github.com/Kolonnade/Agora/internal/store"
+	"github.com/Kolonnade/Agora/internal/system1"
 )
 
 // MaxBody bounds a message body. Longer text belongs in a file.
@@ -481,6 +482,9 @@ func (a *API) createTask(w http.ResponseWriter, r *http.Request) {
 		Issue string `json:"issue"`
 		// Requires are capabilities the task needs, such as tart (0141).
 		Requires []string `json:"requires"`
+		// Reviewers are who may review it (handles, 0152); empty: anyone
+		// in its room but its coder.
+		Reviewers []string `json:"reviewers"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -562,12 +566,17 @@ func (a *API) createTask(w http.ResponseWriter, r *http.Request) {
 		bad(w, "body is longer than 40000 characters")
 		return
 	}
+	reviewers, err := a.st.ResolveReviewers(r.Context(), in.Reviewers, rm.ID, tm.ID)
+	if err != nil {
+		a.reviewerErr(w, r, err, tm.Slug, rm.Slug)
+		return
+	}
 	paused := a.teamPaused(r.Context(), tm.ID)
 	t, msg, err := a.st.CreateTask(r.Context(), store.NewTask{
 		Post:   a.post(r, p, rm.ID, postIn{ThreadID: in.ThreadID}),
 		TeamID: tm.ID,
 		Title:  strings.TrimSpace(in.Title), Body: in.Body, Assignee: in.Assignee, DueAt: in.DueAt, Issue: in.Issue,
-		Requires: in.Requires, Guard: a.cfg.Guard, NoAssignWake: paused != nil,
+		Requires: in.Requires, Reviewers: reviewers, Guard: a.cfg.Guard, NoAssignWake: paused != nil,
 	}, a.cfg.Limits)
 	if err == store.ErrIssueTaken {
 		writeErr(w, http.StatusConflict, "issue_taken", "team "+tm.Slug+" already has a task for issue "+in.Issue)
@@ -689,6 +698,15 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 		Next *string `json:"next"`
 		// Requires replaces the capabilities the task needs (0141).
 		Requires *[]string `json:"requires"`
+		// Reviewer is who reviews the task (0152): its coder names one
+		// with needs_review. Reviewers replaces whom the lead allows
+		// (handles; empty: anyone in its room but its coder).
+		Reviewer  *string   `json:"reviewer"`
+		Reviewers *[]string `json:"reviewers"`
+		// WaitsOn replaces the tasks it waits on (0156): issue numbers
+		// (#0002) or task ids of its team; next "waiting: #0002" sets it
+		// too.
+		WaitsOn *[]string `json:"waits_on"`
 	}
 	if !decode(w, r, &in) || !checkNext(w, in.Next) {
 		return
@@ -727,6 +745,13 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Team != nil && *in.Team == "" {
 		bad(w, "team must name the team to move the task to")
+		return
+	}
+	rv, ok := a.taskReview(w, r, t, in.Status, in.Reviewer, in.Reviewers)
+	if !ok {
+		return
+	}
+	if rv.WaitsOn, ok = a.taskWaits(w, r, t, in.WaitsOn, in.Next); !ok {
 		return
 	}
 	out := t
@@ -783,10 +808,11 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 			held = a.holdAssign(r.Context(), p, out, paused)
 		}
 	}
-	if in.Status != nil || in.Title != nil || in.Body != nil || in.StatusNote != nil || in.Issue != nil || in.Requires != nil {
+	if in.Status != nil || in.Title != nil || in.Body != nil || in.StatusNote != nil || in.Issue != nil || in.Requires != nil || rv.Reviewer != nil || rv.Reviewers != nil || rv.WaitsOn != nil {
 		var err error
 		if out, err = a.st.UpdateTask(r.Context(), t.ID, store.TaskUpdate{Status: in.Status, Title: in.Title, Body: in.Body,
-			StatusNote: in.StatusNote, NoteBy: p.MemberID, Issue: in.Issue, Why: strings.TrimSpace(in.Note), Requires: in.Requires}); err != nil {
+			StatusNote: in.StatusNote, NoteBy: p.MemberID, Issue: in.Issue, Why: strings.TrimSpace(in.Note), Requires: in.Requires,
+			Reviewer: rv.Reviewer, Reviewers: rv.Reviewers, WaitsOn: rv.WaitsOn}); err != nil {
 			if err == store.ErrIssueTaken {
 				writeErr(w, http.StatusConflict, "issue_taken", "team "+t.Team+" already has a task for issue "+*in.Issue)
 				return
@@ -800,37 +826,23 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 	}
 	// A note is posted as a reply in the task's thread, by a caller who
 	// may post in the task's room (a team member need not be in it). A
-	// status note with no note is recorded there too, as a notice that
-	// wakes nobody.
+	// status note is kept on the task only, never posted (0155).
 	inRoom := false
 	if p.AllowsRoom(t.RoomID) && a.st.RoomWritable(r.Context(), t.RoomID) == nil {
 		inRoom, _ = a.st.IsRoomMember(r.Context(), t.RoomID, p.MemberID)
 	}
-	note := strings.TrimSpace(in.Note)
-	if note != "" && in.StatusNote != nil && *in.StatusNote != "" {
-		note += "\n\n**Status note:** " + *in.StatusNote
-	}
-	if p.Has(authz.MessagesWrite) && inRoom && (note != "" || in.StatusNote != nil && *in.StatusNote != "") {
+	if note := strings.TrimSpace(in.Note); p.Has(authz.MessagesWrite) && inRoom && note != "" {
 		// Threads are one level deep: a task announced inside a thread
 		// gets its notes in that thread.
 		thread := a.st.TaskThreadRoot(r.Context(), t.MessageID)
 		post := a.post(r, p, t.RoomID, postIn{ThreadID: thread})
-		switch {
-		case note != "":
-			post.Body = note
-			if in.Status != nil {
-				post.Body = "Status → **" + *in.Status + "**\n\n" + note
-			}
-		default:
-			post.Body = store.StatusNotePrefix + *in.StatusNote
-			if in.Status != nil {
-				post.Body = "Status → **" + *in.Status + "**\n\n" + post.Body
-			}
-			post.Notice = true
+		post.Body = note
+		if in.Status != nil {
+			post.Body = "Status → **" + *in.Status + "**\n\n" + note
 		}
-		// With a status change, the pipeline takes the next step
-		// (routeTask, below): the note wakes only whom it mentions, not the
-		// thread's agents (0104).
+		// With a status change, the change wakes the next member (0153)
+		// or the pipeline takes the next step (routeTask, below): the note
+		// wakes only whom it mentions, not the thread's agents (0104).
 		post.Routed = in.Status != nil
 		if _, err := a.st.PostMessage(r.Context(), post, a.cfg.Limits); err != nil {
 			a.log.Warn("task note", "task", t.ID, "err", err)
@@ -841,6 +853,9 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 	// hand-off comes after the note that explains it (0018).
 	if in.Status != nil {
 		a.routeTask(r.Context(), before, out, "", "")
+		// Without the pipeline, the change wakes the one member it is for
+		// (0153).
+		a.statusChanged(r.Context(), before, out, p.MemberID)
 		if cur, err := a.st.Task(r.Context(), t.ID); err == nil {
 			out = cur
 		}
@@ -900,4 +915,104 @@ func checkRequires(w http.ResponseWriter, rs []string) bool {
 		}
 	}
 	return true
+}
+
+// taskReview checks a change to a task's reviewer or allowed reviewers
+// (0152), and that needs_review names a reviewer when the task is
+// reviewed: it names reviewers, or a reviewer was picked before (who is
+// kept). It reports false after writing the error.
+func (a *API) taskReview(w http.ResponseWriter, r *http.Request, t store.Task, status, reviewer *string, reviewers *[]string) (store.TaskUpdate, bool) {
+	var u store.TaskUpdate
+	ctx := r.Context()
+	if reviewer == nil && reviewers == nil && (status == nil || *status != "needs_review" || t.Status == "needs_review") {
+		return u, true
+	}
+	allowed, cur, err := a.st.TaskReviewIDs(ctx, t.ID)
+	if err != nil {
+		a.fail(w, r, err)
+		return u, false
+	}
+	if reviewers != nil {
+		ids, err := a.st.ResolveReviewers(ctx, *reviewers, t.RoomID, t.TeamID)
+		if err != nil {
+			a.reviewerErr(w, r, err, t.Team, t.Room)
+			return u, false
+		}
+		allowed, u.Reviewers = ids, &ids
+	}
+	if reviewer != nil {
+		id := ""
+		if strings.TrimSpace(*reviewer) != "" {
+			if id, err = a.st.TaskReviewer(ctx, t, *reviewer, allowed); err != nil {
+				a.reviewerErr(w, r, err, t.Team, t.Room)
+				return u, false
+			}
+		}
+		u.Reviewer, cur = &id, id
+	}
+	if status != nil && *status == "needs_review" && t.Status != "needs_review" && len(allowed) > 0 && (cur == "" || !slices.Contains(allowed, cur)) {
+		var hs []string
+		for _, h := range t.Reviewers {
+			hs = append(hs, "@"+h)
+		}
+		if u.Reviewers != nil {
+			hs = *reviewers
+		}
+		writeErr(w, http.StatusBadRequest, "reviewer_required", "this task is reviewed: set needs_review with reviewer, one of "+strings.Join(hs, ", ")+" (not the task's coder)")
+		return u, false
+	}
+	return u, true
+}
+
+// reviewerErr writes a refused reviewer as a 400 that says how to fix it.
+func (a *API) reviewerErr(w http.ResponseWriter, r *http.Request, err error, team, room string) {
+	var re *store.ReviewerError
+	if !errors.As(err, &re) {
+		a.fail(w, r, err)
+		return
+	}
+	switch {
+	case errors.Is(err, store.ErrReviewerIsCoder):
+		writeErr(w, http.StatusBadRequest, "reviewer_is_coder", "@"+re.Handle+" is the task's coder and can't review it; pick another reviewer")
+	case errors.Is(err, store.ErrReviewerNotAllowed):
+		writeErr(w, http.StatusBadRequest, "reviewer_not_allowed", "@"+re.Handle+" is not one of the reviewers the task names; pick one of them")
+	default:
+		writeErr(w, http.StatusBadRequest, "unknown_reviewer", "@"+re.Handle+" is not a member in room "+room+" (reviewers named when assigning must also be on team "+team+")")
+	}
+}
+
+// taskWaits resolves the tasks task t is to wait on (0156): waits_on, or
+// the tasks a "waiting: …" next step names. nil keeps them. It reports
+// false after writing the error: a reference to no single task of the
+// team, or a wait on itself.
+func (a *API) taskWaits(w http.ResponseWriter, r *http.Request, t store.Task, refs *[]string, next *string) (*[]string, bool) {
+	if refs == nil && next != nil {
+		if step, ok := system1.ParseNext(*next); ok && step.Kind == system1.NextWaiting {
+			if rs := store.WaitRefs(step.Detail); len(rs) > 0 {
+				refs = &rs
+			}
+		}
+	}
+	if refs == nil {
+		return nil, true
+	}
+	ids, err := a.st.ResolveTaskRefs(r.Context(), t.TeamID, *refs)
+	var unknown *store.UnknownTaskRef
+	switch {
+	case errors.As(err, &unknown):
+		writeErr(w, http.StatusBadRequest, "unknown_task", unknown.Ref+" names no single task of team "+t.Team+"; use an issue number (#0002) or a task id")
+		return nil, false
+	case err != nil:
+		a.fail(w, r, err)
+		return nil, false
+	}
+	if err := a.st.CheckWaits(r.Context(), t.ID, ids); err != nil {
+		if errors.Is(err, store.ErrWaitCycle) {
+			writeErr(w, http.StatusBadRequest, "wait_cycle", "a task can't wait on itself, directly or through the tasks it waits on")
+			return nil, false
+		}
+		a.fail(w, r, err)
+		return nil, false
+	}
+	return &ids, true
 }

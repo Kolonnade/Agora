@@ -692,7 +692,10 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 	if err := tx.QueryRow(ctx, `SELECT COALESCE(owner_id, id)::text FROM members WHERE id = $1`, p.AuthorID).Scan(&authorOwner); err != nil {
 		return false, false, nil, nil, err
 	}
-	// wake decides whether a hosted agent hears this message.
+	// wake decides whether a hosted agent hears this message. An
+	// assignment (not a continue) is a fact, not a hand-off to judge
+	// (0157): neither System 1's guard nor the hop limit or the room's
+	// budget holds it, as with the status wakes it starts (0153).
 	wake := func(agentID, owner, policy, reason string) error {
 		if agentID == p.AuthorID {
 			return nil
@@ -707,6 +710,10 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 		}
 		if slices.Contains(heldIDs, agentID) || slices.Contains(guardIDs, agentID) {
 			// Already held by this message (an assignee also mentioned).
+			return nil
+		}
+		if reason == "assignment" && agentID == p.Assign {
+			add(recipient{memberID: agentID, reason: reason, agent: true})
 			return nil
 		}
 		if p.Hold[agentID] {
@@ -827,8 +834,12 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 		//   - a person's unmentioned reply is System 1's to route (Routed);
 		//     without System 1 it wakes the task's assignee in a task's
 		//     thread, else the thread's starter. Never every agent there.
+		//   - an agent's reply in a task's thread wakes only whom it
+		//     mentions (0155): the task's status wakes whoever acts next.
 		var replyTo []string
+		agentInTask := !p.fromPerson() && task != nil
 		switch {
+		case agentInTask:
 		case !p.fromPerson():
 			replyTo = []string{parentAuthor}
 		case len(mentions) > 0 || p.Routed:
@@ -854,8 +865,10 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 		if err := tx.QueryRow(ctx, `SELECT kind FROM members WHERE id = $1`, parentAuthor).Scan(&parentKind); err != nil {
 			return false, false, nil, nil, err
 		}
-		if parentKind == "agent" {
-			// Agents hear replies through runs (above), never the inbox.
+		if parentKind == "agent" || (agentInTask && parentKey != "") {
+			// Agents hear replies through runs (above), never the inbox;
+			// in a task's thread a key (an agent's session) hears an
+			// agent's reply only when mentioned.
 		} else if parentKey != "" {
 			// Only if that key is still live, may receive notices, and its
 			// mention policy lets this author reach it: a reply wakes an
