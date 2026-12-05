@@ -14,12 +14,15 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"syscall"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/kolo/config"
+	"github.com/Kolonnade/Agora/internal/kolo/runner"
 )
 
 // version is set at build time: -ldflags "-X main.version=v1.2.3".
@@ -68,6 +71,11 @@ type app struct {
 }
 
 func main() {
+	// Inside a run granted Tart VMs, kolo is also tart, tart-lease and
+	// tart-golden: each call goes to the runner's VM gateway (0148).
+	if tool := filepath.Base(os.Args[0]); slices.Contains(runner.VMGateTools, tool) {
+		os.Exit(runner.VMGateClient(tool, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	client.UserAgent = "kolo/" + strings.Fields(versionString())[0]

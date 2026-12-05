@@ -1380,6 +1380,13 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	agentNames, agentSet := r.agentEnvFor(run)
 	env := setEnv(CleanEnv(r.Environ, EnvOptions{Runtime: rt, Extra: r.ExtraEnv, Pass: r.PassEnv, Full: run.access() == AccessFull, Agent: agentNames}), agentSet)
 	env = setEnv(env, r.presetEnv(run, work))
+	// Tart VMs go through the runner, leased and one at a time (0148).
+	if gate, err := r.startVMGate(ctx, run, ws); err != nil {
+		r.logf("run %s: Tart VM gateway: %v (tart is unavailable this run)", short(run.ID), err)
+	} else if gate != nil {
+		defer gate.Close()
+		env = setEnv(env, gate.Env(envValue(env, "PATH")))
+	}
 	codexHome := codexHome(r.Detector.home(), env)
 	codexEnvHome := codexHome
 	if rt == Codex {

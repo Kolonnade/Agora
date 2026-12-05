@@ -1043,7 +1043,15 @@ kolo runner grants
 kolo runner revoke tart --agent elliot
 ```
 
-- A capability is a vetted rule set in kolo, not a path list. `tart` opens `~/.tart` (golden images, `~/.tart/vms/*golden*`, stay read only), `~/.local/state/tart-lease` and `~/.local/state/tart-golden`, reading `~/bin` (the `tart-golden` and `tart-lease` helpers), and Tart's control sockets for `tart exec`. A VM's own traffic leaves through macOS's NAT, outside the run's network proxy.
+- A capability is a vetted rule set in kolo, not a path list.
+- **`tart` goes through kolo's VM gateway (0148); the sandbox never opens `~/.tart`.** A granted run finds `tart`, `tart-lease` and `tart-golden` first on its `PATH`: kolo under those names, passing each call to the runner, which carries it out as you, outside the sandbox, and allows only this:
+  - **A turn, first.** `tart-lease acquire` waits in the host's [tart-lease](../../Homelab/protocols/tart-lease/PROTOCOL.md) queue, first come, first served, alongside every other project on the computer. One lease per run, tied to the runner's process (it can't outlive it), labelled `agora-<agent>-<label>` in `tart-lease status`, held for 30 minutes at most: then the run's VMs are stopped and the lease freed. `tart-lease release` ends the turn and stops the run's VMs.
+  - **Only the golden image, one clone at a time.** `tart clone` needs the lease and clones only what `tart-golden path` names, to a name without "golden".
+  - **Only its own clone.** `tart run`, `exec`, `ip`, `stop` and `delete` work only on clones the run made. `run` is always `--no-graphics --no-audio`; each `--dir` share is made read only, must be inside the workspace, the agent's scratch or the temporary folder, and is refused if it holds a file the deny list hides or a link leading outside. `exec` passes stdin only with `-i`.
+  - **Read-only questions.** `tart list`, `tart --version`, `tart-lease status` and `tart-golden path`, `require`, `manifest` and `list`. Everything else (`tart set`, `push`, `pull`, other images, `tart-golden promote`, …) is refused.
+  - **Cleanup.** When the run ends, its VMs are stopped and deleted and its lease released.
+- `kolo runner grant tart` copies your `tart-lease` and `tart-golden` into kolo's config folder (`tart/`), and the gateway runs those copies: the originals may sit in a workspace that agents can write. Grant again after you change them.
+- A VM's own traffic leaves through macOS's NAT, outside the run's network proxy. What an agent shares with its VM can leave that way, so the gateway refuses shares holding files the deny list hides.
 - Grants are kept in `grants.json` in kolo's config folder, which agents' sandboxes hide, and apply from the next run. A project, room or the server cannot grant one.
 - Each run's "Your environment" section says what is granted to that agent there, and what is not, with the command that grants it.
 - Chat-only runs never get a capability.

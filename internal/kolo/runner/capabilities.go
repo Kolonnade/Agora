@@ -42,20 +42,20 @@ type capability struct {
 }
 
 var capabilities = map[string]capability{
-	// Tart: clone, run, exec, stop and delete macOS and Linux VMs, through
-	// the host's tart-golden and tart-lease helpers. Golden images stay
-	// read only; a VM's own traffic leaves through macOS's NAT, outside the
-	// run's network proxy.
+	// Tart (0148): the sandbox stays closed to ~/.tart. A granted run gets
+	// tart, tart-lease and tart-golden commands that go through kolo's VM
+	// gateway (vmgate.go), which makes the run wait its turn for a lease
+	// and touch only its own clones of the golden image.
 	"tart": {
-		About:   "Tart VMs: clone the golden image, run, tart exec, stop and delete clones (UI tests in a VM)",
-		RO:      []string{"bin"},
-		RW:      []string{".tart", ".local/state/tart-lease", ".local/state/tart-golden"},
-		Sockets: []string{".tart"},
-		Frozen:  []string{".tart/vms/*golden*", ".tart/vms/*golden*/**"},
-		Probe:   []string{"tart", "list"},
-		Note: "Tart VMs: you may clone the golden image (`tart-golden require`), wait for a slot with `tart-lease acquire`, " +
-			"then `tart clone/run/exec/stop/delete` your own clones. Name clones after your project and delete them when done; " +
-			"golden images are read only. A VM's own network is not limited by your sandbox.",
+		About: "Tart VMs through kolo's gateway: wait in the tart-lease queue for a slot, clone the golden image, run, tart exec, stop and delete your own clone",
+		Probe: []string{"tart", "list"},
+		Note: "Tart VMs, through kolo, one VM at a time and only on your turn: " +
+			"`LEASE=$(tart-lease acquire --label <project>)` waits in the host's queue (first come, first served) until a slot is yours; " +
+			"then `tart clone \"$(tart-golden require)\" <project>-<run-id>`, `tart run <clone> --no-graphics --no-audio --dir=run:<folder>:ro &`, " +
+			"`tart exec <clone> ...`, `tart stop`/`tart delete` your clone, and `tart-lease release --id \"$LEASE\"` as soon as you are done. " +
+			"Do the build and the setup before you acquire, so you hold the slot only for the VM itself. Without a lease, clone and run are refused; " +
+			"a lease lasts at most 30 minutes; your VMs are stopped and deleted when your run ends. Share a folder you made (an export under $TMPDIR or your scratch), " +
+			"never the whole workspace: files the deny list hides are refused. A VM's own network is not limited by your sandbox.",
 	},
 }
 

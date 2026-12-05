@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
+	"os"
 	"strings"
 
 	"github.com/Kolonnade/Agora/internal/kolo/config"
@@ -16,10 +18,16 @@ Capabilities (0140) open the outer sandbox for one local system, to the
 agents you name, optionally only in some rooms. Each is a vetted rule set
 in kolo, not a list of paths:
 
-  tart   Tart VMs: clone the golden image, run, tart exec, stop and delete
-         clones (UI tests in a VM). Opens ~/.tart (golden images stay read
-         only), ~/.local/state/tart-lease and tart-golden, and reading ~/bin.
-         A VM's own network is not limited by the agent's sandbox.
+  tart   Tart VMs through kolo's VM gateway. ~/.tart stays closed: the
+         agent gets tart, tart-lease and tart-golden commands that the
+         runner carries out. It must wait its turn in the tart-lease queue
+         (one lease per run, 30 minutes at most), may clone only the golden
+         image, one clone at a time, and may run, exec, stop and delete
+         only its own clone, headless, with read-only shared folders. Its
+         VMs are deleted and its lease released when the run ends. Granting
+         copies your tart-lease and tart-golden into kolo's config folder;
+         grant again after you change them. A VM's own network is not
+         limited by the agent's sandbox.
 
 Grants are kept in grants.json in kolo's config folder, which agents'
 sandboxes hide, and apply from each agent's next run: no reload needed.
@@ -60,6 +68,16 @@ func runnerGrant(a *app, args []string, revoke bool) error {
 		}
 	} else if err := g.Grant(pos[0], agents, rooms); err != nil {
 		return usagef("%v", err)
+	}
+	if !revoke && pos[0] == "tart" {
+		home, _ := os.UserHomeDir()
+		from, err := runner.CopyVMHelpers(dir, home, os.Getenv("PATH"))
+		if err != nil {
+			return fmt.Errorf("tart: %v (install the tart-lease and tart-golden helpers first)", err)
+		}
+		for _, f := range from {
+			a.printf("Copied %s for the VM gateway.\n", f)
+		}
 	}
 	if err := g.Save(path); err != nil {
 		return err

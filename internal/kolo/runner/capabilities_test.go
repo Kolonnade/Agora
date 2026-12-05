@@ -79,33 +79,14 @@ func TestCapabilityJail(t *testing.T) {
 	home := t.TempDir()
 	r := grantRunner(t, home, "elliot")
 	run := &Run{Agent: Agent{Handle: "elliot"}, Room: Room{Slug: "agora-playground"}}
+	// Tart goes through the VM gateway (0148): the sandbox opens nothing.
 	j := &Jail{Home: home}
 	r.capabilityJail(run, j)
-	if !slices.Contains(j.RW, filepath.Join(home, ".tart")) || !slices.Contains(j.UnixSockets, filepath.Join(home, ".tart")) ||
-		!slices.Contains(j.RO, filepath.Join(home, "bin")) || len(j.Frozen) == 0 {
-		t.Fatalf("jail %+v", j)
+	if len(j.RO)+len(j.RW)+len(j.UnixSockets)+len(j.Frozen) != 0 {
+		t.Fatalf("tart opened the sandbox: %+v", j)
 	}
-	j.ProxyPort = 9
-	sb := j.Seatbelt()
-	for _, want := range []string{"remote unix-socket (subpath \"" + home, "allow file-write-times", ".tart\")"} {
-		if !strings.Contains(sb, want) {
-			t.Errorf("profile lacks %q", want)
-		}
-	}
-	if !strings.Contains(r.capabilityNote(run), "Granted by your owner: Tart VMs") {
-		t.Errorf("note: %q", r.capabilityNote(run))
-	}
-
-	// Another agent, a chat-only run: nothing.
-	for _, other := range []*Run{
-		{Agent: Agent{Handle: "gideon"}, Room: Room{Slug: "agora-playground"}},
-		{Agent: Agent{Handle: "elliot", Access: AccessChat}, Room: Room{Slug: "agora-playground"}},
-	} {
-		j := &Jail{Home: home}
-		r.capabilityJail(other, j)
-		if len(j.RW)+len(j.UnixSockets)+len(j.Frozen) != 0 {
-			t.Errorf("%s/%s got %+v", other.Agent.Handle, other.Agent.Access, j)
-		}
+	if n := r.capabilityNote(run); !strings.Contains(n, "Granted by your owner: Tart VMs") || !strings.Contains(n, "tart-lease acquire") {
+		t.Errorf("note: %q", n)
 	}
 	if n := r.capabilityNote(&Run{Agent: Agent{Handle: "gideon"}}); !strings.Contains(n, "Not granted to you here: tart") ||
 		!strings.Contains(n, "kolo runner grant <name> --agent gideon") {
@@ -113,9 +94,8 @@ func TestCapabilityJail(t *testing.T) {
 	}
 }
 
-// TestSeatbeltTart checks, on a Mac with Tart, that a granted run can list
-// VMs and cannot write a golden image, and that without the grant it
-// cannot read ~/.tart at all. It reads the real ~/.tart and starts no VM.
+// TestSeatbeltTart checks, on a Mac with Tart, that a run cannot use
+// ~/.tart even when granted Tart: only the gateway can (0148).
 func TestSeatbeltTart(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("macOS only")
@@ -131,30 +111,14 @@ func TestSeatbeltTart(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, ".tart", "vms")); err != nil {
 		t.Skip("no ~/.tart/vms")
 	}
-	golden, _ := filepath.Glob(filepath.Join(home, ".tart", "vms", "*golden*"))
-	runAs := func(j *Jail, script string) error {
-		prof := filepath.Join(t.TempDir(), "p.sb")
-		os.WriteFile(prof, []byte(j.Seatbelt()), 0o600)
-		cmd := exec.Command("sandbox-exec", "-f", prof, "/bin/sh", "-c", script)
-		cmd.Env = append(os.Environ(), "TART="+tart)
-		return cmd.Run()
-	}
-	none := &Jail{Home: home}
-	if err := runAs(none, `"$TART" list`); err == nil {
-		t.Error("tart list worked without the grant")
-	}
 	r := grantRunner(t, home, "elliot")
 	j := &Jail{Home: home}
 	r.capabilityJail(&Run{Agent: Agent{Handle: "elliot"}}, j)
-	if err := runAs(j, `"$TART" list >/dev/null`); err != nil {
-		t.Errorf("tart list with the grant: %v", err)
-	}
-	if len(golden) > 0 {
-		probe := filepath.Join(golden[0], ".kolo-write-probe")
-		if err := runAs(j, "echo x > '"+probe+"'"); err == nil {
-			os.Remove(probe)
-			t.Errorf("wrote into golden image %s", golden[0])
-		}
+	prof := filepath.Join(t.TempDir(), "p.sb")
+	os.WriteFile(prof, []byte(j.Seatbelt()), 0o600)
+	cmd := exec.Command("sandbox-exec", "-f", prof, tart, "list")
+	if err := cmd.Run(); err == nil {
+		t.Error("tart list worked inside the sandbox")
 	}
 }
 
