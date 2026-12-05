@@ -113,7 +113,6 @@ func TestCapabilityJail(t *testing.T) {
 	}
 }
 
-
 // TestSeatbeltTart checks, on a Mac with Tart, that a granted run can list
 // VMs and cannot write a golden image, and that without the grant it
 // cannot read ~/.tart at all. It reads the real ~/.tart and starts no VM.

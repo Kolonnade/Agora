@@ -114,7 +114,9 @@ func (g *Grants) Save(path string) error {
 	return os.WriteFile(path, append(b, '\n'), 0o600)
 }
 
-func normHandle(h string) string { return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(h), "@")) }
+func normHandle(h string) string {
+	return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(h), "@"))
+}
 
 // Grant gives a capability to agents, in rooms (none: every room). A
 // grant for the same capability and rooms gains the agents.
