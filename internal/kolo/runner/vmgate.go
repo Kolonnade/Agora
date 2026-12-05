@@ -52,10 +52,10 @@ import (
 // VMGateEnv names the gateway's address in a run's environment.
 const VMGateEnv = "KOLO_VM_GATE"
 
-// VMGateTokenEnv carries the gateway's own secret for the run: the run's
-// Agora token is kept out of the agent's shell (envDrop), so the gateway
-// can't use it.
-const VMGateTokenEnv = "KOLO_VM_GATE_TOKEN"
+// The gateway's own secret for the run travels in VMGateEnv itself, as
+// ADDRESS/SECRET: the run's Agora token is kept out of the agent's shell
+// (envDrop), and Claude Code's CLAUDE_CODE_SUBPROCESS_ENV_SCRUB removes
+// variables named like secrets (*_TOKEN, *_SECRET) from the shells it runs.
 
 // VMGateTools are the commands the gateway serves; kolo run under one of
 // these names is a gateway client.
@@ -163,7 +163,7 @@ func (r *Runner) startVMGate(ctx context.Context, run *Run, ws *Workspace) (*vmG
 // Env is what the run's environment gains: the gateway's address and the
 // client commands first on PATH.
 func (g *vmGate) Env(path string) []string {
-	return []string{VMGateEnv + "=" + g.ln.Addr().String(), VMGateTokenEnv + "=" + g.token, "PATH=" + g.bin + string(os.PathListSeparator) + path}
+	return []string{VMGateEnv + "=" + g.ln.Addr().String() + "/" + g.token, "PATH=" + g.bin + string(os.PathListSeparator) + path}
 }
 
 // Close stops and deletes the run's VMs, releases its lease and stops
@@ -840,7 +840,7 @@ func CopyVMHelpers(configDir, home string, path string) ([]string, error) {
 // run: it passes the call to the runner's gateway and returns its exit
 // status.
 func VMGateClient(tool string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	addr, token := os.Getenv(VMGateEnv), os.Getenv(VMGateTokenEnv)
+	addr, token, _ := strings.Cut(os.Getenv(VMGateEnv), "/")
 	if addr == "" || token == "" {
 		fmt.Fprintf(stderr, "%s: Tart VMs are not granted to you here. Your owner can grant them with kolo runner grant tart --agent <you>.\n", tool)
 		return 127
