@@ -51,6 +51,8 @@ const helpRunner = `usage: kolo runner [--profile name] [--name NAME] [--notes T
        kolo runner revoke CAPABILITY [--agent HANDLE]
        kolo runner grants [--json]
        kolo runner tools list|add|remove|check   (your own tools; see kolo runner tools --help)
+       kolo runner tools add NAME [--read PATH] [--write PATH] [--socket PATH] [--host HOST]
+                         [--env NAME=VALUE] [--pass-env NAME] [--probe CMD] [--about TEXT] [--note TEXT] [--file F]
 
 Switches (--pipeline, --broker, ...) take no value, or =true/=false;
 "--pipeline true" works too.
