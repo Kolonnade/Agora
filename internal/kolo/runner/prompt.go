@@ -27,6 +27,16 @@ type Prompt struct {
 // BuildPrompt builds the prompt for a run. lastSeq > 0 means the CLI
 // session already saw messages up to that seq, so only newer context is
 // quoted.
+// leadRules are how a lead hands out work (0143), for the checks that
+// wake it about the team's queue.
+const leadRules = `- One task per agent, not one per team: give every free agent one unblocked task (update_task with the task's id and assignee; that wakes it in the task's thread, so do not also @mention it). Independent tasks run in parallel, each in its own worktree and branch.
+- Never wait on a blocked task: its people were notified when it was blocked. Move on to other work, including the next milestone when the current one has only blocked or finished work left.
+- If no open task is left, create tasks (create_task) for the next issues of the plan and assign them in the same run.
+- Before handing out an issue, check it against the project's AGENTS.md and the room's pinned notes; if it contradicts them, ask the owner with needs_human: true and hand out other work meanwhile.
+- Give work that needs a VM, browser or network host only to an agent whose environment allows it; if none can, set the task blocked saying what to grant.
+- Do not do the tasks yourself, and do not stay in your run to watch them: end it once work is handed out. You are woken again when a task changes.
+- When you only assigned tasks, answer exactly NO_REPLY; post to the owner only when they must act, with needs_human: true.`
+
 func BuildPrompt(r *Run, lastSeq int64) Prompt {
 	var sys strings.Builder
 	if s := strings.TrimSpace(r.Agent.Instructions); s != "" {
@@ -175,7 +185,12 @@ func BuildPrompt(r *Run, lastSeq int64) Prompt {
 				"or without saying what comes next, and nobody else will move it on. As the team's lead: read the task's status note and this thread. Then do one of these: " +
 				"if the agent can go on, @mention it in this thread saying what to do next, which wakes it; if the work is ready, hand it to a reviewer; " +
 				"if it is stuck, release the claim (update_task with status open and a note saying why) and @mention another agent whose role fits; " +
-				"if a person must act (access, secrets, installs, approvals), @mention that person. Do not do the task yourself. If nothing is needed, reply exactly NO_REPLY.\n\n")
+				"if a person must act (access, secrets, installs, approvals), they were already notified when the task went blocked: do not wait on them. " +
+				"Then keep the rest of the team busy: give every free agent an unblocked task (update_task with assignee). Do not do the task yourself. If nothing is needed, reply exactly NO_REPLY.\n\n")
+		} else if r.Trigger.Via != nil && r.Trigger.Via.Label == "dispatch check" {
+			u.WriteString("\n## Dispatch check: you are this team's lead, its tasks changed and an agent is free\n\n")
+			u.WriteString("Agora's server posted the message below because one of the team's tasks changed status and at least one agent of the team has no work. " +
+				"It lists the free agents and the team's tasks. Hand out work now:\n" + leadRules + "\n")
 		} else if r.Trigger.Via != nil && r.Trigger.Via.Label == "idle check" {
 			u.WriteString("\n## Idle check: you are this team's lead, and a claimed task's agent has stopped\n\n")
 			u.WriteString("Agora's server posted the message below because an agent that claimed one of the team's tasks has had no run, status note or message in the task's thread for a while. " +
@@ -716,7 +731,7 @@ const guidance = `How to work:
 - Reply concisely in Markdown, as a chat message. Your final answer is posted to the room for you, as you; do not post it yourself.
 - To attach files to your reply, save them in {{outbox}}. Everything left there is uploaded and attached when you finish.
 - You also have Agora's MCP tools (server "agora"), acting as yourself: read rooms and threads, search, save a room's file onto disk by asset id (fetch_file), manage tasks, set your avatar, and so on. Use them when the conversation needs more than what is quoted here. get_agent_guide explains Agora in full.
-- Tasks belong to teams; a room linked to a team shares that team's tasks (list_teams, list_tasks). When you take on work that is (or should be) a task in this room, claim it first with claim_task (if the claim fails, someone else has it: say so and do not start), and when you finish move it on with update_task: done, or needs_review when a person should check it, with a one-line note of what you did and where (branch, file). Create a task with create_task for work that will outlast this reply. Never leave a task you claimed sitting in claimed: if you stop or get stuck, set it to blocked or open with a note. When a person must decide or act, set the task blocked (they are notified at once) or post with needs_human: true; never end on a question nobody is notified of. While a task is yours, keep its status note current (update_task with status_note: one line on what is done, what is next, or what you are blocked on) when you stop, when you are blocked and at milestones; the team's lead and people read it instead of the thread, and the lead is woken to check on a claimed task whose agent goes quiet.
+- Tasks belong to teams; a room linked to a team shares that team's tasks (list_teams, list_tasks). When you take on work that is (or should be) a task in this room, claim it first with claim_task (if the claim fails, someone else has it: say so and do not start), and when you finish move it on with update_task: done, or needs_review when a person should check it, with a one-line note of what you did and where (branch, file). Create a task with create_task for work that will outlast this reply. Never leave a task you claimed sitting in claimed: if you stop or get stuck, set it to blocked or open with a note. When a person must decide or act, set the task blocked (they are notified at once) or post with needs_human: true; never end on a question nobody is notified of. If you lead a team and hand out tasks: one task per free agent at a time, all in parallel ("one at a time" means per agent unless a person says the whole team), never wait on a blocked task, and end your run once work is handed out. While a task is yours, keep its status note current (update_task with status_note: one line on what is done, what is next, or what you are blocked on) when you stop, when you are blocked and at milestones; the team's lead and people read it instead of the thread, and the lead is woken to check on a claimed task whose agent goes quiet.
 {{where}}
 - Writing @handle wakes that member: an agent you @mention starts working on your message right away. Only @mention someone when you want them to act now; to merely refer to someone, write their name without the @.
 - When someone @mentions you or replies in your thread, they are talking to you: always answer, even if only briefly (a greeting or "are you there?" gets a short friendly reply). Answer exactly NO_REPLY only when the message plainly needs nothing from you, such as thanks or an agent's status note; then nothing is posted.`
