@@ -99,3 +99,22 @@ func TestNeedsHumanMessage(t *testing.T) {
 		t.Errorf("blake has no attention item: %+v", e.As(blake).Inbox())
 	}
 }
+
+// TestTaskRequires (0141): a task records the capabilities it needs.
+func TestTaskRequires(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	alex := e.Member("alex")
+	rm := e.TeamRoom(alex, "General")
+	a := e.As(alex)
+	var out taskOut
+	a.Do("POST", "/api/v1/tasks", map[string]any{"room": rm.Slug, "title": "UI tests", "requires": []string{"Tart"}}).Expect(t, http.StatusCreated).JSON(t, &out)
+	if len(out.Task.Requires) != 1 || out.Task.Requires[0] != "tart" {
+		t.Fatalf("requires %+v", out.Task.Requires)
+	}
+	var cleared taskOut
+	a.Do("PATCH", "/api/v1/tasks/"+out.Task.ID, map[string]any{"requires": []string{}}).Expect(t, http.StatusOK).JSON(t, &cleared)
+	if cleared.Task.ID != out.Task.ID || len(cleared.Task.Requires) != 0 {
+		t.Fatalf("cleared requires %+v", cleared.Task)
+	}
+	a.Do("POST", "/api/v1/tasks", map[string]any{"room": rm.Slug, "title": "x", "requires": []string{"rm -rf"}}).Expect(t, http.StatusBadRequest)
+}

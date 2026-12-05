@@ -479,8 +479,13 @@ func (a *API) createTask(w http.ResponseWriter, r *http.Request) {
 		DueAt    *time.Time `json:"due_at"`
 		// Issue is the repository issue number the task resolves (0018).
 		Issue string `json:"issue"`
+		// Requires are capabilities the task needs, such as tart (0141).
+		Requires []string `json:"requires"`
 	}
 	if !decode(w, r, &in) {
+		return
+	}
+	if !checkRequires(w, in.Requires) {
 		return
 	}
 	if in.Issue = strings.TrimSpace(in.Issue); in.Issue != "" && !issueRE.MatchString(in.Issue) {
@@ -562,7 +567,7 @@ func (a *API) createTask(w http.ResponseWriter, r *http.Request) {
 		Post:   a.post(r, p, rm.ID, postIn{ThreadID: in.ThreadID}),
 		TeamID: tm.ID,
 		Title:  strings.TrimSpace(in.Title), Body: in.Body, Assignee: in.Assignee, DueAt: in.DueAt, Issue: in.Issue,
-		Guard: a.cfg.Guard, NoAssignWake: paused != nil,
+		Requires: in.Requires, Guard: a.cfg.Guard, NoAssignWake: paused != nil,
 	}, a.cfg.Limits)
 	if err == store.ErrIssueTaken {
 		writeErr(w, http.StatusConflict, "issue_taken", "team "+tm.Slug+" already has a task for issue "+in.Issue)
@@ -682,8 +687,13 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 		// Next is the caller's run's next step (0060): continue, review,
 		// blocked: <why>, waiting: <on what> or done.
 		Next *string `json:"next"`
+		// Requires replaces the capabilities the task needs (0141).
+		Requires *[]string `json:"requires"`
 	}
 	if !decode(w, r, &in) || !checkNext(w, in.Next) {
+		return
+	}
+	if in.Requires != nil && !checkRequires(w, *in.Requires) {
 		return
 	}
 	if in.Status != nil && !validStatus(*in.Status) {
@@ -773,10 +783,10 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 			held = a.holdAssign(r.Context(), p, out, paused)
 		}
 	}
-	if in.Status != nil || in.Title != nil || in.Body != nil || in.StatusNote != nil || in.Issue != nil {
+	if in.Status != nil || in.Title != nil || in.Body != nil || in.StatusNote != nil || in.Issue != nil || in.Requires != nil {
 		var err error
 		if out, err = a.st.UpdateTask(r.Context(), t.ID, store.TaskUpdate{Status: in.Status, Title: in.Title, Body: in.Body,
-			StatusNote: in.StatusNote, NoteBy: p.MemberID, Issue: in.Issue, Why: strings.TrimSpace(in.Note)}); err != nil {
+			StatusNote: in.StatusNote, NoteBy: p.MemberID, Issue: in.Issue, Why: strings.TrimSpace(in.Note), Requires: in.Requires}); err != nil {
 			if err == store.ErrIssueTaken {
 				writeErr(w, http.StatusConflict, "issue_taken", "team "+t.Team+" already has a task for issue "+*in.Issue)
 				return
@@ -871,4 +881,23 @@ func (a *API) deleteTask(w http.ResponseWriter, r *http.Request) {
 	}
 	a.audit(r, "task.delete", t.RoomID, t.ID)
 	writeJSON(w, http.StatusOK, map[string]any{"task": out, "deleted": true})
+}
+
+var capabilityRE = regexp.MustCompile(`^[a-z][a-z0-9-]{0,30}$`)
+
+// checkRequires checks a task's required capabilities (0141): names such
+// as tart, at most 10.
+func checkRequires(w http.ResponseWriter, rs []string) bool {
+	if len(rs) > 10 {
+		bad(w, "at most 10 requires")
+		return false
+	}
+	for i, c := range rs {
+		rs[i] = strings.ToLower(strings.TrimSpace(c))
+		if !capabilityRE.MatchString(rs[i]) {
+			bad(w, "requires are capability names, such as tart")
+			return false
+		}
+	}
+	return true
 }

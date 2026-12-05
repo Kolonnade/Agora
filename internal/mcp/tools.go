@@ -704,13 +704,14 @@ func init() {
 			return "GET", "/api/v1/tasks" + query("team", in.Team, "room", in.Room, "status", in.Status, "assignee", in.Assignee, "q", in.Query), nil, nil
 		})
 	type createTask struct {
-		Team     string `json:"team,omitempty" jsonschema:"team slug or id; optional when room is given"`
-		Room     string `json:"room,omitempty" jsonschema:"room to announce it in, linked to the team; optional when team is given"`
-		Title    string `json:"title"`
-		Body     string `json:"body,omitempty" jsonschema:"Markdown details"`
-		Assignee string `json:"assignee,omitempty" jsonschema:"@handle or @handle/label of someone on the team and in the room"`
+		Team     string   `json:"team,omitempty" jsonschema:"team slug or id; optional when room is given"`
+		Room     string   `json:"room,omitempty" jsonschema:"room to announce it in, linked to the team; optional when team is given"`
+		Title    string   `json:"title"`
+		Body     string   `json:"body,omitempty" jsonschema:"Markdown details"`
+		Assignee string   `json:"assignee,omitempty" jsonschema:"@handle or @handle/label of someone on the team and in the room"`
+		Requires []string `json:"requires,omitempty" jsonschema:"capabilities needed, e.g. tart"`
 	}
-	passthrough("create_task", "Create a task for a team. Give room (a room linked to a team: the task is that team's) or team (it is announced in a room linked to the team), or both. It is announced as a message in the room; an assignee gets it in their inbox, and a hosted agent assignee is woken to work it in the task's thread.", "tasks:write",
+	passthrough("create_task", "Create a task for a team, by room (linked to the team) or team, or both. It is announced in the room; an assignee gets it in their inbox; a hosted agent assignee is woken in its thread.", "tasks:write",
 		func(in createTask) (string, string, any, error) {
 			if in.Team == "" && in.Room == "" {
 				return "", "", nil, fmt.Errorf("team or room is required")

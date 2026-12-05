@@ -157,3 +157,20 @@ func TestSeatbeltTart(t *testing.T) {
 		}
 	}
 }
+
+func TestPreflight(t *testing.T) {
+	home := t.TempDir()
+	r := grantRunner(t, home, "elliot")
+	r.Name = "mac"
+	task := &TaskInfo{ID: "f5c1c71a-0da6-4f30-a90e-d4eb226849e4", Status: "claimed", Requires: []string{"tart"}}
+	if out := r.preflight(context.Background(), &Run{Agent: Agent{Handle: "elliot"}, Task: task}); out != nil {
+		t.Errorf("granted agent stopped: %+v", out)
+	}
+	out := r.preflight(context.Background(), &Run{Agent: Agent{Handle: "dennis"}, Task: task})
+	if out == nil || !strings.Contains(out.Text, "kolo runner grant tart --agent dennis") || !strings.HasSuffix(out.Text, "Next: blocked: missing tart") {
+		t.Fatalf("preflight: %+v", out)
+	}
+	if out := r.preflight(context.Background(), &Run{Agent: Agent{Handle: "dennis"}, Task: &TaskInfo{ID: "x"}}); out != nil {
+		t.Errorf("task without requires stopped: %+v", out)
+	}
+}

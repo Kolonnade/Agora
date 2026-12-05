@@ -1,9 +1,11 @@
 package runner
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"os"
 	"path/filepath"
 	"slices"
@@ -248,4 +250,50 @@ func (r *Runner) capabilityNote(run *Run) string {
 			"and say your owner can run `kolo runner grant <name> --agent %s`.\n", strings.Join(lack, ", "), run.Agent.Handle)
 	}
 	return b.String()
+}
+
+// missingCapabilities are what the run's task requires that its agent is
+// not granted here.
+func (r *Runner) missingCapabilities(run *Run) []string {
+	if run.Task == nil || len(run.Task.Requires) == 0 {
+		return nil
+	}
+	have := r.capabilitiesFor(run)
+	var out []string
+	for _, c := range run.Task.Requires {
+		if !slices.Contains(have, c) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// preflight ends a task run before the model is called when the agent
+// lacks a capability the task requires (0141): the task goes blocked with
+// the command that grants it, which notifies the owner at once (0139), and
+// no tokens are spent. nil lets the run go on.
+func (r *Runner) preflight(ctx context.Context, run *Run) *Output {
+	miss := r.missingCapabilities(run)
+	if len(miss) == 0 {
+		return nil
+	}
+	h := run.Agent.Handle
+	var grants []string
+	for _, c := range miss {
+		grants = append(grants, fmt.Sprintf("`kolo runner grant %s --agent %s`", c, h))
+	}
+	why := fmt.Sprintf("needs %s, which @%s is not granted on runner %s. The owner can run %s on that computer, or give the task to an agent that has it.",
+		strings.Join(miss, ", "), h, orStr(r.Name, r.Hostname), strings.Join(grants, " or "))
+	r.logf("run %s: task %s needs %s; not granted to %s here: ended before the model was called", short(run.ID), shortTask(run.Task.ID), strings.Join(miss, ", "), h)
+	if run.Token != "" && run.Task.Status != "blocked" {
+		c := client.New(r.Client.BaseURL, run.Token)
+		st, note := "blocked", "Blocked: "+why
+		if len([]rune(note)) > 500 {
+			note = string([]rune(note)[:499]) + "…"
+		}
+		if _, err := c.JSON(ctx, "PATCH", "/api/v1/tasks/"+client.Esc(run.Task.ID), map[string]any{"status": st, "status_note": note}, nil); err != nil {
+			r.logf("run %s: blocking task %s: %v", short(run.ID), shortTask(run.Task.ID), err)
+		}
+	}
+	return &Output{Text: "I can't start this task here: it " + why + "\n\nNext: blocked: missing " + strings.Join(miss, ", ")}
 }

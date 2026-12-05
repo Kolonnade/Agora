@@ -240,6 +240,8 @@ type TaskInfo struct {
 	StatusNote   string     `json:"status_note"`
 	StatusNoteAt *time.Time `json:"status_note_at"`
 	StatusNoteBy *string    `json:"status_note_by"`
+	// Requires are capabilities the task needs on this computer (0141).
+	Requires []string `json:"requires,omitempty"`
 }
 
 // sessionScope is what the run's CLI session is kept for: "task:<id>" for a

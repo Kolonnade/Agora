@@ -1243,6 +1243,9 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	if !run.FromOwner() {
 		r.logf("run %s: requested by %s, not the owner (access %s)", short(run.ID), run.Requester(), run.access())
 	}
+	if out := r.preflight(ctx, run); out != nil {
+		return out, nil
+	}
 	work := r.WorkDir(run)
 	if w, err := filepath.EvalSymlinks(filepath.Dir(work)); err == nil {
 		work = filepath.Join(w, filepath.Base(work))

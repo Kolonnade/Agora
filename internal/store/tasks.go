@@ -62,6 +62,9 @@ type Task struct {
 	// holds its worktree, where its build, merge and coder runs go. Nil
 	// until a runner first runs its coder.
 	PipelineRunner *TaskRunner `json:"pipeline_runner"`
+	// Requires are capabilities the agent working the task needs on its
+	// computer, such as "tart" (0141).
+	Requires []string `json:"requires,omitempty"`
 }
 
 // TaskRunner is a task's home runner as the task shows it.
@@ -81,7 +84,7 @@ const taskSelect = `SELECT t.id, t.team_id, tm.slug, t.room_id, r.slug, t.messag
 	t.issue, t.review_rounds, t.build_failures, t.merge_commit,
 	pr.key_id::text, CASE WHEN pr.name <> '' THEN pr.name ELSE pr.hostname END, pr.seen_at,
 	(prk.id IS NOT NULL AND prk.revoked_at IS NULL AND (prk.expires_at IS NULL OR prk.expires_at > now())), t.pipeline_move IS NOT NULL,
-	pg.progress_at, COALESCE(pg.progress_doing, ''), pg.progress_eta_at, pg.progress_percent
+	pg.progress_at, COALESCE(pg.progress_doing, ''), pg.progress_eta_at, pg.progress_percent, t.requires
 	FROM tasks t JOIN teams tm ON tm.id = t.team_id JOIN rooms r ON r.id = t.room_id JOIN members cb ON cb.id = t.created_by
 	LEFT JOIN runners pr ON pr.key_id = t.pipeline_runner_id LEFT JOIN api_keys prk ON prk.id = pr.key_id
 	LEFT JOIN members am ON am.id = t.assignee_member_id LEFT JOIN api_keys ak ON ak.id = t.assignee_key_id
@@ -108,7 +111,7 @@ func (s *Store) tasksWhere(ctx context.Context, q querier, where string, args ..
 		err := r.Scan(&t.ID, &t.TeamID, &t.Team, &t.RoomID, &t.Room, &t.MessageID, &t.Title, &t.Body, &t.Status, &t.Assignee, &t.ClaimedBy, &t.CreatedBy, &t.DueAt, &t.CreatedAt, &t.UpdatedAt,
 			&t.ClaimedAt, &t.WorkingSince, &t.StatusNote, &t.StatusNoteAt, &t.StatusNoteBy,
 			&t.Issue, &t.ReviewRounds, &t.BuildFailures, &t.MergeCommit, &hid, &hname, &hseen, &hlive, &moving,
-			&pAt, &pDoing, &pETA, &pPct)
+			&pAt, &pDoing, &pETA, &pPct, &t.Requires)
 		t.Progress = progressOf(pAt, pDoing, pETA, pPct)
 		if hid != nil {
 			t.PipelineRunner = &TaskRunner{ID: *hid, Online: hlive && hseen != nil && time.Since(*hseen) < RunnerFresh, Moving: moving}
@@ -178,6 +181,8 @@ type NewTask struct {
 	DueAt    *time.Time
 	// Issue is the repository issue number the task resolves ("" none).
 	Issue string
+	// Requires are capabilities the task needs (0141).
+	Requires []string
 	// Guard, if set, checks the announcement before it is stored and may
 	// hold its agent wakes, the assignee's among them (System 1's guard).
 	Guard func(context.Context, Post) Post
@@ -286,9 +291,9 @@ func (s *Store) CreateTask(ctx context.Context, n NewTask, lim Limits) (Task, Me
 			return err
 		}
 		var id string
-		err = tx.QueryRow(ctx, `INSERT INTO tasks (team_id, room_id, message_id, title, body, assignee_member_id, assignee_key_id, created_by, due_at, issue)
-			VALUES ($9, $1, $2, $3, $4, NULLIF($5,'')::uuid, NULLIF($6,'')::uuid, $7, $8, NULLIF($10, '')) RETURNING id`,
-			n.RoomID, msg.ID, n.Title, n.Body, a.member, a.key, n.AuthorID, n.DueAt, n.TeamID, n.Issue).Scan(&id)
+		err = tx.QueryRow(ctx, `INSERT INTO tasks (team_id, room_id, message_id, title, body, assignee_member_id, assignee_key_id, created_by, due_at, issue, requires)
+			VALUES ($9, $1, $2, $3, $4, NULLIF($5,'')::uuid, NULLIF($6,'')::uuid, $7, $8, NULLIF($10, ''), COALESCE($11::text[], '{}')) RETURNING id`,
+			n.RoomID, msg.ID, n.Title, n.Body, a.member, a.key, n.AuthorID, n.DueAt, n.TeamID, n.Issue, n.Requires).Scan(&id)
 		if isUnique(err) {
 			return ErrIssueTaken
 		}
@@ -445,6 +450,8 @@ type TaskUpdate struct {
 	Issue *string
 	// MergeCommit records the commit the pipeline merged (0018).
 	MergeCommit *string
+	// Requires replaces what the task needs (0141); nil keeps it.
+	Requires *[]string
 }
 
 // MaxStatusNote is the longest status note, in characters.
@@ -471,6 +478,7 @@ func (s *Store) UpdateTask(ctx context.Context, id string, u TaskUpdate) (Task, 
 				build_failures = build_failures + CASE WHEN $2 = 'changes_requested' AND status = 'needs_build' THEN 1 ELSE 0 END,
 				issue = CASE WHEN $7::text IS NULL THEN issue ELSE NULLIF($7, '') END,
 				merge_commit = COALESCE($8, merge_commit),
+				requires = COALESCE($9::text[], requires),
 				claimed_member_id = CASE WHEN $2 = 'open' THEN NULL ELSE claimed_member_id END,
 				claimed_key_id = CASE WHEN $2 = 'open' THEN NULL ELSE claimed_key_id END,
 				claimed_at = CASE WHEN $2 = 'open' THEN NULL WHEN $2 = 'claimed' THEN COALESCE(claimed_at, now()) ELSE claimed_at END,
@@ -480,7 +488,7 @@ func (s *Store) UpdateTask(ctx context.Context, id string, u TaskUpdate) (Task, 
 				run_end_agent_id = CASE WHEN $2::text IS NOT NULL AND $2 <> status THEN NULL ELSE run_end_agent_id END,
 				run_end_at = CASE WHEN $2::text IS NOT NULL AND $2 <> status THEN NULL ELSE run_end_at END,
 				updated_at = now()
-			WHERE id = $1 RETURNING room_id`, id, u.Status, u.Title, u.Body, u.StatusNote, u.NoteBy, u.Issue, u.MergeCommit).Scan(&roomID)
+			WHERE id = $1 RETURNING room_id`, id, u.Status, u.Title, u.Body, u.StatusNote, u.NoteBy, u.Issue, u.MergeCommit, requiresArg(u.Requires)).Scan(&roomID)
 		if isUnique(err) {
 			return ErrIssueTaken
 		}
@@ -668,4 +676,15 @@ func (s *Store) TaskThreadRoot(ctx context.Context, messageID string) string {
 		return *parent
 	}
 	return messageID
+}
+
+// requiresArg is a Requires update as a query argument (nil keeps it).
+func requiresArg(r *[]string) any {
+	if r == nil {
+		return nil
+	}
+	if *r == nil {
+		return []string{}
+	}
+	return *r
 }
