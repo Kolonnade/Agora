@@ -438,6 +438,9 @@ type TaskUpdate struct {
 	// by NoteBy.
 	StatusNote *string
 	NoteBy     string
+	// Why is the reason given with the change in a note, used when a task
+	// goes blocked without a status note (0139).
+	Why string
 	// Issue links the task to a repository issue ("" unlinks it).
 	Issue *string
 	// MergeCommit records the commit the pipeline merged (0018).
@@ -451,8 +454,12 @@ const MaxStatusNote = 500
 // task back to open clears its claim.
 func (s *Store) UpdateTask(ctx context.Context, id string, u TaskUpdate) (Task, error) {
 	var t Task
+	var wasStatus string
 	err := s.tx(ctx, func(tx pgx.Tx) error {
 		var roomID string
+		if err := tx.QueryRow(ctx, `SELECT status FROM tasks WHERE id = $1 FOR UPDATE`, id).Scan(&wasStatus); err != nil {
+			return notFound(err)
+		}
 		// Sending a task back for changes (needs_review → open) is a review
 		// round; hand-offs in its thread are capped by those.
 		// So is any return to the coder in a pipeline (0018): a failed
@@ -488,7 +495,22 @@ func (s *Store) UpdateTask(ctx context.Context, id string, u TaskUpdate) (Task, 
 		_, err = emit(ctx, tx, roomID, "", "task.updated", t)
 		return err
 	})
-	return t, err
+	if err != nil {
+		return t, err
+	}
+	// A task going blocked tells its people at once (0139); leaving
+	// blocked unflags what was said.
+	switch {
+	case t.Status == "blocked" && wasStatus != "blocked":
+		if aerr := s.blockedAttention(ctx, t, u.NoteBy, u.Why); aerr != nil {
+			s.log().Error("blocked attention", "task", t.ID, "err", aerr)
+		}
+	case t.Status != "blocked" && wasStatus == "blocked":
+		if aerr := s.clearAttention(ctx, t); aerr != nil {
+			s.log().Error("clear attention", "task", t.ID, "err", aerr)
+		}
+	}
+	return t, nil
 }
 
 // RoomTaskCount is how many tasks were announced in a room. They go with

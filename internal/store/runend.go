@@ -198,9 +198,23 @@ func (s *Store) ReclaimTask(ctx context.Context, taskID, agentID string) (Task, 
 // AttentionInbox gives memberID (an agent's owner) an inbox item for
 // message msgID about task taskID: a run end that needs a person.
 func (s *Store) AttentionInbox(ctx context.Context, memberID, roomID, msgID, taskID string) error {
-	return s.tx(ctx, func(tx pgx.Tx) error {
-		return insertInbox(ctx, tx, recipient{memberID: memberID, reason: "attention"}, roomID, msgID, taskID)
+	err := s.tx(ctx, func(tx pgx.Tx) error {
+		// Told about this task a moment ago (it went blocked, 0139): once
+		// is enough.
+		var told bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM inbox WHERE member_id = $1 AND task_id = NULLIF($2, '')::uuid
+			AND reason = 'attention' AND acked_at IS NULL AND created_at > now() - interval '5 minutes')`, memberID, taskID).Scan(&told); err != nil {
+			return err
+		}
+		if told {
+			return nil
+		}
+		return s.attentionTell(ctx, tx, msgID, roomID, taskID, []string{memberID})
 	})
+	if err == nil {
+		s.kickPush()
+	}
+	return err
 }
 
 // SetTeamRunEnd sets a team's max_continues and run_end_minutes (nil keeps

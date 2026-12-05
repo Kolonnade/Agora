@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"time"
 	"unicode"
@@ -42,7 +43,12 @@ type Store struct {
 	// FeedReadTTL is how long a read feed entry stays in view (0030;
 	// FEED_READ_TTL). Zero means DefaultFeedReadTTL.
 	FeedReadTTL time.Duration
+	// PushKick, when set, is signalled when a push is due now (an
+	// attention item, 0146), so the sender need not wait for its poll.
+	PushKick chan struct{}
 }
+
+func (s *Store) log() *slog.Logger { return slog.Default() }
 
 // New returns a Store over pool.
 func New(pool *pgxpool.Pool) *Store { return &Store{Pool: pool} }

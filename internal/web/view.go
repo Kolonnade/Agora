@@ -845,6 +845,9 @@ func (b *msgBuilder) needsHuman(m store.Message) string {
 			verb = "were"
 		}
 	}
+	if len(m.Held) == 0 && m.HeldReason != "" {
+		return "Needs a person: " + m.HeldReason // an attention message (0139)
+	}
 	if m.HeldReason != "" {
 		return fmt.Sprintf("Agents paused: %s, so %s %s not woken. Waiting for a person to reply.", m.HeldReason, target, verb)
 	}

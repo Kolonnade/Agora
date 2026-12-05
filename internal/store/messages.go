@@ -231,6 +231,13 @@ type Post struct {
 	// wake is just dropped (a wrap-up, thanks or status report).
 	Hold       map[string]bool
 	HoldReason string
+	// Attention: the message asks a person to decide or act (0139). It is
+	// flagged needs_human with this text, and AttentionTo (member ids;
+	// people only count) are told at once, whatever they are doing.
+	// AttentionTask is the task it is about, if any.
+	Attention     string
+	AttentionTo   []string
+	AttentionTask string
 	// NoHop: this message does not add an agent hop (a task's
 	// announcement).
 	NoHop bool
@@ -461,6 +468,9 @@ func (s *Store) PostMessage(ctx context.Context, p Post, lim Limits) (Message, e
 		out, err = s.postTx(ctx, tx, p, lim)
 		return err
 	})
+	if err == nil && p.Attention != "" {
+		s.kickPush()
+	}
 	return out, err
 }
 
@@ -598,6 +608,11 @@ func (s *Store) postTx(ctx context.Context, tx pgx.Tx, p Post, lim Limits) (Mess
 						return err
 					}
 				}
+			}
+		}
+		if p.Attention != "" {
+			if err := s.attentionTx(ctx, tx, id, p.RoomID, p.AttentionTask, p.Attention, p.AttentionTo); err != nil {
+				return err
 			}
 		}
 		out, err = scanMessage(tx.QueryRow(ctx, `SELECT `+msgCols+msgFrom+` WHERE m.id = $1`, id))

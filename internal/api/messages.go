@@ -46,6 +46,11 @@ type postIn struct {
 	// ViaSession names the interactive session the message comes from
 	// (0058); the Agora-Via-Session header does the same for any write.
 	ViaSession string `json:"via_session"`
+	// NeedsHuman asks a person to decide or act (0139): the message is
+	// flagged, and the author's owner and the people it mentions are told
+	// at once. Ask is the decision or action, shown on the flag.
+	NeedsHuman bool   `json:"needs_human"`
+	Ask        string `json:"ask"`
 }
 
 // ViaSessionHeader is the header kolo mcp names its session in on every
@@ -125,6 +130,14 @@ func (a *API) postMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	post := a.post(r, p, rm.ID, in)
+	if in.NeedsHuman {
+		people, err := a.st.AttentionPeople(r.Context(), p.MemberID, in.Body)
+		if err != nil {
+			a.fail(w, r, err)
+			return
+		}
+		post.Attention, post.AttentionTo = store.AttentionAsk(in.Ask, in.Body), people
+	}
 	if a.cfg.Guard != nil {
 		post = a.cfg.Guard(r.Context(), post)
 	}
@@ -763,7 +776,7 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 	if in.Status != nil || in.Title != nil || in.Body != nil || in.StatusNote != nil || in.Issue != nil {
 		var err error
 		if out, err = a.st.UpdateTask(r.Context(), t.ID, store.TaskUpdate{Status: in.Status, Title: in.Title, Body: in.Body,
-			StatusNote: in.StatusNote, NoteBy: p.MemberID, Issue: in.Issue}); err != nil {
+			StatusNote: in.StatusNote, NoteBy: p.MemberID, Issue: in.Issue, Why: strings.TrimSpace(in.Note)}); err != nil {
 			if err == store.ErrIssueTaken {
 				writeErr(w, http.StatusConflict, "issue_taken", "team "+t.Team+" already has a task for issue "+*in.Issue)
 				return

@@ -3901,6 +3901,9 @@
         break;
       case 'inbox.item':
         if (data.key_id) { break; }
+        // Something needs this person now (0139): show it whatever page
+        // or room is open.
+        if (data.reason === 'attention' && data.message_id) { attentionBanner(data.message_id); }
         if (!here || d.hidden || pageKind !== 'chat') {
           if (!here) { bump(ev.room, 'data-mentions'); }
           // A hidden tab already counted the message itself above (in
@@ -3919,6 +3922,27 @@
         closeShownNotifications();
         break;
     }
+  }
+
+  // attentionBanner pins a "needs you" bar to the top of the page, linking
+  // to the message (0139). One per message; Dismiss removes it.
+  function attentionBanner(messageID) {
+    if (d.getElementById('attn-' + messageID)) { return; }
+    var bar = d.createElement('div');
+    bar.className = 'attention-banner';
+    bar.id = 'attn-' + messageID;
+    bar.setAttribute('role', 'alert');
+    var a = d.createElement('a');
+    a.href = '/m/' + encodeURIComponent(messageID);
+    a.textContent = 'An agent needs you: a task is blocked or waiting on your decision. Open it';
+    var x = d.createElement('button');
+    x.type = 'button';
+    x.className = 'btn btn-sm';
+    x.textContent = 'Dismiss';
+    x.addEventListener('click', function () { bar.remove(); });
+    bar.appendChild(a);
+    bar.appendChild(x);
+    d.body.insertBefore(bar, d.body.firstChild);
   }
 
   var statusEl = $('#live-status');

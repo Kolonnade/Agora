@@ -54,6 +54,8 @@ type Service struct {
 	Sleep func(ctx context.Context, d time.Duration)
 	// Backoff is the first retry delay (doubled each attempt); 0 is 1 s.
 	Backoff time.Duration
+	// Kick, when set, makes Run poll at once (store.Store.PushKick).
+	Kick chan struct{}
 }
 
 // Run polls for due pushes every `every` until ctx ends.
@@ -69,6 +71,7 @@ func (s *Service) Run(ctx context.Context, every time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+		case <-s.Kick: // an attention push is due now (0146); nil never fires
 		}
 	}
 }

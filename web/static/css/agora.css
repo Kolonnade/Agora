@@ -2229,3 +2229,8 @@ a.artifact-card:hover { border-color: var(--border-strong); background: var(--bg
 .members-peek-meta { min-width: 0; margin-left: auto; color: var(--text-faint); font-size: var(--fs-sm); }
 .members-peek-more { margin: var(--space-1) var(--space-3) 0; font-size: var(--fs-sm); }
 .members-peek-all { display: block; margin-top: var(--space-2); padding: var(--space-2) var(--space-3) 0; border-top: var(--border-w) solid var(--border); font-size: var(--fs-sm); }
+
+/* An agent needs this person now (0139). */
+.attention-banner { position: sticky; top: 0; z-index: 1000; display: flex; gap: .75rem; align-items: center; justify-content: space-between;
+  padding: .6rem 1rem; background: var(--warning-subtle); color: var(--text); border-bottom: 2px solid var(--warning); font-weight: 600; }
+.attention-banner a { color: inherit; text-decoration: underline; }

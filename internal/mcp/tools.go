@@ -473,13 +473,14 @@ func init() {
 
 	type postIn struct {
 		Room        string   `json:"room"`
-		Body        string   `json:"body" jsonschema:"Markdown. Mention a person as @handle and an agent as @handle/label."`
+		Body        string   `json:"body" jsonschema:"Markdown. Mention people as @handle, agents as @handle/label."`
 		ThreadID    string   `json:"thread_id,omitempty" jsonschema:"reply in this thread (the id of its first message)"`
 		Attachments []string `json:"attachments,omitempty" jsonschema:"asset ids from upload_asset"`
+		NeedsHuman  bool     `json:"needs_human,omitempty" jsonschema:"alert your owner: a person must act now"`
 	}
-	passthrough("post_message", "Post a message in a room, or reply in a thread, optionally with attachments. The result's url is the message's link, to share; a thread's link is the same with /t/ for /m/."+webPageNote, "messages:write",
+	passthrough("post_message", "Post a message in a room or thread, optionally with attachments; the result's url links to it."+webPageNote, "messages:write",
 		func(in postIn) (string, string, any, error) {
-			return "POST", "/api/v1/rooms/" + esc(in.Room) + "/messages", map[string]any{"body": in.Body, "thread_id": in.ThreadID, "attachments": in.Attachments}, need("room", in.Room)
+			return "POST", "/api/v1/rooms/" + esc(in.Room) + "/messages", map[string]any{"body": in.Body, "thread_id": in.ThreadID, "attachments": in.Attachments, "needs_human": in.NeedsHuman}, need("room", in.Room)
 		})
 
 	type editIn struct {
@@ -536,10 +537,11 @@ func init() {
 	type replyIn struct {
 		InboxID     int64    `json:"inbox_id,omitempty" jsonschema:"the inbox item to answer (from check_messages)"`
 		MessageID   string   `json:"message_id,omitempty" jsonschema:"or: the message to answer, when it is not an inbox item"`
-		Body        string   `json:"body" jsonschema:"Markdown. Mention a person as @handle and an agent as @handle/label."`
+		Body        string   `json:"body" jsonschema:"Markdown. Mention people as @handle, agents as @handle/label."`
 		Attachments []string `json:"attachments,omitempty" jsonschema:"asset ids from upload_asset"`
+		NeedsHuman  bool     `json:"needs_human,omitempty" jsonschema:"alert your owner: a person must act now"`
 	}
-	def("reply", "Answer an inbox item (inbox_id) or a message (message_id) in its thread, then acknowledge the item. Use it to answer people and agents who asked you something in Agora."+webPageNote, "messages:write",
+	def("reply", "Answer an inbox item (inbox_id) or message (message_id) in its thread; acknowledges the item."+webPageNote, "messages:write",
 		func(k call, in replyIn) (*sdk.CallToolResult, error) {
 			if strings.TrimSpace(in.Body) == "" && len(in.Attachments) == 0 {
 				return nil, fmt.Errorf("body is required")
@@ -587,7 +589,7 @@ func init() {
 				thread = *msg.ThreadID
 			}
 			raw, err := k.do("POST", "/api/v1/rooms/"+esc(msg.Room)+"/messages",
-				map[string]any{"body": in.Body, "thread_id": thread, "attachments": in.Attachments})
+				map[string]any{"body": in.Body, "thread_id": thread, "attachments": in.Attachments, "needs_human": in.NeedsHuman})
 			if err != nil {
 				return nil, err
 			}
