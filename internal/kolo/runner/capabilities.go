@@ -39,6 +39,11 @@ type capability struct {
 	Probe []string
 	// Note is said to the agent in its environment section.
 	Note string
+	// Hosts, Env and PassEnv: network hosts, variables set (NAME=VALUE)
+	// and variables passed from the runner's environment (0150).
+	Hosts, Env, PassEnv []string
+	// user marks an owner-defined tool (tools.json): its paths are absolute.
+	user bool
 }
 
 var capabilities = map[string]capability{
@@ -71,6 +76,10 @@ func CapabilityNames() []string {
 
 // CapabilityAbout describes a capability in one line ("" if unknown).
 func CapabilityAbout(name string) string { return capabilities[name].About }
+
+// AllAgents in a grant's agents gives the capability to every agent the
+// runner serves (kolo runner grant --all).
+const AllAgents = "*"
 
 // Grant is one capability given to agents, and optionally only in rooms.
 type Grant struct {
@@ -122,15 +131,19 @@ func normHandle(h string) string {
 
 // Grant gives a capability to agents, in rooms (none: every room). A
 // grant for the same capability and rooms gains the agents.
-func (g *Grants) Grant(capName string, agents, rooms []string) error {
-	if _, ok := capabilities[capName]; !ok {
-		return fmt.Errorf("unknown capability %q (have %s)", capName, strings.Join(CapabilityNames(), ", "))
+// tools are the owner's own tools (tools.json), grantable too.
+func (g *Grants) Grant(capName string, agents, rooms []string, tools ...string) error {
+	if _, ok := capabilities[capName]; !ok && !slices.Contains(tools, capName) {
+		return fmt.Errorf("unknown capability %q (have %s; define your own with kolo runner tools add)", capName, strings.Join(append(CapabilityNames(), tools...), ", "))
 	}
 	if len(agents) == 0 {
-		return errors.New("name at least one agent (--agent)")
+		return errors.New("name at least one agent (--agent), or --all")
 	}
 	for i := range agents {
 		agents[i] = normHandle(agents[i])
+	}
+	if slices.Contains(agents, AllAgents) {
+		agents = []string{AllAgents}
 	}
 	for i := range rooms {
 		rooms[i] = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(rooms[i])), "#")
@@ -182,7 +195,7 @@ func (g *Grants) For(agent, room string) []string {
 	agent, room = normHandle(agent), strings.ToLower(room)
 	var out []string
 	for _, x := range g.Grants {
-		if _, ok := capabilities[x.Capability]; !ok || !slices.Contains(x.Agents, agent) {
+		if !slices.Contains(x.Agents, agent) && !slices.Contains(x.Agents, AllAgents) {
 			continue
 		}
 		if len(x.Rooms) > 0 && !slices.Contains(x.Rooms, room) {
@@ -209,7 +222,12 @@ func (r *Runner) capabilitiesFor(run *Run) []string {
 		if err != nil {
 			r.logf("grants: %v", err)
 		} else {
-			out = append(out, g.For(run.Agent.Handle, run.Room.Slug)...)
+			defs := r.capabilityDefs()
+			for _, n := range g.For(run.Agent.Handle, run.Room.Slug) {
+				if _, ok := defs[n]; ok {
+					out = append(out, n)
+				}
+			}
 		}
 	}
 	sort.Strings(out)
@@ -218,22 +236,40 @@ func (r *Runner) capabilitiesFor(run *Run) []string {
 
 // capabilityJail opens the sandbox for the run's capabilities.
 func (r *Runner) capabilityJail(run *Run, j *Jail) {
+	defs := r.capabilityDefs()
 	for _, n := range r.capabilitiesFor(run) {
-		c := capabilities[n]
-		for _, p := range c.RO {
-			j.RO = append(j.RO, filepath.Join(r.Home, p))
+		applyCapability(j, defs[n], r.Home)
+	}
+}
+
+// applyCapability opens a jail for one capability. Built-in paths are
+// home-relative, owner-defined ones absolute. A tool's socket folders are
+// readable too (bubblewrap binds only what it may see).
+func applyCapability(j *Jail, c capability, home string) {
+	abs := func(p string) string {
+		if filepath.IsAbs(p) {
+			return p
 		}
-		for _, p := range c.RW {
-			abs := filepath.Join(r.Home, p)
-			_ = os.MkdirAll(abs, 0o755)
-			j.RW = append(j.RW, abs)
+		return filepath.Join(home, p)
+	}
+	for _, p := range c.RO {
+		j.RO = append(j.RO, abs(p))
+	}
+	for _, p := range c.RW {
+		p = abs(p)
+		if !c.user {
+			_ = os.MkdirAll(p, 0o755)
 		}
-		for _, p := range c.Sockets {
-			j.UnixSockets = append(j.UnixSockets, filepath.Join(r.Home, p))
+		j.RW = append(j.RW, p)
+	}
+	for _, p := range c.Sockets {
+		j.UnixSockets = append(j.UnixSockets, abs(p))
+		if within(abs(p), home) {
+			j.RO = append(j.RO, abs(p))
 		}
-		for _, p := range c.Frozen {
-			j.Frozen = append(j.Frozen, filepath.Join(r.Home, p))
-		}
+	}
+	for _, p := range c.Frozen {
+		j.Frozen = append(j.Frozen, abs(p))
 	}
 }
 
@@ -243,12 +279,18 @@ func (r *Runner) capabilityNote(run *Run) string {
 		return ""
 	}
 	have := r.capabilitiesFor(run)
+	defs := r.capabilityDefs()
 	var b strings.Builder
 	for _, n := range have {
-		fmt.Fprintf(&b, "- Granted by your owner: %s\n", capabilities[n].Note)
+		fmt.Fprintf(&b, "- Granted by your owner: %s\n", defs[n].Note)
 	}
+	var names []string
+	for n := range defs {
+		names = append(names, n)
+	}
+	sort.Strings(names)
 	var lack []string
-	for _, n := range CapabilityNames() {
+	for _, n := range names {
 		if !slices.Contains(have, n) {
 			lack = append(lack, n)
 		}

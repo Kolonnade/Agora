@@ -47,9 +47,10 @@ const helpRunner = `usage: kolo runner [--profile name] [--name NAME] [--notes T
        kolo runner remove <name|id> [--yes]
        kolo runner models [--refresh] [--json]
        kolo runner mcp-key NAME [--delete]
-       kolo runner grant CAPABILITY --agent HANDLE [--room SLUG]   (tart; see kolo runner grant --help)
+       kolo runner grant CAPABILITY (--agent HANDLE | --all) [--room SLUG]   (tart or your own tools; kolo runner grant --help)
        kolo runner revoke CAPABILITY [--agent HANDLE]
        kolo runner grants [--json]
+       kolo runner tools list|add|remove|check   (your own tools; see kolo runner tools --help)
 
 Switches (--pipeline, --broker, ...) take no value, or =true/=false;
 "--pipeline true" works too.
@@ -542,6 +543,8 @@ func cmdRunner(a *app, args []string) error {
 			return runnerGrant(a, args[1:], true)
 		case "grants":
 			return runnerGrants(a, args[1:])
+		case "tools":
+			return runnerTools(a, args[1:])
 		}
 	}
 	f, o := newRunnerFlags()
@@ -697,6 +700,7 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 		SandboxWrite:   expand(o.sbWrite),
 		ToolPresets:    o.presets,
 		GrantsPath:     grantsPath(),
+		ToolsPath:      toolsPath(),
 		Home:           home,
 		OpenCodeAuth:   runner.ExpandHome(strings.TrimSpace(*o.openCodeAuth), home),
 		Logf:           func(format string, args ...any) { logger.Printf(format, args...) },
@@ -978,6 +982,15 @@ func systemdQuote(s string) string {
 
 // grantsPath is the capability grants file (0140), "" when kolo has no
 // config folder.
+func toolsPath() string {
+	dir, err := config.Dir()
+	if err != nil {
+		return ""
+	}
+	return runner.UserToolsPath(dir)
+}
+
+// grantsPath is the owner's grants file in kolo's config folder.
 func grantsPath() string {
 	dir, err := config.Dir()
 	if err != nil {

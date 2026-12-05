@@ -204,6 +204,9 @@ type Runner struct {
 	// GrantsPath is the owner's capability grants file (0140); "" grants
 	// nothing.
 	GrantsPath string
+	// ToolsPath is the owner's tools file (0150): their own tools, given
+	// like capabilities. "" defines none.
+	ToolsPath string
 	// Tart gives every run with a shell the tart capability (VMs through
 	// the gateway), without per-agent grants: kolo runner --tart.
 	Tart bool
@@ -1383,6 +1386,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	agentNames, agentSet := r.agentEnvFor(run)
 	env := setEnv(CleanEnv(r.Environ, EnvOptions{Runtime: rt, Extra: r.ExtraEnv, Pass: r.PassEnv, Full: run.access() == AccessFull, Agent: agentNames}), agentSet)
 	env = setEnv(env, r.presetEnv(run, work))
+	env = setEnv(env, r.capabilityEnv(run))
 	// Tart VMs go through the runner, leased and one at a time (0148).
 	if gate, err := r.startVMGate(ctx, run, ws); err != nil {
 		r.logf("run %s: Tart VM gateway: %v (tart is unavailable this run)", short(run.ID), err)
@@ -2020,7 +2024,7 @@ func (r *Runner) netHosts(run *Run, rt string) []string {
 	if access == AccessWorkspace && rt != Codex {
 		hosts = append(hosts, gitHosts...)
 	}
-	return append(append(hosts, r.AllowHosts...), r.presetHosts(run)...)
+	return append(append(append(hosts, r.AllowHosts...), r.presetHosts(run)...), r.capabilityHosts(run)...)
 }
 
 // untrustedHosts are what a run may still reach once it has read a

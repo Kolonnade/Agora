@@ -1055,6 +1055,40 @@ kolo runner revoke tart --agent elliot
 - Grants are kept in `grants.json` in kolo's config folder, which agents' sandboxes hide, and apply from the next run. A project, room or the server cannot grant one.
 - Each run's "Your environment" section says what is granted to that agent there, and what is not, with the command that grants it.
 - Chat-only runs never get a capability.
+- `--all` grants to every agent the runner serves: `kolo runner grant tart --all`.
+
+### Your own tools (0150)
+
+kolo can't ship a rule set for every tool people use. Describe what one of yours needs, and the sandbox opens exactly that for the agents you grant it to:
+
+```sh
+kolo runner tools add docker --socket ~/.colima/default \
+    --env DOCKER_HOST=unix://~/.colima/default/docker.sock \
+    --host registry-1.docker.io --host auth.docker.io --host production.cloudflare.docker.com \
+    --probe "docker version" --note "Docker through Colima; clean up the containers you start."
+kolo runner tools check docker     # runs the probe in the sandbox, with only this tool opened
+kolo runner grant docker --all     # or --agent HANDLE [--room SLUG]
+kolo runner tools list
+kolo runner tools remove docker    # also revokes its grants
+```
+
+- `--read PATH` and `--write PATH`: folders or files in your home folder that the tool reads, or reads and writes. Paths outside the home folder are readable already.
+- `--socket PATH`: a folder (or file) of Unix sockets the tool connects to, such as a daemon's.
+- `--host HOST`: network hosts it reaches, through the run's allow-list proxy (`*.example.com` for a domain).
+- `--env NAME=VALUE`: variables set for the run (`~/` is your home folder). `--pass-env NAME` copies one from the runner's environment.
+- `--note`: tells the agent how to use the tool, in its "Your environment" section. `--about` is a line for you.
+- `--file tool.json` reads a tool from JSON: the format `kolo runner tools list --json` prints.
+
+To find what a tool needs, run `check`, read what it was refused (`Operation not permitted` on a path, a refused socket or host), add that, and check again.
+
+Limits:
+
+- A tool can't open your whole home folder, or anything kolo always hides: `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `~/.config/kolo`, the Keychains, the runner's own folder, and the like.
+- A tool can't set or pass the run's own variables: `PATH`, `HOME`, proxies, and `AGORA_*`, `KOLO_*` and the model providers' variables.
+- The deny list still applies in workspaces.
+- Tools are kept in `tools.json` in kolo's config folder, which agents can't read or change. A change applies from each run's next start, with no reload.
+- Each tool widens what agents can do on your computer. An agent setting up kolo for you asks first.
+- A tool runs inside the sandbox, as the agent. A tool that has to wait its turn, or hold state that agents shouldn't control directly, needs a gateway like `tart`'s: that is still built into kolo.
 
 ### Safety
 

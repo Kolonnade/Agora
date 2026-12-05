@@ -10,13 +10,14 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
 )
 
-const helpRunnerGrant = `usage: kolo runner grant CAPABILITY --agent HANDLE [--agent HANDLE ...] [--room SLUG ...]
+const helpRunnerGrant = `usage: kolo runner grant CAPABILITY (--agent HANDLE [--agent HANDLE ...] | --all) [--room SLUG ...]
        kolo runner revoke CAPABILITY [--agent HANDLE ...]
        kolo runner grants [--json]
 
 Capabilities (0140) open the outer sandbox for one local system, to the
-agents you name, optionally only in some rooms. Each is a vetted rule set
-in kolo, not a list of paths:
+agents you name (--all: every agent this runner serves), optionally only
+in some rooms. kolo has one built in, and you can define your own tools
+(kolo runner tools --help):
 
   tart   Tart VMs through kolo's VM gateway. ~/.tart stays closed: the
          agent gets tart, tart-lease and tart-golden commands that the
@@ -32,7 +33,11 @@ in kolo, not a list of paths:
 Grants are kept in grants.json in kolo's config folder, which agents'
 sandboxes hide, and apply from each agent's next run: no reload needed.
 Only you, on this computer, can grant one; a project or room cannot.
-revoke without --agent takes the capability from everyone.`
+revoke without --agent takes the capability from everyone.
+
+Your own tools. Any tool you describe with kolo runner tools add (the
+folders, sockets, hosts and environment it needs) is granted the same
+way: kolo runner grant docker --all.`
 
 func runnerGrant(a *app, args []string, revoke bool) error {
 	name := "runner grant"
@@ -42,7 +47,9 @@ func runnerGrant(a *app, args []string, revoke bool) error {
 	f := newFlags(name)
 	var agents, rooms list
 	f.Var(&agents, "agent", "an agent's handle (repeatable)")
+	var all *bool
 	if !revoke {
+		all = f.Bool("all", false, "every agent this runner serves")
 		f.Var(&rooms, "room", "only in this room (slug, repeatable); default every room")
 	}
 	pos, err := f.parse(args)
@@ -52,11 +59,25 @@ func runnerGrant(a *app, args []string, revoke bool) error {
 	if len(pos) != 1 {
 		return usagef("kolo %s CAPABILITY: name one of %s", name, strings.Join(runner.CapabilityNames(), ", "))
 	}
+	if all != nil && *all {
+		if len(agents) > 0 {
+			return usagef("kolo runner grant: --all or --agent, not both")
+		}
+		agents = list{runner.AllAgents}
+	}
 	dir, err := config.Dir()
 	if err != nil {
 		return err
 	}
 	path := runner.GrantsPath(dir)
+	tools, err := runner.LoadUserTools(runner.UserToolsPath(dir))
+	if err != nil {
+		return err
+	}
+	var toolNames []string
+	for _, t := range tools.Tools {
+		toolNames = append(toolNames, t.Name)
+	}
 	g, err := runner.LoadGrants(path)
 	if err != nil {
 		return err
@@ -66,7 +87,7 @@ func runnerGrant(a *app, args []string, revoke bool) error {
 			a.printf("Nothing to revoke: %s was not granted to %s.\n", pos[0], orWords(agents, "anyone"))
 			return nil
 		}
-	} else if err := g.Grant(pos[0], agents, rooms); err != nil {
+	} else if err := g.Grant(pos[0], agents, rooms, toolNames...); err != nil {
 		return usagef("%v", err)
 	}
 	if !revoke && pos[0] == "tart" {
@@ -85,7 +106,7 @@ func runnerGrant(a *app, args []string, revoke bool) error {
 	if revoke {
 		a.printf("Revoked %s from %s. Their next runs no longer have it.\n", pos[0], orWords(agents, "everyone"))
 	} else {
-		a.printf("Granted %s to %s in %s. It applies from their next run.\n", pos[0], strings.Join(agents, ", "), orWords(rooms, "every room"))
+		a.printf("Granted %s to %s in %s. It applies from their next run.\n", pos[0], agentWords(agents), orWords(rooms, "every room"))
 	}
 	return nil
 }
@@ -104,17 +125,25 @@ func runnerGrants(a *app, args []string) error {
 	if err != nil {
 		return err
 	}
+	tools, err := runner.LoadUserTools(runner.UserToolsPath(dir))
+	if err != nil {
+		return err
+	}
 	if *asJSON {
 		b, _ := json.MarshalIndent(g, "", "  ")
 		a.printf("%s\n", b)
 		return nil
 	}
 	if len(g.Grants) == 0 {
-		a.printf("No capabilities granted. Have: %s (kolo runner grant --help).\n", strings.Join(runner.CapabilityNames(), ", "))
+		have := runner.CapabilityNames()
+		for _, t := range tools.Tools {
+			have = append(have, t.Name)
+		}
+		a.printf("No capabilities granted. Have: %s (kolo runner grant --help).\n", strings.Join(have, ", "))
 		return nil
 	}
 	for _, x := range g.Grants {
-		a.printf("%s: %s, in %s\n  %s\n", x.Capability, strings.Join(x.Agents, ", "), orWords(x.Rooms, "every room"), runner.CapabilityAbout(x.Capability))
+		a.printf("%s: %s, in %s\n  %s\n", x.Capability, agentWords(x.Agents), orWords(x.Rooms, "every room"), firstNonEmpty(runner.CapabilityAbout(x.Capability), toolAbout(tools, x.Capability)))
 	}
 	return nil
 }
@@ -124,4 +153,25 @@ func orWords(xs []string, none string) string {
 		return none
 	}
 	return strings.Join(xs, ", ")
+}
+
+func agentWords(agents []string) string {
+	if len(agents) == 1 && agents[0] == runner.AllAgents {
+		return "every agent"
+	}
+	return strings.Join(agents, ", ")
+}
+
+func toolAbout(t *runner.UserTools, name string) string {
+	if x, ok := t.Get(name); ok {
+		return firstNonEmpty(x.About, "your own tool (kolo runner tools list)")
+	}
+	return "not defined: kolo runner tools add " + name
+}
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }
