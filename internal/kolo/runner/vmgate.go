@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -108,7 +109,7 @@ type vmGate struct {
 // startVMGate starts the gateway for a run granted tart; nil without the
 // grant.
 func (r *Runner) startVMGate(ctx context.Context, run *Run, ws *Workspace) (*vmGate, error) {
-	if !slices.Contains(r.capabilitiesFor(run), "tart") || ws == nil || run.Token == "" {
+	if !r.gatewayGranted(run, "tart") || ws == nil || run.Token == "" {
 		return nil, nil
 	}
 	secret := make([]byte, 24)
@@ -836,13 +837,58 @@ func CopyVMHelpers(configDir, home string, path string) ([]string, error) {
 	return from, nil
 }
 
+// gateway is one of kolo's gateways: commands a tool in tools.json can
+// name ("gateway": "tart") that the runner carries out outside the sandbox
+// under the gateway's own rules (0151).
+type gateway struct {
+	About, Note string
+}
+
+var gateways = map[string]gateway{
+	// Tart (0148): the sandbox stays closed to ~/.tart. A granted run gets
+	// tart, tart-lease and tart-golden commands that go through kolo's VM
+	// gateway, which makes the run wait its turn for a lease and touch
+	// only its own clones of the golden image.
+	"tart": {
+		About: "Tart VMs through kolo's gateway: wait in the tart-lease queue for a slot, clone the golden image, run, tart exec, stop and delete your own clone",
+		Note: "Tart VMs, through kolo, one VM at a time and only on your turn: " +
+			"`LEASE=$(tart-lease acquire --label <project>)` waits in the host's queue (first come, first served) until a slot is yours; " +
+			"then `tart clone \"$(tart-golden require)\" <project>-<run-id>`, `tart run <clone> --no-graphics --no-audio --dir=run:<folder>:ro &`, " +
+			"`tart exec <clone> ...`, `tart stop`/`tart delete` your clone, and `tart-lease release --id \"$LEASE\"` as soon as you are done. " +
+			"Do the build and the setup before you acquire, so you hold the slot only for the VM itself. Without a lease, clone and run are refused; " +
+			"a lease lasts at most 30 minutes; your VMs are stopped and deleted when your run ends. Share a folder you made (an export under $TMPDIR or your scratch), " +
+			"never the whole workspace: files the deny list hides are refused. A VM's own network is not limited by your sandbox.",
+	},
+}
+
+// GatewayNames are kolo's gateways, sorted.
+func GatewayNames() []string {
+	var out []string
+	for n := range gateways {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// gatewayGranted reports whether the run has a tool that names the gateway.
+func (r *Runner) gatewayGranted(run *Run, gw string) bool {
+	defs := r.capabilityDefs()
+	for _, n := range r.capabilitiesFor(run) {
+		if defs[n].Gateway == gw {
+			return true
+		}
+	}
+	return false
+}
+
 // VMGateClient is kolo run as tart, tart-lease or tart-golden inside a
 // run: it passes the call to the runner's gateway and returns its exit
 // status.
 func VMGateClient(tool string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	addr, token, _ := strings.Cut(os.Getenv(VMGateEnv), "/")
 	if addr == "" || token == "" {
-		fmt.Fprintf(stderr, "%s: Tart VMs are not granted to you here. Your owner can grant them with kolo runner grant tart --agent <you>.\n", tool)
+		fmt.Fprintf(stderr, "%s: Tart VMs are not granted to you here. Your owner can add and grant them: kolo runner tools add tart, then kolo runner grant tart --agent <you>.\n", tool)
 		return 127
 	}
 	c, err := net.Dial("tcp", addr)

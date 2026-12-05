@@ -36,7 +36,7 @@ const helpRunner = `usage: kolo runner [--profile name] [--name NAME] [--notes T
                    [--codex-network] [--allow-host HOST ...] [--outer-sandbox=false]
                    [--sandbox-read PATH ...] [--sandbox-write PATH ...] [--tool-preset NAME ...]
                    [--git-status=false] [--tool-profile auto|core|chat|work|manager|full]
-                   [--pipeline] [--pipeline-push] [--verify-timeout 15m] [--tart]
+                   [--pipeline] [--pipeline-push] [--verify-timeout 15m]
                    [--broker] [--broker-command JSON ...] [--broker-max-calls 30]
                    [--mcp-server JSON ...] [--opencode-auth PATH]
                    [--print-launchd | --print-systemd]
@@ -47,10 +47,10 @@ const helpRunner = `usage: kolo runner [--profile name] [--name NAME] [--notes T
        kolo runner remove <name|id> [--yes]
        kolo runner models [--refresh] [--json]
        kolo runner mcp-key NAME [--delete]
-       kolo runner grant CAPABILITY (--agent HANDLE | --all) [--room SLUG]   (tart or your own tools; kolo runner grant --help)
+       kolo runner grant CAPABILITY (--agent HANDLE | --all) [--room SLUG]   (a tool from tools.json; kolo runner grant --help)
        kolo runner revoke CAPABILITY [--agent HANDLE]
        kolo runner grants [--json]
-       kolo runner tools list|add|remove|check   (your own tools; see kolo runner tools --help)
+       kolo runner tools list|catalog|add|remove|check   (your own tools; see kolo runner tools --help)
        kolo runner tools add NAME [--read PATH] [--write PATH] [--socket PATH] [--host HOST]
                          [--env NAME=VALUE] [--pass-env NAME] [--probe CMD] [--about TEXT] [--note TEXT] [--file F]
 
@@ -180,12 +180,6 @@ log. The key is OPENROUTER_API_KEY in the runner's environment, else
 OpenCode's OpenRouter login (opencode auth login; --opencode-auth names its
 auth.json). Without either, generate_image tells the agent to ask you.
 
-Tart (off by default, 0149). --tart lets every run with a shell use Tart
-VMs through kolo's VM gateway, the same rules as kolo runner grant tart
-but for every agent this runner serves: each run waits its turn in the
-tart-lease queue, clones only the golden image and uses only its own
-clone; ~/.tart stays closed. Save it with kolo config set --runner-tart.
-
 Pipeline (off by default, 0018). --pipeline makes this runner do the build,
 test and merge steps of your agents' tasks in teams with the pipeline on:
 each task a coder of yours works gets a worktree under <dir>/worktrees
@@ -259,7 +253,7 @@ runner: kolo agents update <agent> --runner NAME.
 Ask the owner first. --outer-sandbox=false, --unsandboxed-shell,
 --sandbox-write, --allow-host, --tool-preset, --codex-network,
 --pass-env, --agent-secret-env, --no-full-from-others=false, --broker,
---broker-command, --mcp-server, --tart, --pipeline and --pipeline-push each widen what agents
+--broker-command, --mcp-server, --pipeline and --pipeline-push each widen what agents
 can do on this computer.
 `
 
@@ -281,7 +275,6 @@ type runnerOpts struct {
 	broker                                      *bool
 	brokerMax                                   *int
 	pipeline, pipelinePush                      *bool
-	tart                                        *bool
 	verifyTimeout                               *string
 	openCodeAuth                                *string
 	brokerCmds, toolPresets                     list
@@ -339,7 +332,6 @@ func newRunnerFlags() (*flags, *runnerOpts) {
 	o.brokerMax = f.Int("broker-max-calls", runner.DefaultBrokerMaxCalls, "most broker calls in one run")
 	f.Var(&o.toolPresets, "tool-preset", "make a tool work inside the sandbox: npm, pip, go, cargo, gem, brew or all (repeatable or comma-separated)")
 	o.pipeline = f.Bool("pipeline", false, "build, test and merge your agents' pipeline tasks (task worktrees, the repository's approved verify script; see docs/teams.md)")
-	o.tart = f.Bool("tart", false, "every run with a shell may use Tart VMs through kolo's VM gateway, in its turn in the tart-lease queue (kolo runner grant --help)")
 	o.pipelinePush = f.Bool("pipeline-push", false, "after a pipeline merge, push the main branch to origin, and each built task branch (off: merges stay local)")
 	o.verifyTimeout = f.String("verify-timeout", "", "stop a pipeline verify script after this long when it names no timeout (default 15m)")
 	o.openCodeAuth = f.String("opencode-auth", "", "OpenCode's credentials file, read for its OpenRouter key when OPENROUTER_API_KEY isn't set, for agents' generate_image (default $XDG_DATA_HOME/opencode/auth.json, else ~/.local/share/opencode/auth.json)")
@@ -735,18 +727,6 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 		r.MCPServers = o.mcpServer
 		r.MCPKey = func(name string) (string, error) { return ks.Get(runner.MCPKeyAccount(name)) }
 		r.MCPKeysFile = config.MCPKeysFile(dir)
-	}
-	if *o.tart {
-		dir, err := config.Dir()
-		if err != nil {
-			return err
-		}
-		from, err := runner.CopyVMHelpers(dir, home, os.Getenv("PATH"))
-		if err != nil {
-			return fmt.Errorf("--tart: %v (install the tart-lease and tart-golden helpers first)", err)
-		}
-		r.Tart = true
-		logger.Printf("tart: on for every run with a shell; VM gateway helpers copied from %s", strings.Join(from, ", "))
 	}
 	if *o.pipeline {
 		approvals, err := brokerApprovalsPath(a)

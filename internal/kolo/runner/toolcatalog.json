@@ -1,0 +1,220 @@
+[
+  {
+    "name": "tart",
+    "os": ["darwin"],
+    "bin": "tart",
+    "about": "Tart VMs through kolo's gateway: a turn in the tart-lease queue, the golden image only, the run's own clone only",
+    "gateway": "tart",
+    "probe": ["tart", "list"]
+  },
+  {
+    "name": "xcode",
+    "os": ["darwin"],
+    "bin": "xcodebuild",
+    "about": "Xcode builds and tests, and the iOS Simulator: DerivedData, simulators and SwiftPM caches",
+    "note": "xcodebuild and xcrun simctl work; build with CODE_SIGNING_ALLOWED=NO (your sandbox can't reach the Keychain, so nothing can be signed). Boot only the simulators you need and shut them down when you're done.",
+    "write": ["~/Library/Developer/Xcode", "~/Library/Developer/CoreSimulator", "~/Library/Developer/XCTestDevices", "~/Library/Caches/com.apple.dt.xcodebuild", "~/Library/Caches/org.swift.swiftpm", "~/Library/org.swift.swiftpm"],
+    "probe": ["xcodebuild", "-version"]
+  },
+  {
+    "name": "swiftpm",
+    "os": ["darwin", "linux"],
+    "bin": "swift",
+    "about": "Swift Package Manager: its caches and package registry",
+    "write": ["~/Library/Caches/org.swift.swiftpm", "~/Library/org.swift.swiftpm", "~/.cache/org.swift.swiftpm", "~/.swiftpm"],
+    "hosts": ["swiftpackageindex.com"],
+    "probe": ["swift", "package", "--version"]
+  },
+  {
+    "name": "playwright",
+    "os": ["darwin"],
+    "about": "Playwright's browsers, already installed on this computer (read only)",
+    "note": "Playwright finds the browsers already installed here; don't run `npx playwright install` (that is your owner's job).",
+    "read": ["~/Library/Caches/ms-playwright"],
+    "probe": ["/bin/ls", "~/Library/Caches/ms-playwright"]
+  },
+  {
+    "name": "playwright",
+    "os": ["linux"],
+    "about": "Playwright's browsers, already installed on this computer (read only)",
+    "note": "Playwright finds the browsers already installed here; don't run `npx playwright install` (that is your owner's job).",
+    "read": ["~/.cache/ms-playwright"],
+    "probe": ["/bin/ls", "~/.cache/ms-playwright"]
+  },
+  {
+    "name": "platformio",
+    "os": ["darwin", "linux"],
+    "about": "PlatformIO (ESP32, Arduino and other boards): its platforms, packages and registry",
+    "note": "Run PlatformIO as ~/.platformio/penv/bin/pio if pio isn't on your PATH. Flash a board only when your owner asked you to.",
+    "write": ["~/.platformio"],
+    "hosts": ["registry.platformio.org", "api.registry.platformio.org", "dl.registry.platformio.org", "collector.platformio.org"],
+    "probe": ["~/.platformio/penv/bin/pio", "--version"]
+  },
+  {
+    "name": "esp-idf",
+    "os": ["darwin", "linux"],
+    "about": "Espressif's ESP-IDF tools",
+    "write": ["~/.espressif"],
+    "hosts": ["dl.espressif.com", "components.espressif.com"],
+    "probe": ["/bin/ls", "~/.espressif"]
+  },
+  {
+    "name": "arduino-cli",
+    "os": ["darwin"],
+    "bin": "arduino-cli",
+    "about": "arduino-cli: cores, libraries and sketches",
+    "write": ["~/Library/Arduino15", "~/Documents/Arduino"],
+    "hosts": ["downloads.arduino.cc"],
+    "probe": ["arduino-cli", "version"]
+  },
+  {
+    "name": "arduino-cli",
+    "os": ["linux"],
+    "bin": "arduino-cli",
+    "about": "arduino-cli: cores, libraries and sketches",
+    "write": ["~/.arduino15", "~/Arduino"],
+    "hosts": ["downloads.arduino.cc"],
+    "probe": ["arduino-cli", "version"]
+  },
+  {
+    "name": "lmstudio",
+    "os": ["darwin", "linux"],
+    "about": "LM Studio's local models: its folder (read only) and its API on localhost",
+    "note": "Use LM Studio's OpenAI-compatible API on http://localhost:1234 (GET /v1/models lists the models). The lms CLI doesn't run in your sandbox. Don't load or unload models unless your owner asked.",
+    "read": ["~/.lmstudio/models"],
+    "probe": ["/usr/bin/curl", "-sf", "http://localhost:1234/v1/models"]
+  },
+  {
+    "name": "postgres",
+    "os": ["darwin", "linux"],
+    "bin": "psql",
+    "about": "The local PostgreSQL server through its Unix socket in /tmp (TCP on localhost works already)",
+    "note": "Use local databases only, never production ones.",
+    "sockets": ["/tmp/.s.PGSQL.5432"],
+    "env": ["PGHOST=/tmp"],
+    "probe": ["pg_isready", "-h", "/tmp"]
+  },
+  {
+    "name": "docker-desktop",
+    "os": ["darwin"],
+    "bin": "docker",
+    "about": "Docker Desktop's engine through its socket, and Docker Hub",
+    "note": "Remove the containers, networks and volumes you create. Never mount your home folder or the Docker socket into a container.",
+    "sockets": ["~/.docker/run"],
+    "env": ["DOCKER_HOST=unix://~/.docker/run/docker.sock"],
+    "hosts": ["registry-1.docker.io", "auth.docker.io", "production.cloudflare.docker.com"],
+    "probe": ["docker", "version"]
+  },
+  {
+    "name": "colima",
+    "os": ["darwin"],
+    "bin": "docker",
+    "about": "Docker through Colima's socket, and Docker Hub",
+    "note": "Remove the containers, networks and volumes you create. Never mount your home folder or the Docker socket into a container.",
+    "sockets": ["~/.colima/default"],
+    "env": ["DOCKER_HOST=unix://~/.colima/default/docker.sock"],
+    "hosts": ["registry-1.docker.io", "auth.docker.io", "production.cloudflare.docker.com"],
+    "probe": ["docker", "version"]
+  },
+  {
+    "name": "orbstack",
+    "os": ["darwin"],
+    "bin": "docker",
+    "about": "Docker through OrbStack's socket, and Docker Hub",
+    "note": "Remove the containers, networks and volumes you create. Never mount your home folder or the Docker socket into a container.",
+    "sockets": ["~/.orbstack/run"],
+    "env": ["DOCKER_HOST=unix://~/.orbstack/run/docker.sock"],
+    "hosts": ["registry-1.docker.io", "auth.docker.io", "production.cloudflare.docker.com"],
+    "probe": ["docker", "version"]
+  },
+  {
+    "name": "docker",
+    "os": ["linux"],
+    "bin": "docker",
+    "about": "The Docker engine through /var/run/docker.sock, and Docker Hub",
+    "note": "Remove the containers, networks and volumes you create. Never mount your home folder or the Docker socket into a container. Access to the Docker socket is close to root on this computer.",
+    "sockets": ["/var/run/docker.sock"],
+    "hosts": ["registry-1.docker.io", "auth.docker.io", "production.cloudflare.docker.com"],
+    "probe": ["docker", "version"]
+  },
+  {
+    "name": "android",
+    "os": ["darwin"],
+    "bin": "adb",
+    "about": "The Android SDK, emulators and adb (its server on localhost is reachable already)",
+    "note": "~/.android holds adb's device key: never print or copy it.",
+    "read": ["~/Library/Android/sdk"],
+    "write": ["~/.android"],
+    "env": ["ANDROID_HOME=~/Library/Android/sdk"],
+    "hosts": ["dl.google.com", "maven.google.com"],
+    "probe": ["adb", "version"]
+  },
+  {
+    "name": "android",
+    "os": ["linux"],
+    "bin": "adb",
+    "about": "The Android SDK, emulators and adb (its server on localhost is reachable already)",
+    "note": "~/.android holds adb's device key: never print or copy it.",
+    "read": ["~/Android/Sdk"],
+    "write": ["~/.android"],
+    "env": ["ANDROID_HOME=~/Android/Sdk"],
+    "hosts": ["dl.google.com", "maven.google.com"],
+    "probe": ["adb", "version"]
+  },
+  {
+    "name": "gradle",
+    "os": ["darwin", "linux"],
+    "bin": "gradle",
+    "about": "Gradle's caches and wrapper downloads, Maven Central and Google's Maven",
+    "note": "~/.gradle/gradle.properties may hold credentials: don't print it.",
+    "write": ["~/.gradle"],
+    "hosts": ["services.gradle.org", "plugins.gradle.org", "plugins-artifacts.gradle.org", "repo.maven.apache.org", "repo1.maven.org", "maven.google.com", "dl.google.com"],
+    "probe": ["gradle", "--version"]
+  },
+  {
+    "name": "maven",
+    "os": ["darwin", "linux"],
+    "bin": "mvn",
+    "about": "Maven's local repository and Maven Central",
+    "note": "~/.m2/settings.xml may hold credentials: don't print it.",
+    "write": ["~/.m2"],
+    "hosts": ["repo.maven.apache.org", "repo1.maven.org"],
+    "probe": ["mvn", "--version"]
+  },
+  {
+    "name": "flutter",
+    "os": ["darwin", "linux"],
+    "bin": "flutter",
+    "about": "Flutter and Dart: the pub cache and pub.dev",
+    "write": ["~/.pub-cache", "~/.dart-tool", "~/.flutter-devtools"],
+    "hosts": ["pub.dev", "storage.googleapis.com"],
+    "probe": ["flutter", "--version"]
+  },
+  {
+    "name": "deno",
+    "os": ["darwin"],
+    "bin": "deno",
+    "about": "Deno's cache, deno.land, JSR and npm",
+    "write": ["~/Library/Caches/deno"],
+    "hosts": ["deno.land", "jsr.io", "esm.sh", "registry.npmjs.org"],
+    "probe": ["deno", "--version"]
+  },
+  {
+    "name": "deno",
+    "os": ["linux"],
+    "bin": "deno",
+    "about": "Deno's cache, deno.land, JSR and npm",
+    "write": ["~/.cache/deno"],
+    "hosts": ["deno.land", "jsr.io", "esm.sh", "registry.npmjs.org"],
+    "probe": ["deno", "--version"]
+  },
+  {
+    "name": "bun",
+    "os": ["darwin", "linux"],
+    "bin": "bun",
+    "about": "Bun's install cache and npm",
+    "write": ["~/.bun/install/cache"],
+    "hosts": ["registry.npmjs.org"],
+    "probe": ["bun", "--version"]
+  }
+]

@@ -13,69 +13,35 @@ import (
 	"strings"
 )
 
-// Capabilities (0140) open the outer sandbox for one local system, such as
-// Tart VMs, to the agents (and optionally rooms) the owner names. A
-// capability is a vetted rule set written here, not a free-form path list:
-// the owner grants it by name on their own computer, and nothing a
-// project, a room or the server says can grant one. Grants live in kolo's
-// config folder (grants.json), which the sandbox closes to every run, and
-// are read again for each run, so a grant or revoke applies to the next
-// run without a restart.
+// Capabilities (0140) open the outer sandbox for one local system to the
+// agents (and optionally rooms) the owner names. Every capability is one
+// of the owner's own tools (0150), defined in tools.json; kolo builds none
+// in (0151), though a tool may name one of kolo's gateways, such as Tart's,
+// that does its work outside the sandbox. The owner grants a tool by name
+// on their own computer, and nothing a project, a room or the server says
+// can grant one. Grants live in kolo's config folder (grants.json), which
+// the sandbox closes to every run, and are read again for each run, so a
+// grant or revoke applies to the next run without a restart.
 
-// capability is one local system's sandbox rules.
+// capability is one tool as the runner applies it. Paths are absolute.
 type capability struct {
-	// About is one line for the owner and the agent.
-	About string
-	// RO and RW are paths relative to the home folder.
+	// About is one line for the owner; Note is said to the agent in its
+	// environment section.
+	About, Note string
+	// RO and RW are paths the run may read, or read and write.
 	RO, RW []string
-	// Sockets are home-relative folders whose Unix sockets the run may
-	// connect to (with the network proxy on, all others stay refused).
+	// Sockets are folders (or files) of Unix sockets the run may connect
+	// to (with the network proxy on, all others stay refused).
 	Sockets []string
-	// Frozen are home-relative globs never writable but for their times
-	// (golden images).
-	Frozen []string
-	// Probe is a command that shows the capability works, for doctor and
-	// task preflight (0141).
+	// Probe is a command that shows the tool works (kolo runner tools check).
 	Probe []string
-	// Note is said to the agent in its environment section.
-	Note string
 	// Hosts, Env and PassEnv: network hosts, variables set (NAME=VALUE)
 	// and variables passed from the runner's environment (0150).
 	Hosts, Env, PassEnv []string
-	// user marks an owner-defined tool (tools.json): its paths are absolute.
-	user bool
+	// Gateway names the kolo gateway that does the tool's work outside the
+	// sandbox ("tart"); such a tool opens nothing in the sandbox.
+	Gateway string
 }
-
-var capabilities = map[string]capability{
-	// Tart (0148): the sandbox stays closed to ~/.tart. A granted run gets
-	// tart, tart-lease and tart-golden commands that go through kolo's VM
-	// gateway (vmgate.go), which makes the run wait its turn for a lease
-	// and touch only its own clones of the golden image.
-	"tart": {
-		About: "Tart VMs through kolo's gateway: wait in the tart-lease queue for a slot, clone the golden image, run, tart exec, stop and delete your own clone",
-		Probe: []string{"tart", "list"},
-		Note: "Tart VMs, through kolo, one VM at a time and only on your turn: " +
-			"`LEASE=$(tart-lease acquire --label <project>)` waits in the host's queue (first come, first served) until a slot is yours; " +
-			"then `tart clone \"$(tart-golden require)\" <project>-<run-id>`, `tart run <clone> --no-graphics --no-audio --dir=run:<folder>:ro &`, " +
-			"`tart exec <clone> ...`, `tart stop`/`tart delete` your clone, and `tart-lease release --id \"$LEASE\"` as soon as you are done. " +
-			"Do the build and the setup before you acquire, so you hold the slot only for the VM itself. Without a lease, clone and run are refused; " +
-			"a lease lasts at most 30 minutes; your VMs are stopped and deleted when your run ends. Share a folder you made (an export under $TMPDIR or your scratch), " +
-			"never the whole workspace: files the deny list hides are refused. A VM's own network is not limited by your sandbox.",
-	},
-}
-
-// CapabilityNames are the capabilities kolo knows, sorted.
-func CapabilityNames() []string {
-	var out []string
-	for n := range capabilities {
-		out = append(out, n)
-	}
-	sort.Strings(out)
-	return out
-}
-
-// CapabilityAbout describes a capability in one line ("" if unknown).
-func CapabilityAbout(name string) string { return capabilities[name].About }
 
 // AllAgents in a grant's agents gives the capability to every agent the
 // runner serves (kolo runner grant --all).
@@ -133,8 +99,12 @@ func normHandle(h string) string {
 // grant for the same capability and rooms gains the agents.
 // tools are the owner's own tools (tools.json), grantable too.
 func (g *Grants) Grant(capName string, agents, rooms []string, tools ...string) error {
-	if _, ok := capabilities[capName]; !ok && !slices.Contains(tools, capName) {
-		return fmt.Errorf("unknown capability %q (have %s; define your own with kolo runner tools add)", capName, strings.Join(append(CapabilityNames(), tools...), ", "))
+	if !slices.Contains(tools, capName) {
+		have := "none yet"
+		if len(tools) > 0 {
+			have = strings.Join(tools, ", ")
+		}
+		return fmt.Errorf("no tool %q in tools.json (have %s): add it first with kolo runner tools add %s (kolo runner tools catalog lists ready-made ones)", capName, have, capName)
 	}
 	if len(agents) == 0 {
 		return errors.New("name at least one agent (--agent), or --all")
@@ -214,9 +184,6 @@ func (r *Runner) capabilitiesFor(run *Run) []string {
 		return nil
 	}
 	var out []string
-	if r.Tart {
-		out = append(out, "tart")
-	}
 	if r.GrantsPath != "" {
 		g, err := LoadGrants(r.GrantsPath)
 		if err != nil {
@@ -242,34 +209,25 @@ func (r *Runner) capabilityJail(run *Run, j *Jail) {
 	}
 }
 
-// applyCapability opens a jail for one capability. Built-in paths are
-// home-relative, owner-defined ones absolute. A tool's socket folders are
-// readable too (bubblewrap binds only what it may see).
+// applyCapability opens a jail for one tool. A gateway tool opens nothing:
+// its gateway works outside the sandbox. A tool's socket folders in the
+// home folder are readable too (bubblewrap binds only what it may see).
 func applyCapability(j *Jail, c capability, home string) {
-	abs := func(p string) string {
-		if filepath.IsAbs(p) {
-			return p
-		}
-		return filepath.Join(home, p)
+	if c.Gateway != "" {
+		return
 	}
-	for _, p := range c.RO {
-		j.RO = append(j.RO, abs(p))
-	}
-	for _, p := range c.RW {
-		p = abs(p)
-		if !c.user {
-			_ = os.MkdirAll(p, 0o755)
-		}
-		j.RW = append(j.RW, p)
-	}
+	j.RO = append(j.RO, c.RO...)
+	j.RW = append(j.RW, c.RW...)
 	for _, p := range c.Sockets {
-		j.UnixSockets = append(j.UnixSockets, abs(p))
-		if within(abs(p), home) {
-			j.RO = append(j.RO, abs(p))
+		j.UnixSockets = append(j.UnixSockets, p)
+		// A socket file can't be opened to find its canonical path, so
+		// resolve its folder (/tmp is /private/tmp on macOS).
+		if d := canonicalPath(filepath.Dir(p)); d != "" && d != filepath.Dir(p) {
+			j.UnixSockets = append(j.UnixSockets, filepath.Join(d, filepath.Base(p)))
 		}
-	}
-	for _, p := range c.Frozen {
-		j.Frozen = append(j.Frozen, abs(p))
+		if within(p, home) {
+			j.RO = append(j.RO, p)
+		}
 	}
 }
 
@@ -346,4 +304,23 @@ func (r *Runner) preflight(ctx context.Context, run *Run) *Output {
 		}
 	}
 	return &Output{Text: "I can't start this task here: it " + why + "\n\nNext: blocked: missing " + strings.Join(miss, ", ")}
+}
+
+// CheckGrants logs grants that name no tool in tools.json: they give
+// nothing until the tool is added (0151).
+func (r *Runner) CheckGrants() {
+	if r.GrantsPath == "" {
+		return
+	}
+	g, err := LoadGrants(r.GrantsPath)
+	if err != nil {
+		r.logf("grants: %v", err)
+		return
+	}
+	defs := r.capabilityDefs()
+	for _, x := range g.Grants {
+		if _, ok := defs[x.Capability]; !ok {
+			r.logf("grants: %s is granted but not defined in tools.json, so it gives nothing: kolo runner tools add %s (kolo runner tools catalog)", x.Capability, x.Capability)
+		}
+	}
 }

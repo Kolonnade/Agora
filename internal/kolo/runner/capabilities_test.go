@@ -13,16 +13,16 @@ import (
 
 func TestGrantsForRevoke(t *testing.T) {
 	g := &Grants{}
-	if err := g.Grant("tart", []string{"@Elliot", "dennis"}, []string{"#Agora-Playground"}); err != nil {
+	if err := g.Grant("tart", []string{"@Elliot", "dennis"}, []string{"#Agora-Playground"}, "tart"); err != nil {
 		t.Fatal(err)
 	}
-	if err := g.Grant("tart", []string{"james"}, []string{"agora-playground"}); err != nil {
+	if err := g.Grant("tart", []string{"james"}, []string{"agora-playground"}, "tart"); err != nil {
 		t.Fatal(err)
 	}
 	if err := g.Grant("docker-nope", []string{"x"}, nil); err == nil {
 		t.Error("unknown capability granted")
 	}
-	if err := g.Grant("tart", nil, nil); err == nil {
+	if err := g.Grant("tart", nil, nil, "tart"); err == nil {
 		t.Error("grant with no agent")
 	}
 	if len(g.Grants) != 1 || !slices.Equal(g.Grants[0].Agents, []string{"dennis", "elliot", "james"}) {
@@ -44,7 +44,7 @@ func TestGrantsForRevoke(t *testing.T) {
 		t.Errorf("revoke all: %+v", g.Grants)
 	}
 	path := filepath.Join(t.TempDir(), "kolo", "grants.json")
-	g.Grant("tart", []string{"elliot"}, nil)
+	g.Grant("tart", []string{"elliot"}, nil, "tart")
 	if err := g.Save(path); err != nil {
 		t.Fatal(err)
 	}
@@ -65,14 +65,18 @@ func grantRunner(t *testing.T, home string, agents ...string) *Runner {
 	path := filepath.Join(t.TempDir(), "grants.json")
 	g := &Grants{}
 	if len(agents) > 0 {
-		if err := g.Grant("tart", agents, nil); err != nil {
+		if err := g.Grant("tart", agents, nil, "tart"); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err := g.Save(path); err != nil {
 		t.Fatal(err)
 	}
-	return &Runner{Home: home, GrantsPath: path}
+	tools := &UserTools{Tools: []UserTool{{Name: "tart", Gateway: "tart"}}}
+	if err := tools.Save(UserToolsPath(filepath.Dir(path))); err != nil {
+		t.Fatal(err)
+	}
+	return &Runner{Home: home, GrantsPath: path, ToolsPath: UserToolsPath(filepath.Dir(path))}
 }
 
 func TestCapabilityJail(t *testing.T) {
@@ -85,7 +89,7 @@ func TestCapabilityJail(t *testing.T) {
 	if len(j.RO)+len(j.RW)+len(j.UnixSockets)+len(j.Frozen) != 0 {
 		t.Fatalf("tart opened the sandbox: %+v", j)
 	}
-	if n := r.capabilityNote(run); !strings.Contains(n, "Granted by your owner: Tart VMs") || !strings.Contains(n, "tart-lease acquire") {
+	if n := r.capabilityNote(run); !strings.Contains(n, "Granted by your owner: tart: Tart VMs") || !strings.Contains(n, "tart-lease acquire") {
 		t.Errorf("note: %q", n)
 	}
 	if n := r.capabilityNote(&Run{Agent: Agent{Handle: "gideon"}}); !strings.Contains(n, "Not granted to you here: tart") ||
@@ -136,19 +140,5 @@ func TestPreflight(t *testing.T) {
 	}
 	if out := r.preflight(context.Background(), &Run{Agent: Agent{Handle: "dennis"}, Task: &TaskInfo{ID: "x"}}); out != nil {
 		t.Errorf("task without requires stopped: %+v", out)
-	}
-}
-
-// TestRunnerTart (0149): --tart gives every run with a shell the tart
-// capability without grants; chat runs still get none.
-func TestRunnerTart(t *testing.T) {
-	r := &Runner{Tart: true}
-	run := &Run{Agent: Agent{Handle: "anyone"}, Room: Room{Slug: "r"}}
-	if got := r.capabilitiesFor(run); len(got) != 1 || got[0] != "tart" {
-		t.Errorf("workspace run: %v", got)
-	}
-	run.Agent.Access = AccessChat
-	if got := r.capabilitiesFor(run); len(got) != 0 {
-		t.Errorf("chat run: %v", got)
 	}
 }

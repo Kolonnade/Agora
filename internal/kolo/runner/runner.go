@@ -207,9 +207,6 @@ type Runner struct {
 	// ToolsPath is the owner's tools file (0150): their own tools, given
 	// like capabilities. "" defines none.
 	ToolsPath string
-	// Tart gives every run with a shell the tart capability (VMs through
-	// the gateway), without per-agent grants: kolo runner --tart.
-	Tart bool
 	// ToolProfile is the Agora tools a run's tool list carries (0117):
 	// "auto" or "" picks per run (toolProfile), or a profile name.
 	ToolProfile string
@@ -2171,6 +2168,7 @@ func (r *Runner) describeSandbox() {
 	default:
 		r.logf("WARNING: no outer sandbox (--outer-sandbox=false): agents are confined only by their CLI's own sandbox, and Codex can read your home folder")
 	}
+	r.CheckGrants()
 	dirs := map[string]bool{}
 	if r.Workspace != "" {
 		dirs[r.Workspace] = true

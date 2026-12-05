@@ -48,6 +48,10 @@ type UserTool struct {
 	PassEnv []string `json:"pass_env,omitempty"`
 	// Probe is a command that shows the tool works (kolo runner tools check).
 	Probe []string `json:"probe,omitempty"`
+	// Gateway names one of kolo's gateways ("tart"): the tool's commands
+	// are kolo's, carried out by the runner outside the sandbox under the
+	// gateway's rules, and the tool opens nothing in the sandbox (0151).
+	Gateway string `json:"gateway,omitempty"`
 }
 
 // UserTools is the tools file.
@@ -161,10 +165,17 @@ func (x *UserTool) Check(home string) error {
 	if !toolNameRe.MatchString(x.Name) {
 		return fmt.Errorf("tool name %q: lower-case letters, digits and -, starting with a letter", x.Name)
 	}
-	if _, ok := capabilities[x.Name]; ok {
-		return fmt.Errorf("%q is built into kolo (kolo runner grant --help)", x.Name)
+	opens := len(x.Read) + len(x.Write) + len(x.Sockets) + len(x.Hosts) + len(x.Env) + len(x.PassEnv)
+	if x.Gateway != "" {
+		if _, ok := gateways[x.Gateway]; !ok {
+			return fmt.Errorf("%s: no kolo gateway %q (have %s)", x.Name, x.Gateway, strings.Join(GatewayNames(), ", "))
+		}
+		if opens > 0 {
+			return fmt.Errorf("%s: a gateway tool opens nothing in the sandbox; its gateway does the work outside it", x.Name)
+		}
+		return nil
 	}
-	if len(x.Read)+len(x.Write)+len(x.Sockets)+len(x.Hosts)+len(x.Env)+len(x.PassEnv) == 0 {
+	if opens == 0 {
 		return fmt.Errorf("%s opens nothing: give at least one --read, --write, --socket, --host, --env or --pass-env", x.Name)
 	}
 	for _, ps := range []*[]string{&x.Read, &x.Write, &x.Sockets} {
@@ -202,25 +213,17 @@ func (x *UserTool) Check(home string) error {
 
 // capability is the tool as the runner applies it: paths are absolute.
 func (x UserTool) capability() capability {
-	about := x.About
-	if about == "" {
-		about = "defined by the owner in tools.json"
-	}
-	note := x.Note
-	if note == "" {
-		note = fmt.Sprintf("`%s`, set up by your owner for this sandbox.", x.Name)
-	}
+	gw := gateways[x.Gateway]
+	about := firstOf(x.About, gw.About, "defined by the owner in tools.json")
+	note := firstOf(x.Note, gw.Note, fmt.Sprintf("`%s`, set up by your owner for this sandbox.", x.Name))
 	return capability{About: about, Note: x.Name + ": " + note, RO: x.Read, RW: x.Write, Sockets: x.Sockets,
-		Hosts: x.Hosts, Env: x.Env, PassEnv: x.PassEnv, Probe: x.Probe, user: true}
+		Hosts: x.Hosts, Env: x.Env, PassEnv: x.PassEnv, Probe: x.Probe, Gateway: x.Gateway}
 }
 
 // capabilityDefs are the built-in capabilities and the owner's tools. A
 // tools file that can't be read is logged and defines nothing.
 func (r *Runner) capabilityDefs() map[string]capability {
-	defs := make(map[string]capability, len(capabilities))
-	for n, c := range capabilities {
-		defs[n] = c
-	}
+	defs := map[string]capability{}
 	if r.ToolsPath == "" {
 		return defs
 	}
@@ -230,9 +233,6 @@ func (r *Runner) capabilityDefs() map[string]capability {
 		return defs
 	}
 	for _, x := range t.Tools {
-		if _, builtin := capabilities[x.Name]; builtin {
-			continue
-		}
 		if err := x.Check(r.Home); err != nil {
 			r.logf("tools: %v (skipped)", err)
 			continue
@@ -305,7 +305,16 @@ func (r *Runner) CheckTool(ctx context.Context, name string, argv []string) (*To
 	if len(argv) == 0 {
 		return nil, fmt.Errorf("%s has no probe: give a command, e.g. kolo runner tools check %s -- %s --version", name, name, name)
 	}
-	res := &ToolCheck{Tool: name, Sandbox: r.Outer, Command: strings.Join(argv, " ")}
+	argv = slices.Clone(argv)
+	for i := range argv {
+		argv[i] = ExpandHome(argv[i], r.Home)
+	}
+	outer := r.Outer
+	if c.Gateway != "" {
+		// The gateway's commands run outside the sandbox, as the runner.
+		outer = ""
+	}
+	res := &ToolCheck{Tool: name, Sandbox: outer, Command: strings.Join(argv, " ")}
 	tmp, err := os.MkdirTemp("", "kolo-tool-check-")
 	if err != nil {
 		return nil, err
@@ -331,11 +340,11 @@ func (r *Runner) CheckTool(ctx context.Context, name string, argv []string) (*To
 	}
 	inv := &Invocation{Bin: bin, Args: argv[1:], Dir: tmp}
 	cleanup := func() {}
-	if r.Outer != "" {
+	if outer != "" {
 		tro, trw := toolchains(r.Home)
 		j := &Jail{Home: r.Home, RO: tro, RW: append(trw, tmp), SessionSockets: SessionSocketPaths(r.environ())}
 		applyCapability(j, c, r.Home)
-		if r.Outer == "seatbelt" {
+		if outer == "seatbelt" {
 			p := &Proxy{Allow: c.Hosts, Logf: r.logf}
 			if err := p.Start(); err != nil {
 				return nil, err
@@ -345,7 +354,7 @@ func (r *Runner) CheckTool(ctx context.Context, name string, argv []string) (*To
 			u := p.URL()
 			env = append(env, "HTTPS_PROXY="+u, "HTTP_PROXY="+u, "https_proxy="+u, "http_proxy="+u, "NO_PROXY=localhost,127.0.0.1,::1")
 		}
-		w, err := j.wrap(r.Outer, inv)
+		w, err := j.wrap(outer, inv)
 		if err != nil {
 			cleanup()
 			return nil, err
@@ -369,4 +378,13 @@ func (r *Runner) CheckTool(ctx context.Context, name string, argv []string) (*To
 		res.Output += "\n(timed out after 2m)"
 	}
 	return res, nil
+}
+
+func firstOf(xs ...string) string {
+	for _, x := range xs {
+		if x != "" {
+			return x
+		}
+	}
+	return ""
 }

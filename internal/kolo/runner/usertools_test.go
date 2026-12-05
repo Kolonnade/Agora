@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"net/http"
 	"os"
@@ -18,7 +19,8 @@ func TestUserToolCheck(t *testing.T) {
 	home := "/Users/someone"
 	bad := []UserTool{
 		{Name: "Docker", Hosts: []string{"x.io"}},
-		{Name: "tart", Hosts: []string{"x.io"}},
+		{Name: "vm", Gateway: "qemu"},
+		{Name: "vm2", Gateway: "tart", Read: []string{"~/.tart"}},
 		{Name: "empty"},
 		{Name: "all", Read: []string{"~"}},
 		{Name: "up", Read: []string{"/Users"}},
@@ -108,7 +110,7 @@ func TestUserToolGrant(t *testing.T) {
 	if h := r.capabilityHosts(run); !slices.Equal(h, []string{"api.mytool.dev"}) {
 		t.Errorf("hosts: %v", h)
 	}
-	if n := r.capabilityNote(run); !strings.Contains(n, "mytool: run `mytool build`.") || !strings.Contains(n, "Not granted to you here: other, tart") {
+	if n := r.capabilityNote(run); !strings.Contains(n, "mytool: run `mytool build`.") || !strings.Contains(n, "Not granted to you here: other.") {
 		t.Errorf("note: %q", n)
 	}
 	run.Agent.Access = AccessChat
@@ -183,4 +185,35 @@ func TestUserToolSeatbelt(t *testing.T) {
 	check("nothing", false, curl...)
 	check("reader", false, curl...)
 	check("daemon", true, curl...)
+}
+
+// TestCatalog (0151): every ready-made tool, for every system, is a valid
+// tools.json entry, and names are unique per system.
+func TestCatalog(t *testing.T) {
+	var all []CatalogEntry
+	if err := json.Unmarshal(catalogJSON, &all); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, e := range all {
+		if len(e.OS) == 0 {
+			t.Errorf("%s names no os", e.Name)
+		}
+		for _, os := range e.OS {
+			if seen[os+"/"+e.Name] {
+				t.Errorf("%s twice for %s", e.Name, os)
+			}
+			seen[os+"/"+e.Name] = true
+		}
+		x := e.UserTool
+		if err := x.Check("/Users/someone"); err != nil {
+			t.Errorf("%s: %v", e.Name, err)
+		}
+		if e.About == "" || len(e.Probe) == 0 {
+			t.Errorf("%s: no about or probe", e.Name)
+		}
+	}
+	if tart, ok := CatalogTool("tart"); runtime.GOOS == "darwin" && (!ok || tart.Gateway != "tart") {
+		t.Errorf("tart: %+v", tart)
+	}
 }

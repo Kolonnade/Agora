@@ -14,30 +14,16 @@ const helpRunnerGrant = `usage: kolo runner grant CAPABILITY (--agent HANDLE [--
        kolo runner revoke CAPABILITY [--agent HANDLE ...]
        kolo runner grants [--json]
 
-Capabilities (0140) open the outer sandbox for one local system, to the
-agents you name (--all: every agent this runner serves), optionally only
-in some rooms. kolo has one built in, and you can define your own tools
-(kolo runner tools --help):
-
-  tart   Tart VMs through kolo's VM gateway. ~/.tart stays closed: the
-         agent gets tart, tart-lease and tart-golden commands that the
-         runner carries out. It must wait its turn in the tart-lease queue
-         (one lease per run, 30 minutes at most), may clone only the golden
-         image, one clone at a time, and may run, exec, stop and delete
-         only its own clone, headless, with read-only shared folders. Its
-         VMs are deleted and its lease released when the run ends. Granting
-         copies your tart-lease and tart-golden into kolo's config folder;
-         grant again after you change them. A VM's own network is not
-         limited by the agent's sandbox.
+Grant one of your tools (kolo runner tools --help) to the agents you name
+(--all: every agent this runner serves), optionally only in some rooms.
+A tool must be in tools.json first: kolo runner tools add tart adds the
+ready-made one, and kolo runner tools catalog lists the others. kolo
+builds no tool in.
 
 Grants are kept in grants.json in kolo's config folder, which agents'
 sandboxes hide, and apply from each agent's next run: no reload needed.
 Only you, on this computer, can grant one; a project or room cannot.
-revoke without --agent takes the capability from everyone.
-
-Your own tools. Any tool you describe with kolo runner tools add (the
-folders, sockets, hosts and environment it needs) is granted the same
-way: kolo runner grant docker --all.`
+revoke without --agent takes the capability from everyone.`
 
 func runnerGrant(a *app, args []string, revoke bool) error {
 	name := "runner grant"
@@ -57,7 +43,7 @@ func runnerGrant(a *app, args []string, revoke bool) error {
 		return subHelp(a, err, helpRunnerGrant)
 	}
 	if len(pos) != 1 {
-		return usagef("kolo %s CAPABILITY: name one of %s", name, strings.Join(runner.CapabilityNames(), ", "))
+		return usagef("kolo %s TOOL: name one tool from tools.json (kolo runner tools list)", name)
 	}
 	if all != nil && *all {
 		if len(agents) > 0 {
@@ -88,9 +74,9 @@ func runnerGrant(a *app, args []string, revoke bool) error {
 			return nil
 		}
 	} else if err := g.Grant(pos[0], agents, rooms, toolNames...); err != nil {
-		return usagef("%v", err)
+		return err
 	}
-	if !revoke && pos[0] == "tart" {
+	if t, ok := tools.Get(pos[0]); !revoke && ok && t.Gateway == "tart" {
 		home, _ := os.UserHomeDir()
 		from, err := runner.CopyVMHelpers(dir, home, os.Getenv("PATH"))
 		if err != nil {
@@ -135,15 +121,15 @@ func runnerGrants(a *app, args []string) error {
 		return nil
 	}
 	if len(g.Grants) == 0 {
-		have := runner.CapabilityNames()
+		var have []string
 		for _, t := range tools.Tools {
 			have = append(have, t.Name)
 		}
-		a.printf("No capabilities granted. Have: %s (kolo runner grant --help).\n", strings.Join(have, ", "))
+		a.printf("No tools granted. Defined: %s (kolo runner grant --help).\n", orWords(have, "none (kolo runner tools catalog)"))
 		return nil
 	}
 	for _, x := range g.Grants {
-		a.printf("%s: %s, in %s\n  %s\n", x.Capability, agentWords(x.Agents), orWords(x.Rooms, "every room"), firstNonEmpty(runner.CapabilityAbout(x.Capability), toolAbout(tools, x.Capability)))
+		a.printf("%s: %s, in %s\n  %s\n", x.Capability, agentWords(x.Agents), orWords(x.Rooms, "every room"), toolAbout(tools, x.Capability))
 	}
 	return nil
 }

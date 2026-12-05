@@ -24,9 +24,10 @@ func TestVMGateLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := &Grants{}
-	g.Grant("tart", []string{"elliot"}, nil)
+	g.Grant("tart", []string{"elliot"}, nil, "tart")
+	(&UserTools{Tools: []UserTool{{Name: "tart", Gateway: "tart"}}}).Save(UserToolsPath(cfg))
 	g.Save(GrantsPath(cfg))
-	r := &Runner{Home: home, GrantsPath: GrantsPath(cfg)}
+	r := &Runner{Home: home, GrantsPath: GrantsPath(cfg), ToolsPath: UserToolsPath(cfg)}
 	scratch := filepath.Join(home, ".local/share/agora-runner/.kolo-live-test")
 	os.MkdirAll(scratch, 0o700)
 	defer os.RemoveAll(scratch)

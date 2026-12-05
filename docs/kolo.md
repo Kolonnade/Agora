@@ -1033,29 +1033,34 @@ Every CLI runs inside a sandbox the runner applies itself (`--outer-sandbox`, on
 
 Verified on macOS 27 with Claude Code 2.1.329, Codex 0.167.2 and OpenCode 1.19.5: each starts, signs in and answers under the outer sandbox; reads inside the workspace work; reads outside it, of denied globs, of `~/Documents` and writes to `.git/config` and `.git/hooks` fail with "Operation not permitted"; a request to an unlisted host gets the proxy's 403.
 
-### Capabilities: Tart VMs and other local systems (0140)
+### Tools: Tart, Xcode and other local systems (0140, 0150, 0151)
 
-Some work needs a local system the outer sandbox closes, such as Tart VMs for UI tests. Grant it by name, to the agents that need it, on the computer that runs them:
+Some work needs a local system the outer sandbox closes, such as Tart VMs for UI tests or Xcode's simulators. kolo builds no tool in. You add the tools you use to `tools.json` in kolo's config folder, then grant them by name, on the computer that runs the agents:
 
 ```sh
-kolo runner grant tart --agent elliot --agent dennis --room agora-playground
+kolo runner tools catalog                   # ready-made tools, and which are installed here
+kolo runner tools add tart xcode playwright
+kolo runner tools check xcode               # runs its probe in the sandbox
+kolo runner grant tart --all                # or --agent elliot --room agora-playground
 kolo runner grants
 kolo runner revoke tart --agent elliot
 ```
 
-- A capability is a vetted rule set in kolo, not a path list.
-- **`tart` goes through kolo's VM gateway (0148); the sandbox never opens `~/.tart`.** A granted run finds `tart`, `tart-lease` and `tart-golden` first on its `PATH`: kolo under those names, passing each call to the runner, which carries it out as you, outside the sandbox, and allows only this:
+The catalog has Tart, Xcode and the Simulator, Swift Package Manager, Playwright's browsers, PlatformIO, ESP-IDF, arduino-cli, LM Studio, Postgres, Docker (Docker Desktop, Colima, OrbStack, or the Linux engine), Android, Gradle, Maven, Flutter, Deno and Bun, each for macOS or Linux. Once added, an entry is yours to change: add it again with flags, or edit `tools.json`. To describe a tool the catalog lacks, see [Your own tools](#your-own-tools-0150).
+
+- **Tart (`"gateway": "tart"`) goes through kolo's VM gateway (0148); the sandbox never opens `~/.tart`.** A granted run finds `tart`, `tart-lease` and `tart-golden` first on its `PATH`: kolo under those names, passing each call to the runner, which carries it out as you, outside the sandbox, and allows only this:
   - **A turn, first.** `tart-lease acquire` waits in the host's [tart-lease](../../Homelab/protocols/tart-lease/PROTOCOL.md) queue, first come, first served, alongside every other project on the computer. One lease per run, tied to the runner's process (it can't outlive it), labelled `agora-<agent>-<label>` in `tart-lease status`, held for 30 minutes at most: then the run's VMs are stopped and the lease freed. `tart-lease release` ends the turn and stops the run's VMs.
   - **Only the golden image, one clone at a time.** `tart clone` needs the lease and clones only what `tart-golden path` names, to a name without "golden".
   - **Only its own clone.** `tart run`, `exec`, `ip`, `stop` and `delete` work only on clones the run made. `run` is always `--no-graphics --no-audio`; each `--dir` share is made read only, must be inside the workspace, the agent's scratch or the temporary folder, and is refused if it holds a file the deny list hides or a link leading outside. `exec` passes stdin only with `-i`.
   - **Read-only questions.** `tart list`, `tart --version`, `tart-lease status` and `tart-golden path`, `require`, `manifest` and `list`. Everything else (`tart set`, `push`, `pull`, other images, `tart-golden promote`, …) is refused.
   - **Cleanup.** When the run ends, its VMs are stopped and deleted and its lease released.
-- `kolo runner grant tart` copies your `tart-lease` and `tart-golden` into kolo's config folder (`tart/`), and the gateway runs those copies: the originals may sit in a workspace that agents can write. Grant again after you change them.
+- `kolo runner tools add tart` (and `grant tart`) copy your `tart-lease` and `tart-golden` into kolo's config folder (`tart/`), and the gateway runs those copies: the originals may sit in a workspace that agents can write. Add it again after you change them.
 - A VM's own traffic leaves through macOS's NAT, outside the run's network proxy. What an agent shares with its VM can leave that way, so the gateway refuses shares holding files the deny list hides.
 - Grants are kept in `grants.json` in kolo's config folder, which agents' sandboxes hide, and apply from the next run. A project, room or the server cannot grant one.
 - Each run's "Your environment" section says what is granted to that agent there, and what is not, with the command that grants it.
 - Chat-only runs never get a capability.
 - `--all` grants to every agent the runner serves: `kolo runner grant tart --all`.
+- A grant for a tool that isn't in `tools.json` gives nothing; the runner's log says so when it starts.
 
 ### Your own tools (0150)
 
@@ -1088,7 +1093,8 @@ Limits:
 - The deny list still applies in workspaces.
 - Tools are kept in `tools.json` in kolo's config folder, which agents can't read or change. A change applies from each run's next start, with no reload.
 - Each tool widens what agents can do on your computer. An agent setting up kolo for you asks first.
-- A tool runs inside the sandbox, as the agent. A tool that has to wait its turn, or hold state that agents shouldn't control directly, needs a gateway like `tart`'s: that is still built into kolo.
+- A tool runs inside the sandbox, as the agent, unless it names one of kolo's gateways (`"gateway": "tart"`), whose rules are kolo's code. A tool that has to wait its turn, or hold state that agents shouldn't control directly, needs such a gateway.
+- Claude Code drops variables named like secrets (`*_TOKEN`, `*_SECRET`, `*_KEY`, ...) from the shells it runs, so a tool's `--env` or `--pass-env` with such a name won't reach Claude agents' commands.
 
 ### Safety
 

@@ -11,6 +11,8 @@ import (
 )
 
 const helpRunnerTools = `usage: kolo runner tools list [--json]
+       kolo runner tools catalog [--json]
+       kolo runner tools add NAME [NAME ...]          (ready-made tools from the catalog)
        kolo runner tools add NAME [--read PATH ...] [--write PATH ...] [--socket PATH ...]
                              [--host HOST ...] [--env NAME=VALUE ...] [--pass-env NAME ...]
                              [--probe "COMMAND ARGS"] [--about TEXT] [--note TEXT]
@@ -49,7 +51,21 @@ no tools. check runs the probe (or the command after --) once in the
 sandbox with only that tool opened, and shows its output: use it to find
 what the tool still needs.
 
-Example, Docker through Colima:
+Ready-made tools (0151). kolo runner tools catalog lists tools kolo
+knows how to set up (Tart, Xcode and the Simulator, Playwright,
+PlatformIO, LM Studio, Docker, Postgres, Android, Gradle, ...) and which
+are installed here. kolo runner tools add xcode playwright adds them as
+they are; add one again with flags to change it, or edit tools.json.
+
+Tart is one of them, and kolo builds no tool in: kolo runner tools add
+tart, then kolo runner grant tart --all. Its "gateway": "tart" means
+kolo's VM gateway does the work outside the sandbox (a turn in the
+tart-lease queue, the golden image only, the run's own clone only), and
+the sandbox stays closed to ~/.tart. Adding it copies your tart-lease and
+tart-golden into kolo's config folder; add it again after you change
+them.
+
+Example, your own tool: Docker through Colima:
   kolo runner tools add docker --socket ~/.colima/default \
       --env DOCKER_HOST=unix://~/.colima/default/docker.sock \
       --host registry-1.docker.io --host auth.docker.io \
@@ -122,42 +138,97 @@ func runnerTools(a *app, args []string) error {
 		if err != nil {
 			return subHelp(a, err, helpRunnerTools)
 		}
-		var x runner.UserTool
-		if *file != "" {
+		var adds []runner.UserTool
+		custom := len(read)+len(write)+len(sockets)+len(hosts)+len(env)+len(pass) > 0 || *probe != "" || *about != "" || *note != ""
+		switch {
+		case *file != "":
 			b, err := os.ReadFile(*file)
 			if err != nil {
 				return err
 			}
+			var x runner.UserTool
 			if err := json.Unmarshal(b, &x); err != nil {
 				return fmt.Errorf("%s: %v", *file, err)
 			}
 			if len(pos) == 1 {
 				x.Name = pos[0]
 			}
-		} else {
+			adds = append(adds, x)
+		case custom:
 			if len(pos) != 1 {
-				return fmt.Errorf("kolo runner tools add NAME: name the tool")
+				return fmt.Errorf("kolo runner tools add NAME --read ...: one tool at a time")
 			}
-			x = runner.UserTool{Name: pos[0], About: *about, Note: *note, Read: read, Write: write, Sockets: sockets,
-				Hosts: hosts, Env: env, PassEnv: pass, Probe: strings.Fields(*probe)}
+			adds = append(adds, runner.UserTool{Name: pos[0], About: *about, Note: *note, Read: read, Write: write, Sockets: sockets,
+				Hosts: hosts, Env: env, PassEnv: pass, Probe: strings.Fields(*probe)})
+		default:
+			if len(pos) == 0 {
+				return fmt.Errorf("kolo runner tools add NAME: name a tool from kolo runner tools catalog, or describe your own (kolo runner tools --help)")
+			}
+			for _, n := range pos {
+				e, ok := runner.CatalogTool(n)
+				if !ok {
+					return fmt.Errorf("%s is not in the catalog for this computer (kolo runner tools catalog): describe it with --read, --write, --socket, --host or --env", n)
+				}
+				if !e.Installed(home) {
+					a.printf("Note: %s doesn't look installed here; adding it anyway.\n", n)
+				}
+				adds = append(adds, e.UserTool)
+			}
 		}
-		_, existed := t.Get(x.Name)
-		if err := t.Put(x, home); err != nil {
-			return err
+		g, _ := runner.LoadGrants(runner.GrantsPath(dir))
+		for _, x := range adds {
+			_, existed := t.Get(x.Name)
+			if err := t.Put(x, home); err != nil {
+				return err
+			}
+			if x.Gateway == "tart" {
+				from, err := runner.CopyVMHelpers(dir, home, os.Getenv("PATH"))
+				if err != nil {
+					return fmt.Errorf("tart: %v (install the tart-lease and tart-golden helpers first)", err)
+				}
+				for _, f := range from {
+					a.printf("Copied %s for the VM gateway.\n", f)
+				}
+			}
+			verb := "Added"
+			if existed {
+				verb = "Replaced"
+			}
+			a.printf("%s %s. Granted to %s.\n", verb, x.Name, grantedWords(g, x.Name))
 		}
 		if err := t.Save(path); err != nil {
 			return err
 		}
-		verb := "Added"
-		if existed {
-			verb = "Replaced"
+		var names []string
+		for _, x := range adds {
+			names = append(names, x.Name)
 		}
-		g, _ := runner.LoadGrants(runner.GrantsPath(dir))
-		a.printf("%s %s. Granted to %s.\n", verb, x.Name, grantedWords(g, x.Name))
-		if len(x.Probe) > 0 {
-			a.printf("Try it in the sandbox: kolo runner tools check %s\n", x.Name)
+		a.printf("Check one in the sandbox: kolo runner tools check %s\n", names[0])
+		a.printf("Give them to agents: kolo runner grant NAME --all (or --agent HANDLE), one tool at a time.\n")
+		return nil
+	case "catalog":
+		f := newFlags("runner tools catalog")
+		asJSON := f.Bool("json", false, "print JSON")
+		if _, err := f.parse(args[1:]); err != nil {
+			return subHelp(a, err, helpRunnerTools)
 		}
-		a.printf("Give it to agents: kolo runner grant %s --all (or --agent HANDLE).\n", x.Name)
+		cat := runner.Catalog()
+		if *asJSON {
+			b, _ := json.MarshalIndent(cat, "", "  ")
+			a.printf("%s\n", b)
+			return nil
+		}
+		for _, e := range cat {
+			state := "not installed"
+			if e.Installed(home) {
+				state = "installed"
+			}
+			if _, ok := t.Get(e.Name); ok {
+				state = "added"
+			}
+			a.printf("%-15s %-13s %s\n", e.Name, state, e.About)
+		}
+		a.printf("\nAdd: kolo runner tools add NAME [NAME ...]; then kolo runner grant NAME --all.\n")
 		return nil
 	case "remove":
 		if len(args) != 2 {
@@ -208,7 +279,7 @@ func runnerTools(a *app, args []string) error {
 		}
 		return fmt.Errorf("%s failed in the sandbox: look above for a refused path (Operation not permitted), socket or host, add it with kolo runner tools add %s ..., and check again", res.Tool, res.Tool)
 	}
-	return fmt.Errorf("kolo runner tools: list, add, remove or check (kolo runner tools --help)")
+	return fmt.Errorf("kolo runner tools: list, catalog, add, remove or check (kolo runner tools --help)")
 }
 
 func grantedWords(g *runner.Grants, name string) string {
