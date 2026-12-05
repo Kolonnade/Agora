@@ -367,6 +367,7 @@ func (r *Runner) environmentNote(ctx context.Context, run *Run, rt string) strin
 		b.WriteString("; not found: " + strings.Join(lack, ", "))
 	}
 	b.WriteString("\n")
+	b.WriteString(r.capabilityNote(run))
 	if e.Postgres {
 		b.WriteString("- Postgres: something answers on localhost:5432\n")
 	} else {

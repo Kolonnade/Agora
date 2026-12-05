@@ -96,6 +96,14 @@ type Jail struct {
 	// cross-session messaging sockets (from SessionSocketPaths), on top of
 	// the fixed ones every jail closes (0059).
 	SessionSockets []string
+	// UnixSockets are folders whose Unix sockets the CLI may connect to
+	// while the network proxy refuses other outbound traffic: a granted
+	// capability's control sockets, such as Tart's (0140).
+	UnixSockets []string
+	// Frozen are absolute globs never writable, except their times (a
+	// granted capability's golden images: tart clone touches the source's
+	// times).
+	Frozen []string
 }
 
 // sessionSocketDirs are where Claude Code keeps the Unix sockets its
@@ -207,6 +215,10 @@ func (j *Jail) Seatbelt() string {
 	for _, g := range j.NoWrite {
 		w(fmt.Sprintf(`(deny file-write* (regex #"%s"))`, globRegex(g)))
 	}
+	for _, g := range j.Frozen {
+		w(fmt.Sprintf(`(deny file-write* (regex #"%s"))`, globRegex(g)))
+		w(fmt.Sprintf(`(allow file-write-times (regex #"%s"))`, globRegex(g)))
+	}
 	for _, g := range j.Deny {
 		w(fmt.Sprintf(`(deny file-read* file-write* (regex #"%s"))`, globRegex(g)))
 	}
@@ -237,6 +249,9 @@ func (j *Jail) Seatbelt() string {
 	if j.ProxyPort > 0 {
 		w("(deny network-outbound)")
 		w(`(allow network-outbound (remote ip "localhost:*"))`)
+		for _, p := range withCanonical(j.UnixSockets) {
+			w(fmt.Sprintf(`(allow network-outbound (remote unix-socket (subpath "%s")))`, sbQuote(p)))
+		}
 	}
 	// Last, so no allow above reopens them: interactive Claude Code
 	// sessions' cross-session messaging sockets. A run must not be able to

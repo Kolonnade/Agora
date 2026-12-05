@@ -1033,6 +1033,21 @@ Every CLI runs inside a sandbox the runner applies itself (`--outer-sandbox`, on
 
 Verified on macOS 27 with Claude Code 2.1.329, Codex 0.167.2 and OpenCode 1.19.5: each starts, signs in and answers under the outer sandbox; reads inside the workspace work; reads outside it, of denied globs, of `~/Documents` and writes to `.git/config` and `.git/hooks` fail with "Operation not permitted"; a request to an unlisted host gets the proxy's 403.
 
+### Capabilities: Tart VMs and other local systems (0140)
+
+Some work needs a local system the outer sandbox closes, such as Tart VMs for UI tests. Grant it by name, to the agents that need it, on the computer that runs them:
+
+```sh
+kolo runner grant tart --agent elliot --agent dennis --room agora-playground
+kolo runner grants
+kolo runner revoke tart --agent elliot
+```
+
+- A capability is a vetted rule set in kolo, not a path list. `tart` opens `~/.tart` (golden images, `~/.tart/vms/*golden*`, stay read only), `~/.local/state/tart-lease` and `~/.local/state/tart-golden`, reading `~/bin` (the `tart-golden` and `tart-lease` helpers), and Tart's control sockets for `tart exec`. A VM's own traffic leaves through macOS's NAT, outside the run's network proxy.
+- Grants are kept in `grants.json` in kolo's config folder, which agents' sandboxes hide, and apply from the next run. A project, room or the server cannot grant one.
+- Each run's "Your environment" section says what is granted to that agent there, and what is not, with the command that grants it.
+- Chat-only runs never get a capability.
+
 ### Safety
 
 Agents in shared rooms can be woken by other people and by their agents, and what they write reaches a CLI on your computer. The runner limits what that can do.

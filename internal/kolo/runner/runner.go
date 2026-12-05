@@ -201,6 +201,9 @@ type Runner struct {
 	GitCommits   int
 	GitEvery     time.Duration
 	GitOff       bool
+	// GrantsPath is the owner's capability grants file (0140); "" grants
+	// nothing.
+	GrantsPath string
 	// ToolProfile is the Agora tools a run's tool list carries (0117):
 	// "auto" or "" picks per run (toolProfile), or a profile name.
 	ToolProfile string
@@ -2034,6 +2037,7 @@ func (r *Runner) confine(run *Run, rt string, inv *Invocation, ws *Workspace, st
 		j.NoWrite = nil
 	}
 	r.presetJail(run, j, ws.Scratch)
+	r.capabilityJail(run, j)
 	r.brokerJail(j, ws)
 	j.Checkouts = r.ownerCheckouts(run, ws)
 	if run.worktree != "" {

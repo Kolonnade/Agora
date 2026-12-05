@@ -1,0 +1,249 @@
+package runner
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+)
+
+// Capabilities (0140) open the outer sandbox for one local system, such as
+// Tart VMs, to the agents (and optionally rooms) the owner names. A
+// capability is a vetted rule set written here, not a free-form path list:
+// the owner grants it by name on their own computer, and nothing a
+// project, a room or the server says can grant one. Grants live in kolo's
+// config folder (grants.json), which the sandbox closes to every run, and
+// are read again for each run, so a grant or revoke applies to the next
+// run without a restart.
+
+// capability is one local system's sandbox rules.
+type capability struct {
+	// About is one line for the owner and the agent.
+	About string
+	// RO and RW are paths relative to the home folder.
+	RO, RW []string
+	// Sockets are home-relative folders whose Unix sockets the run may
+	// connect to (with the network proxy on, all others stay refused).
+	Sockets []string
+	// Frozen are home-relative globs never writable but for their times
+	// (golden images).
+	Frozen []string
+	// Probe is a command that shows the capability works, for doctor and
+	// task preflight (0141).
+	Probe []string
+	// Note is said to the agent in its environment section.
+	Note string
+}
+
+var capabilities = map[string]capability{
+	// Tart: clone, run, exec, stop and delete macOS and Linux VMs, through
+	// the host's tart-golden and tart-lease helpers. Golden images stay
+	// read only; a VM's own traffic leaves through macOS's NAT, outside the
+	// run's network proxy.
+	"tart": {
+		About:   "Tart VMs: clone the golden image, run, tart exec, stop and delete clones (UI tests in a VM)",
+		RO:      []string{"bin"},
+		RW:      []string{".tart", ".local/state/tart-lease", ".local/state/tart-golden"},
+		Sockets: []string{".tart"},
+		Frozen:  []string{".tart/vms/*golden*", ".tart/vms/*golden*/**"},
+		Probe:   []string{"tart", "list"},
+		Note: "Tart VMs: you may clone the golden image (`tart-golden require`), wait for a slot with `tart-lease acquire`, " +
+			"then `tart clone/run/exec/stop/delete` your own clones. Name clones after your project and delete them when done; " +
+			"golden images are read only. A VM's own network is not limited by your sandbox.",
+	},
+}
+
+// CapabilityNames are the capabilities kolo knows, sorted.
+func CapabilityNames() []string {
+	var out []string
+	for n := range capabilities {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// CapabilityAbout describes a capability in one line ("" if unknown).
+func CapabilityAbout(name string) string { return capabilities[name].About }
+
+// Grant is one capability given to agents, and optionally only in rooms.
+type Grant struct {
+	Capability string   `json:"capability"`
+	Agents     []string `json:"agents"`
+	// Rooms limits the grant to these rooms (slugs); empty is every room.
+	Rooms []string `json:"rooms,omitempty"`
+}
+
+// Grants is the grants file.
+type Grants struct {
+	Grants []Grant `json:"grants"`
+}
+
+// GrantsPath is the grants file in kolo's config folder.
+func GrantsPath(configDir string) string { return filepath.Join(configDir, "grants.json") }
+
+// LoadGrants reads the grants file; a missing file has no grants.
+func LoadGrants(path string) (*Grants, error) {
+	g := &Grants{}
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return g, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(b, g); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return g, nil
+}
+
+// Save writes the grants file (0600).
+func (g *Grants) Save(path string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(g, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(b, '\n'), 0o600)
+}
+
+func normHandle(h string) string { return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(h), "@")) }
+
+// Grant gives a capability to agents, in rooms (none: every room). A
+// grant for the same capability and rooms gains the agents.
+func (g *Grants) Grant(capName string, agents, rooms []string) error {
+	if _, ok := capabilities[capName]; !ok {
+		return fmt.Errorf("unknown capability %q (have %s)", capName, strings.Join(CapabilityNames(), ", "))
+	}
+	if len(agents) == 0 {
+		return errors.New("name at least one agent (--agent)")
+	}
+	for i := range agents {
+		agents[i] = normHandle(agents[i])
+	}
+	for i := range rooms {
+		rooms[i] = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(rooms[i])), "#")
+	}
+	sort.Strings(rooms)
+	for i := range g.Grants {
+		x := &g.Grants[i]
+		if x.Capability == capName && slices.Equal(x.Rooms, rooms) {
+			x.Agents = append(x.Agents, agents...)
+			sort.Strings(x.Agents)
+			x.Agents = slices.Compact(x.Agents)
+			return nil
+		}
+	}
+	sort.Strings(agents)
+	g.Grants = append(g.Grants, Grant{Capability: capName, Agents: slices.Compact(agents), Rooms: rooms})
+	return nil
+}
+
+// Revoke takes a capability from agents (none: from everyone). It
+// reports whether anything changed.
+func (g *Grants) Revoke(capName string, agents []string) bool {
+	changed := false
+	var keep []Grant
+	for _, x := range g.Grants {
+		if x.Capability != capName {
+			keep = append(keep, x)
+			continue
+		}
+		if len(agents) == 0 {
+			changed = true
+			continue
+		}
+		n := len(x.Agents)
+		x.Agents = slices.DeleteFunc(x.Agents, func(a string) bool {
+			return slices.ContainsFunc(agents, func(b string) bool { return normHandle(b) == a })
+		})
+		changed = changed || len(x.Agents) != n
+		if len(x.Agents) > 0 {
+			keep = append(keep, x)
+		}
+	}
+	g.Grants = keep
+	return changed
+}
+
+// For are the capabilities an agent has in a room, sorted.
+func (g *Grants) For(agent, room string) []string {
+	agent, room = normHandle(agent), strings.ToLower(room)
+	var out []string
+	for _, x := range g.Grants {
+		if _, ok := capabilities[x.Capability]; !ok || !slices.Contains(x.Agents, agent) {
+			continue
+		}
+		if len(x.Rooms) > 0 && !slices.Contains(x.Rooms, room) {
+			continue
+		}
+		out = append(out, x.Capability)
+	}
+	sort.Strings(out)
+	return slices.Compact(out)
+}
+
+// capabilitiesFor are the capabilities a run has: granted to its agent in
+// its room, for runs with a shell, by the owner's grants file.
+func (r *Runner) capabilitiesFor(run *Run) []string {
+	if r.GrantsPath == "" || run.access() == AccessChat {
+		return nil
+	}
+	g, err := LoadGrants(r.GrantsPath)
+	if err != nil {
+		r.logf("grants: %v", err)
+		return nil
+	}
+	return g.For(run.Agent.Handle, run.Room.Slug)
+}
+
+// capabilityJail opens the sandbox for the run's capabilities.
+func (r *Runner) capabilityJail(run *Run, j *Jail) {
+	for _, n := range r.capabilitiesFor(run) {
+		c := capabilities[n]
+		for _, p := range c.RO {
+			j.RO = append(j.RO, filepath.Join(r.Home, p))
+		}
+		for _, p := range c.RW {
+			abs := filepath.Join(r.Home, p)
+			_ = os.MkdirAll(abs, 0o755)
+			j.RW = append(j.RW, abs)
+		}
+		for _, p := range c.Sockets {
+			j.UnixSockets = append(j.UnixSockets, filepath.Join(r.Home, p))
+		}
+		for _, p := range c.Frozen {
+			j.Frozen = append(j.Frozen, filepath.Join(r.Home, p))
+		}
+	}
+}
+
+// capabilityNote is the environment line for the run's capabilities.
+func (r *Runner) capabilityNote(run *Run) string {
+	if r.GrantsPath == "" || run.access() == AccessChat {
+		return ""
+	}
+	have := r.capabilitiesFor(run)
+	var b strings.Builder
+	for _, n := range have {
+		fmt.Fprintf(&b, "- Granted by your owner: %s\n", capabilities[n].Note)
+	}
+	var lack []string
+	for _, n := range CapabilityNames() {
+		if !slices.Contains(have, n) {
+			lack = append(lack, n)
+		}
+	}
+	if len(lack) > 0 {
+		fmt.Fprintf(&b, "- Not granted to you here: %s. If a task needs one, don't try it: set the task blocked with needs_human and the reason, "+
+			"and say your owner can run `kolo runner grant <name> --agent %s`.\n", strings.Join(lack, ", "), run.Agent.Handle)
+	}
+	return b.String()
+}
