@@ -50,6 +50,16 @@ func (g *authGate) hold(until time.Time) {
 	g.mu.Unlock()
 }
 
+// closedFor is how long the gate stays closed from now (0 when open).
+func (g *authGate) closedFor() time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if d := time.Until(g.until); d > 0 {
+		return d
+	}
+	return 0
+}
+
 func (g *authGate) clear() {
 	g.mu.Lock()
 	g.until = time.Time{}

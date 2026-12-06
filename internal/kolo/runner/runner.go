@@ -1419,6 +1419,9 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		if rt == Claude {
 			// Claude sign-in is failing for another run here (0159): wait
 			// with it rather than fail the same way.
+			if d := r.auth.closedFor(); d > 0 && run.steps != nil {
+				run.steps.Push(Step{Text: fmt.Sprintf("Waiting for Claude to answer again (another run here is retrying); next try in %s", d.Round(time.Second)), At: time.Now()})
+			}
 			if d := r.auth.wait(ctx); d >= time.Second && ctx.Err() == nil {
 				r.logf("run %s: waited %s for Claude sign-in to work again", short(run.ID), d.Round(time.Second))
 			}

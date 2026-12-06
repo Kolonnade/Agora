@@ -78,7 +78,13 @@ echo '{"type":"result","is_error":false,"result":"ok","session_id":"sess-7"}'`)
 // runs wait for it.
 func TestAuthGate(t *testing.T) {
 	var g authGate
+	if g.closedFor() != 0 {
+		t.Error("a new gate is closed")
+	}
 	g.hold(time.Now().Add(50 * time.Millisecond))
+	if g.closedFor() <= 0 {
+		t.Error("held gate reads open")
+	}
 	if d := g.wait(t.Context()); d < 40*time.Millisecond {
 		t.Errorf("didn't wait: %s", d)
 	}
