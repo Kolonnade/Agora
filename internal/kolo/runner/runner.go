@@ -241,6 +241,7 @@ type Runner struct {
 	inflight   map[string]RunInfo
 	notifyMu   sync.Mutex
 	mu         sync.Mutex
+	auth       authGate // Claude sign-in pause (0159)
 	agentMu    map[string]*sync.Mutex
 	agents     string // last reported served agents, for logging changes
 	// ownAgents are the ids of the agents this runner serves: the owner's.
@@ -1413,7 +1414,18 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	usage := &Usage{Runtime: rt}
 	run.usage = usage
 	cliStart := time.Now()
+	authTries := 0
 	for attempt := 0; ; attempt++ {
+		if rt == Claude {
+			// Claude sign-in is failing for another run here (0159): wait
+			// with it rather than fail the same way.
+			if d := r.auth.wait(ctx); d >= time.Second && ctx.Err() == nil {
+				r.logf("run %s: waited %s for Claude sign-in to work again", short(run.ID), d.Round(time.Second))
+			}
+			if ctx.Err() != nil {
+				return nil, context.Cause(ctx)
+			}
+		}
 		last := int64(0)
 		if resumed {
 			last = sess.LastSeq
@@ -1492,7 +1504,23 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 			return nil, fmt.Errorf("%s timed out after %s", rt, r.Timeout)
 		}
 		if err == nil && res.Err == "" && runErr == nil {
+			if rt == Claude {
+				r.auth.clear()
+			}
 			break
+		}
+		if why := describe(runErr, err, res.Err, stderr); authFailure(rt, why) {
+			// A sign-in failure (0159) says nothing about the session or the
+			// work: keep the session, pause and try again.
+			ok, health := r.authWait(ctx, run, authTries, why)
+			authTries++
+			if ok {
+				continue
+			}
+			if ctx.Err() != nil {
+				return nil, context.Cause(ctx)
+			}
+			return nil, fmt.Errorf("Claude sign-in failed %d times over %s (%s): %s", authTries, totalWait(AuthRetryWaits), health, why)
 		}
 		if resumed && attempt == 0 {
 			// The saved session may be gone or broken: start a new one.

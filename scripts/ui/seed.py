@@ -62,10 +62,33 @@ def main():
     s, v, _ = e2e.api(b, "POST", "/api/v1/keys", {"label": f"runner-{run}", "preset": "runner"})
     if s != 201:
         sys.exit(f"runner key not created: {s} {v}")
+    runner_secret = v["secret"]
     s, v, _ = e2e.api(b, "POST", "/api/v1/runner/heartbeat", {"name": f"uibox-{run}", "hostname": f"uibox-{run}.lan", "version": "kolo ui",
-                                                            "runtimes": {"claude": {"version": "2"}}}, key=v["secret"])
+                                                            "runtimes": {"claude": {"version": "2"}}}, key=runner_secret)
     if s != 200:
         sys.exit(f"runner heartbeat: {s} {v}")
+    # A failed run (0159): its status entry is dismissed and must stay
+    # dismissed after a reload.
+    s, v, _ = e2e.api(b, "POST", "/api/v1/rooms", {"name": f"Alerts {run}"})
+    if s != 201:
+        sys.exit(f"alerts room not created: {s} {v}")
+    alerts_room = {"name": f"Alerts {run}", "slug": v["room"]["slug"]}
+    agent = f"failer{run}"
+    s, v, _ = e2e.api(b, "POST", "/api/v1/agents", {"handle": agent, "name": "Failer", "runtime": "claude", "mention_policy": "room"})
+    if s != 201:
+        sys.exit(f"agent not created: {s} {v}")
+    s, v, _ = e2e.api(b, "POST", f"/api/v1/rooms/{alerts_room['slug']}/members", {"member": agent})
+    if s != 200:
+        sys.exit(f"agent not added: {s} {v}")
+    s, v, _ = e2e.api(b, "POST", f"/api/v1/rooms/{alerts_room['slug']}/messages", {"body": f"@{agent} fail please"})
+    if s != 201:
+        sys.exit(f"mention not posted: {s} {v}")
+    s, v, _ = e2e.api(b, "POST", "/api/v1/runner/claim", {"wait": 0}, key=runner_secret)
+    if s != 200:
+        sys.exit(f"run not claimed: {s} {v}")
+    s, v, _ = e2e.api(b, "POST", f"/api/v1/runner/runs/{v['run']['id']}/finish", {"status": "failed", "error": "claude failed: seeded failure"}, key=runner_secret)
+    if s not in (200, 204):
+        sys.exit(f"run not finished: {s} {v}")
     json.dump({
         "email": email,
         "password": password,
@@ -75,6 +98,7 @@ def main():
         "member": others["member"],
         "outsider": others["outsider"],
         "runner": f"uibox-{run}",
+        "alerts_room": alerts_room,
     }, sys.stdout)
     print()
 

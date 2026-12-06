@@ -491,9 +491,9 @@ func TestRunnerNoReply(t *testing.T) {
 }
 
 func TestRunnerFailure(t *testing.T) {
-	s := newSetup(t, Claude, `echo "boom: not logged in" >&2; exit 1`)
+	s := newSetup(t, Claude, `echo "boom: disk full" >&2; exit 1`)
 	fin := s.runOne(t, sampleRun())
-	if fin["status"] != "failed" || !strings.Contains(fmt.Sprint(fin["error"]), "not logged in") {
+	if fin["status"] != "failed" || !strings.Contains(fmt.Sprint(fin["error"]), "disk full") {
 		t.Errorf("finish %v", fin)
 	}
 	p := s.f.posts()

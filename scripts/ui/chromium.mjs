@@ -1183,6 +1183,18 @@ try {
     await shot('desktop-run-stopped');
   }
 
+  // ---- a dismissed failure stays dismissed (0159) ---------------------------
+  console.log('desktop: a failed run\'s alert, dismissed, stays dismissed after a reload');
+  const ALERTS = seed.alerts_room;
+  const failedRow = `[data-agent-work] .status-entry.is-failed`;
+  await go(`/r/${ALERTS.slug}`);
+  check(await waitFor(`!!document.querySelector(${JSON.stringify(failedRow)})`, 8000), 'the room shows the failed run', await ev(`(document.querySelector('[data-agent-work]') || {}).outerHTML`));
+  await press(`${failedRow} .status-dismiss`);
+  check(await waitFor(`!document.querySelector(${JSON.stringify(failedRow)})`, 3000), 'Dismiss hides it', null);
+  await go(`/r/${ALERTS.slug}`);
+  await sleep(1500);
+  check(!(await ev(`!!document.querySelector(${JSON.stringify(failedRow)})`)), 'after a reload it is still dismissed', null);
+
   // ---- floors and the room picker (0099, 0122) -----------------------------
   console.log('desktop: the room picker: floors are headings, the floor follows the room, Waiting elsewhere, Alt+arrows, Move to floor…, Basement, animations');
   // modifiers: Alt 1, Ctrl 2, Meta 4, Shift 8.

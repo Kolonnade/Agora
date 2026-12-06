@@ -3227,7 +3227,43 @@
   var expandedStatus = {};
   var stoppingRuns = {};
   var stopErrors = {};
-  var dismissedStatus = {};
+  // Dismissed status entries (0159) are kept in localStorage, so a
+  // dismissed failure stays dismissed through reloads and reconnects; only
+  // an entry that becomes active again shows once more. Kept for 2 days
+  // (the server keeps settled entries for 1).
+  var dismissKey = 'agora.dismissedStatus';
+  function dismissStore() { try { return window.localStorage || null; } catch (e) { return null; } }
+  var dismissedStatus = (function () {
+    var st = dismissStore(), out = {}, now = Date.now();
+    if (!st) { return out; }
+    try {
+      var saved = JSON.parse(st.getItem(dismissKey) || '{}');
+      for (var k in saved) {
+        if (Object.prototype.hasOwnProperty.call(saved, k) && typeof saved[k] === 'number' && now - saved[k] < 2 * 86400000) { out[k] = saved[k]; }
+      }
+    } catch (e) {}
+    return out;
+  })();
+  function saveDismissed() {
+    var st = dismissStore();
+    if (!st) { return; }
+    try { st.setItem(dismissKey, JSON.stringify(dismissedStatus)); } catch (e) {}
+  }
+  // supersededStatus: a settled entry is hidden once the same agent has a
+  // later entry in the same room or thread: its failure is history.
+  function supersededStatus(entry) {
+    if (!entry || entry.state === 'running' || entry.state === 'queued') { return false; }
+    var who = entry.subject && entry.subject.id;
+    if (!who) { return false; }
+    var later = false;
+    each(statusOrder, function (k) {
+      var o = statusEntries[k];
+      if (!o || o.id === entry.id || !o.subject || o.subject.id !== who) { return; }
+      if ((o.thread_id || '') !== (entry.thread_id || '')) { return; }
+      if ((o.created_at || '') > (entry.created_at || '')) { later = true; }
+    });
+    return later;
+  }
   var statusTick = null;
 
   function formatElapsed(ms) {
@@ -3439,7 +3475,8 @@
       dismiss.setAttribute('aria-label', 'Dismiss status');
       dismiss.textContent = '\u00d7';
       on(dismiss, 'click', function () {
-        dismissedStatus[entry.id] = true;
+        dismissedStatus[entry.id] = Date.now();
+        saveDismissed();
         renderStatus();
       });
       actions.appendChild(dismiss);
@@ -3495,7 +3532,7 @@
       var n = 0;
       each(statusOrder, function (id) {
         var entry = statusEntries[id];
-        if (!entry || dismissedStatus[id]) { return; }
+        if (!entry || dismissedStatus[id] || supersededStatus(entry)) { return; }
         if (spec[1]) {
           // The room shows every entry except those shown in the open thread panel.
           if (entry.thread_id && entry.thread_id === threadID && threadWork) { return; }
@@ -3531,7 +3568,10 @@
     }
     if (data.action === 'upsert' && data.entry && data.entry.id) {
       var e = data.entry;
-      delete dismissedStatus[e.id];
+      if (dismissedStatus[e.id] && (e.state === 'running' || e.state === 'queued')) {
+        delete dismissedStatus[e.id];
+        saveDismissed();
+      }
       if (e.run_id && e.state !== 'running' && e.state !== 'queued') { delete stopErrors[e.run_id]; }
       statusEntries[e.id] = e;
       if (statusOrder.indexOf(e.id) === -1) { statusOrder.push(e.id); }
