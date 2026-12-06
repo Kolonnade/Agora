@@ -71,6 +71,11 @@ type Runner struct {
 	// runners from cmd_runner default to DefaultSessionTurns and
 	// DefaultSessionChars.
 	SessionTurns, SessionChars int
+	// SessionContext bounds a resumed session by its measured context
+	// (0160): once the last run ended with at least this many tokens in
+	// context, the next run starts fresh. 0 means no limit; cmd_runner
+	// defaults to DefaultSessionContext.
+	SessionContext int64
 	// Dir is the runner's directory (default ~/.local/share/agora-runner).
 	Dir      string
 	Detector *Detector
@@ -1475,6 +1480,10 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		u := res.Usage
 		if u == nil && liveUsage != nil {
 			u = liveUsage.Usage()
+		} else if u != nil && liveUsage != nil {
+			if lu := liveUsage.Usage(); lu != nil {
+				u.Context = lu.Context
+			}
 		}
 		if u != nil {
 			switch rt {
@@ -1544,6 +1553,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 			next.Turns, next.Chars, next.Seen = sess.Turns+1, sess.Chars+len(prompt.User)+len(res.Text), sess.Seen
 		}
 		next.Seen = addSeen(next.Seen, run)
+		next.Context = usage.Context
 		if err := r.state.Put(agentKey, roomKey, next); err != nil {
 			r.logf("run %s: saving session: %v", short(run.ID), err)
 		}
@@ -2285,8 +2295,9 @@ func listShort(paths []string, base string, n int) string {
 
 // Defaults for kolo runner's --session-turns and --session-chars.
 const (
-	DefaultSessionTurns = 20
-	DefaultSessionChars = 200000
+	DefaultSessionTurns   = 20
+	DefaultSessionChars   = 200000
+	DefaultSessionContext = 100000
 )
 
 // sessionFull says why a saved session should not be resumed: it reached
@@ -2297,6 +2308,8 @@ func (r *Runner) sessionFull(s Session) string {
 		return fmt.Sprintf("has had %d turns (the limit is %d)", s.Turns, r.SessionTurns)
 	case r.SessionChars > 0 && s.Chars >= r.SessionChars:
 		return fmt.Sprintf("has reached %d characters of prompts and replies (the limit is %d)", s.Chars, r.SessionChars)
+	case r.SessionContext > 0 && s.Context >= r.SessionContext:
+		return fmt.Sprintf("holds %d tokens of context (the limit is %d)", s.Context, r.SessionContext)
 	}
 	return ""
 }

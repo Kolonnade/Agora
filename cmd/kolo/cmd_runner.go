@@ -27,7 +27,7 @@ const helpRunner = `usage: kolo runner [--profile name] [--name NAME] [--notes T
                    [--budget 60m] [--agent-budget HANDLE=DURATION ...] [--stall 15m] [--timeout 3h]
                    [--drain-timeout DURATION] [--dir DIR]
                    [--runtime claude,codex,opencode]
-                   [--session-turns 20] [--session-chars 200000]
+                   [--session-turns 20] [--session-chars 200000] [--session-context 100000]
                    [--file-limit 25] [--files-limit 100] [--task-files-limit 500]
                    [--env NAME ...] [--pass-env NAME ...]
                    [--agent-env HANDLE=NAME[=VALUE],... ...] [--agent-secret-env HANDLE=NAME,... ...]
@@ -229,7 +229,9 @@ it retries with backoff up to a minute apart, so it rides out restarts.
 
 A session (per task, or per agent and room) is replaced by a fresh one
 after --session-turns turns (default 20) or once its prompts and replies
-reach --session-chars characters (default 200000); the fresh session
+reach --session-chars characters (default 200000), or once a Claude
+session ends a run holding --session-context tokens of context (default
+100000; what the agent read during the run counts too); the fresh session
 starts with the task and its thread, or the room's pinned notes and the
 messages System 1 chose, so nothing lasting is lost.
 
@@ -264,6 +266,7 @@ type runnerOpts struct {
 	budget, stall                               *string
 	agentBudget                                 list
 	concurrency, sessTurns, sessChars           *int
+	sessContext                                 *int
 	fileLimit, filesLimit, taskFilesLimit       *int
 	noFullFromOthers, unsandboxed, codexNet     *bool
 	outer, launchd, systemd                     *bool
@@ -303,6 +306,7 @@ func newRunnerFlags() (*flags, *runnerOpts) {
 	o.stall = f.String("stall", "15m", "stop a run that shows no progress (no CLI output, no report_progress) for this long")
 	o.drainTimeout = f.String("drain-timeout", "", "on reload, stop the old worker's runs still going after this long (default: --timeout)")
 	o.sessTurns = f.Int("session-turns", runner.DefaultSessionTurns, "start a fresh CLI session for an agent in a room after this many turns (0: never)")
+	o.sessContext = f.Int("session-context", runner.DefaultSessionContext, "start a fresh CLI session once one ends a run holding this many tokens of context (Claude Code; 0: never)")
 	o.sessChars = f.Int("session-chars", runner.DefaultSessionChars, "start a fresh CLI session once the prompts and replies of one have reached this many characters (0: never)")
 	o.fileLimit = f.Int("file-limit", runner.DefaultFileLimit>>20, "download room files up to this many MB into a run's files folder")
 	o.filesLimit = f.Int("files-limit", runner.DefaultFilesLimit>>20, "download at most this many MB of room files per run")
@@ -378,8 +382,8 @@ func (o *runnerOpts) check() error {
 	if n := utf8.RuneCountInString(strings.TrimSpace(*o.notes)); n > runner.MaxNotes {
 		return usagef("--notes is %d characters; at most %d", n, runner.MaxNotes)
 	}
-	if *o.sessTurns < 0 || *o.sessChars < 0 {
-		return usagef("--session-turns and --session-chars can't be negative")
+	if *o.sessTurns < 0 || *o.sessChars < 0 || *o.sessContext < 0 {
+		return usagef("--session-turns, --session-chars and --session-context can't be negative")
 	}
 	if *o.fileLimit < 1 || *o.filesLimit < 1 || *o.taskFilesLimit < 1 {
 		return usagef("--file-limit, --files-limit and --task-files-limit must be at least 1 (MB)")
@@ -674,6 +678,7 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 		DrainTimeout:   o.drainTo,
 		SessionTurns:   *o.sessTurns,
 		SessionChars:   *o.sessChars,
+		SessionContext: int64(*o.sessContext),
 		FileLimit:      int64(*o.fileLimit) << 20,
 		FilesLimit:     int64(*o.filesLimit) << 20,
 		TaskFilesLimit: int64(*o.taskFilesLimit) << 20,

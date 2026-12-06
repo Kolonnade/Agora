@@ -68,6 +68,12 @@ type Usage struct {
 	// DurationMS is how long the CLI ran, attempts included.
 	DurationMS int64 `json:"duration_ms,omitempty"`
 
+	// Context is the session's context at the end of the run, in tokens:
+	// the last model call's input (cache reads and writes included) and
+	// output, which the next turn reads again (0160). 0: not known. Kept in
+	// the runner only (the server refuses fields it doesn't know).
+	Context int64 `json:"-"`
+
 	// Internal: how the CLI was signed in, for CostKind.
 	apiKeySource string
 	sawInit      bool
@@ -111,6 +117,9 @@ func (u *Usage) add(o *Usage) {
 	}
 	if o.Model != "" {
 		u.Model = o.Model
+	}
+	if o.Context > 0 {
+		u.Context = o.Context
 	}
 	if o.CostKind != "" && (u.CostKind == "" || u.CostKind == CostUnknown) {
 		u.CostKind = o.CostKind
@@ -307,6 +316,10 @@ func (c *claudeLiveUsage) Usage() *Usage {
 		u.ReasoningTokens += mu.reasoning
 		u.CacheReadTokens += mu.cacheRead
 		u.CacheWriteTokens += mu.cacheWrite
+	}
+	if n := len(c.order); n > 0 {
+		last := c.msgs[c.order[n-1]]
+		u.Context = last.input + last.cacheRead + last.cacheWrite + last.output
 	}
 	u.CostKind = claudeCostKind(u)
 	if u.empty() && u.ToolCalls == 0 {

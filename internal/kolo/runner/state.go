@@ -29,6 +29,10 @@ type Session struct {
 	// runner's limits a fresh session starts.
 	Turns int `json:"turns,omitempty"`
 	Chars int `json:"chars,omitempty"`
+	// Context is the session's context in tokens when its last run ended
+	// (0160): resuming re-reads all of it on every model call, so past the
+	// runner's SessionContext the next run starts fresh. 0: not known.
+	Context int64 `json:"context,omitempty"`
 	// Seen are the ids of the messages quoted to the session (newest
 	// last). With selected context, an older message can matter later, so
 	// what the session has is tracked by id; nil (a session saved before
