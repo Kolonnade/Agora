@@ -2904,6 +2904,24 @@
   }
   each($$('[data-composer]'), setupComposer);
 
+  // A room opens ready to type (0161): its message box (the thread's reply
+  // box when a thread page opens) takes the focus, the cursor after any
+  // draft. Only with a mouse or trackpad: on a phone, focus would raise the
+  // keyboard over the room. Nothing else focused keeps its focus.
+  (function focusComposer() {
+    if (pageKind !== 'chat') { return; }
+    var fine = false;
+    try { fine = window.matchMedia('(hover: hover) and (pointer: fine)').matches; } catch (e) {}
+    if (!fine) { return; }
+    var ae = d.activeElement;
+    if (ae && ae !== d.body && ae !== d.documentElement) { return; }
+    var ta = $('#thread-input') || $('#composer-input');
+    if (!ta || ta.disabled) { return; }
+    try { ta.focus({ preventScroll: true }); } catch (e) { ta.focus(); }
+    var n = ta.value.length;
+    try { ta.setSelectionRange(n, n); } catch (e) {}
+  })();
+
   // ── sidebar counts ─────────────────────────────────────────────────────
   function roomLink(id) { return $('.room-list a[data-room-id="' + id + '"]'); }
 

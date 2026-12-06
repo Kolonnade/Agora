@@ -1194,6 +1194,8 @@ try {
   await go(`/r/${ALERTS.slug}`);
   await sleep(1500);
   check(!(await ev(`!!document.querySelector(${JSON.stringify(failedRow)})`)), 'after a reload it is still dismissed', null);
+  // (0161) A room opens with its message box focused, ready to type.
+  check(await waitFor(`document.activeElement && document.activeElement.id === 'composer-input'`, 3000), 'the room opens with the message box focused', await ev('document.activeElement && (document.activeElement.id || document.activeElement.tagName)'));
 
   // ---- floors and the room picker (0099, 0122) -----------------------------
   console.log('desktop: the room picker: floors are headings, the floor follows the room, Waiting elsewhere, Alt+arrows, Move to floor…, Basement, animations');
@@ -1396,6 +1398,7 @@ try {
   // The ☰ button's dot (0122): a mention waits in another room.
   check(await mention(`for the phone ${stamp}`) === 201, `phone: a mention waits in #${SHARE.slug}`, null);
   await go(`/r/${QUIET.slug}`);
+  check(await ev(`!document.activeElement || document.activeElement.id !== 'composer-input'`), 'on a phone the message box is not focused, so the keyboard stays down (0161)', await ev('document.activeElement && (document.activeElement.id || document.activeElement.tagName)'));
   const dot = await ev(`(() => { const d = document.querySelector('.room-head [data-menu-dot]'); if (!d) return null; const r = d.getBoundingClientRect(); return { hidden: d.hidden, mention: d.classList.contains('is-mention'), w: r.width }; })()`);
   check(!!dot && !dot.hidden && dot.mention && dot.w > 0, 'phone: a dot on ☰ says a mention waits in another room', dot);
   // The room picker on a phone (0122): tapping the room's title opens it
