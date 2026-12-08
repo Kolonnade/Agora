@@ -50,6 +50,11 @@ func (r *Runner) runClient(run *Run) *client.Client {
 
 // serveMCP starts the run's local MCP server.
 func (r *Runner) serveMCP(ctx context.Context, run *Run, files *runFiles) (*localMCP, error) {
+	// A restricted schedule's run (0162) starts as a run that has read a
+	// connected server's content: the same narrowed network and tools.
+	if v := run.Trigger.Via; v != nil && v.Restricted {
+		run.markUntrusted()
+	}
 	c := r.runClient(run)
 	// A report_progress call Agora took counts as progress (0064).
 	caller := progressCaller{Caller: c.Caller(), live: run.live}

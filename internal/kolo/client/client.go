@@ -272,6 +272,8 @@ type Author struct {
 // Via is the key a message was posted with.
 type Via struct {
 	Label string `json:"label"`
+	// Restricted: a restricted schedule's request (0162).
+	Restricted bool `json:"restricted,omitempty"`
 }
 
 // Asset is a stored file.

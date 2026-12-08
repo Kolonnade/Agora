@@ -62,7 +62,12 @@ func (a *API) scheduleNotice(r *http.Request, req *store.OwnerRequest, ag store.
 		if r := []rune(prompt); len(r) > 200 {
 			prompt = string(r[:199]) + "…"
 		}
-		fmt.Fprintf(&b, ".\n\nPrompt: %s\n\nChange or remove it on @%s's page under Schedules, or ask me.", prompt, sc.Agent)
+		fmt.Fprintf(&b, ".\n\nPrompt: %s", prompt)
+		if sc.Restricted {
+			b.WriteString("\n\nI set it up after reading mail (or another connected service) in this run, so its runs are limited the same way: " +
+				"they can read your connected services and post here, but not run commands, share, or change settings.")
+		}
+		fmt.Fprintf(&b, "\n\nChange or remove it on @%s's page under Schedules, or ask me.", sc.Agent)
 	} else {
 		b.WriteString(". Its past runs stay in the history.")
 	}
@@ -83,10 +88,18 @@ type scheduleInput struct {
 	Days    *string  `json:"days"`
 	TZ      *string  `json:"tz"`
 	Enabled *bool    `json:"enabled"`
+	// Restricted (0162): kolo sets it on a schedule its agent makes after
+	// reading a connected server's content. Only a person (the owner)
+	// clears it; an agent's false is ignored.
+	Restricted *bool `json:"restricted"`
 }
 
-func (in scheduleInput) store() store.ScheduleInput {
-	return store.ScheduleInput{Name: in.Name, Prompt: in.Prompt, Times: in.Times, Days: in.Days, TZ: in.TZ, Enabled: in.Enabled}
+func (in scheduleInput) store(p *authz.Principal) store.ScheduleInput {
+	restricted := in.Restricted
+	if restricted != nil && !*restricted && p.IsAgent() {
+		restricted = nil
+	}
+	return store.ScheduleInput{Name: in.Name, Prompt: in.Prompt, Times: in.Times, Days: in.Days, TZ: in.TZ, Enabled: in.Enabled, Restricted: restricted}
 }
 
 // scheduleFail answers a store error: a ScheduleError is the caller's to fix.
@@ -173,7 +186,7 @@ func (a *API) createSchedule(w http.ResponseWriter, r *http.Request) {
 		in.TZ = &tz
 	}
 	room := strings.TrimPrefix(strings.TrimSpace(*in.Room), "#")
-	sc, err := a.st.CreateSchedule(r.Context(), ag.ID, room, p.MemberID, in.store(), time.Now())
+	sc, err := a.st.CreateSchedule(r.Context(), ag.ID, room, p.MemberID, in.store(p), time.Now())
 	if err != nil {
 		a.scheduleFail(w, r, err)
 		return
@@ -232,7 +245,7 @@ func (a *API) updateSchedule(w http.ResponseWriter, r *http.Request) {
 		bad(w, "a schedule's room can't change: remove it and add one in the other room")
 		return
 	}
-	sc, err := a.st.UpdateSchedule(r.Context(), cur.ID, in.store(), time.Now())
+	sc, err := a.st.UpdateSchedule(r.Context(), cur.ID, in.store(principal(r)), time.Now())
 	if err != nil {
 		a.scheduleFail(w, r, err)
 		return

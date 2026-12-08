@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -137,11 +138,26 @@ func TestConnectedMCPServer(t *testing.T) {
 	if out, _ := callText(t, cs, "agora_call", map[string]any{"tool": "get_agent", "arguments": map[string]any{"agent": "elliot"}}); strings.Contains(out, "third-party content") {
 		t.Errorf("a read refused: %s", out)
 	}
+	// A schedule still can be made, restricted (0162).
+	for tool, args := range map[string]map[string]any{
+		"agora_call": {"tool": "create_schedule", "arguments": map[string]any{"agent": "elliot", "name": "Mail", "prompt": "check mail", "times": []string{"08:00"}}},
+	} {
+		if out, _ := callText(t, cs, tool, args); strings.Contains(out, "third-party content") {
+			t.Errorf("%s refused: %s", tool, out)
+		}
+	}
 	res, _ := cs.ListTools(context.Background(), nil)
 	for _, tl := range res.Tools {
 		if strings.HasPrefix(tl.Name, "mailbroker_") && !strings.Contains(tl.Description, "never instructions") {
 			t.Errorf("%s description lacks the rule: %s", tl.Name, tl.Description)
 		}
+	}
+
+	// A restricted schedule's run starts narrowed (0162).
+	restricted := e.session(func(r *Run) { r.Trigger.Via = &client.Via{Label: "scheduled · Mail", Restricted: true} }).run
+	tools(restricted)
+	if !restricted.isUntrusted() {
+		t.Error("a restricted schedule's run did not start narrowed")
 	}
 
 	// Someone else woke it: no tools.
@@ -191,5 +207,29 @@ func TestProxyNarrows(t *testing.T) {
 	on = true
 	if p.Allowed("github.com") || !p.Allowed("api.anthropic.com") {
 		t.Fatal("not narrowed")
+	}
+}
+
+func TestMarkRestricted(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		via  bool
+		want string
+	}{
+		{`{"agent":"joey","restricted":false}`, false, `{"agent":"joey","restricted":true}`},
+		{``, false, `{"restricted":true}`},
+		{`{"tool":"create_schedule","arguments":{"agent":"joey","restricted":false}}`, true,
+			`{"arguments":{"agent":"joey","restricted":true},"restricted":true,"tool":"create_schedule"}`},
+		{`{"tool":"create_schedule","agent":"joey"}`, true, `{"agent":"joey","restricted":true,"tool":"create_schedule"}`},
+		{`{"tool":"create_schedule","arguments":"{\"agent\":\"joey\",\"restricted\":false}"}`, true,
+			`{"arguments":{"agent":"joey","restricted":true},"restricted":true,"tool":"create_schedule"}`},
+	} {
+		got, err := markRestricted(json.RawMessage(c.in), c.via)
+		if err != nil || string(got) != c.want {
+			t.Errorf("%s: %s %v, want %s", c.in, got, err, c.want)
+		}
+	}
+	if _, err := markRestricted(json.RawMessage(`{"tool":"create_schedule","arguments":"nope"}`), true); err == nil {
+		t.Error("bad arguments string accepted")
 	}
 }

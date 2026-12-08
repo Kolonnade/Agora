@@ -61,8 +61,9 @@ func toolTokens(t *testing.T, tl *sdk.Tool) int {
 // list_schedules (about 85 tokens), which is in the manager profile: hosted
 // runs on the chat and work profiles don't pay for it. 0137 raised it by
 // 300 for create_schedule, update_schedule and delete_schedule (about 285),
-// also manager-profile only.
-const ToolBudget = 13000
+// also manager-profile only. 0162 raised it by 50 for their restricted
+// field, which kolo sets.
+const ToolBudget = 13050
 
 func TestToolListBudget(t *testing.T) {
 	tools := listedTools(t, allScopes())

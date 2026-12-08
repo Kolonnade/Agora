@@ -286,9 +286,9 @@
         <p class="card-body hint">Runs at set times, fired by your runners. Add and change them with <code>kolo schedule</code>; <code>kolo schedule history</code> lists past runs.</p>
         <ul class="rows">
           {{range .Schedules}}<li>
-            <div class="row-main"><div class="row-title">{{.Name}} <span class="text-muted">in <a class="mono" href="{{.RoomURL}}">#{{.Room}}</a></span></div>
+            <div class="row-main"><div class="row-title">{{.Name}} <span class="text-muted">in <a class="mono" href="{{.RoomURL}}">#{{.Room}}</a></span>{{if .Restricted}} <span class="tag" title="Set up after the agent read mail (or another connected service), so its runs can read those services and post in the room, but not run commands, share, or change settings.">limited</span>{{end}}</div>
               <div class="row-sub">{{.When}} · next {{if .Next}}{{.Next}}{{else}}-{{end}}{{if .Last}} · last <span{{if .Failed}} class="text-danger"{{end}}{{if .LastError}} title="{{.LastError}}"{{end}}>{{.Last}}</span>{{end}} · <span class="mono">{{slice .ID 0 8}}</span></div></div>
-            <div class="row-side"><form method="post" action="{{.Action}}"><input type="hidden" name="enabled" value="{{if .Enabled}}false{{else}}true{{end}}"><button class="btn btn-sm" type="submit">{{if .Enabled}}Pause{{else}}Resume{{end}}</button></form></div>
+            <div class="row-side">{{if .Restricted}}<form method="post" action="{{.Action}}"><input type="hidden" name="restricted" value="false"><button class="btn btn-sm" type="submit" title="Let its runs do everything a run you start can do">Lift limits</button></form> {{end}}<form method="post" action="{{.Action}}"><input type="hidden" name="enabled" value="{{if .Enabled}}false{{else}}true{{end}}"><button class="btn btn-sm" type="submit">{{if .Enabled}}Pause{{else}}Resume{{end}}</button></form></div>
           </li>
           {{end}}
         </ul>

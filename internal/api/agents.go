@@ -1860,7 +1860,7 @@ func (a *API) roomRuns(w http.ResponseWriter, r *http.Request) {
 // scheduleTrigger is the request of scheduled run c (0126): its
 // schedule's prompt, as from the agent's owner.
 func (a *API) scheduleTrigger(ctx context.Context, c *store.ClaimedRun) (store.Message, bool) {
-	prompt, name, err := a.st.ScheduleTrigger(ctx, c.Run.ID)
+	prompt, name, restricted, err := a.st.ScheduleTrigger(ctx, c.Run.ID)
 	if err != nil {
 		a.log.Warn("schedule trigger", "run", c.Run.ID, "err", err)
 		return store.Message{}, false
@@ -1872,7 +1872,7 @@ func (a *API) scheduleTrigger(ctx context.Context, c *store.ClaimedRun) (store.M
 	return store.Message{
 		RoomID: c.Run.RoomID, Room: c.Run.Room, Seq: seq,
 		Author:    store.Author{ID: c.Agent.Owner.ID, Handle: c.Agent.Owner.Handle, Name: c.Agent.Owner.Name, Kind: "person"},
-		Via:       &store.Via{Label: store.ScheduleLabel + " · " + name},
+		Via:       &store.Via{Label: store.ScheduleLabel + " · " + name, Restricted: restricted},
 		Body:      prompt,
 		Mentions:  []string{},
 		CreatedAt: time.Now(),

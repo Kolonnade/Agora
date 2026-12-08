@@ -64,10 +64,15 @@ func init() {
 		Times  []string `json:"times" jsonschema:"local HH:MM"`
 		Days   string   `json:"days,omitempty" jsonschema:"daily, weekdays, weekends, mon-fri, mon,wed,fri"`
 		TZ     string   `json:"tz,omitempty" jsonschema:"IANA; default the owner's"`
+		// Restricted is set by kolo, not the agent (0162).
+		Restricted bool `json:"restricted,omitempty"`
 	}
 	passthrough("create_schedule", "Run an agent in a room at set local times with a fixed prompt. An agent schedules only itself, when its owner asked in this run.", "",
 		func(in createScheduleIn) (string, string, any, error) {
 			body := map[string]any{"name": in.Name, "prompt": in.Prompt, "times": in.Times}
+			if in.Restricted {
+				body["restricted"] = true
+			}
 			for k, v := range map[string]string{"room": strings.TrimPrefix(in.Room, "#"), "days": in.Days, "tz": in.TZ} {
 				if v != "" {
 					body[k] = v
@@ -83,6 +88,8 @@ func init() {
 		Days     *string  `json:"days,omitempty"`
 		TZ       *string  `json:"tz,omitempty"`
 		Enabled  *bool    `json:"enabled,omitempty" jsonschema:"false pauses, true resumes"`
+		// Restricted is set by kolo, not the agent (0162).
+		Restricted bool `json:"restricted,omitempty"`
 	}
 	passthrough("update_schedule", "Change, pause or resume a schedule (as create_schedule).", "",
 		func(in updateScheduleIn) (string, string, any, error) {
@@ -97,6 +104,9 @@ func init() {
 			}
 			if in.Enabled != nil {
 				body["enabled"] = *in.Enabled
+			}
+			if in.Restricted {
+				body["restricted"] = true
 			}
 			return "PATCH", "/api/v1/schedules/" + esc(in.Schedule), body, need("schedule", in.Schedule)
 		})

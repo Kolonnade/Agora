@@ -26,6 +26,9 @@ type Author struct {
 type Via struct {
 	KeyID string `json:"key_id,omitempty"`
 	Label string `json:"label"`
+	// Restricted marks a restricted schedule's request (0162): the run
+	// starts as one that has read a connected server's content.
+	Restricted bool `json:"restricted,omitempty"`
 }
 
 // Message is a message with everything needed to show it.

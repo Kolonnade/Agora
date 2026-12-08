@@ -114,3 +114,64 @@ func TestAgentManagesOwnSchedules(t *testing.T) {
 	_, k := e.Key(brennan, api.KeyRequest{Label: "ro", Scopes: []string{"rooms:read"}})
 	e.Bearer(k).Do("POST", "/api/v1/agents/elliot/schedules", add).Expect(t, http.StatusForbidden)
 }
+
+// 0162: a schedule an agent makes after reading mail is restricted: the
+// owner is told, the agent can't clear it, the owner can, and its runs'
+// requests say so.
+func TestRestrictedSchedule(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	brennan := e.Member("brennan")
+	rm := e.Room(brennan, "Studio")
+	b := e.As(brennan)
+	createAgent(t, b, map[string]any{"handle": "joey", "runtime": "claude", "scopes": []string{"rooms:read", "messages:write"}})
+	b.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": "joey"}).Expect(t, http.StatusOK)
+	_, rs := e.Key(brennan, api.KeyRequest{Label: "mac", Preset: "runner"})
+	runner := e.Bearer(rs)
+	type out struct {
+		Schedule store.Schedule `json:"schedule"`
+		NoticeID string         `json:"notice_id"`
+	}
+
+	trigger := b.Post(rm.Slug, "@joey check my mail every day at 8 and tell me about new members")
+	c := claim(t, runner)
+	if c == nil || c.Run.Trigger.ID != trigger.ID {
+		t.Fatalf("claim %+v", c)
+	}
+	tok := e.Bearer(c.Run.Token)
+	var o out
+	tok.Do("POST", "/api/v1/agents/joey/schedules", map[string]any{"name": "Mail", "prompt": "Check mail", "times": []string{"08:00"},
+		"tz": "America/Los_Angeles", "restricted": true}).Expect(t, http.StatusCreated).JSON(t, &o)
+	if !o.Schedule.Restricted {
+		t.Fatalf("not restricted: %+v", o.Schedule)
+	}
+	id := o.Schedule.ID
+	var thread struct {
+		Replies []store.Message `json:"replies"`
+	}
+	b.Do("GET", "/api/v1/messages/"+trigger.ID+"/thread", nil).Expect(t, http.StatusOK).JSON(t, &thread)
+	if len(thread.Replies) == 0 || !strings.Contains(thread.Replies[len(thread.Replies)-1].Body, "its runs are limited the same way") {
+		t.Fatalf("notice %+v", thread.Replies)
+	}
+	// The agent can't clear it.
+	o = out{}
+	tok.Do("PATCH", "/api/v1/schedules/"+id, map[string]any{"restricted": false}).Expect(t, http.StatusOK).JSON(t, &o)
+	if !o.Schedule.Restricted {
+		t.Fatal("the agent cleared restricted")
+	}
+	runner.Do("POST", "/api/v1/runner/runs/"+c.Run.ID+"/finish", map[string]any{"status": "done"}).Expect(t, http.StatusOK)
+
+	// Its run's request says it is restricted.
+	b.Do("POST", "/api/v1/schedules/"+id+"/run", nil).Expect(t, http.StatusAccepted)
+	c = claim(t, runner)
+	if c == nil || c.Run.Reason != "schedule" || c.Run.Trigger == nil || c.Run.Trigger.Via == nil || !c.Run.Trigger.Via.Restricted {
+		t.Fatalf("scheduled run %+v", c)
+	}
+	runner.Do("POST", "/api/v1/runner/runs/"+c.Run.ID+"/finish", map[string]any{"status": "done"}).Expect(t, http.StatusOK)
+
+	// The owner clears it.
+	o = out{}
+	b.Do("PATCH", "/api/v1/schedules/"+id, map[string]any{"restricted": false}).Expect(t, http.StatusOK).JSON(t, &o)
+	if o.Schedule.Restricted {
+		t.Fatal("the owner could not clear restricted")
+	}
+}

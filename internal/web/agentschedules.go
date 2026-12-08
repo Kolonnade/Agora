@@ -11,15 +11,17 @@ import (
 // result, paused and resumed here; made and changed with kolo schedule.
 
 type apiSchedule struct {
-	ID       string     `json:"id"`
-	Room     string     `json:"room"`
-	Name     string     `json:"name"`
-	Times    []string   `json:"times"`
-	Days     string     `json:"days"`
-	TZ       string     `json:"tz"`
-	Enabled  bool       `json:"enabled"`
-	NextAt   *time.Time `json:"next_at"`
-	LastFire *struct {
+	ID      string   `json:"id"`
+	Room    string   `json:"room"`
+	Name    string   `json:"name"`
+	Times   []string `json:"times"`
+	Days    string   `json:"days"`
+	TZ      string   `json:"tz"`
+	Enabled bool     `json:"enabled"`
+	// Restricted (0162): made after reading mail; its runs are limited.
+	Restricted bool       `json:"restricted"`
+	NextAt     *time.Time `json:"next_at"`
+	LastFire   *struct {
 		SlotAt time.Time `json:"slot_at"`
 		Status string    `json:"status"`
 		Error  string    `json:"error"`
@@ -29,13 +31,13 @@ type apiSchedule struct {
 
 type scheduleRow struct {
 	ID, Name, Room, RoomURL, When, Next, Last, LastError, Action string
-	Failed, Enabled                                              bool
+	Failed, Enabled, Restricted                                  bool
 }
 
 func scheduleRows(xs []apiSchedule, base string, loc *time.Location) []scheduleRow {
 	var out []scheduleRow
 	for _, x := range xs {
-		row := scheduleRow{ID: x.ID, Name: x.Name, Room: x.Room, RoomURL: roomURL(x.Room), Enabled: x.Enabled,
+		row := scheduleRow{ID: x.ID, Name: x.Name, Room: x.Room, RoomURL: roomURL(x.Room), Enabled: x.Enabled, Restricted: x.Restricted,
 			When:   strings.Join(x.Times, ", ") + " " + x.Days + " (" + x.TZ + ")",
 			Action: base + "/schedules/" + url.PathEscape(x.ID) + "/toggle"}
 		switch {
@@ -57,11 +59,15 @@ func scheduleRows(xs []apiSchedule, base string, loc *time.Location) []scheduleR
 	return out
 }
 
-// agentScheduleToggle pauses or resumes a schedule.
+// agentScheduleToggle pauses or resumes a schedule, or lifts a restricted
+// schedule's limits (0162).
 func (u *UI) agentScheduleToggle(w http.ResponseWriter, r *http.Request, v *viewer) {
 	ref, id := r.PathValue("agent"), r.PathValue("id")
-	enable := r.PostFormValue("enabled") == "true"
-	res := u.apiCall(r, "PATCH", "/api/v1/schedules/"+url.PathEscape(id), map[string]bool{"enabled": enable})
+	body := map[string]bool{"enabled": r.PostFormValue("enabled") == "true"}
+	if r.PostFormValue("restricted") == "false" {
+		body = map[string]bool{"restricted": false}
+	}
+	res := u.apiCall(r, "PATCH", "/api/v1/schedules/"+url.PathEscape(id), body)
 	if !res.OK() {
 		u.apiFailure(w, r, res)
 		return

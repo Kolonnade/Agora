@@ -57,8 +57,11 @@ type Schedule struct {
 	Enabled     bool      `json:"enabled"`
 	ActiveSince time.Time `json:"active_since"`
 	CreatedBy   string    `json:"created_by,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	// Restricted (0162): made by the agent after it read a connected
+	// server's content; its runs start with that run's limits (0138).
+	Restricted bool      `json:"restricted,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 	// NextAt is the next slot (nil while paused). LastFire is the latest
 	// fire, with its run's outcome.
 	NextAt   *time.Time    `json:"next_at"`
@@ -87,7 +90,7 @@ type ScheduleFire struct {
 }
 
 const scheduleCols = `s.id, s.agent_id, m.handle, s.room_id, r.slug, s.name, s.prompt, s.times, s.days, s.tz, s.enabled,
-	s.active_since, COALESCE(c.handle, ''), s.created_at, s.updated_at`
+	s.active_since, COALESCE(c.handle, ''), s.created_at, s.updated_at, s.restricted`
 
 const scheduleFrom = ` FROM agent_schedules s JOIN members m ON m.id = s.agent_id JOIN rooms r ON r.id = s.room_id
 	LEFT JOIN members c ON c.id = s.created_by`
@@ -95,7 +98,7 @@ const scheduleFrom = ` FROM agent_schedules s JOIN members m ON m.id = s.agent_i
 func scanSchedule(row pgx.Row) (Schedule, error) {
 	var x Schedule
 	err := row.Scan(&x.ID, &x.AgentID, &x.Agent, &x.RoomID, &x.Room, &x.Name, &x.Prompt, &x.Times, &x.daysMask, &x.TZ, &x.Enabled,
-		&x.ActiveSince, &x.CreatedBy, &x.CreatedAt, &x.UpdatedAt)
+		&x.ActiveSince, &x.CreatedBy, &x.CreatedAt, &x.UpdatedAt, &x.Restricted)
 	x.Days = FormatDays(x.daysMask)
 	return x, notFound(err)
 }
@@ -121,6 +124,9 @@ type ScheduleInput struct {
 	Days         *string
 	TZ           *string
 	Enabled      *bool
+	// Restricted true marks the schedule restricted (0162); false clears
+	// it (the owner only: the API checks).
+	Restricted *bool
 }
 
 // ScheduleError is a schedule the caller must fix: the message says how.
@@ -359,6 +365,7 @@ func (s *Store) CreateSchedule(ctx context.Context, agentID, roomRef, byID strin
 		return Schedule{}, err
 	}
 	enabled := in.Enabled == nil || *in.Enabled
+	restricted := in.Restricted != nil && *in.Restricted
 	var id string
 	err = s.tx(ctx, func(tx pgx.Tx) error {
 		var n int
@@ -372,9 +379,9 @@ func (s *Store) CreateSchedule(ctx context.Context, agentID, roomRef, byID strin
 		if err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, `INSERT INTO agent_schedules (agent_id, room_id, name, prompt, times, days, tz, enabled, active_since, created_by)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10,'')::uuid) RETURNING id`,
-			agentID, roomID, v.name, v.prompt, v.times, v.days, v.tz, enabled, now, byID).Scan(&id)
+		return tx.QueryRow(ctx, `INSERT INTO agent_schedules (agent_id, room_id, name, prompt, times, days, tz, enabled, active_since, created_by, restricted)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10,'')::uuid, $11) RETURNING id`,
+			agentID, roomID, v.name, v.prompt, v.times, v.days, v.tz, enabled, now, byID, restricted).Scan(&id)
 	})
 	if err != nil {
 		return Schedule{}, err
@@ -622,12 +629,16 @@ func (s *Store) UpdateSchedule(ctx context.Context, id string, in ScheduleInput,
 		if in.Enabled != nil {
 			enabled = *in.Enabled
 		}
+		restricted := cur.Restricted
+		if in.Restricted != nil {
+			restricted = *in.Restricted
+		}
 		since := cur.ActiveSince
 		if !slices.Equal(v.times, cur.Times) || v.days != cur.daysMask || v.tz != cur.TZ || (enabled && !cur.Enabled) {
 			since = now
 		}
 		_, err = tx.Exec(ctx, `UPDATE agent_schedules SET name = $2, prompt = $3, times = $4, days = $5, tz = $6, enabled = $7,
-			active_since = $8, updated_at = $9 WHERE id = $1`, id, v.name, v.prompt, v.times, v.days, v.tz, enabled, since, now)
+			active_since = $8, updated_at = $9, restricted = $10 WHERE id = $1`, id, v.name, v.prompt, v.times, v.days, v.tz, enabled, since, now, restricted)
 		return err
 	})
 	if err != nil {
@@ -897,11 +908,12 @@ func scheduleLabelFor(ctx context.Context, q querier, keyID string) (string, err
 	return ScheduleLabel + " · " + name, nil
 }
 
-// ScheduleTrigger returns a scheduled run's prompt and its schedule's name.
-func (s *Store) ScheduleTrigger(ctx context.Context, runID string) (prompt, name string, err error) {
-	err = s.Pool.QueryRow(ctx, `SELECT s.prompt, s.name FROM agent_runs x JOIN agent_schedules s ON s.id = x.schedule_id WHERE x.id = $1`, runID).
-		Scan(&prompt, &name)
-	return prompt, name, notFound(err)
+// ScheduleTrigger returns a scheduled run's prompt, its schedule's name
+// and whether the schedule is restricted (0162).
+func (s *Store) ScheduleTrigger(ctx context.Context, runID string) (prompt, name string, restricted bool, err error) {
+	err = s.Pool.QueryRow(ctx, `SELECT s.prompt, s.name, s.restricted FROM agent_runs x JOIN agent_schedules s ON s.id = x.schedule_id WHERE x.id = $1`, runID).
+		Scan(&prompt, &name, &restricted)
+	return prompt, name, restricted, notFound(err)
 }
 
 // RoomLastSeq is the seq of the room's latest message (0 for none).

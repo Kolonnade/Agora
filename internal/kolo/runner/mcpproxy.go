@@ -154,9 +154,9 @@ func (r *Runner) addMCPServers(ctx context.Context, srv *sdk.Server, run *Run) [
 		}
 		sessions = append(sessions, cs)
 	}
-	if len(sessions) > 0 {
-		srv.AddReceivingMiddleware(guardUntrusted(run))
-	}
+	// Every run gets the guard: a restricted schedule's run (0162) starts
+	// untrusted even with no connected server.
+	srv.AddReceivingMiddleware(guardUntrusted(run))
 	return sessions
 }
 
@@ -167,15 +167,22 @@ func (r *Runner) addMCPServers(ctx context.Context, srv *sdk.Server, run *Run) [
 var outwardTools = map[string]bool{
 	"run_authorized": true, "share_artifact": true, "set_artifact_public": true, "unshare_artifact": true,
 	"add_room_member": true, "remove_room_member": true, "create_room": true, "delete_room": true, "retire_room": true,
-	"create_schedule": true, "update_schedule": true, "delete_schedule": true,
-	"create_agent": true, "update_agent": true, "add_agent_profile": true, "update_agent_profile": true, "remove_agent_profile": true,
+	"delete_schedule": true,
+	"create_agent":    true, "update_agent": true, "add_agent_profile": true, "update_agent_profile": true, "remove_agent_profile": true,
 	"set_agent_avatar": true, "remove_agent_avatar": true, "set_prefs": true, "set_profile": true,
 	"run_session_action": true, "delete_message": true, "delete_artifact": true, "delete_asset": true,
 	"set_team_instruction": true, "create_team": true, "update_team": true, "generate_image": true,
 }
 
+// restrictedTools still work once a run holds third-party content, but
+// what they make is marked restricted (0162): a schedule made then runs
+// with this run's limits from its first turn, so text in an email can't
+// buy itself a run with more.
+var restrictedTools = map[string]bool{"create_schedule": true, "update_schedule": true}
+
 // guardUntrusted refuses outward tools, directly or through agora_call,
-// in a run that has read a connected server's results.
+// in a run that has read a connected server's results, and marks what
+// restrictedTools make.
 func guardUntrusted(run *Run) sdk.Middleware {
 	return func(next sdk.MethodHandler) sdk.MethodHandler {
 		return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
@@ -187,12 +194,21 @@ func guardUntrusted(run *Run) sdk.Middleware {
 				return next(ctx, method, req)
 			}
 			name := p.Name
-			if name == "agora_call" {
+			via := name == "agora_call"
+			if via {
 				var in struct {
 					Tool string `json:"tool"`
 				}
 				_ = json.Unmarshal(p.Arguments, &in)
 				name = in.Tool
+			}
+			if restrictedTools[name] {
+				args, err := markRestricted(p.Arguments, via)
+				if err != nil {
+					return textResult(fmt.Sprintf("refused: %s: %v", name, err), true), nil
+				}
+				p.Arguments = args
+				return next(ctx, method, req)
 			}
 			if outwardTools[name] {
 				return textResult(fmt.Sprintf("refused: %s isn't available after reading third-party content (mail and the like) in this run, "+
@@ -309,4 +325,36 @@ func scrub(s, key string) string {
 		s = strings.ReplaceAll(s, key, Redacted)
 	}
 	return s
+}
+
+// markRestricted sets restricted: true in a tool call's arguments, and
+// through agora_call in its arguments too, whichever way they were given.
+func markRestricted(raw json.RawMessage, via bool) (json.RawMessage, error) {
+	var args map[string]any
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &args); err != nil {
+			return nil, fmt.Errorf("its arguments aren't a JSON object: %v", err)
+		}
+	}
+	if args == nil {
+		args = map[string]any{}
+	}
+	args["restricted"] = true
+	if !via {
+		return json.Marshal(args)
+	}
+	// agora_call's arguments win over its top-level fields, and may be an
+	// object or a JSON string of one.
+	switch inner := args["arguments"].(type) {
+	case map[string]any:
+		inner["restricted"] = true
+	case string:
+		var m map[string]any
+		if err := json.Unmarshal([]byte(inner), &m); err != nil || m == nil {
+			return nil, fmt.Errorf("arguments must be an object of the tool's parameters")
+		}
+		m["restricted"] = true
+		args["arguments"] = m
+	}
+	return json.Marshal(args)
 }
