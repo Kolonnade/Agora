@@ -424,9 +424,10 @@ func TestBuildPromptStatusDriven(t *testing.T) {
 		}
 	}
 	r.Reason, r.Task, r.ThreadID = "queue", nil, nil
-	r.Trigger.Body = "Task \"Export\" (t-123456) is now done.\n\n**Free coders:** elliot."
+	r.Trigger.Body = "**What woke you:**\n- Task \"Export\" (t-123456) is blocked.\n\n**Free coders:** elliot."
 	p = BuildPrompt(r, 0)
-	for _, want := range []string{"## Your team's queue: you are this team's lead", "woken only when a task is done, cancelled or blocked", "Never review, merge or follow up", "**Free coders:** elliot.", "NO_REPLY"} {
+	for _, want := range []string{"## Your team's board: you are this team's lead", "This is a fresh session", "woken only for exceptions", "whole queue at once",
+		"not woken for each task done", "Never review, merge or follow up", "**Free coders:** elliot.", "retire the work rooms", "NO_REPLY"} {
 		if !strings.Contains(p.User, want) {
 			t.Errorf("queue prompt lacks %q:\n%s", want, p.User)
 		}

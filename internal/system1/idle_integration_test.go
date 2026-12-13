@@ -9,6 +9,7 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/store"
 	"github.com/Kolonnade/Agora/internal/system1"
+	tu "github.com/Kolonnade/Agora/internal/testutil"
 )
 
 // Idle checks against Postgres (0023): a claimed task whose agent has
@@ -31,6 +32,7 @@ func TestIdleWakesLead(t *testing.T) {
 	task := out.Task
 	b.Do("POST", "/api/v1/tasks", map[string]any{"room": rm.Slug, "title": "Mine, by hand"}).Expect(t, http.StatusCreated).JSON(t, &out)
 	mine := out.Task
+	dropLeadWakes(t, e) // the lead's wake for the new tasks (0177) isn't what this test is about
 
 	lulls := &system1.Lulls{Store: e.Store, Guard: svc.GuardPost}
 	// pass moves everything that marks activity back by d, as if d had
@@ -211,6 +213,7 @@ func TestIdleCheckOnce(t *testing.T) {
 	// It waits on another task (0156), so its run end leaves it resting.
 	b.Do("POST", "/api/v1/tasks", map[string]any{"room": rm.Slug, "title": "Set up CI"}).Expect(t, http.StatusCreated).JSON(t, &out)
 	ci := out.Task
+	dropLeadWakes(t, e) // the lead's wake for the new tasks (0177) isn't what this test is about
 	b.Post(rm.Slug, "@elliot please claim and do this", map[string]any{"thread_id": task.MessageID})
 	c := openClaim(t, runner)
 	if c == nil || c.Run.Agent.Handle != "elliot" {
@@ -286,5 +289,19 @@ func TestIdleCheckOnce(t *testing.T) {
 	}
 	if posted != 1 || checks != 1 || runs != 1 {
 		t.Fatalf("posted %d, checks %d, lead check runs %d; want 1 each", posted, checks, runs)
+	}
+}
+
+// dropLeadWakes drops the lead's queued wakes (reason queue): creating
+// unassigned tasks wakes the lead to plan them (0177), which the checks
+// tested here don't involve.
+func dropLeadWakes(t *testing.T, e *tu.Env) {
+	t.Helper()
+	tag, err := e.Pool.Exec(context.Background(), `DELETE FROM agent_runs WHERE reason = 'queue' AND status = 'queued'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tag.RowsAffected() != 1 {
+		t.Fatalf("%d lead wakes queued for the new tasks, want 1", tag.RowsAffected())
 	}
 }

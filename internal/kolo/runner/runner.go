@@ -1332,6 +1332,14 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	if !resumed {
 		freshWhy = FreshNoSession
 	}
+	if run.freshEachRun() {
+		// A lead's wake starts from the board, never from earlier wakes
+		// (0177).
+		if resumed {
+			_ = r.state.Forget(agentKey, roomKey)
+		}
+		resumed, freshWhy = false, FreshLeadWake
+	}
 	if resumed && sess.Fingerprint != fp {
 		r.logf("run %s: instructions, rules or requester changed since the last session; starting a new one", short(run.ID))
 		_ = r.state.Forget(agentKey, roomKey)

@@ -89,6 +89,9 @@ const (
 	// FreshUntrusted: the queue or review session holds third-party
 	// content (0166) and this run is for another task (0175).
 	FreshUntrusted = "untrusted_new_task"
+	// FreshLeadWake: a lead's queue wake, which always starts fresh with
+	// the board (0177).
+	FreshLeadWake = "lead_wake"
 )
 
 // Tokens is the run's total tokens.
