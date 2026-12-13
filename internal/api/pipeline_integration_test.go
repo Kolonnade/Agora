@@ -316,11 +316,15 @@ func TestPipelineMergesOneAtATime(t *testing.T) {
 }
 
 // Teams without the pipeline keep the old behaviour: new statuses are
-// labels, nothing is routed and nothing is queued.
+// labels, nothing is routed and nothing is queued (but the lead's wake to
+// plan the new unassigned task, 0177).
 func TestPipelineOffRoutesNothing(t *testing.T) {
 	x := newPipeEnv(t)
 	x.b.Do("PATCH", "/api/v1/teams/"+x.team.Slug, map[string]any{"pipeline": false}).Expect(t, http.StatusOK)
 	task := newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": "Plain task"})
+	if tag, err := x.e.Pool.Exec(context.Background(), `DELETE FROM agent_runs WHERE reason = 'queue' AND status = 'queued'`); err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("the lead's wake for the new task: %v %v", tag, err)
+	}
 	x.b.Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"status": "needs_build"}).Expect(t, http.StatusOK)
 	x.b.Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"status": "approved"}).Expect(t, http.StatusOK)
 	x.noClaim(t, "a team without the pipeline")

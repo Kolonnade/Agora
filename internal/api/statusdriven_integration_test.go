@@ -274,7 +274,9 @@ func TestStatusWakes(t *testing.T) {
 	x.finish(t, dv)
 	el = x.want(t, "elliot", "status")
 	wantTaskRun(t, el, k, "approved")
-	// done: the lead, with the queue, at the top level of the team's room.
+	// done: the team's last unfinished task, so the lead is woken once, at
+	// the top level of the team's room, to close out (0177). A task done
+	// while others remain wakes nobody (TestLeadWakes).
 	x.patch(t, el.c, k, map[string]any{"status": "done"})
 	x.wantQueued(t, "done", "gideon queue")
 	x.finish(t, el)
@@ -283,14 +285,17 @@ func TestStatusWakes(t *testing.T) {
 		t.Fatalf("%d messages were posted in the task's thread", n-msgs)
 	}
 	gd := x.want(t, "gideon", "queue")
-	if gd.Run.TaskID != nil || gd.Run.ThreadID != nil || gd.Run.Trigger == nil || !strings.Contains(gd.Run.Trigger.Body, "is now done") ||
-		!strings.Contains(gd.Run.Trigger.Body, "**Free coders:** elliot.") || strings.Contains(gd.Run.Trigger.Body, "joey") {
+	if gd.Run.TaskID != nil || gd.Run.ThreadID != nil || gd.Run.Trigger == nil || !strings.Contains(gd.Run.Trigger.Body, "the project is finished") ||
+		!strings.Contains(gd.Run.Trigger.Body, "**Free coders:** elliot.") || !strings.Contains(gd.Run.Trigger.Body, "- joey: no task of the team yet") {
 		t.Fatalf("lead's run %+v", gd.Run)
 	}
 
-	// The lead cancelling a task wakes nobody: it made the change.
-	k2 := newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": "Dropped"})
-	x.patch(t, gd.c, k2, map[string]any{"status": "cancelled"})
+	// The lead cancelling a task wakes nobody: it made the change (and a
+	// task it creates wakes nobody either).
+	var out taskOut
+	gd.c.Do("POST", "/api/v1/tasks", map[string]any{"room": x.room.Slug, "title": "Dropped"}).Expect(t, http.StatusCreated).JSON(t, &out)
+	x.wantQueued(t, "lead created")
+	x.patch(t, gd.c, out.Task, map[string]any{"status": "cancelled"})
 	x.wantQueued(t, "lead cancelled")
 	// A lead that sets done on its own task is not woken.
 	k3 := newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": "Lead's own", "assignee": "@gideon"})
@@ -313,12 +318,17 @@ func TestStatusWakes(t *testing.T) {
 	x.finish(t, jm)
 	x.finish(t, x.want(t, "gideon", "queue"))
 
-	// Two tasks done close together: one lead wake.
+	// Two new tasks close together: one lead wake, naming both; done
+	// while the blocked task remains, they wake nobody.
 	k5 := newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": "Five"})
 	k6 := newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": "Six"})
+	x.wantQueued(t, "two new", "gideon queue")
 	x.patch(t, x.b, k5, map[string]any{"status": "done"})
 	x.patch(t, x.b, k6, map[string]any{"status": "done"})
 	x.wantQueued(t, "two done", "gideon queue")
+	if gd = x.want(t, "gideon", "queue"); !strings.Contains(gd.Run.Trigger.Body, `New task "Five"`) || !strings.Contains(gd.Run.Trigger.Body, `New task "Six"`) {
+		t.Fatalf("lead's request %q", gd.Run.Trigger.Body)
+	}
 }
 
 func (x *sdEnv) decision(t *testing.T, runID string) (action, by, why string) {
@@ -536,10 +546,9 @@ func TestTaskWaitsOn(t *testing.T) {
 		t.Fatalf("sweep %+v %v", rs, err)
 	}
 
-	// A is done: B's coder gets one run, and the lead its queue.
+	// A is done: B's coder gets one run; the lead isn't woken (0177).
 	x.patch(t, el.c, ka, map[string]any{"status": "done"})
-	x.wantQueued(t, "dependency done", "gideon queue", "james continue:Queries")
-	x.want(t, "gideon", "queue")
+	x.wantQueued(t, "dependency done", "james continue:Queries")
 	jm = x.want(t, "james", "continue")
 	wantTaskRun(t, jm, kb, "which this task waits on, is done")
 }

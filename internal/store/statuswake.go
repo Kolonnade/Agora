@@ -16,10 +16,17 @@ import (
 // change (agent_runs.wake_text, in place of a trigger message).
 //
 //	needs_review              the task's reviewer
-//	approved, changes_req.    the assignee (its coder)
+//	approved, changes_req.    the assignee (its coder); changes asked a
+//	                          second time also wake the lead (0177)
 //	in_review, claimed        nobody: the actor is already working
-//	done, cancelled, blocked  the team's lead, with the queue (one wake
-//	                          for several changes while it is queued)
+//	blocked                   the team's lead, with the board
+//	done, cancelled           nobody, unless it was the team's last
+//	                          unfinished task: the lead, to close out
+//
+// The lead plans once and is woken only for exceptions (0177, leadwake.go):
+// a task blocked, changes asked twice, a coder's queue run dry while
+// unassigned tasks remain, new tasks, and the project finished. One wake
+// at a time: several close together make one, its request listing each.
 //
 // A change made by the member who would be woken wakes nobody. Teams with
 // the pipeline (0018) route their own changes. These wakes are bounded by
@@ -90,6 +97,17 @@ func insertWakeRun(ctx context.Context, tx pgx.Tx, agentID, roomID, threadID, re
 		return "", err
 	}
 	if dup {
+		if taskID == "" && text != "" {
+			// The lead's queued wake is the wake: it says what else
+			// happened too, up to a few lines (0177).
+			if _, err := tx.Exec(ctx, `UPDATE agent_runs x SET wake_text = x.wake_text || E'\n' || $3
+				WHERE x.agent_id = $1 AND x.status = 'queued' AND x.reason = 'queue' AND length(x.wake_text) < $4
+				  AND position($3 IN x.wake_text) = 0
+				  AND x.room_id IN (SELECT r2.id FROM rooms r1 JOIN rooms r2 ON r2.team_id = r1.team_id WHERE r1.id = $2)`,
+				agentID, roomID, text, maxLeadWhy); err != nil {
+				return "", err
+			}
+		}
 		return "", nil
 	}
 	limit, used, err := runBudget(ctx, tx, agentID)
@@ -210,9 +228,23 @@ func (s *Store) WakeOnStatus(ctx context.Context, t Task, from, by string) ([]Wa
 		if assignee != "" && assignee != by && !waiting {
 			err = add(s.wakeAgent(ctx, t, assignee, ReasonStatus, statusText(t, from)))
 		}
-	case "done", "cancelled", "blocked":
+		// Changes asked a second time on the same task (0177): the lead
+		// looks, as well as the coder fixing them.
+		if err == nil && t.Status == "changes_requested" && lead != "" && lead != by && t.ReviewRounds >= 2 {
+			err = add(s.WakeLead(ctx, t.TeamID, t.RoomID, fmt.Sprintf(WhyChangesAgain, oneLine(t.Title), shortID(t.ID), t.ReviewRounds)))
+		}
+	case "blocked":
 		if lead != "" && lead != by {
-			err = add(s.WakeLead(ctx, t.TeamID, t.RoomID, fmt.Sprintf("Task %q (%s) is now %s.", oneLine(t.Title), shortID(t.ID), t.Status)))
+			err = add(s.WakeLead(ctx, t.TeamID, t.RoomID, fmt.Sprintf(WhyBlocked, oneLine(t.Title), shortID(t.ID))))
+		}
+	case "done", "cancelled":
+		// Not woken for a task finished (0177): coders work their own
+		// queues. Only the team's last unfinished task closes the project.
+		if lead != "" && lead != by {
+			var open bool
+			if open, err = s.teamHasUnfinished(ctx, t.TeamID); err == nil && !open {
+				err = add(s.WakeLead(ctx, t.TeamID, t.RoomID, WhyFinished))
+			}
 		}
 		if err == nil && t.Status == "done" {
 			var ws []Wake
@@ -329,39 +361,88 @@ func shortID(id string) string {
 	return id
 }
 
-// LeadQueue is what a team's lead is woken with (0153): who is free and
-// what is waiting.
+// LeadQueue is the board a team's lead is woken with (0153, 0177): who
+// works what, and every unfinished task with its status note, so a lead
+// woken in a fresh session needs nothing from earlier wakes.
 type LeadQueue struct {
 	TeamID, Team, LeadID string
-	// Free are the free coders' handles: agents on the team, not its
-	// lead, that have worked a task of this team (claimed or were assigned
-	// one), with no task waiting on them (the resting rule's owner) and no
-	// run queued or running.
+	// Free are the coders whose queue is empty: agents on the team, not
+	// its lead, that have worked a task of this team (claimed or were
+	// assigned one), with no task waiting on them (the resting rule's
+	// owner) and no run queued or running.
 	Free []string
-	// Tasks are the team's tasks not done or cancelled, oldest first.
+	// Coders are the team's agents that may code (duty coder or none), not
+	// its lead, with their queues, by handle (at most MaxBoardCoders).
+	Coders []CoderQueue
+	// Tasks are the team's tasks not done or cancelled in its active
+	// rooms, oldest first.
 	Tasks []Task
 	// Stalled are the ids of tasks waiting on a task that rests (open
 	// with no assignee, or blocked, 0156).
 	Stalled map[string]bool
-	// Done counts the tasks done within DispatchWindow.
-	Done int
+	// Done and Cancelled count the team's finished tasks in its active
+	// rooms; Unassigned its open tasks nobody is assigned.
+	Done, Cancelled, Unassigned int
+	// FinishedRooms are the team's work rooms (0023), not retired, whose
+	// tasks are all done or cancelled: the lead retires them.
+	FinishedRooms []string
 }
 
-// TeamLeadQueue is team teamID's queue for its lead.
+// CoderQueue is one coder's queue on the board (0177).
+type CoderQueue struct {
+	Handle string
+	// Worked: it has claimed or been assigned a task of the team.
+	Worked bool
+	// Running: a run of it is queued or running.
+	Running bool
+	// Ready: its open tasks nothing holds back; Waiting: its open or
+	// claimed tasks waiting on another; Active: claimed, changes
+	// requested or approved (it acts next); Review: its tasks with a
+	// reviewer (needs_review, in_review).
+	Ready, Waiting, Active, Review int
+}
+
+// MaxBoardCoders bounds the coders listed on the lead's board.
+const MaxBoardCoders = 30
+
+// TeamLeadQueue is team teamID's board for its lead.
 func (s *Store) TeamLeadQueue(ctx context.Context, teamID string) (LeadQueue, error) {
 	q := LeadQueue{TeamID: teamID, Stalled: map[string]bool{}}
 	err := s.Pool.QueryRow(ctx, `SELECT tm.slug, COALESCE(tm.pm_id::text, ''),
 		ARRAY(SELECT c.handle FROM team_members tc JOIN members c ON c.id = tc.member_id AND c.status = 'active' AND c.kind = 'agent'
 			JOIN agents cg ON cg.member_id = c.id
-			WHERE tc.team_id = tm.id AND c.id IS DISTINCT FROM tm.pm_id AND tc.duty IN ('', 'coder')
-			  AND EXISTS (SELECT 1 FROM tasks k WHERE k.team_id = tm.id AND c.id IN (k.claimed_member_id, k.assignee_member_id))
-			  AND NOT EXISTS (SELECT 1 FROM agent_runs x WHERE x.agent_id = c.id AND x.status IN ('queued', 'running'))
-			  AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.team_id = tm.id AND `+ownerSQL+` = c.id)
+			WHERE tc.team_id = tm.id AND `+freeCoderSQL("c.id")+`
 			ORDER BY c.handle),
-		(SELECT count(*) FROM tasks k WHERE k.team_id = tm.id AND k.status = 'done' AND k.updated_at > now() - $2::interval)
-		FROM teams tm WHERE tm.id = $1`, teamID, DispatchWindow).Scan(&q.Team, &q.LeadID, &q.Free, &q.Done)
+		(SELECT count(*) FROM tasks k JOIN rooms kr ON kr.id = k.room_id WHERE k.team_id = tm.id AND k.status = 'done' AND kr.status = 'active' AND kr.retired_at IS NULL),
+		(SELECT count(*) FROM tasks k JOIN rooms kr ON kr.id = k.room_id WHERE k.team_id = tm.id AND k.status = 'cancelled' AND kr.status = 'active' AND kr.retired_at IS NULL),
+		(SELECT count(*) FROM tasks k JOIN rooms kr ON kr.id = k.room_id WHERE k.team_id = tm.id AND `+unassignedSQL("k")+` AND kr.status = 'active' AND kr.retired_at IS NULL),
+		ARRAY(SELECT wr.slug FROM rooms wr WHERE wr.team_id = tm.id AND wr.opened_by IS NOT NULL AND wr.status = 'active' AND wr.retired_at IS NULL
+			AND EXISTS (SELECT 1 FROM tasks k WHERE k.room_id = wr.id)
+			AND NOT EXISTS (SELECT 1 FROM tasks k WHERE k.room_id = wr.id AND k.status NOT IN ('done', 'cancelled')) ORDER BY wr.slug)
+		FROM teams tm WHERE tm.id = $1`, teamID).Scan(&q.Team, &q.LeadID, &q.Free, &q.Done, &q.Cancelled, &q.Unassigned, &q.FinishedRooms)
 	if err != nil {
 		return q, notFound(err)
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT c.handle,
+			EXISTS (SELECT 1 FROM tasks k WHERE k.team_id = tm.id AND c.id IN (k.claimed_member_id, k.assignee_member_id)),
+			EXISTS (SELECT 1 FROM agent_runs x WHERE x.agent_id = c.id AND x.status IN ('queued', 'running')),
+			(SELECT count(*) FROM tasks t WHERE t.team_id = tm.id AND COALESCE(t.assignee_member_id, t.claimed_member_id) = c.id AND t.status = 'open' AND NOT `+waitingSQL+`),
+			(SELECT count(*) FROM tasks t WHERE t.team_id = tm.id AND COALESCE(t.assignee_member_id, t.claimed_member_id) = c.id AND t.status IN ('open', 'claimed') AND `+waitingSQL+`),
+			(SELECT count(*) FROM tasks t WHERE t.team_id = tm.id AND COALESCE(t.assignee_member_id, t.claimed_member_id) = c.id AND t.status IN ('claimed', 'changes_requested', 'approved') AND NOT `+waitingSQL+`),
+			(SELECT count(*) FROM tasks t WHERE t.team_id = tm.id AND COALESCE(t.assignee_member_id, t.claimed_member_id) = c.id AND t.status IN ('needs_review', 'in_review'))
+		FROM teams tm JOIN team_members tc ON tc.team_id = tm.id JOIN members c ON c.id = tc.member_id AND c.status = 'active' AND c.kind = 'agent'
+		JOIN agents cg ON cg.member_id = c.id
+		WHERE tm.id = $1 AND c.id IS DISTINCT FROM tm.pm_id AND tc.duty IN ('', 'coder')
+		ORDER BY c.handle LIMIT $2`, teamID, MaxBoardCoders)
+	if err != nil {
+		return q, err
+	}
+	if q.Coders, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (CoderQueue, error) {
+		var c CoderQueue
+		err := r.Scan(&c.Handle, &c.Worked, &c.Running, &c.Ready, &c.Waiting, &c.Active, &c.Review)
+		return c, err
+	}); err != nil {
+		return q, err
 	}
 	if q.Tasks, err = s.tasksWhere(ctx, s.Pool, `t.team_id = $1 AND t.status NOT IN ('done', 'cancelled')
 		AND r.status = 'active' AND r.retired_at IS NULL`, teamID); err != nil {
@@ -370,7 +451,7 @@ func (s *Store) TeamLeadQueue(ctx context.Context, teamID string) (LeadQueue, er
 	for i, j := 0, len(q.Tasks)-1; i < j; i, j = i+1, j-1 {
 		q.Tasks[i], q.Tasks[j] = q.Tasks[j], q.Tasks[i]
 	}
-	rows, err := s.Pool.Query(ctx, `SELECT t.id::text FROM tasks t WHERE t.team_id = $1 AND t.status NOT IN ('done', 'cancelled')
+	rows, err = s.Pool.Query(ctx, `SELECT t.id::text FROM tasks t WHERE t.team_id = $1 AND t.status NOT IN ('done', 'cancelled')
 		AND EXISTS (SELECT 1 FROM tasks w WHERE w.id = ANY(t.waits_on)
 			AND (w.status = 'blocked' OR (w.status = 'open' AND w.assignee_member_id IS NULL AND w.assignee_key_id IS NULL)))`, teamID)
 	if err != nil {

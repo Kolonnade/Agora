@@ -592,6 +592,12 @@ func (a *API) createTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.audit(r, "task.create", rm.ID, t.ID)
+	// New unassigned work wakes the team's lead to plan it (0177).
+	if w, err := a.st.WakeLeadNewTask(r.Context(), t, p.MemberID); err != nil {
+		a.log.Warn("lead wake: new task", "task", t.ID, "err", err)
+	} else if w != nil {
+		a.log.Info("lead wake: new task", "task", t.ID, "lead", w.Handle)
+	}
 	res := map[string]any{"task": t, "message": msg}
 	if paused != nil && t.Assignee != nil {
 		if held := a.holdAssign(r.Context(), p, t, paused); held != "" {

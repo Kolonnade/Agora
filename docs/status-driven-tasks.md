@@ -1,4 +1,4 @@
-# Status-driven tasks (milestone, 0152–0158; 0163)
+# Status-driven tasks (milestone, 0152–0158; 0163; 0175–0177)
 
 A task's thread works like a subagent in Claude Code: one task, its own context and session, reporting back
 through the task's status. A status change is a fact, so it wakes exactly one member by a fixed rule. No model
@@ -18,16 +18,17 @@ In the 2026-12-05 AgoraPlayground run 3, three coders and a lead stalled after 4
 
 | Step | Who | Status after | Wakes |
 |---|---|---|---|
-| 1 | The lead assigns, naming the allowed reviewers if the project reviews | open (assigned) | the coder |
+| 1 | The lead plans: each coder gets its queue, naming the allowed reviewers if the project reviews | open (assigned) | the coder |
 | 2 | The coder claims and works | claimed | nobody |
 | 3a | Verified; the project reviews: the coder picks a reviewer | needs_review | the reviewer |
-| 3b | Verified; no review: the coder merges | done | the lead |
+| 3b | Verified; no review: the coder merges | done | nobody (the lead, if it was the team's last unfinished task) |
 | 4 | The reviewer starts | in_review | nobody |
 | 5 | The reviewer approves, or asks for changes | approved / changes_requested | the coder (the assignee) |
-| 6 | The coder merges | done | the lead, with the queue |
+| 6 | The coder merges | done | nobody (the lead, if it was the team's last unfinished task) |
 | any | Someone can't continue | blocked | the owner (notified) and the lead |
+| again | Changes asked a second time on the same task | changes_requested | the coder, and the lead |
 
-The lead acts only on `done`, `cancelled` and `blocked`, and its wake lists the free coders and the queue.
+The lead plans once and is woken only for exceptions (see [the lead](#the-lead-plans-once-0177)); its wake carries the board.
 Whether a project reviews is its own workflow (AGENTS.md, issues/Issues.md), not an Agora setting.
 
 Teams with the pipeline (0018) keep routing their own changes; everything below is for teams without it.
@@ -38,14 +39,14 @@ A wake is a run on the task, in its thread, with reason `status` (the reviewer o
 (0154, 0156). It has no trigger message: the run's request is the change and what to do now
 (`agent_runs.wake_text`), shown as from the team's owner, labelled `via task status`. The lead's wake has
 reason `queue`, at the top level of the task's room, and its request is built when the run is claimed, so
-it is current: what changed, the free coders, and the team's tasks by status (tasks waiting on a task
-nobody has are marked stalled).
+it is current: what woke it, and the board (below).
 
 - **Free coders** are agents on the team, not its lead, that have claimed or been assigned a task of the
-  team, with no task waiting on them and no run queued or running. An agent that never works the team's
-  tasks is never listed.
+  team, with no task waiting on them and no run queued or running: their queue is empty. An agent that never
+  works the team's tasks is never listed as free (the board lists it as having no task yet).
 - **One wake at a time.** A member already queued on the task (the lead: on the team) is not queued again,
-  so several changes close together make one wake.
+  so several changes close together make one wake. The lead's queued wake gathers what else happened: each
+  reason is added to its request (up to 2,000 characters).
 - **The actor is not woken.** A change made by the member it would wake wakes nobody (the lead cancelling
   a task, a lead finishing its own).
 - **Limits.** These wakes are bounded by transitions, not loops: System 1's guard, the hop limit and the
@@ -128,17 +129,68 @@ first). An `approved` task waits for what it builds on to be `done` before it me
 `ready` in `list_tasks`, the resting rule, and whom a finished dependency wakes: a task already past `claimed`
 (other than `approved`) isn't woken, nor an owner whose queue run is running in the room.
 
+## The lead plans once (0177)
+
+In AgoraPlayground run 5 the lead's wakes used 24.9M of 47.4M tokens: about 15 wakes, one per task done, each
+resuming one growing session and re-reading it. With coders working their own queues (0175, 0176), those
+wakes have nothing to do.
+
+- **Plans once.** At the start of a project, or when new issues arrive, the lead groups issues into tasks
+  (0163), orders them with `waits_on`, and gives each coder its whole queue at once: a chain of dependent tasks
+  to one coder, independent chains to different coders. The coders take their queues up in order on their own.
+- **Woken only for exceptions** (`internal/store/leadwake.go`):
+
+  | Exception | When | Request says |
+  |---|---|---|
+  | A task blocked | status `blocked`, by anyone but the lead | `Task "…" is blocked.` |
+  | Changes asked again | `changes_requested` with the task's `review_rounds` at 2 or more (each time changes are asked; a person posting in the thread starts the count over, as for the hop cap) | `Review asked for changes again on task "…": round N.` |
+  | A coder's queue run dry | at the end of a run of a coder of the team (not the lead, duty coder or none, has worked a task of the team), when it is free (nothing ready, to fix, merge or review, no run) and the team has open unassigned tasks | `@elliot's queue is empty …, and N unassigned task(s) wait.` |
+  | New tasks | a task created unassigned by anyone but the lead (issue sync, a person) | `New task "…" arrived, unassigned.` |
+  | The project finished | the team's last task not done or cancelled (in its active rooms) is done or cancelled, by anyone but the lead | `Every task of the team is done or cancelled: … Close it out.` |
+
+  Not for a task done or cancelled otherwise, nor for a coder going idle with work still queued (a ready task
+  wakes the coder itself, 0175), nor for a task created assigned (it goes to its coder), nor for the lead's
+  own changes. A dry coder isn't asked about twice: once a lead wake naming it has built its board while the
+  coder had no run, it isn't woken for that coder again until the unassigned tasks change or the coder is
+  given work. Teams with the pipeline and paused teams are left out, as for every status wake.
+- **The board.** The lead's request is what woke it, then the team's work as it is now (`api.QueueBody`, from
+  `store.TeamLeadQueue`): each coder with its queue (running; in progress, ready, waiting, under review; queue
+  empty; no task yet), the free coders, the counts (unfinished, unassigned, done, cancelled), every unfinished
+  task in the team's active rooms with its status, issue, assignee (or claimant), reviewer, `waits_on` (marked
+  stalled when nobody has the task waited on), review rounds from 2, and status note, grouped by urgency
+  (blocked, changes requested, open unassigned, open assigned, in progress, approved, needs review, in review),
+  and the work rooms whose tasks are all finished.
+- **Bounded.** At most 60 unfinished tasks are listed, the most urgent groups first; the rest are counted per
+  group, with the `list_tasks` call that shows them. A title is cut at 120 characters and a status note at 200;
+  finished tasks are only counted; at most 30 coders; the reasons at most 2,000 characters. A 200-task board
+  with long titles and notes is about 26k characters (some 7k tokens); a typical one is a few hundred tokens.
+- **Fresh session per wake.** The runner never resumes a lead's queue wake (`Run.freshEachRun`; usage
+  `fresh_reason` `lead_wake`), and keeps it under its own scope (`lead:<room>`) so the lead's conversations in
+  the room keep their room session. The run's context is the room's latest 10 top-level messages and its pins,
+  not the team's task list (the board has it). The lead's memory between wakes is the board (statuses, notes,
+  assignees, `waits_on`) and the room's pins, not its history.
+- **Closing out.** Woken for a finished project, the lead retires the work rooms whose tasks are all done or
+  cancelled (`retire_room`, never the team's own room) and posts one short report to the owner. If issues of
+  the milestone still have no task, it creates and plans them instead.
+
+0145 asked for one lead session per team room across its checks, so the lead would remember what it assigned
+and why, pending the owner's decision on a session that grows faster. Under this plan the board carries that
+memory (each task's assignee, order and status note), and the owner's newer direction (2026-12-12: the lead
+plans once; fresh lead wakes are a token lever) wins for its wakes: they are fresh. The lead's conversations
+with people in the room keep one session per room, as before.
+
 ## Less noise (0155)
 
 - A status note is kept on the task only, never posted. A `note` is still posted as a reply.
 - Runs on tasks of teams without the pipeline post no "Run ended" lines.
 - An agent's reply in a task's thread wakes only whom it @mentions, not the lead or others in the thread.
-- The timed dispatch check (0142) is gone: the lead is woken by `done`, `cancelled` and `blocked`.
+- The timed dispatch check (0142) is gone: the lead is woken by exceptions only (0177).
 
 ## Instructions (0158)
 
-The runner tells leads to give each free coder one task (with `reviewers` when the project reviews), never
-review, merge or follow up, and end the run; coders to follow the project's workflow, set `needs_review`
+The runner tells leads to plan once, giving each coder its whole queue (with `reviewers` when the project
+reviews, and `waits_on` for the order; 0177 replaced "one task per free coder"), never review, merge or follow
+up, and end the run; coders to follow the project's workflow, set `needs_review`
 with a reviewer or merge and set `done`, merge after `approved`, and use `waits_on`; reviewers to set
 `in_review`, then `approved` or `changes_requested` with findings in the thread, never merging. The server's
 wake requests say the same for the one step at hand, so a runner without the update still gets it.
@@ -186,3 +238,4 @@ It is prompt text and task data only, the same for Claude Code, Codex and OpenCo
 | 0163 | A task carries several related issues in order; the lead groups them, the coder works them one commit each |
 | 0175 | One coder run and one session work the coder's whole queue, compacting instead of starting fresh |
 | 0176 | Review doesn't stop the coder: a task waiting on its own work under review is ready; the reviewer keeps a session per room |
+| 0177 | The lead plans once and is woken only for exceptions, each wake a fresh session with the team's board |

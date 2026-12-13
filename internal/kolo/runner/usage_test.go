@@ -109,7 +109,7 @@ func TestCodexCachedInputAndSessionModel(t *testing.T) {
 	out := `{"type":"thread.started","thread_id":"01aa-bb"}
 {"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":800,"output_tokens":50,"reasoning_output_tokens":20}}
 {"type":"item.completed","item":{"id":"i1","type":"mcp_tool_call"}}
-{"type":"turn.completed","usage":{"input_tokens":1200,"cached_input_tokens":1000,"output_tokens":10,"reasoning_output_tokens":0}}
+{"type":"turn.completed","usage":{"input_tokens":2200,"cached_input_tokens":1800,"output_tokens":60,"reasoning_output_tokens":20}}
 {"type":"item.completed","item":{"id":"i2","type":"agent_message","text":"done"}}`
 	res, _ := Parse(Codex, []byte(out), nil)
 	u := res.Usage
@@ -240,5 +240,144 @@ func TestPromptPartsAndUsageJSON(t *testing.T) {
 	}
 	if strings.Contains(string(b), "apiKeySource") || strings.Contains(string(b), "Be brief") {
 		t.Fatalf("leaks %s", b)
+	}
+}
+
+// dropSince removes model_usage_since_last_result, as an older Claude Code
+// printed results.
+func dropSince(t *testing.T, b []byte) []byte {
+	t.Helper()
+	var out []string
+	for _, l := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var m map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(l), &m); err != nil {
+			t.Fatal(err)
+		}
+		delete(m, "model_usage_since_last_result")
+		nb, _ := json.Marshal(m)
+		out = append(out, string(nb))
+	}
+	return []byte(strings.Join(out, "\n"))
+}
+
+// Real output of three claude -p runs (Claude Code 2.1.346, haiku, a
+// claude.ai login) in one session (0185): run 1 fresh, run 2 --resume, and
+// a resumed queue run of two turns (stream-json input, two results).
+// modelUsage and total_cost_usd are the session's running totals; a run
+// reports only its own turns.
+func TestClaudeUsageResumedSession(t *testing.T) {
+	type want struct {
+		in, out, read, write int64
+		cost                 float64
+		turns                int
+	}
+	for _, c := range []struct {
+		file string
+		want want
+	}{
+		{"usage-claude-resume-1.jsonl", want{2, 4, 12066, 16617, 0.00344626, 1}},
+		// The session's totals here: 4 in, 10 out, 28907 read, 28541
+		// written, $0.00600267.
+		{"usage-claude-resume-2.jsonl", want{2, 6, 16841, 11924, 0.00255641, 1}},
+		// Totals after the second result: 8 in, 16 out, 86388 read,
+		// 28818 written, $0.00663628.
+		{"usage-claude-resume-queue.jsonl", want{4, 6, 28702 + 28779, 140 + 137, 0.00031672 + 0.00031689, 2}},
+	} {
+		res, err := Parse(Claude, fixture(t, c.file), nil)
+		if err != nil {
+			t.Fatalf("%s: %v", c.file, err)
+		}
+		u := res.Usage
+		if u == nil {
+			t.Fatalf("%s: no usage", c.file)
+		}
+		got := want{u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens, 0, u.Turns}
+		if u.CostUSD != nil {
+			got.cost = *u.CostUSD
+		}
+		w := c.want
+		if got.in != w.in || got.out != w.out || got.read != w.read || got.write != w.write || got.turns != w.turns || !near(got.cost, w.cost) {
+			t.Errorf("%s: usage %+v, want %+v", c.file, got, w)
+		}
+		if u.Model != "claude-haiku-5-5" || u.CostKind != CostAPIEquivalent {
+			t.Errorf("%s: model %q kind %q", c.file, u.Model, u.CostKind)
+		}
+	}
+}
+
+// Without model_usage_since_last_result (an older Claude Code), a resumed
+// run's tokens come from each result's usage; its cost can't be told apart
+// from the session's earlier cost, so none is claimed. A fresh run's first
+// result is the whole session, so its total is its cost.
+func TestClaudeUsageResumedWithoutSince(t *testing.T) {
+	res, _ := Parse(Claude, dropSince(t, fixture(t, "usage-claude-resume-2.jsonl")), nil)
+	u := res.Usage
+	if u == nil || u.InputTokens != 2 || u.OutputTokens != 6 || u.CacheReadTokens != 16841 || u.CacheWriteTokens != 11924 {
+		t.Fatalf("usage %+v", u)
+	}
+	if u.CostUSD != nil || u.CostKind != CostUnknown {
+		t.Fatalf("cost %v kind %q: a resumed run's share of the running total is unknown", u.CostUSD, u.CostKind)
+	}
+	res, _ = Parse(Claude, dropSince(t, fixture(t, "usage-claude-resume-queue.jsonl")), nil)
+	if u := res.Usage; u == nil || u.CacheReadTokens != 28702+28779 || u.Turns != 2 || u.CostUSD != nil {
+		t.Fatalf("queue %+v", res.Usage)
+	}
+	res, _ = Parse(Claude, dropSince(t, fixture(t, "usage-claude-resume-1.jsonl")), nil)
+	if u := res.Usage; u == nil || u.CostUSD == nil || !near(*u.CostUSD, 0.00344626) || u.CostKind != CostAPIEquivalent {
+		t.Fatalf("fresh %+v", res.Usage)
+	}
+}
+
+// Real output of two codex exec runs (codex-cli 0.177.1, gpt-6-luna) in
+// one thread (0185): turn.completed holds the thread's running totals, so
+// the resumed run's own usage is its total less the rollout's total before
+// its turn.
+func TestCodexResumedRunUsage(t *testing.T) {
+	const thread = "01a26e8d-2585-7a22-8123-596c7b92fcac"
+	out := `{"type":"thread.started","thread_id":"` + thread + `"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"tangerine","phase":"final_answer"}}
+{"type":"turn.completed","usage":{"input_tokens":27427,"cached_input_tokens":13568,"cache_write_input_tokens":0,"output_tokens":12,"reasoning_output_tokens":0}}`
+	res, _ := Parse(Codex, []byte(out), nil)
+	u := res.Usage
+	if u == nil || u.InputTokens != 27427-13568 || u.CacheReadTokens != 13568 || u.OutputTokens != 12 {
+		t.Fatalf("thread totals %+v", u)
+	}
+	home := t.TempDir()
+	dir := filepath.Join(home, "sessions", "2026", "12", "13")
+	os.MkdirAll(dir, 0o700)
+	// The rollout's events, payloads cut to what matters.
+	tc := func(total, last string) string {
+		return `{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":` + total + `,"last_token_usage":` + last + `}}}`
+	}
+	t1 := `{"input_tokens":13702,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":5,"reasoning_output_tokens":0,"total_tokens":13707}`
+	t2 := `{"input_tokens":27427,"cached_input_tokens":13568,"cache_write_input_tokens":0,"output_tokens":12,"reasoning_output_tokens":0,"total_tokens":27439}`
+	l2 := `{"input_tokens":13725,"cached_input_tokens":13568,"cache_write_input_tokens":0,"output_tokens":7,"reasoning_output_tokens":0,"total_tokens":13732}`
+	rollout := strings.Join([]string{
+		`{"type":"session_meta","payload":{"id":"` + thread + `"}}`,
+		`{"type":"event_msg","payload":{"type":"task_started"}}`,
+		`{"type":"turn_context","payload":{"model":"gpt-6-luna"}}`,
+		tc(t1, t1),
+		`{"type":"event_msg","payload":{"type":"task_complete"}}`,
+		`{"type":"event_msg","payload":{"type":"task_started"}}`,
+		`{"type":"turn_context","payload":{"model":"gpt-6-luna"}}`,
+		tc(t2, l2),
+		`{"type":"event_msg","payload":{"type":"task_complete"}}`,
+	}, "\n")
+	os.WriteFile(filepath.Join(dir, "rollout-2026-12-13T01-00-00-"+thread+".jsonl"), []byte(rollout), 0o600)
+	if !codexRunUsage(u, home, thread) {
+		t.Fatal("rollout not found")
+	}
+	if u.InputTokens != 13725-13568 || u.CacheReadTokens != 13568 || u.OutputTokens != 7 || u.Turns != 1 {
+		t.Fatalf("run's own usage %+v, want the last call's (157 in, 13568 read, 7 out)", u)
+	}
+	codexPriced(u, "", home, nil, thread)
+	if u.Model != "gpt-6-luna" || u.CostUSD == nil || !near(*u.CostUSD, (157*0.1+13568*0.01+7*0.5)/1e6) {
+		t.Fatalf("priced %+v %v", u, u.CostUSD)
+	}
+	// No rollout: the totals stay, and the runner says so.
+	v := &Usage{InputTokens: 5, Turns: 1}
+	if codexRunUsage(v, t.TempDir(), thread) || v.InputTokens != 5 {
+		t.Fatalf("no rollout: %+v", v)
 	}
 }

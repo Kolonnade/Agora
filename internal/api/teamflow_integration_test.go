@@ -20,7 +20,9 @@ import (
 //   - a status change woke exactly the member it is for (the reviewer at
 //     needs_review, the coder at changes_requested and approved, nobody at
 //     claimed and in_review), and the lead has one queued wake after
-//     done or blocked;
+//     blocked, but none for a task done (0177);
+//   - a coder whose run ended with its queue empty while tasks wait
+//     unassigned has the lead woken for it (0177);
 //   - no task breaks the resting rule (0154);
 //
 // and at the end every task is done except the blocked one, and nothing
@@ -99,11 +101,13 @@ func TestScriptedTeam(t *testing.T) {
 		got := newRuns(before)
 		st, _ := body["status"].(string)
 		switch st {
-		case "done", "cancelled", "blocked":
+		case "blocked":
 			if n := leadQueued(); n != 1 {
 				t.Fatalf("%s %s: the lead has %d queued wakes (new runs %v)", k.Title, st, n, got)
 			}
 			got = slices.DeleteFunc(got, func(s string) bool { return s == "gideon queue" })
+		case "done", "cancelled":
+			// Not the lead (0177): the blocked task keeps the project open.
 		}
 		if strings.Join(got, ",") != strings.Join(wantWoken, ",") {
 			t.Fatalf("%s → %s by %s woke %v, want %v", k.Title, st, c.Run.Agent.Handle, got, wantWoken)
@@ -149,6 +153,12 @@ func TestScriptedTeam(t *testing.T) {
 			x.patch(t, c.c, k, map[string]any{"assignee": "@" + who, "reviewers": rs})
 		}
 	}
+	// depMet: Task 08 no longer holds Task 02 back for coder me: done, or
+	// me's own work under review (0176), which Task 02 builds on.
+	depMet := func(me string) bool {
+		d := current(depOn)
+		return d.Status == "done" || (d.Assignee != nil && *d.Assignee == me && slices.Contains([]string{"needs_review", "in_review", "approved"}, d.Status))
+	}
 	// work is a coder's turn on its task: claim it, then send it to review
 	// (or block it, or wait on its dependency).
 	work := func(c *sdClaim, k store.Task) {
@@ -160,7 +170,7 @@ func TestScriptedTeam(t *testing.T) {
 		switch {
 		case k.ID == blocked.ID:
 			set(c, k, map[string]any{"status": "blocked", "status_note": "Needs the staging API key."})
-		case k.ID == dep.ID && current(depOn).Status != "done":
+		case k.ID == dep.ID && !depMet(me):
 			out := x.patch(t, c.c, k, map[string]any{"next": "waiting: on #0008", "status_note": "Needs Task 08's schema."})
 			if len(out.WaitsOn) != 1 || out.WaitsOn[0] != depOn.ID {
 				t.Fatalf("waits_on %v", out.WaitsOn)
@@ -171,9 +181,10 @@ func TestScriptedTeam(t *testing.T) {
 		}
 	}
 
-	// The owner asks the lead to start.
+	// The owner asks the lead to start. (Its ten new tasks queued one lead
+	// wake already: nobody has worked a task yet, so no coder is free.)
 	x.b.Post(x.room.Slug, "@gideon please start the milestone")
-	doneCount, steps := 0, 0
+	doneCount, steps, leadWakes, dryWakes := 0, 0, 0, 0
 	for ; steps < 200; steps++ {
 		c := x.claim(t)
 		if c == nil {
@@ -188,6 +199,10 @@ func TestScriptedTeam(t *testing.T) {
 		case me == "gideon" && c.Run.Reason == "mention":
 			lead(c, slices.Clone(coders))
 		case me == "gideon" && c.Run.Reason == "queue":
+			leadWakes++
+			if strings.Contains(c.Run.Trigger.Body, "'s queue is empty") {
+				dryWakes++
+			}
 			var free []string
 			for _, l := range strings.Split(c.Run.Trigger.Body, "\n") {
 				if s, ok := strings.CutPrefix(l, "**Free coders:** "); ok && !strings.HasPrefix(s, "none") {
@@ -208,6 +223,10 @@ func TestScriptedTeam(t *testing.T) {
 				sentBack[k.ID] = true
 				coder := *k.Assignee
 				set(c, k, map[string]any{"status": "changes_requested", "note": "Please add a test for the empty case."}, coder+" status")
+			} else if k.ID == dep.ID && current(depOn).Status != "done" {
+				// Approved on top of Task 08, not merged yet: it rests until
+				// Task 08 is done (0176).
+				set(c, k, map[string]any{"status": "approved"})
 			} else {
 				set(c, k, map[string]any{"status": "approved"}, *k.Assignee+" status")
 			}
@@ -215,8 +234,8 @@ func TestScriptedTeam(t *testing.T) {
 			set(c, k, map[string]any{"status": "needs_review"}, *k.Reviewer+" status")
 		case (c.Run.Reason == "status" || c.Run.Reason == "continue") && k.Status == "approved":
 			var woken []string
-			if k.ID == depOn.ID && current(dep).Status == "claimed" {
-				woken = []string{*current(dep).Assignee + " continue"}
+			if d := current(dep); k.ID == depOn.ID && d.Assignee != nil && *d.Assignee != me && (d.Status == "claimed" || d.Status == "approved") {
+				woken = []string{*d.Assignee + " continue"}
 			}
 			set(c, k, map[string]any{"status": "done"}, woken...)
 			doneCount++
@@ -225,6 +244,17 @@ func TestScriptedTeam(t *testing.T) {
 		}
 		x.finish(t, c)
 		checkRule(fmt.Sprintf("step %d (%s %s)", steps, me, c.Run.Reason))
+		// A coder left with an empty queue while tasks wait unassigned:
+		// the lead is woken for it (0177).
+		if me != "gideon" {
+			q, err := x.e.Store.TeamLeadQueue(ctx, x.team.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if slices.Contains(q.Free, me) && q.Unassigned > 0 && leadQueued() != 1 {
+				t.Fatalf("step %d (%s on %q %s): @%s queue is empty with %d tasks unassigned, and the lead has no wake; queued %v", steps, c.Run.Reason, k.Title, k.Status, me, q.Unassigned, x.queued(t))
+			}
+		}
 	}
 	if steps >= 200 {
 		t.Fatal("the team never settled")
@@ -236,13 +266,18 @@ func TestScriptedTeam(t *testing.T) {
 			want = "blocked"
 		}
 		if got.Status != want {
-			t.Errorf("%s is %s, want %s", k.Title, got.Status, want)
+			t.Errorf("%s is %s (%q), want %s", k.Title, got.Status, got.StatusNote, want)
 		}
 	}
 	if doneCount != 9 || !sentBack[changes.ID] || !waited {
 		t.Fatalf("done %d, sent back %v, waited %v", doneCount, sentBack, waited)
 	}
-	t.Logf("%d runs: 9 tasks done, 1 blocked, 1 sent back for changes, 1 waited on another", steps)
+	// The lead was woken for exceptions only: the new tasks, coders run
+	// dry with tasks unassigned, and the block; never for a task done.
+	if leadWakes >= 10 || dryWakes == 0 {
+		t.Fatalf("%d lead wakes (%d for an empty queue)", leadWakes, dryWakes)
+	}
+	t.Logf("%d runs: 9 tasks done, 1 blocked, 1 sent back for changes, 1 waited on another; the lead woken %d times (%d for an empty queue)", steps, leadWakes, dryWakes)
 	// Nothing but announcements, assignment notices and the reviewer's
 	// one note was posted.
 	var other int

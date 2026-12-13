@@ -112,6 +112,23 @@ func (q *queueTasks) serve(w http.ResponseWriter, r *http.Request, body map[stri
 		if n, ok := body["status_note"].(string); ok {
 			k["status_note"] = n
 		}
+		if a, ok := body["assignee"].(string); ok {
+			k["assignee"] = strings.TrimPrefix(a, "@")
+			q.events = append(q.events, "assign "+k["title"].(string)+" "+k["assignee"].(string))
+		}
+		if ws, ok := body["waits_on"].([]any); ok && len(ws) > 0 {
+			var ids []string
+			for _, x := range ws {
+				ref, _ := x.(string)
+				for _, o := range q.tasks {
+					if id := o["id"].(string); strings.HasPrefix(id, ref) || strings.HasPrefix(o["title"].(string), ref) {
+						ids = append(ids, id)
+					}
+				}
+			}
+			k["waits_on"] = ids
+			q.events = append(q.events, "waits "+k["title"].(string))
+		}
 		writeJSON(w, 200, map[string]any{"task": k})
 	case r.Method == "GET" && strings.HasPrefix(p, "/api/v1/messages/") && strings.HasSuffix(p, "/thread"):
 		id := strings.TrimSuffix(strings.TrimPrefix(p, "/api/v1/messages/"), "/thread")

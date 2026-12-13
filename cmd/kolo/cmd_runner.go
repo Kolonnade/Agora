@@ -184,6 +184,11 @@ log. The key is OPENROUTER_API_KEY in the runner's environment, else
 OpenCode's OpenRouter login (opencode auth login; --opencode-auth names its
 auth.json). Without either, generate_image tells the agent to ask you.
 
+OpenCode agents get Agora's MCP server only: the MCP servers in your own
+OpenCode configs (global, project, OPENCODE_CONFIG) are turned off for
+their runs, and your OpenCode plugins are not loaded (OPENCODE_PURE) unless
+you pass --opencode-plugins. Your config files are read, never changed.
+
 Pipeline (off by default, 0018). --pipeline makes this runner do the build,
 test and merge steps of your agents' tasks in teams with the pipeline on:
 each task a coder of yours works gets a worktree under <dir>/worktrees
@@ -288,6 +293,7 @@ type runnerOpts struct {
 	pipeline, pipelinePush                      *bool
 	verifyTimeout                               *string
 	openCodeAuth                                *string
+	openCodePlugins                             *bool
 	brokerCmds, toolPresets                     list
 	mcpServers                                  list
 
@@ -350,6 +356,7 @@ func newRunnerFlags() (*flags, *runnerOpts) {
 	o.pipelinePush = f.Bool("pipeline-push", false, "after a pipeline merge, push the main branch to origin, and each built task branch (off: merges stay local)")
 	o.verifyTimeout = f.String("verify-timeout", "", "stop a pipeline verify script after this long when it names no timeout (default 15m)")
 	o.openCodeAuth = f.String("opencode-auth", "", "OpenCode's credentials file, read for its OpenRouter key when OPENROUTER_API_KEY isn't set, for agents' generate_image (default $XDG_DATA_HOME/opencode/auth.json, else ~/.local/share/opencode/auth.json)")
+	o.openCodePlugins = f.Bool("opencode-plugins", false, "let OpenCode agents load your OpenCode plugins (off: runs start with OPENCODE_PURE; your OpenCode MCP servers are always off)")
 	o.launchd = f.Bool("print-launchd", false, "print a launchd LaunchAgent plist")
 	o.systemd = f.Bool("print-systemd", false, "print a systemd user unit")
 	return f, o
@@ -677,51 +684,52 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 		gitCfg = *res.Profile.Git
 	}
 	r := &runner.Runner{
-		RepoPaths:      gitCfg.RepoPaths,
-		RepoPathsFor:   gitCfg.RepoPathsFor,
-		GitCommits:     gitCfg.LogCount,
-		GitOff:         !*o.gitStatus,
-		ToolProfile:    *o.toolProfile,
-		Client:         c,
-		Name:           n,
-		Notes:          strings.TrimSpace(*o.notes),
-		Hostname:       host,
-		Version:        versionString(),
-		Concurrency:    *o.concurrency,
-		Timeout:        o.to,
-		Budget:         o.budgetD,
-		BudgetFor:      o.budgetFor,
-		QueueBudget:    o.queueB,
-		QueueTimeout:   o.queueTo,
-		Stall:          o.stallD,
-		DrainTimeout:   o.drainTo,
-		SessionTurns:   *o.sessTurns,
-		SessionChars:   *o.sessChars,
-		SessionContext: int64(*o.sessContext),
-		FileLimit:      int64(*o.fileLimit) << 20,
-		FilesLimit:     int64(*o.filesLimit) << 20,
-		TaskFilesLimit: int64(*o.taskFilesLimit) << 20,
-		Dir:            d,
-		Detector:       &runner.Detector{Only: o.only},
-		ExtraEnv:       o.envs,
-		PassEnv:        o.passEnv,
-		AgentEnv:       agentEnvMap,
-		Policy:         runner.Policy{FullFromOthers: !*o.noFullFromOthers, UnsandboxedShell: *o.unsandboxed},
-		Workspace:      ws,
-		WorkspaceFor:   wsMap,
-		WorkspaceDeny:  deny,
-		WorkspaceAllow: allow,
-		CodexNetwork:   cnet,
-		AllowHosts:     o.allowHosts,
-		Outer:          mech,
-		SandboxRead:    expand(o.sbRead),
-		SandboxWrite:   expand(o.sbWrite),
-		ToolPresets:    o.presets,
-		GrantsPath:     grantsPath(),
-		ToolsPath:      toolsPath(),
-		Home:           home,
-		OpenCodeAuth:   runner.ExpandHome(strings.TrimSpace(*o.openCodeAuth), home),
-		Logf:           func(format string, args ...any) { logger.Printf(format, args...) },
+		RepoPaths:       gitCfg.RepoPaths,
+		RepoPathsFor:    gitCfg.RepoPathsFor,
+		GitCommits:      gitCfg.LogCount,
+		GitOff:          !*o.gitStatus,
+		ToolProfile:     *o.toolProfile,
+		Client:          c,
+		Name:            n,
+		Notes:           strings.TrimSpace(*o.notes),
+		Hostname:        host,
+		Version:         versionString(),
+		Concurrency:     *o.concurrency,
+		Timeout:         o.to,
+		Budget:          o.budgetD,
+		BudgetFor:       o.budgetFor,
+		QueueBudget:     o.queueB,
+		QueueTimeout:    o.queueTo,
+		Stall:           o.stallD,
+		DrainTimeout:    o.drainTo,
+		SessionTurns:    *o.sessTurns,
+		SessionChars:    *o.sessChars,
+		SessionContext:  int64(*o.sessContext),
+		FileLimit:       int64(*o.fileLimit) << 20,
+		FilesLimit:      int64(*o.filesLimit) << 20,
+		TaskFilesLimit:  int64(*o.taskFilesLimit) << 20,
+		Dir:             d,
+		Detector:        &runner.Detector{Only: o.only},
+		ExtraEnv:        o.envs,
+		PassEnv:         o.passEnv,
+		AgentEnv:        agentEnvMap,
+		Policy:          runner.Policy{FullFromOthers: !*o.noFullFromOthers, UnsandboxedShell: *o.unsandboxed},
+		Workspace:       ws,
+		WorkspaceFor:    wsMap,
+		WorkspaceDeny:   deny,
+		WorkspaceAllow:  allow,
+		CodexNetwork:    cnet,
+		AllowHosts:      o.allowHosts,
+		Outer:           mech,
+		SandboxRead:     expand(o.sbRead),
+		SandboxWrite:    expand(o.sbWrite),
+		ToolPresets:     o.presets,
+		GrantsPath:      grantsPath(),
+		ToolsPath:       toolsPath(),
+		Home:            home,
+		OpenCodeAuth:    runner.ExpandHome(strings.TrimSpace(*o.openCodeAuth), home),
+		OpenCodePlugins: *o.openCodePlugins,
+		Logf:            func(format string, args ...any) { logger.Printf(format, args...) },
 		UpdateAvailable: func(ctx context.Context) (bool, error) {
 			st, err := update.Check(ctx, c.HTTP, res.URL)
 			if err != nil {

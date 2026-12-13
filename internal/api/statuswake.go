@@ -66,70 +66,157 @@ func (a *API) wakeTrigger(ctx context.Context, c *store.ClaimedRun) (store.Messa
 	return m, true
 }
 
-// QueueBody is the lead's request (0153): what changed, the free coders,
-// and the team's tasks by status, ending with what to do.
+// The lead's board is bounded so a large project doesn't blow up the
+// prompt of a fresh lead wake (0177): at most maxBoardTasks unfinished
+// tasks are listed (the most urgent groups first, the rest counted, with
+// list_tasks to see them), each title cut at maxBoardTitle runes and each
+// status note at maxBoardNote; finished tasks are only counted; coders are
+// at most store.MaxBoardCoders and the reasons at most a few lines. In all
+// about 30k characters (some 8k tokens) at the very most.
+const (
+	maxBoardTasks = 60
+	maxBoardTitle = 120
+	maxBoardNote  = 200
+)
+
+// QueueBody is the lead's request (0153, 0177): what woke it, then the
+// board (the coders and their queues, every unfinished task with its
+// status, assignee, waits_on and status note), ending with what to do. It
+// is all a lead woken in a fresh session knows of the team's work.
 func QueueBody(q store.LeadQueue, why string) string {
 	var b strings.Builder
 	if why = strings.TrimSpace(why); why != "" {
-		b.WriteString(why + "\n\n")
+		b.WriteString("**What woke you:**\n")
+		for _, l := range strings.Split(why, "\n") {
+			if l = strings.TrimSpace(l); l != "" {
+				b.WriteString("- " + l + "\n")
+			}
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("**The board** (the team's work as it is now; you start fresh each wake, so this is what you know of it):\n\n")
+	if len(q.Coders) > 0 {
+		b.WriteString("Coders:\n")
+		for _, c := range q.Coders {
+			b.WriteString("- " + c.Handle + ": " + coderState(c) + "\n")
+		}
+		b.WriteString("\n")
 	}
 	if len(q.Free) > 0 {
 		fmt.Fprintf(&b, "**Free coders:** %s.\n", strings.Join(q.Free, ", "))
 	} else {
-		b.WriteString("**Free coders:** none (a free coder is an agent of the team that has worked one of its tasks and has nothing waiting on it).\n")
+		b.WriteString("**Free coders:** none (a free coder has worked a task of the team and its queue is empty: nothing ready, nothing to fix or merge, no run).\n")
 	}
 	groups := []struct{ status, label string }{
-		{"open", "Open"}, {"claimed", "In progress"}, {"changes_requested", "Changes requested"},
-		{"needs_review", "Needs review"}, {"in_review", "In review"}, {"approved", "Approved, to merge"},
 		{"blocked", "Blocked (their people were notified; don't wait on them)"},
+		{"changes_requested", "Changes requested"},
+		{"open-", "Open, unassigned"}, {"open", "Open, assigned (in a coder's queue)"},
+		{"claimed", "In progress"}, {"approved", "Approved, to merge"},
+		{"needs_review", "Needs review"}, {"in_review", "In review"},
 	}
+	fmt.Fprintf(&b, "\nUnfinished tasks: %d (unassigned %d); done %d, cancelled %d.\n", len(q.Tasks), q.Unassigned, q.Done, q.Cancelled)
+	shown := 0
 	for _, g := range groups {
 		var lines []string
+		more := 0
 		for _, k := range q.Tasks {
-			if k.Status != g.status {
+			unassigned := k.Status == "open" && k.Assignee == nil && k.ClaimedBy == nil
+			switch {
+			case g.status == "open-" && !unassigned, g.status == "open" && (k.Status != "open" || unassigned), g.status != "open-" && g.status != "open" && k.Status != g.status:
 				continue
 			}
-			l := fmt.Sprintf("- **%s** (`%s`)", inertText(k.Title), shortTask(k.ID))
-			if k.Issue != nil {
-				l += ", issue " + *k.Issue
+			if shown >= maxBoardTasks {
+				more++
+				continue
 			}
-			if k.Assignee != nil {
-				l += ", " + inertText(*k.Assignee)
-			} else if g.status == "open" {
-				l += ", unassigned"
-			}
-			if k.Reviewer != nil && (g.status == "needs_review" || g.status == "in_review") {
-				l += ", reviewer " + inertText(*k.Reviewer)
-			}
-			if len(k.WaitsOn) > 0 {
-				l += ", waiting on " + shortIDs(k.WaitsOn)
-				if q.Stalled[k.ID] {
-					l += " (stalled: that task has nobody on it)"
-				}
-			}
-			if g.status == "blocked" && k.StatusNote != "" {
-				l += ": " + inertText(k.StatusNote)
-			}
-			lines = append(lines, l)
+			shown++
+			lines = append(lines, boardLine(q, k))
+		}
+		if more > 0 {
+			lines = append(lines, fmt.Sprintf("- … and %d more (list_tasks with the team and status %s)", more, strings.TrimSuffix(g.status, "-")))
 		}
 		if len(lines) == 0 {
 			continue
 		}
-		if len(lines) > 15 {
-			lines = append(lines[:15], fmt.Sprintf("- … and %d more", len(lines)-15))
-		}
 		fmt.Fprintf(&b, "\n%s:\n%s\n", g.label, strings.Join(lines, "\n"))
 	}
-	if q.Done > 0 {
-		fmt.Fprintf(&b, "\nDone recently: %d.\n", q.Done)
+	if len(q.FinishedRooms) > 0 {
+		fmt.Fprintf(&b, "\nWork rooms whose tasks are all done or cancelled: #%s.\n", strings.Join(q.FinishedRooms, ", #"))
 	}
-	b.WriteString("\nAs the team's lead: give each free coder one open task (update_task with the task's id and assignee, and reviewers when the project's workflow reviews), " +
-		"oldest first. If no open task is left, create tasks for the next issues of the current milestone that have none yet, and assign them. " +
-		"Combine related issues (dependent on each other, or touching the same files) into one task, in order, named in its title (\"#0012 #0013 …\") and listed in its body (\"Issues, in order:\"); " +
-		"keep unrelated ones in separate tasks so they run in parallel, and size each to finish well inside one session's context. " +
-		"Agora doesn't know how issues relate: read the ## Relation block of each issue you are about to hand out (issues/NNNN.md) before grouping. " +
-		"Never review, merge or follow up on a task yourself: its status wakes whoever acts next. Then end the run; answer exactly NO_REPLY if you only assigned tasks.")
+	b.WriteString("\nAs the team's lead you plan once, and are woken only for exceptions (a task blocked, changes asked twice, a coder's queue empty while tasks wait unassigned, new tasks, the project finished), never for each task done. Now:\n" +
+		"- Plan unassigned work into queues: give each coder its whole queue at once (update_task with the task's id, assignee, reviewers when the project's workflow reviews, and waits_on for the order), " +
+		"keeping a chain of dependent tasks with one coder and spreading independent chains across coders so they run in parallel. Coders take up their queue in order on their own. " +
+		"Combine related issues (dependent on each other, or touching the same files) into one task, in order, named in its title (\"#0012 #0013 …\") and listed in its body (\"Issues, in order:\"), sized to finish well inside one session's context; " +
+		"Agora doesn't know how issues relate: read the ## Relation block of each issue you are about to plan (issues/NNNN.md). If issues of the current milestone have no task yet, create them (create_task) and plan them the same way.\n" +
+		"- A blocked task: its people were notified. Don't wait on it; re-plan only what waits on it, if another order works.\n" +
+		"- Changes asked again: read the review in the task's thread; if the coder is going in circles, say in the thread what must change (@mention it), give the task to another coder, or set it blocked for the owner.\n" +
+		"- The project finished: retire the work rooms whose tasks are all done or cancelled (retire_room; never the team's own room), and post one short report to the owner at the top level: what landed, what didn't.\n" +
+		"- Never review, merge or follow up on a task yourself: its status wakes whoever acts next. Then end the run; answer exactly NO_REPLY if you only planned and assigned tasks.")
 	return b.String()
+}
+
+// coderState is one coder's queue on the board.
+func coderState(c store.CoderQueue) string {
+	var parts []string
+	if c.Running {
+		parts = append(parts, "running")
+	}
+	for _, p := range []struct {
+		n    int
+		what string
+	}{{c.Active, "in progress"}, {c.Ready, "ready"}, {c.Waiting, "waiting"}, {c.Review, "under review"}} {
+		if p.n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", p.n, p.what))
+		}
+	}
+	switch {
+	case len(parts) > 0:
+		return strings.Join(parts, ", ")
+	case !c.Worked:
+		return "no task of the team yet"
+	}
+	return "queue empty"
+}
+
+// boardLine is one unfinished task on the board.
+func boardLine(q store.LeadQueue, k store.Task) string {
+	l := fmt.Sprintf("- **%s** (`%s`)", inertText(cut(k.Title, maxBoardTitle)), shortTask(k.ID))
+	if k.Issue != nil {
+		l += ", issue " + *k.Issue
+	}
+	switch {
+	case k.Assignee != nil:
+		l += ", " + inertText(*k.Assignee)
+	case k.ClaimedBy != nil:
+		l += ", " + inertText(*k.ClaimedBy)
+	case k.Status == "open":
+		l += ", unassigned"
+	}
+	if k.Reviewer != nil && (k.Status == "needs_review" || k.Status == "in_review") {
+		l += ", reviewer " + inertText(*k.Reviewer)
+	}
+	if k.ReviewRounds >= 2 {
+		l += fmt.Sprintf(", changes asked %d times", k.ReviewRounds)
+	}
+	if len(k.WaitsOn) > 0 {
+		l += ", waits on " + shortIDs(k.WaitsOn)
+		if q.Stalled[k.ID] {
+			l += " (stalled: that task has nobody on it)"
+		}
+	}
+	if n := strings.TrimSpace(k.StatusNote); n != "" {
+		l += ": " + inertText(cut(n, maxBoardNote))
+	}
+	return l
+}
+
+// cut shortens s to n runes, on one line.
+func cut(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
 }
 
 func shortIDs(ids []string) string {
