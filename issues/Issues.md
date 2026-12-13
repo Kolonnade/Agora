@@ -12,7 +12,7 @@ Each issue in a milestone carries a `**Milestone**` row. Work a milestone's issu
 
 | Milestone | Issues | Order | Done when |
 |---|---|---|---|
-| **Efficient runtimes** | 0163–0173 | 0163, 0164, 0165, 0166 (independent; phase 0), then 0167 (measure; owner says when), 0168 (prototypes), 0169, then 0170, 0171, 0172 (in parallel), then 0173 | Coders take grouped tasks and run parallel subagents; all three runtimes pass the conformance test; long-lived runtimes run behind a flag. Plan: `docs/design/persistent-runtimes.md` |
+| **Efficient runtimes** | 0163–0178 | Phase 0, done: 0163, 0164, 0174, 0165, 0166; 0167 (E0 done; E6, E10, E1 when the owner says). Phase 1, work the queue like a direct session: 0175, then 0176; 0177 beside them; then 0178 (E13, owner says when). Phase 2, persistent runtimes, only if E13 is within about 1.5×: 0168, 0169, then 0170, 0171, 0172 in parallel, then 0173 | Agora comes within about 1.5× of a direct Claude Code session on tokens and wall time (E13), keeping tasks, status, review and watching. Plan: `docs/design/persistent-runtimes.md` |
 
 ## Folder layout
 

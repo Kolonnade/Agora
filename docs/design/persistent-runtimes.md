@@ -5,7 +5,7 @@ Status: plan, 2026-12-12. Nothing here is built, filed or decided. It builds on
 Belfry's `docs/agent-cli.md` and `docs/batty-integration.md` (Belfry at `7382f7c`), and
 kolo's runner at `8767991` (`internal/kolo/runner/`, called `runner/` below).
 
-**Issues:** milestone "Efficient runtimes", 0163-0173 (see `issues/Issues.md`).
+**Issues:** milestone "Efficient runtimes", 0163-0178 (see `issues/Issues.md`).
 
 Every claim is marked **(V: source)** for verified, or **(A)** for assumed. CLI facts come
 from `--help` on this Mac: Claude Code 2.1.346, codex-cli 0.177.3, opencode 1.19.5.
@@ -22,6 +22,84 @@ direction:
 
 Organizing the work and running it in parallel are the plan's two efficiency levers.
 Everything else serves them.
+
+## Target: near parity with one Claude Code session
+
+**Revised 2026-12-12 after E0.** Your own Claude Code session finished the 19-issue
+benchmark in 14.05M tokens and 26.5 min; Agora took 47.37M and 49:49. The goal is to come
+within about 1.5× on both while keeping what Agora adds: tasks, status in rooms, review,
+and watching the work.
+
+E0 (issue 0167) showed where the gap comes from. Keeping a process alive is not, by itself,
+the saving: the model re-reads its whole context from the prompt cache every turn, live or
+resumed, at a tenth of the input price. The gap is the **shape of the work**:
+
+| | Direct session | Agora, run 5 |
+|---|---|---|
+| Sessions doing the coding | 1, working issue after issue | 19, one per task, each re-orienting (about 1M tokens each) |
+| Coordination | none | about 15 lead wakes, each re-reading a growing session: 24.9M |
+| Handoffs | none | about 15, half a minute to a minute each |
+| Cache | warm: turns seconds apart | often cold: about 94k tokens rewritten per resumed run |
+| Long context | compacted | capped, then a new session |
+
+So Agora should work the way the direct session does: **one coder session works its queue
+of tasks back to back**, compacting as it goes and using subagents for parallel work, while
+the lead plans once and steps in only when needed. Persistence then keeps that loop alive
+between messages (phase 2), which is what keeps the cache warm and lets people watch.
+
+### The work loop
+
+```
+lead (fresh session per wake)
+  plans once: groups issues into tasks (0163), orders them with waits_on,
+  assigns each coder a queue
+        │
+        ▼
+coder (one session for the queue, compacted, subagents for parallel issues)
+  ┌─► claim the next ready task
+  │   work its issues (in order, or as parallel subagents), verify, commit
+  │   set needs_review with a reviewer ──────────────► reviewer woken (0152 flow)
+  │   check messages: changes asked on an earlier task?   reviews in its own session,
+  │     yes: fix that first                               in parallel with the coder
+  └── no: next task                                       approved / changes_requested
+        │                                                     │
+        ▼                                                     │
+  queue empty, or nothing ready (all waiting on review) ◄─────┘
+    one-shot today: the run ends; the coder's next wake is a review result (status wake)
+    persistent (phase 2): the session idles and the result arrives into it
+        │
+        ▼
+lead woken only when: a coder is blocked, a review asks for changes twice,
+a queue runs dry while issues remain, or new issues arrive
+```
+
+### Reporting and review stay as they are
+
+- **Task complete:** the coder still moves each task through its statuses as it finishes
+  it (`needs_review` with a reviewer, or `done` when the project doesn't review), with the
+  per-issue status note from 0163. The room and the task thread show each one as it
+  happens; the run's progress names the task it's on. Nothing waits for the queue to end.
+- **Review:** `needs_review` wakes the reviewer as today (0152, status-driven tasks). The
+  coder doesn't stop for it: it goes on to the next ready task. A later task that builds
+  on the one under review may start on top of the unreviewed commit, since it's the same
+  coder and branch line; if review then asks for changes, the coder fixes them before its
+  next task.
+- **Review results reach the coder** between tasks (it checks its messages at each task
+  boundary), or, when its run has ended, as a status wake that resumes the same session.
+  With persistence, they arrive in the live session.
+- **The reviewer keeps one session per room** across reviews, by the same reasoning, so it
+  orients once.
+- **The lead** starts each wake from a fresh session with the board's state, instead of
+  resuming its growing one, and isn't woken for routine handoffs (run 5: 24.9M tokens).
+
+### What it should cost, and how we'll know
+
+The coder's part should approach the direct session: one orientation, warm cache, compacted
+context, plus Agora's instructions and status calls. The reviewer and the lead are extra; a
+reviewer on a cheaper model keeps that small. E13 tests this before anything is built for
+persistence: the 19-issue benchmark with one coder working its queue in one long run.
+Within about 1.5× of 14.05M and 26.5 min, the shape is right and phase 2 is worth building;
+well above it, we learn why first.
 
 ## The two levers
 
@@ -518,24 +596,22 @@ Belfry").
 
 | Phase | What | Owner of the work | Depends on |
 |---|---|---|---|
-| 0 | **Efficiency, without Belfry or persistence** (0163-0167). Lead prompt: combine related issues into one task, keep unrelated ones separate, size tasks inside the cap. A task carries several issues in order. The lead's wake carries the issue graph. `Agent` in kolo's allow-lists with a cap; coder prompt for parallel subagents and worktrees; subagent activity forwarded to steps. Measure: E0, E6, E10, then E1 | Agora (server, prompts, kolo) | nothing |
-| 0b | Prototype scripts for persistence: E2, E3, E4, E8 (0168) | Agora; no product code | nothing |
-| 1 | Adapter interface with a conformance test all three runtimes must pass (0169), then the Claude Code, OpenCode and Codex adapters in parallel (0170-0172), and `kolo runtime-host` with the stable MCP endpoint and a lock per agent and room (0173). One host per agent and room, as a child of the runner; runs queue to the turn boundary. Flag off by default until all three pass | Agora (kolo) | phase 0 measured; 0168 (E2, E3, E4, E8) answered; E7, E12 pass |
-| 2 | Host inside a Belfry terminal: create, labels, tags, rendering, `attention` and `status`, re-adoption, limit handling (stop the least recently used idle terminal on `429`, queue when all are busy). Falls back to phase 1's mode when no Belfry socket is found | Agora (kolo). Belfry: nothing expected | E5 passes; Belfry's local tier on the runner's Mac |
-| 3 | Watch link in the room: the run carries it; the room's status entry shows it to the agent's owner. Later, room members through an Agora-served view | Agora (server and web) | phase 2 |
-| 4 | (merged into phase 1 for feature parity across the three runtimes) | — | — |
+| 0 | **Efficiency, without Belfry or persistence** (0163-0167, 0174). Done and merged: combined tasks, parallel subagents, subagents held to the run's model, Codex settings in a profile, the #0138 mark kept on resume. E0 done | Agora (server, prompts, kolo) | nothing |
+| 1 | **Work the queue like a direct session.** A coder works its queue of tasks in one session and one run, compacting instead of starting fresh, with a run budget sized for it (0175). Review and completion keep working while it does (0176). The lead plans once, wakes fresh, and is woken only for exceptions (0177). Gate: E13 (0178) | Agora (server, prompts, kolo) | phase 0 |
+| 2 | **Persistent runtimes,** to keep the queue loop alive between messages: warm cache, review results and new work delivered into the live session, no start-up per wake. Prototypes (0168), adapter interface with a conformance test all three runtimes pass (0169), the Claude Code, OpenCode and Codex adapters in parallel (0170-0172), `kolo runtime-host` with the stable MCP endpoint and a lock per agent and room (0173). Flag off until all three pass | Agora (kolo) | E13 within about 1.5× of the direct session |
+| 3 | Host inside a Belfry terminal: create, labels, tags, rendering, `attention` and `status`, re-adoption, limit handling (stop the least recently used idle terminal on `429`, queue when all are busy). Falls back to phase 2's mode when no Belfry socket is found | Agora (kolo). Belfry: nothing expected | E5 passes; Belfry's local tier on the runner's Mac |
+| 4 | Watch link in the room: the run carries it; the room's status entry shows it to the agent's owner. Later, room members through an Agora-served view | Agora (server and web) | phase 3 |
 | 5 | Takeover and hand back (stop headless, interactive terminal with resume, exit, resume headless), as in the joint proposal | Agora (kolo), Batty for its Pane | E9; the `kolo runner` control socket |
-| 6 | Feed a run into a running turn (#0144), so the parent can hand it to a subagent at once | Agora (server and kolo) | phases 1 and 4 |
+| 6 | Feed a run into a running turn (#0144), so the parent can hand it to a subagent at once | Agora (server and kolo) | phase 2 |
 
-Phase 0 is where most of the saving is expected, and it needs neither Belfry nor
-persistence. The lead's other levers (#0155, #0143, #0145, compaction) run beside it.
-Phases 1 to 6 build on phase 0's results: if E6 and E10 show the levers work in one-shot
-runs, persistence makes them work across wakes and lets people watch.
+Phases 0 and 1 are where the saving is: they give Agora the direct session's shape, and
+need neither Belfry nor persistence. Phase 2 keeps that shape alive across messages, and
+phases 3 to 6 let people watch and step in.
 
 **Belfry work, to go to the Belfry project and not this repo:**
 
-- None is required for phases 1 to 5 if E5 passes. Owner-set limits, a memory budget
-  and resource use per terminal ("Resource limits") make phase 2 better and were
+- None is required for phases 1 to 6 if E5 passes. Owner-set limits, a memory budget
+  and resource use per terminal ("Resource limits") make phase 3 better and were
   requested on 2026-12-12.
 - Tell Belfry that Agora no longer needs the `pipe` kind, so it can drop or delay it.
 - If E5 fails on any point (a `kolo`-created process not listed in the web UI, exact
@@ -547,7 +623,7 @@ runs, persistence makes them work across wakes and lets people watch.
 
 | # | Experiment | Pass |
 |---|---|---|
-| E0 | From run 5's usage rows (`get_usage`), split resumed runs' tokens into cache reads and cache writes | Known share of cache writes on warm resumes. If it is high, fixing that comes before everything else |
+| E0 | From run 5's usage rows (`get_usage`), split resumed runs' tokens into cache reads and cache writes | Known share of cache writes on warm resumes. If it is high, fixing that comes before everything else. **Done:** resumed runs were 93% cache reads and 6.7% writes (1.89M of 28.35M); see issue 0167 |
 | E1 | Re-run the 19-issue benchmark on the current build with phase 0 in place, and a second project with more parallel work (run 5's recommendation) | Total tokens and wall time against run 1 and run 5. Check with the owner first: it uses a rationed week's tokens |
 | E2 | `claude -p --input-format stream-json`: three turns, an interrupt mid-turn, stdin closed, then `--resume` of the same id in a new process. Compare per-turn usage with three `-p --resume` runs | Same or fewer tokens per turn; interrupt keeps the session; nothing lost on resume. Record the start-up time saved |
 | E3 | The same process under kolo's Seatbelt profile and proxy, with `--permission-mode dontAsk --permission-prompts none` | No prompt ever blocks; sandbox and proxy behave as in a one-shot run |
@@ -560,6 +636,7 @@ runs, persistence makes them work across wakes and lets people watch.
 | E11 | Limits: one agent in more rooms than Belfry's agent limit allows; a run in a new room when all terminals are idle, then when all are busy | Refused with `429`; kolo stops the least recently used idle terminal and the run starts; when all are busy the run queues and the room shows it; the stopped room's next run resumes its session |
 | E12 | Isolation: one agent in two rooms with different members; from each room's process, try to read and post in the other room through the MCP endpoint | Refused both ways; each watch link opens only its own room's terminal |
 | E10 | Parallel subagents: one coder with a task of three issues, two of them independent, runs those two as subagents (own worktrees) under kolo's sandbox with `--forward-subagent-text`. Against the same task done in order, and against three coders. Repeat for OpenCode; find whether Codex has subagents | Less wall time than in order; fewer tokens than three coders; the parent grows by summaries only; the stream shows which subagent did what; merges are clean |
+| E13 | **Parity:** the 19-issue benchmark with phase 1 in place: the lead plans once, one coder works its whole queue in one long run (compacting, subagents for independent issues), a reviewer on each task. Against the direct session (14.05M, 26.5 min) and run 5 | Within about 1.5× of the direct session on tokens and wall time. Record tokens by role (lead, coder, reviewer), orientation, cache writes, and time waiting on review. Check with the owner first: it uses rationed tokens |
 
 ## Decisions for the owner
 
