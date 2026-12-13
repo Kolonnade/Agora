@@ -1457,7 +1457,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 			usage.PromptChars = len(prompt.System) + len(prompt.User)
 			usage.Prompt = PromptParts(run, last, prompt)
 		}
-		job := &Job{Run: run, WorkDir: ws.Dir, StartDir: run.startDir, Scratch: work, StateDir: stateDir, Prompt: prompt, MCPURL: mcpURL, CodexHome: codexHome,
+		job := &Job{Run: run, WorkDir: ws.Dir, StartDir: run.startDir, Scratch: work, StateDir: stateDir, Prompt: prompt, MCPURL: mcpURL, CodexHome: codexHome, CodexEnvHome: codexEnvHome,
 			Deny: ws.Deny, Outer: r.Outer != "", CodexNetwork: r.CodexNetwork, NetHosts: r.netHosts(run, rt)}
 		if r.Home != "" {
 			job.Skills = filepath.Join(r.Home, ".claude", "skills")
@@ -1472,12 +1472,15 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		if inv.LastMessage != "" {
 			os.Remove(inv.LastMessage)
 		}
+		written := inv.Remove
 		inv, cleanup, err := r.confine(run, rt, inv, ws, stateDir, codexHome, codexEnvHome)
 		if err != nil {
+			removeAll(written)
 			return nil, fmt.Errorf("outer sandbox: %w", err)
 		}
 		stdout, stderr, liveUsage, runErr := r.runCLI(ctx, inv, env, run)
 		cleanup()
+		removeAll(written)
 		res, err = Parse(rt, stdout, inv)
 		u := res.Usage
 		if u == nil && liveUsage != nil {
@@ -1569,7 +1572,9 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	// when the agent did not curate an outbox, and never the same bytes twice.
 	if rt == Codex && res.SessionID != "" && len(out.Files) == 0 {
 		seen := map[[32]byte]bool{}
-		for _, f := range newFiles(filepath.Join(codexHome, "generated_images", safeName(res.SessionID, "x")), start) {
+		// The mirror's generated_images links to the user's, or is the
+		// mirror's own when the user's CODEX_HOME has none.
+		for _, f := range newFiles(filepath.Join(codexEnvHome, "generated_images", safeName(res.SessionID, "x")), start) {
 			b, err := os.ReadFile(f)
 			if err != nil {
 				continue
@@ -2082,6 +2087,13 @@ func (r *Runner) untrustedHosts(rt string) []string {
 
 // confine wraps an invocation in the outer sandbox and starts the run's
 // network proxy. cleanup stops the proxy.
+// removeAll removes the files an invocation wrote outside its state folder.
+func removeAll(files []string) {
+	for _, f := range files {
+		os.Remove(f)
+	}
+}
+
 func (r *Runner) confine(run *Run, rt string, inv *Invocation, ws *Workspace, stateDir, codexHome, codexEnvHome string) (*Invocation, func(), error) {
 	if r.Outer == "" {
 		return inv, func() {}, nil

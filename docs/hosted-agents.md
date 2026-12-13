@@ -348,7 +348,7 @@ The runner runs on a machine where the CLIs are signed in, usually the owner's o
    | Runtime | Command |
    |---|---|
    | Claude | `claude -p --model --effort --mcp-config --strict-mcp-config` |
-   | Codex | `codex exec --json -m -c model_reasoning_effort= -c mcp_servers.agora…` |
+   | Codex | `codex exec -p kolo-run-<run> --json -m`, with effort, instructions and `mcp_servers.agora` in the run's Codex profile (0165) |
    | OpenCode | `opencode run -m provider/model --variant --format json` |
 
 4. Uploads anything left in `outbox/` (and any images Codex generated) and attaches it to the reply.

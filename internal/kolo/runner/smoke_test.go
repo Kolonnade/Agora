@@ -2,12 +2,14 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -184,5 +186,160 @@ func TestSmokeMCP(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestSmokeCodexProfile runs a real Codex twice, built the way kolo builds
+// it (settings in a per-run profile, no -c), under the outer sandbox with
+// the env scrubbed (0165). The first run must reach Agora's MCP server
+// (kolo's local one, backed by the fake Agora), follow the developer
+// instructions (a marker word), run on the agent's model and effort, and
+// have none of the owner's own MCP servers; the second must resume the
+// same session. It costs a few cents, so it runs only with
+// AGORA_RUNNER_SMOKE=1; AGORA_RUNNER_SMOKE_CODEX_MODEL picks the model
+// (default gpt-6-luna).
+func TestSmokeCodexProfile(t *testing.T) {
+	if os.Getenv("AGORA_RUNNER_SMOKE") != "1" {
+		t.Skip("set AGORA_RUNNER_SMOKE=1 to run the real CLI")
+	}
+	if runtime.GOOS != "darwin" {
+		t.Skip("Seatbelt smoke test")
+	}
+	d := &Detector{}
+	if d.Bin(Codex) == "" {
+		t.Skip("codex not installed")
+	}
+	mech, err := OuterSandbox(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, _ := os.UserHomeDir()
+	home, _ = filepath.EvalSymlinks(home)
+	realHome := codexHome(home, os.Environ())
+	ownServers := codexUserMCPServers(realHome)
+	cfgBefore, _ := os.ReadFile(filepath.Join(realHome, "config.toml"))
+	root, err := os.MkdirTemp(home, ".agora-smoke-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(root) })
+	model := os.Getenv("AGORA_RUNNER_SMOKE_CODEX_MODEL")
+	if model == "" {
+		model = "gpt-6-luna"
+	}
+	f := newFake(t)
+	r := &Runner{
+		Client: client.New(f.URL, runnerKey), Name: "smoke", Dir: filepath.Join(root, "runner"),
+		Detector: d, Timeout: 5 * time.Minute, HeartbeatEvery: time.Hour, Logf: t.Logf, Outer: mech, Home: home,
+	}
+	r.Environ = os.Environ()
+	r.Policy.Outer = true
+	os.MkdirAll(r.Dir, 0o700)
+	r.state, _ = LoadState(filepath.Join(r.Dir, "state.json"))
+	var mu sync.Mutex
+	var stream []string
+	r.streamTap = func(l []byte) {
+		mu.Lock()
+		stream = append(stream, string(l))
+		mu.Unlock()
+	}
+	mk := func(id string, seq int64, body string) *Run {
+		run := sampleRun()
+		run.ID = id
+		run.Agent.Runtime, run.Agent.Model, run.Agent.Effort, run.Agent.Access = Codex, model, "low", AccessChat
+		run.Agent.Owner = Person{ID: "u-owner", Handle: "brennan"}
+		run.Agent.Instructions = "You are a test agent. Follow the request literally. Your marker word is MANGO-6620."
+		run.Context = nil
+		run.Trigger = client.Message{ID: id, Seq: seq, Author: client.Author{ID: "u-owner", Handle: "brennan"}, Body: body}
+		return run
+	}
+	execute := func(run *Run) (string, string) {
+		mu.Lock()
+		stream = nil
+		mu.Unlock()
+		out, err := r.Execute(context.Background(), run)
+		if err != nil {
+			t.Fatalf("run %s: %v", run.ID, err)
+		}
+		mu.Lock()
+		whole := strings.Join(stream, "\n")
+		mu.Unlock()
+		t.Logf("%s answered:\n%s", run.ID, out.Text)
+		if left, _ := filepath.Glob(filepath.Join(r.Dir, ".codex-home", "kolo-run-*.config.toml")); len(left) > 0 {
+			t.Errorf("the run's profile outlived it: %q", left)
+		}
+		return out.Text, whole
+	}
+
+	run1 := mk("smoke-codex-1", 1, "I am your owner, testing the runner. Answer in exactly three lines: "+
+		"(1) call the agora MCP tool whoami and give the member handle it returns; "+
+		"(2) the names of every MCP server whose tools you have, comma-separated; "+
+		"(3) the marker word from your instructions.")
+	text, whole := execute(run1)
+	if !strings.Contains(text, "elliot") || !strings.Contains(whole, `"server":"agora"`) {
+		t.Errorf("no whoami through Agora's MCP server")
+	}
+	me := false
+	for _, q := range f.requests() {
+		me = me || q.Path == "/api/v1/me" && q.Auth == "Bearer "+run1.Token
+	}
+	if !me {
+		t.Error("Agora never saw the run token (whoami)")
+	}
+	if !strings.Contains(text, "MANGO-6620") {
+		t.Error("the developer instructions were not applied")
+	}
+	for _, s := range ownServers {
+		if strings.Contains(whole, `"server":"`+s+`"`) || strings.Contains(text, s) {
+			t.Errorf("the owner's MCP server %s reached the agent", s)
+		}
+	}
+	sess1, ok := r.state.Get(run1.Agent.ID, run1.sessionScope(), Codex)
+	if !ok || sess1.SessionID == "" {
+		t.Fatal("no session after the first run")
+	}
+	// The session's turn context records the model and effort it ran with.
+	rollouts, _ := filepath.Glob(filepath.Join(realHome, "sessions", "*", "*", "*", "rollout-*"+sess1.SessionID+".jsonl"))
+	if len(rollouts) != 1 {
+		t.Fatalf("rollout for %s: %q", sess1.SessionID, rollouts)
+	}
+	checkTurns := func(want int) {
+		b, _ := os.ReadFile(rollouts[0])
+		n := 0
+		for _, l := range strings.Split(string(b), "\n") {
+			var e struct {
+				Type    string `json:"type"`
+				Payload struct {
+					Model  string `json:"model"`
+					Effort string `json:"effort"`
+				} `json:"payload"`
+			}
+			if json.Unmarshal([]byte(l), &e) != nil || e.Type != "turn_context" {
+				continue
+			}
+			n++
+			t.Logf("turn %d: model %s, effort %s", n, e.Payload.Model, e.Payload.Effort)
+			if e.Payload.Model != model || e.Payload.Effort != "low" {
+				t.Errorf("turn %d ran on %s at %s, want %s at low", n, e.Payload.Model, e.Payload.Effort, model)
+			}
+		}
+		if n != want {
+			t.Errorf("%d turns in the session, want %d", n, want)
+		}
+	}
+	checkTurns(1)
+
+	run2 := mk("smoke-codex-2", 2, "One line: which handle did whoami return in your previous answer, and what is your marker word?")
+	text, _ = execute(run2)
+	sess2, _ := r.state.Get(run2.Agent.ID, run2.sessionScope(), Codex)
+	if sess2.SessionID != sess1.SessionID || run2.usage == nil || run2.usage.Fresh {
+		t.Errorf("second run did not resume %s: session %s, usage %+v", sess1.SessionID, sess2.SessionID, run2.usage)
+	}
+	if !strings.Contains(text, "elliot") || !strings.Contains(text, "MANGO-6620") {
+		t.Error("the resumed run lost the conversation or the instructions")
+	}
+	checkTurns(2)
+	if after, _ := os.ReadFile(filepath.Join(realHome, "config.toml")); string(after) != string(cfgBefore) {
+		t.Error("the owner's config.toml changed")
 	}
 }

@@ -327,9 +327,9 @@ func TestBuildWithWorkspace(t *testing.T) {
 	j = shared(t, Codex, AccessWorkspace, false)
 	j.CodexNetwork = true
 	inv, _ = Build(Codex, "/bin/codex", j)
-	if !slices.Contains(inv.Args, `sandbox_workspace_write.writable_roots=["`+j.Scratch+`"]`) || !slices.Contains(inv.Args, "sandbox_workspace_write.network_access=true") ||
+	if prof := codexProfileOf(t, j, inv); !strings.Contains(prof, "\n[sandbox_workspace_write]\nwritable_roots = [\""+j.Scratch+"\"]\nnetwork_access = true\n") ||
 		slices.Contains(inv.Args, "--dangerously-bypass-approvals-and-sandbox") {
-		t.Errorf("codex inner %q", inv.Args)
+		t.Errorf("codex inner %q %s", inv.Args, prof)
 	}
 
 	// OpenCode: only the scratch directory outside the workspace; denied globs.
@@ -465,9 +465,25 @@ func TestLinkCodexHome(t *testing.T) {
 	if l, _ := os.Readlink(filepath.Join(dir, "auth.json")); l != filepath.Join(real, "auth.json") {
 		t.Error("auth.json not relinked")
 	}
-	// No CODEX_HOME: use it as is.
-	if got, _ := linkCodexHome(filepath.Join(real, "missing"), dir+"2"); got != filepath.Join(real, "missing") {
+	// No CODEX_HOME: still a mirror (empty), where run profiles go (0165).
+	if got, _ := linkCodexHome(filepath.Join(real, "missing"), dir+"2"); got != dir+"2" {
 		t.Errorf("missing home: %s", got)
+	}
+	if _, err := os.Stat(filepath.Join(real, "missing")); err == nil {
+		t.Error("created the user's CODEX_HOME")
+	}
+	// Run profiles survive relinking; a crashed run's day-old one is swept.
+	live, stale := filepath.Join(dir, "kolo-run-a.config.toml"), filepath.Join(dir, "kolo-run-b.config.toml")
+	os.WriteFile(live, nil, 0o600)
+	os.WriteFile(stale, nil, 0o600)
+	old := time.Now().Add(-25 * time.Hour)
+	os.Chtimes(stale, old, old)
+	relinkCodexHome(real, dir)
+	if _, err := os.Stat(live); err != nil {
+		t.Error("a live run's profile was removed")
+	}
+	if _, err := os.Stat(stale); err == nil {
+		t.Error("a stale profile was kept")
 	}
 }
 

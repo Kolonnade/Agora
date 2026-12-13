@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"time"
 )
 
 // codexSkip are the files of the user's CODEX_HOME that agent runs do not
@@ -14,15 +15,15 @@ var codexSkip = []string{"AGENTS.md", "AGENTS.override.md"}
 // linkCodexHome keeps dir as a mirror of the user's CODEX_HOME made of
 // symlinks to everything in it but codexSkip, so Codex keeps its login,
 // settings, sessions and caches while skipping the global AGENTS.md. It
-// returns dir, or real when real does not exist.
+// returns dir. Runs always use the mirror, even when real does not exist,
+// because each run's Codex profile is written there (0165): never in the
+// user's own CODEX_HOME.
 func linkCodexHome(real, dir string) (string, error) {
-	ents, err := os.ReadDir(real)
-	if err != nil {
-		return real, nil
-	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
+	ents, _ := os.ReadDir(real)
+	sweepCodexProfiles(dir)
 	want := map[string]bool{}
 	for _, e := range ents {
 		n := e.Name()
@@ -52,6 +53,17 @@ func linkCodexHome(real, dir string) (string, error) {
 		}
 	}
 	return dir, nil
+}
+
+// sweepCodexProfiles removes run profiles a crashed runner left behind;
+// a live run's profile is at most a day old (runs time out long before).
+func sweepCodexProfiles(dir string) {
+	old, _ := filepath.Glob(filepath.Join(dir, "kolo-run-*.config.toml"))
+	for _, p := range old {
+		if fi, err := os.Lstat(p); err == nil && fi.Mode().IsRegular() && time.Since(fi.ModTime()) > 24*time.Hour {
+			os.Remove(p)
+		}
+	}
 }
 
 // syncBack copies a regular file Codex wrote into the mirror over the

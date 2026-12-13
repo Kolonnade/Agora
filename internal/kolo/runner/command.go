@@ -32,6 +32,10 @@ type Job struct {
 	MCPURL string
 	// CodexHome is $CODEX_HOME (for disabling the user's own MCP servers).
 	CodexHome string
+	// CodexEnvHome is the CODEX_HOME the CLI runs with: kolo's mirror of
+	// CodexHome (linkCodexHome). The run's Codex profile is written there,
+	// never in the user's own CODEX_HOME.
+	CodexEnvHome string
 
 	// Scratch is the agent's private directory (holding the outbox). It
 	// equals WorkDir unless the runner has a shared workspace.
@@ -146,6 +150,9 @@ type Invocation struct {
 	Dir string
 	// LastMessage is a file the CLI writes its final answer to (Codex).
 	LastMessage string
+	// Remove are files Build wrote outside StateDir that the runner removes
+	// once the CLI exits (the run's Codex profile).
+	Remove []string
 }
 
 // Result is what a CLI run produced.
@@ -350,13 +357,94 @@ func codexUserMCPServers(codexHome string) []string {
 	return out
 }
 
+// codexProfileName is the run's Codex profile (codex -p NAME layers
+// $CODEX_HOME/NAME.config.toml on the user's config.toml), one per run so
+// concurrent runs sharing the mirror don't overwrite each other's.
+func codexProfileName(runID string) string {
+	var b strings.Builder
+	for _, r := range runID {
+		if r < 128 && (r == '-' || r == '_' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	return "kolo-run-" + b.String()
+}
+
+// codexProfile is the run's settings as a Codex config layer (0165): what
+// kolo used to pass with -c key=value, which codex-cli 0.177 deprecates.
+// The bearer token stays in the environment variable it names.
+func codexProfile(j *Job) string {
+	var b strings.Builder
+	line := func(k, v string) { fmt.Fprintf(&b, "%s = %s\n", k, v) }
+	if e := strings.TrimSpace(j.Run.Agent.Effort); e != "" {
+		line("model_reasoning_effort", tomlString(e))
+	}
+	if j.Prompt.System != "" {
+		line("developer_instructions", tomlString(j.Prompt.System))
+	}
+	sandboxed := !(j.Outer || j.Run.access() == AccessFull)
+	if sandboxed && j.SessionID != "" {
+		// exec resume has no -s.
+		line("sandbox_mode", tomlString("workspace-write"))
+	}
+	if sandboxed {
+		extra := j.extraDirs()
+		if len(extra) > 0 || j.CodexNetwork {
+			b.WriteString("\n[sandbox_workspace_write]\n")
+		}
+		if len(extra) > 0 {
+			roots, _ := json.Marshal(extra)
+			line("writable_roots", string(roots))
+		}
+		if j.CodexNetwork {
+			line("network_access", "true")
+		}
+	}
+	b.WriteString("\n[mcp_servers.agora]\n")
+	line("url", tomlString(j.MCPURL))
+	line("bearer_token_env_var", tomlString(TokenEnv))
+	// exec mode never asks, so MCP calls that need approval fail;
+	// Agora's own tools are pre-approved (only this server's).
+	line("default_tools_approval_mode", tomlString("approve"))
+	// An agent gets Agora's tools only.
+	for _, s := range codexUserMCPServers(j.CodexHome) {
+		fmt.Fprintf(&b, "\n[mcp_servers.%s]\nenabled = false\n", tomlKey(s))
+	}
+	return b.String()
+}
+
+// tomlKey quotes a table key unless it is bare (letters, digits, - and _).
+func tomlKey(k string) string {
+	for _, r := range k {
+		if !(r == '-' || r == '_' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') {
+			return tomlString(k)
+		}
+	}
+	return k
+}
+
 func buildCodex(bin string, j *Job) (*Invocation, error) {
 	inv := &Invocation{Bin: bin, Dir: j.start(), LastMessage: filepath.Join(j.StateDir, "last-message.txt")}
-	var a []string
+	// The run's settings go in a profile in kolo's mirror of CODEX_HOME,
+	// layered on the user's config.toml for this run only.
+	if j.CodexEnvHome == "" {
+		return nil, errors.New("codex: no CODEX_HOME for the run's profile")
+	}
+	if err := os.MkdirAll(j.CodexEnvHome, 0o700); err != nil {
+		return nil, err
+	}
+	profile := codexProfileName(j.Run.ID)
+	pf := filepath.Join(j.CodexEnvHome, profile+".config.toml")
+	if err := os.WriteFile(pf, []byte(codexProfile(j)), 0o600); err != nil {
+		return nil, fmt.Errorf("writing the Codex profile: %w", err)
+	}
+	inv.Remove = append(inv.Remove, pf)
+	// -p is an exec option: before "resume", which has none of its own.
+	a := []string{"exec", "-p", profile}
 	if j.SessionID != "" {
-		a = append(a, "exec", "resume")
-	} else {
-		a = append(a, "exec")
+		a = append(a, "resume")
 	}
 	a = append(a, "--json", "--skip-git-repo-check", "-o", inv.LastMessage)
 	if j.SessionID == "" {
@@ -365,41 +453,16 @@ func buildCodex(bin string, j *Job) (*Invocation, error) {
 	if m := strings.TrimSpace(j.Run.Agent.Model); m != "" {
 		a = append(a, "-m", m)
 	}
-	if e := strings.TrimSpace(j.Run.Agent.Effort); e != "" {
-		a = append(a, "-c", "model_reasoning_effort="+tomlString(e))
-	}
-	a = append(a,
-		"-c", "mcp_servers.agora.url="+tomlString(j.MCPURL),
-		"-c", "mcp_servers.agora.bearer_token_env_var="+tomlString(TokenEnv),
-		// exec mode never asks, so MCP calls that need approval fail;
-		// Agora's own tools are pre-approved (only this server's).
-		"-c", `mcp_servers.agora.default_tools_approval_mode="approve"`)
-	for _, s := range codexUserMCPServers(j.CodexHome) {
-		a = append(a, "-c", "mcp_servers."+s+".enabled=false")
-	}
-	if j.Prompt.System != "" {
-		a = append(a, "-c", "developer_instructions="+tomlString(j.Prompt.System))
-	}
 	switch {
 	case j.Outer || j.Run.access() == AccessFull:
 		// Under the outer sandbox Codex's own Seatbelt sandbox cannot
 		// start (no nesting); the outer one confines files and network.
 		a = append(a, "--dangerously-bypass-approvals-and-sandbox")
-	default:
+	case j.SessionID == "":
 		// Codex cannot turn its shell off; chat gets the same sandbox
-		// (writes only in the work directory and scratch).
-		if j.SessionID == "" {
-			a = append(a, "-s", "workspace-write")
-		} else {
-			a = append(a, "-c", `sandbox_mode="workspace-write"`)
-		}
-		if extra := j.extraDirs(); len(extra) > 0 {
-			roots, _ := json.Marshal(extra)
-			a = append(a, "-c", "sandbox_workspace_write.writable_roots="+string(roots))
-		}
-		if j.CodexNetwork {
-			a = append(a, "-c", "sandbox_workspace_write.network_access=true")
-		}
+		// (writes only in the work directory and scratch). A resumed
+		// run gets sandbox_mode from the profile.
+		a = append(a, "-s", "workspace-write")
 	}
 	if j.SessionID != "" {
 		a = append(a, j.SessionID, j.Prompt.User)

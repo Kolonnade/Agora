@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -15,7 +16,7 @@ func job(t *testing.T, rt, access, model, effort, session string) *Job {
 	r.Agent.Runtime, r.Agent.Access, r.Agent.Model, r.Agent.Effort = rt, access, model, effort
 	dir := t.TempDir()
 	return &Job{Run: r, WorkDir: filepath.Join(dir, "work"), StateDir: dir, Prompt: BuildPrompt(r, 0),
-		SessionID: session, MCPURL: r.MCPURL}
+		SessionID: session, MCPURL: r.MCPURL, CodexEnvHome: filepath.Join(dir, "codex-home")}
 }
 
 // flagValue returns the value after flag, or "" and false.
@@ -167,6 +168,32 @@ func TestBuildClaudeSkills(t *testing.T) {
 	}
 }
 
+// codexProfileOf reads the profile a Codex invocation names with -p.
+func codexProfileOf(t *testing.T, j *Job, inv *Invocation) string {
+	t.Helper()
+	name, ok := flagValue(inv.Args, "-p")
+	if !ok || inv.Args[0] != "exec" || inv.Args[1] != "-p" {
+		t.Fatalf("no -p right after exec: %q", inv.Args)
+	}
+	p := filepath.Join(j.CodexEnvHome, name+".config.toml")
+	if !slices.Contains(inv.Remove, p) {
+		t.Errorf("the profile %s is not removed after the run: %q", p, inv.Remove)
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// noDashC fails when an invocation uses Codex's deprecated -c key=value.
+func noDashC(t *testing.T, inv *Invocation) {
+	t.Helper()
+	if slices.Contains(inv.Args, "-c") || slices.Contains(inv.Args, "--config") {
+		t.Errorf("deprecated -c in %q", inv.Args)
+	}
+}
+
 func TestBuildCodex(t *testing.T) {
 	home := t.TempDir()
 	os.WriteFile(filepath.Join(home, "config.toml"), []byte("model = \"x\"\n[mcp_servers.node_repl]\ncommand = \"n\"\n[mcp_servers.node_repl.env]\nA = \"1\"\n[mcp_servers.\"computer-use\"]\nenabled = false\n[mcp_servers.agora]\nurl = \"u\"\n"), 0o600)
@@ -177,30 +204,38 @@ func TestBuildCodex(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := inv.Args
+	t.Logf("codex new:    %q", a)
 	noToken(t, inv, j.Run.Token)
-	if a[0] != "exec" || a[1] == "resume" || a[len(a)-1] != j.Prompt.User {
+	noDashC(t, inv)
+	if a[0] != "exec" || slices.Contains(a, "resume") || a[len(a)-1] != j.Prompt.User {
 		t.Errorf("args %q", a)
 	}
-	for flag, want := range map[string]string{"-m": "gpt-6-sol", "-s": "workspace-write", "-C": j.WorkDir, "-o": inv.LastMessage} {
+	for flag, want := range map[string]string{"-m": "gpt-6-sol", "-s": "workspace-write", "-C": j.WorkDir, "-o": inv.LastMessage, "-p": codexProfileName(j.Run.ID)} {
 		if v, ok := flagValue(a, flag); !ok || v != want {
 			t.Errorf("%s = %q, want %q", flag, v, want)
 		}
 	}
+	prof := codexProfileOf(t, j, inv)
+	t.Logf("codex profile (developer_instructions shortened):\n%s", regexp.MustCompile(`(?m)^(developer_instructions = .{40}).*$`).ReplaceAllString(prof, "$1…"))
+	if strings.Contains(prof, j.Run.Token) {
+		t.Error("the run token is in the profile")
+	}
 	for _, want := range []string{
-		`model_reasoning_effort="high"`,
-		`mcp_servers.agora.url="https://agora.example/mcp"`,
-		`mcp_servers.agora.bearer_token_env_var="AGORA_RUN_TOKEN"`,
-		`mcp_servers.agora.default_tools_approval_mode="approve"`,
-		`mcp_servers.node_repl.enabled=false`,
-		`mcp_servers.computer-use.enabled=false`,
+		"model_reasoning_effort = \"high\"\n",
+		"\n[mcp_servers.agora]\nurl = \"https://agora.example/mcp\"\nbearer_token_env_var = \"AGORA_RUN_TOKEN\"\ndefault_tools_approval_mode = \"approve\"\n",
+		"\n[mcp_servers.node_repl]\nenabled = false\n",
+		"\n[mcp_servers.computer-use]\nenabled = false\n",
 	} {
-		if !slices.Contains(a, want) {
-			t.Errorf("missing -c %s in %q", want, a)
+		if !strings.Contains(prof, want) {
+			t.Errorf("profile misses %q", want)
 		}
 	}
+	if strings.Contains(prof, "sandbox_mode") {
+		t.Error("a new run takes -s, not sandbox_mode")
+	}
 	dev := ""
-	for _, s := range a {
-		if v, ok := strings.CutPrefix(s, "developer_instructions="); ok {
+	for _, l := range strings.Split(prof, "\n") {
+		if v, ok := strings.CutPrefix(l, "developer_instructions = "); ok {
 			dev = v
 		}
 	}
@@ -208,10 +243,8 @@ func TestBuildCodex(t *testing.T) {
 	if err := json.Unmarshal([]byte(dev), &unq); err != nil || unq != j.Prompt.System {
 		t.Errorf("developer_instructions %q (%v)", truncate(dev, 60), err)
 	}
-	for _, s := range a {
-		if strings.Contains(s, "mcp_servers.agora.enabled") {
-			t.Error("agora must not be disabled")
-		}
+	if strings.Count(prof, "[mcp_servers.agora]") != 1 || strings.Contains(prof, "[mcp_servers.agora]\nenabled = false") {
+		t.Error("agora must not be disabled")
 	}
 	if !slices.Contains(a, "--json") || !slices.Contains(a, "--skip-git-repo-check") {
 		t.Errorf("args %q", a)
@@ -220,22 +253,41 @@ func TestBuildCodex(t *testing.T) {
 	j = job(t, Codex, AccessFull, "", "", "thread-9")
 	inv, _ = Build(Codex, "/bin/codex", j)
 	a = inv.Args
-	if a[0] != "exec" || a[1] != "resume" || a[len(a)-2] != "thread-9" || a[len(a)-1] != j.Prompt.User {
+	t.Logf("codex resume: %q", a)
+	noDashC(t, inv)
+	if a[0] != "exec" || a[3] != "resume" || a[len(a)-2] != "thread-9" || a[len(a)-1] != j.Prompt.User {
 		t.Errorf("resume args %q", a)
 	}
 	if slices.Contains(a, "-m") || slices.Contains(a, "-C") || slices.Contains(a, "-s") || !slices.Contains(a, "--dangerously-bypass-approvals-and-sandbox") {
 		t.Errorf("resume args %q", a)
 	}
-	for _, s := range a {
-		if strings.HasPrefix(s, "model_reasoning_effort") {
-			t.Error("empty effort produced a flag")
-		}
+	prof = codexProfileOf(t, j, inv)
+	if strings.Contains(prof, "model_reasoning_effort") {
+		t.Error("empty effort produced a setting")
+	}
+	if strings.Contains(prof, "sandbox") {
+		t.Errorf("full access sets no sandbox: %s", prof)
 	}
 
 	j = job(t, Codex, AccessChat, "", "", "thread-9")
 	inv, _ = Build(Codex, "/bin/codex", j)
-	if !slices.Contains(inv.Args, `sandbox_mode="workspace-write"`) {
-		t.Errorf("chat resume args %q", inv.Args)
+	noDashC(t, inv)
+	if prof := codexProfileOf(t, j, inv); !strings.Contains(prof, "sandbox_mode = \"workspace-write\"\n") || slices.Contains(inv.Args, "-s") {
+		t.Errorf("chat resume: args %q profile %s", inv.Args, prof)
+	}
+
+	// No mirror of CODEX_HOME: refuse rather than write elsewhere.
+	j.CodexEnvHome = ""
+	if _, err := Build(Codex, "/bin/codex", j); err == nil {
+		t.Error("built without a CODEX_HOME for the profile")
+	}
+}
+
+func TestCodexProfileName(t *testing.T) {
+	for in, want := range map[string]string{"r-1_a": "kolo-run-r-1_a", "a/b.c d": "kolo-run-a_b_c_d", "é": "kolo-run-_"} {
+		if got := codexProfileName(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
 	}
 }
 

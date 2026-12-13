@@ -66,8 +66,8 @@ func TestStartDirCommands(t *testing.T) {
 			if v, _ := flagValue(a, "-C"); v != j.StartDir {
 				t.Errorf("codex -C %q", v)
 			}
-			if !slices.Contains(a, `sandbox_workspace_write.writable_roots=["`+j.WorkDir+`"]`) {
-				t.Errorf("codex writable roots miss the workspace: %q", a)
+			if prof := codexProfileOf(t, j, inv); !strings.Contains(prof, "writable_roots = [\""+j.WorkDir+"\"]\n") {
+				t.Errorf("codex writable roots miss the workspace: %s", prof)
 			}
 		case OpenCode:
 			if v, _ := flagValue(a, "--dir"); v != j.StartDir {
@@ -86,7 +86,7 @@ func TestStartDirCommands(t *testing.T) {
 	// Without a start directory nothing changes.
 	j := job(t, Codex, AccessChat, "", "", "")
 	inv, _ := Build(Codex, "/bin/codex", j)
-	if inv.Dir != j.WorkDir || slices.ContainsFunc(inv.Args, func(s string) bool { return strings.Contains(s, "writable_roots") }) {
+	if inv.Dir != j.WorkDir || strings.Contains(codexProfileOf(t, j, inv), "writable_roots") {
 		t.Errorf("no start dir: dir %q args %q", inv.Dir, inv.Args)
 	}
 }

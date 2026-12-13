@@ -562,6 +562,7 @@ echo '{"type":"item.completed","item":{"type":"agent_message","text":"Drew a cat
 	run := sampleRun()
 	run.Agent.Runtime = Codex
 	run.ThreadID = nil
+	os.MkdirAll(filepath.Join(s.home, ".codex", "generated_images"), 0o700)
 	fin := s.runOne(t, run)
 	if fin["status"] != "done" {
 		t.Fatalf("finish %v", fin)
