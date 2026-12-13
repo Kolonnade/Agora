@@ -294,14 +294,24 @@ understand and to enforce.)
 
 More terminals means a ceiling is needed. Belfry owns it; kolo reacts to it.
 
-**What Belfry has today** (V: batty-integration.md "Limits", "Agent processes", agent-cli.md):
+**What Belfry has today** (V: batty-integration.md "Limits", "Agent processes", agent-cli.md;
+Belfry `main` at d3fe860, 2026-12-12):
 
 - per creator 32 running terminals, of which at most 16 may be `agent` purpose; 128 on
   the server; 6 creates a minute per creator (burst 3) and 30 for the server;
 - a refusal is `429 {"error":"terminal limit reached","limit","active","scope":"device"|"agent"|"server","usage"}`,
   or `429 create rate limit` with `Retry-After`, or `503 server at capacity`;
-- `GET /v1/local/usage` gives the caller's usage; `list` shows how long each terminal has
-  been idle, and `info --json` carries `lastInputAt`;
+- `GET /v1/local/usage` gives the caller's usage (Belfry confirms it's the right pre-check);
+- **activity times:** `lastOutputAt` and `lastInputAt` in `TerminalInfo`, now also kept in
+  the terminal's record (0113), at most about 5 minutes behind for a terminal found `lost`;
+  `lastControlledAt`, when the last controller detached (0111);
+- **descriptions** (0110), see "How C works" step 1;
+- **terminals an agent creates count as agent terminals** (0122): a terminal created by a
+  process inside an agent terminal, and its descendants, can't reach Belfry's admin routes
+  (pairing, devices, hand-off). kolo creates hosts from the runner, outside any agent
+  terminal, with purpose `agent`, so nothing changes for kolo; it closes a way an agent's
+  shell could have opened pairing;
+- records no longer keep terminal titles (0126);
 - process listings report memory (`physFootprint`) and the working directory per
   process (V: batty-integration.md "Processes: the working directory").
 
@@ -309,32 +319,35 @@ More terminals means a ceiling is needed. Belfry owns it; kolo reacts to it.
 
 1. Before creating, kolo checks its own warm cap (start at 12 terminals) and
    `GET /v1/local/usage`.
-2. On `429 terminal limit reached` (scope `agent` or `device`), kolo stops its least
-   recently used terminal that has no turn in progress (graceful stop, session saved),
-   then retries once. On `scope: server` or `503`, it does the same; other clients'
-   terminals are never touched.
+2. On `429 terminal limit reached`, kolo stops its least recently used terminal that has
+   no turn in progress (graceful stop, session saved), then retries once; the same for
+   `scope: server` and `503`. **A `scope` kolo doesn't know is treated as a generic
+   terminal limit:** Belfry will add scopes (`client`, memory) and keeps the body's other
+   fields stable through the v1 freeze (V: Belfry's reply). Other clients' terminals are
+   never touched.
 3. If every kolo terminal is mid-turn, the run waits in kolo's queue, shown in the room as
    queued (the same as "waiting for a runner slot" today, V: `docs/hosted-agents.md:103`),
    and starts when a terminal frees.
 4. Separately from refusals, kolo stops terminals idle for 15 minutes (as a setting), and
    at once when the agent is removed from the room, the agent is disabled, or the room is
-   retired. Nothing is lost: the next run resumes the saved session.
+   retired. Nothing is lost: the next run resumes the saved session. kolo times idleness
+   from its own turn ends; after a kolo restart it reads `lastOutputAt` from Belfry for
+   the hosts it re-adopts.
 5. kolo reports warm terminals to Agora, so the agent's activity can show "warm in 4
    rooms" and the owner can stop one.
 
-**What to ask Belfry for** (sent to the Belfry project, 2026-12-12):
+**What Belfry will add** (filed after Agora's request; not built; after Belfry 0.1.0 unless
+the owner moves them up; V: Dumont inbox 20261212-190915-Belfry.md):
 
-- **Owner-set limits:** let the owner set the per-creator agent limit, the per-creator
-  total and the server total (instance config or a flag), since one terminal per agent
-  per room may need more than 16, or fewer on an 8 GiB Mac.
-- **A memory budget:** optionally refuse an `agent` create when the agent terminals'
-  combined memory footprint, or the system's memory pressure, passes a threshold, with
-  its own `scope` in the same `429` body so kolo handles it the same way.
-- **Resource use per terminal:** memory footprint (of the process tree) and CPU in
-  `TerminalInfo` or `list --json`, so kolo can stop the heaviest idle terminal, not just
-  the oldest.
-- **Keep the refusal shape stable** once v1 freezes; kolo will depend on it.
-- **Agora no longer needs the `pipe` kind** (shape C below).
+| Belfry issue | What | How kolo uses it |
+|---|---|---|
+| 0114 | Owner-set limits, changed live with no restart from the local tier (`belfry limits`, `belfry limits set …`), and **per-client limits**, e.g. `belfry limits set --client kolo --terminals 12 --agents 12`, counted inside the per-creator and server limits and refused with `scope: client` | The owner sizes kolo's share of the Mac with Belfry's own command. kolo's warm cap can then default to its client limit from `GET /v1/local/usage` instead of its own setting |
+| 0115 | Verify a client's name: on macOS the local peer's code signature, on Linux its executable path. Unverified names fall under the default per-client limit | **kolo is only ad-hoc signed today** (`codesign -dv`: `Identifier=a.out`, `adhoc,linker-signed`), so it would count as unverified. Decision 18 |
+| 0116 | Memory budget: refuse an `agent` create when agent terminals' combined footprint, or memory pressure, passes an owner threshold, with its own `scope` | Handled like any refusal (step 2) |
+| 0117 | Memory footprint and CPU per terminal, in `TerminalInfo` and `list --json` | kolo stops the heaviest idle terminal first, not only the oldest |
+
+None of these block Agora: they matter from phase 3 (Belfry terminals), which comes after
+phase 2.
 
 ## Tokens: where persistence saves, and where it doesn't
 
@@ -406,9 +419,18 @@ version.
 
 1. The runner creates a Belfry terminal on the local tier: argv
    `kolo runtime-host --spec <file>`, a 0600 spec file in kolo's state folder,
-   `controllerPolicy: creatorOnly`, display name such as `claude @elliot`, labels
+   `controllerPolicy: creatorOnly`, purpose `agent`, display name such as `claude @elliot`, labels
    `agora.agent`, `agora.room`, `agora.proc` and `runtime`, tags `agora` and `agent.<runtime>`, client `kolo` (all built: V,
-   agent-cli.md "Verbs", "As built").
+   agent-cli.md "Verbs", "As built"). Tags must be `[a-z0-9._-]`, 1-64 bytes, at most 32 per
+   terminal (V: Belfry's reply, Dumont inbox 20261212-190915-Belfry.md).
+   A **description** names it for people (Belfry 0110, built: V, batty-integration.md
+   "Descriptions"): set at create (`description` in the local create request), for example
+   `Agora · @elliot in #payroll-2027 · coder`, and updated with
+   `PATCH /v1/local/terminals/{id}/description` as the queue moves on, for example
+   `… · #0012 #0013 Upload retries`. One line, 1-256 bytes, no control characters; kolo
+   builds it from Agora's own names and strips anything else. The web UI names the row by it,
+   and records keep it after exit. It shows in Belfry's list to the Mac's owner only, who can
+   read the room anyway.
 2. The host starts the CLI headless as its child, inside the same Seatbelt wrapper and
    proxy kolo builds today (V: `runner.go:2080-2125`). It listens on a Unix socket in
    kolo's state folder (0700, peer uid checked).
@@ -577,7 +599,10 @@ Belfry").
   fingerprint change, the agent removed from the room or the room retired, the person ending the terminal in Belfry or Batty (the
   host gets SIGHUP and stops cleanly; kolo treats it as a stop, not a failure).
 - **kolo update:** the new worker finds hosts by Belfry label and client, or by the
-  sockets in kolo's state folder, and reconnects. A host from an older kolo that speaks
+  sockets in kolo's state folder, and reconnects. A terminal found `lost` after Belfry
+  stopped without a hand-off keeps its record, description and last activity times
+  (Belfry 0113), so kolo can tell the owner which room's agent it was and when it last
+  worked. A host from an older kolo that speaks
   another protocol version is stopped at its turn boundary and restarted with resume.
   Today's drain rule stays for turns in progress (V: `runner/worker.go:22`).
 - **Belfry hand-off:** every PTY process survives; streams end with "server restarting"
@@ -599,7 +624,7 @@ Belfry").
 | 0 | **Efficiency, without Belfry or persistence** (0163-0167, 0174). Done and merged: combined tasks, parallel subagents, subagents held to the run's model, Codex settings in a profile, the #0138 mark kept on resume. E0 done | Agora (server, prompts, kolo) | nothing |
 | 1 | **Work the queue like a direct session.** A coder works its queue of tasks in one session and one run, compacting instead of starting fresh, with a run budget sized for it (0175). Review and completion keep working while it does (0176). The lead plans once, wakes fresh, and is woken only for exceptions (0177). Gate: E13 (0178) | Agora (server, prompts, kolo) | phase 0 |
 | 2 | **Persistent runtimes,** to keep the queue loop alive between messages: warm cache, review results and new work delivered into the live session, no start-up per wake. Prototypes (0168), adapter interface with a conformance test all three runtimes pass (0169), the Claude Code, OpenCode and Codex adapters in parallel (0170-0172), `kolo runtime-host` with the stable MCP endpoint and a lock per agent and room (0173). Flag off until all three pass | Agora (kolo) | E13 within about 1.5× of the direct session |
-| 3 | Host inside a Belfry terminal: create, labels, tags, rendering, `attention` and `status`, re-adoption, limit handling (stop the least recently used idle terminal on `429`, queue when all are busy). Falls back to phase 2's mode when no Belfry socket is found | Agora (kolo). Belfry: nothing expected | E5 passes; Belfry's local tier on the runner's Mac |
+| 3 | Host inside a Belfry terminal: create with labels, tags and a description naming the agent, room and current task (updated as the queue moves on), rendering, `attention` and `status`, re-adoption, limit handling (stop the least recently used idle terminal on `429`, queue when all are busy). Falls back to phase 2's mode when no Belfry socket is found | Agora (kolo). Belfry: nothing expected | E5 passes; Belfry's local tier on the runner's Mac |
 | 4 | Watch link in the room: the run carries it; the room's status entry shows it to the agent's owner. Later, room members through an Agora-served view | Agora (server and web) | phase 3 |
 | 5 | Takeover and hand back (stop headless, interactive terminal with resume, exit, resume headless), as in the joint proposal | Agora (kolo), Batty for its Pane | E9; the `kolo runner` control socket |
 | 6 | Feed a run into a running turn (#0144), so the parent can hand it to a subagent at once | Agora (server and kolo) | phase 2 |
@@ -654,10 +679,12 @@ phases 3 to 6 let people watch and step in.
 | 10 | What the rendering shows: the agent's text and redacted steps, no raw tool output | Yes for the first version |
 | 11 | Order of runtimes: Claude Code, then OpenCode, then Codex | Yes. Codex's app server is marked experimental |
 | 12 | Takeover: phase 5, through a new interactive terminal with resume | Yes |
-| 13 | Belfry request: owner-set limits, a memory budget, resource use per terminal, a stable refusal shape; `pipe` not needed | Sent 2026-12-12; owner confirms priorities with the Belfry project |
+| 13 | Belfry request: owner-set limits, a memory budget, resource use per terminal, a stable refusal shape; `pipe` not needed | Sent 2026-12-12. Belfry filed 0114-0117 and confirmed the refusal shape; all after Belfry 0.1.0 unless the owner moves them up. Agora needs them only in phase 3 |
 | 14 | The #0138 resume gap above: confirm and file in Agora | Yes, and ahead of this plan |
 | 15 | When Belfry refuses a create: stop kolo's least recently used idle terminal and retry; queue the run if all are busy; never touch other clients' terminals | Yes |
 | 16 | Let an agent run in two rooms at once: the per-agent lock becomes per agent and room, still bounded by run slots | Yes; finishes projects sooner when one agent serves several rooms |
+| 17 | Target near parity with a direct session (within about 1.5×); build persistence only if E13 shows the queue shape works | Yes (owner, after E0) |
+| 18 | Sign kolo with a Developer ID so Belfry can verify it as client `kolo` (Belfry 0115), or leave it unsigned under Belfry's default per-client limit | Sign it when kolo gets a release process; until then unverified is fine, since the per-creator and server limits stay the hard caps |
 
 ## Not verified
 
