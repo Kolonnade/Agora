@@ -414,6 +414,7 @@ func (u *UI) Register(mux *http.ServeMux) {
 	post("/agents/{agent}/rooms/{room}/remove", u.agentRemoveRoom)
 	post("/agents/{agent}/profile", u.agentUseProfile)
 	post("/agents/{agent}/schedules/{id}/toggle", u.agentScheduleToggle)
+	post("/agents/{agent}/warm/stop", u.agentWarmStop)
 	post("/agents/{agent}/profiles", u.agentAddProfile)
 	post("/agents/{agent}/profiles/{profile}/edit", u.agentEditProfile)
 	post("/agents/{agent}/profiles/{profile}/delete", u.agentDeleteProfile)

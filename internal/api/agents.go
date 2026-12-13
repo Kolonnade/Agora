@@ -1101,11 +1101,27 @@ func (a *API) runnerHeartbeat(w http.ResponseWriter, r *http.Request) {
 		// it matches the stored one the runner may leave the report out;
 		// when it doesn't, the answer asks for it (need_runtimes, 0118).
 		RuntimesHash string `json:"runtimes_hash"`
+		// Warm are its warm live runtime processes (0180); nil from an
+		// older kolo or a runner without live runtimes.
+		Warm []store.RunnerWarm `json:"warm"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
 	in.RuntimesHash = trunc(in.RuntimesHash, 128)
+	if len(in.Warm) > store.MaxRunnerWarm {
+		bad(w, "at most "+strconv.Itoa(store.MaxRunnerWarm)+" warm processes")
+		return
+	}
+	for i := range in.Warm {
+		x := &in.Warm[i]
+		x.AgentID, x.RoomID, x.Scope, x.Runtime, x.Terminal = trunc(x.AgentID, 64), trunc(x.RoomID, 64), trunc(x.Scope, 16), trunc(x.Runtime, 32), trunc(x.Terminal, 64)
+		if u, err := store.CleanWatchURL(x.WatchURL); err != nil {
+			x.WatchURL = ""
+		} else {
+			x.WatchURL = u
+		}
+	}
 	in.Notes = strings.TrimSpace(in.Notes)
 	if utf8.RuneCountInString(in.Notes) > store.MaxRunnerNotes {
 		bad(w, "notes are limited to "+strconv.Itoa(store.MaxRunnerNotes)+" characters")
@@ -1197,6 +1213,19 @@ func (a *API) runnerHeartbeat(w http.ResponseWriter, r *http.Request) {
 		mine, pinned = []store.Agent{}, []store.PinnedWork{}
 	}
 	out := map[string]any{"agents": mine, "owner_agents": owned, "lease_seconds": int(store.LeaseFor.Seconds()), "pinned_elsewhere": pinned, "remove": remove}
+	// Warm processes (0180): kept for the agent's page; the owner's stops
+	// go back to the runner that reported them.
+	if in.Warm != nil {
+		if err := a.st.SetRunnerWarm(r.Context(), p.KeyID, in.Warm); err != nil {
+			a.log.Warn("runner warm", "err", err)
+		}
+		stops, err := a.st.TakeWarmStops(r.Context(), p.KeyID)
+		if err != nil {
+			a.log.Warn("warm stops", "err", err)
+		} else if len(stops) > 0 {
+			out["stop_warm"] = stops
+		}
+	}
 	if in.RuntimesHash != "" {
 		out["need_runtimes"] = needRuntimes
 	}
@@ -1922,4 +1951,52 @@ func (a *API) scheduleTrigger(ctx context.Context, c *store.ClaimedRun) (store.M
 		Mentions:  []string{},
 		CreatedAt: time.Now(),
 	}, true
+}
+
+// agentWarm serves GET /api/v1/agents/{agent}/warm (0180): the rooms
+// where the agent has a warm live process on one of its owner's runners.
+func (a *API) agentWarm(w http.ResponseWriter, r *http.Request) {
+	ag, ok := a.managedAgent(w, r)
+	if !ok {
+		return
+	}
+	out, err := a.st.AgentWarm(r.Context(), ag.ID, ag.Owner.ID)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	// The watch link opens the owner's Belfry: for the owner alone (0182).
+	if principal(r).Person() != ag.Owner.ID {
+		for i := range out {
+			out[i].WatchURL = ""
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"warm": out})
+}
+
+// stopAgentWarm serves POST /api/v1/agents/{agent}/warm/stop {room_id}
+// (0180): the runners keeping the agent warm in the room (every room
+// without room_id) stop those processes at their next heartbeat, at the
+// turn's end, with the session saved.
+func (a *API) stopAgentWarm(w http.ResponseWriter, r *http.Request) {
+	ag, ok := a.managedAgent(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		RoomID string `json:"room_id"`
+	}
+	if !decodeOptional(w, r, &in) {
+		return
+	}
+	n, err := a.st.RequestWarmStop(r.Context(), ag.Owner.ID, ag.ID, trunc(in.RoomID, 64))
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	if n == 0 {
+		writeErr(w, http.StatusNotFound, "not_found", "the agent is not warm there")
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "runners": n})
 }

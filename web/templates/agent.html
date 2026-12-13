@@ -293,6 +293,18 @@
           {{end}}
         </ul>
       </section>{{end}}
+      {{if .Warm}}<section class="card" aria-labelledby="a-warm" id="warm" data-agent-warm>
+        <div class="card-head"><h2 class="card-title" id="a-warm">Warm in {{len .Warm}} room{{if ne (len .Warm) 1}}s{{end}}</h2></div>
+        <p class="card-body hint">Its live sessions your runners keep running between runs. Stop ends one at its turn's end; the room's next run resumes the session.</p>
+        <ul class="rows">
+          {{range .Warm}}<li>
+            <div class="row-main"><div class="row-title"><a class="mono" href="{{.RoomURL}}">#{{.Room}}</a></div>
+              <div class="row-sub">{{.What}}{{if .Runner}} · on <span class="mono">{{.Runner}}</span>{{end}}</div></div>
+            <div class="row-side">{{if .Watch}}<a class="btn btn-sm" href="{{.Watch}}" target="_blank" rel="noopener noreferrer">Watch</a> {{end}}<form method="post" action="{{.Action}}"><input type="hidden" name="room" value="{{.RoomID}}"><button class="btn btn-sm" type="submit">Stop</button></form></div>
+          </li>
+          {{end}}
+        </ul>
+      </section>{{end}}
       {{if .CanManage}}<section class="card" aria-labelledby="a-runs">
         <div class="card-head"><h2 class="card-title" id="a-runs">Recent runs</h2></div>
         {{if .Runs}}<div class="table-wrap">

@@ -950,10 +950,12 @@ type agentPageData struct {
 	RunsError string
 	// Schedules are the agent's schedules (0126), for its owner.
 	Schedules []scheduleRow
-	Access    string
-	Policy    string
-	Scopes    []string
-	Instr     string
+	// Warm are the rooms where it is warm (0180), for its owner.
+	Warm   []warmRow
+	Access string
+	Policy string
+	Scopes []string
+	Instr  string
 	// Profiles is the agent's profiles card (0037; owners only).
 	Profiles *profilesCard
 }
@@ -1139,6 +1141,16 @@ func (u *UI) renderAgentWith(w http.ResponseWriter, r *http.Request, v *viewer, 
 			}
 			if res.Decode(&out) == nil {
 				d.Schedules = scheduleRows(out.Schedules, base, v.Loc)
+			}
+		}
+	}
+	if a.Owner.ID == v.M.ID {
+		if res := u.apiCall(r, "GET", "/api/v1/agents/"+url.PathEscape(a.ID)+"/warm", nil); res.OK() {
+			var out struct {
+				Warm []apiWarm `json:"warm"`
+			}
+			if res.Decode(&out) == nil {
+				d.Warm = warmRows(out.Warm, base, v.Now)
 			}
 		}
 	}
