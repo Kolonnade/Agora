@@ -12,7 +12,7 @@ Each issue in a milestone carries a `**Milestone**` row. Work a milestone's issu
 
 | Milestone | Issues | Order | Done when |
 |---|---|---|---|
-| **Efficient runtimes** | 0163–0178 | Phase 0, done: 0163, 0164, 0174, 0165, 0166; 0167 (E0 done; E6, E10, E1 when the owner says). Phase 1, work the queue like a direct session: 0175, then 0176; 0177 beside them; then 0178 (E13, owner says when). Phase 2, persistent runtimes, only if E13 is within about 1.5×: 0168, 0169, then 0170, 0171, 0172 in parallel, then 0173 | Agora comes within about 1.5× of a direct Claude Code session on tokens and wall time (E13), keeping tasks, status, review and watching. Plan: `docs/design/persistent-runtimes.md` |
+| **Efficient runtimes** | 0163–0184 | Phase 0, done: 0163, 0164, 0174, 0165, 0166; 0167 (E0 done). Phase 1, work the queue like a direct session: 0175, then 0176; 0177 beside them; 0178 (E13) optional checkpoint. Phase 2, live runtimes: 0168, 0169, then 0170, 0171, 0172 in parallel, then 0173, then 0181 (results into the live session). Phase 3, Belfry terminals: 0179 and 0180. Phase 4: 0182 (watch link). Then 0184 (E14, the whole thing; owner says when). Phase 5, takeover: 0183, after E14 | Agora comes within about 1.5× of a direct Claude Code session on tokens and wall time (E14), keeping tasks, status, review and watching. Plan: `docs/design/persistent-runtimes.md` |
 
 ## Folder layout
 

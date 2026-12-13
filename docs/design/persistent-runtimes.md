@@ -5,7 +5,7 @@ Status: plan, 2026-12-12. Nothing here is built, filed or decided. It builds on
 Belfry's `docs/agent-cli.md` and `docs/batty-integration.md` (Belfry at `7382f7c`), and
 kolo's runner at `8767991` (`internal/kolo/runner/`, called `runner/` below).
 
-**Issues:** milestone "Efficient runtimes", 0163-0178 (see `issues/Issues.md`).
+**Issues:** milestone "Efficient runtimes", 0163-0184 (see `issues/Issues.md`). The owner chose to build phases 1 to 4 and then run one experiment of the whole thing (E14, 0184); E13 (0178) is an optional checkpoint after phase 1.
 
 Every claim is marked **(V: source)** for verified, or **(A)** for assumed. CLI facts come
 from `--help` on this Mac: Claude Code 2.1.346, codex-cli 0.177.3, opencode 1.19.5.
@@ -623,10 +623,10 @@ Belfry").
 |---|---|---|---|
 | 0 | **Efficiency, without Belfry or persistence** (0163-0167, 0174). Done and merged: combined tasks, parallel subagents, subagents held to the run's model, Codex settings in a profile, the #0138 mark kept on resume. E0 done | Agora (server, prompts, kolo) | nothing |
 | 1 | **Work the queue like a direct session.** A coder works its queue of tasks in one session and one run, compacting instead of starting fresh, with a run budget sized for it (0175). Review and completion keep working while it does (0176). The lead plans once, wakes fresh, and is woken only for exceptions (0177). Gate: E13 (0178) | Agora (server, prompts, kolo) | phase 0 |
-| 2 | **Persistent runtimes,** to keep the queue loop alive between messages: warm cache, review results and new work delivered into the live session, no start-up per wake. Prototypes (0168), adapter interface with a conformance test all three runtimes pass (0169), the Claude Code, OpenCode and Codex adapters in parallel (0170-0172), `kolo runtime-host` with the stable MCP endpoint and a lock per agent and room (0173). Flag off until all three pass | Agora (kolo) | E13 within about 1.5× of the direct session |
-| 3 | Host inside a Belfry terminal: create with labels, tags and a description naming the agent, room and current task (updated as the queue moves on), rendering, `attention` and `status`, re-adoption, limit handling (stop the least recently used idle terminal on `429`, queue when all are busy). Falls back to phase 2's mode when no Belfry socket is found | Agora (kolo). Belfry: nothing expected | E5 passes; Belfry's local tier on the runner's Mac |
-| 4 | Watch link in the room: the run carries it; the room's status entry shows it to the agent's owner. Later, room members through an Agora-served view | Agora (server and web) | phase 3 |
-| 5 | Takeover and hand back (stop headless, interactive terminal with resume, exit, resume headless), as in the joint proposal | Agora (kolo), Batty for its Pane | E9; the `kolo runner` control socket |
+| 2 | **Persistent runtimes,** to keep the queue loop alive between messages: warm cache, review results and new work delivered into the live session, no start-up per wake. Prototypes (0168), adapter interface with a conformance test all three runtimes pass (0169), the Claude Code, OpenCode and Codex adapters in parallel (0170-0172), `kolo runtime-host` with the stable MCP endpoint and a lock per agent and room (0173), then review results and new work delivered into the live session (0181). Flag off until all three pass | Agora (kolo) | phase 1; E13 optional checkpoint |
+| 3 | Host inside a Belfry terminal: create with labels, tags and a description naming the agent, room and current task (updated as the queue moves on), rendering, `attention` and `status`, re-adoption, limit handling (stop the least recently used idle terminal on `429`, queue when all are busy). Falls back to phase 2's mode when no Belfry socket is found (0179, 0180) | Agora (kolo). Belfry: nothing expected | E5 passes; Belfry's local tier on the runner's Mac |
+| 4 | Watch link in the room: the run carries it; the room's status entry shows it to the agent's owner (0182). Later, room members through an Agora-served view. Then E14 (0184) | Agora (server and web) | phase 3 |
+| 5 | Takeover and hand back (stop headless, interactive terminal with resume, exit, resume headless), as in the joint proposal (0183) | Agora (kolo), Batty for its Pane | E9; the `kolo runner` control socket |
 | 6 | Feed a run into a running turn (#0144), so the parent can hand it to a subagent at once | Agora (server and kolo) | phase 2 |
 
 Phases 0 and 1 are where the saving is: they give Agora the direct session's shape, and
@@ -662,6 +662,7 @@ phases 3 to 6 let people watch and step in.
 | E12 | Isolation: one agent in two rooms with different members; from each room's process, try to read and post in the other room through the MCP endpoint | Refused both ways; each watch link opens only its own room's terminal |
 | E10 | Parallel subagents: one coder with a task of three issues, two of them independent, runs those two as subagents (own worktrees) under kolo's sandbox with `--forward-subagent-text`. Against the same task done in order, and against three coders. Repeat for OpenCode; find whether Codex has subagents | Less wall time than in order; fewer tokens than three coders; the parent grows by summaries only; the stream shows which subagent did what; merges are clean |
 | E13 | **Parity:** the 19-issue benchmark with phase 1 in place: the lead plans once, one coder works its whole queue in one long run (compacting, subagents for independent issues), a reviewer on each task. Against the direct session (14.05M, 26.5 min) and run 5 | Within about 1.5× of the direct session on tokens and wall time. Record tokens by role (lead, coder, reviewer), orientation, cache writes, and time waiting on review. Check with the owner first: it uses rationed tokens |
+| E14 | **The whole thing:** the 19-issue benchmark with phases 1 to 4 on: lead plans once, coders work their queues in live runtimes in Belfry terminals with subagents, reviewers in room sessions, results into the live session, the owner watching | Within about 1.5× of 14.05M tokens and 26.5 min. Tokens by role, orientation, cache writes, start-up saved, terminals and limits, memory per terminal (0184) |
 
 ## Decisions for the owner
 
