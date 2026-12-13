@@ -544,6 +544,25 @@ func TestTaskWaitsOn(t *testing.T) {
 	wantTaskRun(t, jm, kb, "which this task waits on, is done")
 }
 
+// A task that combines several issues (0163) names them in its title.
+// Waiting on one of them resolves to it once the per-issue task it
+// replaced is cancelled; while both are live the reference is ambiguous.
+func TestTaskWaitsOnCombinedTask(t *testing.T) {
+	x := newSDEnv(t, tu.Options{})
+	single := newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": "Schema", "issue": "0003"})
+	combined := newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": "#0003 #0004 Schema and migration",
+		"body": "Issues, in order:\n1. #0003 — Schema\n2. #0004 — Migration"})
+	later := newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": "Queries"})
+	x.b.Do("PATCH", x.path(later), map[string]any{"waits_on": []string{"#0003"}}).Expect(t, http.StatusBadRequest)
+	x.patch(t, x.b, single, map[string]any{"status": "cancelled", "note": "combined into " + combined.ID[:8]})
+	for _, ref := range []string{"#0003", "#0004"} {
+		got := x.patch(t, x.b, later, map[string]any{"waits_on": []string{ref}})
+		if len(got.WaitsOn) != 1 || got.WaitsOn[0] != combined.ID {
+			t.Fatalf("waits_on %s: %v, want the combined task %s", ref, got.WaitsOn, combined.ID)
+		}
+	}
+}
+
 // An assignment always queues a run for its task (0157): neither System
 // 1's guard (which may drop a wake it judges not a hand-off) nor the
 // room's budget for agents waking agents holds it.

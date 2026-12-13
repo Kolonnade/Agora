@@ -1,4 +1,4 @@
-# Status-driven tasks (milestone, 0152–0158)
+# Status-driven tasks (milestone, 0152–0158; 0163)
 
 A task's thread works like a subagent in Claude Code: one task, its own context and session, reporting back
 through the task's status. A status change is a fact, so it wakes exactly one member by a fixed rule. No model
@@ -106,6 +106,34 @@ with a reviewer or merge and set `done`, merge after `approved`, and use `waits_
 wake requests say the same for the one step at hand, so a runner without the update still gets it.
 `TestScriptedTeam` (internal/api) runs a lead and three coders through ten tasks with no model.
 
+## Tasks with several issues (0163)
+
+A task can carry several issues, so a chain of related issues pays one orientation (AGENTS.md,
+issues/Issues.md, the code) and has no handoffs inside it. In AgoraPlayground run 5, one task per issue cost
+about 1M tokens per coder task and half a minute to a minute per handoff.
+
+- **The convention.** There is no field for it. A task's title starts with its issue numbers in order
+  (`#0012 #0013 #0014 Upload retries`) and its body starts with `Issues, in order:` and one numbered line per
+  issue (`1. #0012 — Retry on 503`). The server already reads every `#NNNN` in a title (search, the task
+  list's issue numbers, `waits_on: #0013`). The `issue` field stays one issue, as issue sync sets it.
+- **The lead** combines issues that depend on each other, or touch the same files, into one task, in order,
+  and keeps unrelated issues in separate tasks so they run in parallel. It sizes a task to finish well inside
+  one session's context (the runner's `--session-context`, 100k tokens by default, #0160), splitting a long
+  chain into consecutive tasks that wait on each other. If related issues already have tasks of their own
+  (from issue sync), it creates the combined task and cancels the others with a note naming it.
+- **Relations.** Agora doesn't model how issues relate, so the queue can't carry it. The lead's rules and
+  its queue tell it to read the `## Relation` block (and Milestone row) of each issue it is about to hand
+  out before grouping, not the whole tracker.
+- **The coder** works the issues in order in the task's one worktree and session, resolving each as the
+  project's workflow asks (its own commits), and keeps the status note per issue (`#0012 done (abc1234);
+  #0013 next: the retry test`). The task goes to `needs_review` or `done` only when all are; if one blocks,
+  the note says which are done and committed.
+- **Waiting on an issue** of a combined task resolves to it (`waits_on: #0013`). When a cancelled per-issue
+  task names the same issue, the live task is meant; two live tasks naming it are still refused
+  (`unknown_task`).
+
+It is prompt text and task data only, the same for Claude Code, Codex and OpenCode coders.
+
 ## Issues
 
 | Issue | What |
@@ -117,3 +145,4 @@ wake requests say the same for the one step at hand, so a runner without the upd
 | 0156 | `waits_on`: a waiting task's coder is woken when its dependency is done |
 | 0157 | Why Elliot's #0010 assignment never started a run |
 | 0158 | Lead, coder and reviewer instructions; a scripted team test of the whole flow |
+| 0163 | A task carries several related issues in order; the lead groups them, the coder works them one commit each |

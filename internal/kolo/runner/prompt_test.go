@@ -435,3 +435,44 @@ func TestBuildPromptStatusDriven(t *testing.T) {
 		t.Errorf("queue prompt answers a message:\n%s", p.User)
 	}
 }
+
+// TestBuildPromptCombinedTasks: a lead combines related issues into one
+// task, in order and sized to a session, and a coder works a task's issues
+// in order, one commit each, done when all are (0163). The rules are
+// prompt text, the same for every runtime.
+func TestBuildPromptCombinedTasks(t *testing.T) {
+	for _, rt := range AllRuntimes {
+		r := sampleRun()
+		r.Agent.Runtime = rt
+		r.Reason, r.Task, r.ThreadID = "queue", nil, nil
+		r.Trigger.Body = "**Free coders:** elliot, vera."
+		p := BuildPrompt(r, 0)
+		for _, want := range []string{"Combine related issues into one task", "depend on each other, or touch the same files", "in order",
+			"Keep unrelated issues in separate tasks so they run in parallel", "read the ## Relation block", "well inside one session's context",
+			"waits_on", `title starts with the issue numbers ("#0012 #0013 #0014`, `"Issues, in order:"`, "cancel the others"} {
+			if !strings.Contains(p.User, want) {
+				t.Errorf("%s: queue prompt lacks %q", rt, want)
+			}
+		}
+		if !strings.Contains(p.System, "combining related issues (dependent, or touching the same files) into one task in order") {
+			t.Errorf("%s: guidance lacks the lead's grouping", rt)
+		}
+
+		r = sampleRun()
+		r.Agent.Runtime = rt
+		r.Reason = "assignment"
+		r.Task = &TaskInfo{ID: "t-1234567890", Title: "#0012 #0013 Upload retries", Status: "open", Team: "core",
+			Body: "Issues, in order:\n1. #0012 — Retry\n2. #0013 — Backoff"}
+		p = BuildPrompt(r, 0)
+		for _, want := range []string{"A task can carry several issues, in order", "Work them in that order, one at a time",
+			"one code commit and one resolve commit per issue", `"#0012 done (abc1234); #0013 next`, "only when all of them are",
+			"which are done and committed and which is blocked"} {
+			if !strings.Contains(p.User, want) {
+				t.Errorf("%s: task prompt lacks %q", rt, want)
+			}
+		}
+		if !strings.Contains(p.User, "Issues, in order:") {
+			t.Errorf("%s: task prompt lacks the task's issue list", rt)
+		}
+	}
+}

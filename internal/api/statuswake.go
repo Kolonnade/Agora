@@ -125,6 +125,9 @@ func QueueBody(q store.LeadQueue, why string) string {
 	}
 	b.WriteString("\nAs the team's lead: give each free coder one open task (update_task with the task's id and assignee, and reviewers when the project's workflow reviews), " +
 		"oldest first. If no open task is left, create tasks for the next issues of the current milestone that have none yet, and assign them. " +
+		"Combine related issues (dependent on each other, or touching the same files) into one task, in order, named in its title (\"#0012 #0013 …\") and listed in its body (\"Issues, in order:\"); " +
+		"keep unrelated ones in separate tasks so they run in parallel, and size each to finish well inside one session's context. " +
+		"Agora doesn't know how issues relate: read the ## Relation block of each issue you are about to hand out (issues/NNNN.md) before grouping. " +
 		"Never review, merge or follow up on a task yourself: its status wakes whoever acts next. Then end the run; answer exactly NO_REPLY if you only assigned tasks.")
 	return b.String()
 }

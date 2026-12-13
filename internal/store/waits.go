@@ -65,6 +65,20 @@ func (s *Store) ResolveTaskRefs(ctx context.Context, teamID string, refs []strin
 					hits = append(hits, t.ID)
 				}
 			}
+			if len(hits) > 1 {
+				// A task that combines several issues (0163) is named
+				// alongside the cancelled per-issue task it replaced: the
+				// live one is meant.
+				live := hits[:0:0]
+				for _, t := range ts {
+					if slices.Contains(hits, t.ID) && t.Status != "cancelled" {
+						live = append(live, t.ID)
+					}
+				}
+				if len(live) > 0 {
+					hits = live
+				}
+			}
 		}
 		if len(hits) == 0 && idRefRE.MatchString(r) {
 			for _, t := range ts {
