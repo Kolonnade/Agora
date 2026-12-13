@@ -5,6 +5,8 @@ Status: plan, 2026-12-12. Nothing here is built, filed or decided. It builds on
 Belfry's `docs/agent-cli.md` and `docs/batty-integration.md` (Belfry at `7382f7c`), and
 kolo's runner at `8767991` (`internal/kolo/runner/`, called `runner/` below).
 
+**Issues:** milestone "Efficient runtimes", 0163-0173 (see `issues/Issues.md`).
+
 Every claim is marked **(V: source)** for verified, or **(A)** for assumed. CLI facts come
 from `--help` on this Mac: Claude Code 2.1.346, codex-cli 0.177.3, opencode 1.19.5.
 
