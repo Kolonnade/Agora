@@ -8,8 +8,10 @@ contract every runtime adapter keeps (0169), the plumbing they share, how each t
 onto it (from 0168's prototypes, [experiments/runtimes/README.md](experiments/runtimes/README.md)),
 and the conformance test that holds all of them to the same behaviour.
 
-**Nothing uses it yet.** No runner code path starts a long-lived runtime until 0173 adds
-the host process (`kolo runtime-host`), the stable MCP endpoint and the lifecycle.
+**Who uses it:** `kolo runner --live-runtimes` (0173, 0181). Coder queue runs and reviewer runs
+become turns of a long-lived process; everything else stays one-shot. The host, the MCP
+endpoint and the lifecycle are described in [The host (0173)](#the-host-0173) below and in
+[kolo.md](kolo.md#live-runtimes-0173-0181).
 
 ## Where it lives
 
@@ -25,9 +27,14 @@ the host process (`kolo runtime-host`), the stable MCP endpoint and the lifecycl
 | `runtime/conformance_test.go` | runs the scenario against the fakes, and against the real CLIs on request |
 | `internal/kolo/runner/live.go` | what the adapters reuse from the runner: `Sandbox`, `CLIState`, `Toolchains`, `ProviderHosts`, `GitHosts`, `WriteProtected`, `LoginKeychain`, `ProxyEnv`, `CodexHome`, `LinkCodexHome`, `RelinkCodexHome`, `StepExtractor.ToolStep` |
 
+| `internal/kolo/runtimehost/` | `kolo runtime-host`: the host process (`host.go`), its protocol (`protocol.go`), the runner's client and `Manager` (`client.go`, `manager.go`) |
+| `internal/kolo/runner/livehost.go` | what the runner sees of a host: `LiveHosts`, `LiveHost`, `LiveSpec`, `LiveEvent` |
+| `internal/kolo/runner/liverun.go`, `livemcp.go` | the runner side: which runs go live, the pool and lifecycle, one turn per run, the per-process MCP endpoint |
+
 Imports point one way: `runtime` imports `runner` (builders, steps, usage, sandbox);
-`runner` must never import `runtime`. The host in 0173 sits above both and the runner
-talks to it over its socket.
+`runner` must never import `runtime`. `runtimehost` sits above both, and the runner
+talks to it over its socket through the `LiveHosts` interface (`cmd/kolo` wires in
+`runtimehost.Manager`).
 
 ## The interface
 
@@ -77,7 +84,7 @@ profile. The MCP bearer in them is `MCPSecret`.
 | `exited` | `ExitCode`, `Err`, `SessionID` | last, then the channel closes |
 
 Adapters fill `Usage`'s token fields, `CostUSD` when the tool reports one, `Model`, `Turns`
-(model calls) and `ToolCalls`; the runner adds the cost kind and session fields when 0173
+(model calls) and `ToolCalls`; the runner adds the cost kind and session fields when it
 finishes a run with it.
 
 ## Fallbacks and capabilities
@@ -121,9 +128,9 @@ What each tool is expected to declare:
 - **`runner.Sandbox`** builds that confinement without a `*Runner`: the same `newJail` as
   one-shot runs (CLI state, toolchains, working, scratch and state folders, deny, allow and
   write-protected globs, cross-session sockets closed), plus `Keychain`, `Checkouts`, `RW`,
-  `RO`, and the proxy with `Hosts` and the #0138 `Narrow`/`NarrowHosts`. 0173 fills it from
-  the run as `Runner.confine` does (`netHosts`, `keychainFor`, presets, capabilities,
-  broker, owner checkouts).
+  `RO`, and the proxy with `Hosts` and the #0138 `Narrow`/`NarrowHosts`. The runner fills
+  it from the run with the same `runJail` as `Runner.confine` (`Sandbox.Prebuilt`), so a
+  live process is confined exactly as a one-shot run would be.
 - **`Turns`** keeps the contract's bookkeeping: `Begin`, `Queue`, `Hold`, `End` (one usage
   and one turn end, then the next turn), `DropWaiting`, `Fail`, `Exit`, `WaitIdle`, and the
   event channel. The fake adapter shows the whole pattern in about 150 lines.
@@ -269,15 +276,65 @@ yet, or not installed, is skipped with the reason. Default models: Claude `haiku
 chat access, a scrubbed environment and, when `runner.OuterSandbox` works (not inside
 another sandbox), kolo's Seatbelt profile and proxy with the runtime's provider hosts.
 
-## Left for 0173
+## The host (0173)
 
-- The host process and its socket; the stable per-process MCP endpoint (bind `MCPSecret` to
-  each turn's run token and lease, refuse calls between turns); one turn equals one run
-  (heartbeat, steps to `/steps`, progress, finish with the turn's usage).
-- Building `Spec` and `runner.Sandbox` from a run (`netHosts`, `keychainFor`, presets,
-  capabilities, broker, owner checkouts, the files folder per process); the #0138 mark
-  sticking to the process (`Sandbox.Narrow`) and its session.
-- Rights that change per turn: comparing the turn's rights to the process's and restarting
-  with the other session (`NeedsRestart`), using the fingerprint.
-- Idle expiry, the warm cap, re-adoption after a kolo update, the per-agent lock per room.
+`kolo runtime-host --socket PATH` holds one adapter for one key (`<agent>/<scope>`). The
+runner worker starts it as a child (`runtimehost.Manager`), with the socket in
+`<runner dir>/hosts/` (0700; the host refuses another folder mode, and checks the peer's uid
+on each connection, as the client does). Its stdout and stderr go to
+`hosts/<key-hash>.log`: a readable, redacted view of the session, which 0179 will show in a
+terminal. It serves one controller. When the controller disconnects, or on SIGTERM, SIGHUP
+or SIGINT, it stops the runtime at the turn boundary (interrupting after 30 s) and exits.
+
+**Protocol, version 1:** JSON lines over the socket. A request is
+`{"op", "id", …}`, and each gets one `{"op":"result","id","ok","error",…}`. Events stream as
+`{"op":"event","event":LiveEvent}`.
+
+| op | does |
+|---|---|
+| `hello` | version check (`version` must equal 1); returns the host's pid |
+| `start` | `spec` (`runner.LiveSpec`) and `adapter`: builds `runtime.Spec` and the sandbox, starts the runtime; returns the session id |
+| `send` | `turn` (the run id) and `text`: returns the delivery, `started`, `queued` (held) or `steered` |
+| `interrupt`, `compact` | passed to the adapter |
+| `narrow` | the #0138 mark: the proxy's `Narrow` flips to the narrowed host list |
+| `stop` | `grace_ms`: stop at the boundary, then TERM and KILL |
+| `status` | session id, pid, busy |
+
+A runner and host of different versions refuse each other at `hello`. A kolo update
+reaches live processes by **clean stop with resume**: `kolo runner reload` drains the old
+worker, which stops its hosts at their turn boundaries. The new worker resumes each saved
+session in a new host at its next run, so there is no re-adoption of a running host.
+
+**The MCP endpoint** (`runner/livemcp.go`) stays in the runner, as does the run token.
+`Bind(run)` at each turn's start points it at that run's tool server (built by `buildMCP`,
+the same as a one-shot run's) and lease; `Unbind` at the turn's end. A `tools/call` with no
+bound run, or after the bound run's lease ended, gets JSON-RPC error -32001.
+`initialize`, `ping`, the `*/list` methods and notifications are answered from the last
+binding, because the CLI lists its tools once at start. The first run is bound before the
+process starts.
+
+**Which runs, and the lock.** `Runner.liveEligible`: an agent run whose queue role is coder
+or reviewer, with `--live-runtimes` and an adapter for its runtime, and not granted Tart. The per-agent lock is
+per agent and room. A run for a busy process whose loose fingerprint matches (same runtime,
+profile and access) skips the lock and is delivered into the running turn. A warm process
+is reused only when the session decision resumes its session and its fingerprint, runtime,
+profile and system prompt all match; otherwise it is stopped and the run resumes the session
+in a new one.
+
+**Tests.** `runtimehost/host_test.go` (the lifecycle in-process and as a process,
+controller gone, protocol, socket folder), `runner/live_e2e_test.go` (the whole runner path
+with the fakes: review in the same process, delivery during a turn for hold and steer, the
+untrusted mark, idle expiry and resume, the warm cap, flag off), `runner/livemcp_test.go`,
+`runner/livelock_test.go`, `api/live_claim_integration_test.go`. The real CLIs:
+`AGORA_RUNNER_SMOKE=1 go test ./internal/kolo/runner -run TestSmokeLiveQueue` (Claude Code
+haiku; add `AGORA_RUNNER_SMOKE_CODEX=1` for Codex).
+
+## Left after 0173
+
 - Sharing one Codex or OpenCode server across sessions (`SharedProcess`; 0168's E4).
+- Re-adopting a running host after a kolo update (now: clean stop with resume).
+- Agora's "waiting: agent busy" status still counts any running run of the agent, not per
+  room.
+- An agent granted Tart (0148) keeps one-shot runs: the VM gateway is per run and its
+  address is in the CLI's environment, which a live process fixes at its start.
+- Showing the host's view in a terminal (0179); reporting warm processes to Agora (0180).

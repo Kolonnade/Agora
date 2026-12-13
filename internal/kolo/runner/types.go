@@ -184,6 +184,11 @@ type Run struct {
 	curTask    string
 	curTitle   string
 	tasksTaken []string // tasks the run claimed after its own, in order
+	// onUntrusted is called once when the run is marked untrusted (a
+	// live run's process, 0173). Guarded by curMu.
+	onUntrusted func()
+	// liveTurn: the run is a turn of a live runtime (0173).
+	liveTurn bool
 }
 
 // Selection is how a run's context was chosen.
@@ -399,5 +404,27 @@ func (r *Run) tookTask(id, title string) {
 }
 
 // markUntrusted and isUntrusted: the run has read third-party content (0138).
-func (r *Run) markUntrusted()    { atomic.StoreInt32(&r.untrusted, 1) }
+// A live run's mark also goes to its process (onUntrusted, 0173), where it
+// sticks for the process's life.
+func (r *Run) markUntrusted() {
+	if atomic.SwapInt32(&r.untrusted, 1) == 0 {
+		r.curMu.Lock()
+		f := r.onUntrusted
+		r.curMu.Unlock()
+		if f != nil {
+			f()
+		}
+	}
+}
 func (r *Run) isUntrusted() bool { return atomic.LoadInt32(&r.untrusted) == 1 }
+
+// setOnUntrusted sets what markUntrusted also calls (a live process's
+// mark, 0173); if the run is marked already, f runs now.
+func (r *Run) setOnUntrusted(f func()) {
+	r.curMu.Lock()
+	r.onUntrusted = f
+	r.curMu.Unlock()
+	if f != nil && r.isUntrusted() {
+		f()
+	}
+}

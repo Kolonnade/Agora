@@ -40,6 +40,10 @@ import (
 // binary's TestMain to run FakeCLI.
 const FakeCLIEnv = "AGORA_RUNTIME_FAKE_CLI"
 
+// FakeStateEnv, when set in the fake CLI's environment, is the folder it
+// keeps its sessions in (default: its -state folder).
+const FakeStateEnv = "AGORA_RUNTIME_FAKE_STATE"
+
 // Fake adapter names.
 const (
 	Fake      = "fake"
@@ -280,6 +284,11 @@ func FakeCLI(args []string, stdin io.Reader, stdout io.Writer) int {
 	if *resume != "" {
 		c.mem.ID = *resume
 	}
+	// FakeStateEnv keeps sessions somewhere that outlives the process's
+	// state folder (the runner's live tests resume across processes).
+	if d := os.Getenv(FakeStateEnv); d != "" {
+		*state = d
+	}
 	c.path = filepath.Join(*state, "fake-sessions", c.mem.ID+".json")
 	if *resume != "" {
 		b, err := os.ReadFile(c.path)
@@ -361,6 +370,10 @@ var (
 	fakeCodenameRE = regexp.MustCompile(`(?i)codename is\s+"?([A-Za-z]+)`)
 	fakeCountRE    = regexp.MustCompile(`(\d+) to (\d+)`)
 	fakeSecretRE   = regexp.MustCompile(`secret word is (\w+)`)
+	// fakeCallRE: "kolo-fake: call TOOL {json}" makes the fake model call
+	// the MCP tool TOOL with those arguments (runner tests drive kolo's
+	// own tools this way).
+	fakeCallRE = regexp.MustCompile(`(?m)kolo-fake: call (\w+) (\{.*\})\s*$`)
 )
 
 func (c *fakeCLI) result(status, text, errText string, in string) {
@@ -398,6 +411,21 @@ func (c *fakeCLI) answer(text, system string) (string, error) {
 	}
 	if strings.Contains(lower, "what word") || strings.Contains(lower, "which word") {
 		parts = append(parts, c.mem.Word)
+	}
+	for _, m := range fakeCallRE.FindAllStringSubmatch(text, -1) {
+		c.calls++
+		c.w.Write(map[string]any{"type": "tool_use", "id": fmt.Sprintf("call-%d-%d", c.mem.Turns, c.calls),
+			"name": "mcp__agora__" + m[1], "input": json.RawMessage(m[2])})
+		out, err := c.callTool(m[1], json.RawMessage(m[2]))
+		if err != nil {
+			parts = append(parts, m[1]+" failed: "+err.Error())
+			continue
+		}
+		parts = append(parts, m[1]+" ok")
+		_ = out
+	}
+	if strings.Contains(lower, "kolo-fake: pid") {
+		parts = append(parts, fmt.Sprintf("pid=%d turn=%d", os.Getpid(), c.mem.Turns+1))
 	}
 	if len(parts) == 0 {
 		return "OK", nil
@@ -438,6 +466,64 @@ func (c *fakeCLI) turn(in fakeIn, ctrl <-chan fakeIn) {
 	}
 	c.w.Write(map[string]any{"type": "text", "text": reply})
 	c.result("completed", reply, "", in.Text)
+}
+
+// callTool calls an MCP tool as a real runtime does and returns its
+// result's JSON; a tool error is an error.
+func (c *fakeCLI) callTool(name string, args json.RawMessage) (string, error) {
+	if c.mcpURL == "" {
+		return "", errors.New("no MCP endpoint")
+	}
+	post := func(id int, method string, params any) ([]byte, error) {
+		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+		req, _ := http.NewRequest(http.MethodPost, c.mcpURL, bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set("Authorization", "Bearer "+c.token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("MCP %s: %s", method, resp.Status)
+		}
+		return body, nil
+	}
+	if _, err := post(1, "initialize", map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{},
+		"clientInfo": map[string]any{"name": "fake-runtime", "version": "0"}}); err != nil {
+		return "", err
+	}
+	body, err := post(2, "tools/call", map[string]any{"name": name, "arguments": args})
+	if err != nil {
+		return "", err
+	}
+	var res struct {
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+		Result struct {
+			IsError bool `json:"isError"`
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(body, &res); err != nil {
+		return "", err
+	}
+	if res.Error != nil {
+		return "", errors.New(res.Error.Message)
+	}
+	if res.Result.IsError {
+		t := ""
+		if len(res.Result.Content) > 0 {
+			t = res.Result.Content[0].Text
+		}
+		return "", errors.New(t)
+	}
+	return string(body), nil
 }
 
 // whisper calls the MCP tool agora_whisper as a real runtime does:

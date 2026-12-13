@@ -61,6 +61,17 @@ type Runner struct {
 	// it stops nothing: report_progress asks the agent to wrap up.
 	Budget    time.Duration
 	BudgetFor map[string]time.Duration
+	// LiveRuntimes (--live-runtimes, 0173, 0181) runs a coder's queue
+	// runs and a reviewer's runs as turns of a long-lived CLI process per
+	// agent, room and scope (Live starts them), instead of one CLI per
+	// run. Off: every run is one-shot, as before. LiveIdle stops a process
+	// idle that long (default DefaultLiveIdle), WarmCap bounds the warm
+	// processes (default DefaultWarmCap).
+	LiveRuntimes bool
+	Live         LiveHosts
+	LiveIdle     time.Duration
+	WarmCap      int
+	live         *livePool
 	// QueueBudget and QueueTimeout are a coder's queue run's budget and
 	// backstop (0175; defaults DefaultQueueBudget, DefaultQueueTimeout):
 	// one run works the coder's tasks in the room one after another.
@@ -356,6 +367,12 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 	r.state = st
 	r.agentMu = map[string]*sync.Mutex{}
+	if r.LiveRuntimes && r.Live != nil {
+		r.mu.Lock()
+		r.live = newLivePool(r)
+		r.mu.Unlock()
+		r.logf("live runtimes on: a coder's queue runs and a reviewer's runs are turns of a long-lived process per agent and room (idle expiry %s, warm cap %d)", r.liveIdle(), r.warmCap())
+	}
 	r.mu.Lock()
 	r.inflight = map[string]RunInfo{}
 	r.mu.Unlock()
@@ -381,6 +398,12 @@ func (r *Runner) Run(ctx context.Context) error {
 		stopRuns(nil)
 		r.git().wg.Wait()
 	}()
+	if r.live != nil {
+		// Live processes stop with the worker, at their turn boundary; the
+		// next worker resumes their sessions (0173).
+		go r.live.janitor(claimCtx)
+		defer r.live.stopAll("the runner worker is stopping", 30*time.Second)
+	}
 
 	rts := r.Detector.Get(ctx)
 	if len(rts) == 0 {
@@ -567,6 +590,10 @@ func (r *Runner) drain(claimCtx context.Context, stopClaims context.CancelFunc, 
 	}
 	r.logf("draining: claiming no new runs; %d run(s) in progress finish here (any still going in %s are stopped)", r.runsInProgress(), r.DrainTimeout)
 	stopClaims()
+	if r.live != nil {
+		// The next worker resumes these sessions in its own processes.
+		go r.live.stopIdle("the worker is draining")
+	}
 	t := time.NewTimer(r.DrainTimeout)
 	defer t.Stop()
 	select {
@@ -928,6 +955,16 @@ func (r *Runner) heartbeat(ctx context.Context) error {
 	r.mu.Lock()
 	r.ownAgents = own
 	r.mu.Unlock()
+	if r.live != nil {
+		served, ids := map[string]bool{}, true
+		for _, a := range out.Agents {
+			served[a.ID] = true
+			ids = ids && a.ID != ""
+		}
+		if ids {
+			r.live.prune(served)
+		}
+	}
 	r.logPinned(out.PinnedElsewhere)
 	sort.Strings(hs)
 	s := strings.Join(hs, " ")
@@ -998,8 +1035,16 @@ func (r *Runner) claimKinds() []string {
 	if r.Pipeline {
 		kinds = append(kinds, KindTaskJob)
 	}
+	if r.LiveRuntimes && r.Live != nil {
+		// Live runtimes (0173): an agent may run in several rooms at once,
+		// and a coder's task run may be delivered into its running turn.
+		kinds = append(kinds, KindLive)
+	}
 	return kinds
 }
+
+// KindLive is the claim kind a runner with live runtimes sends (0173).
+const KindLive = "live"
 
 func (r *Runner) claim(ctx context.Context, runtimes []string) (*Run, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(r.ClaimWait+30)*time.Second)
@@ -1121,7 +1166,15 @@ func (r *Runner) Handle(ctx context.Context, run *Run) {
 		}
 	}()
 
-	lock := r.agentLock(orStr(run.Agent.ID, run.Agent.Handle))
+	// One run at a time per agent and room (0173): an agent can work in
+	// two rooms at once, within the run slots. A run delivered into its
+	// live process's running turn (0181) doesn't wait: that turn holds the
+	// lock, and the runtime takes the message at its boundary or steers it
+	// in.
+	lock := r.agentLock(orStr(run.Agent.ID, run.Agent.Handle) + "/" + orStr(run.Room.ID, run.Room.Slug))
+	if r.liveDelivery(run) {
+		lock = &sync.Mutex{}
+	}
 	locked := make(chan struct{})
 	go func() { lock.Lock(); close(locked) }()
 	select {
@@ -1422,9 +1475,15 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	// from here (a different name inside a network, a proxy in front), and a
 	// run must not be able to send its token somewhere else.
 	mcpURL := r.Client.BaseURL + "/mcp"
+	// A coder's queue run or a reviewer's run with --live-runtimes is a
+	// turn of its live process (0173): its tools are bound to the
+	// process's own endpoint for the turn instead.
+	live := r.liveEligible(run)
 	// kolo serves the tools itself, so fetch_file can write here; if it
 	// cannot start, the CLI uses the server's endpoint (without it).
-	if lm, err := r.serveMCP(ctx, run, files); err != nil {
+	if live {
+		r.logf("run %s: live runtime (%s session)", short(run.ID), strings.SplitN(roomKey, ":", 2)[0])
+	} else if lm, err := r.serveMCP(ctx, run, files); err != nil {
 		r.logf("run %s: serving MCP locally: %v; using %s (fetch_file cannot save files)", short(run.ID), err, mcpURL)
 		run.noFetch = true
 	} else {
@@ -1438,15 +1497,18 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	env = setEnv(env, r.presetEnv(run, work))
 	env = setEnv(env, r.capabilityEnv(run))
 	// Tart VMs go through the runner, leased and one at a time (0148).
-	if gate, err := r.startVMGate(ctx, run, ws); err != nil {
-		r.logf("run %s: Tart VM gateway: %v (tart is unavailable this run)", short(run.ID), err)
-	} else if gate != nil {
-		defer gate.Close()
-		env = setEnv(env, gate.Env(envValue(env, "PATH")))
+	// Live runs never get here granted Tart (liveEligible).
+	if !live {
+		if gate, err := r.startVMGate(ctx, run, ws); err != nil {
+			r.logf("run %s: Tart VM gateway: %v (tart is unavailable this run)", short(run.ID), err)
+		} else if gate != nil {
+			defer gate.Close()
+			env = setEnv(env, gate.Env(envValue(env, "PATH")))
+		}
 	}
 	codexHome := codexHome(r.Detector.home(), env)
 	codexEnvHome := codexHome
-	if rt == Codex {
+	if rt == Codex && !live {
 		// Agent runs see the user's Codex login and settings, but not the
 		// user's own global AGENTS.md.
 		r.mu.Lock()
@@ -1467,7 +1529,18 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	run.usage = usage
 	cliStart := time.Now()
 	authTries := 0
-	for attempt := 0; ; attempt++ {
+	if live {
+		a := &liveArgs{run: run, rt: rt, bin: bin, ws: ws, work: work, agentKey: agentKey, roomKey: roomKey, fp: fp,
+			sess: sess, resumed: resumed, freshWhy: freshWhy, files: files, env: env, codexHome: codexHome, usage: usage, cliStart: cliStart}
+		var err error
+		res, prompt, resumed, err = r.executeLive(ctx, a)
+		sess = a.sess
+		usage.DurationMS = time.Since(cliStart).Milliseconds()
+		if err != nil {
+			return nil, err
+		}
+	}
+	for attempt := 0; !live; attempt++ {
 		if rt == Claude {
 			// Claude sign-in is failing for another run here (0159): wait
 			// with it rather than fail the same way.
@@ -2151,26 +2224,7 @@ func (r *Runner) confine(run *Run, rt string, inv *Invocation, ws *Workspace, st
 	if r.Outer == "" {
 		return inv, func() {}, nil
 	}
-	j := r.jail(rt, ws, stateDir, codexHome)
-	if codexEnvHome != codexHome {
-		j.RW = append(j.RW, codexEnvHome)
-	}
-	if r.keychainFor(run, rt, r.netHosts(run, rt)) {
-		j.ROFiles = append(j.ROFiles, loginKeychain(r.Home))
-	}
-	if run.access() == AccessFull || !ws.Shared {
-		j.NoWrite = nil
-	}
-	r.presetJail(run, j, ws.Scratch)
-	r.capabilityJail(run, j)
-	r.brokerJail(j, ws)
-	j.Checkouts = r.ownerCheckouts(run, ws)
-	if run.worktree != "" {
-		// The worktree shares the checkout's objects (alternates).
-		if checkout := r.CheckoutFor(run.Agent.Handle, run.Pipeline.Repo.Remote); checkout != "" {
-			j.RO = append(j.RO, filepath.Join(checkout, ".git", "objects"))
-		}
-	}
+	j := r.runJail(run, rt, ws, stateDir, codexHome, codexEnvHome)
 	cleanup := func() {}
 	hosts := r.netHosts(run, rt)
 	if r.Outer == "seatbelt" && !slices.Contains(hosts, "*") {
@@ -2190,6 +2244,32 @@ func (r *Runner) confine(run *Run, rt string, inv *Invocation, ws *Workspace, st
 		return nil, nil, err
 	}
 	return out, cleanup, nil
+}
+
+// runJail is a run's file policy in the outer sandbox, for a one-shot
+// run (confine) and a live process (liveSandbox) alike.
+func (r *Runner) runJail(run *Run, rt string, ws *Workspace, stateDir, codexHome, codexEnvHome string) *Jail {
+	j := r.jail(rt, ws, stateDir, codexHome)
+	if codexEnvHome != "" && codexEnvHome != codexHome {
+		j.RW = append(j.RW, codexEnvHome)
+	}
+	if r.keychainFor(run, rt, r.netHosts(run, rt)) {
+		j.ROFiles = append(j.ROFiles, loginKeychain(r.Home))
+	}
+	if run.access() == AccessFull || !ws.Shared {
+		j.NoWrite = nil
+	}
+	r.presetJail(run, j, ws.Scratch)
+	r.capabilityJail(run, j)
+	r.brokerJail(j, ws)
+	j.Checkouts = r.ownerCheckouts(run, ws)
+	if run.worktree != "" {
+		// The worktree shares the checkout's objects (alternates).
+		if checkout := r.CheckoutFor(run.Agent.Handle, run.Pipeline.Repo.Remote); checkout != "" {
+			j.RO = append(j.RO, filepath.Join(checkout, ".git", "objects"))
+		}
+	}
+	return j
 }
 
 // ownerCheckouts are the owner's checkouts a run must not change (0116):

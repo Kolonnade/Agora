@@ -50,6 +50,25 @@ func (r *Runner) runClient(run *Run) *client.Client {
 
 // serveMCP starts the run's local MCP server.
 func (r *Runner) serveMCP(ctx context.Context, run *Run, files *runFiles) (*localMCP, error) {
+	srv, upstream, err := r.buildMCP(ctx, run, files)
+	if err != nil {
+		return nil, err
+	}
+	lm, err := startLocalMCP(srv, run.Token)
+	if err != nil {
+		for _, cs := range upstream {
+			_ = cs.Close()
+		}
+		return nil, err
+	}
+	lm.upstream = upstream
+	return lm, nil
+}
+
+// buildMCP builds the run's tool server: Agora's tools called with the run
+// token, fetch_file, the broker's tools, generate_image and the connected
+// MCP servers the run may use (upstream, to close after the run).
+func (r *Runner) buildMCP(ctx context.Context, run *Run, files *runFiles) (*sdk.Server, []*sdk.ClientSession, error) {
 	// A restricted schedule's run (0162) starts as a run that has read a
 	// connected server's content: the same narrowed network and tools.
 	if v := run.Trigger.Via; v != nil && v.Restricted {
@@ -62,7 +81,7 @@ func (r *Runner) serveMCP(ctx context.Context, run *Run, files *runFiles) (*loca
 	scopes, err := mcp.Scopes(sctx, caller, "")
 	cancel()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// This is a run: report_progress is offered whatever Agora's /me says
 	// (an Agora from before 0064 answers it with 404).
@@ -83,15 +102,7 @@ func (r *Runner) serveMCP(ctx context.Context, run *Run, files *runFiles) (*loca
 		r.addGenerateImage(srv, run)
 	}
 	upstream := r.addMCPServers(ctx, srv, run)
-	lm, err := startLocalMCP(srv, run.Token)
-	if err != nil {
-		for _, cs := range upstream {
-			_ = cs.Close()
-		}
-		return nil, err
-	}
-	lm.upstream = upstream
-	return lm, nil
+	return srv, upstream, nil
 }
 
 // toolProfile is the run's tool profile (0117): what --tool-profile says,

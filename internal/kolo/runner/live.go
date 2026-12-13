@@ -99,16 +99,25 @@ type Sandbox struct {
 	// Hosts are the hosts it may reach; containing "*" means any (no
 	// proxy). Narrow, once true, cuts them to NarrowHosts (0138).
 	Hosts       []string
-	Narrow      func() bool
+	Narrow      func() bool `json:"-"`
 	NarrowHosts []string
 	// Environ is kolo's own environment, for the cross-session socket
 	// paths to close (0059).
 	Environ []string
-	Logf    func(format string, args ...any)
+	Logf    func(format string, args ...any) `json:"-"`
+	// Prebuilt, when set, is the whole file policy, built by the runner
+	// exactly as for a one-shot run of the same agent (a live process,
+	// 0173); the path fields above are then not used.
+	Prebuilt *Jail `json:"jail,omitempty"`
 }
 
 // Jail is the file policy Confine applies.
 func (s *Sandbox) Jail() *Jail {
+	if s.Prebuilt != nil {
+		j := *s.Prebuilt
+		j.ProxyPort = 0
+		return &j
+	}
 	j := newJail(s.Runtime, s.Home, s.CodexHome, s.Work, s.Scratch, s.State, s.Deny, s.Allow, s.Environ)
 	if s.CodexEnvHome != "" && s.CodexEnvHome != s.CodexHome {
 		j.RW = append(j.RW, s.CodexEnvHome)

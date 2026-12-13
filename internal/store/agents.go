@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/agentrisk"
@@ -894,6 +895,38 @@ const LeaseFor = 2 * time.Minute
 // runner stopped heartbeating are requeued once, then failed. tok is the
 // run token to mint for the agent.
 func (s *Store) ClaimRun(ctx context.Context, runnerKeyID, ownerID string, runtimes []string, tok RunToken) (*ClaimedRun, error) {
+	return s.ClaimRunLive(ctx, runnerKeyID, ownerID, runtimes, tok, false)
+}
+
+// coderRunSQL: run alias a is a coder's task run (0175): its task's
+// assignee or claimant is the run's agent, the task's team has no
+// pipeline, and it isn't the lead's queue wake. %s is the run's task
+// (runTaskSQL for that alias).
+const coderRunSQL = `(%[1]s.reason <> 'queue' AND EXISTS (SELECT 1 FROM tasks ct WHERE ct.id = %[2]s
+	AND (ct.assignee_member_id = %[1]s.agent_id OR ct.claimed_member_id = %[1]s.agent_id)
+	AND NOT EXISTS (SELECT 1 FROM teams ctm WHERE ctm.id = ct.team_id AND ctm.pipeline)))`
+
+// liveBusySQL is ClaimRun's rule for which running runs keep an agent's
+// queued run x waiting. Runners without live runtimes: any running run of
+// the agent (one at a time). A runner with live runtimes (0173, 0181)
+// runs an agent in several rooms at once, so only a run in x's room
+// counts, and even that one doesn't when both are the agent's coder task
+// runs and it is the only one there: x is delivered into the running
+// turn's live session (steered in, or held for its boundary), not run
+// after it as a cold start.
+func liveBusySQL(live bool) string {
+	if !live {
+		return `EXISTS (SELECT 1 FROM agent_runs y WHERE y.agent_id = x.agent_id AND y.status = 'running')`
+	}
+	ySQL := strings.ReplaceAll(runTaskSQL, "x.", "y.")
+	return `EXISTS (SELECT 1 FROM agent_runs y WHERE y.agent_id = x.agent_id AND y.status = 'running' AND y.room_id = x.room_id
+		AND NOT (` + fmt.Sprintf(coderRunSQL, "x", runTaskSQL) + ` AND ` + fmt.Sprintf(coderRunSQL, "y", ySQL) + `
+			AND (SELECT count(*) FROM agent_runs z WHERE z.agent_id = x.agent_id AND z.room_id = x.room_id AND z.status = 'running') < 2))`
+}
+
+// ClaimRunLive is ClaimRun for a runner that says whether it has live
+// runtimes (the claim's "live" kind): see liveBusySQL.
+func (s *Store) ClaimRunLive(ctx context.Context, runnerKeyID, ownerID string, runtimes []string, tok RunToken, live bool) (*ClaimedRun, error) {
 	var out *ClaimedRun
 	// snap is the agent's profile as the run is claimed: a switch after
 	// this applies from its next run, never to this one (0037).
@@ -939,7 +972,7 @@ func (s *Store) ClaimRun(ctx context.Context, runnerKeyID, ownerID string, runti
 			WHERE x.status = 'queued' AND m.owner_id = $1 AND g.runtime = ANY($2)
 			  AND (g.runner_key_id IS NULL OR g.runner_key_id = $3::uuid)
 			  AND (x.bound_runner_key_id IS NULL OR x.bound_runner_key_id = $3::uuid)
-			  AND NOT EXISTS (SELECT 1 FROM agent_runs y WHERE y.agent_id = x.agent_id AND y.status = 'running')
+			  AND NOT `+liveBusySQL(live)+`
 			  AND NOT EXISTS (SELECT 1 FROM tasks pt WHERE pt.id = `+runTaskSQL+` AND `+pinnedAwaySQL("x.agent_id", "$1", "$3::uuid")+`)
 			ORDER BY x.created_at LIMIT 1 FOR UPDATE OF x SKIP LOCKED`, ownerID, runtimes, runnerKeyID).
 			Scan(&runID, &agentID, &attempts, &snap.Runtime, &snap.Model, &snap.Effort, &snap.ActiveProfileID)

@@ -88,6 +88,9 @@ type sdClaim struct {
 		Agent    struct {
 			Handle string `json:"handle"`
 		} `json:"agent"`
+		Room struct {
+			Slug string `json:"slug"`
+		} `json:"room"`
 	} `json:"run"`
 	c *tu.Client
 }

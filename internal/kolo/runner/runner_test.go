@@ -91,6 +91,8 @@ type fake struct {
 	// extra, when set, answers a request first (it reports whether it
 	// did): a test's own endpoints, such as stateful tasks (0175).
 	extra func(w http.ResponseWriter, r *http.Request, body map[string]any) bool
+	// tokens are more run tokens it accepts (runs with their own).
+	tokens []string
 }
 
 // fakeFile is an asset the fake serves: its metadata, its bytes, and an
@@ -142,7 +144,10 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Path
 	auth := r.Header.Get("Authorization")
 	runnerPath := strings.HasPrefix(p, "/api/v1/runner/")
-	if runnerPath && auth != "Bearer "+runnerKey || !runnerPath && auth != "Bearer agora_RunToken0123456789" {
+	f.mu.Lock()
+	otherToken := slices.Contains(f.tokens, strings.TrimPrefix(auth, "Bearer "))
+	f.mu.Unlock()
+	if runnerPath && auth != "Bearer "+runnerKey || !runnerPath && auth != "Bearer agora_RunToken0123456789" && !otherToken {
 		writeJSON(w, 401, map[string]any{"error": map[string]string{"code": "unauthorized", "message": "bad key"}})
 		return
 	}

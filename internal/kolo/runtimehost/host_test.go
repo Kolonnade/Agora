@@ -1,0 +1,272 @@
+package runtimehost
+
+import (
+	"bufio"
+	"context"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/Kolonnade/Agora/internal/kolo/runner"
+	"github.com/Kolonnade/Agora/internal/kolo/runner/runtime"
+)
+
+// hostEnv, set to 1, makes the test binary run `kolo runtime-host`.
+const hostEnv = "AGORA_TEST_RUNTIME_HOST"
+
+func TestMain(m *testing.M) {
+	if os.Getenv(runtime.FakeCLIEnv) == "1" {
+		os.Exit(runtime.FakeCLI(os.Args[1:], os.Stdin, os.Stdout))
+	}
+	runtime.RegisterFakes()
+	if os.Getenv(hostEnv) == "1" {
+		os.Exit(Main(os.Args[1:], os.Stdout, os.Stderr))
+	}
+	os.Exit(m.Run())
+}
+
+// shortDir is a temporary folder with a path short enough for Unix
+// sockets (t.TempDir's are too long on macOS).
+func shortDir(t *testing.T) string {
+	t.Helper()
+	d, err := os.MkdirTemp("/tmp", "kh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(d) })
+	_ = os.Chmod(d, 0o700)
+	return d
+}
+
+func testManager(t *testing.T, inProcess bool) *Manager {
+	m := &Manager{Dir: filepath.Join(shortDir(t), "hosts"), InProcess: inProcess,
+		Adapters: map[string]string{runner.Claude: runtime.Fake}, Bins: map[string]string{runner.Claude: os.Args[0]}, Logf: t.Logf}
+	if !inProcess {
+		m.Exe, m.Args, m.Env = os.Args[0], []string{}, []string{hostEnv + "=1"}
+	}
+	return m
+}
+
+func testSpec(t *testing.T, key string) runner.LiveSpec {
+	work := t.TempDir()
+	state := filepath.Join(work, ".state")
+	os.MkdirAll(state, 0o700)
+	return runner.LiveSpec{Key: key, Name: "@elliot in #studio (queue)", Runtime: runner.Claude, Home: work, WorkDir: work, Scratch: work, StateDir: state,
+		Access: runner.AccessWorkspace, System: "Your codename is Marigold.", MCPSecret: "kolo_live_test",
+		Env: []string{"PATH=/usr/bin:/bin", "HOME=" + work}}
+}
+
+// turn sends one turn and returns its turn end, checking that a usage
+// event of the same turn came first.
+func turn(t *testing.T, h runner.LiveHost, id, text string) runner.LiveEvent {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	d, err := h.Send(ctx, id, text)
+	if err != nil || d != runner.LiveStarted {
+		t.Fatalf("send %s: %v %v", id, d, err)
+	}
+	usage := false
+	for {
+		select {
+		case ev, ok := <-h.Events():
+			if !ok {
+				t.Fatalf("events closed during turn %s", id)
+			}
+			if ev.TurnID != id && ev.Kind != runner.LiveExited {
+				t.Fatalf("event of turn %q during %s: %+v", ev.TurnID, id, ev)
+			}
+			switch ev.Kind {
+			case runner.LiveUsage:
+				usage = ev.Usage != nil
+			case runner.LiveTurnEnd:
+				if !usage {
+					t.Errorf("turn %s ended without its usage first", id)
+				}
+				return ev
+			case runner.LiveExited:
+				t.Fatalf("exited during turn %s: %+v", id, ev)
+			}
+		case <-ctx.Done():
+			t.Fatalf("turn %s did not end", id)
+		}
+	}
+}
+
+func drainExit(t *testing.T, h runner.LiveHost) runner.LiveEvent {
+	t.Helper()
+	var last runner.LiveEvent
+	timeout := time.After(15 * time.Second)
+	for {
+		select {
+		case ev, ok := <-h.Events():
+			if !ok {
+				return last
+			}
+			last = ev
+		case <-timeout:
+			t.Fatal("events never closed")
+		}
+	}
+}
+
+// The host's whole life with the fake runtime, in-process and as its own
+// process (kolo runtime-host): start, two turns in one session, stop at
+// the boundary, resume in a new host.
+func TestHostLifecycle(t *testing.T) {
+	for _, mode := range []string{"in-process", "process"} {
+		t.Run(mode, func(t *testing.T) {
+			m := testManager(t, mode == "in-process")
+			spec := testSpec(t, "ag1/queue:r1")
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			h, err := m.Open(ctx, spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "process" && (h.Pid() == 0 || h.Pid() == os.Getpid()) {
+				t.Errorf("host pid %d: not its own process", h.Pid())
+			}
+			if !m.Supports(runner.Claude) || m.Supports("nope") {
+				t.Error("Supports")
+			}
+			sid := h.SessionID()
+			if sid == "" {
+				t.Fatal("no session id after start")
+			}
+			e1 := turn(t, h, "run-1", "Remember the word tangerine. What is your codename?")
+			if e1.Status != "completed" || e1.Text != "Marigold" {
+				t.Errorf("turn 1: %+v", e1)
+			}
+			e2 := turn(t, h, "run-2", "What word did I ask you to remember?")
+			if e2.Text != "tangerine" || e2.Usage == nil || e2.Usage.CacheReadTokens != 50 {
+				t.Errorf("turn 2 (same session, per-turn usage): %+v %+v", e2, e2.Usage)
+			}
+			if err := h.Narrow(ctx); err != nil {
+				t.Errorf("narrow: %v", err)
+			}
+			if err := h.Stop(ctx); err != nil {
+				t.Errorf("stop: %v", err)
+			}
+			if ex := drainExit(t, h); ex.Kind != runner.LiveExited || ex.ExitCode != 0 {
+				t.Errorf("last event %+v", ex)
+			}
+			socks, _ := filepath.Glob(filepath.Join(m.Dir, "*.sock"))
+			if len(socks) != 0 {
+				t.Errorf("sockets left: %v", socks)
+			}
+			view, _ := os.ReadFile(filepath.Join(m.Dir, hashName(spec.Key)+".log"))
+			for _, want := range []string{"● @elliot in #studio (queue): claude", "▶ turn run-1 (started)", "■ turn run-2 completed", "⚠ narrowed", "● exited (code 0)"} {
+				if !strings.Contains(string(view), want) {
+					t.Errorf("view lacks %q:\n%s", want, view)
+				}
+			}
+			if strings.Contains(string(view), "kolo_live_test") {
+				t.Errorf("the view shows the MCP secret:\n%s", view)
+			}
+			if fi, err := os.Stat(m.Dir); err != nil || fi.Mode().Perm() != 0o700 {
+				t.Errorf("socket folder mode %v %v", fi.Mode(), err)
+			}
+
+			// Resume in a new host.
+			spec.ResumeID = sid
+			h2, err := m.Open(ctx, spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if h2.SessionID() != sid {
+				t.Errorf("resumed session %q, want %q", h2.SessionID(), sid)
+			}
+			if e := turn(t, h2, "run-3", "Which word did I ask you to remember?"); e.Text != "tangerine" {
+				t.Errorf("after resume: %+v", e)
+			}
+			_ = h2.Stop(ctx)
+			drainExit(t, h2)
+		})
+	}
+}
+
+// A host whose runner goes away stops its runtime and exits.
+func TestHostControllerGone(t *testing.T) {
+	m := testManager(t, false)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	h, err := m.Open(ctx, testSpec(t, "ag1/review:r1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := h.(*client)
+	pid := c.Pid()
+	c.conn.Close()
+	select {
+	case <-c.gone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("client never saw the host go")
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		p, _ := os.FindProcess(pid)
+		if p == nil || p.Signal(syscall.Signal(0)) != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("host %d still running after its runner went away", pid)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	view, _ := os.ReadFile(filepath.Join(m.Dir, hashName("ag1/review:r1")+".log"))
+	if !strings.Contains(string(view), "the runner disconnected") {
+		t.Errorf("view:\n%s", view)
+	}
+}
+
+// A runner speaking another protocol version is refused, and a second
+// controller is refused while one is connected.
+func TestHostProtocol(t *testing.T) {
+	dir := shortDir(t)
+	sock := filepath.Join(dir, "h.sock")
+	ln, err := listen(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(sock); fi.Mode().Perm() != 0o600 {
+		t.Errorf("socket mode %v", fi.Mode())
+	}
+	host := &Host{Out: &strings.Builder{}}
+	go host.Serve(ln)
+	defer ln.Close()
+	conn, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	b, _ := encodeLine(Request{Op: OpHello, ID: 1, Version: Version + 1})
+	conn.Write(b)
+	line, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil || !strings.Contains(line, "protocol version") {
+		t.Errorf("hello with another version: %q %v", line, err)
+	}
+	second, err := net.Dial("unix", sock)
+	if err == nil {
+		second.SetReadDeadline(time.Now().Add(2 * time.Second))
+		buf := make([]byte, 1)
+		if _, err := second.Read(buf); err == nil {
+			t.Error("a second controller was served")
+		}
+		second.Close()
+	}
+}
+
+// Main refuses a socket in a folder others can open.
+func TestMainSocketFolder(t *testing.T) {
+	d := shortDir(t)
+	os.Chmod(d, 0o755)
+	var out, errb strings.Builder
+	if code := Main([]string{"--socket", filepath.Join(d, "x.sock")}, &out, &errb); code != 2 || !strings.Contains(errb.String(), "0700") {
+		t.Errorf("code %d: %s", code, errb.String())
+	}
+}

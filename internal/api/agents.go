@@ -1275,7 +1275,8 @@ func (a *API) runnerClaim(w http.ResponseWriter, r *http.Request) {
 		Runtimes []string `json:"runtimes"`
 		Wait     int      `json:"wait"`
 		// Kinds are the run kinds the runner understands besides agent
-		// runs: "git_status" (0034).
+		// runs: "git_status" (0034), "task_job" (0018); "live" says it runs
+		// live runtimes (0173).
 		Kinds []string `json:"kinds"`
 	}
 	if !decode(w, r, &in) {
@@ -1292,6 +1293,9 @@ func (a *API) runnerClaim(w http.ResponseWriter, r *http.Request) {
 	deadline := time.Now().Add(wait)
 	gitKind := slices.Contains(in.Kinds, "git_status")
 	jobKind := slices.Contains(in.Kinds, "task_job")
+	// A runner with live runtimes (0173) runs an agent in several rooms
+	// at once and takes deliveries into a running turn (0181).
+	liveKind := slices.Contains(in.Kinds, "live")
 	// A runner its owner removed claims nothing; its heartbeat tells it to
 	// disconnect (0088).
 	// A claim is also proof of life: it keeps the runner (and its agents)
@@ -1322,7 +1326,7 @@ func (a *API) runnerClaim(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		label := "run-" + strings.ToLower(hint[len(hint)-6:]) + strconv.FormatInt(time.Now().UnixNano()%1e6, 36)
-		c, err := a.st.ClaimRun(r.Context(), p.KeyID, p.MemberID, in.Runtimes, store.RunToken{Label: label, Hash: hash, Hint: hint})
+		c, err := a.st.ClaimRunLive(r.Context(), p.KeyID, p.MemberID, in.Runtimes, store.RunToken{Label: label, Hash: hash, Hint: hint}, liveKind)
 		if err != nil {
 			a.fail(w, r, err)
 			return

@@ -1,0 +1,200 @@
+package runtimehost
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"time"
+
+	"github.com/Kolonnade/Agora/internal/kolo/runner"
+	"github.com/Kolonnade/Agora/internal/kolo/runner/runtime"
+)
+
+// Manager starts runtime hosts for the runner (runner.LiveHosts). Each
+// host is `kolo runtime-host --socket <Dir>/<key>-<n>.sock`, a child of
+// the runner worker, with its view (stdout and stderr) in
+// <Dir>/<key>.log. With InProcess the host runs in a goroutine of the
+// runner instead, over the same socket and protocol (tests).
+type Manager struct {
+	// Exe is kolo's executable (default os.Executable()), Args what comes
+	// before --socket (default ["runtime-host"]), Env more environment
+	// for it (tests).
+	Exe  string
+	Args []string
+	Env  []string
+	// Dir holds the sockets and views: kolo's state folder's hosts/
+	// (0700). Keep its path short: a Unix socket's path has at most 104
+	// bytes on macOS.
+	Dir       string
+	InProcess bool
+	// Adapters maps a runtime to the adapter that runs it, when not its
+	// own name (tests: claude → fake). Bins maps a runtime to the
+	// executable to give the adapter (tests: the fake CLI).
+	Adapters map[string]string
+	Bins     map[string]string
+	Logf     func(format string, args ...any)
+}
+
+func (m *Manager) logf(format string, args ...any) {
+	if m.Logf != nil {
+		m.Logf(format, args...)
+	}
+}
+
+func (m *Manager) adapter(rt string) string {
+	if a := m.Adapters[rt]; a != "" {
+		return a
+	}
+	return rt
+}
+
+// Supports reports whether this kolo has a live adapter for rt.
+func (m *Manager) Supports(rt string) bool {
+	_, ok := runtime.Lookup(m.adapter(rt))
+	return ok
+}
+
+// SocketDir is the folder for hosts' sockets under a runner directory.
+func SocketDir(runnerDir string) string { return filepath.Join(runnerDir, "hosts") }
+
+// Open starts a host for spec and its runtime.
+func (m *Manager) Open(ctx context.Context, spec runner.LiveSpec) (runner.LiveHost, error) {
+	if m.Dir == "" {
+		return nil, errors.New("runtime host: no socket folder")
+	}
+	if err := os.MkdirAll(m.Dir, 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(m.Dir, 0o700); err != nil {
+		return nil, err
+	}
+	if b := m.Bins[spec.Runtime]; b != "" {
+		spec.Bin = b
+	}
+	name := hashName(spec.Key)
+	rnd := make([]byte, 3)
+	_, _ = rand.Read(rnd)
+	sock := filepath.Join(m.Dir, name+"-"+hex.EncodeToString(rnd)+".sock")
+	if len(sock) > 100 {
+		return nil, fmt.Errorf("runtime host: socket path %s is too long for a Unix socket", sock)
+	}
+	view, err := os.OpenFile(filepath.Join(m.Dir, name+".log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	cleanup := func() { view.Close(); os.Remove(sock) }
+	var wait func()
+	if m.InProcess {
+		ln, err := listen(sock)
+		if err != nil {
+			cleanup()
+			return nil, err
+		}
+		host := &Host{Out: view}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			if err := host.Serve(ln); err != nil {
+				m.logf("runtime host %s: %v", name, err)
+			}
+			ln.Close()
+		}()
+		wait = func() { <-done }
+	} else {
+		exe := m.Exe
+		if exe == "" {
+			if exe, err = os.Executable(); err != nil {
+				cleanup()
+				return nil, err
+			}
+		}
+		args := m.Args
+		if args == nil {
+			args = []string{"runtime-host"}
+		}
+		cmd := exec.Command(exe, append(append([]string(nil), args...), "--socket", sock)...)
+		cmd.Stdout, cmd.Stderr = view, view
+		cmd.Env = append(os.Environ(), m.Env...)
+		if err := cmd.Start(); err != nil {
+			cleanup()
+			return nil, fmt.Errorf("starting kolo runtime-host: %w", err)
+		}
+		exited := make(chan struct{})
+		go func() { _ = cmd.Wait(); close(exited) }()
+		wait = func() {
+			select {
+			case <-exited:
+			case <-time.After(10 * time.Second):
+				_ = cmd.Process.Kill()
+				<-exited
+			}
+		}
+		// Wait for the socket.
+		deadline := time.Now().Add(15 * time.Second)
+		for {
+			if _, err := os.Stat(sock); err == nil {
+				break
+			}
+			select {
+			case <-exited:
+				cleanup()
+				return nil, errors.New("kolo runtime-host exited at start (see " + view.Name() + ")")
+			case <-ctx.Done():
+				_ = cmd.Process.Kill()
+				cleanup()
+				return nil, ctx.Err()
+			case <-time.After(20 * time.Millisecond):
+			}
+			if time.Now().After(deadline) {
+				_ = cmd.Process.Kill()
+				cleanup()
+				return nil, errors.New("kolo runtime-host did not open its socket")
+			}
+		}
+	}
+	c, err := dial(ctx, sock)
+	if err != nil {
+		cleanup()
+		return nil, fmt.Errorf("runtime host: %w", err)
+	}
+	c.stop = func() { wait(); cleanup() }
+	if err := c.start(ctx, spec, m.adapter(spec.Runtime)); err != nil {
+		c.conn.Close()
+		<-c.gone
+		return nil, err
+	}
+	return c, nil
+}
+
+// hashName is a key's file name in the socket folder.
+func hashName(key string) string {
+	h := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(h[:6])
+}
+
+// ViewPath is where a host's view (its stdout) is kept for key.
+func (m *Manager) ViewPath(key string) string { return filepath.Join(m.Dir, hashName(key)+".log") }
+
+// listen opens the host's socket, readable only by this user.
+func listen(path string) (net.Listener, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	os.Remove(path)
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		ln.Close()
+		return nil, err
+	}
+	return ln, nil
+}

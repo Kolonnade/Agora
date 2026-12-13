@@ -20,12 +20,14 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/config"
 	"github.com/Kolonnade/Agora/internal/kolo/daemon"
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
+	"github.com/Kolonnade/Agora/internal/kolo/runtimehost"
 	"github.com/Kolonnade/Agora/internal/kolo/update"
 )
 
 const helpRunner = `usage: kolo runner [--profile name] [--name NAME] [--notes TEXT] [--concurrency 3]
                    [--budget 60m] [--agent-budget HANDLE=DURATION ...] [--stall 15m] [--timeout 3h]
                    [--queue-budget 2h] [--queue-timeout 6h] [--drain-timeout DURATION] [--dir DIR]
+                   [--live-runtimes] [--live-idle 15m] [--warm-cap 12]
                    [--runtime claude,codex,opencode]
                    [--session-turns 20] [--session-chars 200000] [--session-context 100000]
                    [--file-limit 25] [--files-limit 100] [--task-files-limit 500]
@@ -91,7 +93,24 @@ and models) every 30s, long-polls for runs, and for each run:
      posts the final answer as the agent and finishes the run. An answer of
      NO_REPLY posts nothing.
 
-An agent runs one run at a time; --concurrency bounds all runs.
+An agent runs one run at a time in a room; --concurrency bounds all runs.
+
+Live runtimes (--live-runtimes, off by default; 0173, 0181). A coder's
+queue runs and a reviewer's runs become turns of a long-lived CLI process
+(Claude Code, Codex, OpenCode) per agent, room and session, instead of
+one CLI per run: when a coder's queue has nothing ready its process stays
+up, and the review result, a new assignment or a message in its task's
+thread arrives in the same session as its next turn (Codex steers it into
+a running turn; Claude Code takes it at the turn's end). Each process is
+a kolo runtime-host child with a control socket in --dir/hosts/ and a
+readable view of its session in --dir/hosts/<key>.log. Its Agora tools go
+through a local endpoint bound to each turn's run; the run token never
+enters the process. A process stops after --live-idle (default 15m) with
+no turn, when --warm-cap (default 12) processes are warm and another is
+needed, when its agent's instructions, profile or rights change, and with
+the worker (a reload stops them at their turn's end; the next worker
+resumes their sessions). With it on, an agent can work in several rooms
+at once. Lead wakes and room chat stay one-shot runs.
 
 Time. An agent is told it has --budget (default 60m; --agent-budget
 elliot=20m for one agent, e.g. a chat agent) for a run, and to call
@@ -284,6 +303,9 @@ type runnerOpts struct {
 	noFullFromOthers, unsandboxed, codexNet     *bool
 	outer, launchd, systemd                     *bool
 	gitStatus                                   *bool
+	live                                        *bool
+	liveIdle                                    *string
+	warmCap                                     *int
 	toolProfile                                 *string
 	rts, envs, passEnv, agentEnv, agentSecret   list
 	wsFor, wsDeny, wsAllow                      list
@@ -301,6 +323,7 @@ type runnerOpts struct {
 	to, drainTo     time.Duration
 	budgetD, stallD time.Duration
 	queueB, queueTo time.Duration
+	liveIdleD       time.Duration
 	budgetFor       map[string]time.Duration
 	only            []string
 	agentEnvMap     map[string][]string
@@ -321,6 +344,9 @@ func newRunnerFlags() (*flags, *runnerOpts) {
 	o.stall = f.String("stall", "15m", "stop a run that shows no progress (no CLI output, no report_progress) for this long")
 	o.queueBudget = f.String("queue-budget", "2h", "the time a coder is told it has for a run that works its queue of tasks (0175)")
 	o.queueTimeout = f.String("queue-timeout", "6h", "the cost backstop for a coder's queue run (0175); the longer of this and --timeout")
+	o.live = f.Bool("live-runtimes", false, "run coders' queue runs and reviewers' runs as turns of a long-lived CLI process per agent and room (0173)")
+	o.liveIdle = f.String("live-idle", "15m", "stop a live runtime process after this long with no turn")
+	o.warmCap = f.Int("warm-cap", runner.DefaultWarmCap, "most live runtime processes kept warm at once")
 	o.drainTimeout = f.String("drain-timeout", "", "on reload, stop the old worker's runs still going after this long (default: the longer of --timeout and --queue-timeout)")
 	o.sessTurns = f.Int("session-turns", runner.DefaultSessionTurns, "start a fresh CLI session for an agent in a room after this many turns (0: never)")
 	o.sessContext = f.Int("session-context", runner.DefaultSessionContext, "start a fresh CLI session once one ends a run holding this many tokens of context (Claude Code; 0: never)")
@@ -429,6 +455,12 @@ func (o *runnerOpts) check() error {
 	}
 	if o.queueTo, err = parseTimeout(*o.queueTimeout); err != nil {
 		return usagef("--queue-timeout: %v", err)
+	}
+	if o.liveIdleD, err = parseTimeout(*o.liveIdle); err != nil || o.liveIdleD <= 0 {
+		return usagef("--live-idle %q: a duration such as 15m", *o.liveIdle)
+	}
+	if *o.warmCap < 1 {
+		return usagef("--warm-cap must be at least 1")
 	}
 	o.budgetFor = map[string]time.Duration{}
 	for _, kv := range o.agentBudget {
@@ -700,6 +732,9 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 		BudgetFor:       o.budgetFor,
 		QueueBudget:     o.queueB,
 		QueueTimeout:    o.queueTo,
+		LiveRuntimes:    *o.live,
+		LiveIdle:        o.liveIdleD,
+		WarmCap:         *o.warmCap,
 		Stall:           o.stallD,
 		DrainTimeout:    o.drainTo,
 		SessionTurns:    *o.sessTurns,
@@ -737,6 +772,15 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 			}
 			return !st.Current(), nil
 		},
+	}
+	if *o.live {
+		hd := d
+		if hd == "" {
+			if hd, err = runner.DefaultDir(); err != nil {
+				return err
+			}
+		}
+		r.Live = &runtimehost.Manager{Dir: runtimehost.SocketDir(hd), Logf: r.Logf}
 	}
 	// Schedules (0126): keep this computer's OS jobs in step with Agora.
 	r.OnSchedules = a.scheduleSyncer(c)

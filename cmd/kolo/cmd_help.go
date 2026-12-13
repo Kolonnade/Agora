@@ -57,7 +57,7 @@ func init() {
 		inv(false, "task", "delete"), inv(false, "task", "move"), inv(false, "task", "move-worktree"), inv(false, "task", "workroom"), inv(true, "task", "teams"),
 		inv(false, "task", "sync"), inv(false, "task", "issues"),
 		inv(true, "team", "show"), inv(false, "team", "create"), inv(false, "team", "roster"), inv(true, "team", "pipeline"), inv(true, "team", "instruction"),
-		inv(false, "mcp"), {args: []string{"mcp", "setup"}, help: helpMCPSetup}, inv(false, "daemon"),
+		inv(false, "mcp"), {args: []string{"mcp", "setup"}, help: helpMCPSetup}, inv(false, "daemon"), inv(false, "runtime-host"),
 		inv(false, "runner"),
 		{args: []string{"runner", "reload"}, help: helpRunnerReload},
 		{args: []string{"runner", "status"}, help: helpRunnerStatus, state: true},
