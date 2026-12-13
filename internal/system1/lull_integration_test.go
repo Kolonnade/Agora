@@ -127,6 +127,7 @@ func TestLullWakesLead(t *testing.T) {
 	for _, title := range []string{"Fix the upload retry", "Design the empty state"} {
 		b.Do("POST", "/api/v1/tasks", map[string]any{"room": rm.Slug, "title": title}).Expect(t, http.StatusCreated)
 	}
+	dropLeadWakes(t, e) // the lead's wake for the new tasks (0177) isn't what this test is about
 	b.Post(rm.Slug, "Two tasks are on the board. That's all from me today.")
 
 	ask := &lullAsker{done: 0.9}
@@ -218,6 +219,7 @@ func TestLullWakesLead(t *testing.T) {
 	// Lead's owner is told.
 	ask.done = 0.9
 	b.Do("POST", "/api/v1/tasks", map[string]any{"room": rm.Slug, "title": "Write the release notes"}).Expect(t, http.StatusCreated)
+	dropLeadWakes(t, e)
 	b.Do("PATCH", "/api/v1/rooms/"+rm.Slug, map[string]any{"agent_budget": 0}).Expect(t, http.StatusOK)
 	pass(40 * time.Minute)
 	rs = tick()

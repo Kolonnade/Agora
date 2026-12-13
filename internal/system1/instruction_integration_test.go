@@ -28,6 +28,7 @@ func TestLeadChecksSeeTeamInstruction(t *testing.T) {
 	e.GrantLead("paige")
 	b.Do("PATCH", "/api/v1/teams/"+team.Slug, map[string]any{"lead": "paige", "lull_minutes": 30, "idle_minutes": 0}).Expect(t, http.StatusOK)
 	b.Do("POST", "/api/v1/tasks", map[string]any{"room": rm.Slug, "title": "Fix the upload retry"}).Expect(t, http.StatusCreated)
+	dropLeadWakes(t, e) // the lead's wake for the new tasks (0177) isn't what this test is about
 	b.Post(rm.Slug, "One task on the board. That's all from me today.")
 	ipath := "/api/v1/teams/" + team.Slug + "/instruction"
 	b.Do("PUT", ipath, map[string]any{"text": "Ship the release notes by 19:00; @blake reviews them."}).Expect(t, http.StatusOK)

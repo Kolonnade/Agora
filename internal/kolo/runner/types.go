@@ -305,6 +305,9 @@ func (r *Run) compacts() bool { return r.queueRole() != "" }
 //     coder's queue of tasks in the room, so it orients once;
 //   - "review:<room>" for a reviewer's (0176): one session across its
 //     reviews in the room;
+//   - "lead:<room>" for a lead's queue wake (0177), which never resumes
+//     it (freshEachRun): each wake starts from the board, not the history
+//     of earlier wakes;
 //   - "task:<id>" for any other task run (0043), so a task never resumes
 //     another task's session;
 //   - else the room (as before 0043, so sessions saved by older runners
@@ -320,11 +323,22 @@ func (r *Run) sessionScope() string {
 	case RoleReviewer:
 		return "review:" + room
 	}
+	if r.freshEachRun() {
+		return "lead:" + room
+	}
 	if r.TaskID != "" {
 		return "task:" + r.TaskID
 	}
 	return room
 }
+
+// freshEachRun reports whether the run always starts a fresh session
+// (0177): a lead's queue wake. The lead plans once and is woken only for
+// exceptions, each time with the team's board in its request, so it needs
+// no memory of earlier wakes; resuming one growing session made every wake
+// re-read all of them (run 5: 24.9M of 47.4M tokens). Its scope is apart
+// from the room's, so the lead's conversations in the room keep theirs.
+func (r *Run) freshEachRun() bool { return r.Reason == "queue" && r.TaskID == "" }
 
 // Pin is a room's pinned message or standalone note.
 type Pin struct {

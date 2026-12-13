@@ -1403,6 +1403,8 @@ func (a *API) writeClaim(w http.ResponseWriter, r *http.Request, c *store.Claime
 	case trigger != nil && task != nil:
 		sel = a.taskContext(ctx, c.Run.RoomID, root, *trigger, *task)
 		threadID = &root
+	case trigger != nil && c.Run.Reason == store.ReasonQueue:
+		sel = a.leadContext(ctx, c.Run.RoomID, *trigger)
 	case trigger != nil:
 		sel = a.runContext(ctx, c.Run.RoomID, c.Agent.ID, *trigger)
 	}
@@ -1687,6 +1689,29 @@ func (a *API) runContext(ctx context.Context, roomID, agentID string, trigger st
 		}
 	}
 	return rc
+}
+
+// leadContextMessages is how many of the room's latest top-level
+// messages a lead's wake is given (0177).
+const leadContextMessages = 10
+
+// leadContext is a lead wake's context (0177): it starts a fresh session
+// with the board as its request, so it gets only the room's latest few
+// top-level messages (what the owner said lately), no System 1 selection
+// and no list of the team's tasks (the board has them, compactly).
+func (a *API) leadContext(ctx context.Context, roomID string, trigger store.Message) runContext {
+	msgs, err := a.st.RunContext(ctx, roomID, trigger, leadContextMessages, time.Time{})
+	if err != nil {
+		a.log.Warn("lead context", "room", roomID, "err", err)
+		return runContext{}
+	}
+	info := contextInfo{Method: "recent", Window: len(msgs), Kept: len(msgs), Omitted: map[string]int{}}
+	if len(msgs) > 0 {
+		if older, err := a.st.ListMessages(ctx, roomID, store.ListOptions{Limit: 1, Before: msgs[0].Seq}); err == nil && len(older) > 0 {
+			info.Older = true
+		}
+	}
+	return runContext{Messages: msgs, Info: info}
 }
 
 // taskContext is a task run's context (0043): the task's thread (its root

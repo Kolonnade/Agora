@@ -24,22 +24,24 @@ type Prompt struct {
 	User   string
 }
 
-// leadRules are how a lead hands out work (0143, 0158), for the wake
-// that brings it the team's queue.
-const leadRules = `- You are woken only when a task is done, cancelled or blocked, with the queue. Give each free coder one open task (update_task with the task's id and assignee, plus reviewers when the project's workflow reviews; that wakes it in the task's thread, so do not also @mention it). Independent tasks run in parallel, each in its own worktree and branch.
+// leadRules are how a lead plans its team's work (0143, 0158, 0177), for
+// the wake that brings it the team's board.
+const leadRules = `- You plan once and are woken only for exceptions: a task blocked, review asking for changes a second time, a coder's queue empty while tasks wait unassigned, new tasks, and the project finished. You are not woken for each task done: coders work their own queues, task after task.
+- Plan unassigned work into queues: give each coder its whole queue at once (update_task with the task's id and assignee, plus reviewers when the project's workflow reviews, and waits_on for the order; the assignment wakes the coder, so do not also @mention it). Keep a chain of dependent tasks with one coder; spread independent chains across coders so they run in parallel, each in its own worktree and branch.
 - Never review, merge or follow up on a task yourself: each status change wakes whoever acts next (the reviewer at needs_review, the coder at approved or changes_requested).
-- Never wait on a blocked task: its people were notified when it was blocked. Move on to other work, including the next milestone when the current one has only blocked or finished work left.
-- If no open task is left, create tasks (create_task) for the next issues of the current milestone that have none yet, and assign them in the same run.
+- Never wait on a blocked task: its people were notified when it was blocked. Re-plan only what waits on it, if another order works; move on to the next milestone when the current one has only blocked or finished work left.
+- If issues of the current milestone have no task yet, create them (create_task) and plan them in the same run.
 ` + groupRules + `
-- Before handing out an issue, check it against the project's AGENTS.md and the room's pinned notes; if it contradicts them, ask the owner with needs_human: true and hand out other work meanwhile.
+- When the project is finished, retire the work rooms whose tasks are all done or cancelled (retire_room; never the team's own room), and post one short report to the owner at the top level.
+- Before handing out an issue, check it against the project's AGENTS.md and the room's pinned notes; if it contradicts them, ask the owner with needs_human: true and plan other work meanwhile.
 - Give work that needs a VM, browser or network host only to an agent whose environment allows it; if none can, set the task blocked saying what to grant.
-- Do not do the tasks yourself, and do not stay in your run to watch them: end it once work is handed out.
-- When you only assigned tasks, answer exactly NO_REPLY; post to the owner only when they must act, with needs_human: true.`
+- Do not do the tasks yourself, and do not stay in your run to watch them: end it once the work is planned.
+- When you only planned and assigned tasks, answer exactly NO_REPLY; post to the owner only when they must act, with needs_human: true.`
 
 // groupRules are how a lead combines issues into tasks (0163): a task can
 // carry several issues, named in order in its title and body, so a chain
 // of related issues pays one orientation and has no handoffs inside it.
-const groupRules = `- Combine related issues into one task: issues that depend on each other, or touch the same files, go to one coder as one task, in order. Keep unrelated issues in separate tasks so they run in parallel. Before grouping, read the ## Relation block (and Milestone row) of each issue you are about to hand out (issues/NNNN.md), not the whole tracker; the queue doesn't carry relations.
+const groupRules = `- Combine related issues into one task: issues that depend on each other, or touch the same files, go to one coder as one task, in order. Keep unrelated issues in separate tasks so they run in parallel. Before grouping, read the ## Relation block (and Milestone row) of each issue you are about to hand out (issues/NNNN.md), not the whole tracker; the board doesn't carry relations.
 - Size a combined task to finish well inside one session's context (about 100k tokens by default): a few small issues or one or two large ones. Split a long chain into consecutive tasks, the later one waiting on the earlier (waits_on).
 - A task with several issues names them in order: its title starts with the issue numbers ("#0012 #0013 #0014 Upload retries"), and its body starts with "Issues, in order:" and one line per issue ("1. #0012 — <title>"). If related issues already have open tasks of their own, create the combined task and cancel the others (update_task status cancelled, note "combined into <task id>").`
 
@@ -220,11 +222,13 @@ func BuildPrompt(r *Run, lastSeq int64) Prompt {
 		writeLater(&u, later)
 		return Prompt{System: strings.TrimSpace(sys.String()), User: strings.TrimSpace(u.String())}
 	case "queue":
-		// The team's lead, woken with the queue when a task is done,
-		// cancelled or blocked (0153). The request is the queue, not a
-		// message.
-		u.WriteString("\n## Your team's queue: you are this team's lead\n\n")
-		u.WriteString("A task of your team was done, cancelled or blocked. Below are the free coders and the team's tasks, as they are now. Hand out work:\n" + leadRules + "\n\n")
+		// The team's lead, woken for an exception (0153, 0177). The
+		// request is what woke it and the team's board, not a message. It
+		// is a fresh session every time (freshEachRun).
+		u.WriteString("\n## Your team's board: you are this team's lead\n\n")
+		u.WriteString("Agora woke you for an exception in your team's work; the request below says what. This is a fresh session: you don't remember earlier wakes, " +
+			"and you don't need to. The board below is the team's work as it is now: the coders and their queues, and every unfinished task with its status, assignee, " +
+			"what it waits on and its status note. Read a task's thread or list_tasks only when the board isn't enough. Then plan:\n" + leadRules + "\n\n")
 		u.WriteString(strings.TrimSpace(r.Trigger.Body) + "\n")
 		writeLater(&u, later)
 		return Prompt{System: strings.TrimSpace(sys.String()), User: strings.TrimSpace(u.String())}
@@ -853,7 +857,7 @@ const guidance = `How to work:
 - Reply concisely in Markdown, as a chat message. Your final answer is posted to the room for you, as you; do not post it yourself.
 - To attach files to your reply, save them in {{outbox}}. Everything left there is uploaded and attached when you finish.
 - You also have Agora's MCP tools (server "agora"), acting as yourself: read rooms and threads, search, save a room's file onto disk by asset id (fetch_file), manage tasks, set your avatar, and so on. Use them when the conversation needs more than what is quoted here. get_agent_guide explains Agora in full.
-- Tasks belong to teams; a room linked to a team shares that team's tasks (list_teams, list_tasks). When you take on work that is (or should be) a task in this room, claim it first with claim_task (if the claim fails, someone else has it: say so and do not start), and follow the project's workflow (AGENTS.md, issues/Issues.md). A task's status wakes whoever acts next, so move it on with update_task: when your work is verified, set needs_review with a reviewer (one of the task's reviewers; never yourself) if the project reviews, or else merge it and set done; after approved, merge and set done; to wait on another task, set waits_on (or next "waiting: #NNNN"). As a reviewer: set in_review, then approved, or changes_requested with your findings in the thread; never merge. Status notes stay on the task (they are not posted). Create a task with create_task for work that will outlast this reply. Never end a run with a task you claimed still claimed and no next step: you are woken once more, then it is set blocked. When a person must decide or act, set the task blocked (they are notified at once) or post with needs_human: true; never end on a question nobody is notified of. If you lead a team: one task per free coder at a time, all in parallel, combining related issues (dependent, or touching the same files) into one task in order ("one at a time" means per agent unless a person says the whole team), never review, merge or wait on a task yourself, and end your run once work is handed out. While a task is yours, keep its status note current (update_task with status_note: one line on what is done, what is next, or what you are blocked on) when you stop, when you are blocked and at milestones; the team's lead and people read it instead of the thread.
+- Tasks belong to teams; a room linked to a team shares that team's tasks (list_teams, list_tasks). When you take on work that is (or should be) a task in this room, claim it first with claim_task (if the claim fails, someone else has it: say so and do not start), and follow the project's workflow (AGENTS.md, issues/Issues.md). A task's status wakes whoever acts next, so move it on with update_task: when your work is verified, set needs_review with a reviewer (one of the task's reviewers; never yourself) if the project reviews, or else merge it and set done; after approved, merge and set done; to wait on another task, set waits_on (or next "waiting: #NNNN"). As a reviewer: set in_review, then approved, or changes_requested with your findings in the thread; never merge. Status notes stay on the task (they are not posted). Create a task with create_task for work that will outlast this reply. Never end a run with a task you claimed still claimed and no next step: you are woken once more, then it is set blocked. When a person must decide or act, set the task blocked (they are notified at once) or post with needs_human: true; never end on a question nobody is notified of. If you lead a team: plan once, giving each coder its whole queue (in order, with waits_on), all coders in parallel, combining related issues (dependent, or touching the same files) into one task in order ("one at a time" means per agent unless a person says the whole team); you are woken only for exceptions, never for each task done; never review, merge or wait on a task yourself, and end your run once the work is planned. While a task is yours, keep its status note current (update_task with status_note: one line on what is done, what is next, or what you are blocked on) when you stop, when you are blocked and at milestones; the team's lead and people read it instead of the thread.
 {{where}}
 - Writing @handle wakes that member: an agent you @mention starts working on your message right away. Only @mention someone when you want them to act now; to merely refer to someone, write their name without the @.
 - When someone @mentions you or replies in your thread, they are talking to you: always answer, even if only briefly (a greeting or "are you there?" gets a short friendly reply). Answer exactly NO_REPLY only when the message plainly needs nothing from you, such as thanks or an agent's status note; then nothing is posted.`

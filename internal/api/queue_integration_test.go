@@ -69,13 +69,13 @@ func TestQueueReadiness(t *testing.T) {
 	if ids, _ := x.e.Store.TasksBreakingRule(ctx, x.team.ID); slices.Contains(ids, kb.ID) {
 		t.Fatalf("approved B, waiting on A (approved, not merged), breaks the resting rule")
 	}
-	// A done: B (approved, elliot's) is woken to merge, and C (james's) to start.
+	// A done: B (approved, elliot's) is woken to merge, and C (james's) to
+	// start; not the lead (0177).
 	x.e.Pool.Exec(ctx, `DELETE FROM agent_runs WHERE status = 'queued'`)
 	x.patch(t, x.b, ka, map[string]any{"status": "done"})
-	if got := x.queued(t); !slices.Equal(slices.Sorted(slices.Values(got)), []string{"elliot continue:B queries", "gideon queue", "james continue:C report"}) {
+	if got := x.queued(t); !slices.Equal(slices.Sorted(slices.Values(got)), []string{"elliot continue:B queries", "james continue:C report"}) {
 		t.Fatalf("A done: queued %q", got)
 	}
-	x.want(t, "gideon", "queue")
 	c1, c2 := x.claim(t), x.claim(t)
 	if c1.Run.Agent.Handle != "elliot" {
 		c1 = c2
@@ -134,14 +134,16 @@ func TestQueueRunGoesOn(t *testing.T) {
 	}
 	x.patch(t, el.c, kb, map[string]any{"status": "needs_review", "reviewer": "@dennis", "next": "review"})
 	x.wantQueued(t, "B to review", "elliot assignment:C", "dennis status:A", "dennis status:B")
-	// A dependency done while the queue run runs wakes nobody but the lead.
+	// A dependency done while the queue run runs wakes nobody (the lead
+	// only for E, a new unassigned task, 0177).
 	kd := newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": "D", "assignee": "@elliot"})
 	x.e.Pool.Exec(ctx, `DELETE FROM agent_runs WHERE status = 'queued' AND task_id = $1`, kd.ID)
 	ke := newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": "E"})
+	x.wantQueued(t, "E created", "elliot assignment:C", "dennis status:A", "dennis status:B", "gideon queue")
+	x.e.Pool.Exec(ctx, `DELETE FROM agent_runs WHERE status = 'queued' AND reason = 'queue'`)
 	x.patch(t, x.b, kd, map[string]any{"waits_on": []string{ke.ID}})
 	x.patch(t, x.b, ke, map[string]any{"status": "done"})
-	x.wantQueued(t, "E done", "elliot assignment:C", "dennis status:A", "dennis status:B", "gideon queue")
-	x.e.Pool.Exec(ctx, `DELETE FROM agent_runs WHERE status = 'queued' AND reason = 'queue'`)
+	x.wantQueued(t, "E done", "elliot assignment:C", "dennis status:A", "dennis status:B")
 	// The run ends on B: decided for B. C has its assignment run queued,
 	// so it is left to it; D, ready with nothing queued, wakes elliot once.
 	x.finish(t, el)
@@ -278,4 +280,118 @@ func TestScriptedQueue(t *testing.T) {
 		t.Fatalf("%d assignment runs dropped, want 2 (Q2 and Q3 were taken up by the first run)", cancelled)
 	}
 	t.Logf("%d runs: the coder %d (its first worked all %d tasks), the reviewer %d", steps, codersRuns, len(titles), reviews)
+}
+
+// TestScriptedQueuePlanOnce (0177): three issues arrive as unassigned
+// tasks (as issue sync makes them); the lead is woken once and plans them
+// as one coder's queue, in order; the coder's one run works the chain, the
+// reviewer approves each, the coder merges in order. With no exception on
+// the way the lead is woken exactly twice: once to plan, once to close out
+// when the last task is done. Each wake's request is the board.
+func TestScriptedQueuePlanOnce(t *testing.T) {
+	x := newSDEnv(t, tu.Options{})
+	ctx := context.Background()
+	var ks []store.Task
+	for _, title := range []string{"#0001 Q1 schema", "#0002 Q2 queries", "#0003 Q3 report"} {
+		ks = append(ks, newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": title}))
+	}
+	x.wantQueued(t, "three new tasks", "gideon queue")
+	var leadBodies []string
+	codersRuns := 0
+	mine := func(c *tu.Client) []store.Task {
+		var out struct {
+			Tasks []store.Task `json:"tasks"`
+		}
+		c.Do("GET", "/api/v1/tasks?room="+x.room.Slug+"&assignee=elliot", nil).Expect(t, http.StatusOK).JSON(t, &out)
+		slices.Reverse(out.Tasks)
+		return out.Tasks
+	}
+	doneAll := func(ids []string) bool {
+		for _, id := range ids {
+			if x.task(t, id).Status != "done" {
+				return false
+			}
+		}
+		return true
+	}
+	steps := 0
+	for ; steps < 40; steps++ {
+		c := x.claim(t)
+		if c == nil {
+			break
+		}
+		me := c.Run.Agent.Handle
+		var k store.Task
+		if c.Run.TaskID != nil {
+			k = x.task(t, *c.Run.TaskID)
+		}
+		switch {
+		case me == "gideon" && c.Run.Reason == "queue":
+			leadBodies = append(leadBodies, c.Run.Trigger.Body)
+			// Plan once: the chain, in order, to one coder, as one queue.
+			for i, kk := range ks {
+				if x.task(t, kk.ID).Assignee != nil {
+					continue
+				}
+				upd := map[string]any{"assignee": "@elliot", "reviewers": []string{"@dennis"}}
+				if i > 0 {
+					upd["waits_on"] = []string{ks[i-1].ID}
+				}
+				x.patch(t, c.c, kk, upd)
+			}
+		case me == "dennis" && c.Run.Reason == "status":
+			if k.Status == "needs_review" {
+				x.patch(t, c.c, k, map[string]any{"status": "in_review"})
+				x.patch(t, c.c, k, map[string]any{"status": "approved"})
+			}
+		case me == "elliot":
+			codersRuns++
+			for range 10 {
+				for _, kk := range mine(c.c) {
+					if kk.Status == "approved" && doneAll(kk.WaitsOn) {
+						x.patch(t, c.c, kk, map[string]any{"status": "done", "status_note": "Merged."})
+					}
+				}
+				ready := x.readyTasks(t, c.c, "elliot")
+				if len(ready) == 0 {
+					break
+				}
+				for _, kk := range ks {
+					if kk.Title == ready[0] {
+						c.c.Do("POST", x.path(kk)+"/claim", nil).Expect(t, http.StatusOK)
+						x.patch(t, c.c, kk, map[string]any{"status": "needs_review", "reviewer": "@dennis", "status_note": kk.Title + " done."})
+					}
+				}
+			}
+		default:
+			t.Fatalf("step %d: unexpected %s run for @%s on %q (%s)", steps, c.Run.Reason, me, k.Title, k.Status)
+		}
+		x.finish(t, c)
+		if ids, err := x.e.Store.TasksBreakingRule(ctx, x.team.ID); err != nil || len(ids) > 0 {
+			t.Fatalf("step %d (%s %s): tasks break the resting rule: %v (queued %v)", steps, me, c.Run.Reason, ids, x.queued(t))
+		}
+	}
+	if steps >= 40 {
+		t.Fatal("the team never settled")
+	}
+	for _, k := range ks {
+		if got := x.task(t, k.ID); got.Status != "done" {
+			t.Errorf("%s is %s, want done", k.Title, got.Status)
+		}
+	}
+	if len(leadBodies) != 2 {
+		t.Fatalf("the lead was woken %d times, want 2 (plan, close out): %q", len(leadBodies), leadBodies)
+	}
+	plan, closeOut := leadBodies[0], leadBodies[1]
+	for _, want := range []string{`New task "#0001 Q1 schema"`, `New task "#0003 Q3 report"`, "Open, unassigned:", "Unfinished tasks: 3 (unassigned 3)", "- elliot: no task of the team yet"} {
+		if !strings.Contains(plan, want) {
+			t.Fatalf("the planning wake lacks %q:\n%s", want, plan)
+		}
+	}
+	for _, want := range []string{"the project is finished", "Unfinished tasks: 0 (unassigned 0); done 3", "- elliot: queue empty"} {
+		if !strings.Contains(closeOut, want) {
+			t.Fatalf("the close-out wake lacks %q:\n%s", want, closeOut)
+		}
+	}
+	t.Logf("%d runs: the lead 2 (plan, close out), the coder %d", steps, codersRuns)
 }

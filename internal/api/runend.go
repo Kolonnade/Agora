@@ -461,6 +461,14 @@ func (a *API) ruleRunEnd(ctx context.Context, run store.Run, t store.Task, f sto
 	}
 	a.log.Info("run end", "run", run.ID, "agent", run.AgentHandle, "task", t.ID, "status", t.Status, "action", action, "by", by, "why", why)
 	a.queueRunEnd(ctx, run, t)
+	// A coder whose queue ran dry while unassigned tasks wait: the lead
+	// gives it work (0177). Checked last, after the rules above queued
+	// whatever the coder still has.
+	if w, err := a.st.WakeLeadIfDry(ctx, t, run.AgentID); err != nil {
+		a.log.Warn("lead wake: queue dry", "run", run.ID, "err", err)
+	} else if w != nil {
+		a.log.Info("lead wake: queue dry", "run", run.ID, "agent", run.AgentHandle, "lead", w.Handle)
+	}
 }
 
 // queueRunEnd applies the resting rule to the agent's other tasks in the
