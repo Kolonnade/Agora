@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -59,6 +60,13 @@ type Job struct {
 	// --restricted skips it, so chat and workspace runs load it as a
 	// skills-only plugin instead. "" or a missing folder loads none.
 	Skills string
+	// Compact makes the session compact its context instead of growing
+	// until the runner starts it over (0175): the tokens at which it
+	// compacts, -1 for the CLI's own choice, 0 for none (the default).
+	// Claude Code: --autocompact; Codex: model_auto_compact_token_limit in
+	// the run's profile; OpenCode: compaction.auto in its config (OpenCode
+	// compacts when the model's context is full; it takes no size).
+	Compact int64
 }
 
 func (j *Job) scratch() string {
@@ -257,6 +265,12 @@ func buildClaude(bin string, j *Job) (*Invocation, error) {
 	if j.SessionID != "" {
 		a = append(a, "--resume", j.SessionID)
 	}
+	switch {
+	case j.Compact > 0:
+		a = append(a, "--autocompact", strconv.FormatInt(max(j.Compact, MinCompact), 10))
+	case j.Compact < 0:
+		a = append(a, "--autocompact", "auto")
+	}
 	for _, d := range j.extraDirs() {
 		a = append(a, "--add-dir", d)
 	}
@@ -384,6 +398,10 @@ func codexProfile(j *Job) string {
 	if j.Prompt.System != "" {
 		line("developer_instructions", tomlString(j.Prompt.System))
 	}
+	if j.Compact > 0 {
+		// Without it Codex compacts near the model's own window.
+		line("model_auto_compact_token_limit", strconv.FormatInt(j.Compact, 10))
+	}
 	sandboxed := !(j.Outer || j.Run.access() == AccessFull)
 	if sandboxed && j.SessionID != "" {
 		// exec resume has no -s.
@@ -481,6 +499,10 @@ func buildOpenCode(bin string, j *Job) (*Invocation, error) {
 			"type": "remote", "url": j.MCPURL, "enabled": true,
 			"headers": map[string]string{"Authorization": "Bearer {env:" + TokenEnv + "}"},
 		}},
+	}
+	if j.Compact != 0 {
+		// On whatever the owner's own config says.
+		cfg["compaction"] = map[string]any{"auto": true}
 	}
 	if j.Prompt.System != "" {
 		p := filepath.Join(j.StateDir, "instructions.md")

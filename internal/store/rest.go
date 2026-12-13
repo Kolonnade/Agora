@@ -179,3 +179,18 @@ func (s *Store) TasksBreakingRule(ctx context.Context, teamID string) ([]string,
 	}
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
+
+// QueueTasksBreakingRule are the ids of agentID's other tasks in room
+// roomID (not exceptID) that break the resting rule now, oldest first: a
+// queue run that ended there (0175) may have left a task ready but not
+// taken, or set aside unfinished. Teams with the pipeline are left out.
+func (s *Store) QueueTasksBreakingRule(ctx context.Context, agentID, roomID, exceptID string) ([]string, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT t.id::text FROM tasks t JOIN teams tm ON tm.id = t.team_id
+		WHERE t.room_id = $2 AND t.id <> $3::uuid AND NOT tm.pipeline
+		AND `+ownerSQL+` = $1::uuid AND NOT `+onTaskSQL(ownerSQL)+`
+		ORDER BY t.created_at`, agentID, roomID, exceptID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}

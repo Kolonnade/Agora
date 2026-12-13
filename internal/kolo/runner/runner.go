@@ -61,6 +61,10 @@ type Runner struct {
 	// it stops nothing: report_progress asks the agent to wrap up.
 	Budget    time.Duration
 	BudgetFor map[string]time.Duration
+	// QueueBudget and QueueTimeout are a coder's queue run's budget and
+	// backstop (0175; defaults DefaultQueueBudget, DefaultQueueTimeout):
+	// one run works the coder's tasks in the room one after another.
+	QueueBudget, QueueTimeout time.Duration
 	// Stall stops a run when nothing happened for this long: no event on
 	// the CLI's output and no report_progress call (default DefaultStall).
 	Stall time.Duration
@@ -301,7 +305,7 @@ func (r *Runner) Run(ctx context.Context) error {
 		r.Timeout = DefaultTimeout
 	}
 	if r.DrainTimeout <= 0 {
-		r.DrainTimeout = r.Timeout
+		r.DrainTimeout = r.LongestTimeout()
 	}
 	if r.ClaimWait <= 0 {
 		r.ClaimWait = 25
@@ -1025,16 +1029,19 @@ func (r *Runner) claim(ctx context.Context, runtimes []string) (*Run, error) {
 	var env struct {
 		Run *Run `json:"run"`
 	}
-	var run Run
+	var run *Run
 	if json.Unmarshal(raw, &env) == nil && env.Run != nil && env.Run.ID != "" {
-		run = *env.Run
-	} else if err := json.Unmarshal(raw, &run); err != nil {
-		return nil, fmt.Errorf("decoding the claimed run: %w", err)
+		run = env.Run
+	} else {
+		run = &Run{}
+		if err := json.Unmarshal(raw, run); err != nil {
+			return nil, fmt.Errorf("decoding the claimed run: %w", err)
+		}
 	}
 	if run.ID == "" {
 		return nil, nil
 	}
-	return &run, nil
+	return run, nil
 }
 
 // errCancelled is the cause when Agora cancels a run (409 on heartbeat).
@@ -1062,6 +1069,10 @@ func (r *Runner) Handle(ctx context.Context, run *Run) {
 	// Progress, for the stall window (0064), from the moment of the claim.
 	run.live = newLiveness()
 	run.budget = r.budgetFor(run.Agent.Handle)
+	if run.queueRole() == RoleCoder {
+		// A coder's run works its queue (0175): a longer budget.
+		run.budget = max(run.budget, r.queueBudget())
+	}
 	run.steps = newStepSender(r, run.ID, tag)
 	stepsDone := make(chan struct{})
 	go func() {
@@ -1334,11 +1345,19 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		resumed, freshWhy = false, FreshProfile
 	}
 	if resumed {
-		if why := r.sessionFull(sess); why != "" {
+		if why := r.sessionFull(sess, run.compacts()); why != "" {
 			r.logf("run %s: the session %s; starting a fresh one with the pinned notes and the selected context", short(run.ID), why)
 			_ = r.state.Forget(agentKey, roomKey)
 			resumed, freshWhy = false, FreshFull
 		}
+	}
+	// A queue or review session spans tasks (0175, 0176). One that holds
+	// third-party content (0166) is not carried into another task: that
+	// task starts clean instead of narrowed, from its status note.
+	if resumed && sess.Untrusted && run.compacts() && sess.Task != "" && sess.Task != run.TaskID {
+		r.logf("run %s: the queue's session holds third-party content and this run is for another task; starting a new one", short(run.ID))
+		_ = r.state.Forget(agentKey, roomKey)
+		resumed, freshWhy = false, FreshUntrusted
 	}
 	// A session a run read a connected server's content in (0138), or a
 	// restricted schedule's run (0162), holds that content: a run that
@@ -1474,6 +1493,9 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		}
 		job := &Job{Run: run, WorkDir: ws.Dir, StartDir: run.startDir, Scratch: work, StateDir: stateDir, Prompt: prompt, MCPURL: mcpURL, CodexHome: codexHome, CodexEnvHome: codexEnvHome,
 			Deny: ws.Deny, Outer: r.Outer != "", CodexNetwork: r.CodexNetwork, NetHosts: r.netHosts(run, rt)}
+		if run.compacts() {
+			job.Compact = r.compactAt()
+		}
 		if r.Home != "" {
 			job.Skills = filepath.Join(r.Home, ".claude", "skills")
 		}
@@ -1528,12 +1550,12 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		}
 		if ctx.Err() != nil {
 			if errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
-				return nil, fmt.Errorf("timed out after %s", r.Timeout)
+				return nil, fmt.Errorf("timed out after %s", r.timeoutFor(run))
 			}
 			return nil, context.Cause(ctx)
 		}
 		if errors.Is(runErr, context.DeadlineExceeded) {
-			return nil, fmt.Errorf("%s timed out after %s", rt, r.Timeout)
+			return nil, fmt.Errorf("%s timed out after %s", rt, r.timeoutFor(run))
 		}
 		if err == nil && res.Err == "" && runErr == nil {
 			if rt == Claude {
@@ -1574,6 +1596,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		}
 		next.Seen = addSeen(next.Seen, run)
 		next.Context = usage.Context
+		next.Task = run.currentTask()
 		// The mark stays with the session (0166).
 		next.Untrusted = run.isUntrusted()
 		if err := r.state.Put(agentKey, roomKey, next); err != nil {
@@ -1692,10 +1715,7 @@ func (t *tail) Write(p []byte) (int, error) {
 // runCLI runs the CLI until it exits, it stalls (no output and no
 // report_progress for Stall), or Timeout, the backstop, passes.
 func (r *Runner) runCLI(ctx context.Context, inv *Invocation, env []string, run *Run) (stdout []byte, stderr string, liveUsage *claudeLiveUsage, err error) {
-	timeout := r.Timeout
-	if timeout <= 0 {
-		timeout = DefaultTimeout
-	}
+	timeout := r.timeoutFor(run)
 	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	rctx, stop := context.WithCancelCause(tctx)
@@ -2334,12 +2354,37 @@ const (
 	DefaultSessionContext = 100000
 )
 
+// CompactTurns is how many times --session-turns a compacting session
+// (a coder's queue, a reviewer's room; 0175) may run before starting over.
+const CompactTurns = 5
+
+// MinCompact is the smallest context Claude Code compacts at
+// (--autocompact takes at least 100k tokens).
+const MinCompact = 100000
+
+// compactAt is the context, in tokens, at which a compacting session
+// compacts (0175): --session-context, at least MinCompact; 0 (no limit
+// set) leaves it to the CLI ("auto").
+func (r *Runner) compactAt() int64 {
+	if r.SessionContext <= 0 {
+		return -1
+	}
+	return max(r.SessionContext, MinCompact)
+}
+
 // sessionFull says why a saved session should not be resumed: it reached
-// the runner's turn or size limit. "" means resume it.
-func (r *Runner) sessionFull(s Session) string {
+// the runner's turn or size limit. "" means resume it. A compacting
+// session (compacts) bounds its own context, so only its turns count, at
+// CompactTurns times the limit.
+func (r *Runner) sessionFull(s Session, compacts bool) string {
+	turns := r.SessionTurns
+	if compacts {
+		turns *= CompactTurns
+	}
 	switch {
-	case r.SessionTurns > 0 && s.Turns >= r.SessionTurns:
-		return fmt.Sprintf("has had %d turns (the limit is %d)", s.Turns, r.SessionTurns)
+	case turns > 0 && s.Turns >= turns:
+		return fmt.Sprintf("has had %d turns (the limit is %d)", s.Turns, turns)
+	case compacts:
 	case r.SessionChars > 0 && s.Chars >= r.SessionChars:
 		return fmt.Sprintf("has reached %d characters of prompts and replies (the limit is %d)", s.Chars, r.SessionChars)
 	case r.SessionContext > 0 && s.Context >= r.SessionContext:

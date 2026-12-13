@@ -39,10 +39,10 @@ const (
 
 // ownerSQL is the member who acts next on task t by the resting rule
 // (0154), or NULL when the task rests: done, cancelled, blocked, open
-// with no assignee, or waiting on a task that isn't finished (0156).
+// with no assignee, or waiting on a task that holds it back (0156, 0176).
 const ownerSQL = `(CASE
 	WHEN t.status IN ('done', 'cancelled', 'blocked') THEN NULL
-	WHEN EXISTS (SELECT 1 FROM tasks wt WHERE wt.id = ANY(t.waits_on) AND wt.status NOT IN ('done', 'cancelled')) THEN NULL
+	WHEN ` + waitingSQL + ` THEN NULL
 	WHEN t.status IN ('needs_review', 'in_review') THEN t.reviewer_member_id
 	WHEN t.status IN ('open', 'claimed', 'approved', 'changes_requested') THEN COALESCE(t.assignee_member_id, t.claimed_member_id)
 	END)`
@@ -56,10 +56,18 @@ func hostedAgentSQL(m string) string {
 }
 
 // onTaskSQL: agent a has a run queued or running on task t (on the task,
-// or in its thread).
+// or in its thread), or a task run running in t's room: a coder's run
+// works its queue there (0175), and takes t up at its next task boundary.
 func onTaskSQL(a string) string {
 	return `EXISTS (SELECT 1 FROM agent_runs ox WHERE ox.agent_id = ` + a + ` AND ox.status IN ('queued', 'running')
-		AND (ox.task_id = t.id OR ox.thread_id = COALESCE((SELECT tm.thread_id FROM messages tm WHERE tm.id = t.message_id), t.message_id)))`
+		AND (ox.task_id = t.id OR ox.thread_id = COALESCE((SELECT tm.thread_id FROM messages tm WHERE tm.id = t.message_id), t.message_id)
+			OR ` + queueRunSQL("ox") + `))`
+}
+
+// queueRunSQL: run x (of the agent) is a task run running in task t's
+// room, so it works the agent's queue there (0175).
+func queueRunSQL(x string) string {
+	return x + `.status = 'running' AND ` + x + `.task_id IS NOT NULL AND ` + x + `.room_id = t.room_id`
 }
 
 // Wake is a member woken by a rule.
@@ -191,7 +199,15 @@ func (s *Store) WakeOnStatus(ctx context.Context, t Task, from, by string) ([]Wa
 			err = add(s.wakeAgent(ctx, t, reviewer, ReasonStatus, statusText(t, from)))
 		}
 	case "approved", "changes_requested":
-		if assignee != "" && assignee != by {
+		// A task that waits on an earlier task of its coder (0176) rests
+		// until that one is done (approved: it merges after it) or back
+		// under review (changes asked on both: the earlier is fixed first);
+		// its coder takes it up then, at a task boundary of its queue.
+		var waiting bool
+		if err = s.Pool.QueryRow(ctx, `SELECT `+waitingSQL+` FROM tasks t WHERE t.id = $1`, t.ID).Scan(&waiting); err != nil {
+			return nil, err
+		}
+		if assignee != "" && assignee != by && !waiting {
 			err = add(s.wakeAgent(ctx, t, assignee, ReasonStatus, statusText(t, from)))
 		}
 	case "done", "cancelled", "blocked":
@@ -221,9 +237,11 @@ func statusText(t Task, from string) string {
 		b.WriteString("You are this task's reviewer. Set it to in_review (update_task) and review the change following the project's workflow (AGENTS.md, issues/Issues.md). " +
 			"Then set approved, or changes_requested with your findings posted in this thread. Never merge, and don't fix the code yourself.")
 	case "approved":
-		b.WriteString("Your change was approved. Merge it following the project's workflow, then set the task to done with a status note saying what landed where.")
+		b.WriteString("Your change was approved. Merge it following the project's workflow, then set the task to done with a status note saying what landed where. " +
+			"Then go on with your next ready task, if you have one.")
 	case "changes_requested":
-		b.WriteString("Changes were requested: read the reviewer's findings in this thread, make the changes, verify them, and set needs_review again (the same reviewer is kept).")
+		b.WriteString("Changes were requested: read the reviewer's findings in this thread, make the changes, verify them, and set needs_review again (the same reviewer is kept). " +
+			"Then go on with your next ready task, if you have one.")
 	}
 	return b.String()
 }
@@ -257,10 +275,15 @@ func (s *Store) WakeLead(ctx context.Context, teamID, roomID, why string) (*Wake
 }
 
 // wakeWaiting wakes the owners of tasks waiting on t, now done, whose
-// every dependency is finished (0156), with reason continue.
+// every dependency is finished (0156), with reason continue. A task
+// already past open or claimed (the coder went on to it while t was under
+// review, 0176) isn't waiting, unless it is approved and waits to be
+// merged after t; and an owner whose queue run is running in the room
+// takes it up there (0175): neither is woken.
 func (s *Store) wakeWaiting(ctx context.Context, t Task, by string) ([]Wake, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT t.id::text, `+ownerSQL+`::text FROM tasks t
-		WHERE $1::uuid = ANY(t.waits_on) AND `+ownerSQL+` IS NOT NULL`, t.ID)
+		WHERE $1::uuid = ANY(t.waits_on) AND t.status IN ('open', 'claimed', 'approved') AND `+ownerSQL+` IS NOT NULL
+		AND NOT EXISTS (SELECT 1 FROM agent_runs qx WHERE qx.agent_id = `+ownerSQL+` AND `+queueRunSQL("qx")+`)`, t.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -283,6 +306,9 @@ func (s *Store) wakeWaiting(ctx context.Context, t Task, by string) ([]Wake, err
 			continue
 		}
 		text := fmt.Sprintf("Task %q (%s), which this task waits on, is done. Go on with this task.", oneLine(t.Title), shortID(t.ID))
+		if k.Status == "approved" {
+			text = fmt.Sprintf("Task %q (%s), which this task builds on, is done. This task is approved: merge it following the project's workflow and set it done.", oneLine(t.Title), shortID(t.ID))
+		}
 		w, err := s.wakeAgent(ctx, k, x.owner, ReasonContinue, text)
 		if err != nil {
 			return out, err

@@ -694,14 +694,19 @@ func init() {
 		})
 	type listTasks struct {
 		Team     string `json:"team,omitempty" jsonschema:"team slug or id"`
-		Room     string `json:"room,omitempty" jsonschema:"a room: lists the tasks of the team it is linked to"`
+		Room     string `json:"room,omitempty" jsonschema:"a room: its team's tasks"`
 		Status   string `json:"status,omitempty" jsonschema:"open, claimed, blocked, needs_review, needs_build, in_review, changes_requested, approved, done or cancelled"`
 		Assignee string `json:"assignee,omitempty" jsonschema:"handle or handle/label"`
 		Query    string `json:"query,omitempty" jsonschema:"words all in the title, an issue number (#0024 or 24), or the start of a task id (4+ characters); not the body (use search)"`
+		Ready    bool   `json:"ready,omitempty" jsonschema:"waits_on met"`
 	}
-	passthrough("list_tasks", "List the tasks of your teams, optionally by team, room (its team's tasks), status, assignee or a quick filter on title and number (query).", "rooms:read",
+	passthrough("list_tasks", "List your teams' tasks, newest first, by team, room, status, assignee, ready, or title and number (query).", "rooms:read",
 		func(in listTasks) (string, string, any, error) {
-			return "GET", "/api/v1/tasks" + query("team", in.Team, "room", in.Room, "status", in.Status, "assignee", in.Assignee, "q", in.Query), nil, nil
+			ready := ""
+			if in.Ready {
+				ready = "true"
+			}
+			return "GET", "/api/v1/tasks" + query("team", in.Team, "room", in.Room, "status", in.Status, "assignee", in.Assignee, "q", in.Query, "ready", ready), nil, nil
 		})
 	type createTask struct {
 		Team      string   `json:"team,omitempty" jsonschema:"team slug or id; optional when room is given"`

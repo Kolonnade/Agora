@@ -57,7 +57,7 @@ func (r *Runner) serveMCP(ctx context.Context, run *Run, files *runFiles) (*loca
 	}
 	c := r.runClient(run)
 	// A report_progress call Agora took counts as progress (0064).
-	caller := progressCaller{Caller: c.Caller(), live: run.live}
+	caller := progressCaller{Caller: c.Caller(), live: run.live, run: run}
 	sctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	scopes, err := mcp.Scopes(sctx, caller, "")
 	cancel()

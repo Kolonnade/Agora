@@ -88,6 +88,9 @@ type fake struct {
 	// taskState is what POST /api/v1/runner/tasks/state answers (0053), by
 	// task id; nil answers 404, as an Agora from before 0053 does.
 	taskState map[string]map[string]any
+	// extra, when set, answers a request first (it reports whether it
+	// did): a test's own endpoints, such as stateful tasks (0175).
+	extra func(w http.ResponseWriter, r *http.Request, body map[string]any) bool
 }
 
 // fakeFile is an asset the fake serves: its metadata, its bytes, and an
@@ -161,6 +164,12 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, "<html>503 Service Unavailable</html>")
 			return
 		}
+	}
+	f.mu.Lock()
+	extra := f.extra
+	f.mu.Unlock()
+	if extra != nil && extra(w, r, body) {
+		return
 	}
 	switch {
 	case p == "/api/v1/runner/heartbeat":

@@ -5,6 +5,8 @@
 package runner
 
 import (
+	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -175,6 +177,13 @@ type Run struct {
 	envNote     string        // the "Your environment" section (0067; "" for none)
 	usage       *Usage        // what the run used, sent with its finish (0097)
 	steps       *stepSender   // live step batching and fast stop (0101)
+	// curTask is the task the run works now: its own, until it claims the
+	// next one of its queue (0175). Set by the local MCP when a claim_task
+	// succeeds.
+	curMu      sync.Mutex
+	curTask    string
+	curTitle   string
+	tasksTaken []string // tasks the run claimed after its own, in order
 }
 
 // Selection is how a run's context was chosen.
@@ -249,14 +258,72 @@ type TaskInfo struct {
 	WaitsOn   []string `json:"waits_on,omitempty"`
 }
 
-// sessionScope is what the run's CLI session is kept for: "task:<id>" for a
-// task run, so a new task never resumes another task's session, else the
-// room (as before 0043, so sessions saved by older runners keep working).
+// Queue roles (0175, 0176): what a task run is to its agent.
+const (
+	// RoleCoder: the task's coder (its assignee or claimant). Its runs
+	// work its queue of tasks in the room, one session for all of them.
+	RoleCoder = "coder"
+	// RoleReviewer: the task's reviewer, while it is under review. It
+	// keeps one session per room across its reviews.
+	RoleReviewer = "reviewer"
+)
+
+// queueRole is the run's role on its task for the queue (0175, 0176):
+// RoleCoder when the agent is the task's assignee or claimant, RoleReviewer
+// when it reviews the task now, "" otherwise (not a task run, a pipeline
+// team's run, the lead's queue wake, or another member asked in the task's
+// thread: those keep their own sessions).
+func (r *Run) queueRole() string {
+	t := r.Task
+	if r.TaskID == "" || t == nil || r.Pipeline != nil || r.Job != nil || r.Reason == "queue" {
+		return ""
+	}
+	me := strings.ToLower(strings.TrimPrefix(r.Agent.Handle, "@"))
+	is := func(h *string) bool {
+		if h == nil || me == "" {
+			return false
+		}
+		handle, _, _ := strings.Cut(strings.ToLower(strings.TrimPrefix(*h, "@")), "/")
+		return handle == me
+	}
+	switch {
+	case is(t.Reviewer) && (t.Status == "needs_review" || t.Status == "in_review"):
+		return RoleReviewer
+	case is(t.Assignee) || is(t.ClaimedBy):
+		return RoleCoder
+	}
+	return ""
+}
+
+// compacts reports whether the run's session compacts its context instead
+// of starting over (0175): the coder's queue session and the reviewer's
+// room session.
+func (r *Run) compacts() bool { return r.queueRole() != "" }
+
+// sessionScope is what the run's CLI session is kept for:
+//   - "queue:<room>" for a coder's task run (0175): one session works the
+//     coder's queue of tasks in the room, so it orients once;
+//   - "review:<room>" for a reviewer's (0176): one session across its
+//     reviews in the room;
+//   - "task:<id>" for any other task run (0043), so a task never resumes
+//     another task's session;
+//   - else the room (as before 0043, so sessions saved by older runners
+//     keep working).
+//
+// A queue session holds task runs only: the room's conversation (non-task
+// runs) stays in the room's own session, as 0043 asked.
 func (r *Run) sessionScope() string {
+	room := orStr(r.Room.ID, r.Room.Slug)
+	switch r.queueRole() {
+	case RoleCoder:
+		return "queue:" + room
+	case RoleReviewer:
+		return "review:" + room
+	}
 	if r.TaskID != "" {
 		return "task:" + r.TaskID
 	}
-	return orStr(r.Room.ID, r.Room.Slug)
+	return room
 }
 
 // Pin is a room's pinned message or standalone note.
@@ -297,6 +364,24 @@ func (a Agent) accessLevel() string {
 		return a.Access
 	}
 	return AccessWorkspace
+}
+
+// currentTask is the task the run works now (0175).
+func (r *Run) currentTask() string {
+	r.curMu.Lock()
+	defer r.curMu.Unlock()
+	return orStr(r.curTask, r.TaskID)
+}
+
+// tookTask records that the run claimed task id (title) from its queue.
+func (r *Run) tookTask(id, title string) {
+	r.curMu.Lock()
+	defer r.curMu.Unlock()
+	if id == "" || id == orStr(r.curTask, r.TaskID) {
+		return
+	}
+	r.curTask, r.curTitle = id, title
+	r.tasksTaken = append(r.tasksTaken, id)
 }
 
 // markUntrusted and isUntrusted: the run has read third-party content (0138).

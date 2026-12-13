@@ -87,8 +87,46 @@ reviewer for `needs_review` and `in_review`. Only a hosted agent owner is held t
 
 `update_task` `waits_on` takes issue numbers (`#0002`) or task ids of the team; `next: waiting: #0002` sets
 it too. Waiting on itself, directly or through other tasks, is refused (`wait_cycle`), and so is a reference
-to no single task (`unknown_task`). A waiting task rests while any task it waits on is not `done` or
-`cancelled`; when the last one is done, its owner is woken (`continue`).
+to no single task (`unknown_task`). A waiting task rests while any task it waits on holds it back (not `done` or
+`cancelled`, unless it is the same coder's work under review: see "Ready while under review" below); when the
+last one is done, its owner is woken (`continue`).
+
+## Working a queue (0175, 0176)
+
+A coder's run works its queue the way one session works issue after issue, instead of one run and one session
+per task:
+
+- **One run, task after task.** After finishing a task (`needs_review` with a reviewer, or `done`), the coder
+  does not stop for the review. At the task boundary it checks its tasks and messages: a `changes_requested`
+  task is fixed and sent back to review first, an `approved` one merged and set `done` (in order: one that builds
+  on an earlier task waits until that one is done). Then it claims its next ready task: `list_tasks` with
+  `room`, `assignee` (itself), `status open` and `ready true`, the oldest first. It ends the run when nothing is
+  ready. (Runner prompt; the server's wake requests say "then go on with your next ready task".)
+- **The run follows it.** A claim made with a running task run's token, in the same room, moves the run to the
+  claimed task: `task_id`, `thread_id`, the progress shown and the next step are that task's, the run end is
+  decided for it, and the agent's queued runs on that task (its assignment's, a continue) are cancelled, since
+  this run works it now.
+- **One session.** The runner keeps the coder's session per agent and room across the queue's tasks, and the
+  reviewer's per agent and room across its reviews, compacting as they grow (see `docs/kolo.md`). Each task's
+  status note stays its recovery point if a session starts over.
+- **Rests while the queue runs.** A task run of the agent running in the task's room counts as on the task for
+  the resting rule and the sweep: the coder takes a ready task up at its next boundary.
+- **At a queue run's end** the resting rule is applied to the agent's other tasks in the room too, so a task
+  left ready (or set aside) with nothing queued wakes the coder once, in its queue session. A claim starts the
+  rule's count over.
+- **Review results** wake the coder by status as before when its run has ended, and that run resumes its queue
+  session. An `approved` or `changes_requested` task that waits on an earlier task of the coder's (below) rests,
+  and wakes nobody, until that one is done or back under review: the coder takes it up then, at a boundary.
+
+### Ready while under review (0176)
+
+`waits_on` is met when the task waited on is `done` or `cancelled`, **or** when it is the same coder's own task
+(the same assignee, else claimant) and is `needs_review`, `in_review` or `approved`: the coder goes on to the
+later task on top of the unreviewed commit, on the same branch line, instead of waiting for the review. Another
+coder's task under review still holds it back. `changes_requested` holds it again (the earlier task is fixed
+first). An `approved` task waits for what it builds on to be `done` before it merges. The same rule decides
+`ready` in `list_tasks`, the resting rule, and whom a finished dependency wakes: a task already past `claimed`
+(other than `approved`) isn't woken, nor an owner whose queue run is running in the room.
 
 ## Less noise (0155)
 
@@ -146,3 +184,5 @@ It is prompt text and task data only, the same for Claude Code, Codex and OpenCo
 | 0157 | Why Elliot's #0010 assignment never started a run |
 | 0158 | Lead, coder and reviewer instructions; a scripted team test of the whole flow |
 | 0163 | A task carries several related issues in order; the lead groups them, the coder works them one commit each |
+| 0175 | One coder run and one session work the coder's whole queue, compacting instead of starting fresh |
+| 0176 | Review doesn't stop the coder: a task waiting on its own work under review is ready; the reviewer keeps a session per room |

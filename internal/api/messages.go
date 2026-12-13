@@ -458,7 +458,8 @@ func (a *API) listTasks(w http.ResponseWriter, r *http.Request) {
 	}
 	ts := []store.Task{}
 	if len(ids) > 0 {
-		if ts, err = a.st.ListTasks(r.Context(), store.TaskFilter{TeamIDs: ids, Status: q.Get("status"), Assignee: q.Get("assignee"), Query: q.Get("q")}); err != nil {
+		f := store.TaskFilter{TeamIDs: ids, Status: q.Get("status"), Assignee: q.Get("assignee"), Query: q.Get("q"), Ready: q.Get("ready") == "true"}
+		if ts, err = a.st.ListTasks(r.Context(), f); err != nil {
 			a.fail(w, r, err)
 			return
 		}
@@ -666,6 +667,13 @@ func (a *API) claimTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.audit(r, "task.claim", t.RoomID, t.ID)
+	// A coder's run that claims its next task works its queue (0175): the
+	// run follows it.
+	if sw, ok, err := a.st.SwitchRunTask(r.Context(), p.KeyID, out); err != nil {
+		a.log.Warn("queue: run to next task", "task", out.ID, "err", err)
+	} else if ok {
+		a.log.Info("queue: run to next task", "run", sw.RunID, "from", sw.From, "task", out.ID, "dropped", sw.Dropped)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"task": out})
 }
 

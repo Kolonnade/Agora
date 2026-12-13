@@ -460,6 +460,28 @@ func (a *API) ruleRunEnd(ctx context.Context, run store.Run, t store.Task, f sto
 		a.log.Warn("run end: record", "run", run.ID, "err", err)
 	}
 	a.log.Info("run end", "run", run.ID, "agent", run.AgentHandle, "task", t.ID, "status", t.Status, "action", action, "by", by, "why", why)
+	a.queueRunEnd(ctx, run, t)
+}
+
+// queueRunEnd applies the resting rule to the agent's other tasks in the
+// room when its run ends (0175): a coder's run works its queue, so it may
+// end with a task ready that it didn't take, or one set aside unfinished.
+// Such a task wakes its owner once, as the rule does; a task with a run
+// already queued (its assignment's) is left to it.
+func (a *API) queueRunEnd(ctx context.Context, run store.Run, t store.Task) {
+	ids, err := a.st.QueueTasksBreakingRule(ctx, run.AgentID, t.RoomID, t.ID)
+	if err != nil {
+		a.log.Warn("run end: queue", "run", run.ID, "err", err)
+		return
+	}
+	for _, id := range ids {
+		res, err := a.st.ApplyRestRule(ctx, id)
+		if err != nil {
+			a.log.Warn("run end: queue", "task", id, "err", err)
+			continue
+		}
+		a.log.Info("run end: queue", "run", run.ID, "task", id, "outcome", res.Outcome)
+	}
 }
 
 // workerStep acts on the worker's own next step, when it is not a status

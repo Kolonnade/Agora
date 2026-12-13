@@ -86,6 +86,9 @@ const (
 	FreshProfile     = "profile_switched"
 	FreshFull        = "session_full" // the saved session reached its turn or size limit
 	FreshResumeError = "resume_failed"
+	// FreshUntrusted: the queue or review session holds third-party
+	// content (0166) and this run is for another task (0175).
+	FreshUntrusted = "untrusted_new_task"
 )
 
 // Tokens is the run's total tokens.
@@ -610,7 +613,7 @@ func PromptParts(r *Run, lastSeq int64, p Prompt) map[string]int {
 	}
 	out["instructions"] = len(strings.TrimSpace(r.Agent.Instructions))
 	out["team_instruction"] = size(func(b *strings.Builder) { writeTeamInstruction(b, r.TeamInstruction) })
-	out["task"] = size(func(b *strings.Builder) { writeTask(b, r.Task, r.Agent.Runtime, r.access()) })
+	out["task"] = size(func(b *strings.Builder) { writeTask(b, r) })
 	out["pins"] = size(func(b *strings.Builder) { writePins(b, r.Pins) })
 	out["tasks"] = size(func(b *strings.Builder) { writeTasks(b, r.Tasks) })
 	out["trigger"] = size(func(b *strings.Builder) { writeMessage(b, r.Trigger) })

@@ -84,6 +84,7 @@ var costKindText = map[string]string{
 var freshText = map[string]string{
 	"no_session": "no saved session", "instructions_changed": "instructions or rules changed", "profile_switched": "profile switched",
 	"session_full": "the saved session was full", "resume_failed": "resuming failed",
+	"untrusted_new_task": "a new task, and the queue's session held third-party content",
 }
 
 func usageViewOf(u *store.RunUsage) *usageView {

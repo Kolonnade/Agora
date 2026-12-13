@@ -11,9 +11,24 @@ import (
 )
 
 // Waiting on another task (0156). A task's waits_on are tasks of its team
-// it can't go on without. While any of them is not done or cancelled the
-// task rests (the resting rule leaves it, 0154), and when the last is done
-// its owner is woken (wakeWaiting).
+// it can't go on without. While any of them holds it back (waitingSQL: not
+// done or cancelled, unless it is the same coder's work under review,
+// 0176) the task rests (the resting rule leaves it, 0154), and when the
+// last is done its owner is woken (wakeWaiting).
+
+// waitMetSQL: dependency wt no longer holds task t back. It is done or
+// cancelled; or it is the same coder's own work, finished and with its
+// reviewer (needs_review, in_review) or approved (0176): the coder goes on
+// to t on top of the unreviewed commit, on the same branch line, instead
+// of waiting for the review. changes_requested holds t again: the coder
+// fixes the earlier task first. And an approved t is merged only after
+// what it builds on is done, so for it only done or cancelled will do.
+const waitMetSQL = `(wt.status IN ('done', 'cancelled') OR (t.status <> 'approved' AND wt.status IN ('needs_review', 'in_review', 'approved')
+	AND COALESCE(wt.assignee_member_id, wt.claimed_member_id) = COALESCE(t.assignee_member_id, t.claimed_member_id)))`
+
+// waitingSQL: task t waits on a task that still holds it back (0156,
+// 0176). A task that isn't waiting is ready.
+const waitingSQL = `EXISTS (SELECT 1 FROM tasks wt WHERE wt.id = ANY(t.waits_on) AND NOT ` + waitMetSQL + `)`
 
 // ErrWaitCycle: the task would wait on itself, directly or through others.
 var ErrWaitCycle = errors.New("store: a task can't wait on itself, directly or through other tasks")

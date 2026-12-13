@@ -21,11 +21,16 @@ import (
 // budget is what the agent is told it has; reaching it stops nothing.
 // Timeout stays as a high cost backstop.
 
-// Defaults for kolo runner's --budget, --stall and --timeout.
+// Defaults for kolo runner's --budget, --stall and --timeout, and for a
+// coder's queue run (0175), --queue-budget and --queue-timeout: one run
+// works the coder's whole queue of tasks, so it is told it has longer and
+// its backstop is later. The stall window is the same for every run.
 const (
-	DefaultBudget  = time.Hour
-	DefaultStall   = 15 * time.Minute
-	DefaultTimeout = 3 * time.Hour
+	DefaultBudget       = time.Hour
+	DefaultStall        = 15 * time.Minute
+	DefaultTimeout      = 3 * time.Hour
+	DefaultQueueBudget  = 2 * time.Hour
+	DefaultQueueTimeout = 6 * time.Hour
 )
 
 // errStalled stops a run that made no progress for the stall window.
@@ -107,6 +112,39 @@ func (r *Runner) budgetFor(handle string) time.Duration {
 		return r.Budget
 	}
 	return DefaultBudget
+}
+
+// queueBudget is the time a coder's queue run is told it has (0175).
+func (r *Runner) queueBudget() time.Duration {
+	if r.QueueBudget > 0 {
+		return r.QueueBudget
+	}
+	return DefaultQueueBudget
+}
+
+// timeoutFor is run's backstop: Timeout, or for a coder's queue run
+// QueueTimeout when that is longer (0175).
+func (r *Runner) timeoutFor(run *Run) time.Duration {
+	if run != nil && run.queueRole() == RoleCoder {
+		return r.LongestTimeout()
+	}
+	if r.Timeout > 0 {
+		return r.Timeout
+	}
+	return DefaultTimeout
+}
+
+// LongestTimeout is the latest backstop any run has: Timeout, or a coder's
+// queue run's QueueTimeout (0175). It is the default drain timeout.
+func (r *Runner) LongestTimeout() time.Duration {
+	t, q := r.Timeout, r.QueueTimeout
+	if t <= 0 {
+		t = DefaultTimeout
+	}
+	if q <= 0 {
+		q = DefaultQueueTimeout
+	}
+	return max(t, q)
 }
 
 // stallError is why a stalled run was stopped: the notice its thread
@@ -282,9 +320,19 @@ func keepFor(rt string) func([]byte) bool {
 type progressCaller struct {
 	mcp.Caller
 	live *liveness
+	// run is told the tasks it claims (0175): a coder's run goes on to the
+	// next task of its queue, and its steps and session follow it.
+	run *Run
 }
 
 func (c progressCaller) Do(ctx context.Context, auth, method, path string, body io.Reader, header http.Header) (int, http.Header, []byte, error) {
+	if c.run != nil && method == http.MethodPost && strings.HasPrefix(path, "/api/v1/tasks/") && strings.HasSuffix(path, "/claim") {
+		status, h, out, err := c.Caller.Do(ctx, auth, method, path, body, header)
+		if err == nil && status/100 == 2 {
+			c.claimed(out)
+		}
+		return status, h, out, err
+	}
 	if method != http.MethodPost || !strings.HasSuffix(path, "/progress") || body == nil {
 		return c.Caller.Do(ctx, auth, method, path, body, header)
 	}
@@ -301,4 +349,22 @@ func (c progressCaller) Do(ctx context.Context, auth, method, path string, body 
 		c.live.report(in.Doing)
 	}
 	return status, h, out, err
+}
+
+// claimed records a task the run claimed (claim_task's answer): when it is
+// not the run's own, the run has gone on to the next task of its queue
+// (0175), which its steps say.
+func (c progressCaller) claimed(out []byte) {
+	var res struct {
+		Task struct {
+			ID    string `json:"id"`
+			Title string `json:"title"`
+		} `json:"task"`
+	}
+	if json.Unmarshal(out, &res) != nil || res.Task.ID == "" || res.Task.ID == c.run.currentTask() {
+		return
+	}
+	c.run.tookTask(res.Task.ID, res.Task.Title)
+	c.live.touch()
+	c.run.steps.Push(Step{Text: fmt.Sprintf("Next task of the queue: %s (%s)", oneLine(truncate(res.Task.Title, 120)), shortTask(res.Task.ID)), At: time.Now()})
 }

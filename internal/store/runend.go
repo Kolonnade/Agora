@@ -71,6 +71,64 @@ func (s *Store) MarkRunTask(ctx context.Context, runID, taskID string) error {
 	return err
 }
 
+// QueueSwitch is a running run that went on to the next task of its
+// agent's queue (0175).
+type QueueSwitch struct {
+	RunID, AgentID, From string
+	// Dropped are the agent's queued runs on the new task, cancelled: this
+	// run works it now.
+	Dropped int
+}
+
+// SwitchRunTask moves the running task run whose token is keyID to task t,
+// which it has just claimed (0175): a coder's run goes on to the next task
+// of its queue. Its run end, next step and progress are then for t, it
+// shows in t's thread, and the agent's queued runs on t (the assignment's,
+// a continue) are cancelled. A run in another room, or that is no task's
+// run, is left as it is. ok is false when nothing moved.
+func (s *Store) SwitchRunTask(ctx context.Context, keyID string, t Task) (QueueSwitch, bool, error) {
+	var out QueueSwitch
+	if keyID == "" {
+		return out, false, nil
+	}
+	ok := false
+	err := s.tx(ctx, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `WITH old AS (SELECT id, task_id FROM agent_runs WHERE token_key_id = $1 AND status = 'running'
+				AND task_id IS NOT NULL AND task_id <> $2::uuid AND room_id = $3 FOR UPDATE)
+			UPDATE agent_runs x SET task_id = $2::uuid, task_worker = true, task_status = 'claimed', next_step = '',
+				thread_id = COALESCE((SELECT COALESCE(m.thread_id, m.id) FROM messages m WHERE m.id = $4), x.thread_id),
+				progress_task_id = $2::uuid, progress_at = now(), progress_doing = $5
+			FROM old WHERE x.id = old.id
+			RETURNING x.id, x.agent_id, old.task_id::text`, keyID, t.ID, t.RoomID, t.MessageID, "Next task: "+t.Title).
+			Scan(&out.RunID, &out.AgentID, &out.From)
+		if err == pgx.ErrNoRows {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		ok = true
+		rows, err := tx.Query(ctx, `UPDATE agent_runs SET status = 'cancelled', finished_at = now(),
+				error = 'taken up by the agent''s running run ' || $3 || ', which works its queue'
+			WHERE agent_id = $1 AND task_id = $2 AND status = 'queued' RETURNING id`, out.AgentID, t.ID, out.RunID)
+		if err != nil {
+			return err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		out.Dropped = len(ids)
+		for _, id := range append(ids, out.RunID) {
+			if err := emitRun(ctx, tx, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return out, ok, err
+}
+
 // SetRunNext records the next step a running run gave for task taskID
 // (update_task's next). keyID is the run's token. It reports whether a
 // running run of that token, for that task (or for none yet), took it.

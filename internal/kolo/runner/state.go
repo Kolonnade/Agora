@@ -44,10 +44,15 @@ type Session struct {
 	// narrowed from its first turn (0166); only a fresh session clears it.
 	// Missing (a session saved before 0166): not marked.
 	Untrusted bool `json:"untrusted,omitempty"`
+	// Task is the task the session's last run ended on (0175): a queue or
+	// review session spans tasks, and one holding third-party content is
+	// not carried into a new task (it starts fresh instead).
+	Task string `json:"task,omitempty"`
 }
 
 // State is the runner's state file: sessions by "agent/room", or by
-// "agent/task:<id>" for task runs (Run.sessionScope).
+// "agent/task:<id>", "agent/queue:<room>" or "agent/review:<room>" for
+// task runs (Run.sessionScope).
 //
 // Two workers of one runner share the file while the old one drains after
 // `kolo runner reload`, so Get, Put and Forget re-read it under an

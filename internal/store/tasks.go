@@ -152,6 +152,10 @@ type TaskFilter struct {
 	Assignee string // handle or handle/label
 	// Query keeps only the tasks whose title or id match it (TaskQuery).
 	Query string
+	// Ready keeps only the tasks nothing holds back (0175, 0176): every
+	// task they wait on is done or cancelled, or is the same coder's work
+	// under review (waitingSQL).
+	Ready bool
 }
 
 // ListTasks lists the tasks of the given teams.
@@ -165,6 +169,9 @@ func (s *Store) ListTasks(ctx context.Context, f TaskFilter) ([]Task, error) {
 	if f.Assignee != "" {
 		args = append(args, strings.TrimPrefix(f.Assignee, "@"))
 		where = append(where, fmt.Sprintf(`(CASE WHEN ak.id IS NOT NULL THEN am.handle || '/' || ak.label ELSE am.handle END) = $%d`, len(args)))
+	}
+	if f.Ready {
+		where = append(where, `NOT `+waitingSQL)
 	}
 	ts, err := s.tasksWhere(ctx, s.Pool, strings.Join(where, " AND "), args...)
 	if err != nil || f.Query == "" {
@@ -424,7 +431,9 @@ func (s *Store) ClaimTask(ctx context.Context, id, memberID, keyID string) (Task
 	var t Task
 	err := s.tx(ctx, func(tx pgx.Tx) error {
 		var roomID string
-		err := tx.QueryRow(ctx, `UPDATE tasks SET status = 'claimed', claimed_member_id = $2, claimed_key_id = NULLIF($3,'')::uuid, claimed_at = now(), updated_at = now()
+		// The status changes, so the resting rule's count starts over (0154).
+		err := tx.QueryRow(ctx, `UPDATE tasks SET status = 'claimed', claimed_member_id = $2, claimed_key_id = NULLIF($3,'')::uuid, claimed_at = now(), updated_at = now(),
+				rest_wakes = 0
 			WHERE id = $1 AND status = 'open' RETURNING room_id`, id, memberID, keyID).Scan(&roomID)
 		if err == pgx.ErrNoRows {
 			var exists bool

@@ -25,7 +25,7 @@ import (
 
 const helpRunner = `usage: kolo runner [--profile name] [--name NAME] [--notes TEXT] [--concurrency 3]
                    [--budget 60m] [--agent-budget HANDLE=DURATION ...] [--stall 15m] [--timeout 3h]
-                   [--drain-timeout DURATION] [--dir DIR]
+                   [--queue-budget 2h] [--queue-timeout 6h] [--drain-timeout DURATION] [--dir DIR]
                    [--runtime claude,codex,opencode]
                    [--session-turns 20] [--session-chars 200000] [--session-context 100000]
                    [--file-limit 25] [--files-limit 100] [--task-files-limit 500]
@@ -102,10 +102,14 @@ no progress for --stall (default 15m): no event on the CLI's output (a
 tool call, a message, a thinking block) and no report_progress call; its
 thread gets a notice with its last report. --timeout (default 3h) is a
 cost backstop that stops any run; 0 means 24h. A run is also stopped
-when it is cancelled in Agora. CLI sessions are
-kept per task, for runs on a task (assigned, or in its thread), and per
-agent and room for other runs (state.json in --dir), so agents remember
-earlier turns of the same work. Attachments of the triggering message are
+when it is cancelled in Agora. A coder's run on its task works its queue
+(0175): after each task it claims its next ready one in the room and goes
+on, so it is told it has --queue-budget (default 2h) and stopped at
+--queue-timeout (default 6h), with the same --stall. CLI sessions are kept
+per agent and room for a coder's task runs (its queue session) and for a
+reviewer's (its review session), per task for other runs on a task, and
+per agent and room for other runs (state.json in --dir), so agents
+remember earlier turns of the same work. Attachments of the triggering message are
 downloaded into the run's files folder first, up to --file-limit MB each
 and --files-limit MB per run. A task's runs share one files folder, kept
 between them up to --task-files-limit MB and removed when the task is
@@ -233,7 +237,11 @@ reach --session-chars characters (default 200000), or once a Claude
 session ends a run holding --session-context tokens of context (default
 100000; what the agent read during the run counts too); the fresh session
 starts with the task and its thread, or the room's pinned notes and the
-messages System 1 chose, so nothing lasting is lost.
+messages System 1 chose, so nothing lasting is lost. A coder's queue
+session and a reviewer's review session compact instead (Claude Code
+--autocompact at --session-context, at least 100000; Codex's
+model_auto_compact_token_limit; OpenCode's automatic compaction), so only
+--session-turns, five times over, starts them fresh.
 
 --name defaults to the host name. --dir is where the runner keeps agents'
 folders, sessions and task worktrees (default ~/.local/share/agora-runner).
@@ -263,7 +271,7 @@ can do on this computer.
 type runnerOpts struct {
 	name, timeout, drainTimeout, dir, workspace *string
 	notes                                       *string
-	budget, stall                               *string
+	budget, stall, queueBudget, queueTimeout    *string
 	agentBudget                                 list
 	concurrency, sessTurns, sessChars           *int
 	sessContext                                 *int
@@ -286,6 +294,7 @@ type runnerOpts struct {
 	// Checked and derived values (check).
 	to, drainTo     time.Duration
 	budgetD, stallD time.Duration
+	queueB, queueTo time.Duration
 	budgetFor       map[string]time.Duration
 	only            []string
 	agentEnvMap     map[string][]string
@@ -304,7 +313,9 @@ func newRunnerFlags() (*flags, *runnerOpts) {
 	o.budget = f.String("budget", "60m", "the time agents are told they have for a run; reaching it stops nothing, report_progress asks them to wrap up")
 	f.Var(&o.agentBudget, "agent-budget", "HANDLE=DURATION: this agent's --budget (repeatable)")
 	o.stall = f.String("stall", "15m", "stop a run that shows no progress (no CLI output, no report_progress) for this long")
-	o.drainTimeout = f.String("drain-timeout", "", "on reload, stop the old worker's runs still going after this long (default: --timeout)")
+	o.queueBudget = f.String("queue-budget", "2h", "the time a coder is told it has for a run that works its queue of tasks (0175)")
+	o.queueTimeout = f.String("queue-timeout", "6h", "the cost backstop for a coder's queue run (0175); the longer of this and --timeout")
+	o.drainTimeout = f.String("drain-timeout", "", "on reload, stop the old worker's runs still going after this long (default: the longer of --timeout and --queue-timeout)")
 	o.sessTurns = f.Int("session-turns", runner.DefaultSessionTurns, "start a fresh CLI session for an agent in a room after this many turns (0: never)")
 	o.sessContext = f.Int("session-context", runner.DefaultSessionContext, "start a fresh CLI session once one ends a run holding this many tokens of context (Claude Code; 0: never)")
 	o.sessChars = f.Int("session-chars", runner.DefaultSessionChars, "start a fresh CLI session once the prompts and replies of one have reached this many characters (0: never)")
@@ -405,6 +416,12 @@ func (o *runnerOpts) check() error {
 	}
 	if o.stallD, err = parseTimeout(*o.stall); err != nil || o.stallD <= 0 {
 		return usagef("--stall %q: a duration such as 15m", *o.stall)
+	}
+	if o.queueB, err = parseTimeout(*o.queueBudget); err != nil || o.queueB <= 0 {
+		return usagef("--queue-budget %q: a duration such as 2h", *o.queueBudget)
+	}
+	if o.queueTo, err = parseTimeout(*o.queueTimeout); err != nil {
+		return usagef("--queue-timeout: %v", err)
 	}
 	o.budgetFor = map[string]time.Duration{}
 	for _, kv := range o.agentBudget {
@@ -674,6 +691,8 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 		Timeout:        o.to,
 		Budget:         o.budgetD,
 		BudgetFor:      o.budgetFor,
+		QueueBudget:    o.queueB,
+		QueueTimeout:   o.queueTo,
 		Stall:          o.stallD,
 		DrainTimeout:   o.drainTo,
 		SessionTurns:   *o.sessTurns,
@@ -789,7 +808,7 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 	if link != nil {
 		dt := r.DrainTimeout
 		if dt <= 0 {
-			dt = r.Timeout
+			dt = r.LongestTimeout()
 		}
 		var rts []string
 		if len(o.only) > 0 {
