@@ -27,6 +27,14 @@ var conformanceModels = map[string][2]string{
 	runtime.OpenCode: {"opencode/deepseek-v4.1-flash-free", ""},
 }
 
+// conformanceLongTurns replace the scenario's long turn (step 4) where the
+// model refuses it outright: gpt-6-luna at low effort answers "I can't fit
+// all 3,000 lines" within a second about half the time (0172), so Codex is
+// interrupted in a shell command that runs for a minute instead.
+var conformanceLongTurns = map[string]string{
+	runtime.Codex: "Run the shell command `sleep 60` and wait for it to finish, then reply DONE.",
+}
+
 func TestMain(m *testing.M) {
 	if os.Getenv(runtime.FakeCLIEnv) == "1" {
 		// This process is the fake runtime's CLI, started by the fake
@@ -145,7 +153,7 @@ func TestConformance(t *testing.T) {
 				t.Skipf("%s is not installed (not on PATH or in %v)", name, runner.InstallDirs(os.Getenv("HOME")))
 			}
 			t.Logf("%s: %s", name, bin)
-			runtimetest.Run(t, runtimetest.Setup{Name: name, New: f,
+			runtimetest.Run(t, runtimetest.Setup{Name: name, New: f, LongTurn: conformanceLongTurns[name],
 				Spec: func(t *testing.T) runtime.Spec { return baseSpec(t, name, bin) }})
 		})
 	}

@@ -51,6 +51,10 @@ type Setup struct {
 	// InterruptAfter is how long the long turn runs before the interrupt
 	// (default 2 seconds).
 	InterruptAfter time.Duration
+	// LongTurn is the turn step 4 interrupts (default TurnLong), for a
+	// model that answers TurnLong at once instead of working at it (Codex's
+	// gpt-6-luna at low effort replies that it can't fit 3,000 lines).
+	LongTurn string
 }
 
 // Run runs the scenario as numbered subtests; a failed step skips the
@@ -72,6 +76,9 @@ func Run(t *testing.T, s Setup) {
 	}
 	if s.InterruptAfter == 0 {
 		s.InterruptAfter = 2 * time.Second
+	}
+	if s.LongTurn == "" {
+		s.LongTurn = TurnLong
 	}
 	stub, err := StartMCPStub(runtime.Secret(16), Whisper)
 	if err != nil {
@@ -272,7 +279,7 @@ func (c *scenario) interrupt(t *testing.T) {
 		t.Fatalf("Interrupt while idle: %v, want nil", err)
 	}
 	id := c.id()
-	if d := c.send(t, id, TurnLong); d != runtime.Started {
+	if d := c.send(t, id, c.s.LongTurn); d != runtime.Started {
 		t.Fatalf("Send while idle: %s, want started", d)
 	}
 	if err := c.rt.Compact(ctx); !errors.Is(err, runtime.ErrBusy) {
