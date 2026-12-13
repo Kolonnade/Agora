@@ -6,6 +6,14 @@ This file is the local guide for managing issues in this project. The companion 
 
 The `# Agora` heading above should match the `name` field in `issues/project.json`. `project.json` is the canonical source for the project's identity (name + repo URL); this guide is the workflow companion.
 
+## Milestones
+
+Each issue in a milestone carries a `**Milestone**` row. Work a milestone's issues in the order below unless a `## Relation` block says otherwise. Issues without the row aren't in a milestone.
+
+| Milestone | Issues | Order | Done when |
+|---|---|---|---|
+| **Efficient runtimes** | 0163–0173 | 0163, 0164, 0165, 0166 (independent; phase 0), then 0167 (measure; owner says when), 0168 (prototypes), 0169, then 0170, 0171, 0172 (in parallel), then 0173 | Coders take grouped tasks and run parallel subagents; all three runtimes pass the conformance test; long-lived runtimes run behind a flag. Plan: `docs/design/persistent-runtimes.md` |
+
 ## Folder layout
 
 ```
