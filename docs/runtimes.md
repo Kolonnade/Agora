@@ -11,7 +11,7 @@ and the conformance test that holds all of them to the same behaviour.
 **Who uses it:** `kolo runner --live-runtimes` (0173, 0181). Coder queue runs and reviewer runs
 become turns of a long-lived process; everything else stays one-shot. The host, the MCP
 endpoint and the lifecycle are described in [The host (0173)](#the-host-0173) below and in
-[kolo.md](kolo.md#live-runtimes-0173-0181).
+[kolo.md](kolo.md#live-runtimes-0173-0181-0179-0180).
 
 ## Where it lives
 
@@ -282,8 +282,8 @@ another sandbox), kolo's Seatbelt profile and proxy with the runtime's provider 
 runner worker starts it as a child (`runtimehost.Manager`), with the socket in
 `<runner dir>/hosts/` (0700; the host refuses another folder mode, and checks the peer's uid
 on each connection, as the client does). Its stdout and stderr go to
-`hosts/<key-hash>.log`: a readable, redacted view of the session, which 0179 will show in a
-terminal. It serves one controller. When the controller disconnects, or on SIGTERM, SIGHUP
+`hosts/<key-hash>.log`: a readable, redacted view of the session, which 0179 shows in a
+Belfry terminal (below). It serves one controller. When the controller disconnects, or on SIGTERM, SIGHUP
 or SIGINT, it stops the runtime at the turn boundary (interrupting after 30 s) and exits.
 
 **Protocol, version 1:** JSON lines over the socket. A request is
@@ -329,12 +329,63 @@ untrusted mark, idle expiry and resume, the warm cap, flag off), `runner/livemcp
 `AGORA_RUNNER_SMOKE=1 go test ./internal/kolo/runner -run TestSmokeLiveQueue` (Claude Code
 haiku; add `AGORA_RUNNER_SMOKE_CODEX=1` for Codex).
 
+## Belfry terminals (0179, 0180)
+
+`runtimehost.Manager.Belfry` (set by `kolo runner --belfry auto` when the local tier answers
+with `terminals.client`, `terminals.tags`, `terminals.description` and `terminals.status`)
+starts each host in a Belfry terminal instead of as a child. `internal/kolo/belfry` is the
+client: HTTP over the Unix socket, `Belfry-Client: kolo`, the server's uid checked on each
+connection (`internal/kolo/peercred`), no new dependency.
+
+| Call | When |
+|---|---|
+| `GET /v1/info` | finding the socket; capabilities |
+| `GET /v1/local/status` | the web origin, for watch links |
+| `GET /v1/local/usage` | before each create: full counts or a spent create rate refuse it without sending |
+| `POST /v1/local/terminals` | the host: argv `kolo runtime-host --socket PATH`, kolo's environment, cwd the hosts folder, `displayName`, 120×32, `kind: terminal`, `controllerPolicy: creatorOnly`, `exportSecrets: []`, `purpose: agent`, tags, labels, description |
+| `GET /v1/terminals/{id}` | while waiting for the socket (exited at start), and after the host closed its socket (then `DELETE` if it hasn't exited in 10 s) |
+| `PATCH /v1/local/terminals/{id}/description` | with the control secret, when the turn starts and when the run claims the next task (only when the text changed) |
+| `DELETE /v1/terminals/{id}` | a host that never opened its socket or didn't exit |
+
+The control secret stays in the runner's memory. The view is the host's stdout; `view()`
+drops control characters (C0, DEL, C1, U+2028/9). Descriptions and label values go through
+`belfry.Description` (one line, at most 256 bytes); tags through `belfry.Tag`.
+
+**SIGHUP** (`Host.Signalled`): the host sends a `closing` event (a new event kind in protocol
+v1; an older runner ignores it), interrupts a running turn, and stops the runtime within 1.5 s,
+before Belfry's SIGTERM. The CLI is in its own process group, so the terminal's hangup doesn't
+reach it directly. The runner marks the process closed and removes it from the pool; the turn
+ends with `runner.ErrLiveClosed`, and `Handle` finishes the run as cancelled.
+
+**Limits** (`runner.LiveLimitError`): the Manager turns a usage pre-check, a `429` (any scope)
+or a `503` into one. `executeLive` calls `awaitTerminal`: the create rate sleeps `RetryAfter`;
+otherwise `stopLRUIdle` (never a process just opened for a run, nor one with a turn) and one
+retry; then the run waits (a step says queued) until a process is idle, and frees it.
+
+**Warm report**: `livePool.warm()` goes in the runner heartbeat's `warm`; the answer's
+`stop_warm` stops processes (`stopWhere`). The heartbeat's agents carry their active rooms, and
+`prune` stops a process whose room isn't among them.
+
+**Watch link**: `client.WatchURL()` is `<origin>/#/t/<id>/observer` when the origin isn't
+loopback; the run heartbeat sends it as `watch_url` as soon as the turn starts, and `""` when the
+terminal closes.
+
+**Tests**: `runtimehost/belfry_test.go` against `belfry/belfrytest` (a fake local tier that runs
+each terminal's argv as a process and ends it as Belfry does): the create body, description,
+watch link, each 429 scope and an unknown one, the create rate, 503, SIGHUP idle and busy, the
+fallback. `runner/live_belfry_test.go`: the claim's description, the watch link and warm
+report, the owner's stop, stop and retry, queued, closed. The real Belfry:
+`AGORA_RUNNER_SMOKE=1 AGORA_BELFRY_SMOKE=1 go test ./internal/kolo/runner -run TestSmokeLiveBelfry`
+(`AGORA_BELFRY_CLI=<belfry CLI>` logs its `list`, `info` and `output`).
+
 ## Left after 0173
 
 - Sharing one Codex or OpenCode server across sessions (`SharedProcess`; 0168's E4).
-- Re-adopting a running host after a kolo update (now: clean stop with resume).
+- Re-adopting a running host after a kolo update (now: clean stop with resume, also with
+  Belfry terminals after 0179).
 - Agora's "waiting: agent busy" status still counts any running run of the agent, not per
   room.
 - An agent granted Tart (0148) keeps one-shot runs: the VM gateway is per run and its
   address is in the CLI's environment, which a live process fixes at its start.
-- Showing the host's view in a terminal (0179); reporting warm processes to Agora (0180).
+- Showing the host's view in a terminal (done in 0179); reporting warm processes to Agora
+  (done in 0180).

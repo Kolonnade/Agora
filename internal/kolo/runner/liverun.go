@@ -51,6 +51,11 @@ type liveProc struct {
 	mcp      *liveMCP
 	stateDir string
 	started  time.Time
+	scope    string // queue or review
+	// term is the host's Belfry terminal (0179), nil for a child; desc
+	// the description it was created with, which a task is added to.
+	term     LiveTerminal
+	baseDesc string
 
 	untrusted atomic.Bool
 
@@ -63,8 +68,14 @@ type liveProc struct {
 	lastSeq  int64
 	task     string
 	stopping bool
-	exited   chan struct{}
-	exitWhy  string
+	// closed: a person ended the process's terminal (0179); its turn
+	// ends as a stop, not a failure.
+	closed bool
+	// opening: just started for a run whose turn isn't sent yet; it
+	// counts as working, so freeing a terminal never takes it.
+	opening bool
+	exited  chan struct{}
+	exitWhy string
 }
 
 // liveTurnState is one run's turn in a process.
@@ -113,7 +124,45 @@ func (lp *livePool) remove(p *liveProc) {
 func (p *liveProc) idle() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.busy == nil && len(p.waiting) == 0
+	return p.busy == nil && len(p.waiting) == 0 && !p.opening
+}
+
+func (p *liveProc) isClosed() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.closed
+}
+
+// watchURL is the process's Belfry watch link ("" for none).
+func (p *liveProc) watchURL() string {
+	if p.term == nil {
+		return ""
+	}
+	return p.term.WatchURL()
+}
+
+// describe sets the terminal's description to its base and the task the
+// run works now (0179): "Agora · @elliot in #site · coder · 1a2b3c4d
+// Upload retries". In the background: Belfry being slow never holds a
+// turn.
+func (p *liveProc) describe(task, title string) {
+	if p.term == nil || p.baseDesc == "" {
+		return
+	}
+	text := p.baseDesc
+	if task != "" {
+		text += " · " + shortTask(task)
+		if t := strings.TrimSpace(title); t != "" {
+			text += " " + t
+		}
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := p.term.Describe(ctx, text); err != nil {
+			p.pool.r.logf("live %s: describing its terminal: %v", p.key, err)
+		}
+	}()
 }
 
 func (p *liveProc) alive() bool {
@@ -170,6 +219,23 @@ func (p *liveProc) stop(why string, grace time.Duration) {
 // MCP endpoint bound to the turn that is running.
 func (p *liveProc) demux() {
 	for ev := range p.host.Events() {
+		if ev.Kind == LiveClosing {
+			// A person ended its terminal: it stops at the turn boundary.
+			// No new turn goes to it, and its run ends as stopped.
+			p.mu.Lock()
+			p.closed, p.stopping = true, true
+			var runs []*Run
+			for _, t := range p.open {
+				runs = append(runs, t.run)
+			}
+			p.mu.Unlock()
+			p.pool.remove(p)
+			for _, run := range runs {
+				run.setWatch("")
+			}
+			p.pool.r.logf("live %s: %s; stopping at the turn boundary (the next run resumes the session)", p.key, orStr(ev.Err, "closed"))
+			continue
+		}
 		if ev.Kind == LiveExited {
 			p.mu.Lock()
 			p.exitWhy = strings.TrimSpace(fmt.Sprintf("exit %d %s", ev.ExitCode, ev.Err))
@@ -222,11 +288,18 @@ func (p *liveProc) demux() {
 	p.open = map[string]*liveTurnState{}
 	p.busy, p.waiting = nil, nil
 	why := orStr(p.exitWhy, "exited")
+	closed := p.closed
 	p.mu.Unlock()
+	if closed {
+		why = "stopped: its terminal was closed"
+	}
 	for id, t := range open {
 		p.mcp.Unbind(t.run)
 		t.events <- LiveEvent{Kind: LiveTurnEnd, TurnID: id, Status: "failed", Err: "the live runtime " + why}
 		close(t.done)
+	}
+	if closed && len(open) == 0 {
+		p.pool.r.logf("live %s: stopped, its terminal was closed (the next run resumes the session)", p.key)
 	}
 	p.mcp.Close()
 	p.pool.remove(p)
@@ -250,7 +323,7 @@ func (lp *livePool) janitor(ctx context.Context) {
 		}
 		for _, p := range lp.list() {
 			p.mu.Lock()
-			expired := p.busy == nil && len(p.waiting) == 0 && !p.stopping && time.Since(p.lastUsed) >= idle
+			expired := p.busy == nil && len(p.waiting) == 0 && !p.stopping && !p.opening && time.Since(p.lastUsed) >= idle
 			p.mu.Unlock()
 			if expired {
 				go p.stop(fmt.Sprintf("idle for %s", idle.Round(time.Second)), 10*time.Second)
@@ -291,6 +364,93 @@ func (lp *livePool) makeRoom() {
 	}
 }
 
+// stopLRUIdle stops the least recently used process with no turn running
+// or waiting (graceful: the session is saved), to free a terminal for a
+// refused create (0180). It reports whether it stopped one.
+func (lp *livePool) stopLRUIdle(why string) bool {
+	var idle []*liveProc
+	for _, p := range lp.list() {
+		p.mu.Lock()
+		ok := p.busy == nil && len(p.waiting) == 0 && !p.stopping && !p.opening
+		p.mu.Unlock()
+		if ok {
+			idle = append(idle, p)
+		}
+	}
+	if len(idle) == 0 {
+		return false
+	}
+	sort.Slice(idle, func(i, j int) bool {
+		idle[i].mu.Lock()
+		a := idle[i].lastUsed
+		idle[i].mu.Unlock()
+		idle[j].mu.Lock()
+		b := idle[j].lastUsed
+		idle[j].mu.Unlock()
+		return a.Before(b)
+	})
+	idle[0].stop(why, 10*time.Second)
+	return true
+}
+
+// anyIdle reports whether some process has no turn running or waiting.
+func (lp *livePool) anyIdle() bool {
+	for _, p := range lp.list() {
+		if p.idle() {
+			return true
+		}
+	}
+	return false
+}
+
+// stopWhere stops the processes match picks, at once (graceful): an
+// agent removed from a room, a retired room, the owner's Stop (0180).
+func (lp *livePool) stopWhere(why string, match func(p *liveProc) bool) int {
+	n := 0
+	for _, p := range lp.list() {
+		if match(p) {
+			n++
+			go p.stop(why, time.Minute)
+		}
+	}
+	return n
+}
+
+// WarmProc is one warm live process in the runner's heartbeat (0180), so
+// the agent's page shows where it is warm and its owner can stop one.
+type WarmProc struct {
+	AgentID  string    `json:"agent_id"`
+	RoomID   string    `json:"room_id"`
+	Scope    string    `json:"scope"`
+	Runtime  string    `json:"runtime"`
+	Since    time.Time `json:"since"`
+	LastUsed time.Time `json:"last_used"`
+	Busy     bool      `json:"busy"`
+	Terminal string    `json:"terminal,omitempty"`
+	WatchURL string    `json:"watch_url,omitempty"`
+}
+
+// warm lists the pool's processes for the heartbeat.
+func (lp *livePool) warm() []WarmProc {
+	out := []WarmProc{}
+	for _, p := range lp.list() {
+		p.mu.Lock()
+		w := WarmProc{AgentID: p.agentID, RoomID: p.room, Scope: p.scope, Runtime: p.rt, Since: p.started.UTC(), LastUsed: p.lastUsed.UTC(),
+			Busy: p.busy != nil || len(p.waiting) > 0}
+		stopping := p.stopping
+		p.mu.Unlock()
+		if stopping || w.AgentID == "" {
+			continue
+		}
+		if p.term != nil {
+			w.Terminal, w.WatchURL = p.term.TerminalID(), p.term.WatchURL()
+		}
+		out = append(out, w)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Since.Before(out[j].Since) })
+	return out
+}
+
 // stopIdle stops every idle process (a drain: the next worker resumes
 // their sessions); busy ones stop at their turn's end.
 func (lp *livePool) stopIdle(why string) {
@@ -315,11 +475,20 @@ func (lp *livePool) stopAll(why string, grace time.Duration) {
 }
 
 // prune stops the processes of agents this runner no longer serves
-// (disabled, deleted, moved to another runner).
-func (lp *livePool) prune(served map[string]bool) {
+// (disabled, deleted, moved to another runner), and, when rooms is set
+// (agent id to the ids and slugs of its active rooms), those of an agent
+// no longer in the process's room, or whose room was retired (0180).
+func (lp *livePool) prune(served map[string]bool, rooms map[string]map[string]bool) {
 	for _, p := range lp.list() {
-		if p.agentID != "" && !served[p.agentID] {
+		if p.agentID == "" {
+			continue
+		}
+		if !served[p.agentID] {
 			go p.stop("the agent is no longer served here (disabled, removed or moved)", time.Minute)
+			continue
+		}
+		if in, ok := rooms[p.agentID]; ok && p.room != "" && !in[p.room] {
+			go p.stop("the agent left the room, or the room was retired", time.Minute)
 		}
 	}
 }
@@ -475,6 +644,7 @@ func (r *Runner) executeLive(ctx context.Context, a *liveArgs) (Result, Prompt, 
 			p = nil
 		}
 	}
+	var lim limitWait
 	for attempt := 0; ; attempt++ {
 		cold := p == nil
 		bind, err := r.liveBinding(ctx, run, a.files)
@@ -486,6 +656,16 @@ func (r *Runner) executeLive(ctx context.Context, a *liveArgs) (Result, Prompt, 
 			p, err = r.openLive(ctx, a, key, prompt, sysHash, bind)
 			if err != nil {
 				bind.close()
+				var le *LiveLimitError
+				if errors.As(err, &le) && ctx.Err() == nil {
+					// Belfry refused a terminal (0180): free one or wait,
+					// then try again.
+					if werr := r.awaitTerminal(ctx, run, le, &lim); werr == nil {
+						attempt--
+						continue
+					}
+					return Result{}, prompt, a.resumed, fmt.Errorf("no terminal for the live runtime: %w", err)
+				}
 				if a.resumed && attempt == 0 && ctx.Err() == nil {
 					r.logf("run %s: resuming the session in a live process failed (%v); starting a new session", short(run.ID), err)
 					r.freshLive(a)
@@ -515,6 +695,58 @@ func (r *Runner) executeLive(ctx context.Context, a *liveArgs) (Result, Prompt, 
 		}
 		return res, prompt, a.resumed, err
 	}
+}
+
+// limitWait is what awaitTerminal has done for one run.
+type limitWait struct {
+	freed  bool // stopped an idle process since the last refusal
+	queued bool // told the room the run waits
+}
+
+// awaitTerminal handles a refused terminal (0180). The create rate: wait
+// as long as Belfry says. A terminal limit (any scope) or a full server:
+// stop kolo's least recently used idle process and try once more; when
+// every kolo process is working (or freeing one didn't help), the run
+// waits in kolo's queue, shown in its steps, until one is idle, then
+// frees it. Other apps' terminals are never touched. It returns nil to
+// try again, or the run's end.
+func (r *Runner) awaitTerminal(ctx context.Context, run *Run, le *LiveLimitError, w *limitWait) error {
+	if le.RetryAfter > 0 {
+		d := min(le.RetryAfter, time.Minute)
+		r.logf("run %s: %s; waiting %s", short(run.ID), le.Why, d.Round(time.Second))
+		if run.steps != nil {
+			run.steps.Push(Step{Text: fmt.Sprintf("Waiting %s for a terminal (Belfry's create rate)", d.Round(time.Second)), At: time.Now()})
+		}
+		if !sleep(ctx, d) {
+			return context.Cause(ctx)
+		}
+		return nil
+	}
+	if !w.freed && r.live.stopLRUIdle("freeing a terminal: "+le.Why) {
+		w.freed = true
+		r.logf("run %s: %s; stopped the least recently used idle live process, trying again", short(run.ID), le.Why)
+		return nil
+	}
+	if !w.queued {
+		w.queued = true
+		r.logf("run %s: queued: %s, and every live process of this runner is working", short(run.ID), le.Why)
+		if run.steps != nil {
+			run.steps.Push(Step{Text: "Queued: waiting for a free terminal on this computer (" + le.Why + "); every live session here is working", At: time.Now()})
+		}
+	}
+	// Until a process is idle (then free it), or 15 s (then ask again:
+	// another app may have ended one).
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		if r.live.anyIdle() {
+			break
+		}
+		if !sleep(ctx, time.Second) {
+			return context.Cause(ctx)
+		}
+	}
+	w.freed = false
+	return nil
 }
 
 // freshLive makes a run that was to resume start a fresh session instead.
@@ -595,8 +827,12 @@ func (r *Runner) openLive(ctx context.Context, a *liveArgs, key string, prompt P
 	// The process's bearer is its own secret, never the run token; the
 	// room is fixed for its life (the run id is not, so it isn't set).
 	env = append(env, TokenEnv+"="+m.secret, "AGORA_ROOM="+run.roomRef(), "NO_COLOR=1")
+	scope := strings.SplitN(a.roomKey, ":", 2)[0]
+	role := run.queueRole()
+	desc := liveDescription(run, role)
 	spec := LiveSpec{
-		Key: key, Name: "@" + run.Agent.Handle + " in #" + run.roomRef() + " (" + strings.SplitN(a.roomKey, ":", 2)[0] + ")",
+		Key: key, Name: "@" + run.Agent.Handle + " in #" + run.roomRef() + " (" + scope + ")",
+		Agent: run.Agent.Handle, Room: run.roomRef(), Proc: scope, Role: role, Description: desc,
 		Runtime: rt, Bin: a.bin, Home: r.Detector.home(),
 		WorkDir: a.ws.Dir, StartDir: run.startDir, Scratch: a.work, StateDir: stateDir, Deny: a.ws.Deny,
 		Sandbox: r.liveSandbox(run, rt, a.ws, stateDir, a.codexHome), Narrowed: run.isUntrusted(),
@@ -623,7 +859,10 @@ func (r *Runner) openLive(ctx context.Context, a *liveArgs, key string, prompt P
 	}
 	p := &liveProc{pool: r.live, key: key, agentID: run.Agent.ID, room: orStr(run.Room.ID, run.Room.Slug), rt: rt, fp: a.fp, loose: looseFingerprint(run),
 		profile: run.Agent.ActiveProfileID, sysHash: sysHash, host: host, mcp: m, stateDir: stateDir, started: time.Now(),
-		open: map[string]*liveTurnState{}, lastUsed: time.Now(), exited: make(chan struct{})}
+		open: map[string]*liveTurnState{}, lastUsed: time.Now(), exited: make(chan struct{}), scope: scope, opening: true}
+	if lt, ok := host.(LiveTerminal); ok && lt.TerminalID() != "" {
+		p.term, p.baseDesc = lt, desc
+	}
 	if a.resumed {
 		p.lastSeq = a.sess.LastSeq
 	}
@@ -643,8 +882,22 @@ func (r *Runner) openLive(ctx context.Context, a *liveArgs, key string, prompt P
 	if a.resumed {
 		how = "resuming session " + a.sess.SessionID
 	}
-	r.logf("run %s: started a live %s process for %s (%s, host pid %d)", short(run.ID), rt, key, how, host.Pid())
+	where := ""
+	if p.term != nil {
+		where = ", Belfry terminal " + p.term.TerminalID()
+	}
+	r.logf("run %s: started a live %s process for %s (%s, host pid %d%s)", short(run.ID), rt, key, how, host.Pid(), where)
 	return p, nil
+}
+
+// liveDescription is a live process's terminal description (0179), from
+// Agora's names: "Agora · @elliot in #site · coder".
+func liveDescription(run *Run, role string) string {
+	d := "Agora · @" + run.Agent.Handle + " in #" + run.roomRef()
+	if role != "" {
+		d += " · " + role
+	}
+	return d
 }
 
 // liveSandbox is the process's outer sandbox, built from the run as
@@ -670,6 +923,20 @@ func (r *Runner) liveTurn(ctx context.Context, p *liveProc, run *Run, text strin
 	}
 	run.setOnUntrusted(p.markUntrusted)
 	defer run.setOnUntrusted(nil)
+	if p.term != nil {
+		// The terminal says which task the run works, and follows its
+		// claims (0175); the room's Watch link points at it (0182).
+		title := ""
+		if run.Task != nil && run.Task.ID == run.currentTask() {
+			title = run.Task.Title
+		}
+		if id, t := run.currentTaskTitle(); id != "" {
+			p.describe(id, orStr(t, title))
+		}
+		run.setOnTask(p.describe)
+		defer run.setOnTask(nil)
+		run.setWatch(p.watchURL())
+	}
 
 	t := &liveTurnState{run: run, bind: bind, events: make(chan LiveEvent, 1024), done: make(chan struct{})}
 	p.mu.Lock()
@@ -678,6 +945,7 @@ func (r *Runner) liveTurn(ctx context.Context, p *liveProc, run *Run, text strin
 		bind.close()
 		return Result{}, errors.New("the live process is stopping")
 	}
+	p.opening = false
 	running := p.busy
 	steer := running != nil && p.host.Steers()
 	switch {
@@ -791,6 +1059,9 @@ func (r *Runner) followTurn(ctx context.Context, p *liveProc, run *Run, t *liveT
 				case "completed":
 					return Result{Text: ev.Text, SessionID: orStr(ev.SessionID, p.host.SessionID())}, nil
 				case "interrupted":
+					if p.isClosed() {
+						return Result{}, ErrLiveClosed
+					}
 					if !resent && sctx.Err() == nil && p.alive() {
 						// A turn held behind another one was dropped by its
 						// interrupt (Stop on the other run): send it again.
@@ -814,6 +1085,9 @@ func (r *Runner) followTurn(ctx context.Context, p *liveProc, run *Run, t *liveT
 					}
 					return Result{}, r.liveStopped(ctx, sctx, run)
 				default:
+					if p.isClosed() {
+						return Result{}, ErrLiveClosed
+					}
 					if cold && (!p.alive() || strings.Contains(ev.Err, "exited")) {
 						return Result{}, fmt.Errorf("%w: %s", errResumeFailed, orStr(ev.Err, "the process exited"))
 					}

@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
 )
 
 // Help is `kolo runtime-host`'s usage.
@@ -22,9 +21,15 @@ host streams the runtime's events back. Its stdout is a readable,
 redacted view of the session (the runner keeps it in the socket's folder
 as <key>.log).
 
+With Belfry (0179) the runner starts it in a Belfry terminal of its own,
+so its view is the terminal's output, which the owner can watch; typed
+input is ignored.
+
 It stops the runtime at its turn boundary and exits when the runner
-disconnects, or on SIGTERM or SIGHUP (closing its terminal); the session
-is saved and the next process resumes it. You don't run it yourself.`
+disconnects, or on SIGTERM or SIGHUP (a person closing its terminal: a
+running turn is interrupted at once, since Belfry ends the process two
+seconds later); the session is saved and the next process resumes it.
+You don't run it yourself.`
 
 // Main runs the host; it returns the exit code.
 func Main(args []string, stdout, stderr io.Writer) int {
@@ -60,8 +65,7 @@ func Run(sock string, stdout, stderr io.Writer) int {
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT)
 	go func() {
 		s := <-sig
-		h.view(fmt.Sprintf("■ %v: stopping at the turn boundary", s))
-		h.Stop(30 * time.Second)
+		h.Signalled(s == syscall.SIGHUP, s.String())
 		ln.Close()
 	}()
 	if err := h.Serve(ln); err != nil {

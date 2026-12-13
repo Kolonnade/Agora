@@ -19,7 +19,8 @@ type client struct {
 	conn   net.Conn
 	events chan runner.LiveEvent
 	pid    int
-	stop   func() // after the host has gone (reap, remove the socket)
+	stop   func()    // after the host has gone (reap, remove the socket)
+	term   *terminal // its Belfry terminal (0179), nil for a child
 
 	wmu     sync.Mutex
 	mu      sync.Mutex

@@ -1,0 +1,287 @@
+package runtimehost
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Kolonnade/Agora/internal/kolo/belfry"
+	"github.com/Kolonnade/Agora/internal/kolo/belfry/belfrytest"
+	"github.com/Kolonnade/Agora/internal/kolo/runner"
+)
+
+// belfryManager is a Manager whose hosts run in the fake Belfry's
+// terminals (as processes: this test binary).
+func belfryManager(t *testing.T, f *belfrytest.Fake) *Manager {
+	m := testManager(t, false)
+	m.Belfry = belfry.New(f.Socket)
+	m.WatchOrigin = f.Origin
+	return m
+}
+
+func belfrySpec(t *testing.T) runner.LiveSpec {
+	spec := testSpec(t, "ag1/queue:r1")
+	spec.Agent, spec.Room, spec.Proc, spec.Role = "elliot", "studio", "queue", "coder"
+	spec.Description = "Agora · @elliot in #studio\x1b[31m · coder\n"
+	return spec
+}
+
+// TestBelfryHost (0179): the host runs in a Belfry terminal created with
+// kolo's argv, client, purpose, policy, tags, labels, display name and
+// description; its view is the terminal's output; the description
+// follows a claim; the watch link is the web origin's observer link.
+func TestBelfryHost(t *testing.T) {
+	f := belfrytest.New(t)
+	f.Origin = "https://mac.tail1234.ts.net:8443"
+	m := belfryManager(t, f)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	h, err := m.Open(ctx, belfrySpec(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	terms := f.Terminals()
+	if len(terms) != 1 {
+		t.Fatalf("%d terminals, want 1", len(terms))
+	}
+	term := terms[0]
+	req := term.Request
+	argv := req["arguments"].([]any)
+	if len(argv) < 3 || argv[len(argv)-2] != "--socket" || !strings.HasPrefix(argv[len(argv)-1].(string), m.Dir+"/") {
+		t.Errorf("argv %v: want … --socket <hosts>/…", argv)
+	}
+	want := map[string]any{"purpose": "agent", "controllerPolicy": "creatorOnly", "kind": "terminal", "displayName": "claude @elliot",
+		"description": "Agora · @elliot in #studio [31m · coder", "workingDirectory": m.Dir}
+	for k, v := range want {
+		if req[k] != v {
+			t.Errorf("create %s = %q, want %q", k, req[k], v)
+		}
+	}
+	if term.Client != "kolo" {
+		t.Errorf("Belfry-Client %q, want kolo", term.Client)
+	}
+	if s := req["exportSecrets"].([]any); len(s) != 0 {
+		t.Errorf("exportSecrets %v: no Belfry secret should enter the host", s)
+	}
+	var tags []string
+	for _, x := range req["tags"].([]any) {
+		tags = append(tags, x.(string))
+	}
+	if !slices.Equal(tags, []string{"agora", "agent.claude"}) {
+		t.Errorf("tags %v", tags)
+	}
+	labels := req["labels"].(map[string]any)
+	for k, v := range map[string]string{"agora.agent": "elliot", "agora.room": "studio", "agora.proc": "queue", "runtime": "claude"} {
+		if labels[k] != v {
+			t.Errorf("label %s = %v, want %s", k, labels[k], v)
+		}
+	}
+	env := req["environment"].(map[string]any)
+	if env[hostEnv] != "1" {
+		t.Error("the host's environment lacks the manager's Env")
+	}
+
+	end := turn(t, h, "turn-1", "Say hello")
+	if end.Status != "completed" {
+		t.Fatalf("turn: %+v", end)
+	}
+	lt, ok := h.(runner.LiveTerminal)
+	if !ok || lt.TerminalID() != term.ID {
+		t.Fatalf("not a LiveTerminal for %s", term.ID)
+	}
+	if got, want := lt.WatchURL(), "https://mac.tail1234.ts.net:8443/#/t/"+term.ID+"/observer"; got != want {
+		t.Errorf("watch %q, want %q", got, want)
+	}
+	if err := lt.Describe(ctx, "Agora · @elliot in #studio · coder · 1a2b3c4d Upload\tretries"); err != nil {
+		t.Fatal(err)
+	}
+	// The same text again sends nothing.
+	_ = lt.Describe(ctx, "Agora · @elliot in #studio · coder · 1a2b3c4d Upload retries")
+	if d := term.Descriptions(); !slices.Equal(d, []string{"Agora · @elliot in #studio · coder · 1a2b3c4d Upload retries"}) {
+		t.Errorf("descriptions %q", d)
+	}
+	out := term.Output()
+	for _, w := range []string{"@elliot in #studio (queue): claude", "▶ turn turn-1 (started)", "■ turn turn-1 completed"} {
+		if !strings.Contains(out, w) {
+			t.Errorf("view lacks %q:\n%s", w, out)
+		}
+	}
+	sctx, scancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer scancel()
+	if err := h.Stop(sctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-term.Done():
+	case <-time.After(15 * time.Second):
+		t.Fatal("the terminal's host did not exit after Stop")
+	}
+	if term.Code() != 0 {
+		t.Errorf("host exit %d", term.Code())
+	}
+}
+
+// TestBelfryWatchLocalOnly: a local-only Belfry (a loopback origin) gives
+// no watch link; Agora links only to tailnet hosts.
+func TestBelfryWatchLocalOnly(t *testing.T) {
+	for origin, want := range map[string]string{
+		"http://localhost:7631":          "",
+		"http://127.0.0.1:7631":          "",
+		"":                               "",
+		"https://mac.tail1.ts.net:8443/": "https://mac.tail1.ts.net:8443/#/t/abc/observer",
+		"https://mac:8443":               "https://mac:8443/#/t/abc/observer",
+		"javascript:alert(1)":            "",
+	} {
+		if got := belfry.WatchURL(origin, "abc"); got != want {
+			t.Errorf("WatchURL(%q) = %q, want %q", origin, got, want)
+		}
+	}
+}
+
+// TestBelfryLimits (0180): a full usage or a spent create rate is
+// refused before any create; 429 of every scope (and an unknown one) and
+// 503 come back as runner.LiveLimitError, the create rate with its wait.
+func TestBelfryLimits(t *testing.T) {
+	f := belfrytest.New(t)
+	m := belfryManager(t, f)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	open := func() error {
+		h, err := m.Open(ctx, belfrySpec(t))
+		if err == nil {
+			_ = h.Stop(ctx)
+		}
+		return err
+	}
+	limit := func(err error) *runner.LiveLimitError {
+		t.Helper()
+		var le *runner.LiveLimitError
+		if !errors.As(err, &le) {
+			t.Fatalf("got %v, want a LiveLimitError", err)
+		}
+		return le
+	}
+
+	f.Usage = map[string]any{"active": 16, "activeLimit": 32, "agentActive": 16, "agentLimit": 16, "createsRemaining": 3, "server": map[string]any{"active": 20, "limit": 128}}
+	if le := limit(open()); le.RetryAfter != 0 || !strings.Contains(le.Why, "16 of 16") {
+		t.Errorf("full: %+v", le)
+	}
+	f.Usage = map[string]any{"active": 1, "activeLimit": 32, "agentActive": 1, "agentLimit": 16, "createsRemaining": 0, "refillSeconds": 7, "server": map[string]any{"active": 2, "limit": 128}}
+	if le := limit(open()); le.RetryAfter != 7*time.Second {
+		t.Errorf("rate: %+v", le)
+	}
+	if f.Creates() != 0 {
+		t.Fatalf("%d creates sent past a full usage", f.Creates())
+	}
+	f.Usage = nil
+	for _, scope := range []string{"device", "agent", "server", "client", "memory-pressure-v9"} {
+		f.Refuse(belfrytest.Refusal{Status: 429, Body: `{"error":"terminal limit reached","limit":16,"active":16,"scope":"` + scope + `","usage":{}}`})
+		le := limit(open())
+		if le.RetryAfter != 0 || !strings.Contains(le.Why, "terminal limit reached") || !strings.Contains(le.Why, scope) {
+			t.Errorf("429 %s: %+v", scope, le)
+		}
+	}
+	f.Refuse(belfrytest.Refusal{Status: 429, Body: `{"error":"create rate limit","retryAfterSeconds":4,"usage":{}}`})
+	if le := limit(open()); le.RetryAfter != 4*time.Second {
+		t.Errorf("429 rate: %+v", le)
+	}
+	f.Refuse(belfrytest.Refusal{Status: 503, Body: `{"error":"server at capacity"}`})
+	if le := limit(open()); le.RetryAfter != 0 || !strings.Contains(le.Why, "server at capacity") {
+		t.Errorf("503: %+v", le)
+	}
+	// And then it creates.
+	if err := open(); err != nil {
+		t.Fatalf("after the refusals: %v", err)
+	}
+}
+
+// TestBelfrySIGHUP (0179): a person ending the terminal (SIGHUP, then
+// TERM and KILL two seconds apart) stops the host: idle, it exits at
+// once; in a turn, the turn is interrupted at once and the session kept.
+// The runner hears "closing" first, so it can treat the end as a stop.
+func TestBelfrySIGHUP(t *testing.T) {
+	for _, busy := range []bool{false, true} {
+		name := "idle"
+		if busy {
+			name = "busy"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := belfrytest.New(t)
+			// Belfry sends SIGTERM 2 s after the hangup; here 5 s, so a
+			// race-enabled binary's slower exit still comes before it.
+			f.Grace = 5 * time.Second
+			m := belfryManager(t, f)
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			h, err := m.Open(ctx, belfrySpec(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			sid := h.SessionID()
+			term := f.Terminals()[0]
+			if busy {
+				if d, err := h.Send(ctx, "turn-1", "count from 1 to 2000"); err != nil || d != runner.LiveStarted {
+					t.Fatalf("send: %v %v", d, err)
+				}
+				time.Sleep(300 * time.Millisecond)
+			}
+			start := time.Now()
+			f.End(term.ID)
+			var kinds []string
+			var turnEnd runner.LiveEvent
+			for ev := range h.Events() {
+				kinds = append(kinds, ev.Kind)
+				if ev.Kind == runner.LiveTurnEnd {
+					turnEnd = ev
+				}
+			}
+			select {
+			case <-term.Done():
+			case <-time.After(10 * time.Second):
+				t.Fatal("the host did not exit")
+			}
+			took := time.Since(start)
+			if len(kinds) == 0 || kinds[0] != runner.LiveClosing && !(busy && slices.Contains(kinds, runner.LiveClosing)) {
+				t.Errorf("events %v: want closing first", kinds)
+			}
+			if !slices.Contains(kinds, runner.LiveClosing) {
+				t.Errorf("events %v: no closing", kinds)
+			}
+			if busy && turnEnd.Status != "interrupted" {
+				t.Errorf("the running turn ended %q, want interrupted (%v)", turnEnd.Status, kinds)
+			}
+			// Before the SIGTERM: the host stopped on the hangup.
+			if took > f.Grace || term.Code() != 0 {
+				t.Errorf("exited with %d after %s: want 0 before the SIGTERM\n%s", term.Code(), took, term.Output())
+			}
+			if h.SessionID() != sid {
+				t.Errorf("session %q changed from %q", h.SessionID(), sid)
+			}
+			if out := term.Output(); !strings.Contains(out, "its terminal was closed") {
+				t.Errorf("view lacks the close:\n%s", out)
+			}
+		})
+	}
+}
+
+// TestNoBelfryIsChild: without Belfry the host is the runner's child, as
+// in 0173 (its view in <dir>/<key>.log), and has no terminal.
+func TestNoBelfryIsChild(t *testing.T) {
+	m := testManager(t, false)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	h, err := m.Open(ctx, testSpec(t, "ag1/queue:r1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Stop(ctx)
+	if lt, ok := h.(runner.LiveTerminal); ok && (lt.TerminalID() != "" || lt.WatchURL() != "") {
+		t.Errorf("a child host has terminal %q", lt.TerminalID())
+	}
+	if lt, ok := h.(runner.LiveTerminal); ok && lt.Describe(ctx, "x") != nil {
+		t.Error("Describe on a child should do nothing")
+	}
+}

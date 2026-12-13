@@ -28,6 +28,7 @@ const helpRunner = `usage: kolo runner [--profile name] [--name NAME] [--notes T
                    [--budget 60m] [--agent-budget HANDLE=DURATION ...] [--stall 15m] [--timeout 3h]
                    [--queue-budget 2h] [--queue-timeout 6h] [--drain-timeout DURATION] [--dir DIR]
                    [--live-runtimes] [--live-idle 15m] [--warm-cap 12]
+                   [--belfry auto|off] [--belfry-socket PATH]
                    [--runtime claude,codex,opencode]
                    [--session-turns 20] [--session-chars 200000] [--session-context 100000]
                    [--file-limit 25] [--files-limit 100] [--task-files-limit 500]
@@ -111,6 +112,20 @@ needed, when its agent's instructions, profile or rights change, and with
 the worker (a reload stops them at their turn's end; the next worker
 resumes their sessions). With it on, an agent can work in several rooms
 at once. Lead wakes and room chat stay one-shot runs.
+
+Belfry terminals (--belfry auto, the default; 0179, 0180). With live
+runtimes on and this Mac's Belfry found (--belfry-socket, else
+$BELFRY_SOCKET, else Belfry's, then Belfry Beta's local-tier socket), each
+process runs in a Belfry terminal of its own (client kolo, tags agora and
+agent.<runtime>, a description such as "Agora · @elliot in #site · coder"
+that follows its task), whose output is the session's view; you can watch
+it in Belfry, Batty or Belfry's web UI, and the room's Watch link points
+there when the web UI is on your tailnet. Closing the terminal stops it at
+once with the session saved: the run ends cancelled, the next one resumes.
+Within Belfry's terminal limits, a refusal stops the least recently used
+idle process and tries again; when all are working the run waits. The
+agent's page lists where it is warm, with Stop. --belfry off, or no
+Belfry, runs each process as the runner's child.
 
 Time. An agent is told it has --budget (default 60m; --agent-budget
 elliot=20m for one agent, e.g. a chat agent) for a run, and to call
@@ -306,6 +321,7 @@ type runnerOpts struct {
 	live                                        *bool
 	liveIdle                                    *string
 	warmCap                                     *int
+	belfryMode, belfrySocket                    *string
 	toolProfile                                 *string
 	rts, envs, passEnv, agentEnv, agentSecret   list
 	wsFor, wsDeny, wsAllow                      list
@@ -347,6 +363,8 @@ func newRunnerFlags() (*flags, *runnerOpts) {
 	o.live = f.Bool("live-runtimes", false, "run coders' queue runs and reviewers' runs as turns of a long-lived CLI process per agent and room (0173)")
 	o.liveIdle = f.String("live-idle", "15m", "stop a live runtime process after this long with no turn")
 	o.warmCap = f.Int("warm-cap", runner.DefaultWarmCap, "most live runtime processes kept warm at once")
+	o.belfryMode = f.String("belfry", "auto", "with --live-runtimes: auto runs each live process in a Belfry terminal when this Mac's Belfry is found (0179); off runs it as the runner's child")
+	o.belfrySocket = f.String("belfry-socket", "", "Belfry's local-tier socket (default: $BELFRY_SOCKET, then Belfry's, then Belfry Beta's)")
 	o.drainTimeout = f.String("drain-timeout", "", "on reload, stop the old worker's runs still going after this long (default: the longer of --timeout and --queue-timeout)")
 	o.sessTurns = f.Int("session-turns", runner.DefaultSessionTurns, "start a fresh CLI session for an agent in a room after this many turns (0: never)")
 	o.sessContext = f.Int("session-context", runner.DefaultSessionContext, "start a fresh CLI session once one ends a run holding this many tokens of context (Claude Code; 0: never)")
@@ -461,6 +479,9 @@ func (o *runnerOpts) check() error {
 	}
 	if *o.warmCap < 1 {
 		return usagef("--warm-cap must be at least 1")
+	}
+	if m := *o.belfryMode; m != "auto" && m != "off" {
+		return usagef("--belfry %q: auto or off", m)
 	}
 	o.budgetFor = map[string]time.Duration{}
 	for _, kv := range o.agentBudget {
@@ -780,7 +801,11 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 				return err
 			}
 		}
-		r.Live = &runtimehost.Manager{Dir: runtimehost.SocketDir(hd), Logf: r.Logf}
+		m := &runtimehost.Manager{Dir: runtimehost.SocketDir(hd), Logf: r.Logf}
+		if *o.belfryMode != "off" {
+			useBelfry(context.Background(), m, *o.belfrySocket, r.Logf)
+		}
+		r.Live = m
 	}
 	// Schedules (0126): keep this computer's OS jobs in step with Agora.
 	r.OnSchedules = a.scheduleSyncer(c)

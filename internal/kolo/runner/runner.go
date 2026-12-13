@@ -251,6 +251,7 @@ type Runner struct {
 	legacyKinds       bool   // the server refused the heartbeat's kinds (before 0050)
 	legacyEnv         bool   // the server refused the heartbeat's environment and notes (before 0067)
 	legacyHash        bool   // the server refused the heartbeat's runtimes_hash (before 0118)
+	legacyWarm        bool   // the server refused the heartbeat's warm report (before 0180)
 	sentRuntimes      string // hash of the runtimes report the server last stored (0118)
 	legacySteps       bool   // the server has no /runner/runs/{id}/steps endpoint (before 0101)
 	// streamTap, when set (tests), sees every line of the CLI's stdout.
@@ -818,7 +819,19 @@ func (r *Runner) heartbeat(ctx context.Context) error {
 		Agents []struct {
 			ID     string `json:"id"`
 			Handle string `json:"handle"`
+			// Rooms are its active rooms: a live process in another stops
+			// (0180). Nil from servers that leave them out.
+			Rooms *[]struct {
+				ID   string `json:"id"`
+				Slug string `json:"slug"`
+			} `json:"rooms"`
 		} `json:"agents"`
+		// StopWarm: the owner stopped these warm processes on the
+		// agent's page (0180).
+		StopWarm []struct {
+			AgentID string `json:"agent_id"`
+			RoomID  string `json:"room_id"`
+		} `json:"stop_warm"`
 		// PinnedElsewhere is queued work this runner doesn't take: its
 		// task's worktree is on another of the owner's runners (0055),
 		// or its agent is pinned to another runner (0067).
@@ -858,6 +871,13 @@ func (r *Runner) heartbeat(ctx context.Context) error {
 		body["concurrency"] = r.Concurrency
 		body["workers"] = r.heartbeatWorkers()
 	}
+	r.mu.Lock()
+	pool, legacyWarm := r.live, r.legacyWarm
+	r.mu.Unlock()
+	if pool != nil && !legacyWarm {
+		// Its warm live processes, for the agent's page (0180).
+		body["warm"] = pool.warm()
+	}
 	// The claim kinds it takes, so Agora knows whether this runner runs
 	// pipeline jobs (0050).
 	if kinds := r.claimKinds(); !legacyKinds && kinds != nil {
@@ -883,8 +903,13 @@ func (r *Runner) heartbeat(ctx context.Context) error {
 		_, hasHash := body["runtimes_hash"]
 		_, hasEnv := body["environment"]
 		_, hasKinds := body["kinds"]
+		_, hasWarm := body["warm"]
 		r.mu.Lock()
 		switch {
+		case hasWarm && named("warm"):
+			// Before 0180: no warm report.
+			r.legacyWarm = true
+			delete(body, "warm")
 		case hasHash && named("runtimes_hash"):
 			// Before 0118: send the full runtimes report every time.
 			r.legacyHash = true
@@ -957,12 +982,29 @@ func (r *Runner) heartbeat(ctx context.Context) error {
 	r.mu.Unlock()
 	if r.live != nil {
 		served, ids := map[string]bool{}, true
+		rooms := map[string]map[string]bool{}
 		for _, a := range out.Agents {
 			served[a.ID] = true
 			ids = ids && a.ID != ""
+			if a.Rooms != nil {
+				in := map[string]bool{}
+				for _, rm := range *a.Rooms {
+					in[rm.ID], in[rm.Slug] = true, true
+				}
+				rooms[a.ID] = in
+			}
 		}
 		if ids {
-			r.live.prune(served)
+			r.live.prune(served, rooms)
+		}
+		for _, st := range out.StopWarm {
+			if st.AgentID == "" {
+				continue
+			}
+			n := r.live.stopWhere("its owner stopped it in Agora", func(p *liveProc) bool {
+				return p.agentID == st.AgentID && (st.RoomID == "" || p.room == st.RoomID)
+			})
+			r.logf("Agora: the owner stopped %d warm process(es) of agent %s", n, short(st.AgentID))
 		}
 	}
 	r.logPinned(out.PinnedElsewhere)
@@ -1130,6 +1172,10 @@ func (r *Runner) Handle(ctx context.Context, run *Run) {
 	// Keep the lease alive from the moment of the claim, and tell Agora
 	// the run's budget (for report_progress's answers).
 	hbDone := make(chan struct{})
+	kick := make(chan struct{}, 1)
+	run.curMu.Lock()
+	run.watchKick = kick
+	run.curMu.Unlock()
 	go func() {
 		defer close(hbDone)
 		every := r.every()
@@ -1143,14 +1189,33 @@ func (r *Runner) Handle(ctx context.Context, run *Run) {
 			case <-rctx.Done():
 				return
 			case <-t.C:
+			case <-kick:
+				// The run's watch link changed (0182): send it now.
+			}
+			{
 				hctx, hc := context.WithTimeout(rctx, 20*time.Second)
 				var hb struct {
 					ProgressAt    *time.Time `json:"progress_at"`
 					ProgressDoing string     `json:"progress_doing"`
+					WatchURLError string     `json:"watch_url_error"`
 				}
-				_, err := r.Client.JSON(hctx, "POST", "/api/v1/runner/runs/"+client.Esc(run.ID)+"/heartbeat",
-					map[string]any{"budget_seconds": int(run.budget.Seconds())}, &hb)
+				body := map[string]any{"budget_seconds": int(run.budget.Seconds())}
+				watch, sendWatch := run.watchToSend()
+				if sendWatch {
+					body["watch_url"] = watch
+				}
+				_, err := r.Client.JSON(hctx, "POST", "/api/v1/runner/runs/"+client.Esc(run.ID)+"/heartbeat", body, &hb)
 				hc()
+				if err != nil && sendWatch && client.IsStatus(err, http.StatusBadRequest) && strings.Contains(err.Error(), "watch_url") {
+					// An Agora before 0182: no watch links.
+					run.watchSentAs(watch)
+					err = nil
+				} else if err == nil && sendWatch {
+					run.watchSentAs(watch)
+					if hb.WatchURLError != "" {
+						r.logf("%s: Agora refused the watch link: %s", tag, hb.WatchURLError)
+					}
+				}
 				if err == nil && hb.ProgressAt != nil {
 					run.live.serverReport(*hb.ProgressAt, hb.ProgressDoing)
 				}
@@ -1214,6 +1279,13 @@ func (r *Runner) Handle(ctx context.Context, run *Run) {
 	if cancelledByAgora {
 		r.logf("%s: stopped after %s (cancelled)", tag, time.Since(start).Round(time.Second))
 		r.reportCancelledUsage(context.WithoutCancel(ctx), run, tag)
+		return
+	}
+	if errors.Is(err, ErrLiveClosed) {
+		// A person closed its live process's terminal (0179): a stop,
+		// not a failure. The next run resumes the saved session.
+		r.logf("%s: stopped after %s (%v)", tag, time.Since(start).Round(time.Second), err)
+		r.finishStopped(context.WithoutCancel(ctx), run, tag)
 		return
 	}
 	if err != nil && ctx.Err() != nil {
@@ -1870,6 +1942,24 @@ func (r *Runner) runCLI(ctx context.Context, inv *Invocation, env []string, run 
 		err = context.DeadlineExceeded
 	}
 	return out.Bytes(), string(errTail.b), liveUsage, err
+}
+
+// finishStopped finishes a run kolo stopped on a person's word (its
+// terminal closed, 0179) as cancelled, with what it used.
+func (r *Runner) finishStopped(ctx context.Context, run *Run, tag string) {
+	u := run.usage
+	body := map[string]any{"status": "cancelled"}
+	if u != nil {
+		if u.CostKind == "" {
+			u.CostKind = CostUnknown
+		}
+		body["usage"] = u
+	}
+	fctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if _, err := r.Client.JSON(fctx, "POST", "/api/v1/runner/runs/"+client.Esc(run.ID)+"/finish", body, nil); err != nil {
+		r.logf("%s: finishing the stopped run: %v", tag, err)
+	}
 }
 
 // reportCancelledUsage sends any partial usage collected before the CLI

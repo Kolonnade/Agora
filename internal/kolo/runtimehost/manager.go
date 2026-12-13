@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/Kolonnade/Agora/internal/kolo/belfry"
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
 	"github.com/Kolonnade/Agora/internal/kolo/runner/runtime"
 )
@@ -20,8 +21,10 @@ import (
 // Manager starts runtime hosts for the runner (runner.LiveHosts). Each
 // host is `kolo runtime-host --socket <Dir>/<key>-<n>.sock`, a child of
 // the runner worker, with its view (stdout and stderr) in
-// <Dir>/<key>.log. With InProcess the host runs in a goroutine of the
-// runner instead, over the same socket and protocol (tests).
+// <Dir>/<key>.log. With Belfry set (0179), the host runs in a Belfry
+// terminal of its own instead, whose output is the view. With InProcess
+// the host runs in a goroutine of the runner, over the same socket and
+// protocol (tests).
 type Manager struct {
 	// Exe is kolo's executable (default os.Executable()), Args what comes
 	// before --socket (default ["runtime-host"]), Env more environment
@@ -40,6 +43,12 @@ type Manager struct {
 	Adapters map[string]string
 	Bins     map[string]string
 	Logf     func(format string, args ...any)
+
+	// Belfry, when set, is the Mac's Belfry local tier: each host runs in
+	// a Belfry terminal (0179). WatchOrigin is Belfry's web UI origin,
+	// for watch links ("" for none).
+	Belfry      *belfry.Client
+	WatchOrigin string
 }
 
 func (m *Manager) logf(format string, args ...any) {
@@ -85,13 +94,31 @@ func (m *Manager) Open(ctx context.Context, spec runner.LiveSpec) (runner.LiveHo
 	if len(sock) > 100 {
 		return nil, fmt.Errorf("runtime host: socket path %s is too long for a Unix socket", sock)
 	}
-	view, err := os.OpenFile(filepath.Join(m.Dir, name+".log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	if err != nil {
-		return nil, err
+	var view *os.File
+	if m.Belfry == nil || m.InProcess {
+		v, err := os.OpenFile(filepath.Join(m.Dir, name+".log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		if err != nil {
+			return nil, err
+		}
+		view = v
 	}
-	cleanup := func() { view.Close(); os.Remove(sock) }
+	cleanup := func() {
+		if view != nil {
+			view.Close()
+		}
+		os.Remove(sock)
+	}
 	var wait func()
-	if m.InProcess {
+	var term *terminal
+	if m.Belfry != nil && !m.InProcess {
+		t, err := m.openTerminal(ctx, spec, sock)
+		if err != nil {
+			cleanup()
+			return nil, err
+		}
+		term = t
+		wait = t.wait
+	} else if m.InProcess {
 		ln, err := listen(sock)
 		if err != nil {
 			cleanup()
@@ -108,6 +135,7 @@ func (m *Manager) Open(ctx context.Context, spec runner.LiveSpec) (runner.LiveHo
 		}()
 		wait = func() { <-done }
 	} else {
+		var err error
 		exe := m.Exe
 		if exe == "" {
 			if exe, err = os.Executable(); err != nil {
@@ -161,10 +189,14 @@ func (m *Manager) Open(ctx context.Context, spec runner.LiveSpec) (runner.LiveHo
 	}
 	c, err := dial(ctx, sock)
 	if err != nil {
+		if term != nil {
+			term.close()
+		}
 		cleanup()
 		return nil, fmt.Errorf("runtime host: %w", err)
 	}
 	c.stop = func() { wait(); cleanup() }
+	c.term = term
 	if err := c.start(ctx, spec, m.adapter(spec.Runtime)); err != nil {
 		c.conn.Close()
 		<-c.gone

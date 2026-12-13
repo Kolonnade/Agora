@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -53,6 +54,34 @@ type LiveHost interface {
 	Pid() int
 }
 
+// LiveTerminal is a LiveHost that runs in a Belfry terminal (0179): the
+// owner can watch it, and its description follows the run's task.
+type LiveTerminal interface {
+	// TerminalID is the Belfry terminal's id.
+	TerminalID() string
+	// WatchURL is the Belfry web UI's observer link for it ("" when
+	// Belfry has no web UI).
+	WatchURL() string
+	// Describe sets the terminal's description (one line, made valid).
+	Describe(ctx context.Context, text string) error
+}
+
+// LiveLimitError: a host could not start because a limit refused it
+// (0180): Belfry's terminal limits (a 429 of any scope, or 503), or its
+// usage said a create would be refused. RetryAfter is set for the create
+// rate: wait, then try again. Otherwise free a terminal and try again.
+type LiveLimitError struct {
+	Why        string
+	RetryAfter time.Duration
+}
+
+func (e *LiveLimitError) Error() string { return e.Why }
+
+// ErrLiveClosed: a person ended the live process's terminal (SIGHUP from
+// Belfry or Batty) during the run's turn. The host stopped at the turn
+// boundary with the session saved; the run ends as stopped, not failed.
+var ErrLiveClosed = errors.New("its terminal was closed: stopped with the session saved")
+
 // LiveDelivery is what Send did with a turn.
 type LiveDelivery string
 
@@ -70,6 +99,9 @@ const (
 	LiveTurnEnd   = "turn_end"
 	LiveCompacted = "compacted"
 	LiveExited    = "exited"
+	// LiveClosing: the host was told to stop by a signal (a person closed
+	// its terminal, 0179); it stops at the turn boundary and exits.
+	LiveClosing = "closing"
 )
 
 // LiveEvent is one event of a live runtime.
@@ -98,6 +130,16 @@ type LiveSpec struct {
 	// host's view.
 	Key  string `json:"key"`
 	Name string `json:"name"`
+
+	// What the process is for, from Agora's names, for its Belfry
+	// terminal's labels, display name and description (0179): the
+	// agent's handle, the room's slug, the scope (queue, review), the
+	// role (coder, reviewer) and the first description.
+	Agent       string `json:"agent,omitempty"`
+	Room        string `json:"room,omitempty"`
+	Proc        string `json:"proc,omitempty"`
+	Role        string `json:"role,omitempty"`
+	Description string `json:"description,omitempty"`
 
 	Runtime string `json:"runtime"`
 	Bin     string `json:"bin"`

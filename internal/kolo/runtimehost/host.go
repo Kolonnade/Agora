@@ -59,7 +59,7 @@ func (h *Host) view(line string) {
 	}
 	h.viewMu.Lock()
 	defer h.viewMu.Unlock()
-	fmt.Fprintf(h.Out, "%s %s\n", time.Now().Format("15:04:05"), line)
+	fmt.Fprintf(h.Out, "%s %s\n", time.Now().Format("15:04:05"), clean(line))
 }
 
 // Serve accepts the controller on ln and serves it until the runtime has
@@ -144,6 +144,38 @@ func (h *Host) controllerGone() {
 	}
 	_ = rt.Stop(ctx)
 	<-h.done
+}
+
+// Signalled stops the host for a signal (0179). The runner is told first
+// (a closing event), so it treats the end as a stop, not a failure. A
+// hangup is a person closing the host's terminal in Belfry or Batty,
+// which sends SIGTERM two seconds later and SIGKILL two after that: a
+// running turn is interrupted at once (its session is saved up to there)
+// and the runtime stopped within that time. Other signals wait up to 30
+// seconds for the turn's end.
+func (h *Host) Signalled(hangup bool, name string) {
+	why := "stopped by " + name
+	if hangup {
+		why = "its terminal was closed"
+	}
+	h.view("■ " + why + ": stopping at the turn boundary (the session is saved and resumes in the next process)")
+	h.send(Message{Op: OpEvent, Event: &runner.LiveEvent{Kind: runner.LiveClosing, Err: why}})
+	h.mu.Lock()
+	rt := h.rt
+	h.mu.Unlock()
+	if rt == nil {
+		return
+	}
+	grace := 30 * time.Second
+	if hangup {
+		grace = 1500 * time.Millisecond
+		if !rt.Idle() {
+			ictx, cancel := context.WithTimeout(context.Background(), time.Second)
+			_ = rt.Interrupt(ictx)
+			cancel()
+		}
+	}
+	h.Stop(grace)
 }
 
 // Stop stops the runtime (a signal to the host process: SIGTERM, or
@@ -377,6 +409,20 @@ func (h *Host) viewEvent(ev runner.LiveEvent) {
 	case runner.LiveExited:
 		h.view(fmt.Sprintf("● exited (code %d) %s", ev.ExitCode, firstLine(ev.Err, 200)))
 	}
+}
+
+// clean drops control characters (and the C1 range) from a view line:
+// model and tool output can't drive the viewer's terminal (0179).
+func clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\t' {
+			return ' '
+		}
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == '\u2028' || r == '\u2029' {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 func shortID(s string) string {

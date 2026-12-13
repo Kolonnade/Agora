@@ -187,6 +187,14 @@ type Run struct {
 	// onUntrusted is called once when the run is marked untrusted (a
 	// live run's process, 0173). Guarded by curMu.
 	onUntrusted func()
+	// onTask is called when the run claims the next task of its queue (a
+	// live run's terminal description, 0179). Guarded by curMu.
+	onTask func(id, title string)
+	// watchURL is the run's Belfry terminal in Belfry's web UI (0179,
+	// 0182), and watchSent what Agora has; watchKick asks the heartbeat
+	// to send it now. Guarded by curMu.
+	watchURL, watchSent string
+	watchKick           chan struct{}
 	// liveTurn: the run is a turn of a live runtime (0173).
 	liveTurn bool
 }
@@ -395,12 +403,60 @@ func (r *Run) currentTask() string {
 // tookTask records that the run claimed task id (title) from its queue.
 func (r *Run) tookTask(id, title string) {
 	r.curMu.Lock()
-	defer r.curMu.Unlock()
 	if id == "" || id == orStr(r.curTask, r.TaskID) {
+		r.curMu.Unlock()
 		return
 	}
 	r.curTask, r.curTitle = id, title
 	r.tasksTaken = append(r.tasksTaken, id)
+	f := r.onTask
+	r.curMu.Unlock()
+	if f != nil {
+		f(id, title)
+	}
+}
+
+// currentTaskTitle is the task the run works now and its title, when the
+// run claimed it ("" for the run's own task's title: see Run.Task).
+func (r *Run) currentTaskTitle() (string, string) {
+	r.curMu.Lock()
+	defer r.curMu.Unlock()
+	return orStr(r.curTask, r.TaskID), r.curTitle
+}
+
+func (r *Run) setOnTask(f func(id, title string)) {
+	r.curMu.Lock()
+	r.onTask = f
+	r.curMu.Unlock()
+}
+
+// setWatch sets the run's watch link and asks the heartbeat to send it
+// now (0182: "" clears it).
+func (r *Run) setWatch(u string) {
+	r.curMu.Lock()
+	changed := u != r.watchURL
+	r.watchURL = u
+	kick := r.watchKick
+	r.curMu.Unlock()
+	if changed && kick != nil {
+		select {
+		case kick <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// watchToSend is the watch link to send in this heartbeat, if it changed.
+func (r *Run) watchToSend() (string, bool) {
+	r.curMu.Lock()
+	defer r.curMu.Unlock()
+	return r.watchURL, r.watchURL != r.watchSent
+}
+
+func (r *Run) watchSentAs(u string) {
+	r.curMu.Lock()
+	r.watchSent = u
+	r.curMu.Unlock()
 }
 
 // markUntrusted and isUntrusted: the run has read third-party content (0138).
