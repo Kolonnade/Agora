@@ -208,9 +208,9 @@ understand and to enforce.)
 
 | | Claude Code | Codex | OpenCode |
 |---|---|---|---|
-| How | the `Agent` tool; `--agents <json>` defines subagents for one session (V: `claude --help`) | unverified: `codex agents` is a session browser, not subagents (V: `codex agents --help`) | its own agents and subagents (V: `opencode agent create\|list`); how a session starts one is unverified (A) |
-| Seen in the stream | `--forward-subagent-text` forwards subagent text and thinking (V: `claude --help`) | unverified | unverified |
-| Allowed by kolo today | no: chat and workspace allow-lists lack `Agent` (V: `runner/command.go:164-165`, `:273`, `:279`); full access allows everything | — | — |
+| How | the `Agent` tool; `--agents <json>` defines subagents for one session (V: `claude --help`) | not used by kolo: `codex agents` is a session browser (V: `codex agents --help`); `codex features list` (0.177.3) shows `multi_agent` (deprecated, on) and `multi_agent_v2` (stable, off), untested in `codex exec` (#0164) | the `task` tool starts its `general` or `explore` subagent as a child session (V: a real `opencode run`, 1.19.5, #0164) |
+| Seen in the stream | each subagent event carries `parent_tool_use_id`; `--forward-subagent-text` adds its text and thinking (V: a real run, 2.1.346, #0164) | — | only the parent's `task` call, when the subagent has finished; not the child's tool calls (V: a real run, #0164) |
+| Allowed by kolo | yes since #0164: `Agent` at chat and workspace access; full access allows everything | — | yes: OpenCode's defaults allow `task`, and kolo's permissions apply to the subagents (V: `opencode agent list` with kolo's config, #0164) |
 
 ## Resource limits
 

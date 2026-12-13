@@ -206,7 +206,11 @@ func claudeUsage(u *Usage, m map[string]json.RawMessage) {
 			u.ReasoningTokens = r.Usage.Details.Thinking
 		}
 		u.CostUSD = r.Cost
-		u.Turns = r.Turns
+		// Cost and token counts are the session's totals so far, but
+		// turns count from the last result: a run whose background
+		// subagents finish after its first answer prints a result for
+		// each turn that follows (0164).
+		u.Turns += r.Turns
 	}
 }
 
@@ -606,7 +610,7 @@ func PromptParts(r *Run, lastSeq int64, p Prompt) map[string]int {
 	}
 	out["instructions"] = len(strings.TrimSpace(r.Agent.Instructions))
 	out["team_instruction"] = size(func(b *strings.Builder) { writeTeamInstruction(b, r.TeamInstruction) })
-	out["task"] = size(func(b *strings.Builder) { writeTask(b, r.Task) })
+	out["task"] = size(func(b *strings.Builder) { writeTask(b, r.Task, r.Agent.Runtime, r.access()) })
 	out["pins"] = size(func(b *strings.Builder) { writePins(b, r.Pins) })
 	out["tasks"] = size(func(b *strings.Builder) { writeTasks(b, r.Tasks) })
 	out["trigger"] = size(func(b *strings.Builder) { writeMessage(b, r.Trigger) })

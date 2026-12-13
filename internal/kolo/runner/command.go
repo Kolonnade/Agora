@@ -159,10 +159,12 @@ type Result struct {
 }
 
 // Claude Code tools per access level. Skill runs the owner's installed
-// skills; a skill can only use the tools listed here.
+// skills; a skill can only use the tools listed here. Agent runs subagents
+// (0164): they run inside the same claude process, so the outer sandbox,
+// the proxy, the env scrub and these tool lists apply to them unchanged.
 var (
-	claudeChatTools      = []string{"Read", "Write", "Edit", "Glob", "Grep", "Skill"}
-	claudeWorkspaceTools = []string{"Read", "Write", "Edit", "Glob", "Grep", "Bash", "WebFetch", "WebSearch", "Skill"}
+	claudeChatTools      = []string{"Read", "Write", "Edit", "Glob", "Grep", "Skill", "Agent"}
+	claudeWorkspaceTools = []string{"Read", "Write", "Edit", "Glob", "Grep", "Bash", "WebFetch", "WebSearch", "Skill", "Agent"}
 )
 
 // claudeSkillsPlugin is the name of the plugin that carries the owner's
@@ -235,7 +237,10 @@ func buildClaude(bin string, j *Job) (*Invocation, error) {
 	inv := &Invocation{Bin: bin, Dir: j.start()}
 	// stream-json (which needs --verbose with -p) prints an event per step,
 	// so the runner sees progress (0064); the result event is the reply.
-	a := []string{"-p", j.Prompt.User, "--output-format", "stream-json", "--verbose"}
+	// --forward-subagent-text adds subagents' text and thinking to the
+	// stream, marked with parent_tool_use_id like their tool calls, so the
+	// steps show which subagent does what (0164).
+	a := []string{"-p", j.Prompt.User, "--output-format", "stream-json", "--verbose", "--forward-subagent-text"}
 	if m := strings.TrimSpace(j.Run.Agent.Model); m != "" {
 		a = append(a, "--model", m)
 	}
@@ -419,6 +424,11 @@ func buildOpenCode(bin string, j *Job) (*Invocation, error) {
 		}
 		return m
 	}
+	// OpenCode's task tool runs its subagents (explore, general), allowed
+	// by its defaults (0164). They inherit these rules (V: opencode agent
+	// list with this config) and run in this process, under the same outer
+	// sandbox and proxy. An explicit "task" rule here would also apply to
+	// OpenCode's internal agents (compaction, title), so there is none.
 	switch j.Run.access() {
 	case AccessChat:
 		cfg["permission"] = map[string]any{"read": fileRule(), "edit": fileRule(), "bash": "deny", "webfetch": "deny", "external_directory": external}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -643,6 +644,60 @@ type StepExtractor struct {
 	San     *StepSanitizer
 	Now     func() time.Time
 	seen    map[string]bool
+	// subagents numbers each subagent by the id of the tool call that
+	// started it (Claude's Agent, OpenCode's task), in order (0164).
+	subagents map[string]int
+}
+
+// subagentNum is the number of the subagent started by tool call id,
+// giving it the next number the first time.
+func (e *StepExtractor) subagentNum(id string) int {
+	if e.subagents == nil {
+		e.subagents = map[string]int{}
+	}
+	if n, ok := e.subagents[id]; ok {
+		return n
+	}
+	n := len(e.subagents) + 1
+	if id != "" {
+		e.subagents[id] = n
+	}
+	return n
+}
+
+// subagentType is a subagent's type ("general-purpose", "Explore") when
+// it is a plain name, else "". It is never free text from the model.
+func subagentType(input map[string]json.RawMessage) string {
+	t := strings.TrimSpace(str(input, "subagent_type"))
+	if t == "" || len(t) > 30 {
+		return ""
+	}
+	for _, r := range t {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			return ""
+		}
+	}
+	return t
+}
+
+// subagentStep is the step for a tool call that starts a subagent:
+// "Starting subagent 2 (general-purpose)". verb is "Starting", or "Ran"
+// for a runtime that reports the call only when it has finished.
+func (e *StepExtractor) subagentStep(verb, id string, input map[string]json.RawMessage) (Step, bool) {
+	text := fmt.Sprintf("%s subagent %d", verb, e.subagentNum(id))
+	if t := subagentType(input); t != "" {
+		text += " (" + t + ")"
+	}
+	return finalizeStep(text, "agent", e.now())
+}
+
+// isSubagentTool reports whether a tool call starts a subagent.
+func isSubagentTool(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "agent", "task":
+		return true
+	}
+	return false
 }
 
 func (e *StepExtractor) now() time.Time {
@@ -703,6 +758,9 @@ func (e *StepExtractor) feedClaude(m map[string]json.RawMessage) []Step {
 	if json.Unmarshal(m["message"], &msg) != nil {
 		return nil
 	}
+	// A subagent's messages carry the id of the Agent call that started
+	// it (0164); the parent's carry null.
+	parent := str(m, "parent_tool_use_id")
 	var out []Step
 	for _, c := range msg.Content {
 		if c.Type != "tool_use" {
@@ -711,7 +769,19 @@ func (e *StepExtractor) feedClaude(m map[string]json.RawMessage) []Step {
 		if e.markSeen("claude:" + c.ID) {
 			continue
 		}
-		if st, ok := formatToolStep(c.Name, c.Input, e.San, e.now()); ok {
+		var st Step
+		var ok bool
+		if isSubagentTool(c.Name) {
+			st, ok = e.subagentStep("Starting", c.ID, c.Input)
+		} else {
+			st, ok = formatToolStep(c.Name, c.Input, e.San, e.now())
+		}
+		if ok && parent != "" {
+			// Only text the step already has; the subagent's own
+			// text and thinking are never shown.
+			st, ok = finalizeStep(fmt.Sprintf("Subagent %d: %s", e.subagentNum(parent), st.Text), st.Tool, st.At)
+		}
+		if ok {
 			out = append(out, st)
 		}
 	}
@@ -806,6 +876,14 @@ func (e *StepExtractor) feedOpenCode(m map[string]json.RawMessage) []Step {
 		key = p.ID
 	}
 	if key != "" && e.markSeen("opencode:"+key) {
+		return nil
+	}
+	if isSubagentTool(p.Tool) {
+		// OpenCode reports a task call when the subagent has finished,
+		// and not the subagent's own tool calls (0164).
+		if st, ok := e.subagentStep("Ran", key, p.State.Input); ok {
+			return []Step{st}
+		}
 		return nil
 	}
 	if st, ok := formatToolStep(p.Tool, p.State.Input, e.San, e.now()); ok {

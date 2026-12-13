@@ -106,7 +106,7 @@ func BuildPrompt(r *Run, lastSeq int64) Prompt {
 	} else {
 		u.WriteString("Your reply goes to the top level of the room.\n")
 	}
-	writeTask(&u, r.Task)
+	writeTask(&u, r.Task, r.Agent.Runtime, r.access())
 	writePipeline(&u, r)
 	writePins(&u, r.Pins)
 	writePeople(&u, r.People)
@@ -413,14 +413,45 @@ func (r *Run) writeOlder(u *strings.Builder) {
 const taskNotes = `This run is for this task only. You start with the task and its thread, not the rest of the room's conversation:
 - The task and its status note are the shared notes: read them first. If you work on it, claim it first (claim_task); while it is yours, keep its status note current (update_task with task_id %s and status_note: one line on what is done, what is next, or what you are blocked on) when you stop at the end of this turn, when you are blocked, and at milestones. The next run on this task (yours or another agent's) starts from those notes.
 - End every run with your next step, so Agora knows what to do when the run ends: give it as next in update_task (task_id %[1]s), or as the last line of your final message ("Next: continue"). The steps are: continue (more to do; another run of you is queued at once, picking up from your status note), review (the work is ready for review), blocked: <why> (your owner is notified at once and the lead is woken; say exactly what a person must do), waiting: <on what>, or done. A run can end at any moment (a turn or time limit), so keep the status note current as you go. Without a step, Agora guesses, and may wake the lead.
-- A task can carry several issues, in order: its title starts with their numbers ("#0012 #0013 Upload retries") and its body lists them ("Issues, in order:"). Work them in that order, one at a time, in this task's worktree: resolve each as the project's workflow asks (its own commits, such as one code commit and one resolve commit per issue), and keep the status note per issue ("#0012 done (abc1234); #0013 next: the retry test"). The task is ready for review, or done, only when all of them are; if one blocks you, say which are done and committed and which is blocked.
+- A task can carry several issues, in order: its title starts with their numbers ("#0012 #0013 Upload retries") and its body lists them ("Issues, in order:"). Work them in that order, one at a time (unless the subagent rules below let independent ones run in parallel), in this task's worktree: resolve each as the project's workflow asks (its own commits, such as one code commit and one resolve commit per issue), and keep the status note per issue ("#0012 done (abc1234); #0013 next: the retry test"). The task is ready for review, or done, only when all of them are; if one blocks you, say which are done and committed and which is blocked.
 - Read the repository's AGENTS.md (or CLAUDE.md) in your working directory for the project's conventions before you change anything there. Run its verify script (such as scripts/verify.sh) before you hand the work on. In a sandbox, reach the test database over TCP on localhost (postgres://localhost:5432/…), not the /tmp socket.
 - Do not rely on, or go looking through, the rest of the room's conversation: what this task needs is in the task, its thread and the repository. If you need something from outside this thread, find it with search, or read that one message or thread (read_room, get_thread), or ask in this thread.
 `
 
+// MaxSubagents is how many subagents a coder runs at once (0164). It is
+// in the prompt only: neither Claude Code nor OpenCode has a setting for
+// it. Parallel subagents spend tokens in parallel, and three covers the
+// independent issues of a typical combined task (0163).
+const MaxSubagents = 3
+
+// subagentNote tells a task run how to split a task's issues across
+// subagents, in the terms of its runtime (0164): Claude Code's Agent tool,
+// OpenCode's task tool, and none for Codex.
+func subagentNote(rt, access string) string {
+	var tool string
+	switch rt {
+	case Claude:
+		tool = "the Agent tool"
+	case OpenCode:
+		tool = "the task tool (the general subagent)"
+	default:
+		return "- Subagents: this runtime has none here, so work the task's issues in order, one at a time. Parallel work comes from the lead giving separate tasks to separate coders.\n"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "- Subagents: run the task's independent issues (no dependency between them, per their ## Relation blocks) as parallel subagents with %s, at most %d at a time; work dependent issues in order. Start the parallel ones in the same message and wait for their results before you end the turn. Give each subagent one issue and the paths it needs, and ask for a short summary back (what changed, commits, test results), not file contents. ", tool, MaxSubagents)
+	if access == AccessChat {
+		b.WriteString("At chat access you and your subagents have no shell: they can read and edit files, not run git or tests, so give parallel subagents issues that touch different files. ")
+	} else {
+		b.WriteString("When parallel issues would touch the same files, give each subagent its own git worktree and branch from this task's branch, then merge their branches into this task's worktree in issue order and remove those worktrees. ")
+	}
+	b.WriteString("Subagents share your sandbox and access, and don't update the task: you keep the per-issue status note and set the next step. A small task, or one issue, is quicker done yourself.\n")
+	return b.String()
+}
+
 // writeTask writes the task a task run belongs to (0043): title, status,
-// assignee, status note and body, and how to work from it.
-func writeTask(u *strings.Builder, t *TaskInfo) {
+// assignee, status note and body, and how to work from it, with the
+// subagent rules of the run's runtime and access (0164).
+func writeTask(u *strings.Builder, t *TaskInfo, rt, access string) {
 	if t == nil {
 		return
 	}
@@ -467,6 +498,7 @@ func writeTask(u *strings.Builder, t *TaskInfo) {
 	}
 	u.WriteString("\n")
 	fmt.Fprintf(u, taskNotes, t.ID)
+	u.WriteString(subagentNote(rt, access))
 }
 
 // maxInstruction bounds the team instruction quoted in a prompt; the

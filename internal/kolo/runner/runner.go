@@ -235,7 +235,9 @@ type Runner struct {
 	legacyHash        bool   // the server refused the heartbeat's runtimes_hash (before 0118)
 	sentRuntimes      string // hash of the runtimes report the server last stored (0118)
 	legacySteps       bool   // the server has no /runner/runs/{id}/steps endpoint (before 0101)
-	removeOnce        sync.Once
+	// streamTap, when set (tests), sees every line of the CLI's stdout.
+	streamTap  func(line []byte)
+	removeOnce sync.Once
 	// pinnedNote is the last report of work waiting for another runner
 	// that holds its task's worktree (0055), for logging changes.
 	pinnedNote string
@@ -1708,6 +1710,9 @@ func (r *Runner) runCLI(ctx context.Context, inv *Invocation, env []string, run 
 	}
 	guard := newLoopGuard(run.Agent.Runtime)
 	out.onLine = func(line []byte) {
+		if r.streamTap != nil {
+			r.streamTap(line)
+		}
 		if err := guard.Feed(line); err != nil {
 			stop(err)
 		}

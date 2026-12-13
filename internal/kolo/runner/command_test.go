@@ -49,7 +49,7 @@ func TestBuildClaude(t *testing.T) {
 	}
 	for flag, want := range map[string]string{"--output-format": "stream-json", "--model": "claude-opus-5-5", "--effort": "high",
 		"--append-system-prompt": j.Prompt.System, "--permission-mode": "dontAsk", "--permission-prompts": "none",
-		"--tools": "Read,Write,Edit,Glob,Grep,Bash,WebFetch,WebSearch,Skill", "--settings": claudeSettings(j, true)} {
+		"--tools": "Read,Write,Edit,Glob,Grep,Bash,WebFetch,WebSearch,Skill,Agent", "--settings": claudeSettings(j, true)} {
 		if v, ok := flagValue(a, flag); !ok || v != want {
 			t.Errorf("%s = %q, want %q", flag, v, want)
 		}
