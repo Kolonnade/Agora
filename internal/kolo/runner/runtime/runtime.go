@@ -140,6 +140,10 @@ type Spec struct {
 	Compact int64
 	// Skills is the owner's Claude Code skills folder.
 	Skills string
+	// OpenCodePlugins lets OpenCode load the owner's plugins (kolo runner
+	// --opencode-plugins); without it the server starts with OPENCODE_PURE
+	// (0186).
+	OpenCodePlugins bool
 
 	// MCPURL is kolo's local Agora MCP endpoint for this process, and
 	// MCPSecret the bearer it wants. In one-shot runs that is the run
@@ -226,7 +230,10 @@ func (s *Spec) Job() *runner.Job {
 		SessionID: s.ResumeID, MCPURL: s.MCPURL,
 		CodexHome: s.CodexHome, CodexEnvHome: s.CodexEnvHome,
 		Deny: s.Deny, Outer: s.Outer, CodexNetwork: s.CodexNetwork, NetHosts: s.NetHosts,
-		Skills: s.Skills, Compact: s.Compact,
+		Skills: s.Skills, Compact: s.Compact, OpenCodePlugins: s.OpenCodePlugins,
+		// The owner's OpenCode configs are found from these, so their MCP
+		// servers are turned off by name (0186).
+		Home: s.Home, Env: s.Env,
 	}
 }
 

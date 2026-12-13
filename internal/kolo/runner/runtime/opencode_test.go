@@ -336,7 +336,7 @@ func (l *evLog) of(kind Kind, turn string) []Event {
 	return out
 }
 
-func turnEnd(id string) func(Event) bool {
+func ocTurnEnd(id string) func(Event) bool {
 	return func(e Event) bool { return e.Kind == KindTurnEnd && e.TurnID == id }
 }
 
@@ -352,7 +352,7 @@ func TestOpenCodeTurn(t *testing.T) {
 	if d, err := o.Send(ctx, Turn{ID: "t1", Text: "Use the bash tool to run: echo hi."}); err != nil || d != Started {
 		t.Fatalf("Send: %v %v", d, err)
 	}
-	e := log.wait(t, turnEnd("t1"))
+	e := log.wait(t, ocTurnEnd("t1"))
 	if e.Status != StatusCompleted || e.Text != "hi" {
 		t.Fatalf("turn end %s %q %s", e.Status, e.Text, e.Err)
 	}
@@ -421,7 +421,7 @@ func TestOpenCodeHeldDuringTurn(t *testing.T) {
 		t.Error("idle with a turn running and one held")
 	}
 	f.release <- struct{}{}
-	e1, e2 := log.wait(t, turnEnd("t1")), log.wait(t, turnEnd("t2"))
+	e1, e2 := log.wait(t, ocTurnEnd("t1")), log.wait(t, ocTurnEnd("t2"))
 	if e1.Status != StatusCompleted || e2.Status != StatusCompleted {
 		t.Fatalf("ends %s %s", e1.Status, e2.Status)
 	}
@@ -479,10 +479,10 @@ func TestOpenCodeInterrupt(t *testing.T) {
 	if err := o.Interrupt(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if e := log.wait(t, turnEnd("t1")); e.Status != StatusInterrupted {
+	if e := log.wait(t, ocTurnEnd("t1")); e.Status != StatusInterrupted {
 		t.Errorf("t1 %s", e.Status)
 	}
-	if e := log.wait(t, turnEnd("t2")); e.Status != StatusInterrupted {
+	if e := log.wait(t, ocTurnEnd("t2")); e.Status != StatusInterrupted {
 		t.Errorf("held t2 %s", e.Status)
 	}
 	if n := f.promptCount(); n != 1 {
@@ -492,7 +492,7 @@ func TestOpenCodeInterrupt(t *testing.T) {
 	if d, _ := o.Send(ctx, Turn{ID: "t3", Text: "What word?"}); d != Started {
 		t.Fatalf("after: %s", d)
 	}
-	e := log.wait(t, turnEnd("t3"))
+	e := log.wait(t, ocTurnEnd("t3"))
 	if e.Status != StatusCompleted || e.Text != "hi" || e.Usage.Turns != 2 {
 		t.Errorf("t3 ended %s %q %+v: the stale idle ended it early?", e.Status, e.Text, e.Usage)
 	}
@@ -506,7 +506,7 @@ func TestOpenCodeInterrupt(t *testing.T) {
 	}
 	// Only the first turn after the interrupt.
 	o.Send(ctx, Turn{ID: "t4", Text: "again"})
-	log.wait(t, turnEnd("t4"))
+	log.wait(t, ocTurnEnd("t4"))
 	if parts, _ := f.prompt(2).body["parts"].([]any); len(parts) != 1 {
 		t.Errorf("the note went with a later turn too: %v", parts)
 	}
@@ -556,7 +556,7 @@ func TestOpenCodeCompact(t *testing.T) {
 	// Compact returned after the busy period's idle: a turn now isn't
 	// ended by it.
 	o.Send(ctx, Turn{ID: "t1", Text: "x"})
-	if e := log.wait(t, turnEnd("t1")); e.Text != "hi" {
+	if e := log.wait(t, ocTurnEnd("t1")); e.Text != "hi" {
 		t.Errorf("turn after compaction: %q", e.Text)
 	}
 }
@@ -576,7 +576,7 @@ func TestOpenCodeResume(t *testing.T) {
 		t.Fatalf("session %q", o.SessionID())
 	}
 	o.Send(context.Background(), Turn{ID: "t1", Text: "What word?"})
-	log.wait(t, turnEnd("t1"))
+	log.wait(t, ocTurnEnd("t1"))
 	if parts, _ := f.prompt(0).body["parts"].([]any); len(parts) != 2 {
 		t.Errorf("no cancelled note after resuming an aborted session: %v", parts)
 	}
@@ -602,7 +602,7 @@ func TestOpenCodeSharedServer(t *testing.T) {
 	}
 	ctx := context.Background()
 	a.Send(ctx, Turn{ID: "a1", Text: "x"})
-	la.wait(t, turnEnd("a1"))
+	la.wait(t, ocTurnEnd("a1"))
 	if len(lb.all()) != 0 {
 		t.Errorf("b got a's events: %+v", lb.all())
 	}
@@ -616,7 +616,7 @@ func TestOpenCodeSharedServer(t *testing.T) {
 		t.Errorf("Send after Stop: %v", err)
 	}
 	b.Send(ctx, Turn{ID: "b1", Text: "x"})
-	if e := lb.wait(t, turnEnd("b1")); e.Status != StatusCompleted {
+	if e := lb.wait(t, ocTurnEnd("b1")); e.Status != StatusCompleted {
 		t.Errorf("b after a stopped: %s", e.Status)
 	}
 	// The server going away ends b with exited.
@@ -637,7 +637,7 @@ func TestOpenCodePermissionAsked(t *testing.T) {
 	t.Cleanup(srv.close)
 	o, log := attachFake(t, srv, ocTestSpec(t))
 	o.Send(context.Background(), Turn{ID: "t1", Text: "x"})
-	log.wait(t, turnEnd("t1"))
+	log.wait(t, ocTurnEnd("t1"))
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	found := false
@@ -715,6 +715,9 @@ func TestOpenCodeStartServerEnv(t *testing.T) {
 	if strings.Contains(env, "=leak") {
 		t.Error("the caller's OPENCODE_SERVER_PASSWORD reached the server")
 	}
+	if !strings.Contains(env, "OPENCODE_PURE=1") {
+		t.Errorf("no OPENCODE_PURE without --opencode-plugins (0186):\n%s", env)
+	}
 	if !strings.Contains(env, "OPENCODE_SERVER_PASSWORD=") || !strings.Contains(env, runner.TokenEnv+"=mcp-secret") {
 		t.Errorf("password or MCP token missing:\n%s", env)
 	}
@@ -750,8 +753,8 @@ func TestOpenCodeSendAtTurnEnd(t *testing.T) {
 		if _, err := o.Send(ctx, Turn{ID: b, Text: "y"}); err != nil {
 			t.Fatal(err)
 		}
-		log.wait(t, turnEnd(a))
-		log.wait(t, turnEnd(b))
+		log.wait(t, ocTurnEnd(a))
+		log.wait(t, ocTurnEnd(b))
 		wctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		if err := o.turns.WaitIdle(wctx); err != nil {
 			t.Fatalf("round %d: not idle after both turns ended", i)

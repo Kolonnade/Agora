@@ -202,6 +202,9 @@ func (o *openCode) attach(ctx context.Context, srv *ocServer, own bool) error {
 	srv.onExit(func() { o.queue.push(ocEvent{Type: ocExited}) })
 	go o.queue.run(o.handle)
 	spec.logf("opencode: session %s on %s", sess.ID, srv.base)
+	if st, err := o.MCPStatus(ctx); err == nil {
+		spec.logf("opencode: MCP servers %v", st)
+	}
 	return nil
 }
 
@@ -860,4 +863,25 @@ func (o *openCode) exit() {
 	o.turns.Exit(code, reason, o.SessionID())
 	o.turnMu.Unlock()
 	close(o.exited)
+}
+
+// MCPStatus is the server's MCP servers and their status (GET /mcp:
+// "connected", "disabled", "failed", …), for checks and diagnostics: a
+// kolo server must show only agora connected (0186).
+func (o *openCode) MCPStatus(ctx context.Context) (map[string]string, error) {
+	srv, err := o.live()
+	if err != nil {
+		return nil, err
+	}
+	var m map[string]struct {
+		Status string `json:"status"`
+	}
+	if _, err := srv.do(ctx, http.MethodGet, "/mcp", o.dir, nil, nil, &m); err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(m))
+	for name, s := range m {
+		out[name] = s.Status
+	}
+	return out, nil
 }

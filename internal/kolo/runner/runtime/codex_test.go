@@ -261,7 +261,7 @@ func turnEnd(id string) func(Event) bool {
 	return func(e Event) bool { return e.Kind == KindTurnEnd && e.TurnID == id }
 }
 
-func send(t *testing.T, c *codex, id, text string) Delivery {
+func codexSend(t *testing.T, c *codex, id, text string) Delivery {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -304,7 +304,7 @@ func TestCodexRecordedSession(t *testing.T) {
 	}
 
 	// 1: a turn with an MCP call; usage summed over its three model calls.
-	if d := send(t, c, "t1", "Remember the word tangerine. Then call the agora_whisper tool …"); d != Started {
+	if d := codexSend(t, c, "t1", "Remember the word tangerine. Then call the agora_whisper tool …"); d != Started {
 		t.Fatalf("t1: %s", d)
 	}
 	e := ev.wait(t, turnEnd("t1"))
@@ -326,10 +326,10 @@ func TestCodexRecordedSession(t *testing.T) {
 	}
 
 	// 2: steer a running turn.
-	if d := send(t, c, "t2", "Count from 1 to 40, one number per line, then say DONE."); d != Started {
+	if d := codexSend(t, c, "t2", "Count from 1 to 40, one number per line, then say DONE."); d != Started {
 		t.Fatalf("t2: %s", d)
 	}
-	if d := send(t, c, "t3", "Stop counting. Reply with just the word STEERED."); d != Steered {
+	if d := codexSend(t, c, "t3", "Stop counting. Reply with just the word STEERED."); d != Steered {
 		t.Fatalf("t3: %s, want steered", d)
 	}
 	steer := s.requestsFor("turn/steer")
@@ -343,7 +343,7 @@ func TestCodexRecordedSession(t *testing.T) {
 
 	// 3: interrupt. Codex then repeats t2's last call as t4's "last" with
 	// the total unchanged: t4 used no reported tokens.
-	if d := send(t, c, "t4", "Run the shell command `sleep 60` …"); d != Started {
+	if d := codexSend(t, c, "t4", "Run the shell command `sleep 60` …"); d != Started {
 		t.Fatalf("t4: %s", d)
 	}
 	ev.wait(t, func(e Event) bool { return e.Kind == KindText && e.TurnID == "t4" })
@@ -405,7 +405,7 @@ func TestCodexRecordedResume(t *testing.T) {
 	if c.SessionID() != recordedThread {
 		t.Errorf("SessionID %q", c.SessionID())
 	}
-	send(t, c, "t5", "What word did I ask you to remember …")
+	codexSend(t, c, "t5", "What word did I ask you to remember …")
 	e := ev.wait(t, turnEnd("t5"))
 	// The update right after the resume gives the thread's total; the
 	// turn's usage is what it added.
@@ -503,8 +503,8 @@ func TestCodexSteerAfterTurnEnded(t *testing.T) {
 			s.send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "error": map[string]any{"code": -32600, "message": "no active turn to steer"}})
 		}
 	}))
-	send(t, c, "a", "first")
-	if d := send(t, c, "b", "second"); d != Started {
+	codexSend(t, c, "a", "first")
+	if d := codexSend(t, c, "b", "second"); d != Started {
 		t.Fatalf("Send after the turn ended under it: %s, want started", d)
 	}
 	if e := ev.wait(t, turnEnd("a")); e.Text != "A" {
@@ -531,7 +531,7 @@ func TestCodexServerDies(t *testing.T) {
 			s.out.Close()
 		}
 	}))
-	send(t, c, "a", "go")
+	codexSend(t, c, "a", "go")
 	e := ev.wait(t, turnEnd("a"))
 	if e.Status != StatusFailed || !strings.Contains(e.Err, "exited") {
 		t.Errorf("turn ended %s %q, want failed: the process exited", e.Status, e.Err)

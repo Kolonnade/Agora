@@ -75,8 +75,8 @@ func startOCServer(ctx context.Context, spec *Spec, bin string) (*ocServer, erro
 	}
 	var cfg string
 	for _, kv := range inv.Env {
-		if strings.HasPrefix(kv, "OPENCODE_CONFIG_CONTENT=") {
-			cfg = kv
+		if v, ok := strings.CutPrefix(kv, "OPENCODE_CONFIG_CONTENT="); ok {
+			cfg = v
 		}
 	}
 	if cfg == "" {
@@ -89,7 +89,10 @@ func startOCServer(ctx context.Context, spec *Spec, bin string) (*ocServer, erro
 	if err := os.WriteFile(pwFile, []byte(password+"\n"), 0o600); err != nil {
 		return nil, fmt.Errorf("opencode: %w", err)
 	}
-	env := []string{cfg, "OPENCODE_SERVER_PASSWORD=" + password, runner.TokenEnv + "=" + spec.MCPSecret}
+	// The password, kolo's config (the owner's MCP servers off by name)
+	// and OPENCODE_PURE unless the owner opted into plugins: what the
+	// runner sets for an opencode serve after its scrub (0186).
+	env := append(runner.OpenCodeServerEnv(nil, password, cfg, spec.OpenCodePlugins), runner.TokenEnv+"="+spec.MCPSecret)
 
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
@@ -180,14 +183,15 @@ func (s *ocServer) close() {
 		return
 	default:
 	}
+	// Before done closes: whoever sees done closed finds the file gone.
+	if s.pwFile != "" {
+		os.Remove(s.pwFile)
+	}
 	close(s.done)
 	fns := s.exitFns
 	s.exitFns = nil
 	s.mu.Unlock()
 	s.cancel()
-	if s.pwFile != "" {
-		os.Remove(s.pwFile)
-	}
 	for _, f := range fns {
 		f()
 	}

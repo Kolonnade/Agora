@@ -191,6 +191,11 @@ worked under kolo's Seatbelt profile and proxy with no prompt or approval ever b
 **The adapter (0171)** is `runtime/opencode.go` (the session) and `opencode_server.go`
 (the `opencode serve` process). Choices it made:
 
+- The server's environment is `runner.OpenCodeServerEnv` (password, kolo's config with
+  the owner's MCP servers turned off by name, `OPENCODE_PURE` unless
+  `Spec.OpenCodePlugins`) plus `AGORA_RUN_TOKEN`; `Spec.Job()` passes `Home` and `Env`
+  so `runner.Build` finds the owner's configs. `GET /mcp` then shows `agora` connected
+  and the owner's servers `disabled` (`TestOpenCodeLiveMCP`).
 - Every request, `/event` included, carries `?directory=<Spec.Dir()>`; OpenCode keeps an
   instance per folder and `/event` only carries that folder's events. The password is
   also written 0600 to `StateDir/opencode-server-password` (for 0173's re-adoption) and
