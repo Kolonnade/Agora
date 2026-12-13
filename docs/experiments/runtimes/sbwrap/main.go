@@ -4,10 +4,10 @@
 // environment scrub (runner.CleanEnv). It is an experiment helper (0168),
 // not product code.
 //
-// It reuses kolo's exported pieces. The pieces the runner keeps private
-// (cliState, toolchains, providerHosts, writeProtected, the Codex home
-// mirror) are reproduced below from internal/kolo/runner at the time of
-// writing; keep them in step if those change.
+// It uses kolo's own pieces: runner.CLIState, Toolchains, ProviderHosts and
+// WriteProtected, exported for the runtime adapters in 0169 (0168 had to
+// copy them). runner.Sandbox does all of this in one call; sbwrap keeps
+// its flags so the 0168 scripts still run.
 //
 //	sbwrap -rt claude -work DIR -state DIR [-codex-home DIR] [-allow host] [-profile-out F] -- CMD ARGS...
 //
@@ -25,7 +25,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"syscall"
 
@@ -36,47 +35,6 @@ type list []string
 
 func (l *list) String() string     { return strings.Join(*l, ",") }
 func (l *list) Set(v string) error { *l = append(*l, v); return nil }
-
-// Reproduced from runner/proxy.go providerHosts.
-var providerHosts = map[string][]string{
-	runner.Claude:   {"api.anthropic.com", "*.anthropic.com", "claude.ai", "*.claude.ai", "claude.com", "*.claude.com"},
-	runner.Codex:    {"api.openai.com", "*.openai.com", "chatgpt.com", "*.chatgpt.com", "*.oaiusercontent.com"},
-	runner.OpenCode: {"opencode.ai", "*.opencode.ai", "models.dev", "openrouter.ai", "*.openrouter.ai", "api.anthropic.com", "api.openai.com", "generativelanguage.googleapis.com", "api.groq.com", "api.mistral.ai", "api.deepseek.com", "api.x.ai"},
-}
-
-// Reproduced from runner/workspace.go writeProtected.
-var writeProtected = []string{
-	"**/.git/hooks/**", "**/.git/config", "**/.envrc", "**/.vscode/**", "**/.idea/**",
-	"**/.claude/**", "**/.mcp.json", "**/.codex/**", "**/.opencode/**", "**/opencode.json",
-	"**/.husky/**", "**/.pre-commit-config.yaml", "**/.gitmodules", "**/.agora", "**/.agora/**",
-}
-
-// Reproduced from runner/sandbox.go cliState.
-func cliState(rt, home, codexHome string) (rw, ro, patterns []string) {
-	h := func(p string) string { return filepath.Join(home, p) }
-	switch rt {
-	case runner.Claude:
-		rw = []string{h(".claude"), h(".claude.json"), h(".local/share/claude"), h(".local/state/claude"), h(".cache/claude"),
-			h("Library/Caches/claude-cli-nodejs"), h(".config/claude")}
-		patterns = []string{"^" + regexp.QuoteMeta(h(".claude.json")) + `\..*$`}
-	case runner.Codex:
-		rw = []string{codexHome}
-	case runner.OpenCode:
-		rw = []string{h(".local/share/opencode"), h(".config/opencode"), h(".cache/opencode"), h(".local/state/opencode")}
-		ro = []string{h(".opencode")}
-	}
-	return
-}
-
-// Reproduced from runner/sandbox.go toolchains.
-func toolchains(home string) (ro, rw []string) {
-	h := func(p string) string { return filepath.Join(home, p) }
-	ro = []string{h(".gitconfig"), h(".config/git"), h(".gitignore_global"), h(".local/bin"), h("go"), h(".cargo"), h(".rustup"),
-		h(".nvm"), h(".bun"), h(".deno"), h(".pyenv"), h(".rbenv"), h(".volta"), h(".local/share/mise"), h(".swiftpm")}
-	rw = []string{h("Library/Caches/go-build"), h("go/pkg/mod"), h(".npm"), h(".cache/pip"), h(".cache/uv"), h(".cargo/registry"),
-		h("Library/Caches/org.swift.swiftpm"), h("Library/Developer/Xcode/DerivedData")}
-	return
-}
 
 func main() {
 	rt := flag.String("rt", runner.Claude, "runtime: claude, codex or opencode")
@@ -104,11 +62,11 @@ func main() {
 	}
 	os.MkdirAll(*state, 0o700)
 
-	cRW, cRO, patterns := cliState(*rt, home, *codexHome)
-	tro, trw := toolchains(home)
+	cRW, cRO, _, patterns := runner.CLIState(*rt, home, *codexHome)
+	tro, trw := runner.Toolchains(home)
 	j := &runner.Jail{Home: home, RWPatterns: patterns,
 		Deny:           runner.DenyPatterns(*work, home, runner.DefaultWorkspaceDeny),
-		NoWrite:        runner.DenyPatterns(*work, home, writeProtected),
+		NoWrite:        runner.DenyPatterns(*work, home, runner.WriteProtected()),
 		SessionSockets: runner.SessionSocketPaths(os.Environ())}
 	j.RO = append(append(j.RO, cRO...), tro...)
 	j.RW = append(append(append(append(j.RW, trw...), cRW...), rw...), *work, *state)
@@ -117,7 +75,7 @@ func main() {
 	}
 	if *rt == runner.Claude {
 		// keychainFor: Claude Code signs in from the login Keychain.
-		j.ROFiles = append(j.ROFiles, filepath.Join(home, "Library/Keychains/login.keychain-db"))
+		j.ROFiles = append(j.ROFiles, runner.LoginKeychain(home))
 	}
 	j.UnixSockets = unixSock
 
@@ -141,7 +99,7 @@ func main() {
 	}
 	var proxy *runner.Proxy
 	if !*noProxy {
-		proxy = &runner.Proxy{Allow: append(append([]string{}, providerHosts[*rt]...), allow...),
+		proxy = &runner.Proxy{Allow: append(runner.ProviderHosts(*rt), allow...),
 			Logf: func(f string, a ...any) { fmt.Fprintf(os.Stderr, "[sbwrap] proxy: "+f+"\n", a...) }}
 		if err := proxy.Start(); err != nil {
 			fmt.Fprintln(os.Stderr, "sbwrap: proxy:", err)
@@ -150,8 +108,7 @@ func main() {
 		defer proxy.Close()
 		j.ProxyPort = proxy.Port()
 		u := proxy.URL()
-		cenv = append(cenv, "HTTPS_PROXY="+u, "HTTP_PROXY="+u, "https_proxy="+u, "http_proxy="+u, "ALL_PROXY="+u, "all_proxy="+u,
-			"NO_PROXY=localhost,127.0.0.1,::1", "no_proxy=localhost,127.0.0.1,::1")
+		cenv = append(cenv, runner.ProxyEnv(u)...)
 	}
 	profile := j.Seatbelt()
 	if *profileOut != "" {

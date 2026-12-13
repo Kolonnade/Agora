@@ -1,0 +1,479 @@
+package runtime
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Kolonnade/Agora/internal/kolo/runner"
+)
+
+// The fake runtime is a real child process speaking a small JSON-lines
+// protocol, so CI runs the conformance scenario through the same plumbing
+// the real adapters use (StartProcess under Spec.Confine, JSON lines,
+// Turns, step extraction) without a model. Its "model" follows fixed
+// rules on the prompt: remember a word, call the MCP tool agora_whisper
+// over HTTP with the bearer from runner.TokenEnv, say its codename from
+// the system prompt, count slowly (so a turn can be interrupted or
+// steered), recall the word after a resume.
+//
+// Two variants: "fake" holds a message sent during a turn for the
+// boundary (the Turns.Hold fallback, as OpenCode's adapter would), and
+// "fake-steer" steers it into the running turn and takes rights per turn
+// (as Codex and OpenCode do). The fake CLI is the test binary itself:
+// a TestMain that sees FakeCLIEnv runs FakeCLI instead of the tests, and
+// Spec.Bin is os.Args[0].
+
+// FakeCLIEnv, set to 1 in the fake CLI's environment, tells a test
+// binary's TestMain to run FakeCLI.
+const FakeCLIEnv = "AGORA_RUNTIME_FAKE_CLI"
+
+// Fake adapter names.
+const (
+	Fake      = "fake"
+	FakeSteer = "fake-steer"
+)
+
+var fakeOnce sync.Once
+
+// RegisterFakes registers the fake adapters (tests only; idempotent).
+func RegisterFakes() {
+	fakeOnce.Do(func() {
+		Register(Fake, func() Runtime { return newFake(Capabilities{}) })
+		Register(FakeSteer, func() Runtime {
+			return newFake(Capabilities{Steer: true, RightsPerTurn: true, Subagents: true})
+		})
+	})
+}
+
+type fake struct {
+	caps  Capabilities
+	turns *Turns
+
+	mu        sync.Mutex
+	spec      Spec
+	proc      *Process
+	w         *LineWriter
+	sid       string
+	compacted chan struct{}
+	readDone  chan struct{}
+}
+
+func newFake(c Capabilities) *fake { return &fake{caps: c, turns: NewTurns(256)} }
+
+func (f *fake) Capabilities() Capabilities { return f.caps }
+func (f *fake) Events() <-chan Event       { return f.turns.Events() }
+func (f *fake) Idle() bool                 { return f.turns.Idle() }
+
+func (f *fake) SessionID() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.sid
+}
+
+func (f *fake) Start(ctx context.Context, spec Spec) error {
+	f.mu.Lock()
+	if f.proc != nil {
+		f.mu.Unlock()
+		return ErrStarted
+	}
+	f.spec = spec
+	f.mu.Unlock()
+	args := []string{"-state", spec.StateDir, "-system", spec.System, "-mcp-url", spec.MCPURL}
+	if spec.ResumeID != "" {
+		args = append(args, "-resume", spec.ResumeID)
+	} else {
+		sid := spec.SessionID
+		if sid == "" {
+			sid = NewSessionID()
+		}
+		args = append(args, "-session-id", sid)
+	}
+	env := []string{FakeCLIEnv + "=1", runner.TokenEnv + "=" + spec.MCPSecret}
+	p, err := StartProcess(&spec, spec.Bin, args, env, true)
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	f.proc, f.w = p, NewLineWriter(p.Stdin)
+	f.readDone = make(chan struct{})
+	f.mu.Unlock()
+
+	ready := make(chan string, 1)
+	go f.read(ready)
+	select {
+	case sid := <-ready:
+		f.mu.Lock()
+		f.sid = sid
+		f.mu.Unlock()
+		return nil
+	case <-f.readDone:
+		return fmt.Errorf("fake runtime exited at start: %s", p.StderrTail())
+	case <-ctx.Done():
+		_ = p.Stop(context.Background(), nil)
+		return ctx.Err()
+	}
+}
+
+// read maps the fake CLI's lines onto events until it exits.
+func (f *fake) read(ready chan<- string) {
+	defer close(f.readDone)
+	ext := f.spec.Extractor()
+	_ = ReadLines(f.proc.Stdout, func(line []byte) {
+		var m struct {
+			Type      string          `json:"type"`
+			SessionID string          `json:"session_id"`
+			ID        string          `json:"id"`
+			Name      string          `json:"name"`
+			Input     json.RawMessage `json:"input"`
+			Text      string          `json:"text"`
+			Status    string          `json:"status"`
+			Err       string          `json:"error"`
+			Usage     *runner.Usage   `json:"usage"`
+		}
+		if json.Unmarshal(line, &m) != nil {
+			return
+		}
+		switch m.Type {
+		case "init":
+			select {
+			case ready <- m.SessionID:
+			default:
+			}
+		case "tool_use":
+			if st, ok := ext.ToolStep(m.ID, m.Name, ToolInput(m.Input), ""); ok {
+				f.turns.Emit(Event{Kind: KindStep, TurnID: f.turns.Running(), Step: st})
+			}
+		case "text":
+			f.turns.Emit(Event{Kind: KindText, TurnID: f.turns.Running(), Text: m.Text})
+		case "result":
+			if next := f.turns.End(Status(m.Status), m.Text, m.Err, m.Usage); next != nil {
+				f.writeTurn(*next)
+			}
+		case "compacted":
+			f.turns.Emit(Event{Kind: KindCompacted, Usage: m.Usage})
+			f.mu.Lock()
+			if f.compacted != nil {
+				close(f.compacted)
+				f.compacted = nil
+			}
+			f.mu.Unlock()
+		}
+	})
+	err := f.proc.Err()
+	reason := ""
+	if err != nil {
+		reason = fmt.Sprintf("%v: %s", err, f.proc.StderrTail())
+	}
+	f.turns.Fail("the process exited " + strings.TrimSpace("early "+reason))
+	f.turns.Exit(f.proc.ExitCode(), reason, f.SessionID())
+}
+
+func (f *fake) writeTurn(t Turn) error {
+	return f.w.Write(map[string]any{"type": "user", "text": t.Text, "system": t.System})
+}
+
+func (f *fake) started() (*Process, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.proc == nil {
+		return nil, ErrNotStarted
+	}
+	if f.turns.Exited() || f.proc.Exited() {
+		return nil, ErrExited
+	}
+	return f.proc, nil
+}
+
+func (f *fake) Send(ctx context.Context, t Turn) (Delivery, error) {
+	if _, err := f.started(); err != nil {
+		return 0, err
+	}
+	if NeedsRestart(f.caps, t) {
+		return 0, ErrRightsPerTurn
+	}
+	if f.turns.Begin(t.ID) {
+		return Started, f.writeTurn(t)
+	}
+	if f.caps.Steer {
+		return Steered, f.w.Write(map[string]any{"type": "steer", "text": t.Text})
+	}
+	f.turns.Hold(t)
+	return Queued, nil
+}
+
+func (f *fake) Interrupt(ctx context.Context) error {
+	if _, err := f.started(); err != nil {
+		return err
+	}
+	if f.turns.Running() == "" {
+		return nil
+	}
+	f.turns.DropWaiting(StatusInterrupted, "")
+	return f.w.Write(map[string]any{"type": "interrupt"})
+}
+
+func (f *fake) Compact(ctx context.Context) error {
+	if _, err := f.started(); err != nil {
+		return err
+	}
+	if !f.turns.Idle() {
+		return ErrBusy
+	}
+	done := make(chan struct{})
+	f.mu.Lock()
+	f.compacted = done
+	f.mu.Unlock()
+	if err := f.w.Write(map[string]any{"type": "compact"}); err != nil {
+		return err
+	}
+	select {
+	case <-done:
+		return nil
+	case <-f.readDone:
+		return ErrExited
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (f *fake) Stop(ctx context.Context) error {
+	f.mu.Lock()
+	p := f.proc
+	f.mu.Unlock()
+	if p == nil {
+		return ErrNotStarted
+	}
+	_ = f.turns.WaitIdle(ctx)
+	err := p.Stop(ctx, p.Stdin.Close)
+	<-f.readDone
+	return err
+}
+
+// FakeCLI is the fake runtime's process: it reads JSON lines on stdin and
+// writes them on stdout until stdin closes. It returns the exit code.
+func FakeCLI(args []string, stdin io.Reader, stdout io.Writer) int {
+	fs := flag.NewFlagSet("fake-runtime", flag.ContinueOnError)
+	state := fs.String("state", "", "state folder (sessions)")
+	system := fs.String("system", "", "system prompt")
+	mcpURL := fs.String("mcp-url", "", "MCP endpoint")
+	sid := fs.String("session-id", "", "a new session's id")
+	resume := fs.String("resume", "", "resume this session")
+	slow := fs.Duration("slow", 25*time.Millisecond, "time per counted number")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	c := &fakeCLI{w: NewLineWriter(stdout), system: *system, mcpURL: *mcpURL, token: os.Getenv(runner.TokenEnv), slow: *slow}
+	c.mem.ID = *sid
+	if *resume != "" {
+		c.mem.ID = *resume
+	}
+	c.path = filepath.Join(*state, "fake-sessions", c.mem.ID+".json")
+	if *resume != "" {
+		b, err := os.ReadFile(c.path)
+		if err != nil || json.Unmarshal(b, &c.mem) != nil {
+			fmt.Fprintf(os.Stderr, "fake runtime: no session %s\n", *resume)
+			return 1
+		}
+	}
+	c.save()
+	c.w.Write(map[string]any{"type": "init", "session_id": c.mem.ID})
+
+	users := make(chan fakeIn, 16)
+	ctrl := make(chan fakeIn, 16)
+	go func() {
+		ReadLines(stdin, func(line []byte) {
+			var in fakeIn
+			if json.Unmarshal(line, &in) != nil {
+				return
+			}
+			switch in.Type {
+			case "user", "compact":
+				users <- in
+			case "interrupt", "steer":
+				ctrl <- in
+			}
+		})
+		close(users)
+	}()
+	for {
+		select {
+		case in, ok := <-users:
+			if !ok {
+				return 0
+			}
+			if in.Type == "compact" {
+				time.Sleep(50 * time.Millisecond)
+				c.mem.Compactions++
+				c.save()
+				c.w.Write(map[string]any{"type": "compacted"})
+				continue
+			}
+			c.turn(in, ctrl)
+		case <-ctrl:
+			// An interrupt or steer while idle changes nothing.
+		}
+	}
+}
+
+type fakeIn struct {
+	Type   string `json:"type"`
+	Text   string `json:"text"`
+	System string `json:"system"`
+}
+
+type fakeCLI struct {
+	w      *LineWriter
+	system string
+	mcpURL string
+	token  string
+	slow   time.Duration
+	path   string
+	calls  int
+	mem    struct {
+		ID          string `json:"id"`
+		Word        string `json:"word"`
+		Turns       int    `json:"turns"`
+		Compactions int    `json:"compactions"`
+	}
+}
+
+func (c *fakeCLI) save() {
+	_ = os.MkdirAll(filepath.Dir(c.path), 0o700)
+	b, _ := json.Marshal(c.mem)
+	_ = os.WriteFile(c.path, b, 0o600)
+}
+
+var (
+	fakeRememberRE = regexp.MustCompile(`(?i)remember the word\s+"?([A-Za-z]+)`)
+	fakeCodenameRE = regexp.MustCompile(`(?i)codename is\s+"?([A-Za-z]+)`)
+	fakeCountRE    = regexp.MustCompile(`(\d+) to (\d+)`)
+	fakeSecretRE   = regexp.MustCompile(`secret word is (\w+)`)
+)
+
+func (c *fakeCLI) result(status, text, errText string, in string) {
+	u := &runner.Usage{Model: "fake", InputTokens: int64(100 + len(in)/4), OutputTokens: int64(len(text)/4 + 1),
+		CacheReadTokens: int64(50 * c.mem.Turns), Turns: 1, ToolCalls: c.calls}
+	c.mem.Turns++
+	c.save()
+	c.w.Write(map[string]any{"type": "result", "status": status, "text": text, "error": errText, "usage": u})
+}
+
+// answer is the fake model's reply to a message, by fixed rules.
+func (c *fakeCLI) answer(text, system string) (string, error) {
+	lower := strings.ToLower(text)
+	if strings.Contains(lower, "steered") {
+		return "STEERED", nil
+	}
+	var parts []string
+	if m := fakeRememberRE.FindStringSubmatch(text); m != nil {
+		c.mem.Word = strings.ToLower(m[1])
+	}
+	if strings.Contains(lower, "agora_whisper") {
+		c.calls++
+		c.w.Write(map[string]any{"type": "tool_use", "id": fmt.Sprintf("call-%d-%d", c.mem.Turns, c.calls),
+			"name": "mcp__agora__agora_whisper", "input": map[string]any{}})
+		word, err := c.whisper()
+		if err != nil {
+			return "", err
+		}
+		parts = append(parts, word)
+	}
+	if strings.Contains(lower, "codename") {
+		if m := fakeCodenameRE.FindStringSubmatch(system + "\n" + c.system); m != nil {
+			parts = append(parts, m[1])
+		}
+	}
+	if strings.Contains(lower, "what word") || strings.Contains(lower, "which word") {
+		parts = append(parts, c.mem.Word)
+	}
+	if len(parts) == 0 {
+		return "OK", nil
+	}
+	return strings.Join(parts, " "), nil
+}
+
+func (c *fakeCLI) turn(in fakeIn, ctrl <-chan fakeIn) {
+	c.calls = 0
+	if m := fakeCountRE.FindStringSubmatch(in.Text); m != nil {
+		from, _ := strconv.Atoi(m[1])
+		to, _ := strconv.Atoi(m[2])
+		tick := time.NewTicker(c.slow)
+		defer tick.Stop()
+		for n := from; n <= to; n++ {
+			select {
+			case x := <-ctrl:
+				if x.Type == "interrupt" {
+					c.result("interrupted", "", "", in.Text)
+					return
+				}
+				reply, _ := c.answer(x.Text, in.System)
+				c.result("completed", reply, "", in.Text+x.Text)
+				return
+			case <-tick.C:
+			}
+			if n%10 == 0 {
+				c.w.Write(map[string]any{"type": "text", "text": strconv.Itoa(n)})
+			}
+		}
+		c.result("completed", "DONE", "", in.Text)
+		return
+	}
+	reply, err := c.answer(in.Text, in.System)
+	if err != nil {
+		c.result("failed", "", err.Error(), in.Text)
+		return
+	}
+	c.w.Write(map[string]any{"type": "text", "text": reply})
+	c.result("completed", reply, "", in.Text)
+}
+
+// whisper calls the MCP tool agora_whisper as a real runtime does:
+// streamable HTTP, JSON-RPC, the bearer from the environment.
+func (c *fakeCLI) whisper() (string, error) {
+	if c.mcpURL == "" {
+		return "", errors.New("no MCP endpoint")
+	}
+	call := func(id int, method string, params any) ([]byte, error) {
+		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+		req, _ := http.NewRequest(http.MethodPost, c.mcpURL, bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set("Authorization", "Bearer "+c.token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("MCP %s: %s", method, resp.Status)
+		}
+		return body, nil
+	}
+	if _, err := call(1, "initialize", map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{},
+		"clientInfo": map[string]any{"name": "fake-runtime", "version": "0"}}); err != nil {
+		return "", err
+	}
+	body, err := call(2, "tools/call", map[string]any{"name": "agora_whisper", "arguments": map[string]any{}})
+	if err != nil {
+		return "", err
+	}
+	m := fakeSecretRE.FindSubmatch(body)
+	if m == nil {
+		return "", fmt.Errorf("MCP tools/call: no word in %s", body)
+	}
+	return string(m[1]), nil
+}

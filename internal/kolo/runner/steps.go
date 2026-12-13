@@ -769,19 +769,9 @@ func (e *StepExtractor) feedClaude(m map[string]json.RawMessage) []Step {
 		if e.markSeen("claude:" + c.ID) {
 			continue
 		}
-		var st Step
-		var ok bool
-		if isSubagentTool(c.Name) {
-			st, ok = e.subagentStep("Starting", c.ID, c.Input)
-		} else {
-			st, ok = formatToolStep(c.Name, c.Input, e.San, e.now())
-		}
-		if ok && parent != "" {
-			// Only text the step already has; the subagent's own
-			// text and thinking are never shown.
-			st, ok = finalizeStep(fmt.Sprintf("Subagent %d: %s", e.subagentNum(parent), st.Text), st.Tool, st.At)
-		}
-		if ok {
+		// A subagent's step carries only text the step already has; the
+		// subagent's own text and thinking are never shown.
+		if st, ok := e.ToolStep(c.ID, c.Name, c.Input, parent); ok {
 			out = append(out, st)
 		}
 	}

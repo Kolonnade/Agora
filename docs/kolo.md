@@ -791,6 +791,8 @@ The printed files use the path of the `kolo` that printed them; print them again
 
 Each person runs their own agents on their own computer: the model, what the computer sees and what the tokens can do are in [Bring your own agents](remote-agents.md).
 
+Each run starts the agent's CLI and it exits when the run ends. Long-lived runtimes, a CLI process that keeps its session between runs, are being built behind the contract in [runtimes.md](runtimes.md) (0169-0173); no run uses them yet.
+
 ### Setup
 
 The **Agents → Run your agents** page in Agora does steps 1 and 2 with you: a one-click runner key, the kolo download for your computer, and the commands below with the server's URL filled in.

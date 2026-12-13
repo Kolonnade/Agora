@@ -2165,8 +2165,7 @@ func (r *Runner) confine(run *Run, rt string, inv *Invocation, ws *Workspace, st
 		}
 		j.ProxyPort = p.Port()
 		u := p.URL()
-		inv.Env = append(inv.Env, "HTTPS_PROXY="+u, "HTTP_PROXY="+u, "https_proxy="+u, "http_proxy="+u, "ALL_PROXY="+u, "all_proxy="+u,
-			"NO_PROXY=localhost,127.0.0.1,::1", "no_proxy=localhost,127.0.0.1,::1")
+		inv.Env = append(inv.Env, ProxyEnv(u)...)
 		cleanup = p.Close
 	}
 	out, err := j.wrap(r.Outer, inv)
@@ -2241,14 +2240,9 @@ func (r *Runner) keychainFor(run *Run, rt string, hosts []string) bool {
 
 // jail is the outer sandbox's file policy for a run.
 func (r *Runner) jail(rt string, ws *Workspace, stateDir, codexHome string) *Jail {
-	rw, ro, roFiles, patterns := cliState(rt, r.Home, codexHome)
-	tro, trw := toolchains(r.Home)
-	j := &Jail{Home: r.Home, RWPatterns: patterns, ROFiles: roFiles, Deny: ws.Deny, Allow: ws.Allow,
-		SessionSockets: SessionSocketPaths(r.environ())}
-	j.RO = append(append(append(j.RO, ro...), tro...), r.SandboxRead...)
-	j.RW = append(append(append(j.RW, trw...), rw...), r.SandboxWrite...)
-	j.RW = append(j.RW, ws.Dir, ws.Scratch, stateDir)
-	j.NoWrite = DenyPatterns(ws.Dir, r.Home, writeProtected)
+	j := newJail(rt, r.Home, codexHome, ws.Dir, ws.Scratch, stateDir, ws.Deny, ws.Allow, r.environ())
+	j.RO = append(j.RO, r.SandboxRead...)
+	j.RW = append(j.RW, r.SandboxWrite...)
 	return j
 }
 

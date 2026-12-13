@@ -1,0 +1,252 @@
+# Long-lived runtimes: the adapter contract
+
+kolo runs each hosted agent's turn by starting its CLI (`claude -p`, `codex exec`,
+`opencode run`) and letting it exit (`internal/kolo/runner/command.go`). The Efficient
+runtimes milestone keeps a CLI process and its session alive between runs instead
+(plan: [design/persistent-runtimes.md](design/persistent-runtimes.md)). This page is the
+contract every runtime adapter keeps (0169), the plumbing they share, how each tool maps
+onto it (from 0168's prototypes, [experiments/runtimes/README.md](experiments/runtimes/README.md)),
+and the conformance test that holds all of them to the same behaviour.
+
+**Nothing uses it yet.** No runner code path starts a long-lived runtime until 0173 adds
+the host process (`kolo runtime-host`), the stable MCP endpoint and the lifecycle.
+
+## Where it lives
+
+| | |
+|---|---|
+| `internal/kolo/runner/runtime/runtime.go` | the `Runtime` interface, `Spec`, `Turn`, `Delivery`, `Event`, `Capabilities`, errors, `NeedsRestart` |
+| `runtime/registry.go` | `Register`, `Lookup`, `Registered` |
+| `runtime/turns.go` | `Turns`: turn bookkeeping and the event channel every adapter uses |
+| `runtime/process.go` | `StartProcess`: the child under kolo's sandbox, proxy and scrubbed env; graceful stop, TERM, KILL |
+| `runtime/lines.go` | `ReadLines`, `LineWriter` (JSON lines), `FreePort`, `Secret`, `NewSessionID` |
+| `runtime/fake.go` | the fake runtime (adapter and CLI) the conformance test runs in CI |
+| `runtime/runtimetest/` | the conformance scenario (`Run`) and the MCP stub |
+| `runtime/conformance_test.go` | runs the scenario against the fakes, and against the real CLIs on request |
+| `internal/kolo/runner/live.go` | what the adapters reuse from the runner: `Sandbox`, `CLIState`, `Toolchains`, `ProviderHosts`, `GitHosts`, `WriteProtected`, `LoginKeychain`, `ProxyEnv`, `CodexHome`, `LinkCodexHome`, `RelinkCodexHome`, `StepExtractor.ToolStep` |
+
+Imports point one way: `runtime` imports `runner` (builders, steps, usage, sandbox);
+`runner` must never import `runtime`. The host in 0173 sits above both and the runner
+talks to it over its socket.
+
+## The interface
+
+```go
+type Runtime interface {
+    Start(ctx context.Context, spec Spec) error           // launch; ctx bounds the start only
+    Send(ctx context.Context, turn Turn) (Delivery, error) // Started, Queued or Steered
+    Interrupt(ctx context.Context) error                   // stop the turn, keep the session
+    Events() <-chan Event                                   // valid before Start, closed after KindExited
+    Idle() bool                                             // no turn running or waiting
+    Compact(ctx context.Context) error                      // idle only; blocks until done
+    Stop(ctx context.Context) error                         // turn boundary, close or TERM, then KILL
+    SessionID() string                                      // what a later Start resumes
+    Capabilities() Capabilities
+}
+```
+
+One `Runtime` value is one process's life with one session. **Resume** is a new `Runtime`
+started with `Spec.ResumeID`.
+
+**`Spec`** is what's fixed for the process's life: `Runtime`, `Bin`, `Name`; `Home`,
+`WorkDir`, `StartDir`, `Scratch`, `StateDir` (0700, for config files with secrets), `Deny`;
+`Confine` (a `*runner.Sandbox`, or nil for unconfined), `Outer`, `NetHosts`, `CodexNetwork`,
+`Access`; `System`, `Model`, `Effort`, `Compact`, `Skills`; `MCPURL` and `MCPSecret` (the
+per-process bearer, never in argv); `SessionID` (kolo's id for a fresh session, Claude
+only) or `ResumeID`; `Env`, already scrubbed by `runner.CleanEnv`; `CodexHome`,
+`CodexEnvHome`; `Steps` (a `*runner.StepExtractor`, or nil for one built from the folders);
+`Stderr`, `Logf`, `StopGrace`.
+
+`Spec.Job()` turns the spec into a one-shot `runner.Job`, so an adapter takes kolo's flags,
+tool lists, settings, MCP config file and permission rules from `runner.Build` rather than
+copying them: Claude Code's arguments, OpenCode's `OPENCODE_CONFIG_CONTENT`, the Codex
+profile. The MCP bearer in them is `MCPSecret`.
+
+**`Turn`**: `ID` (kolo's id: the run's), `Text`, and per-turn rights `System` and `Tools`
+(only where `RightsPerTurn`).
+
+**`Event`** kinds:
+
+| Kind | Carries | When |
+|---|---|---|
+| `step` | `Step` (`runner.Step`: redacted one-line text, tool), `TurnID` | each tool call, as one-shot runs post to `/steps` |
+| `text` | `Text`, `TurnID` | each whole assistant message (not deltas) |
+| `usage` | `Usage` (`*runner.Usage`), `TurnID` | once per turn, just before its turn end; **this turn's**, never the session's running total |
+| `turn_end` | `Status` (`completed`, `interrupted`, `failed`), `Text` (final reply), `Err`, `Usage` | once per turn Send accepted as Started or Queued |
+| `compacted` | `Usage` when reported | a compaction finished; never a turn end |
+| `exited` | `ExitCode`, `Err`, `SessionID` | last, then the channel closes |
+
+Adapters fill `Usage`'s token fields, `CostUSD` when the tool reports one, `Model`, `Turns`
+(model calls) and `ToolCalls`; the runner adds the cost kind and session fields when 0173
+finishes a run with it.
+
+## Fallbacks and capabilities
+
+| Capability | When true | When false (the fallback the interface defines) |
+|---|---|---|
+| `Steer` | a message during a turn joins it: `Send` returns `Steered`, no turn end of its own | it waits for the turn boundary and runs as the next turn: `Send` returns `Queued`, it gets its own `turn_end` |
+| `NativeQueue` | the tool queues it (write it now, `Turns.Queue`) | the adapter holds it (`Turns.Hold`) and sends it when `Turns.End` returns it |
+| `RightsPerTurn` | `Turn.System` and `Turn.Tools` apply to one turn | `Send` refuses them with `ErrRightsPerTurn`; the caller stops the process and starts one with the other session (`NeedsRestart`) |
+| `Subagents` | the tool runs subagents in parallel in the process | the agent is told to work in order |
+| `SharedProcess` | one server can hold many sessions (0173 may share one per agent) | one process per session |
+
+The rest of the contract (`runtime.go` has it in full):
+
+- `Interrupt` ends the running turn as `interrupted`; turns waiting for the boundary end
+  `interrupted` too and never start. Idle, it does nothing.
+- `Compact` while a turn runs returns `ErrBusy`.
+- `Stop` waits up to its ctx for the running turn (interrupt first not to wait), then
+  closes the tool's input (or SIGTERM), SIGTERM after `StopGrace`, SIGKILL after another.
+- A process that dies on its own fails the running and waiting turns, then `exited`.
+- After exit, `Send`, `Interrupt` and `Compact` return `ErrExited`.
+
+What each tool is expected to declare:
+
+| | Claude Code | Codex | OpenCode |
+|---|---|---|---|
+| `Steer` | no | **yes** (`turn/steer`) | no |
+| `NativeQueue` | **yes** (stdin; the queued message runs as its own turn with its own `result`) | n/a | no: a second `prompt_async` runs in the same busy period with one `session.idle`, so hold it |
+| `RightsPerTurn` | no: restart with the other session | no (unverified; `turn/start` may take more) | **yes** (per-message `system`, `tools`; a change costs a cache miss) |
+| `Subagents` | yes (Agent) | no | yes (task) |
+| `SharedProcess` | no | yes | yes |
+
+## Shared plumbing
+
+- **`StartProcess(spec, bin, args, env, pipes)`** starts the child exactly as one-shot runs
+  start a CLI: `spec.Confine` wraps it (kolo's Seatbelt or bubblewrap profile and, under
+  Seatbelt, the allow-list proxy whose variables it adds), the environment is `spec.Env`
+  (scrubbed) plus `env` (what the tool needs after the scrub), its own process group, a
+  64 KB stderr tail for errors. It outlives the start's ctx. `Process.Stop(ctx, graceful)`
+  escalates graceful, SIGTERM, SIGKILL.
+- **`runner.Sandbox`** builds that confinement without a `*Runner`: the same `newJail` as
+  one-shot runs (CLI state, toolchains, working, scratch and state folders, deny, allow and
+  write-protected globs, cross-session sockets closed), plus `Keychain`, `Checkouts`, `RW`,
+  `RO`, and the proxy with `Hosts` and the #0138 `Narrow`/`NarrowHosts`. 0173 fills it from
+  the run as `Runner.confine` does (`netHosts`, `keychainFor`, presets, capabilities,
+  broker, owner checkouts).
+- **`Turns`** keeps the contract's bookkeeping: `Begin`, `Queue`, `Hold`, `End` (one usage
+  and one turn end, then the next turn), `DropWaiting`, `Fail`, `Exit`, `WaitIdle`, and the
+  event channel. The fake adapter shows the whole pattern in about 150 lines.
+- **`ReadLines`/`LineWriter`**: JSON lines (Claude's stream-json, Codex's stdio JSON-RPC).
+- **`FreePort`**: OpenCode's `--port 0` listens on 4096, not a free port.
+- **`Spec.Extractor()`**: the run's step extractor. Claude Code's live stream is the
+  one-shot stream-json, so `Feed(line)` works unchanged; the others map each tool call to a
+  name and input and call `ToolStep(id, name, input, parent)` for the same redacted text.
+
+## Per tool (from 0168)
+
+Versions verified: Claude Code 2.1.346, codex-cli 0.177.1, opencode 1.19.5. All three
+worked under kolo's Seatbelt profile and proxy with no prompt or approval ever blocking.
+
+### Claude Code (0170)
+
+| | |
+|---|---|
+| Start | `runner.Build(Claude, bin, spec.Job())`, then replace `-p <prompt>` with `-p --input-format stream-json` (keep `--output-format stream-json --verbose --forward-subagent-text`); add `--replay-user-messages` (a `user` line with `isReplay` says when a queued message is taken) and `--session-id spec.SessionID` when fresh (`Build` adds `--resume` for `ResumeID`). `Build` writes the MCP config (Bearer `MCPSecret`, 0600, StateDir) and adds `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` and the subagent model variables to `inv.Env`: pass that as `StartProcess`'s env. No `initialize` is needed; the session starts on the first line |
+| Send | `{"type":"user","message":{"role":"user","content":"…"}}` |
+| Turn end | `{"type":"result"}`: `subtype` `success` → completed; `error_during_execution` after kolo's interrupt → interrupted; else failed. `result` is the reply |
+| During a turn | write it at once and `Turns.Queue`: it runs as the next turn with its own `result` (`result_index`, `queued_turn_count`) |
+| Interrupt | `{"type":"control_request","request_id":"…","request":{"subtype":"interrupt"}}` → `control_response` success (`still_queued`), then the `result` in 10-20 ms. **Not SIGINT**: that ends the process. Check what happens to queued turns (`interrupt_cancel_queued_v1`): every one must still end once |
+| Compact | `/compact` as a user message: `system/status` compacting, `system/compact_boundary`, then a `result` `success` with zero usage. Don't `Begin` a turn for it; turn that `result` into `compacted` |
+| Stop | close stdin at a turn boundary: exits 0 in 0.2-0.3 s |
+| Resume | `--resume <id>`; the session id stays the same |
+| Usage per turn | `result.usage` (`input_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`, `output_tokens`) and `model_usage_since_last_result` per model (cost, subagents included). **Never** `modelUsage` or `total_cost_usd`: session running totals, carried across `--resume`. `runner/usage.go`'s `claudeUsage` sums those (0185 is fixing it on another branch): add a per-turn function in a new file, don't change `usage.go` |
+| Steps | `spec.Extractor().Feed(line)` (the one-shot parser) |
+| Gotchas | `system/init` comes at **every** turn: don't reset state on it. Rights per turn: no, restart (`NeedsRestart`). `Keychain` on the Sandbox unless `CLAUDE_CODE_OAUTH_TOKEN`/`ANTHROPIC_API_KEY` |
+
+### Codex (0172)
+
+| | |
+|---|---|
+| Start | `codex app-server` over stdio (one JSON-RPC 2.0 object per line; closing stdin stops it). `--listen unix://PATH` is WebSocket over a 0600 socket, for attaching later; not needed here. Env: `CODEX_HOME` = kolo's mirror (`runner.LinkCodexHome`; `RelinkCodexHome` at exit), `AGORA_RUN_TOKEN` = `MCPSecret` |
+| Handshake | `initialize` `{"clientInfo":{"name":"kolo",…},"capabilities":{"experimentalApi":true}}`, then the `initialized` notification |
+| Session | `thread/start` `{model, cwd, approvalPolicy:"never", sandbox:"danger-full-access" under the outer sandbox (Codex's Seatbelt can't nest; else "workspace-write"), developerInstructions: spec.System, config:{model_reasoning_effort, model_auto_compact_token_limit, mcp_servers:{agora:{url, bearer_token_env_var:"AGORA_RUN_TOKEN", default_tools_approval_mode:"approve"}, <user's servers>:{enabled:false}, codex_apps: off}}}` → `thread.id`. `config` takes `config.toml`'s keys (what `runner`'s `codexProfile` writes as TOML; `codexUserMCPServers` lists the user's servers: export or mirror them in a new runner file) |
+| Send | `turn/start` `{threadId, input:[{type:"text",text}], effort}` → `turn.id` at once; map it to `Turn.ID` |
+| Turn end | `turn/completed` `turn.status` `completed`/`interrupted`/`failed` (`turn.error`); the reply is the last `agentMessage` item (`phase` `final_answer`) |
+| During a turn | `turn/steer` `{threadId, expectedTurnId, input}` → `Steered`. If it fails because the turn just ended, `turn/start` it: `Started` |
+| Interrupt | `turn/interrupt` `{threadId, turnId}` → `{}`, `turn/completed` interrupted in ~10 ms |
+| Compact | `thread/compact/start` → `{}`; it runs as a turn of its own (`turn/started`, a `contextCompaction` item, zero usage, `turn/completed`). Swallow that turn; emit `compacted` |
+| Stop | close stdin (0.4 s) |
+| Resume | `thread/resume` with the thread id, the same params as `thread/start`, and `excludeTurns: true` (full history hydration is deprecated) |
+| Usage per turn | `thread/tokenUsage/updated` `tokenUsage.last` is **one model call**: sum it over the updates with the turn's `turnId` (or diff `total`). `inputTokens` includes `cachedInputTokens` (fresh = input − cached − cacheWrite, as `codexUsage` does). No cost: price it as `codexPriced` does |
+| Steps | `item/started` items, camelCase unlike `exec --json`: `commandExecution` (`command`) → `ToolStep(id, "command_execution", {command})`; `mcpToolCall` → `server+":"+tool` with `arguments`; `fileChange` → "Editing <path>"; `webSearch` |
+| Gotchas | Server requests (`…/requestApproval`, `elicitation`, `requestUserInput`): none with `approvalPolicy: never`; decline any. The protocol is marked experimental: `codex app-server generate-json-schema --experimental` gives the schema per release. Subagents: none, so work runs in order |
+
+### OpenCode (0171)
+
+| | |
+|---|---|
+| Start | `opencode serve --hostname 127.0.0.1 --port <FreePort()>`; wait for `opencode server listening on http://…`. Env after the scrub (it drops both): `OPENCODE_SERVER_PASSWORD` = `Secret(16)` and `OPENCODE_CONFIG_CONTENT` from `runner.Build(OpenCode, …).Env` (MCP with `{env:AGORA_RUN_TOKEN}`, permission per access, instructions file); `AGORA_RUN_TOKEN` = `MCPSecret`. **Check that a request without the password gets 401 before using the server**: without the variable it runs open |
+| Session | `POST /session {"title":…}` → `id`; resume: `GET /session/{id}` 200 on the new server (sessions live in `~/.local/share/opencode`). Basic auth, user `opencode` |
+| Send | `POST /session/{id}/prompt_async` `{model:{providerID,modelID} (split spec.Model at the first "/"), parts:[{type:"text",text}], variant: effort, system?, tools?}` → 204 |
+| Turn end | `GET /event` (SSE `data: {"type","properties"}`; filter on `properties.sessionID`, `.info.sessionID`, `.part.sessionID`): `session.status` busy, then `session.idle`. Wait for busy before idle: abort sends **two** `session.idle` |
+| During a turn | hold it (`Turns.Hold`), send at `session.idle` |
+| Interrupt | `POST /session/{id}/abort` → `true`; `session.error` `MessageAbortedError`, then idle. The aborted request stays in the session and the free model answered it on the next turn: say in the next prompt that it was stopped |
+| Compact | `POST /session/{id}/summarize {providerID, modelID}` blocks until done (8-14 s), `session.compacted` |
+| Stop | SIGTERM (`Process.Stop(ctx, nil)`), immediate |
+| Usage per turn | the sum of the turn's assistant messages' `info.tokens` (`input`, `output`, `reasoning`, `cache.read`, `cache.write`) and `info.cost`, from `message.updated` or `GET /session/{id}/message` |
+| Steps | `message.part.updated` with a tool part (`tool`, `callID`, `state.input`) → `ToolStep(callID, tool, input, "")`; MCP tools are `agora_<tool>` |
+| Gotchas | `OPENCODE_CONFIG_CONTENT` is merged over the owner's global config, its MCP servers and plugins included (open issue 0186): keep what one-shot runs do. Per-message `system`/`tools` break the prompt cache (~6-17k uncached input against ~100) |
+
+## Adding an adapter
+
+1. One file in `internal/kolo/runner/runtime/` (`claude.go`, `codex.go`, `opencode.go`)
+   with the adapter and `func init() { Register(Claude, func() Runtime { return &claude{turns: NewTurns(256)} }) }`.
+   Copy the shape of `fake.go`: `Start` with `StartProcess`, a reader goroutine mapping the
+   tool's messages onto `Turns`, `Send`/`Interrupt`/`Compact`/`Stop` as in the table above.
+2. Unit tests from recorded lines (0168's `docs/experiments/runtimes/results/` and the
+   programs there show every message).
+3. `AGORA_RUNTIME_CONFORMANCE=<name> GOWORK=off go test -v -run TestConformance ./internal/kolo/runner/runtime/`
+   passes. The test finds the adapter by name; nothing else to add.
+
+## Conformance
+
+`runtimetest.Run` runs one scenario as numbered subtests (a failure skips the rest):
+
+1. **start** with a system prompt (a codename) and an MCP endpoint (the stub's
+   `agora_whisper` tool behind a bearer);
+2. **a turn that calls the MCP tool**: the reply has the tool's word and the codename; the
+   stub saw the call with the bearer; it tells the marker word;
+3. **a message during a turn** ("count to 40", then "reply STEERED"): `Steered` with one
+   turn end, or `Queued` with its own turn end after the first, as `Capabilities` say;
+   per-turn rights refused with `ErrRightsPerTurn` unless supported;
+4. **interrupt** a long turn (`Compact` during it is `ErrBusy`; `Interrupt` idle is a no-op):
+   it ends `interrupted`, the runtime goes idle;
+5. **steps and per-turn usage**: a step for the MCP call, every step and usage has a turn
+   id, one usage per turn before its turn end, matching it, tokens on completed turns;
+6. **compact**: `compacted`, idle, no turn end;
+7. **stop**: `exited` last, the channel closed, `Send` then `ErrExited`;
+8. **resume in a new process** with `ResumeID`: the marker word is recalled, the session id
+   is the same, and the turn's tokens are below the earlier turns' together (a running total
+   would not be).
+
+Run it:
+
+```sh
+# CI: the fakes ("fake" holds for the boundary, "fake-steer" steers), under kolo's sandbox where it works
+GOWORK=off go test -v -run TestConformanceFake ./internal/kolo/runner/runtime/
+
+# The real CLIs (cost tokens; cheap models by default)
+AGORA_RUNTIME_CONFORMANCE=claude,codex,opencode GOWORK=off go test -v -run TestConformance -timeout 30m ./internal/kolo/runner/runtime/
+AGORA_RUNTIME_CONFORMANCE=all …
+AGORA_RUNTIME_CONFORMANCE_CLAUDE_MODEL=sonnet AGORA_RUNTIME_CONFORMANCE_CODEX_EFFORT=medium …
+```
+
+Without the variable the real test is skipped with that hint; a runtime without an adapter
+yet, or not installed, is skipped with the reason. Default models: Claude `haiku`, Codex
+`gpt-6-luna` at effort `low`, OpenCode `opencode/deepseek-v4.1-flash-free`. Each runs with
+chat access, a scrubbed environment and, when `runner.OuterSandbox` works (not inside
+another sandbox), kolo's Seatbelt profile and proxy with the runtime's provider hosts.
+
+## Left for 0173
+
+- The host process and its socket; the stable per-process MCP endpoint (bind `MCPSecret` to
+  each turn's run token and lease, refuse calls between turns); one turn equals one run
+  (heartbeat, steps to `/steps`, progress, finish with the turn's usage).
+- Building `Spec` and `runner.Sandbox` from a run (`netHosts`, `keychainFor`, presets,
+  capabilities, broker, owner checkouts, the files folder per process); the #0138 mark
+  sticking to the process (`Sandbox.Narrow`) and its session.
+- Rights that change per turn: comparing the turn's rights to the process's and restarting
+  with the other session (`NeedsRestart`), using the fingerprint.
+- Idle expiry, the warm cap, re-adoption after a kolo update, the per-agent lock per room.
+- Sharing one Codex or OpenCode server across sessions (`SharedProcess`; 0168's E4).
