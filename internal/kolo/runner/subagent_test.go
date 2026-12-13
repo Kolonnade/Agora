@@ -59,6 +59,55 @@ func TestBuildClaudeSubagents(t *testing.T) {
 	}
 }
 
+// A subagent stays on the run's model and in kolo's sandbox (0174).
+// CLAUDE_CODE_SUBAGENT_MODEL_FORCE pins every subagent, built-in types and
+// an Agent call's "model" included, to the run's model (verified with the
+// real CLI: without it statusline-setup and model "sonnet" ran on Sonnet in
+// a Haiku run). --restricted is what makes Claude Code refuse isolation
+// "remote" (a cloud session outside the sandbox) and run the subagent
+// locally; TestSmokeSubagentRemote checks that with the real CLI. Full
+// access doesn't pass it: there remote subagents are the owner's choice.
+func TestBuildClaudeSubagentLimits(t *testing.T) {
+	for _, access := range []string{AccessChat, AccessWorkspace, AccessFull} {
+		for _, model := range []string{"haiku", ""} {
+			inv, err := Build(Claude, "/bin/claude", job(t, Claude, access, model, "", ""))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Contains(inv.Env, "CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1") {
+				t.Errorf("%s %q: subagents can pick another model: %q", access, model, inv.Env)
+			}
+			var sub []string
+			for _, e := range inv.Env {
+				if strings.HasPrefix(e, "CLAUDE_CODE_SUBAGENT_MODEL=") {
+					sub = append(sub, e)
+				}
+			}
+			want := []string{}
+			if model != "" {
+				want = []string{"CLAUDE_CODE_SUBAGENT_MODEL=" + model}
+			}
+			if !slices.Equal(sub, want) {
+				t.Errorf("%s %q: subagent model env %q, want %q", access, model, sub, want)
+			}
+			if got := slices.Contains(inv.Args, "--restricted"); got != (access != AccessFull) {
+				t.Errorf("%s: --restricted is %v; it is what refuses remote subagents at chat and workspace", access, got)
+			}
+		}
+	}
+	for _, rt := range []string{Codex, OpenCode} {
+		inv, err := Build(rt, "/bin/"+rt, job(t, rt, AccessWorkspace, "m", "", ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range inv.Env {
+			if strings.HasPrefix(e, "CLAUDE_CODE_SUBAGENT_MODEL") {
+				t.Errorf("%s got Claude's env: %q", rt, e)
+			}
+		}
+	}
+}
+
 // OpenCode's subagents run through its task tool, which its defaults
 // allow; kolo's config must not deny it, and must not add a rule for it
 // either (that would reach OpenCode's internal agents too).

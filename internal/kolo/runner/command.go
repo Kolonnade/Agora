@@ -292,8 +292,30 @@ func buildClaude(bin string, j *Job) (*Invocation, error) {
 		// commands it runs.
 		inv.Env = append(inv.Env, "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1")
 	}
+	inv.Env = append(inv.Env, claudeSubagentModelEnv(j.Run.Agent.Model)...)
 	inv.Args = a
 	return inv, nil
+}
+
+// claudeSubagentModelEnv keeps every subagent on the run's model (0174).
+// Without it a built-in type picks its own (statusline-setup runs on
+// Sonnet in a Haiku run) and the model may pass the Agent tool a costlier
+// "model". CLAUDE_CODE_SUBAGENT_MODEL alone is only a default that neither
+// overrides; with CLAUDE_CODE_SUBAGENT_MODEL_FORCE both are overridden, and
+// FORCE alone pins subagents to the session's model when the agent names
+// none. The owner picks an agent's model, so this holds at every access.
+//
+// Remote isolation needs no setting here: --restricted (chat and
+// workspace) makes Claude Code refuse isolation "remote" and run the
+// subagent locally, inside the sandbox and proxy. Full access doesn't pass
+// --restricted, so there a subagent can start a cloud session: the owner's
+// choice, like the rest of full access.
+func claudeSubagentModelEnv(model string) []string {
+	env := []string{"CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1"}
+	if m := strings.TrimSpace(model); m != "" {
+		env = append(env, "CLAUDE_CODE_SUBAGENT_MODEL="+m)
+	}
+	return env
 }
 
 // tomlString quotes s as a TOML basic string (JSON's escapes are valid TOML).
