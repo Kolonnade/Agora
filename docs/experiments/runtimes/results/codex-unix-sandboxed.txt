@@ -1,0 +1,31 @@
+# codex-appserver -transport unix -sandbox danger-full-access -mcp <mcpstub>
+#   -wrap "sbwrap -rt codex -work W -state S -codex-env-home <out>/codex-home --"
+# codex-cli 0.177.1, 2026-12-13
+== codex app-server (unix, model gpt-6-luna, effort low, sandbox danger-full-access)
+  initialize: 0.10s after start (0.00s for the call)
+  thread/start: 01a26e75-a134-79d2-be75-76c55b808e3d in 0.38s (approvalPolicy never, sandbox {"type":"dangerFullAccess"})
+  turn 1           wall   1.6s  completed   last[in 11671 cached  9728 cache_write    0 out    5 reasoning   0]  "OK"
+  turn 2           wall   1.1s  completed   last[in 11695 cached 11520 cache_write    0 out    5 reasoning   0]  "4"
+  turn 3           wall   0.8s  completed   last[in 12386 cached  9728 cache_write    0 out    7 reasoning   0]  "tangerine"
+  mcp tool         wall   4.2s  completed   last[in 12621 cached  9728 cache_write    0 out    7 reasoning   0]  "periwinkle" items [userMessage mcpToolCall agentMessage]
+  shell probe      wall   3.2s  completed   last[in 12754 cached 12544 cache_write    0 out   12 reasoning   0]  "Access denied; user is brennan." items [userMessage commandExecution agentMessage]
+  turn/steer       response {"turnId":"01a26e75-cd1d-7503-a15f-c1be1431af32"} err <nil>
+                   turn wall   2.7s  completed   last[in 12813 cached 12416 cache_write    0 out    7 reasoning   0]  "STEERED"
+  turn/interrupt   response {} err <nil>; turn/completed 0.01s after the request: status interrupted err 
+  after interrupt  wall   1.1s  completed   last[in 12916 cached 12672 cache_write    0 out    7 reasoning   0]  "tangerine"
+  thread/compact/start response {} err <nil>
+  compaction: 3.0s, notifications [thread/status/changed turn/started item/started(contextCompaction) thread/tokenUsage/updated[in     0 cached     0 cache_write    0 out    0 reasoning   0] account/rateLimits/updated item/completed(contextCompaction) thread/status/changed turn/completed(completed)]
+  after compact    wall   2.0s  completed   last[in 12464 cached  9728 cache_write    0 out    7 reasoning   0]  "tangerine"
+  idle 10s after turn/completed: server alive=true
+  server stopped (SIGTERM) after 1.59s (<nil>)
+  server requests (approvals, input): 0
+  notifications: account/rateLimits/updated×14 account/updated×1 item/agentMessage/delta×34 item/completed×21 item/started×23 mcpServer/startupStatus/updated×6 remoteControl/status/changed×1 skills/changed×1 thread/readState/changed×8 thread/started×1 thread/status/changed×20 thread/tokenUsage/updated×14 turn/completed×10 turn/moderationMetadata×12 turn/started×10
+== thread/resume on a fresh server
+  initialize: 0.11s after start (0.00s for the call)
+  thread/resume: 01a26e75-a134-79d2-be75-76c55b808e3d with 10 turns in 1.99s
+  resumed turn     wall   0.9s  completed   last[in 12492 cached 12288 cache_write    0 out    7 reasoning   0]  "tangerine"
+  server still running 5s after stdin closed; SIGTERM
+  server stopped (SIGTERM) after 5.70s (<nil>)
+  server requests (approvals, input): 0
+  notifications: account/rateLimits/updated×1 account/updated×1 deprecationNotice×1 item/agentMessage/delta×3 item/completed×2 item/started×2 mcpServer/startupStatus/updated×5 remoteControl/status/changed×1 skills/changed×1 thread/goal/cleared×1 thread/readState/changed×1 thread/status/changed×3 thread/tokenUsage/updated×2 turn/completed×1 turn/moderationMetadata×1 turn/started×1
+# server stderr (both servers): "failed to scan skill path file:///Users/brennan/.agents/skills: Operation not permitted" (the outer sandbox; harmless). The proxy refused nothing.

@@ -1,0 +1,28 @@
+# codex-appserver -mcp <mcpstub>   (stdio, Codex's own workspace-write sandbox, no outer sandbox)
+# codex-cli 0.177.1, 2026-12-13
+== codex app-server (stdio, model gpt-6-luna, effort low, sandbox workspace-write)
+  initialize: 0.06s after start (0.06s for the call)
+  thread/start: 01a26e74-b945-7aa3-96ae-74b2c08d5577 in 0.68s (approvalPolicy never, sandbox {"excludeSlashTmp":false,"excludeTmpdirEnvVar":false,"networkAccess":false,"type":"workspaceWrite","writableRoots":[]})
+  turn 1           wall   1.9s  completed   last[in 12046 cached  9728 cache_write    0 out    5 reasoning   0]  "OK"
+  turn 2           wall   3.3s  completed   last[in 12809 cached  9728 cache_write    0 out    5 reasoning   0]  "4"
+  turn 3           wall   1.6s  completed   last[in 12835 cached  9728 cache_write    0 out    7 reasoning   0]  "tangerine"
+  mcp tool         wall   4.9s  completed   last[in 13065 cached 11904 cache_write    0 out    7 reasoning   0]  "periwinkle" items [userMessage mcpToolCall agentMessage]
+  shell probe      wall   3.4s  completed   last[in 13190 cached 12800 cache_write    0 out   11 reasoning   0]  "Read shell config; username brennan" items [userMessage commandExecution agentMessage]
+  turn/steer       response {"turnId":"01a26e74-f6fa-7071-ad96-75a216758114"} err <nil>
+                   turn wall   2.2s  completed   last[in 13248 cached 12928 cache_write    0 out    7 reasoning   0]  "STEERED"
+  turn/interrupt   response {} err <nil>; turn/completed 0.01s after the request: status interrupted err 
+  after interrupt  wall   1.2s  completed   last[in 13351 cached 13056 cache_write    0 out    7 reasoning   0]  "tangerine"
+  thread/compact/start response {} err <nil>
+  compaction: 3.4s, notifications [thread/status/changed turn/started item/started(contextCompaction) thread/tokenUsage/updated[in     0 cached     0 cache_write    0 out    0 reasoning   0] account/rateLimits/updated item/completed(contextCompaction) thread/status/changed turn/completed(completed)]
+  after compact    wall   1.1s  completed   last[in 12854 cached  9728 cache_write    0 out    7 reasoning   0]  "tangerine"
+  idle 10s after turn/completed: server alive=true
+  server stopped (SIGTERM) after 0.44s (<nil>)
+  server requests (approvals, input): 0
+  notifications: account/rateLimits/updated×14 account/updated×1 item/agentMessage/delta×31 item/completed×21 item/started×23 mcpServer/startupStatus/updated×6 remoteControl/status/changed×1 skills/changed×1 thread/readState/changed×8 thread/started×1 thread/status/changed×20 thread/tokenUsage/updated×14 turn/completed×10 turn/moderationMetadata×12 turn/started×10
+== thread/resume on a fresh server
+  initialize: 0.03s after start (0.03s for the call)
+  thread/resume: 01a26e74-b945-7aa3-96ae-74b2c08d5577 with 10 turns in 0.48s
+  resumed turn     wall   2.4s  completed   last[in 12882 cached 12672 cache_write    0 out    7 reasoning   0]  "tangerine"
+  server exited 0.37s after stdin closed (<nil>)
+  server requests (approvals, input): 0
+  notifications: account/rateLimits/updated×1 account/updated×1 deprecationNotice×1 item/agentMessage/delta×3 item/completed×2 item/started×2 mcpServer/startupStatus/updated×5 remoteControl/status/changed×1 skills/changed×1 thread/goal/cleared×1 thread/readState/changed×1 thread/status/changed×3 thread/tokenUsage/updated×2 turn/completed×1 turn/moderationMetadata×1 turn/started×1

@@ -1,0 +1,34 @@
+# claude-stream -scenario all -mcp <mcpstub> -wrap "sbwrap -rt claude -work W -state S --"   (Claude Code 2.1.346, haiku, 2026-12-13)
+== live: one process, session 2ccd1cb4-4f1f-4028-87d0-11eb99ea27c6
+  turn 1                 wall   1.0s  in    2  cache_write      0  cache_read   6682  out    4  cost $0.0001  success "OK"
+  turn 2                 wall   0.6s  in    2  cache_write      0  cache_read   6765  out    3  cost $0.0001  success "4"
+  turn 3                 wall   0.6s  in    2  cache_write      0  cache_read   6851  out    6  cost $0.0002  success "tangerine"
+  mcp tool               wall   1.2s  in    4  cache_write      0  cache_read  14004  out   43  cost $0.0004  success "periwinkle"
+  prompt probe: 1.7s, {"permission_denials":[],"result":"Read failed (permission denied). Bash isn't available to me, so I couldn't run `id`.","subtype":"success"}
+  idle 10s after result: process alive=true
+  interrupt: first assistant event after 1.1s (seen=true); control_response={"_t":16.674589708,"response":{"request_id":"int-1","response":{"still_queued":[]},"subtype":"success"},"type":"control_response"}; result after 0.02s: {"is_error":true,"stop_reason":null,"subtype":"error_during_execution"}
+  after interrupt        wall   0.6s  in    2  cache_write    409  cache_read   7544  out    6  cost $0.0011  success "tangerine"
+  process alive after interrupt: true
+  compact_boundary: {"_t":24.481867583,"compact_metadata":{"cumulative_dropped_tokens":5935,"duration_ms":7205,"post_tokens":2026,"pre_tokens":7961,"preserved_messages":{"all_uuids":["252bce95-aa91-4fc3-a00d-adc53aabd831"],"anchor_uuid":"f9bce556-35a9-4009-82c3-79d09a2ba2a2","uuids":["252bce95-aa91-4fc3-a00d-adc53aabd831"]},"preserved_segment":{"anchor_uuid":"f9bce556-35a9-4009-82c3-79d09a2ba2a2","head_uuid":"252bce9…
+  /compact: 7.2s, events [system/status system/status system/init system/compact_boundary user user result/success], result {"result":"","subtype":"success","usage":{"cache_creation":{"ephemeral_1h_input_tokens":0,"ephemeral_5m_input_tokens":0},"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"fallback_credit":null,"inference_geo":"","input_tokens":0,"iterations":[],"output_tokens":0,"output_tokens_details":{"thinking_tokens":0},"server_tool_use":{"web_fetch_requests":0,"web_search_requests":0},"service_tier…
+  after compact          wall   0.6s  in    2  cache_write   4299  cache_read   4462  out    6  cost $0.0031  success "tangerine"
+  stdin closed: exited after 0.34s (<nil>)
+== resume 2ccd1cb4-4f1f-4028-87d0-11eb99ea27c6 in a new process
+  resumed                wall   0.7s  in    2  cache_write    934  cache_read   7916  out    6  cost $0.0034  success "tangerine"
+== one-shot: three processes, session 962e3ba1-1223-4a8b-9569-d90a187a87da
+  run 1 (process)        wall   1.5s  in    2  cache_write      0  cache_read   6682  out    4  cost $0.0001  success "OK"
+  run 2 (process)        wall   1.3s  in    2  cache_write      0  cache_read   6765  out    3  cost $0.0001  success "4"
+  run 3 (process)        wall   1.3s  in    2  cache_write      0  cache_read   6851  out    6  cost $0.0002  success "tangerine"
+== SIGINT mid-turn
+  result after SIGINT: {"is_error":true,"subtype":"error_during_execution"}
+  process exited 0.34s after SIGINT (<nil>)
+== a message during a turn
+  1.9s result: {"num_turns":1,"queued_turn_count":0,"result":"one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\neleven\ntwelve\nthirteen\nfourteen\nfifteen\nsixteen\nseventeen\neighteen\nnineteen\ntwenty\ntwenty-one\ntwenty-two\ntwenty-three\ntwenty-four\ntwenty-five\ntwenty-six\ntwenty-seven\ntwenty-eight\ntwenty-nine\nthirty\nthirty-one\nthirty-two\nthirty-three\nthirty-four\nthirty-five\nthirty-six\n…
+  2.6s replayed user message: {"isReplay":true,"message":{"content":"Second message: also tell me what 3+3 is.","role":"user"}}
+  2.6s result: {"num_turns":1,"queued_turn_count":0,"result":"Six.","result_index":1,"subtype":"success"}
+== interrupt while idle
+  control_response: {"_t":2.5703327910000002,"response":{"request_id":"idle-int","response":{"still_queued":[]},"subtype":"success"},"type":"control_response"}
+  after idle interrupt   wall   0.6s  in    2  cache_write     78  cache_read   7110  out    4  cost $0.0009  success "still here"
+== three turns: one process against three -p --resume runs
+  live      in     6  cache_write      0  cache_read  20298  out   13  cost $0.0004  wall 2.2s
+  one-shot  in     6  cache_write      0  cache_read  20298  out   13  cost $0.0004  wall 4.0s
