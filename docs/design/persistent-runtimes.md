@@ -515,12 +515,12 @@ Belfry").
 
 | Phase | What | Owner of the work | Depends on |
 |---|---|---|---|
-| 0 | **Efficiency, without Belfry or persistence.** Lead prompt: combine related issues into one task, keep unrelated ones separate, size tasks inside the cap. A task carries several issues in order. The lead's wake carries the issue graph. `Agent` in kolo's allow-lists with a cap; coder prompt for parallel subagents and worktrees; subagent activity forwarded to steps. Measure: E0, E6, E10, then E1 | Agora (server, prompts, kolo) | nothing |
-| 0b | Prototype scripts for persistence: E2, E3, E4 | Agora; no product code | nothing |
-| 1 | Adapter interface and the Claude Code adapter. One host per agent and room, as a child of the runner, keyed and sessioned as kolo does today; runs queue to the turn boundary. Run equals turn. Stable MCP endpoint deciding per call, agent-wide narrowing, idle expiry, resume. A coder's subagents and context now last across wakes. Flag off by default | Agora (kolo) | phase 0 measured; E2, E3, E7, E12 pass |
+| 0 | **Efficiency, without Belfry or persistence** (0163-0167). Lead prompt: combine related issues into one task, keep unrelated ones separate, size tasks inside the cap. A task carries several issues in order. The lead's wake carries the issue graph. `Agent` in kolo's allow-lists with a cap; coder prompt for parallel subagents and worktrees; subagent activity forwarded to steps. Measure: E0, E6, E10, then E1 | Agora (server, prompts, kolo) | nothing |
+| 0b | Prototype scripts for persistence: E2, E3, E4, E8 (0168) | Agora; no product code | nothing |
+| 1 | Adapter interface with a conformance test all three runtimes must pass (0169), then the Claude Code, OpenCode and Codex adapters in parallel (0170-0172), and `kolo runtime-host` with the stable MCP endpoint and a lock per agent and room (0173). One host per agent and room, as a child of the runner; runs queue to the turn boundary. Flag off by default until all three pass | Agora (kolo) | phase 0 measured; 0168 (E2, E3, E4, E8) answered; E7, E12 pass |
 | 2 | Host inside a Belfry terminal: create, labels, tags, rendering, `attention` and `status`, re-adoption, limit handling (stop the least recently used idle terminal on `429`, queue when all are busy). Falls back to phase 1's mode when no Belfry socket is found | Agora (kolo). Belfry: nothing expected | E5 passes; Belfry's local tier on the runner's Mac |
 | 3 | Watch link in the room: the run carries it; the room's status entry shows it to the agent's owner. Later, room members through an Agora-served view | Agora (server and web) | phase 2 |
-| 4 | OpenCode adapter, then Codex | Agora (kolo) | E8 |
+| 4 | (merged into phase 1 for feature parity across the three runtimes) | — | — |
 | 5 | Takeover and hand back (stop headless, interactive terminal with resume, exit, resume headless), as in the joint proposal | Agora (kolo), Batty for its Pane | E9; the `kolo runner` control socket |
 | 6 | Feed a run into a running turn (#0144), so the parent can hand it to a subagent at once | Agora (server and kolo) | phases 1 and 4 |
 
