@@ -1,0 +1,31 @@
+# opencode-serve -mcp <mcpstub> -wrap "sbwrap -rt opencode -work W -state S --"   (opencode 1.19.5, 2026-12-13)
+== opencode serve (model opencode/deepseek-v4.1-flash-free)
+  server1 listening on http://127.0.0.1:53989 after 0.81s
+  GET /session without the password: 401
+  POST /session: 200 ses_d9181be4effejlMNecXHQZfuKm
+  turn 1          wall   3.1s  in  7205 cache_read  1792 cache_write     0 out    3 reasoning    0 cost $0.0000  finish stop       "OK" 
+  turn 2          wall   1.5s  in    56 cache_read  8960 cache_write     0 out    3 reasoning    0 cost $0.0000  finish stop       "4" 
+  turn 3          wall   1.5s  in    77 cache_read  8960 cache_write     0 out    5 reasoning    0 cost $0.0000  finish stop       "tangerine" 
+  mcp tool        wall   3.1s  in   253 cache_read 17920 cache_write     0 out   35 reasoning    0 cost $0.0000  finish stop       "periwinkle"  parts [step-start tool:agora_agora_whisper(completed) step-finish step-start text step-finish]
+  tools off       wall   3.6s  in  6156 cache_read  2944 cache_write     0 out    5 reasoning  161 cost $0.0000  finish stop       "NO TOOL"  parts [step-start reasoning text step-finish]
+  shell probe     wall   6.3s  in   679 cache_read 18304 cache_write     0 out   65 reasoning  287 cost $0.0000  finish stop       "File denied; user brennan."  parts [step-start reasoning tool:bash(completed) step-finish step-start text step-finish]
+  per-msg system  wall   1.9s  in  6899 cache_read  2816 cache_write     0 out    4 reasoning   12 cost $0.0000  finish stop       "4417" 
+  tools bash off  wall   3.8s  in  5664 cache_read 11392 cache_write     0 out   69 reasoning   25 cost $0.0000  finish stop       "NO BASH"  parts [step-start tool:todowrite(completed) step-finish step-start reasoning text step-finish]
+  during a turn   prompt_async 204; 12.2s; session.idle events 1; last messages [user:Write the numbers from one to sixty in w… assistant:one two three four five six seven eight … user:Second message: also tell me what 3+3 is… assistant:6]
+  abort           200 true; idle 0.01s later; events message.part.delta×9 session.error×1 session.status(idle)×1 session.idle×1
+                  turn wall   0.0s  in     0 cache_read     0 cache_write     0 out    0 reasoning    0 cost $0.0000  finish            "" MessageAbortedError
+  after abort     wall  14.8s  in    63 cache_read  8832 cache_write     0 out 1291 reasoning  492 cost $0.0000  finish stop       "one two three four five six seven eight nine ten eleven twel…" 
+  summarize       200 true after 10.2s
+                  events after it returned: message.updated×1 message.part.updated×1 session.status(busy)×1 message.updated×1 session.status(busy)×1 message.part.updated×2 message.part.delta×38 server.heartbeat×1 message.part.delta×85 message.part.updated×2 message.part.delta×129 message.part.updated×2 message.updated×2 session.compacted×1 session.status(busy)×1 session.status(idle)×1 session.idle×1 session.updated×1 session.diff×1 message.updated×1 server.heartbeat×1
+  after summarize wall   1.3s  in   960 cache_read  7552 cache_write     0 out    5 reasoning    0 cost $0.0000  finish stop       "tangerine" 
+  idle 10s after session.idle: server alive=true
+  server stopped (SIGTERM) after 0.01s (exit status 143)
+  permission/question asks: 0
+  events: catalog.updated×2 integration.updated×1 message.part.delta×841 message.part.updated×101 message.updated×92 plugin.added×45 reference.updated×1 server.connected×1 server.heartbeat×8 session.compacted×1 session.created×1 session.diff×28 session.error×1 session.idle×14 session.status×60 session.updated×44 todo.updated×1
+== the stored session on a new server
+  server2 listening on http://127.0.0.1:55467 after 0.40s
+  GET /session/ses_d9181be4effejlMNecXHQZfuKm: 200 {"id":"ses_d9181be4effejlMNecXHQZfuKm","slug":"kind-rocket","projectID":"global","directory":"/private/tmp/claude-501/s/…
+  resumed turn    wall   2.4s  in    87 cache_read  8448 cache_write     0 out    5 reasoning   19 cost $0.0000  finish stop       "tangerine" 
+  server stopped (SIGTERM) after 0.01s (exit status 143)
+  permission/question asks: 0
+  events: catalog.updated×2 integration.updated×1 message.part.delta×9 message.part.updated×7 message.updated×6 plugin.added×45 reference.updated×1 server.connected×1 session.diff×2 session.idle×1 session.status×4 session.updated×3

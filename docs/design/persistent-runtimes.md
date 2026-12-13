@@ -379,7 +379,7 @@ Run 5 (V: `AgoraPlayground-results/run5-2026-12-05/README.md`):
 | The lead re-reading a growing session | No. Same context either way. The lever is the cap (#0160) or compaction | Up to about 22M of run 5's 47M (V: README estimate) |
 | Coders re-orienting on each task | Not by itself: today a new task is a new session key (V: `runner.go:1307-1308`). Combining related issues into one task, with subagents doing the reading and compaction, is what helps. That is a session policy and works with `--resume` too | Some part of 18.8M; unmeasured (E6, E10) |
 | Wakes that needed no model call (timed checks, replies) | No. Lever is #0155: 20 of 34 lead runs were "coders are free" checks (V: issue 0155) | Large for the lead |
-| Start-up time per wake | Yes | Seconds per wake, no tokens; unmeasured (E2) |
+| Start-up time per wake | Yes | No tokens; about 0.6-0.7 s per wake for Claude Code with an MCP server (0.6 s per live turn against 1.2-1.5 s per one-shot run; V: E2, `docs/experiments/runtimes/README.md`). Tokens per turn were identical in both modes |
 | A message waiting behind a long run | Yes, if it is fed into the running turn | #0144's 6 min 11 s |
 
 **Levers, in order of expected effect:**
@@ -470,13 +470,13 @@ per-runtime step and usage parsers stay (V: `runner/steps.go:691`, `:721`, `:789
 | Today (V: `runner/command.go`) | `claude -p … --output-format stream-json --verbose [--resume id]` (`:238-246`) | `codex exec [resume] --json` (`:330-334`) | `opencode run --format json [-s id]` (`:402`, `:440`) |
 | Long-lived mode | `claude -p --input-format stream-json --output-format stream-json` | `codex app-server` (marked experimental) | `opencode serve` |
 | Verified from `--help` | `--input-format stream-json` ("realtime streaming input"); `--replay-user-messages` (echoes stdin messages as acknowledgment); `--include-hook-events`; `--resume`; `--session-id <uuid>`; `--fork-session`; `--autocompact`; `--permission-prompts host\|none`; `--system-prompt-snapshot` | `app-server` with `daemon start\|stop\|restart`, `proxy` (stdio to the control socket) and `generate-json-schema` (the protocol can be generated); `codex queue --thread <id> --message <text> [--resume]`; `codex resume [SESSION_ID]`; `codex exec resume`; `--remote ws://\|unix://` attaches the TUI to an app server | `serve --port --hostname` (127.0.0.1 by default); `run --attach <url> -s <id> --format json`; `attach <url> -s <id>` (TUI); basic auth from `OPENCODE_SERVER_PASSWORD`; `session list\|delete`; `acp` |
-| Send a prompt | a JSON line on stdin | a turn request on the app-server protocol, or `codex queue` | `opencode run --attach` (the call kolo makes today, pointed at the server), or its HTTP API |
-| Detect idle | the `result` event | the turn-completed event | the run's stream ends, or the server's idle event |
-| Interrupt | a control message on stdin (A) | a turn-interrupt request (A) | an abort call on the HTTP API (A) |
-| Graceful stop | close stdin at a turn boundary, wait, then SIGTERM (A) | stop request or SIGTERM (A) | SIGTERM; sessions are in its store (A) |
-| Resume | `--resume <id>` (V, used today) | resume the thread by id in the app server (A); `codex resume <id>` interactive (V) | `-s <id>` (V, used today) |
+| Send a prompt | `{"type":"user","message":{"role":"user","content":"…"}}` on stdin (V: E2, `claude-stream`) | `turn/start` `{threadId, input:[{type:"text",text}]}` over stdio JSON-RPC (V: E8, `codex-appserver`) | `POST /session/{id}/prompt_async` `{model, parts, system?, tools?}` → 204 (V: E8, `opencode-serve`) |
+| Detect idle | the `result` event; the process waits on stdin after it (V: E2) | `turn/completed` with `turn.status` (V: E8) | `session.status` busy, then `session.idle` (V: E8) |
+| Interrupt | `{"type":"control_request","request_id":…,"request":{"subtype":"interrupt"}}`; result `error_during_execution`; session survives. SIGINT ends the process (V: E2) | `turn/interrupt {threadId, turnId}`; `turn/completed` status `interrupted` (V: E8) | `POST /session/{id}/abort`; `session.error` `MessageAbortedError`, then idle (V: E8) |
+| Graceful stop | close stdin at a turn boundary: exits 0 in 0.3 s (V: E2) | stdio: close stdin, exits in 0.4 s; over `--listen unix://`: SIGTERM, 1.6 s (V: E8) | SIGTERM, immediate; sessions stay in its store (V: E8) |
+| Resume | `--resume <id>` in a new process, context intact (V: E2, used today) | `thread/resume` on a fresh server, context intact (V: E8); `codex resume <id>` interactive (V) | a new server serves the stored session by id, context intact (V: E8); `-s <id>` (V, used today) |
 | Take over | `claude --resume <id>` in a new terminal | `codex resume <id>`, or `codex --remote` onto the same server | `opencode attach <url> -s <id>` |
-| Needs a prototype | the stdin message format (not in `--help`); interrupt mid-turn; whether the process waits for more input after `result`; whether `/compact` can be sent; behaviour of `--permission-prompts none` over many turns | the app-server protocol end to end; one server per agent under kolo's own `CODEX_HOME` and Seatbelt; stability of an experimental surface | the HTTP routes for abort and events; permissions fixed at `serve` start through `OPENCODE_CONFIG_CONTENT`; whether another local process can reach the port without the password |
+| Prototyped (0168, `docs/experiments/runtimes/`) | all verified, also under kolo's Seatbelt and proxy (E3): three turns, interrupt, `/compact` as a user message, idle after `result`, `--permission-prompts none` never blocks; a message during a turn is queued as the next turn. Usage: take `usage` or `model_usage_since_last_result`, not `modelUsage`/`total_cost_usd` (session running totals, even across `--resume`) | all verified, also under kolo's Seatbelt over `--listen unix://` (WebSocket) with `sandbox: danger-full-access`, `approvalPolicy: never`: zero approval requests; `config.mcp_servers` and `developerInstructions` on `thread/start`; `turn/steer`; `thread/compact/start`. Usage: `thread/tokenUsage/updated.last` is per model call; sum per `turnId`. Still experimental | all verified, also under kolo's Seatbelt: 401 without the password; per-message `system` and `tools`; `summarize`; a second prompt during a turn is queued. kolo's env scrub drops `OPENCODE_SERVER_PASSWORD` (the server then runs without auth: pass it after the scrub and check for 401); `--port 0` means 4096 |
 
 Two things found on the way:
 
@@ -615,7 +615,7 @@ Belfry").
   and room (decision 16). Subagents add parallel work inside a process that run slots
   don't see, so each agent gets a subagent cap. Warm terminals have a cap (start at 12)
   and Belfry's limits, handled as in "Resource limits".
-- **Memory:** unmeasured (E4).
+- **Memory:** idle footprint per session: Claude Code ~56 MB per process; Codex ~80 MB for one thread in a server and ~1-2 MB more per extra thread, or ~62 MB per thread with a server each; OpenCode ~360 MB for a server with one to eight sessions, ~370 MB per server with a server each (V: E4, `docs/experiments/runtimes/README.md`).
 
 ## Phases
 
@@ -650,13 +650,13 @@ phases 3 to 6 let people watch and step in.
 |---|---|---|
 | E0 | From run 5's usage rows (`get_usage`), split resumed runs' tokens into cache reads and cache writes | Known share of cache writes on warm resumes. If it is high, fixing that comes before everything else. **Done:** resumed runs were 93% cache reads and 6.7% writes (1.89M of 28.35M); see issue 0167 |
 | E1 | Re-run the 19-issue benchmark on the current build with phase 0 in place, and a second project with more parallel work (run 5's recommendation) | Total tokens and wall time against run 1 and run 5. Check with the owner first: it uses a rationed week's tokens |
-| E2 | `claude -p --input-format stream-json`: three turns, an interrupt mid-turn, stdin closed, then `--resume` of the same id in a new process. Compare per-turn usage with three `-p --resume` runs | Same or fewer tokens per turn; interrupt keeps the session; nothing lost on resume. Record the start-up time saved |
-| E3 | The same process under kolo's Seatbelt profile and proxy, with `--permission-mode dontAsk --permission-prompts none` | No prompt ever blocks; sandbox and proxy behave as in a one-shot run |
-| E4 | Resident memory of 1, 4 and 8 idle headless processes per tool | A number, to set the warm cap and idle expiry |
+| E2 | `claude -p --input-format stream-json`: three turns, an interrupt mid-turn, stdin closed, then `--resume` of the same id in a new process. Compare per-turn usage with three `-p --resume` runs | Same or fewer tokens per turn; interrupt keeps the session; nothing lost on resume. Record the start-up time saved. **Done (0168):** identical tokens per turn, interrupt keeps the session, resume intact, ~0.6-0.7 s saved per wake; see `docs/experiments/runtimes/README.md` |
+| E3 | The same process under kolo's Seatbelt profile and proxy, with `--permission-mode dontAsk --permission-prompts none` | No prompt ever blocks; sandbox and proxy behave as in a one-shot run. **Done (0168)** for all three long-lived modes: no prompt, approval or question ever blocked |
+| E4 | Resident memory of 1, 4 and 8 idle headless processes per tool | A number, to set the warm cap and idle expiry. **Done (0168):** footprint per idle session: Claude ~55 MB per process; Codex ~80-90 MB for a server with 1-8 threads; OpenCode ~360 MB for a server with 1-8 sessions (~370 MB per server with a server each). Codex and OpenCode should keep many sessions per server |
 | E5 | Through Belfry's local tier: create a terminal with a stand-in host (exact argv, env, cwd, `creatorOnly`), watch it at `#/t/<id>/observer` in the browser, try to type as the browser, run `belfry handoff`, end it from the web UI | Listed and watchable; browser input refused; survives hand-off; SIGHUP on end |
 | E6 | Combined task: three dependent issues as one task for one coder, against three tasks, one per issue (with `--autocompact 100000` if the task nears the cap) | Fewer tokens and less wall time with the same results. Record orientation tokens per task and handoff time |
 | E7 | Stable MCP endpoint: two turns with different run tokens, a call between turns, a turn after reading untrusted content | Calls go out under the right run; refused between turns; narrowing sticks |
-| E8 | `opencode serve` with `run --attach`, and `codex app-server` from its generated schema: send, interrupt, idle, resume, under kolo's sandbox | Each of the six adapter calls works, or that tool stays on one-shot runs |
+| E8 | `opencode serve` with `run --attach`, and `codex app-server` from its generated schema: send, interrupt, idle, resume, under kolo's sandbox | Each of the six adapter calls works, or that tool stays on one-shot runs. **Done (0168):** all work for both, over the app-server protocol and the HTTP API (not `run --attach`); neither falls back |
 | E9 | Takeover round trip per tool | The session file is intact after headless, interactive, headless |
 | E11 | Limits: one agent in more rooms than Belfry's agent limit allows; a run in a new room when all terminals are idle, then when all are busy | Refused with `429`; kolo stops the least recently used idle terminal and the run starts; when all are busy the run queues and the room shows it; the stopped room's next run resumes its session |
 | E12 | Isolation: one agent in two rooms with different members; from each room's process, try to read and post in the other room through the MCP endpoint | Refused both ways; each watch link opens only its own room's terminal |
@@ -691,11 +691,19 @@ phases 3 to 6 let people watch and step in.
 
 - Anthropic's cache lifetime and prices as they apply to Claude Code on a subscription,
   and whether a resume keeps the cached prefix byte-identical (E0).
-- The stream-json input format, interrupt and stop behaviour for Claude Code; the Codex
-  app-server protocol; OpenCode's HTTP routes. `--help` names the modes, not the wire
-  formats (E2, E8).
-- Compaction controls for Codex and OpenCode.
-- Start-up time per wake and memory per idle process (E2, E4).
+- ~~The stream-json input format, interrupt and stop behaviour for Claude Code; the Codex
+  app-server protocol; OpenCode's HTTP routes~~ Verified in 0168 (E2, E8), also under
+  kolo's sandbox (E3): `docs/experiments/runtimes/README.md`.
+- ~~Compaction controls for Codex and OpenCode~~ Verified: `thread/compact/start` and
+  `POST /session/{id}/summarize` (0168).
+- ~~Start-up time per wake and memory per idle process~~ Measured in 0168 (E2, E4). Only
+  Claude Code's start-up was compared with one-shot runs.
+- Found in 0168, outside this plan: kolo's `claudeUsage` sums `modelUsage` and takes
+  `total_cost_usd`, which Claude Code 2.1.346 reports as the session's running totals even
+  across `--resume`, so resumed one-shot runs appear to over-report usage; and kolo's
+  OpenCode runs load the user's global OpenCode config (its MCP servers included).
+- Hours-long idle, many compactions in one process, and the stability of Codex's
+  experimental app server across releases.
 - That Belfry's web UI lists and can watch a process created by `kolo` on the local tier;
   the Belfry facts dated 2026-12-12 in the brief were taken as given beyond the docs and
   source lines cited here (E5).

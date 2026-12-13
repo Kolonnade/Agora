@@ -1,0 +1,41 @@
+# claude-stream -scenario memory; codex-appserver -memory server|process; opencode-serve -memory server|process   (no outer sandbox, 2026-12-13)
+== memory of idle processes (one turn each, then idle)
+  1 idle: 1 processes, RSS 208 MB, footprint 58 MB (claude×1); per process RSS 208 MB, footprint 58 MB
+  4 idle: 4 processes, RSS 827 MB, footprint 224 MB (claude×4); per process RSS 207 MB, footprint 56 MB
+  8 idle: 8 processes, RSS 1659 MB, footprint 440 MB (claude×8); per process RSS 207 MB, footprint 55 MB
+== memory: server mode, each thread after one turn, then idle
+  initialize: 0.20s after start (0.20s for the call)
+  0 threads: 1 processes, RSS 96 MB, footprint 51 MB (codex×1)
+  1 idle threads: 1 processes, RSS 167 MB, footprint 79 MB (codex×1); per thread RSS 167 MB, footprint 79 MB
+  4 idle threads: 1 processes, RSS 167 MB, footprint 78 MB (codex×1); per thread RSS 42 MB, footprint 20 MB
+  8 idle threads: 1 processes, RSS 183 MB, footprint 89 MB (codex×1); per thread RSS 23 MB, footprint 11 MB
+== memory: process mode, each thread after one turn, then idle
+  initialize: 0.06s after start (0.05s for the call)
+  1 idle threads: 1 processes, RSS 167 MB, footprint 79 MB (codex×1); per thread RSS 167 MB, footprint 79 MB
+  initialize: 0.02s after start (0.02s for the call)
+  initialize: 0.03s after start (0.03s for the call)
+  initialize: 0.03s after start (0.03s for the call)
+  4 idle threads: 4 processes, RSS 606 MB, footprint 254 MB (codex×4); per thread RSS 152 MB, footprint 64 MB
+  initialize: 0.02s after start (0.02s for the call)
+  initialize: 0.02s after start (0.02s for the call)
+  initialize: 0.03s after start (0.03s for the call)
+  initialize: 0.02s after start (0.02s for the call)
+  8 idle threads: 8 processes, RSS 1196 MB, footprint 493 MB (codex×8); per thread RSS 149 MB, footprint 62 MB
+== memory: server mode, each session after one turn, then idle
+  mem-server listening on http://127.0.0.1:57280 after 0.38s
+  0 sessions: 1 processes, RSS 283 MB, footprint 200 MB (opencode×1)
+  1 idle sessions: 1 processes, RSS 575 MB, footprint 366 MB (opencode×1); per session RSS 575 MB, footprint 366 MB
+  4 idle sessions: 1 processes, RSS 590 MB, footprint 358 MB (opencode×1); per session RSS 147 MB, footprint 90 MB
+  8 idle sessions: 1 processes, RSS 593 MB, footprint 359 MB (opencode×1); per session RSS 74 MB, footprint 45 MB
+== memory: process mode, each session after one turn, then idle
+  mem-server-1 listening on http://127.0.0.1:57813 after 0.39s
+  1 idle sessions: 1 processes, RSS 627 MB, footprint 371 MB (opencode×1); per session RSS 627 MB, footprint 371 MB
+  mem-server-2 listening on http://127.0.0.1:57892 after 0.37s
+  mem-server-3 listening on http://127.0.0.1:57905 after 0.34s
+  mem-server-4 listening on http://127.0.0.1:57958 after 0.35s
+  4 idle sessions: 4 processes, RSS 2476 MB, footprint 1467 MB (opencode×4); per session RSS 619 MB, footprint 367 MB
+  mem-server-5 listening on http://127.0.0.1:57978 after 0.35s
+  mem-server-6 listening on http://127.0.0.1:57989 after 0.36s
+  mem-server-7 listening on http://127.0.0.1:57996 after 0.35s
+  mem-server-8 listening on http://127.0.0.1:58004 after 0.35s
+  8 idle sessions: 8 processes, RSS 4937 MB, footprint 2933 MB (opencode×8); per session RSS 617 MB, footprint 367 MB
