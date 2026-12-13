@@ -77,6 +77,7 @@ type Usage struct {
 	// Internal: how the CLI was signed in, for CostKind.
 	apiKeySource string
 	sawInit      bool
+	claude       claudeRun
 }
 
 // Why a run started a fresh session (Usage.FreshReason).
@@ -135,10 +136,19 @@ func (u *Usage) add(o *Usage) {
 func f64(v float64) *float64 { return &v }
 
 // claudeUsage reads the usage from Claude Code's stream-json: the init
-// event's apiKeySource (how it is signed in) and the result event's
-// modelUsage (per model, every turn), total_cost_usd and num_turns. The
-// cost is Claude Code's own, at list prices: billed with an API key,
-// API-equivalent on a subscription login (apiKeySource "none").
+// event's apiKeySource (how it is signed in) and each result event's own
+// usage (0185). A result's modelUsage and total_cost_usd are the
+// session's running totals, carried across --resume (Claude Code
+// 2.1.346), so a resumed run would report everything earlier in its
+// session. The run's own usage is model_usage_since_last_result (per
+// model, subagents included, with Claude Code's cost at list prices),
+// summed over the run's results: a queue run (0164, 0175) prints one per
+// turn. Without it (an older Claude Code), tokens come from the result's
+// usage and the cost from the change in total_cost_usd since the run's
+// previous result; for the run's first result the running total is the
+// run's own only when it matches that result's usage, else the cost is
+// unknown. The cost is billed with an API key, API-equivalent on a
+// subscription login (apiKeySource "none").
 func claudeUsage(u *Usage, m map[string]json.RawMessage) {
 	switch str(m, "type") {
 	case "system":
@@ -163,6 +173,14 @@ func claudeUsage(u *Usage, m map[string]json.RawMessage) {
 			}
 		}
 	case "result":
+		type modelUsage struct {
+			Input      int64    `json:"inputTokens"`
+			Output     int64    `json:"outputTokens"`
+			CacheRead  int64    `json:"cacheReadInputTokens"`
+			CacheWrite int64    `json:"cacheCreationInputTokens"`
+			Thinking   int64    `json:"thinkingTokens"`
+			Cost       *float64 `json:"costUSD"`
+		}
 		var r struct {
 			Cost  *float64 `json:"total_cost_usd"`
 			Turns int      `json:"num_turns"`
@@ -175,48 +193,132 @@ func claudeUsage(u *Usage, m map[string]json.RawMessage) {
 					Thinking int64 `json:"thinking_tokens"`
 				} `json:"output_tokens_details"`
 			} `json:"usage"`
-			ModelUsage map[string]struct {
-				Input      int64    `json:"inputTokens"`
-				Output     int64    `json:"outputTokens"`
-				CacheRead  int64    `json:"cacheReadInputTokens"`
-				CacheWrite int64    `json:"cacheCreationInputTokens"`
-				Thinking   int64    `json:"thinkingTokens"`
-				Cost       *float64 `json:"costUSD"`
-			} `json:"modelUsage"`
+			Since      map[string]modelUsage `json:"model_usage_since_last_result"`
+			ModelUsage map[string]modelUsage `json:"modelUsage"`
 		}
 		if json.Unmarshal(mustJSON(m), &r) != nil {
 			return
 		}
-		u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.ReasoningTokens = 0, 0, 0, 0, 0
-		if len(r.ModelUsage) > 0 {
-			// Every model the run used (subagents and the small model
-			// included); the model named is the one that cost most.
-			best := -1.0
-			for name, mu := range r.ModelUsage {
+		c := &u.claude
+		first := c.results == 0
+		c.results++
+		u.Turns += r.Turns
+		if r.Since != nil {
+			for name, mu := range r.Since {
 				u.InputTokens += mu.Input
 				u.OutputTokens += mu.Output
 				u.CacheReadTokens += mu.CacheRead
 				u.CacheWriteTokens += mu.CacheWrite
 				u.ReasoningTokens += mu.Thinking
-				c := 0.0
 				if mu.Cost != nil {
-					c = *mu.Cost
-				}
-				if c > best {
-					best, u.Model = c, name
+					c.addCost(name, *mu.Cost)
+				} else if mu.Input+mu.Output+mu.CacheRead+mu.CacheWrite > 0 {
+					c.costGap = true
 				}
 			}
-		} else {
-			u.InputTokens, u.OutputTokens = r.Usage.Input, r.Usage.Output
-			u.CacheReadTokens, u.CacheWriteTokens = r.Usage.CacheRead, r.Usage.CacheWrite
-			u.ReasoningTokens = r.Usage.Details.Thinking
+			c.prevTotal = r.Cost
+			break
 		}
-		u.CostUSD = r.Cost
-		// Cost and token counts are the session's totals so far, but
-		// turns count from the last result: a run whose background
-		// subagents finish after its first answer prints a result for
-		// each turn that follows (0164).
-		u.Turns += r.Turns
+		// An older Claude Code: no per-result model usage.
+		own := r.Usage.Input + r.Usage.Output + r.Usage.CacheRead + r.Usage.CacheWrite
+		var total int64
+		for _, mu := range r.ModelUsage {
+			total += mu.Input + mu.Output + mu.CacheRead + mu.CacheWrite
+		}
+		if own > 0 {
+			u.InputTokens += r.Usage.Input
+			u.OutputTokens += r.Usage.Output
+			u.CacheReadTokens += r.Usage.CacheRead
+			u.CacheWriteTokens += r.Usage.CacheWrite
+			u.ReasoningTokens += r.Usage.Details.Thinking
+		} else {
+			// Not even usage: the change in the running totals since the
+			// run's previous result (the first result: all of them).
+			for name, mu := range r.ModelUsage {
+				p := c.prevModels[name]
+				u.InputTokens += max(mu.Input-p.Input, 0)
+				u.OutputTokens += max(mu.Output-p.Output, 0)
+				u.CacheReadTokens += max(mu.CacheRead-p.CacheRead, 0)
+				u.CacheWriteTokens += max(mu.CacheWrite-p.CacheWrite, 0)
+				u.ReasoningTokens += max(mu.Thinking-p.Thinking, 0)
+			}
+		}
+		c.prevModels = map[string]claudeTokens{}
+		for name, mu := range r.ModelUsage {
+			c.prevModels[name] = claudeTokens{mu.Input, mu.Output, mu.CacheRead, mu.CacheWrite, mu.Thinking}
+		}
+		switch {
+		case r.Cost == nil:
+			if own > 0 {
+				c.costGap = true
+			}
+		case !first && c.prevTotal != nil:
+			c.addCost("", max(*r.Cost-*c.prevTotal, 0))
+		case first && (own == 0 || own == total):
+			// The session so far is this result: the total is its own.
+			c.addCost("", *r.Cost)
+		default:
+			c.costGap = true
+		}
+		c.prevTotal = r.Cost
+		// The model named is the one that cost most in the session.
+		best := -1.0
+		for name, mu := range r.ModelUsage {
+			if mu.Cost != nil && *mu.Cost > best {
+				best, c.oldModel = *mu.Cost, name
+			}
+		}
+	}
+}
+
+// claudeTokens are one model's tokens in a result.
+type claudeTokens struct{ Input, Output, CacheRead, CacheWrite, Thinking int64 }
+
+// claudeRun is what claudeUsage keeps between a run's result events.
+type claudeRun struct {
+	results    int
+	prevTotal  *float64
+	prevModels map[string]claudeTokens
+	cost       float64
+	priced     bool
+	costGap    bool // a result's cost could not be told apart
+	modelCost  map[string]float64
+	oldModel   string
+}
+
+func (c *claudeRun) addCost(model string, v float64) {
+	c.cost += v
+	c.priced = true
+	if model != "" {
+		if c.modelCost == nil {
+			c.modelCost = map[string]float64{}
+		}
+		c.modelCost[model] += v
+	}
+}
+
+// claudeFinish sets the run's cost and model from its results: no cost
+// when one of them could not be told apart from the session's earlier
+// usage; the model named is the one that cost most.
+func claudeFinish(u *Usage) {
+	c := &u.claude
+	if c.results == 0 {
+		return
+	}
+	u.CostUSD = nil
+	if c.priced && !c.costGap {
+		u.CostUSD = f64(c.cost)
+	}
+	best, bestName := -1.0, ""
+	for name, v := range c.modelCost {
+		if v > best || (v == best && name < bestName) {
+			best, bestName = v, name
+		}
+	}
+	if bestName != "" {
+		u.Model = bestName
+	} else if c.oldModel != "" {
+		u.Model = c.oldModel
 	}
 }
 
@@ -353,33 +455,19 @@ func claudeCostKind(u *Usage) string {
 	return CostBilled
 }
 
-// codexUsage reads Codex's exec --json: each turn.completed has that
-// turn's usage (input_tokens includes the cached part; output_tokens
-// includes reasoning). Codex reports no cost and no model.
+// codexUsage reads Codex's exec --json: turn.completed carries the
+// thread's running token totals (input_tokens includes the cached part;
+// output_tokens includes reasoning), carried across exec resume (codex-cli
+// 0.177.1, 0185). The last one is kept; a resumed run's earlier usage is
+// taken off by codexRunUsage. Codex reports no cost and no model.
 func codexUsage(u *Usage, m map[string]json.RawMessage) {
 	switch str(m, "type") {
 	case "turn.completed":
-		var t struct {
-			Usage struct {
-				Input      int64 `json:"input_tokens"`
-				Cached     int64 `json:"cached_input_tokens"`
-				CacheWrite int64 `json:"cache_write_input_tokens"`
-				Output     int64 `json:"output_tokens"`
-				Reasoning  int64 `json:"reasoning_output_tokens"`
-			} `json:"usage"`
-		}
-		if json.Unmarshal(m["usage"], &t.Usage) != nil {
+		var t codexTokens
+		if json.Unmarshal(m["usage"], &t) != nil {
 			return
 		}
-		fresh := t.Usage.Input - t.Usage.Cached - t.Usage.CacheWrite
-		if fresh < 0 {
-			fresh = 0
-		}
-		u.InputTokens += fresh
-		u.CacheReadTokens += t.Usage.Cached
-		u.CacheWriteTokens += t.Usage.CacheWrite
-		u.OutputTokens += t.Usage.Output
-		u.ReasoningTokens += t.Usage.Reasoning
+		u.InputTokens, u.CacheReadTokens, u.CacheWriteTokens, u.OutputTokens, u.ReasoningTokens = t.normalized()
 		u.Turns++
 	case "item.completed":
 		var it struct {
@@ -392,6 +480,76 @@ func codexUsage(u *Usage, m map[string]json.RawMessage) {
 			}
 		}
 	}
+}
+
+// codexTokens is Codex's token usage, as exec --json and the rollout's
+// token_count events print it.
+type codexTokens struct {
+	Input      int64 `json:"input_tokens"`
+	Cached     int64 `json:"cached_input_tokens"`
+	CacheWrite int64 `json:"cache_write_input_tokens"`
+	Output     int64 `json:"output_tokens"`
+	Reasoning  int64 `json:"reasoning_output_tokens"`
+}
+
+// normalized is fresh input, cache read, cache write, output and reasoning.
+func (t codexTokens) normalized() (in, read, write, out, reasoning int64) {
+	return max(t.Input-t.Cached-t.CacheWrite, 0), t.Cached, t.CacheWrite, t.Output, t.Reasoning
+}
+
+// codexRunUsage takes a resumed thread's earlier usage off u, which holds
+// the thread's running totals after the run (0185). The earlier usage is
+// the total in the thread's rollout file (codexHome/sessions) at the last
+// token_count before the run's first turn: the run had u.Turns turns, the
+// last ones in the file. It reports whether the rollout was found.
+func codexRunUsage(u *Usage, codexHome, threadID string) bool {
+	f := codexRollout(codexHome, threadID)
+	if f == "" {
+		return false
+	}
+	b, err := os.ReadFile(f)
+	if err != nil {
+		return false
+	}
+	// The total before each task_started, in order.
+	var before []codexTokens
+	var total codexTokens
+	for _, l := range bytes.Split(b, []byte("\n")) {
+		if !bytes.Contains(l, []byte(`"task_started"`)) && !bytes.Contains(l, []byte(`"token_count"`)) {
+			continue
+		}
+		var e struct {
+			Type    string `json:"type"`
+			Payload struct {
+				Type string `json:"type"`
+				Info *struct {
+					Total codexTokens `json:"total_token_usage"`
+				} `json:"info"`
+			} `json:"payload"`
+		}
+		if json.Unmarshal(l, &e) != nil || e.Type != "event_msg" {
+			continue
+		}
+		switch e.Payload.Type {
+		case "task_started":
+			before = append(before, total)
+		case "token_count":
+			if e.Payload.Info != nil {
+				total = e.Payload.Info.Total
+			}
+		}
+	}
+	n := max(u.Turns, 1)
+	if len(before) < n {
+		return true // every turn in the file is this run's
+	}
+	in, read, write, out, reasoning := before[len(before)-n].normalized()
+	u.InputTokens = max(u.InputTokens-in, 0)
+	u.CacheReadTokens = max(u.CacheReadTokens-read, 0)
+	u.CacheWriteTokens = max(u.CacheWriteTokens-write, 0)
+	u.OutputTokens = max(u.OutputTokens-out, 0)
+	u.ReasoningTokens = max(u.ReasoningTokens-reasoning, 0)
+	return true
 }
 
 // openCodeUsage reads OpenCode's run --format json: a step_finish event per
@@ -545,12 +703,8 @@ func codexAuthMode(codexHome string, env []string) string {
 	return strings.ToLower(a.Mode)
 }
 
-var codexModelRE = regexp.MustCompile(`"model":"([^"]+)"`)
-
-// codexSessionModel finds the model a Codex session used, from its rollout
-// file under codexHome/sessions (the turn_context lines name it): exec
-// --json does not say, and an agent without a model uses Codex's default.
-func codexSessionModel(codexHome, threadID string) string {
+// codexRollout is the thread's rollout file under codexHome/sessions, or "".
+func codexRollout(codexHome, threadID string) string {
 	if codexHome == "" || threadID == "" || strings.ContainsAny(threadID, "/\\*?[") {
 		return ""
 	}
@@ -558,7 +712,20 @@ func codexSessionModel(codexHome, threadID string) string {
 	if len(files) == 0 {
 		return ""
 	}
-	f, err := os.Open(files[len(files)-1])
+	return files[len(files)-1]
+}
+
+var codexModelRE = regexp.MustCompile(`"model":"([^"]+)"`)
+
+// codexSessionModel finds the model a Codex session used, from its rollout
+// file under codexHome/sessions (the turn_context lines name it): exec
+// --json does not say, and an agent without a model uses Codex's default.
+func codexSessionModel(codexHome, threadID string) string {
+	path := codexRollout(codexHome, threadID)
+	if path == "" {
+		return ""
+	}
+	f, err := os.Open(path)
 	if err != nil {
 		return ""
 	}
