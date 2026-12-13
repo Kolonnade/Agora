@@ -623,6 +623,7 @@ func parseClaude(out []byte) (Result, error) {
 	} else {
 		jsonLines(out, consider)
 	}
+	claudeFinish(u)
 	u.CostKind = claudeCostKind(u)
 	if res == nil {
 		return Result{Usage: nonEmpty(u)}, errors.New("claude printed no result")

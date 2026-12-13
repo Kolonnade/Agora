@@ -255,8 +255,9 @@ func TestStepsOpenCodeSubagents(t *testing.T) {
 }
 
 // A run whose background subagents finish after its first answer prints a
-// result per turn: the answer is the last one, cost and tokens are the
-// session's totals, and turns add up.
+// result per turn: the answer is the last one and turns add up. These
+// results (an older shape) carry only the running totals: in a fresh
+// session their changes add up to the last one (0185).
 func TestParseClaudeSeveralResults(t *testing.T) {
 	out := strings.Join([]string{
 		`{"type":"result","subtype":"success","is_error":false,"result":"Both are still running.","session_id":"s1","num_turns":3,"total_cost_usd":0.02,"modelUsage":{"claude-haiku-5-5":{"inputTokens":10,"outputTokens":100,"costUSD":0.02}}}`,

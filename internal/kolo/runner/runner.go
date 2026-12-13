@@ -1530,6 +1530,10 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		if u != nil {
 			switch rt {
 			case Codex:
+				// exec resume prints the thread's running totals (0185).
+				if job.SessionID != "" && !codexRunUsage(u, codexHome, orStr(res.SessionID, job.SessionID)) {
+					r.logf("run %s: Codex rollout for thread %s not found; usage is the thread's total so far", short(run.ID), orStr(res.SessionID, job.SessionID))
+				}
 				codexPriced(u, run.Agent.Model, codexHome, env, res.SessionID)
 			case OpenCode:
 				u.Model = strings.TrimSpace(run.Agent.Model)
