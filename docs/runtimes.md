@@ -105,7 +105,7 @@ What each tool is expected to declare:
 | | Claude Code | Codex | OpenCode |
 |---|---|---|---|
 | `Steer` | no | **yes** (`turn/steer`) | no |
-| `NativeQueue` | **yes** (stdin; the queued message runs as its own turn with its own `result`) | n/a | no: a second `prompt_async` runs in the same busy period with one `session.idle`, so hold it |
+| `NativeQueue` | no (0170): two messages queued on stdin are merged into one turn with one `result`, and an interrupt doesn't cancel them, so the adapter holds them | n/a | no: a second `prompt_async` runs in the same busy period with one `session.idle`, so hold it |
 | `RightsPerTurn` | no: restart with the other session | no (unverified; `turn/start` may take more) | **yes** (per-message `system`, `tools`; a change costs a cache miss) |
 | `Subagents` | yes (Agent) | no | yes (task) |
 | `SharedProcess` | no | yes | yes |
@@ -145,9 +145,9 @@ worked under kolo's Seatbelt profile and proxy with no prompt or approval ever b
 | Start | `runner.Build(Claude, bin, spec.Job())`, then replace `-p <prompt>` with `-p --input-format stream-json` (keep `--output-format stream-json --verbose --forward-subagent-text`); add `--replay-user-messages` (a `user` line with `isReplay` says when a queued message is taken) and `--session-id spec.SessionID` when fresh (`Build` adds `--resume` for `ResumeID`). `Build` writes the MCP config (Bearer `MCPSecret`, 0600, StateDir) and adds `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` and the subagent model variables to `inv.Env`: pass that as `StartProcess`'s env. No `initialize` is needed; the session starts on the first line |
 | Send | `{"type":"user","message":{"role":"user","content":"…"}}` |
 | Turn end | `{"type":"result"}`: `subtype` `success` → completed; `error_during_execution` after kolo's interrupt → interrupted; else failed. `result` is the reply |
-| During a turn | write it at once and `Turns.Queue`: it runs as the next turn with its own `result` (`result_index`, `queued_turn_count`) |
-| Interrupt | `{"type":"control_request","request_id":"…","request":{"subtype":"interrupt"}}` → `control_response` success (`still_queued`), then the `result` in 10-20 ms. **Not SIGINT**: that ends the process. Check what happens to queued turns (`interrupt_cancel_queued_v1`): every one must still end once |
-| Compact | `/compact` as a user message: `system/status` compacting, `system/compact_boundary`, then a `result` `success` with zero usage. Don't `Begin` a turn for it; turn that `result` into `compacted` |
+| During a turn | **hold it** (`Turns.Hold`) and write it at the running turn's `result` (0170). Claude Code would queue it, but two queued messages run as **one** turn (`"SECOND\nTHIRD"`, one `result`) and an interrupt doesn't cancel queued messages (`still_queued` empty, they run afterwards, `cancelQueued` or not). Holding keeps one turn end per turn and lets an interrupt drop waiting turns unsent |
+| Interrupt | `{"type":"control_request","request_id":"…","request":{"subtype":"interrupt"}}` → `control_response` success (`still_queued`), then the `result` (`error_during_execution`, `terminal_reason` `aborted_streaming`) in 10-20 ms. **Not SIGINT**: that ends the process. Held turns end `interrupted` at once, unsent |
+| Compact | `/compact` as a user message: `system/status` compacting, `system/compact_boundary`, then a `result` `success` with zero `usage` (its `model_usage_since_last_result` has the compaction's own tokens: they go on `compacted`). Don't `Begin` a turn for it; turn that `result` into `compacted`. A `Send` during it waits for it (a turn behind it would make an interrupt stop the compaction). A `compact_boundary` without kolo's `/compact` (`--autocompact`) is `compacted` too |
 | Stop | close stdin at a turn boundary: exits 0 in 0.2-0.3 s |
 | Resume | `--resume <id>`; the session id stays the same |
 | Usage per turn | `result.usage` (`input_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`, `output_tokens`) and `model_usage_since_last_result` per model (cost, subagents included). **Never** `modelUsage` or `total_cost_usd`: session running totals, carried across `--resume`. `runner/usage.go`'s `claudeUsage` sums those (0185 is fixing it on another branch): add a per-turn function in a new file, don't change `usage.go` |
