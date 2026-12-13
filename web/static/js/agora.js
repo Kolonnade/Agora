@@ -3470,6 +3470,21 @@
       actions.appendChild(toggle);
     }
 
+    // Watch (0182): the run's terminal in Belfry's web UI. The server sends
+    // watch_url only to the agent's owner while the run is running. Always a
+    // new tab, never embedded.
+    if (state === 'running' && entry.watch_url && /^https?:\/\//i.test(entry.watch_url)) {
+      var watch = d.createElement('a');
+      watch.className = 'btn btn-sm status-watch';
+      watch.href = entry.watch_url;
+      watch.target = '_blank';
+      watch.rel = 'noopener noreferrer';
+      watch.setAttribute('data-status-watch', entry.run_id || entry.id);
+      watch.setAttribute('aria-label', 'Watch ' + (sub.handle ? '@' + sub.handle : (sub.name || 'agent')) + ' work (opens in a new tab)');
+      watch.textContent = 'Watch';
+      actions.appendChild(watch);
+    }
+
     if (active && entry.can_stop && entry.run_id) {
       var stopBtn = d.createElement('button');
       stopBtn.type = 'button';

@@ -456,3 +456,104 @@ func TestStreamStatusVisibility(t *testing.T) {
 		}
 	}
 }
+
+// Watch links (0182) go on the wire only to the agent's owner: the owner's
+// status upsert carries watch_url while the run is running; another member's
+// live and replayed (?since=) frames never carry the link or the URL, even
+// with share_steps on; and the run's end removes the entry.
+func TestStreamStatusWatchURL(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	brennan, carlos := e.Member("brennan"), e.Member("carlos")
+	lab := e.Room(brennan, "Lab", carlos)
+	b, ca := e.As(brennan), e.As(carlos)
+	b.Do("POST", "/api/v1/agents", map[string]any{"handle": "elliot", "runtime": "claude", "mention_policy": "room"}).Expect(t, http.StatusCreated)
+	b.Do("PATCH", "/api/v1/agents/elliot", map[string]any{"share_steps": true}).Expect(t, http.StatusOK)
+	b.Do("POST", "/api/v1/rooms/"+lab.Slug+"/members", map[string]string{"member": "elliot"}).Expect(t, http.StatusOK)
+
+	_, rsec := e.Key(brennan, api.KeyRequest{Label: "mac", Preset: "runner"})
+	runner := e.Bearer(rsec)
+	runner.Do("POST", "/api/v1/runner/heartbeat", map[string]any{"name": "mac", "runtimes": map[string]any{"claude": map[string]any{"version": "2.1"}}}).Expect(t, http.StatusOK)
+
+	sb, _ := dial(t, e, b, "")
+	sc, helloC := dial(t, e, ca, "")
+
+	b.Post(lab.Slug, "@elliot inspect")
+	var cl struct {
+		Run struct {
+			ID string `json:"id"`
+		} `json:"run"`
+	}
+	runner.Do("POST", "/api/v1/runner/claim", map[string]any{"runtimes": []string{"claude"}, "wait": 0}).Expect(t, http.StatusOK).JSON(t, &cl)
+	const watch = "https://gordon.tail1234.ts.net:8443/#/t/kolo-elliot-lab/observer"
+	runner.Do("POST", "/api/v1/runner/runs/"+cl.Run.ID+"/heartbeat", map[string]any{"watch_url": watch}).Expect(t, http.StatusOK)
+
+	// The owner gets an upsert with the link.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if time.Now().After(deadline) {
+			t.Fatal("the owner never got the watch link")
+		}
+		evs := sb.until("status")
+		var d store.StatusEventData
+		_ = json.Unmarshal(evs[len(evs)-1].Data, &d)
+		if d.Action == "upsert" && d.Entry != nil && d.Entry.State == "running" && d.Entry.WatchURL == watch {
+			break
+		}
+	}
+
+	// The runner then sends a step, so the member's stream has a frame
+	// after the link was set.
+	runner.Do("POST", "/api/v1/runner/runs/"+cl.Run.ID+"/steps", map[string]any{
+		"steps": []map[string]any{{"text": "Reading go.mod", "tool": "read"}},
+	}).Expect(t, http.StatusOK)
+	time.Sleep(200 * time.Millisecond) // let the step's event be written before replaying
+	// Replay from before the run, while it still runs: the hub hydrates
+	// each upsert from the live entry and tailors it the same way.
+	sr, _ := dial(t, e, ca, fmt.Sprintf("?since=%d", helloC.Cursor))
+	replayed := 0
+	for {
+		ev, err := sr.read(500 * time.Millisecond)
+		if err == errTimeout {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(ev.Data), "gordon.tail1234") || strings.Contains(string(ev.Data), "watch_url") {
+			t.Fatalf("carlos (replay) got the watch link: %s %s", ev.Type, ev.Data)
+		}
+		if ev.Type == "status" {
+			replayed++
+		}
+	}
+	if replayed == 0 {
+		t.Fatal("carlos's replay had no status frames")
+	}
+	runner.Do("POST", "/api/v1/runner/runs/"+cl.Run.ID+"/finish", map[string]any{"status": "done"}).Expect(t, http.StatusOK)
+
+	checkMember := func(name string, cn *conn) {
+		t.Helper()
+		sawStep := false
+		for {
+			ev := cn.next()
+			if strings.Contains(string(ev.Data), "gordon.tail1234") || strings.Contains(string(ev.Data), "watch_url") {
+				t.Fatalf("%s got the watch link: %s %s", name, ev.Type, ev.Data)
+			}
+			if ev.Type != "status" {
+				continue
+			}
+			var d store.StatusEventData
+			_ = json.Unmarshal(ev.Data, &d)
+			if d.Action == "upsert" && d.Entry != nil && d.Entry.CurrentStep == "Reading go.mod" {
+				sawStep = true
+			}
+			if d.Action == "remove" && d.RunID == cl.Run.ID {
+				break
+			}
+		}
+		if !sawStep {
+			t.Fatalf("%s never saw the step sent after the link", name)
+		}
+	}
+	checkMember("carlos (live)", sc)
+}

@@ -1809,6 +1809,9 @@ func (a *API) runnerRunHeartbeat(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
 	var in struct {
 		BudgetSeconds int `json:"budget_seconds"`
+		// WatchURL is the run's terminal in Belfry's web UI (0182): absent
+		// leaves it as it is, "" clears it.
+		WatchURL *string `json:"watch_url"`
 	}
 	if !decodeOptional(w, r, &in) {
 		return
@@ -1823,6 +1826,19 @@ func (a *API) runnerRunHeartbeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := map[string]any{"ok": true}
+	if in.WatchURL != nil {
+		// A bad link never fails the heartbeat (the lease must still be
+		// extended): it is not stored, and the answer says why.
+		if u, err := store.CleanWatchURL(*in.WatchURL); err != nil {
+			out["watch_url_error"] = err.Error()
+		} else if err := a.st.SetRunWatchURL(r.Context(), r.PathValue("id"), p.KeyID, u); errors.Is(err, store.ErrConflict) {
+			writeErr(w, http.StatusConflict, "conflict", "this run is no longer running here; stop it")
+			return
+		} else if err != nil {
+			a.fail(w, r, err)
+			return
+		}
+	}
 	if prog != nil {
 		out["progress_at"], out["progress_doing"] = prog.At, prog.Doing
 	}

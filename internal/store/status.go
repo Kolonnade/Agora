@@ -70,16 +70,22 @@ type StatusEntry struct {
 	Steps       []StatusStep   `json:"steps"`
 	CanSeeSteps bool           `json:"can_see_steps"`
 	CanStop     bool           `json:"can_stop"`
-	StartedAt   *time.Time     `json:"started_at,omitempty"`
-	CreatedAt   time.Time      `json:"created_at"`
-	UpdatedAt   time.Time      `json:"updated_at"`
-	SettledAt   *time.Time     `json:"settled_at,omitempty"`
+	// WatchURL is the run's terminal in Belfry's web UI (0182), set only
+	// for the agent's owner (a person) and only while the run is running.
+	WatchURL  string     `json:"watch_url,omitempty"`
+	StartedAt *time.Time `json:"started_at,omitempty"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
+	SettledAt *time.Time `json:"settled_at,omitempty"`
 
 	// Internal visibility metadata: used by the stream hub to tailor each
 	// connection's view, and never exposed on the REST API.
 	SubjectOwnerID string `json:"-"`
 	RoomOwnerID    string `json:"-"`
 	ShareSteps     bool   `json:"-"`
+	// RunWatchURL is the run's stored watch link (0182); Tailor copies it
+	// into WatchURL for the owner only.
+	RunWatchURL string `json:"-"`
 }
 
 // StatusEventData is the payload of a "status" event. In the events table
@@ -117,6 +123,12 @@ func (e StatusEntry) Tailor(viewerPersonID string, viewerIsPerson bool) StatusEn
 	}
 	active := e.State == "queued" || e.State == "running"
 	out.CanStop = active && viewerPersonID != "" && (viewerPersonID == e.SubjectOwnerID || (viewerIsPerson && viewerPersonID == e.RoomOwnerID))
+	// Watch (0182) is for the agent's owner, as a person (not their agents,
+	// and not the room's other members), while the run is running.
+	out.WatchURL = ""
+	if e.State == "running" && viewerIsPerson && viewerPersonID != "" && viewerPersonID == e.SubjectOwnerID {
+		out.WatchURL = e.RunWatchURL
+	}
 	return out
 }
 
@@ -144,7 +156,8 @@ var statusEntryCols = `e.id, e.kind, e.room_id, r.slug, e.thread_id, e.run_id, e
 	e.summary, e.steps, x.started_at, e.created_at, e.updated_at, e.settled_at,
 	sm.id, sm.handle, sm.name, ` + avatarExpr("sm") + `, COALESCE(sm.owner_id::text, ''),
 	COALESCE(g.share_steps, false), r.owner_id::text,
-	am.id, am.handle, am.name`
+	am.id, am.handle, am.name,
+	CASE WHEN x.status = 'running' THEN x.watch_url ELSE '' END`
 
 const statusEntryFrom = ` FROM room_status_entries e
 	JOIN rooms r ON r.id = e.room_id
@@ -167,6 +180,7 @@ func scanStatusEntry(row pgx.Row) (StatusEntry, error) {
 		&subID, &subH, &subN, &subAv, &e.SubjectOwnerID,
 		&e.ShareSteps, &e.RoomOwnerID,
 		&actID, &actH, &actN,
+		&e.RunWatchURL,
 	)
 	if err != nil {
 		return e, notFound(err)
@@ -219,6 +233,12 @@ func syncRunStatus(ctx context.Context, q querier, runID string) error {
 		Scan(&roomID, &status, &errText, &agentID, &threadID, &cancelledBy, &finishedAt)
 	if err != nil {
 		return err
+	}
+	if status != "running" {
+		// A watch link lives only while its run runs (0182).
+		if _, err := q.Exec(ctx, `UPDATE agent_runs SET watch_url = '' WHERE id = $1 AND watch_url <> ''`, runID); err != nil {
+			return err
+		}
 	}
 	if status == "done" {
 		var entryID string

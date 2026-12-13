@@ -1183,6 +1183,70 @@ try {
     await shot('desktop-run-stopped');
   }
 
+  // ---- watch an agent's terminal (0182) --------------------------------------
+  console.log('desktop: the agent\'s owner sees Watch on a working run (a new tab, never embedded); another member does not');
+  {
+    const SHARE = seed.share_room;
+    const watchURL = 'https://uibox.tail0182.ts.net:8443/#/t/kolo-' + costly + '/observer';
+    const addW = await ev(`fetch('/api/v1/rooms/${SHARE.slug}/members', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ member: '${costly}' }) }).then(r => r.status)`);
+    await go(`/r/${SHARE.slug}`);
+    const trigW = await ev(`fetch('/api/v1/rooms/${SHARE.slug}/messages', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ body: '@${costly} work where I can watch' }) }).then(r => r.status)`);
+    check(addW === 200 && trigW === 201, 'the agent joins the shared room and is mentioned there', { addW, trigW });
+    let wRun = null;
+    for (let i = 0; i < 8 && !wRun; i++) {
+      const c = await runner('POST', '/api/v1/runner/claim', { wait: 0 });
+      const run = c.body && c.body.run;
+      if (!run) { await sleep(300); continue; }
+      if (run.agent && run.agent.handle === costly) { wRun = run; break; }
+      await runner('POST', `/api/v1/runner/runs/${run.id}/finish`, { status: 'failed', error: 'other run' });
+    }
+    check(!!wRun, 'fake runner claims the run to watch', wRun && wRun.id);
+    if (wRun) {
+      const badHb = await runner('POST', `/api/v1/runner/runs/${wRun.id}/heartbeat`, { watch_url: 'javascript:alert(1)' });
+      check(badHb.status === 200 && badHb.body && badHb.body.watch_url_error, 'a javascript: watch link is refused without failing the heartbeat', badHb);
+      const okHb = await runner('POST', `/api/v1/runner/runs/${wRun.id}/heartbeat`, { budget_seconds: 600, watch_url: watchURL });
+      check(okHb.status === 200 && okHb.body && !okHb.body.watch_url_error, 'the runner sends the terminal\'s watch link with the run heartbeat', okHb);
+      const watchSel = `[data-status-entry][data-run-id="${wRun.id}"] [data-status-watch]`;
+      const w = await waitFor(`(() => {
+        const a = document.querySelector(${JSON.stringify(watchSel)});
+        if (!a) return null;
+        const b = a.getBoundingClientRect();
+        return { tag: a.tagName, text: a.textContent, href: a.getAttribute('href'), target: a.getAttribute('target'), rel: a.getAttribute('rel'),
+          visible: b.width > 0 && b.height > 0 && b.right <= innerWidth, frames: [...document.querySelectorAll('iframe, frame, object, embed')].filter(f => (f.src || f.data || '').includes('tail0182')).length };
+      })()`, 8000);
+      check(!!w && w.tag === 'A' && w.text === 'Watch' && w.href === watchURL && w.target === '_blank' && w.rel === 'noopener noreferrer' && w.visible && w.frames === 0,
+        'the owner sees Watch, a link to the terminal that opens in a new tab with noopener noreferrer, never embedded', w);
+      await shot('desktop-run-watch');
+      try {
+        await asSeeded(seed.member);
+        await go(`/r/${SHARE.slug}`);
+        const mRow = await waitFor(`(() => {
+          const row = document.querySelector('[data-status-entry][data-run-id="${wRun.id}"]');
+          return row && row.getAttribute('data-status-state') === 'running' ? { watch: !!row.querySelector('[data-status-watch]'), text: row.textContent } : null;
+        })()`, 8000);
+        // A step after the member has the page open, so the live stream sends an upsert too.
+        await runner('POST', `/api/v1/runner/runs/${wRun.id}/steps`, { steps: [{ text: 'Reading go.mod', tool: 'read' }] });
+        await sleep(800);
+        const mAfter = await ev(`(async () => {
+          const api = await fetch('/api/v1/rooms/${SHARE.slug}/status').then(r => r.text());
+          return { watch: !!document.querySelector('[data-status-watch]'), inPage: document.documentElement.outerHTML.includes('tail0182'),
+            inAPI: api.includes('tail0182') || api.includes('watch_url') };
+        })()`);
+        check(!!mRow && !mRow.watch && !mAfter.watch && !mAfter.inPage && !mAfter.inAPI,
+          `@${seed.member.handle}, another member, sees the agent working but no Watch link, and the URL is in neither the page nor the API`, { mRow, mAfter });
+        await shot('desktop-run-watch-member');
+      } finally {
+        await asSeeded(seed);
+      }
+      await go(`/r/${SHARE.slug}`);
+      check(!!(await waitFor(`!!document.querySelector(${JSON.stringify(watchSel)})`, 8000)), 'back as the owner, Watch is there after a reload', null);
+      const finW = await runner('POST', `/api/v1/runner/runs/${wRun.id}/finish`, { status: 'done' });
+      check(finW.status === 200 && !!(await waitFor(`!document.querySelector('[data-status-watch]') && !document.querySelector('[data-status-entry][data-run-id="${wRun.id}"]')`, 8000)),
+        'when the run ends, Watch goes with its working row', finW.status);
+    }
+  }
+
   // ---- a dismissed failure stays dismissed (0159) ---------------------------
   console.log('desktop: a failed run\'s alert, dismissed, stays dismissed after a reload');
   const ALERTS = seed.alerts_room;
@@ -1503,18 +1567,21 @@ try {
     await runner('POST', `/api/v1/runner/runs/${run.id}/finish`, { status: 'failed', error: 'other run' });
   }
   if (phoneRun) {
+    // The owner's Watch link (0182) sits beside Stop and must fit too.
+    await runner('POST', `/api/v1/runner/runs/${phoneRun.id}/heartbeat`, { watch_url: 'https://uibox.tail0182.ts.net:8443/#/t/kolo-phone/observer' });
     await runner('POST', `/api/v1/runner/runs/${phoneRun.id}/steps`, {
       steps: [{ text: 'Reading web/static/css/agora.css', tool: 'read' }],
     });
     const pRow = await waitFor(`(() => {
       const row = document.querySelector('[data-status-entry][data-run-id="${phoneRun.id}"]');
       const stop = row && row.querySelector('[data-status-stop="${phoneRun.id}"]');
-      if (!row || !stop) return null;
-      const rb = row.getBoundingClientRect(), sb = stop.getBoundingClientRect();
-      return { ok: rb.right <= innerWidth + 1 && sb.right <= innerWidth + 1 && sb.height >= 28,
+      const watch = row && row.querySelector('[data-status-watch]');
+      if (!row || !stop || !watch) return null;
+      const rb = row.getBoundingClientRect(), sb = stop.getBoundingClientRect(), wb = watch.getBoundingClientRect();
+      return { ok: rb.right <= innerWidth + 1 && sb.right <= innerWidth + 1 && sb.height >= 28 && wb.left >= 0 && wb.right <= innerWidth + 1 && wb.height >= 28 && wb.right <= sb.left,
         scrollWidth: document.documentElement.scrollWidth };
     })()`, 8000);
-    check(!!pRow && pRow.ok && pRow.scrollWidth <= W, 'phone: live working row and Stop fit on screen without horizontal overflow', pRow);
+    check(!!pRow && pRow.ok && pRow.scrollWidth <= W, 'phone: live working row, Watch and Stop fit on screen without horizontal overflow', pRow);
     await shot('phone-run-working');
     await press(`[data-status-stop="${phoneRun.id}"]`);
     const pStopped = await waitFor(`(() => {

@@ -994,7 +994,7 @@ func (s *Store) ClaimRunLive(ctx context.Context, runnerKeyID, ownerID string, r
 			return err
 		}
 		_, err = tx.Exec(ctx, `UPDATE agent_runs SET status = 'running', attempts = attempts + 1, runner_key_id = $2, token_key_id = $3,
-			lease_until = now() + make_interval(secs => $4), started_at = now(), error = '' WHERE id = $1`, runID, runnerKeyID, tokID, int(LeaseFor.Seconds()))
+			lease_until = now() + make_interval(secs => $4), started_at = now(), error = '', watch_url = '' WHERE id = $1`, runID, runnerKeyID, tokID, int(LeaseFor.Seconds()))
 		if err != nil {
 			return err
 		}
