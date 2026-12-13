@@ -151,7 +151,7 @@ request is needed; the session starts on the first line. `session_id` and
   `model_usage_since_last_result` (per model, subagents included). kolo's `claudeUsage`
   (`runner/usage.go:136`) sums `modelUsage` and takes `total_cost_usd`, so **today's
   resumed one-shot runs over-report tokens and cost** by everything earlier in the
-  session. This needs its own issue, persistent runtimes or not.
+  session. Fixed in 0185 (Codex `exec --json` had the same mistake).
 - `system/init` comes at every turn, so code that treats it as "process started" must not
   reset per-process state on it.
 - The `/compact` result has zero usage; the compaction's own tokens are not reported in it.
