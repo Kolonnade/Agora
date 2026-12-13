@@ -475,7 +475,8 @@ server first.
 session (V: no such field in `runner/state.go`; `markUntrusted` is called only in
 `mcpserve.go:56` and `mcpproxy.go:262`). So a run that resumes a session which read mail
 appears to start un-narrowed, with the mail still in its context. This should be
-confirmed with a test and fixed whatever happens to this plan. Not filed.
+confirmed with a test and fixed whatever happens to this plan. Confirmed and fixed in
+issue 0166: the mark is saved with the session.
 
 Same-user limits are unchanged: Belfry's secrets and kolo's socket stop mistakes and
 confused agents, not malware running as the owner (V: agent-cli.md "Access is enforced by
@@ -595,4 +596,4 @@ runs, persistence makes them work across wakes and lets people watch.
   source lines cited here (E5).
 - Which parts of kolo's system prompt change per run (`prompt.go` audit).
 - "API calls" (run 1) and "model turns" (run 5) being the same unit.
-- The #0138 resume gap: read from the code, not reproduced.
+- The #0138 resume gap: reproduced and fixed in 0166.

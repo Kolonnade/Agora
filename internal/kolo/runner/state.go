@@ -38,6 +38,12 @@ type Session struct {
 	// what the session has is tracked by id; nil (a session saved before
 	// this) falls back to LastSeq.
 	Seen []string `json:"seen,omitempty"`
+	// Untrusted: a run in this session read a connected server's content
+	// (0138), or was a restricted schedule's run (0162), so the
+	// conversation holds third-party content. A run that resumes it starts
+	// narrowed from its first turn (0166); only a fresh session clears it.
+	// Missing (a session saved before 0166): not marked.
+	Untrusted bool `json:"untrusted,omitempty"`
 }
 
 // State is the runner's state file: sessions by "agent/room", or by
@@ -132,6 +138,22 @@ func (s *State) Get(agent, room, rt string) (Session, bool) {
 func (s *State) Put(agent, room string, ss Session) error {
 	return s.locked(func() error {
 		ss.UpdatedAt = time.Now().UTC()
+		s.Sessions[sessionKey(agent, room)] = ss
+		return s.save()
+	})
+}
+
+// MarkUntrusted marks the session an agent keeps in a room as holding
+// third-party content (0166), if it is still the session with id
+// sessionID. A run that read a connected server and then failed saves no
+// new session, but its CLI session holds what it read.
+func (s *State) MarkUntrusted(agent, room, sessionID string) error {
+	return s.locked(func() error {
+		ss, ok := s.Sessions[sessionKey(agent, room)]
+		if !ok || ss.SessionID != sessionID || ss.Untrusted {
+			return nil
+		}
+		ss.Untrusted = true
 		s.Sessions[sessionKey(agent, room)] = ss
 		return s.save()
 	})

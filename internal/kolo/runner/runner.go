@@ -1340,6 +1340,21 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 			resumed, freshWhy = false, FreshFull
 		}
 	}
+	// A session a run read a connected server's content in (0138), or a
+	// restricted schedule's run (0162), holds that content: a run that
+	// resumes it is narrowed from its first turn (0166). A fresh session
+	// starts clean.
+	if resumed && sess.Untrusted {
+		run.markUntrusted()
+		r.logf("run %s: resumes a session that holds third-party content; narrowed from the start", short(run.ID))
+	}
+	// A run that read such content and then fails saves no session, but
+	// its CLI session holds what it read: mark the one it resumed.
+	defer func() {
+		if run.isUntrusted() && sess.SessionID != "" {
+			_ = r.state.MarkUntrusted(agentKey, roomKey, sess.SessionID)
+		}
+	}()
 	start := time.Now()
 
 	// The run's files folder (0041): the trigger's attachments, and what
@@ -1559,6 +1574,8 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		}
 		next.Seen = addSeen(next.Seen, run)
 		next.Context = usage.Context
+		// The mark stays with the session (0166).
+		next.Untrusted = run.isUntrusted()
 		if err := r.state.Put(agentKey, roomKey, next); err != nil {
 			r.logf("run %s: saving session: %v", short(run.ID), err)
 		}
