@@ -308,7 +308,7 @@ func TestBuildOpenCode(t *testing.T) {
 			t.Errorf("%s = %q, want %q", flag, v, want)
 		}
 	}
-	if len(inv.Env) != 1 || !strings.HasPrefix(inv.Env[0], "OPENCODE_CONFIG_CONTENT=") {
+	if len(inv.Env) != 2 || !strings.HasPrefix(inv.Env[0], "OPENCODE_CONFIG_CONTENT=") || inv.Env[1] != "OPENCODE_PURE=1" {
 		t.Fatalf("env %q", inv.Env)
 	}
 	var cfg struct {
@@ -398,5 +398,115 @@ func TestParseOpenCode(t *testing.T) {
 	r, _ = Parse(OpenCode, []byte(`{"type":"error","sessionID":"ses_B","error":{"name":"ProviderModelNotFoundError","data":{"message":"no such model"}}}`), nil)
 	if r.Err != "no such model" || r.SessionID != "ses_B" {
 		t.Errorf("%+v", r)
+	}
+}
+
+// An OpenCode run gets Agora's MCP server only (0186): every MCP server in
+// the owner's own configs (global JSONC, OPENCODE_CONFIG, a project's
+// .opencode, ~/.opencode) is turned off by name in the config kolo passes,
+// and the owner's plugins stay unloaded unless they opt in. Their files
+// are read, never written.
+func TestBuildOpenCodeOwnerConfig(t *testing.T) {
+	j := job(t, OpenCode, AccessWorkspace, "opencode/big-pickle", "", "")
+	os.MkdirAll(j.StateDir, 0o700)
+	home := t.TempDir()
+	xdg := filepath.Join(home, "xdg")
+	files := map[string]string{
+		filepath.Join(xdg, "opencode", "opencode.jsonc"): `{
+  // the owner's own servers
+  "mcp": {
+    "batty": {"type": "local", "command": ["/Applications/Batty.app/bin/batty", "mcp"], "enabled": true,},
+    "agora": {"type": "remote", "url": "https://agora.example/mcp"}, /* theirs */
+  },
+  "plugin": ["file:///x/quest.js"],
+  "provider": {"lmstudio": {"options": {"baseURL": "http://127.0.0.1:1234/v1"}}},
+}`,
+		filepath.Join(home, "custom.json"):                          `{"mcp":{"mailbroker":{"type":"remote","url":"https://mail.example/mcp"}}}`,
+		filepath.Join(j.WorkDir, ".opencode", "opencode.json"):      `{"mcp":{"project-db":{"type":"local","command":["db-mcp"]}}}`,
+		filepath.Join(home, ".opencode", "opencode.json"):           `{"mcp":{"home-tool":{"type":"local","command":["t"]}}}`,
+		filepath.Join(home, ".config", "opencode", "opencode.json"): `{"mcp":{"not-read":{"type":"local","command":["x"]}}}`,
+	}
+	for p, body := range files {
+		os.MkdirAll(filepath.Dir(p), 0o700)
+		os.WriteFile(p, []byte(body), 0o600)
+	}
+	j.Home = home
+	j.Env = []string{"HOME=" + home, "XDG_CONFIG_HOME=" + xdg, "OPENCODE_CONFIG=" + filepath.Join(home, "custom.json")}
+	inv, err := Build(OpenCode, "/bin/opencode", j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		MCP map[string]map[string]any `json:"mcp"`
+	}
+	content := envValue(inv.Env, "OPENCODE_CONFIG_CONTENT")
+	if err := json.Unmarshal([]byte(content), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	off := []string{"batty", "home-tool", "mailbroker", "project-db"}
+	for _, name := range off {
+		if e, ok := cfg.MCP[name]; !ok || e["enabled"] != false || len(e) != 1 {
+			t.Errorf("%s: %v, want only enabled false", name, cfg.MCP[name])
+		}
+	}
+	if a := cfg.MCP["agora"]; a["type"] != "remote" || a["url"] != j.MCPURL || a["enabled"] != true {
+		t.Errorf("agora: %v", a)
+	}
+	// XDG_CONFIG_HOME is where OpenCode looks, not ~/.config.
+	if _, ok := cfg.MCP["not-read"]; ok || len(cfg.MCP) != len(off)+1 {
+		t.Errorf("mcp %v", cfg.MCP)
+	}
+	if envValue(inv.Env, "OPENCODE_PURE") != "1" {
+		t.Errorf("plugins not off: %q", inv.Env)
+	}
+	if strings.Contains(content, "lmstudio") || strings.Contains(content, "quest.js") {
+		t.Errorf("the owner's config copied into kolo's: %s", content)
+	}
+	for p, body := range files {
+		if b, _ := os.ReadFile(p); string(b) != body {
+			t.Errorf("%s changed", p)
+		}
+	}
+	// Opted in: plugins load; the owner's MCP servers are still off.
+	j.OpenCodePlugins = true
+	inv, _ = Build(OpenCode, "/bin/opencode", j)
+	if envValue(inv.Env, "OPENCODE_PURE") != "" || !strings.Contains(envValue(inv.Env, "OPENCODE_CONFIG_CONTENT"), `"batty":{"enabled":false}`) {
+		t.Errorf("opted in: %q", inv.Env)
+	}
+}
+
+func TestJSONCToJSON(t *testing.T) {
+	in := `{
+  // a comment with "quotes" and a , before }
+  "a": "http://x//y /* not a comment */", /* block
+  comment */ "b": [1, 2,],
+  "c": {"d": "say \"hi\", // still a string",},
+}`
+	var v map[string]any
+	if err := json.Unmarshal(jsoncToJSON([]byte(in)), &v); err != nil {
+		t.Fatalf("%v: %s", err, jsoncToJSON([]byte(in)))
+	}
+	if v["a"] != "http://x//y /* not a comment */" || len(v["b"].([]any)) != 2 || v["c"].(map[string]any)["d"] != `say "hi", // still a string` {
+		t.Errorf("%v", v)
+	}
+}
+
+// The server adapter (0171) sets the server's password and kolo's config
+// after the scrub, which drops both (and an inherited OPENCODE_PERMISSION).
+func TestOpenCodeServerEnv(t *testing.T) {
+	environ := []string{"HOME=/h", "PATH=/bin", "OPENCODE_SERVER_PASSWORD=inherited", "OPENCODE_CONFIG_CONTENT={}", `OPENCODE_PERMISSION={"bash":"allow"}`, "OPENCODE_DISABLE_AUTOUPDATE=1"}
+	env := CleanEnv(environ, EnvOptions{Runtime: OpenCode})
+	for _, n := range []string{"OPENCODE_SERVER_PASSWORD", "OPENCODE_CONFIG_CONTENT", "OPENCODE_PERMISSION"} {
+		if envValue(env, n) != "" {
+			t.Errorf("the scrub passed %s", n)
+		}
+	}
+	env = OpenCodeServerEnv(env, "pw-123", `{"mcp":{}}`, false)
+	if envValue(env, "OPENCODE_SERVER_PASSWORD") != "pw-123" || envValue(env, "OPENCODE_CONFIG_CONTENT") != `{"mcp":{}}` ||
+		envValue(env, "OPENCODE_PURE") != "1" || envValue(env, "OPENCODE_DISABLE_AUTOUPDATE") != "1" {
+		t.Errorf("env %q", env)
+	}
+	if n := strings.Count(strings.Join(env, "\n"), "OPENCODE_SERVER_PASSWORD="); n != 1 {
+		t.Errorf("password set %d times", n)
 	}
 }

@@ -174,9 +174,12 @@ type Runner struct {
 	// client for OpenRouter (nil: a plain one).
 	OpenRouterURL string
 	OpenCodeAuth  string
-	ImageTimeout  time.Duration
-	ImageMaxBytes int64
-	ImageHTTP     *http.Client
+	// OpenCodePlugins lets OpenCode runs load the owner's OpenCode plugins
+	// (--opencode-plugins); without it they start with OPENCODE_PURE (0186).
+	OpenCodePlugins bool
+	ImageTimeout    time.Duration
+	ImageMaxBytes   int64
+	ImageHTTP       *http.Client
 
 	// Drain, once closed, makes Run stop claiming, let the runs in progress
 	// finish, and return nil: the old worker's part in `kolo runner
@@ -1492,7 +1495,8 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 			usage.Prompt = PromptParts(run, last, prompt)
 		}
 		job := &Job{Run: run, WorkDir: ws.Dir, StartDir: run.startDir, Scratch: work, StateDir: stateDir, Prompt: prompt, MCPURL: mcpURL, CodexHome: codexHome, CodexEnvHome: codexEnvHome,
-			Deny: ws.Deny, Outer: r.Outer != "", CodexNetwork: r.CodexNetwork, NetHosts: r.netHosts(run, rt)}
+			Deny: ws.Deny, Outer: r.Outer != "", CodexNetwork: r.CodexNetwork, NetHosts: r.netHosts(run, rt),
+			Home: r.Detector.home(), Env: env, OpenCodePlugins: r.OpenCodePlugins}
 		if run.compacts() {
 			job.Compact = r.compactAt()
 		}

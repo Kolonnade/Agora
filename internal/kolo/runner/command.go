@@ -67,6 +67,15 @@ type Job struct {
 	// the run's profile; OpenCode: compaction.auto in its config (OpenCode
 	// compacts when the model's context is full; it takes no size).
 	Compact int64
+
+	// OpenCode (0186). Home is the owner's home folder and Env the run's
+	// environment after the scrub: where OpenCode finds the owner's own
+	// configs, whose MCP servers kolo turns off. OpenCodePlugins lets
+	// OpenCode load the owner's plugins (kolo runner --opencode-plugins);
+	// without it a run starts with OPENCODE_PURE.
+	Home            string
+	Env             []string
+	OpenCodePlugins bool
 }
 
 func (j *Job) scratch() string {
@@ -500,6 +509,13 @@ func buildOpenCode(bin string, j *Job) (*Invocation, error) {
 			"headers": map[string]string{"Authorization": "Bearer {env:" + TokenEnv + "}"},
 		}},
 	}
+	// An agent gets Agora's tools only (0186): OpenCode merges this
+	// config over the owner's own (global, project, OPENCODE_CONFIG…), so
+	// every MCP server they define is turned off by name.
+	mcp := cfg["mcp"].(map[string]any)
+	for _, name := range openCodeUserMCPServers(j) {
+		mcp[name] = map[string]any{"enabled": false}
+	}
 	if j.Compact != 0 {
 		// On whatever the owner's own config says.
 		cfg["compaction"] = map[string]any{"auto": true}
@@ -560,8 +576,149 @@ func buildOpenCode(bin string, j *Job) (*Invocation, error) {
 	a = append(a, j.Prompt.User)
 	b, _ := json.Marshal(cfg)
 	inv.Env = append(inv.Env, "OPENCODE_CONFIG_CONTENT="+string(b))
+	if !j.OpenCodePlugins {
+		// The owner's plugins (their config's plugin list, plugins/
+		// folders) run inside OpenCode with its rights: not unless asked.
+		inv.Env = append(inv.Env, "OPENCODE_PURE=1")
+	}
 	inv.Args = a
 	return inv, nil
+}
+
+// openCodeConfigFiles are the OpenCode config files a run started in dir
+// would merge (OpenCode 1.19.5's Config.loadInstanceState): the global
+// folder ($XDG_CONFIG_HOME/opencode, else ~/.config/opencode), the file
+// OPENCODE_CONFIG names, opencode.json(c) and .opencode/ in dir and the
+// folders above it, ~/.opencode, and OPENCODE_CONFIG_DIR. Remote configs
+// (an organization's, a .well-known one) can't be read here.
+func openCodeConfigFiles(j *Job) []string {
+	var out []string
+	add := func(dir string, names ...string) {
+		if dir == "" {
+			return
+		}
+		for _, n := range names {
+			out = append(out, filepath.Join(dir, n))
+		}
+	}
+	both := []string{"opencode.json", "opencode.jsonc"}
+	cfgHome := envValue(j.Env, "XDG_CONFIG_HOME")
+	if cfgHome == "" && j.Home != "" {
+		cfgHome = filepath.Join(j.Home, ".config")
+	}
+	if cfgHome != "" {
+		add(filepath.Join(cfgHome, "opencode"), "config.json", "opencode.json", "opencode.jsonc")
+	}
+	if f := envValue(j.Env, "OPENCODE_CONFIG"); f != "" {
+		out = append(out, f)
+	}
+	for dir := j.start(); dir != "" && filepath.IsAbs(dir); {
+		add(dir, both...)
+		add(filepath.Join(dir, ".opencode"), both...)
+		up := filepath.Dir(dir)
+		if up == dir {
+			break
+		}
+		dir = up
+	}
+	if j.Home != "" {
+		add(filepath.Join(j.Home, ".opencode"), both...)
+	}
+	add(envValue(j.Env, "OPENCODE_CONFIG_DIR"), both...)
+	return out
+}
+
+// openCodeUserMCPServers lists the MCP servers the owner's OpenCode
+// configs define (openCodeConfigFiles), "agora" left out, sorted.
+func openCodeUserMCPServers(j *Job) []string {
+	var out []string
+	for _, f := range openCodeConfigFiles(j) {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		var c struct {
+			MCP map[string]json.RawMessage `json:"mcp"`
+		}
+		if json.Unmarshal(jsoncToJSON(b), &c) != nil {
+			continue
+		}
+		for name := range c.MCP {
+			if name != "agora" && !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// jsoncToJSON strips JSONC's comments and trailing commas, which
+// OpenCode's config files may have.
+func jsoncToJSON(b []byte) []byte {
+	out := make([]byte, 0, len(b))
+	inStr, esc := false, false
+	for i := 0; i < len(b); i++ {
+		c := b[i]
+		if inStr {
+			out = append(out, c)
+			switch {
+			case esc:
+				esc = false
+			case c == '\\':
+				esc = true
+			case c == '"':
+				inStr = false
+			}
+			continue
+		}
+		switch {
+		case c == '"':
+			inStr = true
+			out = append(out, c)
+		case c == '/' && i+1 < len(b) && b[i+1] == '/':
+			for i < len(b) && b[i] != '\n' {
+				i++
+			}
+			if i < len(b) {
+				out = append(out, '\n')
+			}
+		case c == '/' && i+1 < len(b) && b[i+1] == '*':
+			i += 2
+			for i+1 < len(b) && !(b[i] == '*' && b[i+1] == '/') {
+				i++
+			}
+			i++
+		case c == ']' || c == '}':
+			// Drop a comma before it (and the space between).
+			j := len(out) - 1
+			for j >= 0 && (out[j] == ' ' || out[j] == '\t' || out[j] == '\n' || out[j] == '\r') {
+				j--
+			}
+			if j >= 0 && out[j] == ',' {
+				out = append(out[:j], out[j+1:]...)
+			}
+			out = append(out, c)
+		default:
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// OpenCodeServerEnv is the environment for an `opencode serve` kolo starts
+// (the server adapter, 0171), from the run's environment after the scrub:
+// the scrub drops OPENCODE_SERVER_* and OPENCODE_CONFIG_CONTENT (a
+// one-shot run gets its config from buildOpenCode), so the server's
+// password and kolo's config are set here, after it. Without the password
+// the server runs with no auth at all: the adapter must also check that a
+// request without it gets 401 before it uses the server.
+func OpenCodeServerEnv(env []string, password, config string, plugins bool) []string {
+	set := []string{"OPENCODE_SERVER_PASSWORD=" + password, "OPENCODE_CONFIG_CONTENT=" + config}
+	if !plugins {
+		set = append(set, "OPENCODE_PURE=1")
+	}
+	return setEnv(env, set)
 }
 
 // Parse reads a CLI's output.

@@ -151,3 +151,30 @@ func TestSmokeResumedClaudeUsage(t *testing.T) {
 		t.Error("run 2 did not recall the word: not the same session?")
 	}
 }
+
+// TestSmokeOpenCodeOwnConfigOff runs a real OpenCode (a free model) under
+// the outer sandbox, with the owner's own OpenCode config in place, and
+// asks it to list its tools (0186): Agora's are there; the owner's MCP
+// servers' and plugins' are not. AGORA_RUNNER_SMOKE_OPENCODE_MODEL picks
+// the model. Prints what the owner's config defines, for the record.
+func TestSmokeOpenCodeOwnConfigOff(t *testing.T) {
+	r, take := smokeRunner(t, OpenCode)
+	model := os.Getenv("AGORA_RUNNER_SMOKE_OPENCODE_MODEL")
+	if model == "" {
+		model = "opencode/deepseek-v4.1-flash-free"
+	}
+	owner := openCodeUserMCPServers(&Job{Home: r.Home, Env: r.Environ, WorkDir: r.Workspace})
+	t.Logf("the owner's OpenCode MCP servers: %q", owner)
+	_, text := smokeExecute(t, r, OpenCode, model, "smoke-oc-tools", 1,
+		"List the exact names of every tool you have, one per line, including every MCP tool, with nothing else. Then on a last line write MCP SERVERS: followed by the MCP server names your MCP tools come from.")
+	take()
+	answer := strings.ToLower(text)
+	if !strings.Contains(answer, "agora_") {
+		t.Errorf("no Agora tools listed:\n%s", answer)
+	}
+	for _, name := range append(owner, "quest_state", "quest_checkpoint") {
+		if strings.Contains(answer, strings.ToLower(name)) {
+			t.Errorf("the owner's %q is reachable:\n%s", name, answer)
+		}
+	}
+}

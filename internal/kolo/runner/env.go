@@ -35,8 +35,9 @@ var (
 )
 
 // envDrop are never passed through: the runner's own key and profile, and
-// what the runner sets itself.
-var envDrop = []string{"AGORA_KEY", "AGORA_URL", "KOLO_PROFILE", "OPENCODE_CONFIG_CONTENT", TokenEnv}
+// what the runner sets itself. OPENCODE_PERMISSION would be merged over
+// the permissions kolo gives an OpenCode run (0186).
+var envDrop = []string{"AGORA_KEY", "AGORA_URL", "KOLO_PROFILE", "OPENCODE_CONFIG_CONTENT", "OPENCODE_PERMISSION", TokenEnv}
 
 // envSession are the variables an interactive agent session sets for what
 // it starts: Claude Code's cross-session messaging socket and token, its
