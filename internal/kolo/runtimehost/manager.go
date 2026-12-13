@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/belfry"
@@ -110,6 +111,7 @@ func (m *Manager) Open(ctx context.Context, spec runner.LiveSpec) (runner.LiveHo
 	}
 	var wait func()
 	var term *terminal
+	alive := func() bool { return true }
 	if m.Belfry != nil && !m.InProcess {
 		t, err := m.openTerminal(ctx, spec, sock)
 		if err != nil {
@@ -156,6 +158,14 @@ func (m *Manager) Open(ctx context.Context, spec runner.LiveSpec) (runner.LiveHo
 		}
 		exited := make(chan struct{})
 		go func() { _ = cmd.Wait(); close(exited) }()
+		alive = func() bool {
+			select {
+			case <-exited:
+				return false
+			default:
+				return true
+			}
+		}
 		wait = func() {
 			select {
 			case <-exited:
@@ -187,7 +197,7 @@ func (m *Manager) Open(ctx context.Context, spec runner.LiveSpec) (runner.LiveHo
 			}
 		}
 	}
-	c, err := dial(ctx, sock)
+	c, err := dialHost(ctx, sock, alive)
 	if err != nil {
 		if term != nil {
 			term.close()
@@ -203,6 +213,26 @@ func (m *Manager) Open(ctx context.Context, spec runner.LiveSpec) (runner.LiveHo
 		return nil, err
 	}
 	return c, nil
+}
+
+// dialHost dials a host that has just created its socket. The socket's
+// file appears at bind, a moment before the host listens on it: a dial in
+// between is refused, so it tries again for a few seconds while the host
+// is alive.
+func dialHost(ctx context.Context, sock string, alive func() bool) (*client, error) {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		c, err := dial(ctx, sock)
+		if err == nil || !errors.Is(err, syscall.ECONNREFUSED) && !errors.Is(err, syscall.ENOENT) ||
+			time.Now().After(deadline) || !alive() {
+			return c, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
 }
 
 // hashName is a key's file name in the socket folder.

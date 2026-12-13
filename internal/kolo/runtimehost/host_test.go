@@ -270,3 +270,45 @@ func TestMainSocketFolder(t *testing.T) {
 		t.Errorf("code %d: %s", code, errb.String())
 	}
 }
+
+// TestDialHostBeforeListen: a host's socket file appears at bind, a moment
+// before it listens; a dial in that window is refused, and Open tries
+// again instead of failing the run.
+func TestDialHostBeforeListen(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "kh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "h.sock")
+	fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Bind(fd, &syscall.SockaddrUnix{Name: sock}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := net.Dial("unix", sock); err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("a dial between bind and listen: %v, want refused", err)
+	}
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		syscall.Listen(fd, 8)
+		f := os.NewFile(uintptr(fd), sock)
+		ln, err := net.FileListener(f)
+		f.Close()
+		if err != nil {
+			return
+		}
+		t.Cleanup(func() { ln.Close() })
+		h := &Host{}
+		go h.Serve(ln)
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c, err := dialHost(ctx, sock, func() bool { return true })
+	if err != nil {
+		t.Fatalf("dialHost: %v", err)
+	}
+	c.conn.Close()
+}

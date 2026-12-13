@@ -105,10 +105,12 @@ func (c *client) read() {
 		c.events <- runner.LiveEvent{Kind: runner.LiveExited, ExitCode: -1, Err: "the runtime host went away"}
 	}
 	close(c.events)
-	close(c.gone)
+	// gone closes once the host is cleaned up (its socket removed), so
+	// Stop returns with nothing left behind.
 	if c.stop != nil {
 		c.stop()
 	}
+	close(c.gone)
 }
 
 func (c *client) call(ctx context.Context, req Request) (Message, error) {

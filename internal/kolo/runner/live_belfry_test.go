@@ -136,10 +136,16 @@ func TestLiveBelfryTerminal(t *testing.T) {
 		t.Errorf("no run heartbeat with watch_url %s: %v", watch, b.runBeats())
 	}
 	var warm []any
-	waitFor(t, "a warm report", func() bool {
+	// A heartbeat sent during the turn reports it busy: wait for the one
+	// after its end.
+	waitFor(t, "an idle warm report", func() bool {
 		hb := b.lastRunner()
 		warm, _ = hb["warm"].([]any)
-		return len(warm) == 1
+		if len(warm) != 1 {
+			return false
+		}
+		w, _ := warm[0].(map[string]any)
+		return w["busy"] == false
 	})
 	w := warm[0].(map[string]any)
 	if w["agent_id"] != "ag1" || w["room_id"] != "r1" || w["scope"] != "queue" || w["terminal"] != term.ID || w["watch_url"] != watch || w["busy"] != false {

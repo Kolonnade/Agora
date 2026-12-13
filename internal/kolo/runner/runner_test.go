@@ -457,11 +457,13 @@ echo '{"type":"result","is_error":false,"result":"Here is the chart.","session_i
 	if ss, ok := st.Get("ag1", "r1", Claude); !ok || ss.SessionID != "sess-42" || ss.LastSeq != 12 {
 		t.Errorf("state %+v", st.Sessions)
 	}
-	// Heartbeat reported the runtime.
+	// Heartbeat reported the runtime. Only a heartbeat whose runtimes
+	// changed carries them (0118); later ones send just the hash.
 	var hb map[string]any
 	for _, r := range s.f.requests() {
-		if r.Path == "/api/v1/runner/heartbeat" {
+		if r.Path == "/api/v1/runner/heartbeat" && r.Body["runtimes"] != nil {
 			hb = r.Body
+			break
 		}
 	}
 	if rts, _ := hb["runtimes"].(map[string]any); rts == nil || rts["claude"] == nil || hb["name"] != "test" {

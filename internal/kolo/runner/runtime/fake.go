@@ -66,6 +66,16 @@ type fake struct {
 	caps  Capabilities
 	turns *Turns
 
+	// turnMu makes Send's Begin-or-Hold and the reader's End one step
+	// each, as in the claude and opencode adapters: without it a turn
+	// could be held just after the running one ended, and wait forever.
+	// Order: mu, then turnMu.
+	turnMu sync.Mutex
+	// sendMu serializes Send; steerAck is the answer to the steer it
+	// waits for (true: it joined the running turn).
+	sendMu   sync.Mutex
+	steerAck chan bool
+
 	mu        sync.Mutex
 	spec      Spec
 	proc      *Process
@@ -162,10 +172,20 @@ func (f *fake) read(ready chan<- string) {
 			}
 		case "text":
 			f.turns.Emit(Event{Kind: KindText, TurnID: f.turns.Running(), Text: m.Text})
+		case "steer_ack":
+			f.mu.Lock()
+			ack := f.steerAck
+			f.steerAck = nil
+			f.mu.Unlock()
+			if ack != nil {
+				ack <- m.Status == "steered"
+			}
 		case "result":
+			f.turnMu.Lock()
 			if next := f.turns.End(Status(m.Status), m.Text, m.Err, m.Usage); next != nil {
 				f.writeTurn(*next)
 			}
+			f.turnMu.Unlock()
 		case "compacted":
 			f.turns.Emit(Event{Kind: KindCompacted, Usage: m.Usage})
 			f.mu.Lock()
@@ -208,14 +228,45 @@ func (f *fake) Send(ctx context.Context, t Turn) (Delivery, error) {
 	if NeedsRestart(f.caps, t) {
 		return 0, ErrRightsPerTurn
 	}
-	if f.turns.Begin(t.ID) {
-		return Started, f.writeTurn(t)
+	f.sendMu.Lock()
+	defer f.sendMu.Unlock()
+	for {
+		f.turnMu.Lock()
+		if f.turns.Begin(t.ID) {
+			defer f.turnMu.Unlock()
+			return Started, f.writeTurn(t)
+		}
+		if !f.caps.Steer {
+			defer f.turnMu.Unlock()
+			f.turns.Hold(t)
+			return Queued, nil
+		}
+		// Steer, as Codex's turn/steer: the CLI answers whether the
+		// message joined its turn. The turn may have ended just before
+		// the steer reached it; then the message is a turn of its own.
+		ack := make(chan bool, 1)
+		f.mu.Lock()
+		f.steerAck = ack
+		f.mu.Unlock()
+		err := f.w.Write(map[string]any{"type": "steer", "text": t.Text})
+		f.turnMu.Unlock()
+		if err != nil {
+			return 0, err
+		}
+		select {
+		case ok := <-ack:
+			if ok {
+				return Steered, nil
+			}
+		case <-f.readDone:
+			return 0, ErrExited
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		}
+		if err := f.turns.WaitIdle(ctx); err != nil {
+			return 0, err
+		}
 	}
-	if f.caps.Steer {
-		return Steered, f.w.Write(map[string]any{"type": "steer", "text": t.Text})
-	}
-	f.turns.Hold(t)
-	return Queued, nil
 }
 
 func (f *fake) Interrupt(ctx context.Context) error {
@@ -225,6 +276,8 @@ func (f *fake) Interrupt(ctx context.Context) error {
 	if f.turns.Running() == "" {
 		return nil
 	}
+	f.turnMu.Lock()
+	defer f.turnMu.Unlock()
 	f.turns.DropWaiting(StatusInterrupted, "")
 	return f.w.Write(map[string]any{"type": "interrupt"})
 }
@@ -331,8 +384,12 @@ func FakeCLI(args []string, stdin io.Reader, stdout io.Writer) int {
 				continue
 			}
 			c.turn(in, ctrl)
-		case <-ctrl:
-			// An interrupt or steer while idle changes nothing.
+		case in := <-ctrl:
+			// An interrupt while idle changes nothing; a steer is refused
+			// (no turn to join).
+			if in.Type == "steer" {
+				c.w.Write(map[string]any{"type": "steer_ack", "status": "refused"})
+			}
 		}
 	}
 }
@@ -447,6 +504,7 @@ func (c *fakeCLI) turn(in fakeIn, ctrl <-chan fakeIn) {
 					c.result("interrupted", "", "", in.Text)
 					return
 				}
+				c.w.Write(map[string]any{"type": "steer_ack", "status": "steered"})
 				reply, _ := c.answer(x.Text, in.System)
 				c.result("completed", reply, "", in.Text+x.Text)
 				return
