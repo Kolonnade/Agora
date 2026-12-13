@@ -11,7 +11,10 @@ from `--help` on this Mac: Claude Code 2.1.346, codex-cli 0.177.3, opencode 1.19
 **Goal: fewer tokens and projects finished sooner.** Revised 2026-12-12 on the owner's
 direction:
 
-- one Belfry terminal per agent, not per room or task, and not linked to a room;
+- one Belfry terminal per agent per room, so a terminal only ever holds what that room's
+  members can see (revised again the same day; an earlier draft had one per agent);
+- Belfry enforces resource limits and says when a new terminal would exceed them; kolo
+  then shuts down idle terminals that aren't needed;
 - the lead combines related issues into one task for a coder;
 - the coder runs subagents to carry out work in parallel.
 
@@ -55,7 +58,7 @@ about 14 orientations and about 11 handoffs (derived; the real saving is measure
 - **One worktree and session per task,** as today (V: `runner.go:1275-1301`, `:1307-1308`).
   A combined task is still one session key, so #0160's cap and compaction apply to it.
 
-### 2. A coder runs subagents in parallel, in its one terminal
+### 2. A coder runs subagents in parallel, in its room's terminal
 
 A combined task still contains independent pieces: issues with no dependency between
 them, the tests for one issue while the next is written, a review of the last commit. A
@@ -92,7 +95,7 @@ coder that lives in a persistent terminal can hand those to subagents and keep g
 | Coder runs parallel subagents | yes: small parent context | yes: parallel work, no handoffs | no | helps: subagents and context outlive one run |
 | Fresh lead wakes, fewer wakes (#0160, #0155) | yes: run 5's largest cost | some | no | no |
 | Compaction at the cap | yes | no | no | no |
-| Persistent process per agent | no by itself (below) | start-up per wake | optional | — |
+| Persistent process per agent per room | no by itself (below) | start-up per wake | optional | — |
 | Belfry terminal | no | no | — | — |
 
 Persistence and Belfry don't save tokens on their own. They make the two levers work
@@ -122,9 +125,16 @@ watch and steer.
 7. **Belfry's web UI can be linked but not embedded,** and only the Mac's owner can open
    it (V: `frame-ancestors 'none'`, `X-Frame-Options: DENY`,
    Belfry `Sources/BelfryWeb/BelfryWebServer.swift:296`). The link belongs on the agent.
-8. **One terminal per agent changes the unit from a conversation to an agent,** which
-   needs one session across rooms and rights decided per turn. See "One terminal per
-   agent".
+8. **One terminal per agent per room keeps visibility simple.** Every room is private to
+   its members, and an agent works in many rooms with different members. A terminal per
+   agent per room holds only that room's work, so anyone allowed to watch it could
+   already read the room. It also matches how kolo keys sessions today (per agent and
+   room, or task, issue 0043), so session, sandbox and narrowing rules stay as they are. See "One
+   terminal per agent per room".
+9. **More terminals means resource limits matter.** Belfry already refuses creates past
+   its limits with a `429` that says which limit and the caller's usage (V:
+   batty-integration.md "Limits"). kolo answers that by stopping its least recently
+   used idle terminal and retrying. See "Resource limits".
 
 ## Recommendation
 
@@ -140,45 +150,59 @@ watch and steer.
    place (E1), and on a project with more parallel work, as run 5 recommends (V: run 5
    README, "Recommended next steps").
 5. **Then build persistent runtimes,** in small phases, Claude Code first, behind a flag
-   that is off by default: one Belfry `terminal` per agent, the runtime headless as a
+   that is off by default: one Belfry `terminal` per agent per room, the runtime headless as a
    child of `kolo runtime-host`, controlled over kolo's own socket, its subagents and
    context kept across wakes. People watch from a link on the agent. Without Belfry the
    same host runs under the runner, so Agora never depends on Belfry.
 
-## One terminal per agent
+## One terminal per agent per room
 
-The owner's direction: create one Belfry terminal for each agent, not for each room or
-task, and don't link it to a room. The agent runs subagents as needed to do more work in
-parallel.
+**Every room is private to its members.** An agent works in many rooms, each with a
+different mix of people. If one terminal served all of an agent's rooms, two things would
+leak: the terminal view would show activity from rooms a viewer can't read, and the
+agent's context would carry one room's content (payroll, say) into its answers in
+another. So each agent gets one Belfry terminal for each room it works in. (An earlier
+draft had one terminal per agent to save resources; this is the simpler rule to
+understand and to enforce.)
 
 ```
-            room A ─┐                       ┌─ subagent: task 12
-            room B ─┼─> kolo ─> host ─> agent session ─┼─ subagent: task 14
-   task 12, task 14 ─┘     (one Belfry terminal)      └─ subagent: review
+   @elliot in room "payroll"  -> terminal 1 -> host -> session (payroll only)
+   @elliot in room "site"     -> terminal 2 -> host -> session (site only) ─┬─ subagent: #12
+                                                                            └─ subagent: #14
 ```
 
-**What changes:**
-
-| | Per conversation (first draft) | Per agent (revised) |
+| | One per agent (previous draft) | One per agent per room (now) |
 |---|---|---|
-| Processes | one per agent and room or task | one per agent |
-| Session | one per agent and room or task (V: `runner.go:1307-1308`, issue 0043) | one per agent, across its rooms and tasks |
-| Parallel work | separate processes | subagents inside the process |
-| Belfry labels | agent, room, task | `agora.agent`, `runtime`, `agora.proc`; no room or task |
-| Watch link | on the room's status entry | on the agent (Agents page and the agent's profile) |
-| Belfry terminals | could reach 16 per creator quickly | one per agent; subagents aren't terminals |
+| Processes | one per agent | one per agent and room |
+| Session | one per agent, across rooms | one per agent and room; kolo keys sessions per agent and room today, and per agent and task for task runs (V: `runner.go:1307-1308`, issue 0043) |
+| What a terminal shows | every room the agent is in | one room, which its members can already read |
+| Context across rooms | yes: a leak between rooms with different members | none |
+| Parallel work | subagents | subagents, inside the room's terminal |
+| Belfry labels | agent | `agora.agent`, `agora.room`, `runtime`, `agora.proc` |
+| Watch link | on the agent | on the room's status entry |
+| Resource cost | lowest | one process per active agent and room, bounded by limits (below) |
 
-**How a run becomes a turn.** Runs still come from rooms and tasks, and each still has
-its own lease, heartbeat, steps and finish (V: `internal/api/routes.go:168-170`). kolo
-sends each run into the agent's process as a user message that names its room, thread
-and task. The parent agent answers it or hands it to a subagent. Today kolo holds one
-lock per agent, so a second run waits for the first (V: `runner.go:1108`). With one
-process per agent, that lock becomes "one parent turn at a time". Runs that arrive while
-the parent is busy queue in kolo and go in at the next turn boundary (phase 1), or go
-into the running turn as a new message (phase 6, #0144) (A: the tools' input modes accept
-messages mid-turn; E2, E8).
+- **Tasks.** A task's runs go to the terminal of the room its task is announced in. A
+  task's thread is in that room, so its members can already see it. Today a task run
+  has its own session per agent and task. In the room's terminal, a new task either
+  continues the room's session or switches to its own, which restarts the process with
+  that session (decision 8). A combined task of related issues is one task, so this
+  happens rarely.
+- **Membership changes need nothing new.** A terminal holds only its room's work. A new
+  member sees what the room's history shows them; a removed member loses the room and
+  its watch link at once.
+- **Rights by who woke the run stay as today.** The session fingerprint includes whether
+  the owner (or their agents) started the run, and a change forces a fresh session (V:
+  `runner.go:2354-2366`, `:1322-1326`). So mail read in an owner-started run is never in
+  the context when another member wakes the agent in the same room. In a live process a
+  fingerprint change stops the process and starts one with the other session.
+- **Subagents stay in their room's terminal,** sharing its sandbox, worktree and rights.
+- **Runs in different rooms can go in parallel.** Today kolo holds one lock per agent, so
+  an agent's run in one room waits for its run in another (V: `runner.go:1108`). With a
+  process per room, the lock can become per agent and room, bounded by run slots
+  (decision 16).
 
-**Subagents:**
+**Subagents in each tool:**
 
 | | Claude Code | Codex | OpenCode |
 |---|---|---|---|
@@ -186,36 +210,51 @@ messages mid-turn; E2, E8).
 | Seen in the stream | `--forward-subagent-text` forwards subagent text and thinking (V: `claude --help`) | unverified | unverified |
 | Allowed by kolo today | no: chat and workspace allow-lists lack `Agent` (V: `runner/command.go:164-165`, `:273`, `:279`); full access allows everything | — | — |
 
-- Subagents run inside the parent's process, so they share its sandbox, working folder,
-  proxy and rights (A for Codex and OpenCode). That is simpler than separate processes,
-  and also means one agent's rights cover all its parallel work.
-- A subagent returns a summary to the parent, so the parent's context grows by the
-  summary, not by the subagent's work. This is the main way one long session stays small
-  enough (A: measured in E10).
-- Parallel subagents spend tokens in parallel. kolo's 3 run slots no longer bound how
-  much runs at once. A cap on subagents per agent goes in the system prompt and, where
-  the tool allows it, in config (A: no such flag found in the three `--help` outputs).
+## Resource limits
 
-**Consequences to decide:**
+More terminals means a ceiling is needed. Belfry owns it; kolo reacts to it.
 
-1. **Context spans rooms.** What the agent read in room A is in its context when it
-   answers room B. If the rooms have different members, that can leak. Today separate
-   sessions per room prevent it (V: issue 0043). See decision 15.
-2. **Rights vary per turn, not per process.** Who woke the run, and whether connected
-   servers such as MailBroker are offered, change from one turn to the next. The stable
-   MCP endpoint must decide each call from the current run (already in the plan). The
-   session fingerprint can no longer include owner-or-not (V: `runner.go:2354-2366`),
-   because one process serves both.
-3. **#0138 narrowing becomes agent-wide.** Once the session reads mail, every room's
-   turns are narrowed until the session is replaced with a fresh one. A resume would carry
-   the mail along, so the only way out is a fresh session.
-4. **Working folder.** Today a pipeline coder works only in its task's worktree (V: `runner.go:1275-1301`, issue 0018).
-   One process needs a sandbox that covers the agent's workspace root, with every task's
-   worktree under it, set when the process starts. A new task's worktree is then made
-   inside it, and the parent tells the subagent which one to use.
-5. **The context grows faster.** Every room and task adds to one session, so the 100k
-   cap (#0160) arrives sooner. Compaction becomes required, not optional, and subagents
-   must do the heavy reading.
+**What Belfry has today** (V: batty-integration.md "Limits", "Agent processes", agent-cli.md):
+
+- per creator 32 running terminals, of which at most 16 may be `agent` purpose; 128 on
+  the server; 6 creates a minute per creator (burst 3) and 30 for the server;
+- a refusal is `429 {"error":"terminal limit reached","limit","active","scope":"device"|"agent"|"server","usage"}`,
+  or `429 create rate limit` with `Retry-After`, or `503 server at capacity`;
+- `GET /v1/local/usage` gives the caller's usage; `list` shows how long each terminal has
+  been idle, and `info --json` carries `lastInputAt`;
+- process listings report memory (`physFootprint`) and the working directory per
+  process (V: batty-integration.md "Processes: the working directory").
+
+**What kolo does with it:**
+
+1. Before creating, kolo checks its own warm cap (start at 12 terminals) and
+   `GET /v1/local/usage`.
+2. On `429 terminal limit reached` (scope `agent` or `device`), kolo stops its least
+   recently used terminal that has no turn in progress (graceful stop, session saved),
+   then retries once. On `scope: server` or `503`, it does the same; other clients'
+   terminals are never touched.
+3. If every kolo terminal is mid-turn, the run waits in kolo's queue, shown in the room as
+   queued (the same as "waiting for a runner slot" today, V: `docs/hosted-agents.md:103`),
+   and starts when a terminal frees.
+4. Separately from refusals, kolo stops terminals idle for 15 minutes (as a setting), and
+   at once when the agent is removed from the room, the agent is disabled, or the room is
+   retired. Nothing is lost: the next run resumes the saved session.
+5. kolo reports warm terminals to Agora, so the agent's activity can show "warm in 4
+   rooms" and the owner can stop one.
+
+**What to ask Belfry for** (sent to the Belfry project, 2026-12-12):
+
+- **Owner-set limits:** let the owner set the per-creator agent limit, the per-creator
+  total and the server total (instance config or a flag), since one terminal per agent
+  per room may need more than 16, or fewer on an 8 GiB Mac.
+- **A memory budget:** optionally refuse an `agent` create when the agent terminals'
+  combined memory footprint, or the system's memory pressure, passes a threshold, with
+  its own `scope` in the same `429` body so kolo handles it the same way.
+- **Resource use per terminal:** memory footprint (of the process tree) and CPU in
+  `TerminalInfo` or `list --json`, so kolo can stop the heaviest idle terminal, not just
+  the oldest.
+- **Keep the refusal shape stable** once v1 freezes; kolo will depend on it.
+- **Agora no longer needs the `pipe` kind** (shape C below).
 
 ## Tokens: where persistence saves, and where it doesn't
 
@@ -245,7 +284,7 @@ Run 5 (V: `AgoraPlayground-results/run5-2026-12-05/README.md`):
 | Cache writes after the cache's lifetime runs out | No. The cache expires on time since the last request, about 5 minutes by default (A: Anthropic's published caching rules; what Claude Code uses on a subscription is unverified). A sleeping process doesn't keep it warm | 0 |
 | Cache writes on a warm resume, if resuming changed the prompt's leading bytes | Only if that happens. Claude Code records the system prompt once and reuses it "verbatim on every request and resume" (V: `claude --help`, `--system-prompt-snapshot`), so it probably doesn't (A) | Unknown; E0 measures it from data Agora already has |
 | The lead re-reading a growing session | No. Same context either way. The lever is the cap (#0160) or compaction | Up to about 22M of run 5's 47M (V: README estimate) |
-| Coders re-orienting on each task | Not by itself: today a new task is a new session key (V: `runner.go:1307-1308`). One session per agent (revised shape) makes it possible, if subagents do the reading and the session is compacted. That is a session policy and works with `--resume` too | Some part of 18.8M; unmeasured (E6, E10) |
+| Coders re-orienting on each task | Not by itself: today a new task is a new session key (V: `runner.go:1307-1308`). Combining related issues into one task, with subagents doing the reading and compaction, is what helps. That is a session policy and works with `--resume` too | Some part of 18.8M; unmeasured (E6, E10) |
 | Wakes that needed no model call (timed checks, replies) | No. Lever is #0155: 20 of 34 lead runs were "coders are free" checks (V: issue 0155) | Large for the lead |
 | Start-up time per wake | Yes | Seconds per wake, no tokens; unmeasured (E2) |
 | A message waiting behind a long run | Yes, if it is fed into the running turn | #0144's 6 min 11 s |
@@ -259,7 +298,7 @@ Run 5 (V: `AgoraPlayground-results/run5-2026-12-05/README.md`):
 | Measure after #0160 and the two levers (run 6) | not done | Agora, no code |
 | Stop needless lead wakes; batch several events into one wake | #0155, #0143, #0144 open | Agora |
 | Compact at the cap instead of only starting fresh. Claude Code has `--autocompact <auto\|tokens>`, minimum 100k (V: `claude --help`); the Codex and OpenCode equivalents are unverified | not built; nothing compacts today (V: issue 0160) | kolo |
-| One session per agent, across tasks, compacted, with subagents doing the reading | #0145 open; the revised shape makes it the default | kolo |
+| One session per agent and room across tasks, compacted, with subagents doing the reading | #0145 open | kolo |
 | Shorter orientation: a task brief that names the files | not filed | Agora prompts |
 | Tool profiles | done (#0117 resolved) | — |
 
@@ -288,15 +327,14 @@ version.
 1. The runner creates a Belfry terminal on the local tier: argv
    `kolo runtime-host --spec <file>`, a 0600 spec file in kolo's state folder,
    `controllerPolicy: creatorOnly`, display name such as `claude @elliot`, labels
-   `agora.agent`, `agora.proc` and `runtime` (no room or task: one terminal serves the
-   agent's every room), tags `agora` and `agent.<runtime>`, client `kolo` (all built: V,
+   `agora.agent`, `agora.room`, `agora.proc` and `runtime`, tags `agora` and `agent.<runtime>`, client `kolo` (all built: V,
    agent-cli.md "Verbs", "As built").
 2. The host starts the CLI headless as its child, inside the same Seatbelt wrapper and
    proxy kolo builds today (V: `runner.go:2080-2125`). It listens on a Unix socket in
    kolo's state folder (0700, peer uid checked).
 3. The host writes a readable view to its own stdout, which is the PTY: the agent's text
-   and the same redacted steps Agora shows, each line marked with its room or task and,
-   for a subagent, which one (Claude: `--forward-subagent-text`). It strips control characters from anything
+   and the same redacted steps Agora shows, each line marked with its task and, for a subagent,
+   which one (Claude: `--forward-subagent-text`). It strips control characters from anything
    the model or a tool produced, so untrusted text can't drive the viewer's terminal.
 4. The host ignores typed input. With `creatorOnly`, the browser and Batty can only
    observe anyway (V: batty-integration.md "Agent processes").
@@ -404,9 +442,11 @@ server first.
 - **Who can open it:** someone on the tailnet with the Mac owner's passkey. In practice,
   the runner's owner. That matches Agora's default for live step text, which goes to the
   agent's owner only (V: `docs/hosted-agents.md:103`).
-- **On the agent, not the room:** the terminal isn't linked to any room. The runner
-  reports the link for the agent's process, and Agora shows "Watch" on the Agents page
-  and the agent's profile, to the agent's owner only. Rooms keep what they have today:
+- **In the room:** the runner sends the link with the run; the room's status entry shows
+  "Watch". For now only the agent's owner can open it, because Belfry's web UI signs in
+  with the Mac owner's passkey. Since a terminal holds only one room's work, letting the
+  room's other members watch later is safe; it needs Agora to serve the view, because
+  they can't sign in to the owner's Belfry. Rooms keep what they have today otherwise:
   working, elapsed, and redacted steps when `share_steps` is on.
 - **No embedding.** Belfry forbids framing, and should keep doing so. A link opens a new
   tab.
@@ -421,13 +461,13 @@ server first.
 | Concern | Today | With a long-lived process |
 |---|---|---|
 | Agora token | per run, in `AGORA_RUN_TOKEN`; the local MCP server accepts only that bearer (V: `runner/command.go:19`, `mcpserve.go:120-135`) | The process gets a per-process secret for a stable local MCP endpoint. kolo binds the endpoint to the current run's token and lease per turn, and refuses calls between turns. The run token never enters the process |
-| Tools by who woke the run | connected servers are offered only when the owner (or their agents) started the run (V: `runner/mcpproxy.go:131`) | One process serves owner-started and other turns, so the stable MCP endpoint decides each call from the current run. The fingerprint keeps model, effort, access, runtime and instructions (V: `runner.go:2354-2366`) and drops owner-or-not and the start folder; a change in what's left restarts the process with a fresh session |
-| #0138 narrowing | a flag on the run; the proxy and outward tools read it (V: `runner/types.go:302-304`, `runner.go:2108`, `mcpproxy.go:186-189`) | The flag moves to the agent's session and narrows every room's turns. It is saved with the session, so a resume starts narrowed. Only a fresh session clears it |
-| Sandbox paths | profile, working folder, files folder and proxy built per run (V: `runner.go:2080-2125`) | Fixed at start, for the agent's workspace root with every task worktree under it. Subagents share it. The files folder becomes per process, with a subfolder per run |
+| Tools by who woke the run | connected servers are offered only when the owner (or their agents) started the run (V: `runner/mcpproxy.go:131`) | Unchanged: the fingerprint includes owner-or-not and a change forces a fresh session (V: `runner.go:2354-2366`, `:1322-1326`), so a change stops the process and starts one with the other session. The stable MCP endpoint also checks each call against the current run |
+| #0138 narrowing | a flag on the run; the proxy and outward tools read it (V: `runner/types.go:302-304`, `runner.go:2108`, `mcpproxy.go:186-189`) | The flag moves to the process and is never cleared. It is also saved with the session, so a resume starts narrowed. It affects only that room's session |
+| Sandbox paths | profile, working folder, files folder and proxy built per run (V: `runner.go:2080-2125`) | Fixed at start, per agent and room. A task's worktree in that room is under it. Subagents share it. The files folder becomes per process, with a subfolder per run |
 | Per-run prompt parts | system prompt set at start (V: `runner/command.go:258`) | Anything that changes per run must travel in the user message. Which parts those are needs an audit of `prompt.go` (A) |
 | Secrets | env and 0600 files | Same. The spec file is 0600 and deleted on exit. Belfry never logs or returns argv or env, and shows only the display name (V: batty-integration.md "Local tier"). Belfry's control secret stays with kolo |
 | What observers see | redacted steps in Agora (V: `runner/steps.go:60`) | The rendering uses the same redaction. No raw tool output in the first version |
-| Rooms with different members | separate sessions per room, so nothing crosses (V: issue 0043) | One context across rooms: what room A said is there when the agent answers room B. Decision 15 |
+| Rooms with different members | separate sessions per room, so nothing crosses (V: issue 0043) | Unchanged: one terminal and session per agent and room. The MCP endpoint of a room's process refuses reads and posts for other rooms, so even a misled agent can't pull another room's content into this one (A: Agora MCP calls carry the room; to confirm) |
 
 **A gap that exists today,** found while reading: the #0138 flag isn't stored with the
 session (V: no such field in `runner/state.go`; `markUntrusted` is called only in
@@ -441,8 +481,8 @@ Belfry").
 
 ## Lifecycle
 
-- **Key:** the agent (and its fingerprint). At most one live process per agent.
-- **Start:** on the agent's first run. It resumes the saved session id if one exists and
+- **Key:** agent, room and fingerprint. At most one live process per key.
+- **Start:** on the agent's first run in the room. It resumes the saved session id if one exists and
   isn't over the caps (V: `runner.go:2305-2312`); otherwise fresh.
 - **Idle expiry:** stop after 15 minutes with no turn, as a flag. Past the cache's
   lifetime a warm process saves only start-up time, so the default is about memory, not
@@ -453,7 +493,7 @@ Belfry").
 - **Graceful exit:** `Stop` at a turn boundary, then SIGTERM, then SIGKILL, each with a
   timeout. Per-tool details in the adapter table.
 - **Also stop on:** agent disabled or deleted, profile switch (V: `runner.go:1328-1332`),
-  fingerprint change, a fresh session needed after untrusted content, the person ending the terminal in Belfry or Batty (the
+  fingerprint change, the agent removed from the room or the room retired, the person ending the terminal in Belfry or Batty (the
   host gets SIGHUP and stops cleanly; kolo treats it as a stop, not a failure).
 - **kolo update:** the new worker finds hosts by Belfry label and client, or by the
   sockets in kolo's state folder, and reconnects. A host from an older kolo that speaks
@@ -465,14 +505,10 @@ Belfry").
 - **Belfry stops or crashes:** hosts get SIGHUP and stop cleanly. The next run starts a
   new host and resumes.
 - **Concurrency:** run slots still count turns in progress (3 by default,
-  V: `runner.go:295-296`), and an agent still runs one turn at a time
-  (V: `runner.go:1108`), which becomes one parent turn at a time. Subagents add
-  parallel work inside the process that run slots don't see, so each agent gets a
-  subagent cap. Warm idle processes get their own cap (start with 6 agents, least
-  recently used stopped first). Belfry allows 16 agent terminals per creator and 6
-  creates a minute with a burst of 3 (V: batty-integration.md "Limits"). With one
-  terminal per agent, only many agents waking at once after a restart can hit the burst;
-  kolo queues creates on 429.
+  V: `runner.go:295-296`). The per-agent lock (V: `runner.go:1108`) can become per agent
+  and room (decision 16). Subagents add parallel work inside a process that run slots
+  don't see, so each agent gets a subagent cap. Warm terminals have a cap (start at 12)
+  and Belfry's limits, handled as in "Resource limits".
 - **Memory:** unmeasured (E4).
 
 ## Phases
@@ -481,9 +517,9 @@ Belfry").
 |---|---|---|---|
 | 0 | **Efficiency, without Belfry or persistence.** Lead prompt: combine related issues into one task, keep unrelated ones separate, size tasks inside the cap. A task carries several issues in order. The lead's wake carries the issue graph. `Agent` in kolo's allow-lists with a cap; coder prompt for parallel subagents and worktrees; subagent activity forwarded to steps. Measure: E0, E6, E10, then E1 | Agora (server, prompts, kolo) | nothing |
 | 0b | Prototype scripts for persistence: E2, E3, E4 | Agora; no product code | nothing |
-| 1 | Adapter interface and the Claude Code adapter. One host per agent, as a child of the runner. One session per agent across rooms and tasks; runs queue to the turn boundary. Run equals turn. Stable MCP endpoint deciding per call, agent-wide narrowing, idle expiry, resume. A coder's subagents and context now last across wakes. Flag off by default | Agora (kolo) | phase 0 measured; E2, E3, E7 pass; decision 15 |
-| 2 | Host inside a Belfry terminal: create, labels, tags, rendering, `attention` and `status`, re-adoption, create-rate handling. Falls back to phase 1's mode when no Belfry socket is found | Agora (kolo). Belfry: nothing expected | E5 passes; Belfry's local tier on the runner's Mac |
-| 3 | Watch link on the agent: the runner reports it per process; the Agents page and the agent's profile show it to the agent's owner. Not in rooms | Agora (server and web) | phase 2 |
+| 1 | Adapter interface and the Claude Code adapter. One host per agent and room, as a child of the runner, keyed and sessioned as kolo does today; runs queue to the turn boundary. Run equals turn. Stable MCP endpoint deciding per call, agent-wide narrowing, idle expiry, resume. A coder's subagents and context now last across wakes. Flag off by default | Agora (kolo) | phase 0 measured; E2, E3, E7, E12 pass |
+| 2 | Host inside a Belfry terminal: create, labels, tags, rendering, `attention` and `status`, re-adoption, limit handling (stop the least recently used idle terminal on `429`, queue when all are busy). Falls back to phase 1's mode when no Belfry socket is found | Agora (kolo). Belfry: nothing expected | E5 passes; Belfry's local tier on the runner's Mac |
+| 3 | Watch link in the room: the run carries it; the room's status entry shows it to the agent's owner. Later, room members through an Agora-served view | Agora (server and web) | phase 2 |
 | 4 | OpenCode adapter, then Codex | Agora (kolo) | E8 |
 | 5 | Takeover and hand back (stop headless, interactive terminal with resume, exit, resume headless), as in the joint proposal | Agora (kolo), Batty for its Pane | E9; the `kolo runner` control socket |
 | 6 | Feed a run into a running turn (#0144), so the parent can hand it to a subagent at once | Agora (server and kolo) | phases 1 and 4 |
@@ -495,7 +531,9 @@ runs, persistence makes them work across wakes and lets people watch.
 
 **Belfry work, to go to the Belfry project and not this repo:**
 
-- None is required for phases 1 to 5 if E5 passes.
+- None is required for phases 1 to 5 if E5 passes. Owner-set limits, a memory budget
+  and resource use per terminal ("Resource limits") make phase 2 better and were
+  requested on 2026-12-12.
 - Tell Belfry that Agora no longer needs the `pipe` kind, so it can drop or delay it.
 - If E5 fails on any point (a `kolo`-created process not listed in the web UI, exact
   spawn of the host, `creatorOnly` not holding against the browser), that is a Belfry
@@ -516,6 +554,8 @@ runs, persistence makes them work across wakes and lets people watch.
 | E7 | Stable MCP endpoint: two turns with different run tokens, a call between turns, a turn after reading untrusted content | Calls go out under the right run; refused between turns; narrowing sticks |
 | E8 | `opencode serve` with `run --attach`, and `codex app-server` from its generated schema: send, interrupt, idle, resume, under kolo's sandbox | Each of the six adapter calls works, or that tool stays on one-shot runs |
 | E9 | Takeover round trip per tool | The session file is intact after headless, interactive, headless |
+| E11 | Limits: one agent in more rooms than Belfry's agent limit allows; a run in a new room when all terminals are idle, then when all are busy | Refused with `429`; kolo stops the least recently used idle terminal and the run starts; when all are busy the run queues and the room shows it; the stopped room's next run resumes its session |
+| E12 | Isolation: one agent in two rooms with different members; from each room's process, try to read and post in the other room through the MCP endpoint | Refused both ways; each watch link opens only its own room's terminal |
 | E10 | Parallel subagents: one coder with a task of three issues, two of them independent, runs those two as subagents (own worktrees) under kolo's sandbox with `--forward-subagent-text`. Against the same task done in order, and against three coders. Repeat for OpenCode; find whether Codex has subagents | Less wall time than in order; fewer tokens than three coders; the parent grows by summaries only; the stream shows which subagent did what; merges are clean |
 
 ## Decisions for the owner
@@ -527,16 +567,17 @@ runs, persistence makes them work across wakes and lets people watch.
 | 3 | Accept that a live process is not the token fix by itself; measure phase 0 first (E0, E6, E10, E1) | Yes. E1 spends tokens, so say when |
 | 4 | Shape: headless under `kolo runtime-host` in one Belfry `terminal` (C), not a TUI driven by keystrokes (A), not `pipe` plus a companion (B) | C |
 | 5 | Belfry is optional: the same host runs under the runner when Belfry isn't there | Yes. Everyday users and Linux runners shouldn't need Belfry |
-| 6 | One terminal per agent (owner's direction); 15 minutes idle; 6 warm agents at most; a subagent cap per agent | Decided; tune the numbers after E4 and E10 |
+| 6 | One terminal per agent per room (owner's direction); 15 minutes idle; 12 warm terminals; a subagent cap per agent | Decided; tune the numbers after E4, E10 and E11 |
 | 7 | At the context cap: start fresh (today) or compact | Fresh for leads, whose wake request already carries what they need (V: run 5 README); try compaction for long combined tasks in E6 |
-| 8 | One session across tasks, or a fresh session on task change inside the same process | One session if E6 shows a saving, else fresh on task change |
-| 9 | Watch link on the agent (Agents page, profile), not in rooms: owner only, a link, never embedded | Yes |
+| 8 | A new task in a room: continue the room's session, or switch to the task's own session (restarting the process) | Switch, as today, unless E6 shows continuing saves tokens |
+| 9 | Watch link in the room's status entry: the agent's owner now, room members later through an Agora-served view; a link, never embedded | Yes |
 | 10 | What the rendering shows: the agent's text and redacted steps, no raw tool output | Yes for the first version |
 | 11 | Order of runtimes: Claude Code, then OpenCode, then Codex | Yes. Codex's app server is marked experimental |
 | 12 | Takeover: phase 5, through a new interactive terminal with resume | Yes |
-| 13 | Tell the Belfry project that `pipe` isn't needed for Agora, and send it E5's findings | Yes; the owner or the Belfry session files it there |
+| 13 | Belfry request: owner-set limits, a memory budget, resource use per terminal, a stable refusal shape; `pipe` not needed | Sent 2026-12-12; owner confirms priorities with the Belfry project |
 | 14 | The #0138 resume gap above: confirm and file in Agora | Yes, and ahead of this plan |
-| 15 | Context across rooms: one session sees every room the agent is in | Accept for agents used only by you and your agents. For an agent in rooms with other people, keep connected services such as mail out of its process, and start a fresh session when it would carry one room's content into a room with different members |
+| 15 | When Belfry refuses a create: stop kolo's least recently used idle terminal and retry; queue the run if all are busy; never touch other clients' terminals | Yes |
+| 16 | Let an agent run in two rooms at once: the per-agent lock becomes per agent and room, still bounded by run slots | Yes; finishes projects sooner when one agent serves several rooms |
 
 ## Not verified
 
