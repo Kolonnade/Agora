@@ -188,6 +188,32 @@ worked under kolo's Seatbelt profile and proxy with no prompt or approval ever b
 | Steps | `message.part.updated` with a tool part (`tool`, `callID`, `state.input`) → `ToolStep(callID, tool, input, "")`; MCP tools are `agora_<tool>` |
 | Gotchas | `OPENCODE_CONFIG_CONTENT` is merged over the owner's global config, its MCP servers and plugins included (open issue 0186): keep what one-shot runs do. Per-message `system`/`tools` break the prompt cache (~6-17k uncached input against ~100) |
 
+**The adapter (0171)** is `runtime/opencode.go` (the session) and `opencode_server.go`
+(the `opencode serve` process). Choices it made:
+
+- Every request, `/event` included, carries `?directory=<Spec.Dir()>`; OpenCode keeps an
+  instance per folder and `/event` only carries that folder's events. The password is
+  also written 0600 to `StateDir/opencode-server-password` (for 0173's re-adoption) and
+  removed at exit.
+- The first turn after an interrupted one opens with a synthetic text part saying the
+  previous request was stopped and must not be continued; a resumed session whose last
+  assistant message was aborted gets it too.
+- `Compact` returns only after `session.compacted` **and** the idle that ends the
+  summary's busy period, so that idle can't end the next turn. `Send` during a
+  compaction waits for it.
+- An abort that comes before the prompt went busy, or a lost event, is settled with
+  `GET /session/status` 3 s after `Interrupt` (and after a stream reconnect).
+- An unexpected `permission.asked` is answered as `opencode run` would (`once` with
+  workspace or full access, `reject` with chat); `question.asked` is rejected.
+- Sharing: `ocServer` routes each event to its session by `sessionID`, so several
+  adapters can attach to one server (`openCode.attach(ctx, srv, false)`; then `Stop`
+  only detaches). Everything per server (config: instructions, MCP endpoint and bearer,
+  permissions) must be the same for the sessions sharing it, so share one per agent
+  and access level, not across agents. Rooms in other folders get one `/event` stream
+  each (or switch to `/global/event`).
+- Subagents (task) run in child sessions: their tool calls and tokens are not in the
+  parent's events, as in one-shot runs.
+
 ## Adding an adapter
 
 1. One file in `internal/kolo/runner/runtime/` (`claude.go`, `codex.go`, `opencode.go`)
