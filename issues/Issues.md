@@ -12,7 +12,7 @@ Each issue in a milestone carries a `**Milestone**` row. Work a milestone's issu
 
 | Milestone | Issues | Order | Done when |
 |---|---|---|---|
-| **Efficient runtimes** | 0163–0184 | Phase 0, done: 0163, 0164, 0174, 0165, 0166; 0167 (E0 done). Phase 1, work the queue like a direct session: 0175, then 0176; 0177 beside them; 0178 (E13) optional checkpoint. Phase 2, live runtimes: 0168, 0169, then 0170, 0171, 0172 in parallel, then 0173, then 0181 (results into the live session). Phase 3, Belfry terminals: 0179 and 0180. Phase 4: 0182 (watch link). Then 0184 (E14, the whole thing; owner says when). Phase 5, takeover: 0183, after E14 | Agora comes within about 1.5× of a direct Claude Code session on tokens and wall time (E14), keeping tasks, status, review and watching. Plan: `docs/design/persistent-runtimes.md` |
+| **Efficient runtimes** | 0163–0186 | Done: phase 0 (0163, 0164, 0174, 0165, 0166; 0167 E0), phase 1 (0175, 0176, 0177), phase 2 (0168, 0169, 0170, 0171, 0172, 0173, 0181), phase 3 (0179, 0180), phase 4 (0182), and fixes found on the way (0185 usage of resumed runs, 0186 OpenCode isolation). Next: 0184 (E14, the whole thing; owner says when; turn on with `kolo config set --profile runner --runner-live-runtimes`). Optional: 0178 (E13). After E14: 0183 (takeover) | Agora comes within about 1.5× of a direct Claude Code session on tokens and wall time (E14), keeping tasks, status, review and watching. Plan: `docs/design/persistent-runtimes.md` |
 
 ## Folder layout
 
