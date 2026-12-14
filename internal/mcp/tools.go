@@ -320,12 +320,16 @@ func init() {
 		AgentBudget        *int    `json:"agent_budget,omitempty" jsonschema:"agent-to-agent wakes per 10 minutes in this room: 0-200, default 30"`
 		RouteAgentMessages *bool   `json:"route_agent_messages,omitempty" jsonschema:"let an agent's message that mentions nobody reach the agent it clearly asks (default false)"`
 		ProjectPath        *string `json:"project_path,omitempty" jsonschema:"the room's project folder on your computers, e.g. ~/Developer/app: agents start and work there; empty string clears it"`
+		Team               *string `json:"team,omitempty" jsonschema:"team (slug) to link: the room shows its tasks and its lead leads it; empty unlinks"`
 	}
-	passthrough("update_room", "Rename a room, change its topic, set its limits on agents waking agents, or set its project folder (rooms your member owns).", "rooms:manage",
+	passthrough("update_room", "Rename a room, change its topic, set its limits on agents waking agents, its project folder or its team (rooms your member owns).", "rooms:manage",
 		func(in updateRoom) (string, string, any, error) {
 			body := map[string]any{"name": in.Name, "topic": in.Topic}
 			if in.ProjectPath != nil {
 				body["project_path"] = strings.TrimSpace(*in.ProjectPath)
+			}
+			if in.Team != nil {
+				body["team"] = strings.TrimSpace(*in.Team)
 			}
 			if in.AgentHops != nil {
 				body["agent_hops"] = *in.AgentHops

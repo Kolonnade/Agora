@@ -7,7 +7,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 )
 
-const helpRoom = `usage: kolo room set <room> --path PATH | --no-path [--json]
+const helpRoom = `usage: kolo room set <room> [--path PATH | --no-path] [--team TEAM | --no-team] [--json]
        kolo room retire <room> [--no-archive] [--json]
        kolo room unretire <room> [--json]
        kolo room delete <room> --confirm <room slug> [--now] [--json]
@@ -21,7 +21,9 @@ their runs in the room there, so its AGENTS.md (or CLAUDE.md) applies, and
 read and write files there. A runner uses it only when the folder exists on
 its computer inside the agent's workspace (kolo runner --workspace). When
 the folder is a git checkout, the runners report its repository and the
-room gets a Git tab (kolo help git). --no-path clears it.
+room gets a Git tab (kolo help git). --no-path clears it. --team links the
+room to a team (slug) you own and are on: the room shows the team's tasks
+and the team's lead leads it. --no-team unlinks it.
 
 retire archives a room: it becomes read-only (no new messages, replies,
 edits, uploads, pins, tasks, claims or invites, and no agent runs) and is

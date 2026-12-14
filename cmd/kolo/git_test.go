@@ -61,7 +61,11 @@ func newGitFake(t *testing.T) *gitFake {
 		case r.Method == "GET" && r.URL.Path == "/api/v1/rooms/code":
 			w.Write([]byte(`{"room":{"id":"r1","slug":"code","repo":{"remote":"github.com/brennanMKE/Agora","branch":"main","url":"https://github.com/brennanMKE/Agora"}}}`))
 		case r.Method == "PATCH" && r.URL.Path == "/api/v1/rooms/code":
-			b, _ := json.Marshal(map[string]any{"room": map[string]any{"slug": "code", "project_path": body["project_path"]}})
+			room := map[string]any{"slug": "code", "project_path": body["project_path"]}
+			if t, ok := body["team"].(string); ok && t != "" {
+				room["team"] = t
+			}
+			b, _ := json.Marshal(map[string]any{"room": room})
 			w.Write(b)
 		case r.Method == "POST" && r.URL.Path == "/api/v1/rooms/code/git":
 			w.Write([]byte(`{"ok":true,"changed":true}`))
@@ -157,6 +161,34 @@ func TestRoomSetPath(t *testing.T) {
 	}
 	if code := ta.do("room", "set", "code", "--repo", "github.com/o/r"); code != exitUsage {
 		t.Fatalf("room set --repo is gone: %d", code)
+	}
+}
+
+// TestRoomSetTeam: kolo room set --team links a room to a team and
+// --no-team unlinks it, without touching its project folder.
+func TestRoomSetTeam(t *testing.T) {
+	f := newGitFake(t)
+	ta := newTestApp(t)
+	ta.stdin = strings.NewReader(kolotest.Key + "\n")
+	if code := ta.do("config", "set", "--url", f.URL, "--key", "-", "--no-verify"); code != 0 {
+		t.Fatalf("config: %d %s", code, ta.errb)
+	}
+	if code := ta.do("room", "set", "code", "--team", "agora-updates"); code != 0 ||
+		!strings.Contains(ta.out.String(), "#code is linked to team agora-updates") {
+		t.Fatalf("--team: %d %s %s", code, ta.out, ta.errb)
+	}
+	last := f.reqs[len(f.reqs)-1]
+	if last.Method != "PATCH" || !strings.Contains(last.Raw, `"team":"agora-updates"`) || strings.Contains(last.Raw, "project_path") {
+		t.Fatalf("PATCH %s", last.Raw)
+	}
+	if code := ta.do("room", "set", "code", "--no-team"); code != 0 || !strings.Contains(ta.out.String(), "#code is linked to no team") {
+		t.Fatalf("--no-team: %d %s %s", code, ta.out, ta.errb)
+	}
+	if last := f.reqs[len(f.reqs)-1]; !strings.Contains(last.Raw, `"team":""`) {
+		t.Fatalf("--no-team PATCH %s", last.Raw)
+	}
+	if code := ta.do("room", "set", "code", "--team", "x", "--no-team"); code != exitUsage {
+		t.Fatalf("--team with --no-team: %d", code)
 	}
 }
 
