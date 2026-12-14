@@ -402,6 +402,8 @@ func roomSet(a *app, args []string) error {
 	f := newFlags("room set")
 	path := f.String("path", "", "the room's project folder on your computers, e.g. ~/Developer/brennanMKE/Projects: agents start and work there")
 	noPath := f.Bool("no-path", false, "clear the room's project folder")
+	team := f.String("team", "", "link the room to this team (slug): the room shows the team's tasks and gets its lead")
+	noTeam := f.Bool("no-team", false, "unlink the room from its team")
 	asJSON := f.Bool("json", false, "print the JSON answer")
 	pos, err := f.parse(args)
 	if err != nil {
@@ -410,18 +412,32 @@ func roomSet(a *app, args []string) error {
 	if len(pos) != 1 {
 		return usagef("room set needs one room")
 	}
-	if (*path == "") == !*noPath {
-		return usagef("room set needs --path PATH or --no-path")
+	if *path != "" && *noPath {
+		return usagef("room set takes --path or --no-path, not both")
 	}
-	p := *path
-	if p != "" {
-		// A folder under the home folder is sent as ~/..., which each of
-		// your computers reads as its own home.
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			if abs, err := filepath.Abs(p); err == nil && (abs == home || strings.HasPrefix(abs, home+string(filepath.Separator))) {
-				p = "~" + strings.TrimPrefix(abs, home)
+	if *team != "" && *noTeam {
+		return usagef("room set takes --team or --no-team, not both")
+	}
+	setPath, setTeam := *path != "" || *noPath, *team != "" || *noTeam
+	if !setPath && !setTeam {
+		return usagef("room set needs --path PATH, --no-path, --team TEAM or --no-team")
+	}
+	body := map[string]any{}
+	if setPath {
+		p := *path
+		if p != "" {
+			// A folder under the home folder is sent as ~/..., which each of
+			// your computers reads as its own home.
+			if home, err := os.UserHomeDir(); err == nil && home != "" {
+				if abs, err := filepath.Abs(p); err == nil && (abs == home || strings.HasPrefix(abs, home+string(filepath.Separator))) {
+					p = "~" + strings.TrimPrefix(abs, home)
+				}
 			}
 		}
+		body["project_path"] = p
+	}
+	if setTeam {
+		body["team"] = *team // "" unlinks
 	}
 	c, _, err := a.client(f)
 	if err != nil {
@@ -429,21 +445,31 @@ func roomSet(a *app, args []string) error {
 	}
 	var out struct {
 		Room struct {
-			Slug        string `json:"slug"`
-			ProjectPath string `json:"project_path"`
+			Slug        string  `json:"slug"`
+			ProjectPath string  `json:"project_path"`
+			Team        *string `json:"team"`
 		} `json:"room"`
 	}
-	raw, err := c.JSON(a.ctx, "PATCH", "/api/v1/rooms/"+client.Esc(pos[0]), map[string]any{"project_path": p}, &out)
+	raw, err := c.JSON(a.ctx, "PATCH", "/api/v1/rooms/"+client.Esc(pos[0]), body, &out)
 	if err != nil {
 		return err
 	}
 	if *asJSON {
 		return a.printJSON(raw)
 	}
-	if out.Room.ProjectPath == "" {
-		a.printf("#%s has no project folder\n", out.Room.Slug)
-		return nil
+	if setTeam {
+		if out.Room.Team == nil || *out.Room.Team == "" {
+			a.printf("#%s is linked to no team\n", out.Room.Slug)
+		} else {
+			a.printf("#%s is linked to team %s: it shows the team's tasks, and the team's lead leads it\n", out.Room.Slug, *out.Room.Team)
+		}
 	}
-	a.printf("#%s's project folder is %s: agents with workspace or full access start and work there, when it is inside their workspace\n", out.Room.Slug, out.Room.ProjectPath)
+	if setPath {
+		if out.Room.ProjectPath == "" {
+			a.printf("#%s has no project folder\n", out.Room.Slug)
+		} else {
+			a.printf("#%s's project folder is %s: agents with workspace or full access start and work there, when it is inside their workspace\n", out.Room.Slug, out.Room.ProjectPath)
+		}
+	}
 	return nil
 }
