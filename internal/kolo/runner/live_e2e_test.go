@@ -289,7 +289,13 @@ func TestLiveDeliveryDuringTurn(t *testing.T) {
 			}
 			switch adapter {
 			case runtime.Fake:
-				// Two turns: the count, then the held message.
+				// Two turns: the count, then the held message. Each run posts
+				// its reply when its own turn ends, from its own goroutine, so
+				// a short held turn may post before the count's reply lands:
+				// check both arrived, not their order.
+				if len(bodies) == 2 && bodies[0] != "DONE" {
+					bodies[0], bodies[1] = bodies[1], bodies[0]
+				}
 				if len(bodies) != 2 || bodies[0] != "DONE" || !strings.Contains(bodies[1], "turn=2") {
 					t.Errorf("posts %q, want DONE then the held turn's pid (turn 2)", bodies)
 				}
