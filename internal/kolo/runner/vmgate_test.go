@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeTart records what the gateway runs and answers like the real tools.
@@ -203,5 +204,140 @@ func TestVMGateWrongToken(t *testing.T) {
 	t.Setenv(VMGateEnv, "")
 	if code, _, e := call(t, "", "tart", "list"); code != 127 || !strings.Contains(e, "kolo runner grant tart") {
 		t.Errorf("without a gateway: %d %q", code, e)
+	}
+}
+
+// waitRan waits for the fake to have run s (a live gateway tears a turn
+// down in the background).
+func (f *fakeTart) waitRan(t *testing.T, s string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !f.ran(s) {
+		if time.Now().After(deadline) {
+			t.Fatalf("never ran %q: %q", s, f.calls)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// TestLiveVMGatePerTurn (0187): a live process's gateway keeps its address
+// for the process's life. Each turn binds it to its run: the run's own
+// lease and clones, released at the turn's end. Before the first turn and
+// between turns, every call is refused.
+func TestLiveVMGatePerTurn(t *testing.T) {
+	home := t.TempDir()
+	r := grantRunner(t, home, "elliot")
+	ws := &Workspace{Dir: filepath.Join(home, "Developer"), Scratch: filepath.Join(home, "scratch")}
+	os.MkdirAll(ws.Dir, 0o755)
+	os.MkdirAll(ws.Scratch, 0o755)
+	ws.Deny = DenyPatterns(ws.Dir, home, DefaultWorkspaceDeny)
+	g, err := r.startLiveVMGate("ag1/queue:r1", ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeTart{}
+	g.execHook = f.run
+	t.Cleanup(g.Close)
+	addr := envValue(g.Env("/usr/bin"), VMGateEnv)
+	t.Setenv(VMGateEnv, addr)
+
+	refused := func(when string, argv ...string) {
+		t.Helper()
+		if code, _, e := call(t, "", argv...); code == 0 || !strings.Contains(e, errNoVMTurn) {
+			t.Errorf("%s: %v: exit %d %q", when, argv, code, e)
+		}
+	}
+	refused("before the first turn", "tart", "list")
+
+	run1 := &Run{ID: "11111111-0000-4000-8000-000000000001", Token: "t1", Agent: Agent{Handle: "elliot"}, Room: Room{Slug: "studio"}}
+	g.Bind(context.Background(), run1, ws)
+	if g.Bound() != run1 {
+		t.Fatal("turn 1 not bound")
+	}
+	if code, out, _ := call(t, "", "tart-lease", "acquire", "--label", "ui"); code != 0 || strings.TrimSpace(out) != "lease-7" {
+		t.Fatalf("turn 1 acquire: %d %q", code, out)
+	}
+	if code, _, e := call(t, "", "tart", "clone", "uitest-golden", "play-1"); code != 0 {
+		t.Fatalf("turn 1 clone: %s", e)
+	}
+	g.Unbind(run1)
+	f.waitRan(t, "tart delete play-1")
+	f.waitRan(t, "tart-lease release --id lease-7")
+
+	refused("between turns", "tart", "list")
+	refused("between turns", "tart", "exec", "play-1", "true")
+	refused("between turns", "tart-lease", "acquire")
+	if g.Refused() != 4 {
+		t.Errorf("refused %d calls, want 4", g.Refused())
+	}
+
+	run2 := &Run{ID: "22222222-0000-4000-8000-000000000002", Token: "t2", Agent: Agent{Handle: "elliot"}, Room: Room{Slug: "studio"}}
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	g.Bind(ctx2, run2, ws)
+	if envValue(g.Env("/usr/bin"), VMGateEnv) != addr {
+		t.Error("the gateway's address changed between turns")
+	}
+	// Turn 1's clone and lease are not turn 2's.
+	if code, _, e := call(t, "", "tart", "exec", "play-1", "true"); code == 0 || !strings.Contains(e, "not a clone this run made") {
+		t.Errorf("turn 2 used turn 1's clone: %d %q", code, e)
+	}
+	if code, _, e := call(t, "", "tart", "clone", "uitest-golden", "play-2"); code == 0 || !strings.Contains(e, "take your turn first") {
+		t.Errorf("turn 2 cloned on turn 1's lease: %d %q", code, e)
+	}
+	if code, _, _ := call(t, "", "tart-lease", "release", "--id", "lease-7"); code == 0 {
+		t.Error("turn 2 released turn 1's lease")
+	}
+	if code, _, _ := call(t, "", "tart-lease", "acquire"); code != 0 || !f.ran("tart-lease acquire --label agora-elliot --pid") {
+		t.Fatalf("turn 2 acquire: %q", f.calls)
+	}
+	if code, _, e := call(t, "", "tart", "clone", "uitest-golden", "play-2"); code != 0 {
+		t.Fatalf("turn 2 clone: %s", e)
+	}
+	// The run is stopped (its context ends): its calls are cut off, and its
+	// turn's end releases what it held.
+	cancel2()
+	g.Unbind(run2)
+	f.waitRan(t, "tart delete play-2")
+	refused("after turn 2", "tart", "exec", "play-2", "true")
+}
+
+// TestLiveVMGateCloseReleases (0187): a live process that stops with a turn
+// bound (stopped mid-turn, or exited) closes its gateway: the turn's VMs
+// are stopped and deleted, its lease released, the commands removed, and
+// nothing is served after.
+func TestLiveVMGateCloseReleases(t *testing.T) {
+	home := t.TempDir()
+	r := grantRunner(t, home, "elliot")
+	ws := &Workspace{Dir: filepath.Join(home, "Developer"), Scratch: filepath.Join(home, "scratch")}
+	os.MkdirAll(ws.Scratch, 0o755)
+	g, err := r.startLiveVMGate("ag1/queue:r1", ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeTart{}
+	g.execHook = f.run
+	t.Setenv(VMGateEnv, envValue(g.Env("/usr/bin"), VMGateEnv))
+	run := &Run{ID: "33333333-0000-4000-8000-000000000003", Token: "t3", Agent: Agent{Handle: "elliot"}, Room: Room{Slug: "studio"}}
+	g.Bind(context.Background(), run, ws)
+	call(t, "", "tart-lease", "acquire")
+	if code, _, e := call(t, "", "tart", "clone", "uitest-golden", "play-3"); code != 0 {
+		t.Fatal(e)
+	}
+	g.Close()
+	for _, want := range []string{"tart stop play-3", "tart delete play-3", "tart-lease release --id lease-7"} {
+		if !f.ran(want) {
+			t.Errorf("close didn't run %q: %q", want, f.calls)
+		}
+	}
+	if _, err := os.Stat(g.bin); !os.IsNotExist(err) {
+		t.Errorf("commands left: %v", err)
+	}
+	if code, _, _ := call(t, "", "tart", "list"); code == 0 {
+		t.Error("served after close")
+	}
+	g.Bind(context.Background(), run, ws) // a late bind is ignored
+	if g.Bound() != nil {
+		t.Error("bound after close")
 	}
 }

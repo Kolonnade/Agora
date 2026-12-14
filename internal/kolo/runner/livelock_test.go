@@ -2,10 +2,13 @@ package runner
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -71,5 +74,69 @@ echo '{"type":"result","is_error":false,"result":"ok","session_id":"s-'$room'"}'
 	}
 	if !(gd[0].start < st[0].end && st[0].start < gd[0].end) && !(gd[0].start < st[1].end && st[1].start < gd[0].end) {
 		t.Errorf("@elliot's run in #garden waited for #studio's: studio %v garden %v", st, gd)
+	}
+}
+
+// noLive is a live host manager with no adapters.
+type noLive struct{}
+
+func (noLive) Supports(string) bool { return false }
+func (noLive) Open(context.Context, LiveSpec) (LiveHost, error) {
+	return nil, errors.New("no live runtimes here")
+}
+
+// TestOneShotFallbackLogged (0187): with live runtimes on, a coder's run
+// that stays one-shot says so and why, the runner's start-up log names
+// the agents that can't run live, and its claims name the agent in
+// one_shot, so Agora keeps that coder to one run per room instead of
+// handing out a second for a live delivery kolo can't make.
+func TestOneShotFallbackLogged(t *testing.T) {
+	s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s1"}'`)
+	var mu sync.Mutex
+	var logs strings.Builder
+	s.r.Logf = func(f string, a ...any) { mu.Lock(); fmt.Fprintf(&logs, f+"\n", a...); mu.Unlock() }
+	s.r.LiveRuntimes, s.r.Live = true, noLive{}
+	run := sampleRun()
+	me := "elliot"
+	run.TaskID = "a1b2c3d4-0000-4000-8000-000000000001"
+	run.Task = &TaskInfo{ID: run.TaskID, Title: "#0001 A", Status: "claimed", Team: "core", Room: "studio", Assignee: &me}
+	run.Reason = "assignment"
+	s.f.mu.Lock()
+	s.f.runs = append(s.f.runs, run)
+	s.f.mu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- s.r.Run(ctx) }()
+	select {
+	case <-s.f.finished:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the run never finished")
+	}
+	// The next claim names the agent.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		s.f.mu.Lock()
+		last := s.f.claimBodies[len(s.f.claimBodies)-1]
+		s.f.mu.Unlock()
+		if ids, _ := last["one_shot"].([]any); len(ids) == 1 && ids[0] == "ag1" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no claim named ag1 in one_shot: %v", last)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	mu.Lock()
+	out := logs.String()
+	mu.Unlock()
+	for _, want := range []string{
+		"run run-1: one-shot, not live: kolo has no live adapter for claude",
+		"live runtimes: these agents can't run live, so their coder and reviewer runs are one-shot: @elliot: kolo has no live adapter for claude",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log lacks %q:\n%s", want, out)
+		}
 	}
 }

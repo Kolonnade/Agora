@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -431,6 +432,11 @@ var (
 	// the MCP tool TOOL with those arguments (runner tests drive kolo's
 	// own tools this way).
 	fakeCallRE = regexp.MustCompile(`(?m)kolo-fake: call (\w+) (\{.*\})\s*$`)
+	// fakeRunRE: "kolo-fake: run CMD ARGS..." makes the fake model run a
+	// command as a shell tool would, in the process's environment (the
+	// Tart gateway tests, 0187); the reply says "run[CMD ARGS] exit N:
+	// output".
+	fakeRunRE = regexp.MustCompile(`(?m)kolo-fake: run (.+?)\s*$`)
 )
 
 func (c *fakeCLI) result(status, text, errText string, in string) {
@@ -480,6 +486,23 @@ func (c *fakeCLI) answer(text, system string) (string, error) {
 		}
 		parts = append(parts, m[1]+" ok")
 		_ = out
+	}
+	for _, m := range fakeRunRE.FindAllStringSubmatch(text, -1) {
+		f := strings.Fields(m[1])
+		cmd := exec.Command(f[0], f[1:]...)
+		var out bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &out
+		code := 0
+		if err := cmd.Run(); err != nil {
+			code = -1
+			var ee *exec.ExitError
+			if errors.As(err, &ee) {
+				code = ee.ExitCode()
+			} else {
+				out.WriteString(err.Error())
+			}
+		}
+		parts = append(parts, fmt.Sprintf("run[%s] exit %d: %s", m[1], code, strings.TrimSpace(out.String())))
 	}
 	if strings.Contains(lower, "kolo-fake: pid") {
 		parts = append(parts, fmt.Sprintf("pid=%d turn=%d", os.Getpid(), c.mem.Turns+1))

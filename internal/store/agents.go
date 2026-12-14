@@ -877,6 +877,19 @@ type RunToken struct {
 	Hint  string
 }
 
+// claimArgs are ClaimRunLive's query arguments: $4 (one_shot) only for a
+// live claim, the only query that names it.
+func claimArgs(live bool, ownerID string, runtimes []string, runnerKeyID string, oneShot []string) []any {
+	args := []any{ownerID, runtimes, runnerKeyID}
+	if live {
+		if oneShot == nil {
+			oneShot = []string{}
+		}
+		args = append(args, oneShot)
+	}
+	return args
+}
+
 // ClaimedRun is a run handed to a runner.
 type ClaimedRun struct {
 	Run     Run
@@ -913,20 +926,24 @@ const coderRunSQL = `(%[1]s.reason <> 'queue' AND EXISTS (SELECT 1 FROM tasks ct
 // counts, and even that one doesn't when both are the agent's coder task
 // runs and it is the only one there: x is delivered into the running
 // turn's live session (steered in, or held for its boundary), not run
-// after it as a cold start.
+// after it as a cold start. Except for the agents the runner names in
+// $4 (one_shot, 0187): it runs their coder runs one-shot, so it couldn't
+// deliver x, and x would wait for the running run and then run on its own
+// as a second run of the queue.
 func liveBusySQL(live bool) string {
 	if !live {
 		return `EXISTS (SELECT 1 FROM agent_runs y WHERE y.agent_id = x.agent_id AND y.status = 'running')`
 	}
 	ySQL := strings.ReplaceAll(runTaskSQL, "x.", "y.")
 	return `EXISTS (SELECT 1 FROM agent_runs y WHERE y.agent_id = x.agent_id AND y.status = 'running' AND y.room_id = x.room_id
-		AND NOT (` + fmt.Sprintf(coderRunSQL, "x", runTaskSQL) + ` AND ` + fmt.Sprintf(coderRunSQL, "y", ySQL) + `
+		AND NOT (NOT (x.agent_id::text = ANY($4::text[])) AND ` + fmt.Sprintf(coderRunSQL, "x", runTaskSQL) + ` AND ` + fmt.Sprintf(coderRunSQL, "y", ySQL) + `
 			AND (SELECT count(*) FROM agent_runs z WHERE z.agent_id = x.agent_id AND z.room_id = x.room_id AND z.status = 'running') < 2))`
 }
 
 // ClaimRunLive is ClaimRun for a runner that says whether it has live
-// runtimes (the claim's "live" kind): see liveBusySQL.
-func (s *Store) ClaimRunLive(ctx context.Context, runnerKeyID, ownerID string, runtimes []string, tok RunToken, live bool) (*ClaimedRun, error) {
+// runtimes (the claim's "live" kind): see liveBusySQL. oneShot are the
+// agents (ids) whose coder runs it runs one-shot (0187).
+func (s *Store) ClaimRunLive(ctx context.Context, runnerKeyID, ownerID string, runtimes []string, tok RunToken, live bool, oneShot ...string) (*ClaimedRun, error) {
 	var out *ClaimedRun
 	// snap is the agent's profile as the run is claimed: a switch after
 	// this applies from its next run, never to this one (0037).
@@ -974,7 +991,7 @@ func (s *Store) ClaimRunLive(ctx context.Context, runnerKeyID, ownerID string, r
 			  AND (x.bound_runner_key_id IS NULL OR x.bound_runner_key_id = $3::uuid)
 			  AND NOT `+liveBusySQL(live)+`
 			  AND NOT EXISTS (SELECT 1 FROM tasks pt WHERE pt.id = `+runTaskSQL+` AND `+pinnedAwaySQL("x.agent_id", "$1", "$3::uuid")+`)
-			ORDER BY x.created_at LIMIT 1 FOR UPDATE OF x SKIP LOCKED`, ownerID, runtimes, runnerKeyID).
+			ORDER BY x.created_at LIMIT 1 FOR UPDATE OF x SKIP LOCKED`, claimArgs(live, ownerID, runtimes, runnerKeyID, oneShot)...).
 			Scan(&runID, &agentID, &attempts, &snap.Runtime, &snap.Model, &snap.Effort, &snap.ActiveProfileID)
 		if err == pgx.ErrNoRows {
 			return nil

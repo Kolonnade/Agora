@@ -254,6 +254,22 @@ type Runner struct {
 	legacyWarm        bool   // the server refused the heartbeat's warm report (before 0180)
 	sentRuntimes      string // hash of the runtimes report the server last stored (0118)
 	legacySteps       bool   // the server has no /runner/runs/{id}/steps endpoint (before 0101)
+	legacyOneShot     bool   // the server refused the claim's one_shot (before 0187)
+	// oneShotAgents: served agents whose coder runs can't run live, by id,
+	// with why (from the heartbeat); oneShotRuns: agents whose last coder
+	// run was one-shot (a grant in one room). The claim names them, so
+	// Agora doesn't hand out a second coder run in a room to deliver into a
+	// running turn that kolo can't deliver it to (0187). liveNote: the
+	// last start-up note on them, for logging changes.
+	oneShotAgents map[string]string
+	oneShotRuns   map[string]string
+	liveNote      string
+	// vmExec, when set (tests), runs what the VM gateway would run (tart,
+	// tart-lease, tart-golden) instead of the real tools.
+	vmExec func(ctx context.Context, argv []string, in io.Reader, out, errw io.Writer) int
+	// vmClient, when set (tests), is what the gateway's client commands
+	// link to instead of this executable.
+	vmClient string
 	// streamTap, when set (tests), sees every line of the CLI's stdout.
 	streamTap  func(line []byte)
 	removeOnce sync.Once
@@ -817,8 +833,9 @@ func (r *Runner) heartbeat(ctx context.Context) error {
 	rts := r.Detector.Get(ctx)
 	var out struct {
 		Agents []struct {
-			ID     string `json:"id"`
-			Handle string `json:"handle"`
+			ID      string `json:"id"`
+			Handle  string `json:"handle"`
+			Runtime string `json:"runtime"`
 			// Rooms are its active rooms: a live process in another stops
 			// (0180). Nil from servers that leave them out.
 			Rooms *[]struct {
@@ -1021,7 +1038,115 @@ func (r *Runner) heartbeat(ctx context.Context) error {
 			r.logf("serving %s", s)
 		}
 	}
+	if r.LiveRuntimes {
+		var served []servedAgent
+		for _, a := range out.Agents {
+			served = append(served, servedAgent{ID: a.ID, Handle: a.Handle, Runtime: a.Runtime})
+		}
+		r.noteLiveAgents(served)
+	}
 	return nil
+}
+
+// servedAgent is an agent this runner serves, from the heartbeat.
+type servedAgent struct{ ID, Handle, Runtime string }
+
+// noteLiveAgents records which served agents can't run live and why, and
+// logs it when it changes (at start-up, then on a change): with live
+// runtimes on, a coder's or reviewer's run that stays one-shot is never
+// silent (0187).
+func (r *Runner) noteLiveAgents(served []servedAgent) {
+	blocked := map[string]string{}
+	var lines []string
+	for _, a := range served {
+		why := ""
+		if a.Runtime != "" {
+			why = r.liveBlocker(a.Runtime, r.agentCapabilities(a.Handle))
+		} else if r.Live != nil {
+			// A server that doesn't say the agent's runtime: its grants.
+			why = r.gatewayBlocker(r.agentCapabilities(a.Handle))
+		}
+		if why != "" {
+			if a.ID != "" {
+				blocked[a.ID] = why
+			}
+			lines = append(lines, "@"+a.Handle+": "+why)
+		}
+	}
+	sort.Strings(lines)
+	note := "live runtimes: every agent served here runs its coder and reviewer runs live"
+	if len(served) == 0 {
+		note = ""
+	} else if len(lines) > 0 {
+		note = "live runtimes: these agents can't run live, so their coder and reviewer runs are one-shot: " + strings.Join(lines, "; ")
+	}
+	r.mu.Lock()
+	r.oneShotAgents = blocked
+	changed := note != r.liveNote
+	r.liveNote = note
+	r.mu.Unlock()
+	if changed && note != "" {
+		r.logf("%s", note)
+	}
+}
+
+// agentCapabilities are the capabilities granted to an agent in any room.
+func (r *Runner) agentCapabilities(handle string) []string {
+	if r.GrantsPath == "" {
+		return nil
+	}
+	g, err := LoadGrants(r.GrantsPath)
+	if err != nil {
+		return nil
+	}
+	h := normHandle(handle)
+	var out []string
+	for _, x := range g.Grants {
+		if slices.Contains(x.Agents, h) || slices.Contains(x.Agents, AllAgents) {
+			out = append(out, x.Capability)
+		}
+	}
+	sort.Strings(out)
+	return slices.Compact(out)
+}
+
+// noteOneShot records whether a coder's run was live, for the claim's
+// one_shot (0187).
+func (r *Runner) noteOneShot(run *Run, live bool) {
+	if !r.LiveRuntimes || run.Agent.ID == "" || run.queueRole() != RoleCoder {
+		return
+	}
+	why := ""
+	if !live {
+		why = orStr(r.notLiveReason(run), "one-shot")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.oneShotRuns == nil {
+		r.oneShotRuns = map[string]string{}
+	}
+	if live {
+		delete(r.oneShotRuns, run.Agent.ID)
+	} else {
+		r.oneShotRuns[run.Agent.ID] = why
+	}
+}
+
+// oneShotIDs are the agents named in the claim's one_shot, sorted.
+func (r *Runner) oneShotIDs() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for id := range r.oneShotAgents {
+		out = append(out, id)
+	}
+	for id := range r.oneShotRuns {
+		if _, ok := r.oneShotAgents[id]; !ok {
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // runtimesHash is a short hash of the runtimes report, "" when it can't
@@ -1098,10 +1223,26 @@ func (r *Runner) claim(ctx context.Context, runtimes []string) (*Run, error) {
 	if kinds := r.claimKinds(); !legacy && kinds != nil {
 		body["kinds"] = kinds
 	}
+	// Agents whose coder runs kolo runs one-shot here: Agora keeps them to
+	// one run per room, as for a runner without live runtimes (0187).
+	r.mu.Lock()
+	legacyOneShot := r.legacyOneShot
+	r.mu.Unlock()
+	if ids := r.oneShotIDs(); len(ids) > 0 && !legacyOneShot && slices.Contains(r.claimKinds(), KindLive) {
+		body["one_shot"] = ids
+	}
 	// A claim sent on a reused connection the proxy already closed is
 	// resent once on a fresh one (0118). Should the first have reached
 	// the server after all, its run's lease runs out and it is requeued.
 	raw, err := r.Client.JSONHeader(ctx, "POST", "/api/v1/runner/claim", body, nil, client.Retryable(nil))
+	if err != nil && body["one_shot"] != nil && client.IsStatus(err, http.StatusBadRequest) && strings.Contains(err.Error(), "one_shot") {
+		// An Agora from before 0187 refuses one_shot.
+		r.mu.Lock()
+		r.legacyOneShot = true
+		r.mu.Unlock()
+		delete(body, "one_shot")
+		raw, err = r.Client.JSONHeader(ctx, "POST", "/api/v1/runner/claim", body, nil, client.Retryable(nil))
+	}
 	if err != nil && body["kinds"] != nil && client.IsStatus(err, http.StatusBadRequest) && strings.Contains(err.Error(), "unknown field") {
 		// An Agora from before 0034 refuses the kinds field.
 		r.mu.Lock()
@@ -1241,7 +1382,12 @@ func (r *Runner) Handle(ctx context.Context, run *Run) {
 		lock = &sync.Mutex{}
 	}
 	locked := make(chan struct{})
-	go func() { lock.Lock(); close(locked) }()
+	if lock.TryLock() {
+		close(locked)
+	} else {
+		r.logf("%s: waiting for @%s's run in #%s to end (one run at a time per agent and room)", tag, run.Agent.Handle, run.roomRef())
+		go func() { lock.Lock(); close(locked) }()
+	}
 	select {
 	case <-locked:
 	case <-rctx.Done():
@@ -1553,6 +1699,12 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	live := r.liveEligible(run)
 	// kolo serves the tools itself, so fetch_file can write here; if it
 	// cannot start, the CLI uses the server's endpoint (without it).
+	if why := r.notLiveReason(run); !live && why != "" && r.LiveRuntimes {
+		// A coder's or reviewer's run that could have been live, plainly
+		// (0187); with live runtimes off every run is one-shot by choice.
+		r.logf("run %s: one-shot, not live: %s", short(run.ID), why)
+	}
+	r.noteOneShot(run, live)
 	if live {
 		r.logf("run %s: live runtime (%s session)", short(run.ID), strings.SplitN(roomKey, ":", 2)[0])
 	} else if lm, err := r.serveMCP(ctx, run, files); err != nil {
@@ -1568,8 +1720,9 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	env := setEnv(CleanEnv(r.Environ, EnvOptions{Runtime: rt, Extra: r.ExtraEnv, Pass: r.PassEnv, Full: run.access() == AccessFull, Agent: agentNames}), agentSet)
 	env = setEnv(env, r.presetEnv(run, work))
 	env = setEnv(env, r.capabilityEnv(run))
-	// Tart VMs go through the runner, leased and one at a time (0148).
-	// Live runs never get here granted Tart (liveEligible).
+	// Tart VMs go through the runner, leased and one at a time (0148). A
+	// live run's process has its own gateway, bound to the run for its turn
+	// (0187).
 	if !live {
 		if gate, err := r.startVMGate(ctx, run, ws); err != nil {
 			r.logf("run %s: Tart VM gateway: %v (tart is unavailable this run)", short(run.ID), err)

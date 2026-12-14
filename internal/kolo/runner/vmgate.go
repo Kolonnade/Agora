@@ -81,64 +81,102 @@ const (
 
 var vmNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
 
+// vmGate is the gateway's listener, its secret and the client commands
+// on the run's PATH. A one-shot run has its own; a live process (0187) has
+// one for its life, its address and secret fixed in the CLI's environment
+// when the process starts. Either way it serves the run bound now (a
+// vmRun): a one-shot run's for its whole life, a live process's turn by
+// turn. With no run bound (between a live process's turns) every call is
+// refused.
 type vmGate struct {
 	r      *Runner
-	run    *Run
+	name   string // for logs: the run, or the live process's key
 	ln     net.Listener
 	token  string
 	bin    string
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+
+	mu      sync.Mutex
+	cur     *vmRun
+	closed  bool
+	refused int // calls refused with no run bound (tests, logs)
+	// ending: runs unbound and still being torn down; Close waits.
+	ending   sync.WaitGroup
+	execHook func(ctx context.Context, argv []string, in io.Reader, out, errw io.Writer) int
+}
+
+// vmRun is one run's use of the gateway (0148): its lease, its own clones,
+// the folders it may share. It ends with the run (one-shot) or the run's
+// turn (live): its VMs are stopped and deleted and its lease released.
+type vmRun struct {
+	g      *vmGate
+	run    *Run
 	roots  []string
 	deny   globMatcher
 	base   globMatcher
 	ctx    context.Context
 	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	calls  sync.WaitGroup
 
-	mu       sync.Mutex
-	lease    string
-	timer    *time.Timer
-	expired  bool
-	clones   map[string]bool
-	running  map[string]context.CancelFunc
-	active   int
-	closed   bool
-	helpers  string
-	execHook func(ctx context.Context, argv []string, in io.Reader, out, errw io.Writer) int
+	mu      sync.Mutex
+	lease   string
+	timer   *time.Timer
+	expired bool
+	clones  map[string]bool
+	running map[string]context.CancelFunc
+	active  int
+	cloning bool
+	closed  bool
+	helpers string
 }
 
-// startVMGate starts the gateway for a run granted tart; nil without the
-// grant.
+// errNoVMTurn is the gateway's answer between a live process's turns.
+const errNoVMTurn = "no run of this agent is in progress, so Tart calls are refused between turns"
+
+// startVMGate starts the gateway for a one-shot run granted tart, bound
+// to the run for its life; nil without the grant.
 func (r *Runner) startVMGate(ctx context.Context, run *Run, ws *Workspace) (*vmGate, error) {
 	if !r.gatewayGranted(run, "tart") || ws == nil || run.Token == "" {
 		return nil, nil
 	}
+	g, err := r.newVMGate(filepath.Join(ws.Scratch, ".kolo-vm-"+short(run.ID)), "run "+short(run.ID))
+	if err != nil {
+		return nil, err
+	}
+	g.Bind(nil, run, ws)
+	r.logf("run %s: Tart VMs through kolo's gateway (leased, own clones only)", short(run.ID))
+	return g, nil
+}
+
+// startLiveVMGate starts the gateway for a live process (0187): its
+// address and secret last as long as the process, and each turn binds it
+// to that turn's run (Bind, Unbind).
+func (r *Runner) startLiveVMGate(key string, ws *Workspace) (*vmGate, error) {
+	if ws == nil || ws.Scratch == "" {
+		return nil, errors.New("no scratch folder for the gateway's commands")
+	}
+	return r.newVMGate(filepath.Join(ws.Scratch, ".kolo-vm-live-"+hashText(key)), "live "+key)
+}
+
+// newVMGate listens on 127.0.0.1 and puts the client commands in bin.
+func (r *Runner) newVMGate(bin, name string) (*vmGate, error) {
 	secret := make([]byte, 24)
 	if _, err := rand.Read(secret); err != nil {
 		return nil, err
 	}
-	g := &vmGate{r: r, run: run, token: hex.EncodeToString(secret), clones: map[string]bool{}, running: map[string]context.CancelFunc{}}
-	if r.GrantsPath != "" {
-		g.helpers = VMHelpersDir(filepath.Dir(r.GrantsPath))
-	}
-	g.deny = newGlobMatcher(ws.Deny)
-	g.base = basenamePatterns(ws.Deny)
-	for _, d := range []string{ws.Dir, ws.Scratch, run.filesDir, envValue(r.environ(), "TMPDIR"), "/tmp"} {
-		if d == "" {
-			continue
-		}
-		g.roots = append(g.roots, d)
-		if real := realPath(d); real != "" && real != d {
-			g.roots = append(g.roots, real)
-		}
-	}
+	g := &vmGate{r: r, name: name, token: hex.EncodeToString(secret), bin: bin, execHook: r.vmExec}
 	exe, err := os.Executable()
+	if r.vmClient != "" {
+		exe, err = r.vmClient, nil
+	}
 	if err != nil {
 		return nil, err
 	}
 	if real, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = real
 	}
-	g.bin = filepath.Join(ws.Scratch, ".kolo-vm-"+short(run.ID))
 	if err := os.MkdirAll(g.bin, 0o700); err != nil {
 		return nil, err
 	}
@@ -156,9 +194,89 @@ func (r *Runner) startVMGate(ctx context.Context, run *Run, ws *Workspace) (*vmG
 	}
 	g.ctx, g.cancel = context.WithCancel(context.Background())
 	go g.serve()
-	go g.keepAlive()
-	r.logf("run %s: Tart VMs through kolo's gateway (leased, own clones only)", short(run.ID))
 	return g, nil
+}
+
+// Bind makes run the gateway's run: its calls are checked against it, its
+// lease and clones are its own. lease, when set, is the run's context: once
+// it ends, the run's calls in progress stop. A run bound before is
+// unbound first.
+func (g *vmGate) Bind(lease context.Context, run *Run, ws *Workspace) {
+	v := &vmRun{g: g, run: run, clones: map[string]bool{}, running: map[string]context.CancelFunc{}}
+	if g.r.GrantsPath != "" {
+		v.helpers = VMHelpersDir(filepath.Dir(g.r.GrantsPath))
+	}
+	if ws != nil {
+		v.deny = newGlobMatcher(ws.Deny)
+		v.base = basenamePatterns(ws.Deny)
+	}
+	var dirs []string
+	if ws != nil {
+		dirs = append(dirs, ws.Dir, ws.Scratch)
+	}
+	for _, d := range append(dirs, run.filesDir, envValue(g.r.environ(), "TMPDIR"), "/tmp") {
+		if d == "" {
+			continue
+		}
+		v.roots = append(v.roots, d)
+		if real := realPath(d); real != "" && real != d {
+			v.roots = append(v.roots, real)
+		}
+	}
+	v.ctx, v.cancel = context.WithCancel(g.ctx)
+	if lease != nil {
+		stop := context.AfterFunc(lease, v.cancel)
+		go func() { <-v.ctx.Done(); stop() }()
+	}
+	go v.keepAlive()
+	g.mu.Lock()
+	if g.closed {
+		g.mu.Unlock()
+		v.cancel()
+		return
+	}
+	old := g.cur
+	g.cur = v
+	if old != nil {
+		g.ending.Add(1)
+	}
+	g.mu.Unlock()
+	if old != nil {
+		go func() { defer g.ending.Done(); old.close("another run took the gateway") }()
+	}
+}
+
+// Unbind ends run's use of the gateway, if it is the run bound: calls are
+// refused until the next Bind, and the run's VMs are stopped and deleted
+// and its lease released, in the background (Close waits for it).
+func (g *vmGate) Unbind(run *Run) {
+	g.mu.Lock()
+	v := g.cur
+	if v == nil || v.run != run {
+		g.mu.Unlock()
+		return
+	}
+	g.cur = nil
+	g.ending.Add(1)
+	g.mu.Unlock()
+	go func() { defer g.ending.Done(); v.close("the run's turn ended") }()
+}
+
+// Bound is the run bound now (nil between turns).
+func (g *vmGate) Bound() *Run {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.cur == nil {
+		return nil
+	}
+	return g.cur.run
+}
+
+// Refused is how many calls were refused with no run bound.
+func (g *vmGate) Refused() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.refused
 }
 
 // Env is what the run's environment gains: the gateway's address and the
@@ -167,8 +285,9 @@ func (g *vmGate) Env(path string) []string {
 	return []string{VMGateEnv + "=" + g.ln.Addr().String() + "/" + g.token, "PATH=" + g.bin + string(os.PathListSeparator) + path}
 }
 
-// Close stops and deletes the run's VMs, releases its lease and stops
-// serving.
+// Close stops serving, stops and deletes the bound run's VMs and releases
+// its lease, waits for runs unbound before to be torn down, and removes the
+// client commands.
 func (g *vmGate) Close() {
 	if g == nil {
 		return
@@ -179,9 +298,14 @@ func (g *vmGate) Close() {
 		return
 	}
 	g.closed = true
+	v := g.cur
+	g.cur = nil
 	g.mu.Unlock()
 	_ = g.ln.Close()
-	g.teardown("the run ended", true)
+	if v != nil {
+		v.close("the run ended")
+	}
+	g.ending.Wait()
 	g.cancel()
 	done := make(chan struct{})
 	go func() { g.wg.Wait(); close(done) }()
@@ -192,14 +316,56 @@ func (g *vmGate) Close() {
 	os.RemoveAll(g.bin)
 }
 
+// close ends the run's use of the gateway: no new calls, its VMs stopped
+// and deleted, its lease released, its calls in progress stopped.
+func (v *vmRun) close(why string) {
+	v.mu.Lock()
+	if v.closed {
+		v.mu.Unlock()
+		return
+	}
+	v.closed = true
+	v.mu.Unlock()
+	v.teardown(why, true)
+	v.cancel()
+	done := make(chan struct{})
+	go func() { v.calls.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+	}
+	// Whatever a call in progress made before it stopped.
+	v.teardown(why, true)
+}
+
+// begin counts a call in progress; false once the run's use has ended.
+func (v *vmRun) begin() bool {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.closed {
+		return false
+	}
+	v.active++
+	v.calls.Add(1)
+	return true
+}
+
+func (v *vmRun) end() {
+	v.mu.Lock()
+	v.active--
+	v.mu.Unlock()
+	v.calls.Done()
+}
+
 // teardown stops the run's VMs (and deletes them when del), and releases
 // its lease.
-func (g *vmGate) teardown(why string, del bool) {
+func (g *vmRun) teardown(why string, del bool) {
 	g.mu.Lock()
 	clones := make([]string, 0, len(g.clones))
 	for c := range g.clones {
 		clones = append(clones, c)
 	}
+	sort.Strings(clones)
 	lease := g.lease
 	g.lease = ""
 	if g.timer != nil {
@@ -226,13 +392,17 @@ func (g *vmGate) teardown(why string, del bool) {
 		g.exec(ctx, []string{"tart-lease", "release", "--id", lease}, nil, io.Discard, io.Discard)
 	}
 	if len(clones) > 0 || lease != "" {
-		g.r.logf("run %s: VM gateway: %s: stopped %s, released %s", short(g.run.ID), why, orStr(strings.Join(clones, ", "), "no VM"), orStr(lease, "no lease"))
+		verb := "stopped"
+		if del {
+			verb = "stopped and deleted"
+		}
+		g.g.r.logf("run %s: VM gateway: %s: %s %s, released %s", short(g.run.ID), why, verb, orStr(strings.Join(clones, ", "), "no VM"), orStr(lease, "no lease"))
 	}
 }
 
 // keepAlive counts a gateway call in progress (waiting in the queue, a
 // VM booting, tests running) as the run making progress.
-func (g *vmGate) keepAlive() {
+func (g *vmRun) keepAlive() {
 	t := time.NewTicker(20 * time.Second)
 	defer t.Stop()
 	for {
@@ -243,7 +413,7 @@ func (g *vmGate) keepAlive() {
 			g.mu.Lock()
 			busy := g.active > 0
 			g.mu.Unlock()
-			if busy {
+			if busy && g.run.live != nil {
 				g.run.live.touch()
 			}
 		}
@@ -327,9 +497,33 @@ func (g *vmGate) handle(c net.Conn) {
 		return
 	}
 	_ = c.SetReadDeadline(time.Time{})
+	var mu sync.Mutex
+	out := frameWriter{&mu, c, frameOut}
+	errw := frameWriter{&mu, c, frameErr}
+	exit := func(code int) {
+		var b [4]byte
+		binary.BigEndian.PutUint32(b[:], uint32(int32(code)))
+		mu.Lock()
+		_ = writeFrame(c, frameExit, b[:])
+		mu.Unlock()
+	}
+	g.mu.Lock()
+	v := g.cur
+	if v != nil && !v.begin() {
+		v = nil
+	}
+	if v == nil {
+		g.refused++
+	}
+	g.mu.Unlock()
+	if v == nil {
+		exit(refuse(errw, "%s: %s", filepath.Base(call.Argv[0]), errNoVMTurn))
+		return
+	}
+	defer v.end()
 	// What follows the header is stdin frames; the limit was for the header.
 	in := io.MultiReader(br, c)
-	ctx, cancel := context.WithCancel(g.ctx)
+	ctx, cancel := context.WithCancel(v.ctx)
 	defer cancel()
 	pr, pw := io.Pipe()
 	go func() {
@@ -352,21 +546,7 @@ func (g *vmGate) handle(c net.Conn) {
 			}
 		}
 	}()
-	var mu sync.Mutex
-	out := frameWriter{&mu, c, frameOut}
-	errw := frameWriter{&mu, c, frameErr}
-	g.mu.Lock()
-	g.active++
-	g.mu.Unlock()
-	code := g.dispatch(ctx, call.Argv, pr, out, errw)
-	g.mu.Lock()
-	g.active--
-	g.mu.Unlock()
-	var b [4]byte
-	binary.BigEndian.PutUint32(b[:], uint32(int32(code)))
-	mu.Lock()
-	_ = writeFrame(c, frameExit, b[:])
-	mu.Unlock()
+	exit(v.dispatch(ctx, call.Argv, pr, out, errw))
 }
 
 func refuse(errw io.Writer, f string, a ...any) int {
@@ -375,7 +555,7 @@ func refuse(errw io.Writer, f string, a ...any) int {
 }
 
 // dispatch decides one call and runs it.
-func (g *vmGate) dispatch(ctx context.Context, argv []string, in io.Reader, out, errw io.Writer) int {
+func (g *vmRun) dispatch(ctx context.Context, argv []string, in io.Reader, out, errw io.Writer) int {
 	tool, args := filepath.Base(argv[0]), argv[1:]
 	switch tool {
 	case "tart-lease":
@@ -391,7 +571,7 @@ func (g *vmGate) dispatch(ctx context.Context, argv []string, in io.Reader, out,
 	return refuse(errw, "%s is not a gateway command", tool)
 }
 
-func (g *vmGate) leaseCmd(ctx context.Context, args []string, out, errw io.Writer) int {
+func (g *vmRun) leaseCmd(ctx context.Context, args []string, out, errw io.Writer) int {
 	if len(args) == 0 {
 		return refuse(errw, "usage: tart-lease acquire [--label NAME] [--timeout SECS] | release --id ID | status")
 	}
@@ -488,7 +668,7 @@ func argValue(args []string, name string) string {
 	return ""
 }
 
-func (g *vmGate) holding(errw io.Writer, verb string) bool {
+func (g *vmRun) holding(errw io.Writer, verb string) bool {
 	g.mu.Lock()
 	lease, expired := g.lease, g.expired
 	g.mu.Unlock()
@@ -503,7 +683,7 @@ func (g *vmGate) holding(errw io.Writer, verb string) bool {
 	return false
 }
 
-func (g *vmGate) own(errw io.Writer, verb, vm string) bool {
+func (g *vmRun) own(errw io.Writer, verb, vm string) bool {
 	g.mu.Lock()
 	ok := g.clones[vm]
 	g.mu.Unlock()
@@ -513,7 +693,7 @@ func (g *vmGate) own(errw io.Writer, verb, vm string) bool {
 	return ok
 }
 
-func (g *vmGate) tartCmd(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) int {
+func (g *vmRun) tartCmd(ctx context.Context, args []string, in io.Reader, out, errw io.Writer) int {
 	if len(args) == 0 {
 		return refuse(errw, "usage: tart clone|run|exec|ip|stop|delete|list ...")
 	}
@@ -557,16 +737,23 @@ func (g *vmGate) tartCmd(ctx context.Context, args []string, in io.Reader, out, 
 		}
 		g.mu.Lock()
 		n := len(g.clones)
+		busy := g.cloning
+		if n == 0 && !busy {
+			g.cloning = true
+		}
 		g.mu.Unlock()
-		if n > 0 {
+		if n > 0 || busy {
 			return refuse(errw, "tart clone: one VM per lease; tart delete your clone first")
 		}
 		code = g.exec(ctx, []string{"tart", "clone", src, dst}, nil, out, errw)
+		g.mu.Lock()
+		g.cloning = false
 		if code == 0 {
-			g.mu.Lock()
+			// Kept even if the run's use ended meanwhile: close tears down
+			// again once its calls are done.
 			g.clones[dst] = true
-			g.mu.Unlock()
 		}
+		g.mu.Unlock()
 		return code
 	case "run":
 		return g.runVM(ctx, rest, out, errw)
@@ -626,7 +813,7 @@ func (g *vmGate) tartCmd(ctx context.Context, args []string, in io.Reader, out, 
 
 // runVM boots one of the run's clones, headless and silent, with its
 // shared folders checked and read only.
-func (g *vmGate) runVM(ctx context.Context, args []string, out, errw io.Writer) int {
+func (g *vmRun) runVM(ctx context.Context, args []string, out, errw io.Writer) int {
 	var vm string
 	argv := []string{"tart", "run"}
 	for i := 0; i < len(args); i++ {
@@ -671,7 +858,7 @@ func (g *vmGate) runVM(ctx context.Context, args []string, out, errw io.Writer) 
 }
 
 // share checks a --dir spec and returns it read only.
-func (g *vmGate) share(spec string) (string, error) {
+func (g *vmRun) share(spec string) (string, error) {
 	name, path := "", spec
 	if !strings.HasPrefix(spec, "/") {
 		n, p, ok := strings.Cut(spec, ":")
@@ -721,10 +908,10 @@ func (g *vmGate) share(spec string) (string, error) {
 	return real + ":ro", nil
 }
 
-func (g *vmGate) inRoots(p string) bool {
+func (g *vmRun) inRoots(p string) bool {
 	for _, r := range g.roots {
 		if p == r || within(p, r) {
-			if p == g.r.Home {
+			if p == g.g.r.Home {
 				return false
 			}
 			return true
@@ -735,9 +922,9 @@ func (g *vmGate) inRoots(p string) bool {
 
 // exec runs tart, or a copied tart-lease or tart-golden script, outside
 // the sandbox as the owner.
-func (g *vmGate) exec(ctx context.Context, argv []string, in io.Reader, out, errw io.Writer) int {
-	if g.execHook != nil {
-		return g.execHook(ctx, argv, in, out, errw)
+func (g *vmRun) exec(ctx context.Context, argv []string, in io.Reader, out, errw io.Writer) int {
+	if g.g.execHook != nil {
+		return g.g.execHook(ctx, argv, in, out, errw)
 	}
 	var cmd *exec.Cmd
 	switch argv[0] {
@@ -757,11 +944,11 @@ func (g *vmGate) exec(ctx context.Context, argv []string, in io.Reader, out, err
 		}
 		cmd = exec.CommandContext(ctx, "/bin/zsh", append([]string{script}, argv[1:]...)...)
 	}
-	env := g.r.environ()
+	env := g.g.r.environ()
 	// The copied scripts are found by name, as the originals were.
 	env = setEnv(slices.Clone(env), []string{"PATH=" + g.helpers + string(os.PathListSeparator) + envValue(env, "PATH")})
 	cmd.Env = env
-	cmd.Dir = g.r.Home
+	cmd.Dir = g.g.r.Home
 	if in != nil {
 		cmd.Stdin = in
 	}
@@ -783,8 +970,8 @@ func (g *vmGate) exec(ctx context.Context, argv []string, in io.Reader, out, err
 
 // tartPath is the tart program in the runner's PATH, refused if an agent
 // could have written it.
-func (g *vmGate) tartPath() (string, error) {
-	for _, d := range filepath.SplitList(envValue(g.r.environ(), "PATH")) {
+func (g *vmRun) tartPath() (string, error) {
+	for _, d := range filepath.SplitList(envValue(g.g.r.environ(), "PATH")) {
 		if d == "" || !filepath.IsAbs(d) {
 			continue
 		}

@@ -63,6 +63,8 @@ type fake struct {
 	onePerAgent bool
 	running     map[string]string
 	claims      int
+	// claimBodies are the claims' bodies (0187: one_shot).
+	claimBodies []map[string]any
 	// legacy refuses the heartbeat's concurrency and workers, as an Agora
 	// from before 0038 does; legacyKinds its kinds, as one from before
 	// 0050 does.
@@ -201,7 +203,7 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 200, map[string]any{"agents": []any{}, "lease_seconds": 120, "remove": true})
 			return
 		}
-		out := map[string]any{"agents": []any{map[string]any{"handle": "elliot"}}, "lease_seconds": 120}
+		out := map[string]any{"agents": []any{map[string]any{"id": "ag1", "handle": "elliot", "runtime": "claude"}}, "lease_seconds": 120}
 		if hasHash {
 			f.mu.Lock()
 			if _, full := body["runtimes"]; full {
@@ -230,6 +232,7 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.claims++
+		f.claimBodies = append(f.claimBodies, body)
 		var run *Run
 		for i, q := range f.runs {
 			if f.onePerAgent && slices.Contains(slices.Collect(maps.Values(f.running)), q.Agent.ID) {

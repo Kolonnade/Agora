@@ -1,6 +1,8 @@
 package runner
 
 import (
+	"context"
+	"io"
 	"net/http"
 	"slices"
 	"testing"
@@ -147,3 +149,34 @@ func StopLive(r *Runner) {
 		lp.stopAll("the test is over", 30*time.Second)
 	}
 }
+
+// SetVMExecForTest makes the VM gateways of r run f instead of the real
+// tart, tart-lease and tart-golden (0187).
+func SetVMExecForTest(r *Runner, f func(ctx context.Context, argv []string, in io.Reader, out, errw io.Writer) int) {
+	r.vmExec = f
+}
+
+// LiveVMGate is the KOLO_VM_GATE value of the live process for agent and
+// scope ("" without one), the run bound to its gateway now ("" between
+// turns) and its client commands' folder.
+func LiveVMGate(r *Runner, agent, scope string) (env, bound, bin string) {
+	if pool(r) == nil {
+		return "", "", ""
+	}
+	p := pool(r).get(liveKey(agent, scope))
+	if p == nil || p.vm == nil {
+		return "", "", ""
+	}
+	env = envValue(p.vm.Env(""), VMGateEnv)
+	if run := p.vm.Bound(); run != nil {
+		bound = run.ID
+	}
+	return env, bound, p.vm.bin
+}
+
+// OneShotIDsForTest are the agents the runner's claim names in one_shot.
+func OneShotIDsForTest(r *Runner) []string { return r.oneShotIDs() }
+
+// SetVMClientForTest makes the VM gateways' client commands link to exe
+// (a built kolo) instead of the test binary, which a sandbox may not run.
+func SetVMClientForTest(r *Runner, exe string) { r.vmClient = exe }

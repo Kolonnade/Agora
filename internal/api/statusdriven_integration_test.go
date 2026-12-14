@@ -86,6 +86,7 @@ type sdClaim struct {
 		TaskID   *string        `json:"task_id"`
 		Trigger  *store.Message `json:"trigger"`
 		Agent    struct {
+			ID     string `json:"id"`
 			Handle string `json:"handle"`
 		} `json:"agent"`
 		Room struct {

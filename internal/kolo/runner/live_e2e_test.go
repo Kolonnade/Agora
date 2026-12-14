@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +28,12 @@ import (
 const liveHostEnv = "AGORA_TEST_RUNTIME_HOST"
 
 func init() {
+	// Run as tart, tart-lease or tart-golden (the VM gateway's client
+	// commands link to this binary): a gateway client, as kolo is. First:
+	// the fake CLI that runs it passes its own environment on.
+	if tool := filepath.Base(os.Args[0]); slices.Contains(runner.VMGateTools, tool) {
+		os.Exit(runner.VMGateClient(tool, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	runtime.RegisterFakes()
 	if os.Getenv(runtime.FakeCLIEnv) == "1" {
 		os.Exit(runtime.FakeCLI(os.Args[1:], os.Stdin, os.Stdout))

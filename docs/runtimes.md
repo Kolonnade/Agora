@@ -11,7 +11,7 @@ and the conformance test that holds all of them to the same behaviour.
 **Who uses it:** `kolo runner --live-runtimes` (0173, 0181). Coder queue runs and reviewer runs
 become turns of a long-lived process; everything else stays one-shot. The host, the MCP
 endpoint and the lifecycle are described in [The host (0173)](#the-host-0173) below and in
-[kolo.md](kolo.md#live-runtimes-0173-0181-0179-0180).
+[kolo.md](kolo.md#live-runtimes-0173-0181-0179-0180-0187).
 
 ## Where it lives
 
@@ -313,8 +313,24 @@ bound run, or after the bound run's lease ended, gets JSON-RPC error -32001.
 binding, because the CLI lists its tools once at start. The first run is bound before the
 process starts.
 
+**The Tart VM gateway** (`runner/vmgate.go`, 0148, 0187) works the same way for an agent
+granted Tart. `vmGate` is the listener (127.0.0.1, a secret, the `tart`, `tart-lease` and
+`tart-golden` links in `<scratch>/.kolo-vm-live-<hash>`), started by `openLive` for the
+process's life and put in its environment (`KOLO_VM_GATE`, `PATH`). `vmRun` is one run's use
+of it: the lease, its clones, the folders it may share. `liveProc.bindTurn` binds the MCP
+endpoint and the gateway together (`vmGate.Bind(run ctx, run, ws)`), and `unbindTurn`
+unbinds both at the turn's end; the unbound run's VMs are stopped and deleted and its lease
+released in the background (`vmGate.Close` waits for that). With no run bound every call
+gets "refused between turns" (exit 2). The process's end closes the gateway. A one-shot run
+binds its own gateway to itself for its whole life. A change of the Tart grant restarts the
+process.
+
 **Which runs, and the lock.** `Runner.liveEligible`: an agent run whose queue role is coder
-or reviewer, with `--live-runtimes` and an adapter for its runtime, and not granted Tart. The per-agent lock is
+or reviewer, with `--live-runtimes`, an adapter for its runtime, and no granted gateway
+without live support (`liveBlocker`; Tart has it, `liveGateways`). Every such run that stays
+one-shot logs `one-shot, not live: <reason>`, the start-up log lists the agents that can't
+run live (`noteLiveAgents`), and the claim names their ids in `one_shot`, so Agora keeps
+them to one run per room instead of handing out a second for a delivery (0187). The per-agent lock is
 per agent and room. A run for a busy process whose loose fingerprint matches (same runtime,
 profile and access) skips the lock and is delivered into the running turn. A warm process
 is reused only when the session decision resumes its session and its fingerprint, runtime,
@@ -324,7 +340,9 @@ in a new one.
 **Tests.** `runtimehost/host_test.go` (the lifecycle in-process and as a process,
 controller gone, protocol, socket folder), `runner/live_e2e_test.go` (the whole runner path
 with the fakes: review in the same process, delivery during a turn for hold and steer, the
-untrusted mark, idle expiry and resume, the warm cap, flag off), `runner/livemcp_test.go`,
+untrusted mark, idle expiry and resume, the warm cap, flag off), `runner/live_tart_test.go`
+(0187: the Tart gateway bound per turn, one process per coder and room),
+`runner/vmgate_test.go` (`TestLiveVMGatePerTurn`, `TestLiveVMGateCloseReleases`), `runner/livemcp_test.go`,
 `runner/livelock_test.go`, `api/live_claim_integration_test.go`. The real CLIs:
 `AGORA_RUNNER_SMOKE=1 go test ./internal/kolo/runner -run TestSmokeLiveQueue` (Claude Code
 haiku; add `AGORA_RUNNER_SMOKE_CODEX=1` for Codex).
@@ -385,7 +403,7 @@ report, the owner's stop, stop and retry, queued, closed. The real Belfry:
   Belfry terminals after 0179).
 - Agora's "waiting: agent busy" status still counts any running run of the agent, not per
   room.
-- An agent granted Tart (0148) keeps one-shot runs: the VM gateway is per run and its
-  address is in the CLI's environment, which a live process fixes at its start.
+- An agent granted Tart (0148) kept one-shot runs: done in 0187 (a gateway per process,
+  bound per turn).
 - Showing the host's view in a terminal (done in 0179); reporting warm processes to Agora
   (done in 0180).

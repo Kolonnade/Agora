@@ -7,9 +7,13 @@ import (
 	tu "github.com/Kolonnade/Agora/internal/testutil"
 )
 
-func (x *sdEnv) claimLive(t *testing.T) *sdClaim {
+func (x *sdEnv) claimLive(t *testing.T, oneShot ...string) *sdClaim {
 	t.Helper()
-	r := x.runner.Do("POST", "/api/v1/runner/claim", map[string]any{"wait": 0, "kinds": []string{"live"}})
+	body := map[string]any{"wait": 0, "kinds": []string{"live"}}
+	if oneShot != nil {
+		body["one_shot"] = oneShot
+	}
+	r := x.runner.Do("POST", "/api/v1/runner/claim", body)
 	if r.Status == http.StatusNoContent {
 		return nil
 	}
@@ -69,4 +73,50 @@ func TestLiveClaims(t *testing.T) {
 	if next := x.claim(t); next == nil || next.Run.Agent.Handle != "elliot" {
 		t.Fatalf("after both finished, the queued runs go to any runner: %+v", next)
 	}
+}
+
+// A live runner that runs an agent's coder runs one-shot all the same
+// (one_shot, 0187: a grant or runtime it can't run live) can't deliver a
+// second coder run into a running turn: Agora keeps that coder to one run
+// in the room, as for a runner without live runtimes, and the queued run
+// waits for the running one. Other agents, and the coder's other rooms,
+// are unaffected.
+func TestLiveClaimsOneShot(t *testing.T) {
+	x := newSDEnv(t, tu.Options{})
+	lab := x.e.Room(x.owner, "Lab")
+	x.b.Do("POST", "/api/v1/rooms/"+lab.Slug+"/members", map[string]string{"member": "elliot"}).Expect(t, http.StatusOK)
+	ka := newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": "A", "assignee": "@elliot", "reviewers": []string{"@dennis"}})
+	el := x.want(t, "elliot", "assignment")
+	el.c.Do("POST", x.path(ka)+"/claim", nil).Expect(t, http.StatusOK)
+	elliot := el.Run.Agent.ID
+	if elliot == "" {
+		t.Fatal("the claim has no agent id")
+	}
+
+	// A second task for the same coder in the same room: its assignment run.
+	newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": "B", "assignee": "@elliot", "reviewers": []string{"@dennis"}})
+	if c := x.claimLive(t, elliot); c != nil {
+		t.Fatalf("a runner that runs @elliot one-shot got a second coder run in the room: %s %s", c.Run.Agent.Handle, c.Run.Reason)
+	}
+	// In another room it still runs at once.
+	x.b.Post(lab.Slug, "@elliot hello from the lab")
+	c := x.claimLive(t, elliot)
+	if c == nil || c.Run.Room.Slug != lab.Slug {
+		t.Fatalf("@elliot's run in the lab should be handed out: %+v", c)
+	}
+	x.finish(t, c)
+	// A runner that can deliver it live gets it.
+	d := x.claimLive(t, "00000000-0000-0000-0000-000000000000")
+	if d == nil || d.Run.Agent.Handle != "elliot" || d.Run.Reason != "assignment" {
+		t.Fatalf("a live runner should get the second coder run for delivery: %+v", d)
+	}
+	x.finish(t, d)
+	x.finish(t, el)
+
+	// Too many is refused.
+	many := make([]string, 501)
+	for i := range many {
+		many[i] = elliot
+	}
+	x.runner.Do("POST", "/api/v1/runner/claim", map[string]any{"wait": 0, "kinds": []string{"live"}, "one_shot": many}).Expect(t, http.StatusBadRequest)
 }

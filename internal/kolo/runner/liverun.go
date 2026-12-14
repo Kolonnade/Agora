@@ -38,17 +38,23 @@ type livePool struct {
 
 // liveProc is one warm process, seen from the runner.
 type liveProc struct {
-	pool     *livePool
-	key      string
-	agentID  string
-	room     string
-	rt       string
-	fp       string // the session's fingerprint (sessionFingerprint)
-	loose    string // looseFingerprint: what a delivery before the run's set-up can check
-	profile  string
-	sysHash  string
-	host     LiveHost
-	mcp      *liveMCP
+	pool    *livePool
+	key     string
+	agentID string
+	room    string
+	rt      string
+	fp      string // the session's fingerprint (sessionFingerprint)
+	loose   string // looseFingerprint: what a delivery before the run's set-up can check
+	profile string
+	sysHash string
+	host    LiveHost
+	mcp     *liveMCP
+	// vm is the process's Tart gateway (0187), nil without the grant: its
+	// address is in the CLI's environment for the process's life, and each
+	// turn binds it to that turn's run, as mcp. ws is the workspace the
+	// process was started with.
+	vm       *vmGate
+	ws       *Workspace
 	stateDir string
 	started  time.Time
 	scope    string // queue or review
@@ -174,6 +180,35 @@ func (p *liveProc) alive() bool {
 	}
 }
 
+// bindTurn makes b's run the turn's run on the process's endpoints: the
+// MCP endpoint and, with Tart granted, the VM gateway (0187).
+func (p *liveProc) bindTurn(b *mcpBinding) {
+	p.mcp.Bind(b)
+	if p.vm == nil {
+		return
+	}
+	if !p.pool.r.gatewayGranted(b.run, "tart") {
+		// The grant was revoked since the process started: refused, as
+		// between turns.
+		p.pool.r.logf("run %s: Tart is no longer granted; its live process's VM gateway refuses this turn's calls", short(b.run.ID))
+		return
+	}
+	ws := b.run.ws
+	if ws == nil {
+		ws = p.ws
+	}
+	p.vm.Bind(b.lease, b.run, ws)
+}
+
+// unbindTurn ends run's turn on the process's endpoints: calls are refused
+// until the next turn, and the VMs and lease the turn held are released.
+func (p *liveProc) unbindTurn(run *Run) {
+	p.mcp.Unbind(run)
+	if p.vm != nil {
+		p.vm.Unbind(run)
+	}
+}
+
 // markUntrusted: the process's session holds third-party content (0138).
 // It sticks for the process's life: every later turn's run starts marked,
 // and the host narrows the process's network.
@@ -267,11 +302,11 @@ func (p *liveProc) demux() {
 			continue
 		}
 		if ev.Kind == LiveTurnEnd {
-			p.mcp.Unbind(t.run)
+			p.unbindTurn(t.run)
 			if next != nil {
 				// A held turn starts at this boundary: its run is bound
 				// before the runtime reads its message.
-				p.mcp.Bind(next.bind)
+				p.bindTurn(next.bind)
 			}
 		}
 		t.events <- ev
@@ -294,7 +329,7 @@ func (p *liveProc) demux() {
 		why = "stopped: its terminal was closed"
 	}
 	for id, t := range open {
-		p.mcp.Unbind(t.run)
+		p.unbindTurn(t.run)
 		t.events <- LiveEvent{Kind: LiveTurnEnd, TurnID: id, Status: "failed", Err: "the live runtime " + why}
 		close(t.done)
 	}
@@ -302,6 +337,10 @@ func (p *liveProc) demux() {
 		p.pool.r.logf("live %s: stopped, its terminal was closed (the next run resumes the session)", p.key)
 	}
 	p.mcp.Close()
+	// The process is gone: its gateway closes, and the VMs and lease of
+	// any turn are stopped, deleted and released, as at a one-shot run's
+	// end (0187).
+	p.vm.Close()
 	p.pool.remove(p)
 	if p.stateDir != "" {
 		os.RemoveAll(p.stateDir)
@@ -537,13 +576,54 @@ func (r *Runner) liveEligible(run *Run) bool {
 	default:
 		return false
 	}
-	// Tart VMs go through a per-run gateway (0148) whose address is in the
-	// CLI's environment, fixed when a live process starts: an agent granted
-	// Tart keeps one-shot runs.
-	if r.gatewayGranted(run, "tart") {
-		return false
+	return r.liveBlocker(run.Agent.Runtime, r.capabilitiesFor(run)) == ""
+}
+
+// liveGateways are the gateways a live process can serve (0187): their
+// address lasts as long as the process, and each turn binds them to its
+// run. A run granted a gateway not listed stays one-shot.
+var liveGateways = map[string]bool{"tart": true}
+
+// liveBlocker is why an agent with runtime rt and these capabilities can't
+// run live, "" when it can (with live runtimes on). Every reason a coder's
+// or reviewer's run stays one-shot is here, so it is logged (0187).
+func (r *Runner) liveBlocker(rt string, caps []string) string {
+	switch {
+	case !r.LiveRuntimes:
+		return "live runtimes are off (kolo runner --live-runtimes)"
+	case r.Live == nil:
+		return "this kolo has no live runtime host"
+	case !r.Live.Supports(rt):
+		return fmt.Sprintf("kolo has no live adapter for %s", orStr(rt, "its runtime"))
 	}
-	return r.Live.Supports(run.Agent.Runtime)
+	return r.gatewayBlocker(caps)
+}
+
+// gatewayBlocker is the first of caps whose gateway a live process can't
+// serve, as a reason ("" for none).
+func (r *Runner) gatewayBlocker(caps []string) string {
+	defs := r.capabilityDefs()
+	for _, n := range caps {
+		if gw := defs[n].Gateway; gw != "" && !liveGateways[gw] {
+			return fmt.Sprintf("it is granted %s, whose %s gateway has no live support", n, gw)
+		}
+	}
+	return ""
+}
+
+// notLiveReason is why run, a coder's queue run or a reviewer's run, is
+// one-shot; "" for a live run or one that is one-shot by design (room
+// chat, lead wakes, pipeline runs, someone else's thread).
+func (r *Runner) notLiveReason(run *Run) string {
+	switch run.queueRole() {
+	case RoleCoder, RoleReviewer:
+	default:
+		return ""
+	}
+	if run.Kind != "" && run.Kind != "agent" {
+		return "a " + run.Kind + " run"
+	}
+	return r.liveBlocker(run.Agent.Runtime, r.capabilitiesFor(run))
 }
 
 // looseFingerprint is what a run's session fingerprint depends on that is
@@ -638,6 +718,10 @@ func (r *Runner) executeLive(ctx context.Context, a *liveArgs) (Result, Prompt, 
 			why = "the saved session is another one"
 		case p.sysHash != sysHash:
 			why = "the system prompt changed; resuming the session in a new process"
+		case (p.vm != nil) != r.gatewayGranted(run, "tart"):
+			// The gateway's address is in the CLI's environment, fixed
+			// when the process started (0187).
+			why = "its Tart grant changed"
 		}
 		if why != "" {
 			p.stop(why, time.Minute)
@@ -827,6 +911,20 @@ func (r *Runner) openLive(ctx context.Context, a *liveArgs, key string, prompt P
 	// The process's bearer is its own secret, never the run token; the
 	// room is fixed for its life (the run id is not, so it isn't set).
 	env = append(env, TokenEnv+"="+m.secret, "AGORA_ROOM="+run.roomRef(), "NO_COLOR=1")
+	// Tart VMs (0148) through a gateway that lasts as long as the process
+	// (0187): its address and secret are in the CLI's environment from the
+	// start; each turn binds it to its run.
+	var vm *vmGate
+	if r.gatewayGranted(run, "tart") {
+		g, err := r.startLiveVMGate(key, a.ws)
+		if err != nil {
+			m.Close()
+			os.RemoveAll(stateDir)
+			return nil, fmt.Errorf("the live process's Tart VM gateway: %w", err)
+		}
+		vm = g
+		env = setEnv(env, g.Env(envValue(env, "PATH")))
+	}
 	scope := strings.SplitN(a.roomKey, ":", 2)[0]
 	role := run.queueRole()
 	desc := liveDescription(run, role)
@@ -854,11 +952,12 @@ func (r *Runner) openLive(ctx context.Context, a *liveArgs, key string, prompt P
 	cancel()
 	if err != nil {
 		m.Close()
+		vm.Close()
 		os.RemoveAll(stateDir)
 		return nil, fmt.Errorf("starting the live %s runtime: %w", rt, err)
 	}
 	p := &liveProc{pool: r.live, key: key, agentID: run.Agent.ID, room: orStr(run.Room.ID, run.Room.Slug), rt: rt, fp: a.fp, loose: looseFingerprint(run),
-		profile: run.Agent.ActiveProfileID, sysHash: sysHash, host: host, mcp: m, stateDir: stateDir, started: time.Now(),
+		profile: run.Agent.ActiveProfileID, sysHash: sysHash, host: host, mcp: m, vm: vm, ws: a.ws, stateDir: stateDir, started: time.Now(),
 		open: map[string]*liveTurnState{}, lastUsed: time.Now(), exited: make(chan struct{}), scope: scope, opening: true}
 	if lt, ok := host.(LiveTerminal); ok && lt.TerminalID() != "" {
 		p.term, p.baseDesc = lt, desc
@@ -885,6 +984,9 @@ func (r *Runner) openLive(ctx context.Context, a *liveArgs, key string, prompt P
 	where := ""
 	if p.term != nil {
 		where = ", Belfry terminal " + p.term.TerminalID()
+	}
+	if vm != nil {
+		where += ", Tart VM gateway " + vm.ln.Addr().String() + " bound per turn"
 	}
 	r.logf("run %s: started a live %s process for %s (%s, host pid %d%s)", short(run.ID), rt, key, how, host.Pid(), where)
 	return p, nil
@@ -959,7 +1061,7 @@ func (r *Runner) liveTurn(ctx context.Context, p *liveProc, run *Run, text strin
 	n := p.turns + 1
 	p.mu.Unlock()
 	if running == nil {
-		p.mcp.Bind(bind)
+		p.bindTurn(bind)
 	}
 	if run.steps != nil {
 		what := fmt.Sprintf("Live session: turn %d of its process", n)
@@ -982,7 +1084,7 @@ func (r *Runner) liveTurn(ctx context.Context, p *liveProc, run *Run, text strin
 			p.waiting = slices.Delete(p.waiting, i, i+1)
 		}
 		p.mu.Unlock()
-		p.mcp.Unbind(run)
+		p.unbindTurn(run)
 		bind.close()
 		if cold {
 			return Result{}, fmt.Errorf("%w: %v", errResumeFailed, err)
@@ -1014,7 +1116,7 @@ func (r *Runner) liveTurn(ctx context.Context, p *liveProc, run *Run, text strin
 		first := p.busy == t
 		p.mu.Unlock()
 		if first {
-			p.mcp.Bind(bind)
+			p.bindTurn(bind)
 		}
 	}
 	return r.followTurn(ctx, p, run, t, text, cold)
@@ -1077,7 +1179,7 @@ func (r *Runner) followTurn(ctx context.Context, p *liveProc, run *Run, t *liveT
 						}
 						p.mu.Unlock()
 						if first {
-							p.mcp.Bind(t.bind)
+							p.bindTurn(t.bind)
 						}
 						if _, err := p.host.Send(ctx, run.ID, text); err == nil {
 							continue

@@ -1307,8 +1307,16 @@ func (a *API) runnerClaim(w http.ResponseWriter, r *http.Request) {
 		// runs: "git_status" (0034), "task_job" (0018); "live" says it runs
 		// live runtimes (0173).
 		Kinds []string `json:"kinds"`
+		// OneShot are agents (ids) whose coder runs this runner runs
+		// one-shot although it has live runtimes (0187): it can't deliver
+		// their runs into a running turn, so they get one run per room.
+		OneShot []string `json:"one_shot"`
 	}
 	if !decode(w, r, &in) {
+		return
+	}
+	if len(in.OneShot) > 500 {
+		bad(w, "one_shot names at most 500 agents")
 		return
 	}
 	if len(in.Runtimes) == 0 {
@@ -1355,7 +1363,7 @@ func (a *API) runnerClaim(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		label := "run-" + strings.ToLower(hint[len(hint)-6:]) + strconv.FormatInt(time.Now().UnixNano()%1e6, 36)
-		c, err := a.st.ClaimRunLive(r.Context(), p.KeyID, p.MemberID, in.Runtimes, store.RunToken{Label: label, Hash: hash, Hint: hint}, liveKind)
+		c, err := a.st.ClaimRunLive(r.Context(), p.KeyID, p.MemberID, in.Runtimes, store.RunToken{Label: label, Hash: hash, Hint: hint}, liveKind, in.OneShot...)
 		if err != nil {
 			a.fail(w, r, err)
 			return
