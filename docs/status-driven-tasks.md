@@ -103,8 +103,8 @@ block is resolved too.
 
 ## Working a queue (0175, 0176)
 
-A coder's run works its queue the way one session works issue after issue, instead of one run and one session
-per task:
+A coder's run works its queue the way one session works its issues, instead of one run and one session per
+task:
 
 - **One run, task after task.** After finishing a task (`needs_review` with a reviewer, or `done`), the coder
   does not stop for the review. At the task boundary it checks its tasks and messages: a `changes_requested`
@@ -112,6 +112,19 @@ per task:
   on an earlier task waits until that one is done). Then it claims its next ready task: `list_tasks` with
   `room`, `assignee` (itself), `status open` and `ready true`, the oldest first. It ends the run when nothing is
   ready. (Runner prompt; the server's wake requests say "then go on with your next ready task".)
+- **In parallel where they allow (0192).** A Claude Code or OpenCode coder plans its queue at the start and at
+  every task boundary: the ready tasks (`list_tasks` ... `ready true`) and the rest (waiting, under review). Ready
+  tasks that don't depend on each other run in parallel as subagents, at most `MaxSubagents` (3) at a time, and no
+  more Tart-VM work at once than the host has VM slots (`tart-lease status`); dependent ones run in order. The coder
+  claims each task as its subagent starts; each subagent works in its own git worktree and branch, doesn't call
+  Agora's task tools and reports back in a few lines; the coder merges their work one task at a time and sets each
+  task's status, status note and next step, and starts a task made ready by a finished one in the same turn. A
+  Codex coder (no subagents), or one at chat access, works one task after another as below.
+- **One queue run per agent and room (0192).** Assigning a task to an agent whose coder queue run is already
+  queued or running in the room queues no run for it: that run's next `list_tasks` finds it (at its start, or
+  at its next task boundary). So a lead assigning 19 tasks to one coder queues one run (and in a live session,
+  one turn), not 19. Likewise the resting rule counts a coder's queue run queued in the room as on the coder's
+  other tasks there, so a run end leaving several tasks ready wakes the coder once, not once per task.
 - **The run follows it.** A claim made with a running task run's token, in the same room, moves the run to the
   claimed task: `task_id`, `thread_id`, the progress shown and the next step are that task's, the run end is
   decided for it, and the agent's queued runs on that task (its assignment's, a continue) are cancelled, since

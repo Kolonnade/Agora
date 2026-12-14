@@ -298,6 +298,7 @@ func (s *Store) CreateTask(ctx context.Context, n NewTask, lim Limits) (Task, Me
 	n.Post.Announce = true
 	if a.agent && !n.NoAssignWake {
 		n.Post.Assign = a.member
+		n.Post.AssignTeam = n.TeamID
 	}
 	if n.Guard != nil {
 		n.Post = n.Guard(ctx, n.Post)

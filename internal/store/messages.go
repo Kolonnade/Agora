@@ -285,6 +285,9 @@ type Post struct {
 	Assign string
 	// TaskID is the task Announce or Assign is about, once it is stored.
 	TaskID string
+	// AssignTeam is the team of the task Assign is about, when the task
+	// is not stored yet (its announcement, 0192).
+	AssignTeam string
 	// Continue: Assign's wake is a continue run on the task (0060), with
 	// reason "continue" instead of "assignment".
 	Continue bool
@@ -920,6 +923,15 @@ func (s *Store) deliverMentions(ctx context.Context, tx pgx.Tx, msgID string, p 
 				}
 				task = p.TaskID
 			}
+			if r.reason == "assignment" {
+				// Its queue run, pending or running in the room, takes it up
+				// (0192).
+				if inQueue, err := assignmentInQueue(ctx, tx, r.memberID, room, task, p.AssignTeam); err != nil {
+					return false, false, nil, nil, err
+				} else if inQueue {
+					continue
+				}
+			}
 			if err := insertTaskRun(ctx, tx, r.memberID, room, msg, thread, r.reason, task); err != nil {
 				return false, false, nil, nil, err
 			}
@@ -1100,6 +1112,14 @@ func (s *Store) ContinueHeld(ctx context.Context, msgID, callerID string) (Messa
 			reason := "mention"
 			if (taskID != "" && a == assignee) || strings.HasPrefix(body, AssignedPrefix) {
 				reason = "assignment"
+			}
+			if reason == "assignment" {
+				if inQueue, err := assignmentInQueue(ctx, tx, a, roomID, taskID, ""); err != nil {
+					return err
+				} else if inQueue {
+					woke = append(woke, handle)
+					continue
+				}
 			}
 			if err := insertTaskRun(ctx, tx, a, roomID, msgID, runThread, reason, taskID); err != nil {
 				return err

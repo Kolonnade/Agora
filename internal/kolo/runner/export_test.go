@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 )
@@ -180,3 +181,26 @@ func OneShotIDsForTest(r *Runner) []string { return r.oneShotIDs() }
 // SetVMClientForTest makes the VM gateways' client commands link to exe
 // (a built kolo) instead of the test binary, which a sandbox may not run.
 func SetVMClientForTest(r *Runner, exe string) { r.vmClient = exe }
+
+// CollectSteps keeps the steps of run, which Execute (unlike a claimed
+// run) doesn't send, draining them often (the sender keeps only the last
+// few); the func returns their texts so far.
+func CollectSteps(r *Runner, run *Run) func() []string {
+	run.steps = newStepSender(r, run.ID, "")
+	var mu sync.Mutex
+	var all []string
+	take := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, s := range run.steps.drain() {
+			all = append(all, s.Text)
+		}
+		return slices.Clone(all)
+	}
+	go func() {
+		for range time.Tick(200 * time.Millisecond) {
+			take()
+		}
+	}()
+	return take
+}

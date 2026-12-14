@@ -57,35 +57,37 @@ func TestLeadWakes(t *testing.T) {
 	x.patch(t, gd.c, ka, map[string]any{"assignee": "@elliot", "reviewers": []string{"@dennis"}})
 	x.patch(t, gd.c, kd, map[string]any{"assignee": "@elliot", "reviewers": []string{"@dennis"}, "waits_on": []string{ka.ID}})
 	x.finish(t, gd)
-	x.wantQueued(t, "planned", "james assignment:C report", "elliot assignment:A export", "elliot assignment:D docs")
+	// D's assignment queues no run of its own: elliot's queue run, queued
+	// for A, lists it (0192).
+	x.wantQueued(t, "planned", "james assignment:C report", "elliot assignment:A export")
 	x.finish(t, x.want(t, "james", "assignment")) // james takes C later (it rests: the run end re-wakes it)
-	x.wantQueued(t, "james ended", "elliot assignment:A export", "elliot assignment:D docs", "james continue:C report")
+	x.wantQueued(t, "james ended", "elliot assignment:A export", "james continue:C report")
 
-	// elliot works A and ends its run with D still queued (its assignment
-	// run): idle with work in its queue, so no lead wake.
+	// elliot works A and ends its run with D not taken: the run end wakes
+	// it once more for D (its queue), so no lead wake.
 	el := x.want(t, "elliot", "assignment")
 	el.c.Do("POST", x.path(ka)+"/claim", nil).Expect(t, http.StatusOK)
 	x.patch(t, el.c, ka, map[string]any{"status": "needs_review", "reviewer": "@dennis"})
 	x.finish(t, el)
-	x.wantQueued(t, "elliot idle, D queued", "elliot assignment:D docs", "james continue:C report", "dennis status:A export")
+	x.wantQueued(t, "elliot idle, D left", "james continue:C report", "dennis status:A export", "elliot continue:D docs")
 	// Then D, on top of A (same coder, under review). Its run ends with
 	// both under review: nothing ready and no run, and B waits
 	// unassigned: the lead is woken for it.
-	el = x.want(t, "elliot", "assignment")
+	jm := x.want(t, "james", "continue")
+	dvA := x.want(t, "dennis", "status") // dennis takes up A's review
+	el = x.want(t, "elliot", "continue")
 	if *el.Run.TaskID != kd.ID {
 		t.Fatalf("elliot's run is on %s, want D", *el.Run.TaskID)
 	}
-	jm := x.want(t, "james", "continue")
 	el.c.Do("POST", x.path(kd)+"/claim", nil).Expect(t, http.StatusOK)
 	x.patch(t, el.c, kd, map[string]any{"status": "needs_review", "reviewer": "@dennis"})
 	x.finish(t, el)
-	x.wantQueued(t, "elliot's queue dry", "dennis status:A export", "dennis status:D docs", "gideon queue")
+	x.wantQueued(t, "elliot's queue dry", "dennis status:D docs", "gideon queue")
 	if why := x.leadWhy(t); !strings.Contains(why, "@elliot's queue is empty") || !strings.Contains(why, "1 unassigned") {
 		t.Fatalf("lead's request %q", why)
 	}
 	// dennis takes up A's review; the lead's wake runs meanwhile, and its
 	// board shows elliot idle.
-	dvA := x.want(t, "dennis", "status")
 	gd = x.want(t, "gideon", "queue")
 	if b := gd.Run.Trigger.Body; !strings.Contains(b, "@elliot's queue is empty") || !strings.Contains(b, "**Free coders:** elliot.") ||
 		!strings.Contains(b, "- elliot: 2 under review") || !strings.Contains(b, "- **B import**") {

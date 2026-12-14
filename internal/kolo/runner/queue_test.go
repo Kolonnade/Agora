@@ -2,6 +2,7 @@ package runner
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -241,15 +242,63 @@ func TestQueueBudgetAndTimeout(t *testing.T) {
 // then the next ready task (list_tasks ready), claimed, in the same run;
 // the reviewer's that its session spans its reviews; others neither.
 func TestBuildPromptQueue(t *testing.T) {
-	p := BuildPrompt(queueRun("r", "task-a", RoleCoder), 0)
+	// Codex has no subagents: one task after another.
+	cx := queueRun("r", "task-a", RoleCoder)
+	cx.Agent.Runtime = Codex
+	p := BuildPrompt(cx, 0)
 	for _, want := range []string{"## Your queue: one run and one session, task after task", "This run starts with this task, then works your queue",
 		"list_tasks with room studio, assignee elliot, status open and ready true", "changes_requested comes first", "Claim it (claim_task)",
 		"don't stop and don't wait for its review", "builds on top of that unreviewed commit", "wakes you again later, in this same session",
 		"waits until that one is done"} {
 		if !strings.Contains(p.User, want) {
-			t.Errorf("coder's prompt lacks %q", want)
+			t.Errorf("Codex coder's prompt lacks %q", want)
 		}
 	}
+	if strings.Contains(p.User, "in parallel where they allow") || strings.Contains(p.User, "Start with step 1") {
+		t.Error("Codex coder's prompt has the parallel queue")
+	}
+	// Claude Code and OpenCode plan the queue and run independent ready
+	// tasks as parallel subagents (0192).
+	for rt, tool := range map[string]string{Claude: "the Agent tool", OpenCode: "the task tool"} {
+		q := queueRun("r", "task-a", RoleCoder)
+		q.Agent.Runtime = rt
+		u := BuildPrompt(q, 0).User
+		for _, want := range []string{"## Your queue: one run and one session, all your tasks, in parallel where they allow",
+			"work out how to finish them all efficiently, and run some in parallel when that is possible",
+			"Plan, before you claim or start anything, and again at every task boundary: list_tasks with room studio, assignee elliot, status open and ready true",
+			"don't start on it alone; plan first", "this run starts with it and works your queue of tasks in this room",
+			"list_tasks with room studio and assignee elliot gives the rest (waiting",
+			"run in parallel as subagents with " + tool, fmt.Sprintf("at most %d at a time", MaxSubagents),
+			"tasks that depend on each other run in order",
+			"Claim each task (claim_task) when you start its subagent", "its own git worktree and branch",
+			"not to call Agora's task tools", "report back in a few lines", "No file contents or diffs",
+			"you, not the subagents, take its work in", "merge its branch into the integration branch one task at a time",
+			"set that task's status, status note and next step", "start it in the same turn",
+			"changes_requested: read the findings", "waits until that one is done",
+			"no more such subagents at once than there are slots", "one assigned while this run works is in your next list_tasks"} {
+			if !strings.Contains(u, want) {
+				t.Errorf("%s coder's prompt lacks %q", rt, want)
+			}
+		}
+		if strings.Contains(u, "task after task") {
+			t.Errorf("%s coder's prompt still has the serial queue", rt)
+		}
+		// The request itself says to plan first (assignment, continue).
+		if !strings.Contains(u, "Start with step 1 of \"Your queue\": list your tasks (list_tasks) before you claim this one") {
+			t.Errorf("%s coder's assignment doesn't say to plan first", rt)
+		}
+		q.Reason = "continue"
+		if u := BuildPrompt(q, 0).User; !strings.Contains(u, "Start with step 1 of \"Your queue\"") {
+			t.Errorf("%s coder's continue doesn't say to plan first", rt)
+		}
+	}
+	// At chat access there is no shell for worktrees: serial.
+	ch := queueRun("r", "task-a", RoleCoder)
+	ch.Agent.Access = AccessChat
+	if u := BuildPrompt(ch, 0).User; strings.Contains(u, "in parallel where they allow") {
+		t.Error("a chat-access coder got the parallel queue")
+	}
+	p = BuildPrompt(queueRun("r", "task-a", RoleCoder), 0)
 	if strings.Contains(p.User, "This run is for this task only") {
 		t.Error("coder's prompt still says the run is for one task only")
 	}

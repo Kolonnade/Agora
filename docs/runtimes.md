@@ -9,7 +9,10 @@ onto it (from 0168's prototypes, [experiments/runtimes/README.md](experiments/ru
 and the conformance test that holds all of them to the same behaviour.
 
 **Who uses it:** `kolo runner --live-runtimes` (0173, 0181). Coder queue runs and reviewer runs
-become turns of a long-lived process; everything else stays one-shot. The host, the MCP
+become turns of a long-lived process; everything else stays one-shot. A coder's queue is one turn
+however many tasks it holds: the turn plans them and runs independent ones as parallel subagents
+inside the process, and tasks assigned meanwhile queue no turn of their own (0192, see
+[status-driven tasks](status-driven-tasks.md#working-a-queue-0175-0176)). The host, the MCP
 endpoint and the lifecycle are described in [The host (0173)](#the-host-0173) below and in
 [kolo.md](kolo.md#live-runtimes-0173-0181-0179-0180-0187).
 

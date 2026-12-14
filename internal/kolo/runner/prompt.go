@@ -98,7 +98,9 @@ func BuildPrompt(r *Run, lastSeq int64) Prompt {
 	}
 	if r.ThreadID != nil && *r.ThreadID != "" {
 		fmt.Fprintf(&u, "Thread: %s (your reply goes into this thread)\n", *r.ThreadID)
-		if r.Task != nil {
+		if r.Task != nil && r.queueRole() == RoleCoder {
+			fmt.Fprintf(&u, "This thread is task %s; this run starts with it and works your queue of tasks in this room (see \"Your task\" and \"Your queue\" below).\n", shortTask(r.Task.ID))
+		} else if r.Task != nil {
 			fmt.Fprintf(&u, "This thread is task %s; this run is for that task only (see \"Your task\" below).\n", shortTask(r.Task.ID))
 		} else if t := r.threadTask(); t != nil {
 			fmt.Fprintf(&u, "This thread is task %s, %q (status %s). If you work on it, claim it first; while it is yours, keep its status note current "+
@@ -259,6 +261,9 @@ func BuildPrompt(r *Run, lastSeq int64) Prompt {
 			"Pick up where you left off: read the task's status note and the end of its thread, then carry on with the next part of the work. " +
 			"Before you end, move the task on (needs_review with a reviewer, done, blocked with why, or waits_on another task) or give the next step continue: " +
 			"a task left as it is gets one more run, then is set blocked.\n\n")
+		if r.parallelQueue() {
+			u.WriteString(planFirst + "\n\n")
+		}
 		writeMessageFiles(&u, r.Trigger, r.fetched)
 		writeLater(&u, later)
 		return Prompt{System: strings.TrimSpace(sys.String()), User: strings.TrimSpace(u.String())}
@@ -285,6 +290,9 @@ func BuildPrompt(r *Run, lastSeq int64) Prompt {
 		why = "This message is for you (" + r.Reason + ")"
 	}
 	fmt.Fprintf(&u, "\n## %s: respond to this message\n\n", why)
+	if r.Reason == "assignment" && r.parallelQueue() {
+		u.WriteString(planFirst + "\n\n")
+	}
 	if r.Trigger.Author.Kind != "agent" && r.Trigger.Via == nil {
 		u.WriteString("A person is talking to you directly and is waiting for your answer: reply to them, even briefly. Do not answer NO_REPLY.\n\n")
 	}
@@ -426,23 +434,35 @@ const taskNotes = `This run is for this task only. You start with the task and i
 - Do not rely on, or go looking through, the rest of the room's conversation: what this task needs is in the task, its thread and the repository. If you need something from outside this thread, find it with search, or read that one message or thread (read_room, get_thread), or ask in this thread.
 `
 
-// MaxSubagents is how many subagents a coder runs at once (0164). It is
-// in the prompt only: neither Claude Code nor OpenCode has a setting for
-// it. Parallel subagents spend tokens in parallel, and three covers the
-// independent issues of a typical combined task (0163).
+// MaxSubagents is how many subagents a coder runs at once (0164), for a
+// task's issues and for the tasks of its queue (0192). It is in the
+// prompt only: neither Claude Code nor OpenCode has a setting for it.
+// Parallel subagents spend tokens in parallel and share the coder's
+// sandbox, machine and VM slots, and the coder merges their work one at a
+// time, so more would mostly wait: three covers a typical layer of
+// independent tasks, and is one more than this host's two Tart VM slots,
+// so one subagent can build while two hold a VM. UI-test work is capped
+// by the VM slots on top (the queue prompt says so; tart-lease acquire
+// queues the rest anyway).
 const MaxSubagents = 3
+
+// subagentTool names the runtime's subagent tool ("" for none: Codex).
+func subagentTool(rt string) string {
+	switch rt {
+	case Claude:
+		return "the Agent tool"
+	case OpenCode:
+		return "the task tool (the general subagent)"
+	}
+	return ""
+}
 
 // subagentNote tells a task run how to split a task's issues across
 // subagents, in the terms of its runtime (0164): Claude Code's Agent tool,
 // OpenCode's task tool, and none for Codex.
 func subagentNote(rt, access string) string {
-	var tool string
-	switch rt {
-	case Claude:
-		tool = "the Agent tool"
-	case OpenCode:
-		tool = "the task tool (the general subagent)"
-	default:
+	tool := subagentTool(rt)
+	if tool == "" {
 		return "- Subagents: this runtime has none here, so work the task's issues in order, one at a time. Parallel work comes from the lead giving separate tasks to separate coders.\n"
 	}
 	var b strings.Builder
@@ -452,7 +472,7 @@ func subagentNote(rt, access string) string {
 	} else {
 		b.WriteString("When parallel issues would touch the same files, give each subagent its own git worktree and branch from this task's branch, then merge their branches into this task's worktree in issue order and remove those worktrees. ")
 	}
-	b.WriteString("Subagents share your sandbox and access, and don't update the task: you keep the per-issue status note and set the next step. A small task, or one issue, is quicker done yourself.\n")
+	b.WriteString("Subagents share your sandbox and access, and don't update the task: you keep the per-issue status note and set the next step. A task with a single issue needs no subagent for its issues.\n")
 	return b.String()
 }
 
@@ -530,10 +550,62 @@ func writeTask(u *strings.Builder, r *Run) {
 // the room (0176).
 const reviewerSessionNote = "- Your session in this room is kept across your reviews and compacted as it grows, so you already know the project from earlier reviews: don't re-read what you know, but judge this task's change on its own. Review only this task in this run.\n"
 
-// writeQueue tells a coder's run to work its queue (0175, 0176): after
+// planFirst ends a coder's assignment or continue request when it works
+// its queue in parallel (0192): the request names one task, but the run
+// starts by planning all of them.
+const planFirst = "This task is one of your queue. Start with step 1 of \"Your queue\": list your tasks (list_tasks) before you claim this one. " +
+	"If two or more are ready and independent, don't work them one by one yourself: start one subagent per task in the same message, and the rest in order."
+
+// parallelQueue: the run is a coder's queue run that works independent
+// tasks in parallel as subagents (0192): a runtime with subagents, and
+// tools beyond chat.
+func (r *Run) parallelQueue() bool {
+	return r.queueRole() == RoleCoder && subagentTool(r.Agent.Runtime) != "" && r.access() != AccessChat
+}
+
+// writeQueue tells a coder's run to work its queue (0175, 0176, 0192): all
+// its tasks in the room, in one run and session. With subagents (Claude
+// Code, OpenCode) it plans them at the start and at every task boundary,
+// runs independent ready tasks in parallel as subagents (each claimed as
+// its subagent starts, in its own worktree), works dependent ones in
+// order, and merges and sets statuses itself. Without (Codex), one task
+// after another.
+func writeQueue(u *strings.Builder, r *Run) {
+	if !r.parallelQueue() {
+		writeQueueSerial(u, r)
+		return
+	}
+	tool := subagentTool(r.Agent.Runtime)
+	room, me := r.Room.Slug, r.Agent.Handle
+	fmt.Fprintf(u, "\n## Your queue: one run and one session, all your tasks, in parallel where they allow\n\n"+
+		"You are this task's coder, and this run works all your tasks in #%[1]s. You orient once (AGENTS.md, the workflow, the code), so don't re-read what you already know. "+
+		"Your session is kept across these tasks and compacted as it grows; each task's status note stays its recovery point if the session ever starts over. "+
+		"When you are assigned several tasks, work out how to finish them all efficiently, and run some in parallel when that is possible. "+
+		"This task is one of them: don't start on it alone; plan first.\n\n"+
+		"1. Plan, before you claim or start anything, and again at every task boundary: list_tasks with room %[1]s, assignee %[2]s, status open and ready true (what it waits on is done, or is your own work under review) gives the tasks you can start; "+
+		"list_tasks with room %[1]s and assignee %[2]s gives the rest (waiting, under review, changes_requested, approved). Also check_messages. "+
+		"Ready tasks that don't depend on each other (no waits_on between them) and won't change the same code run in parallel as subagents with %[3]s, at most %[4]d at a time, however small they are; "+
+		"tasks that depend on each other run in order, a later one on top of the earlier one's branch. Work a task yourself only when it is the only one ready.\n"+
+		"2. Claim each task (claim_task) when you start its subagent, or start it yourself, and set its status note (update_task). Start the parallel subagents in the same message (several %[3]s calls in one reply), so they run at once; don't do their tasks yourself meanwhile. "+
+		"Give each subagent one task: its task_id, title and body, its thread's findings if any, the paths it needs, and its own git worktree and branch, as the project's workflow says (AGENTS.md, issues/Issues.md). "+
+		"Tell it to work and commit only there, not to merge, push or switch other branches, not to call Agora's task tools, and to report back in a few lines: what changed, its branch and commits, test results. No file contents or diffs.\n"+
+		"3. When a subagent finishes, you, not the subagents, take its work in: check its report, merge its branch into the integration branch one task at a time as the workflow says (or hand the task on for review: needs_review with a reviewer, where the project reviews), "+
+		"remove its worktree, and set that task's status, status note and next step (update_task with its task_id). If that makes a waiting task of yours ready, start it in the same turn, as soon as a subagent slot is free; don't wait for every running subagent first.\n"+
+		"4. Review results come first: a task of yours in changes_requested: read the findings in its thread (get_thread), fix them (yourself or a subagent, in that task's worktree), verify, commit, and set needs_review again (the same reviewer is kept). "+
+		"One in approved: merge it following the project's workflow and set done, in order: one that builds on an earlier task of yours waits until that one is done.\n"+
+		"5. Repeat until nothing is ready and no subagent is running: the rest wait on review or on other members' tasks. Then end the run. "+
+		"Your final message is posted in the thread of the task this run started with: make it a short summary, one line per task and its status. "+
+		"A review result, a task that becomes ready, or a new assignment wakes you again later, in this same session; one assigned while this run works is in your next list_tasks.\n"+
+		"- Subagents share your sandbox, access and machine. Work whose tests need a Tart VM shares the host's VM slots (tart-lease status shows them): run no more such subagents at once than there are slots; the others build first or wait.\n"+
+		"- Give each task its own status, status note and next step as it finishes. A task you set aside unfinished gets a status note saying where it stands.\n"+
+		"- Near the budget, let running subagents finish or note where their tasks stand, merge what is done, and end the run: tasks still ready wake you again in this session.\n", room, me, tool, MaxSubagents)
+}
+
+// writeQueueSerial tells a coder's run on a runtime without subagents
+// (Codex) to work its queue one task after another (0175, 0176): after
 // each task, handle review results first, then claim the next ready task,
 // in the same run and session, until nothing is ready.
-func writeQueue(u *strings.Builder, r *Run) {
+func writeQueueSerial(u *strings.Builder, r *Run) {
 	room, me := r.Room.Slug, r.Agent.Handle
 	fmt.Fprintf(u, "\n## Your queue: one run and one session, task after task\n\n"+
 		"You are this task's coder. This run works your queue of tasks in #%[1]s one after another, the way one session works issue after issue: "+

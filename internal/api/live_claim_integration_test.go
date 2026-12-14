@@ -93,8 +93,13 @@ func TestLiveClaimsOneShot(t *testing.T) {
 		t.Fatal("the claim has no agent id")
 	}
 
-	// A second task for the same coder in the same room: its assignment run.
+	// A second coder run in the same room: a message in its task's thread.
+	// (A second task assigned to it queues no run: its running queue run
+	// takes it up, 0192.)
 	newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": "B", "assignee": "@elliot", "reviewers": []string{"@dennis"}})
+	x.wantQueued(t, "B assigned while A's run runs")
+	x.b.Do("POST", "/api/v1/rooms/"+x.room.Slug+"/messages", map[string]any{"body": "@elliot also add a test", "thread_id": ka.MessageID}).
+		Expect(t, http.StatusCreated)
 	if c := x.claimLive(t, elliot); c != nil {
 		t.Fatalf("a runner that runs @elliot one-shot got a second coder run in the room: %s %s", c.Run.Agent.Handle, c.Run.Reason)
 	}
@@ -107,7 +112,7 @@ func TestLiveClaimsOneShot(t *testing.T) {
 	x.finish(t, c)
 	// A runner that can deliver it live gets it.
 	d := x.claimLive(t, "00000000-0000-0000-0000-000000000000")
-	if d == nil || d.Run.Agent.Handle != "elliot" || d.Run.Reason != "assignment" {
+	if d == nil || d.Run.Agent.Handle != "elliot" || d.Run.TaskID == nil || *d.Run.TaskID != ka.ID {
 		t.Fatalf("a live runner should get the second coder run for delivery: %+v", d)
 	}
 	x.finish(t, d)

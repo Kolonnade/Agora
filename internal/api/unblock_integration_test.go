@@ -38,15 +38,17 @@ func TestBlockedWaiterUnblocked(t *testing.T) {
 	}
 	x.finish(t, jm)
 
-	// James works C: his queue run is running in the room when B is done.
-	jc := x.want(t, "james", "assignment")
+	// The block woke the lead (as before).
+	gd := x.want(t, "gideon", "queue")
+	x.finish(t, gd)
+	// James works C (its assignment queued no run of its own while his
+	// queue run was there, 0192; the run end woke him for it): his queue
+	// run is running in the room when B is done.
+	jc := x.want(t, "james", "continue")
 	if jc.Run.TaskID == nil || *jc.Run.TaskID != kc.ID {
 		t.Fatalf("james's run is not on C: %v", jc.Run.TaskID)
 	}
 	jc.c.Do("POST", x.path(kc)+"/claim", nil).Expect(t, http.StatusOK)
-	// The block woke the lead (as before).
-	gd := x.want(t, "gideon", "queue")
-	x.finish(t, gd)
 
 	x.patch(t, dn.c, kb, map[string]any{"status": "done", "status_note": "make ui-test passes in Tart"})
 	a := x.task(t, ka.ID)

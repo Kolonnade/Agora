@@ -68,10 +68,15 @@ func hostedAgentSQL(m string) string {
 // onTaskSQL: agent a has a run queued or running on task t (on the task,
 // or in its thread), or a task run running in t's room: a coder's run
 // works its queue there (0175), and takes t up at its next task boundary.
+// A coder's queue run queued in the room counts too when t is the coder's
+// to act on (0192): it lists its tasks when it starts, so the coder's
+// other tasks wake no run of their own.
 func onTaskSQL(a string) string {
 	return `EXISTS (SELECT 1 FROM agent_runs ox WHERE ox.agent_id = ` + a + ` AND ox.status IN ('queued', 'running')
 		AND (ox.task_id = t.id OR ox.thread_id = COALESCE((SELECT tm.thread_id FROM messages tm WHERE tm.id = t.message_id), t.message_id)
-			OR ` + queueRunSQL("ox") + `))`
+			OR ` + queueRunSQL("ox") + `
+			OR (ox.status = 'queued' AND ox.room_id = t.room_id AND ox.task_id IS NOT NULL AND t.status IN ('open', 'claimed', 'approved', 'changes_requested')
+				AND ` + fmt.Sprintf(coderRunSQL, "ox", strings.ReplaceAll(runTaskSQL, "x.", "ox.")) + `)))`
 }
 
 // queueRunSQL: run x (of the agent) is a task run running in task t's
@@ -561,3 +566,27 @@ const DispatchLabel = "dispatch check"
 // rule's sweep to look at it, and how far back the lead's queue counts
 // done tasks.
 const DispatchWindow = "3 hours"
+
+// assignmentInQueue reports whether a new assignment to agentID in roomID
+// needs no run of its own (0192): the agent's coder queue run there is
+// pending (queued) or running, so the run's next list_tasks (at its start,
+// or at its next task boundary) finds the task. Assigning many tasks at
+// once then queues one run, not one per task (in a live session, one
+// turn, not one each). The task is taskID once stored, or, while its
+// announcement is delivered, one of team teamID. Only a team without a
+// pipeline, the agent the task's assignee or claimant, and another task's
+// coder run (coderRunSQL) count.
+func assignmentInQueue(ctx context.Context, tx pgx.Tx, agentID, roomID, taskID, teamID string) (bool, error) {
+	if taskID == "" && teamID == "" {
+		return false, nil
+	}
+	var ok bool
+	err := tx.QueryRow(ctx, `SELECT CASE WHEN $3 <> '' THEN EXISTS (SELECT 1 FROM tasks nt WHERE nt.id = NULLIF($3, '')::uuid AND nt.room_id = $2
+				AND (nt.assignee_member_id = $1 OR nt.claimed_member_id = $1)
+				AND NOT EXISTS (SELECT 1 FROM teams ntm WHERE ntm.id = nt.team_id AND ntm.pipeline))
+			ELSE EXISTS (SELECT 1 FROM teams ntm WHERE ntm.id = NULLIF($4, '')::uuid AND NOT ntm.pipeline) END
+		AND EXISTS (SELECT 1 FROM agent_runs x WHERE x.agent_id = $1 AND x.room_id = $2 AND x.status IN ('queued', 'running')
+			AND x.task_id IS NOT NULL AND x.task_id IS DISTINCT FROM NULLIF($3, '')::uuid AND `+fmt.Sprintf(coderRunSQL, "x", runTaskSQL)+`)`,
+		agentID, roomID, taskID, teamID).Scan(&ok)
+	return ok, err
+}

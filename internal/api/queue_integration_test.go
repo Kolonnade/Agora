@@ -87,11 +87,12 @@ func TestQueueReadiness(t *testing.T) {
 }
 
 // A coder's run that claims its next ready task goes on with it (0175):
-// the run's task, thread and progress follow, the queued assignment run
-// of that task is dropped, review wakes the reviewer as before, and the
-// run end is decided for the task it ended on. Ready tasks it left with
-// nothing queued wake it once more; a dependency done while its queue run
-// runs wakes nobody.
+// the run's task, thread and progress follow, review wakes the reviewer as
+// before, and the run end is decided for the task it ended on. Tasks
+// assigned to it while its queue run is queued or running queue no run of
+// their own (0192). Ready tasks it left with nothing queued wake it once
+// more, with one run; a dependency done while its queue run runs wakes
+// nobody.
 func TestQueueRunGoesOn(t *testing.T) {
 	x := newSDEnv(t, tu.Options{})
 	ctx := context.Background()
@@ -100,7 +101,7 @@ func TestQueueRunGoesOn(t *testing.T) {
 	}
 	ka, kb, _ := mk("A"), mk("B"), mk("C")
 	x.patch(t, x.b, kb, map[string]any{"waits_on": []string{ka.ID}})
-	x.wantQueued(t, "assigned", "elliot assignment:A", "elliot assignment:B", "elliot assignment:C")
+	x.wantQueued(t, "assigned", "elliot assignment:A")
 	el := x.want(t, "elliot", "assignment")
 	wantTaskRun := func(k store.Task) {
 		t.Helper()
@@ -115,16 +116,11 @@ func TestQueueRunGoesOn(t *testing.T) {
 	}
 	el.c.Do("POST", x.path(ka)+"/claim", nil).Expect(t, http.StatusOK)
 	x.patch(t, el.c, ka, map[string]any{"status": "needs_review", "reviewer": "@dennis", "status_note": "A done (abc1234)."})
-	x.wantQueued(t, "A to review", "elliot assignment:B", "elliot assignment:C", "dennis status:A")
+	x.wantQueued(t, "A to review", "dennis status:A")
 	// The next ready task: B (waiting on A, elliot's, under review).
 	el.c.Do("POST", x.path(kb)+"/claim", nil).Expect(t, http.StatusOK)
 	wantTaskRun(kb)
-	x.wantQueued(t, "B claimed in the queue run", "elliot assignment:C", "dennis status:A")
-	var dropped string
-	if err := x.e.Pool.QueryRow(ctx, `SELECT error FROM agent_runs WHERE task_id = $1 AND status = 'cancelled'`, kb.ID).Scan(&dropped); err != nil ||
-		!strings.Contains(dropped, "works its queue") {
-		t.Fatalf("B's queued assignment run: %q %v", dropped, err)
-	}
+	x.wantQueued(t, "B claimed in the queue run", "dennis status:A")
 	// Its next step is recorded for B, the task it works now.
 	x.patch(t, el.c, kb, map[string]any{"next": "continue", "status_note": "B half done."})
 	var next string
@@ -133,25 +129,25 @@ func TestQueueRunGoesOn(t *testing.T) {
 		t.Fatalf("next step %q", next)
 	}
 	x.patch(t, el.c, kb, map[string]any{"status": "needs_review", "reviewer": "@dennis", "next": "review"})
-	x.wantQueued(t, "B to review", "elliot assignment:C", "dennis status:A", "dennis status:B")
+	x.wantQueued(t, "B to review", "dennis status:A", "dennis status:B")
 	// A dependency done while the queue run runs wakes nobody (the lead
 	// only for E, a new unassigned task, 0177).
 	kd := newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": "D", "assignee": "@elliot"})
 	x.e.Pool.Exec(ctx, `DELETE FROM agent_runs WHERE status = 'queued' AND task_id = $1`, kd.ID)
 	ke := newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": "E"})
-	x.wantQueued(t, "E created", "elliot assignment:C", "dennis status:A", "dennis status:B", "gideon queue")
+	x.wantQueued(t, "E created", "dennis status:A", "dennis status:B", "gideon queue")
 	x.e.Pool.Exec(ctx, `DELETE FROM agent_runs WHERE status = 'queued' AND reason = 'queue'`)
 	x.patch(t, x.b, kd, map[string]any{"waits_on": []string{ke.ID}})
 	x.patch(t, x.b, ke, map[string]any{"status": "done"})
-	x.wantQueued(t, "E done", "elliot assignment:C", "dennis status:A", "dennis status:B")
-	// The run ends on B: decided for B. C has its assignment run queued,
-	// so it is left to it; D, ready with nothing queued, wakes elliot once.
+	x.wantQueued(t, "E done", "dennis status:A", "dennis status:B")
+	// The run ends on B: decided for B. C and D, ready with nothing
+	// queued, wake elliot once: one run, on the older (C).
 	x.finish(t, el)
 	action, _, why := x.decision(t, el.Run.ID)
 	if !strings.Contains(why, "needs_review") {
 		t.Fatalf("run end %s: %s", action, why)
 	}
-	x.wantQueued(t, "queue run ended", "elliot assignment:C", "dennis status:A", "dennis status:B", "elliot continue:D")
+	x.wantQueued(t, "queue run ended", "dennis status:A", "dennis status:B", "elliot continue:C")
 }
 
 // TestScriptedQueue (0175, 0176) runs a lead, one coder and a reviewer
@@ -274,10 +270,13 @@ func TestScriptedQueue(t *testing.T) {
 	if strings.Join(firstRunTasks, ",") != strings.Join(titles, ",") || !sentBack {
 		t.Fatalf("the coder's first run worked %v (want the whole chain); sent back %v", firstRunTasks, sentBack)
 	}
-	var cancelled int
-	x.e.Pool.QueryRow(ctx, `SELECT count(*) FROM agent_runs WHERE status = 'cancelled' AND error LIKE '%works its queue%'`).Scan(&cancelled)
-	if cancelled != 2 {
-		t.Fatalf("%d assignment runs dropped, want 2 (Q2 and Q3 were taken up by the first run)", cancelled)
+	// Q2 and Q3 were assigned while the coder's queue run was queued or
+	// running: they queued no run of their own (0192), so none was dropped.
+	var assigned, cancelled int
+	x.e.Pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE r.reason = 'assignment'), count(*) FILTER (WHERE r.status = 'cancelled' AND r.error LIKE '%works its queue%')
+		FROM agent_runs r JOIN members m ON m.id = r.agent_id WHERE m.handle = 'elliot'`).Scan(&assigned, &cancelled)
+	if assigned != 1 || cancelled != 0 {
+		t.Fatalf("the coder had %d assignment runs (%d dropped), want 1 (Q2 and Q3 taken up by the first run)", assigned, cancelled)
 	}
 	t.Logf("%d runs: the coder %d (its first worked all %d tasks), the reviewer %d", steps, codersRuns, len(titles), reviews)
 }
