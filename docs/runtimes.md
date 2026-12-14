@@ -122,9 +122,13 @@ What each tool is expected to declare:
 - **`StartProcess(spec, bin, args, env, pipes)`** starts the child exactly as one-shot runs
   start a CLI: `spec.Confine` wraps it (kolo's Seatbelt or bubblewrap profile and, under
   Seatbelt, the allow-list proxy whose variables it adds), the environment is `spec.Env`
-  (scrubbed) plus `env` (what the tool needs after the scrub), its own process group, a
-  64 KB stderr tail for errors. It outlives the start's ctx. `Process.Stop(ctx, graceful)`
-  escalates graceful, SIGTERM, SIGKILL.
+  (scrubbed) plus `env` (what the tool needs after the scrub), its own session (`Setsid`:
+  its own process group and no controlling terminal, so a host in a Belfry terminal can't
+  have its CLI stopped by SIGTTOU/SIGTTIN, 0189), a 64 KB stderr tail for errors. It
+  outlives the start's ctx. `Process.Stop(ctx, graceful)` escalates graceful, SIGTERM,
+  SIGKILL. Every 2 s it checks that the process isn't stopped (state T); a stopped one is
+  resumed with SIGCONT and reported through `Spec.Alert` (the host's view, and a `notice`
+  event the runner logs as `live <key>: the CLI (pid N) was stopped …`).
 - **`runner.Sandbox`** builds that confinement without a `*Runner`: the same `newJail` as
   one-shot runs (CLI state, toolchains, working, scratch and state folders, deny, allow and
   write-protected globs, cross-session sockets closed), plus `Keychain`, `Checkouts`, `RW`,
@@ -371,8 +375,8 @@ drops control characters (C0, DEL, C1, U+2028/9). Descriptions and label values 
 
 **SIGHUP** (`Host.Signalled`): the host sends a `closing` event (a new event kind in protocol
 v1; an older runner ignores it), interrupts a running turn, and stops the runtime within 1.5 s,
-before Belfry's SIGTERM. The CLI is in its own process group, so the terminal's hangup doesn't
-reach it directly. The runner marks the process closed and removes it from the pool; the turn
+before Belfry's SIGTERM. The CLI is in its own session, without a controlling terminal, so the
+terminal's hangup doesn't reach it directly. The runner marks the process closed and removes it from the pool; the turn
 ends with `runner.ErrLiveClosed`, and `Handle` finishes the run as cancelled.
 
 **Limits** (`runner.LiveLimitError`): the Manager turns a usage pre-check, a `429` (any scope)

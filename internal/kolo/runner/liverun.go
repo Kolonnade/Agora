@@ -271,6 +271,10 @@ func (p *liveProc) demux() {
 			p.pool.r.logf("live %s: %s; stopping at the turn boundary (the next run resumes the session)", p.key, orStr(ev.Err, "closed"))
 			continue
 		}
+		if ev.Kind == LiveNotice {
+			p.pool.r.logf("live %s: %s", p.key, ev.Err)
+			continue
+		}
 		if ev.Kind == LiveExited {
 			p.mu.Lock()
 			p.exitWhy = strings.TrimSpace(fmt.Sprintf("exit %d %s", ev.ExitCode, ev.Err))

@@ -5,7 +5,9 @@ import (
 	"context"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -311,4 +313,57 @@ func TestDialHostBeforeListen(t *testing.T) {
 		t.Fatalf("dialHost: %v", err)
 	}
 	c.conn.Close()
+}
+
+// A runtime whose CLI is stopped (state T, as by its terminal in E14) is
+// resumed, and the host says so in its view and to the runner (0189).
+func TestHostStoppedRuntime(t *testing.T) {
+	old := runtime.StoppedCheckInterval
+	runtime.StoppedCheckInterval = 50 * time.Millisecond
+	t.Cleanup(func() { runtime.StoppedCheckInterval = old })
+	m := testManager(t, true)
+	spec := testSpec(t, "ag1/queue:r2")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	h, err := m.Open(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn(t, h, "run-1", "What is your codename?")
+	out, err := exec.Command("pgrep", "-P", strconv.Itoa(os.Getpid())).Output()
+	if err != nil {
+		t.Fatalf("pgrep: %v", err)
+	}
+	var cli int
+	for _, f := range strings.Fields(string(out)) {
+		pid, _ := strconv.Atoi(f)
+		if args, _ := exec.Command("ps", "-o", "command=", "-p", f).Output(); strings.Contains(string(args), os.Args[0]) {
+			cli = pid
+		}
+	}
+	if cli == 0 {
+		t.Fatalf("no fake CLI among the children %q", out)
+	}
+	if err := syscall.Kill(cli, syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	var notice runner.LiveEvent
+	select {
+	case notice = <-h.Events():
+	case <-ctx.Done():
+		t.Fatal("no notice")
+	}
+	if notice.Kind != runner.LiveNotice || !strings.Contains(notice.Err, "state T") || notice.TurnID != "" {
+		t.Errorf("event %+v, want a notice of the stop", notice)
+	}
+	// Resumed: the next turn runs.
+	if e := turn(t, h, "run-2", "What is your codename?"); e.Text != "Marigold" {
+		t.Errorf("turn after the resume: %+v", e)
+	}
+	_ = h.Stop(ctx)
+	drainExit(t, h)
+	view, _ := os.ReadFile(m.ViewPath(spec.Key))
+	if !strings.Contains(string(view), "⚠ the CLI (pid "+strconv.Itoa(cli)+") was stopped (state T") {
+		t.Errorf("view lacks the stop:\n%s", view)
+	}
 }

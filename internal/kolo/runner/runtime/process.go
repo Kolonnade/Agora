@@ -87,6 +87,11 @@ func StartProcess(spec *Spec, bin string, args, env []string, pipes bool) (*Proc
 		p.cleanup()
 		close(p.done)
 	}()
+	alert := spec.Alert
+	if alert == nil {
+		alert = func(msg string) { spec.logf("%s", msg) }
+	}
+	go p.watchStopped(alert)
 	return p, nil
 }
 

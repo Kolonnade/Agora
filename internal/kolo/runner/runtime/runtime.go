@@ -173,6 +173,10 @@ type Spec struct {
 	Stderr io.Writer
 	// Logf logs kolo's side ("" prefix); nil logs nothing.
 	Logf func(format string, args ...any)
+	// Alert reports a problem with the process the owner should see,
+	// such as its CLI found stopped (state T) and resumed (0189). nil
+	// logs it with Logf.
+	Alert func(msg string)
 	// StopGrace is how long Stop waits after each step (close, TERM)
 	// before the next; 0 means DefaultStopGrace.
 	StopGrace time.Duration

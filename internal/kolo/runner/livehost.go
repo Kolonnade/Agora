@@ -102,6 +102,10 @@ const (
 	// LiveClosing: the host was told to stop by a signal (a person closed
 	// its terminal, 0179); it stops at the turn boundary and exits.
 	LiveClosing = "closing"
+	// LiveNotice: the host reports something about the process the
+	// owner should see (Err), such as its CLI found stopped and resumed
+	// (0189). The runner logs it; it belongs to no turn.
+	LiveNotice = "notice"
 )
 
 // LiveEvent is one event of a live runtime.

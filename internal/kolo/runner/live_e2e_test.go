@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -426,5 +428,41 @@ func TestLiveOffIsOneShot(t *testing.T) {
 		if body, pid, _ := s.lastReply(t); pid != "" {
 			t.Errorf("a live reply with the flag off: %q", body)
 		}
+	}
+}
+
+// TestLiveStoppedCLILogged (0189): a live CLI found stopped (state T) is
+// resumed by its host, the runner log says so, and the next turn runs in
+// the same process.
+func TestLiveStoppedCLILogged(t *testing.T) {
+	s := newLiveSetup(t, runtime.Fake, nil)
+	if fin := s.runOne(t, coderRun("run-s1", "assignment", taskA, "kolo-fake: pid")); fin["status"] != "done" {
+		t.Fatal(fin)
+	}
+	_, pid1, _ := s.lastReply(t)
+	pid, _ := strconv.Atoi(pid1)
+	if pid == 0 {
+		t.Fatal("no pid")
+	}
+	if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("live ag1/queue:r1: the CLI (pid %d) was stopped (state T", pid)
+	deadline := time.Now().Add(15 * time.Second)
+	for !strings.Contains(s.log(), want) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the runner log lacks %q", want)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if fin := s.runOne(t, coderRun("run-s2", "status", taskA, "kolo-fake: pid")); fin["status"] != "done" {
+		t.Fatal(fin)
+	}
+	if _, pid2, turn := s.lastReply(t); pid2 != pid1 || turn != "2" {
+		t.Errorf("after the resume: pid %s turn %s, want pid %s turn 2", pid2, turn, pid1)
+	}
+	v, _ := os.ReadFile(s.m.ViewPath("ag1/queue:r1"))
+	if !strings.Contains(string(v), "⚠ the CLI (pid "+pid1+") was stopped") {
+		t.Errorf("the host's view lacks the stop")
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	goruntime "runtime"
 	"slices"
 	"strings"
@@ -182,6 +183,7 @@ func TestSmokeLiveBelfry(t *testing.T) {
 		term.Labels[runtimehost.LabelProc] != "queue" || term.Labels[runtimehost.LabelRuntime] != "claude" || term.Command != "claude @elliot" {
 		t.Errorf("terminal fields: %+v", term)
 	}
+	checkCLIRunning(t, ctx, bc, term.ID)
 	if !strings.HasPrefix(term.Description, "Agora · @elliot in #studio · coder") {
 		t.Errorf("description %q", term.Description)
 	}
@@ -296,4 +298,48 @@ func TestSmokeLiveBelfry(t *testing.T) {
 		t.Errorf("run 3's answer doesn't remember alpha.txt: %q", out.Text)
 	}
 	show("list", "--client", "kolo")
+}
+
+var hostPidRE = regexp.MustCompile(`\(host pid (\d+)\)`)
+
+// checkCLIRunning (0189) waits a few seconds after a live process's first
+// turn, then checks that its CLI (the host's child) is running, not
+// stopped (state T) by the Belfry terminal the host runs in, and has no
+// controlling terminal; and that the host never had to resume it.
+func checkCLIRunning(t *testing.T, ctx context.Context, bc *belfry.Client, termID string) {
+	t.Helper()
+	time.Sleep(5 * time.Second)
+	view, err := bc.Output(ctx, termID, 400)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := hostPidRE.FindStringSubmatch(view)
+	if m == nil {
+		t.Fatalf("the view names no host pid:\n%s", view)
+	}
+	out, err := exec.Command("ps", "-A", "-o", "pid=,ppid=,pgid=,tty=,stat=,comm=").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var children []string
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) >= 6 && f[1] == m[1] {
+			children = append(children, line)
+			if strings.Contains(f[4], "T") {
+				t.Errorf("the live CLI is stopped: %s", line)
+			}
+			if f[3] != "??" {
+				t.Errorf("the live CLI has the terminal %s as its controlling terminal: %s", f[3], line)
+			}
+		}
+	}
+	host, _ := exec.Command("ps", "-o", "pid=,ppid=,pgid=,tty=,stat=,comm=", "-p", m[1]).Output()
+	t.Logf("5 s after the first turn: host %s; its children:\n%s", strings.TrimSpace(string(host)), strings.Join(children, "\n"))
+	if len(children) == 0 {
+		t.Errorf("the host (pid %s) has no CLI child", m[1])
+	}
+	if strings.Contains(view, "⚠ the CLI") {
+		t.Errorf("the host had to resume a stopped CLI:\n%s", view)
+	}
 }

@@ -199,6 +199,7 @@ func TestSmokeLiveTart(t *testing.T) {
 		t.Fatal("no running kolo terminal after run 1")
 	}
 	t.Logf("terminal %s: client %q, tags %v, labels %v, purpose %s, command %q, description %q", term.ID, term.Client, term.Tags, term.Labels, term.Purpose, term.Command, term.Description)
+	checkCLIRunning(t, ctx, bc, term.ID)
 	show("list", "--client", "kolo")
 	gate, bound, _ := runner.LiveVMGate(r, "ag1", "queue:r1")
 	if gate == "" {

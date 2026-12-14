@@ -52,6 +52,13 @@ func (h *Host) logf(format string, args ...any) {
 	h.view("kolo: " + fmt.Sprintf(format, args...))
 }
 
+// alert shows a problem with the runtime's process in the view and tells
+// the runner, which logs it (0189).
+func (h *Host) alert(msg string) {
+	h.view("⚠ " + msg)
+	h.send(Message{Op: OpEvent, Event: &runner.LiveEvent{Kind: runner.LiveNotice, Err: msg}})
+}
+
 // view writes one line of the session's view.
 func (h *Host) view(line string) {
 	if h.Out == nil {
@@ -325,6 +332,7 @@ func (h *Host) start(ls *runner.LiveSpec, adapter string) error {
 		MCPURL: ls.MCPURL, MCPSecret: ls.MCPSecret, SessionID: ls.SessionID, ResumeID: ls.ResumeID,
 		Env: ls.Env, CodexHome: ls.CodexHome,
 		Logf:      h.logf,
+		Alert:     h.alert,
 		StopGrace: time.Duration(ls.StopGraceMS) * time.Millisecond,
 	}
 	applySpecExtras(&spec, ls)

@@ -7,10 +7,12 @@ import (
 	"syscall"
 )
 
-// setProcessGroup puts the command in its own process group so a timeout
-// or shutdown stops everything it started.
+// setProcessGroup starts the command in a session of its own (also its
+// own process group), so a timeout or shutdown stops everything it
+// started, and it has no controlling terminal to be stopped by when the
+// daemon runs in one (0189).
 func setProcessGroup(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 }
 
 func killGroup(cmd *exec.Cmd, sig syscall.Signal) error {
