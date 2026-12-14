@@ -33,6 +33,98 @@ import (
 // binary). BELFRY_SOCKET picks the Belfry (prod: its tailnet origin);
 // AGORA_BELFRY_CLI adds belfry's list and output to the log.
 func TestSmokeLiveTart(t *testing.T) {
+	s := newTartSmoke(t, nil)
+	ctx, bc, a, r, mk, running, show := s.ctx, s.bc, s.a, s.r, s.mk, s.running, s.show
+	check := func(n int) string {
+		return fmt.Sprintf("Run exactly this, as one Bash command, and reply with its complete output verbatim (nothing else; don't change files or tasks):\n\n"+
+			"```sh\ntart list; LEASE=$(tart-lease acquire --label smoke%d) && echo \"lease: $LEASE\" && tart clone \"$(tart-golden require)\" kolo-smoke-%d && tart list | grep -E 'Name|kolo-smoke' && tart delete kolo-smoke-%d && tart-lease release --id \"$LEASE\"; echo \"exit: $?\"\n```", n, n, n)
+	}
+
+	// Turn 1.
+	start := time.Now()
+	out1, err := r.Execute(ctx, mk("smoke-tart-1", "assignment", "claimed", "**Task:** #0001 VM check\n\n"+check(1)))
+	if err != nil {
+		t.Fatalf("run 1: %v", err)
+	}
+	t.Logf("run 1 (%s) answered:\n%s", time.Since(start).Round(time.Second), out1.Text)
+	term := running()
+	if term == nil {
+		t.Fatal("no running kolo terminal after run 1")
+	}
+	t.Logf("terminal %s: client %q, tags %v, labels %v, purpose %s, command %q, description %q", term.ID, term.Client, term.Tags, term.Labels, term.Purpose, term.Command, term.Description)
+	checkCLIRunning(t, ctx, bc, term.ID)
+	show("list", "--client", "kolo")
+	gate, bound, _ := runner.LiveVMGate(r, "ag1", "queue:r1")
+	if gate == "" {
+		t.Fatal("the live process has no Tart gateway")
+	}
+	if bound != "" {
+		t.Errorf("between turns the gateway is bound to %s", bound)
+	}
+	// Between turns: refused.
+	t.Setenv(runner.VMGateEnv, gate)
+	var bo, be bytes.Buffer
+	code := runner.VMGateClient("tart", []string{"list"}, nil, &bo, &be)
+	t.Logf("between turns, tart list through the gateway: exit %d: %s", code, strings.TrimSpace(be.String()))
+	if code == 0 {
+		t.Error("the gateway served a call between turns")
+	}
+
+	// Turn 2, same process.
+	a.SetTask(taskA, "status", "changes_requested")
+	out2, err := r.Execute(ctx, mk("smoke-tart-2", "status", "changes_requested", "**Status → changes_requested**. @dennis: run the VM check once more.\n\n"+check(2)))
+	if err != nil {
+		t.Fatalf("run 2: %v", err)
+	}
+	t.Logf("run 2 answered:\n%s", out2.Text)
+	if n := runner.LiveStarts(r); n != 1 {
+		t.Errorf("%d live processes started, want 1 (turn 2 in the same process)", n)
+	}
+	if t2 := running(); t2 == nil || t2.ID != term.ID {
+		t.Errorf("turn 2 is not in turn 1's terminal")
+	}
+	if view, err := bc.Output(ctx, term.ID, 200); err == nil {
+		t.Logf("terminal output:\n%s", view)
+	}
+	show("list", "--client", "kolo")
+	show("output", term.ID, "--lines", "40")
+	for i, o := range []string{out1.Text, out2.Text} {
+		if !strings.Contains(o, "uitest-golden") || !strings.Contains(o, fmt.Sprintf("kolo-smoke-%d", i+1)) {
+			t.Errorf("turn %d's answer lacks tart list's golden image or its clone: %q", i+1, o)
+		}
+	}
+	all := s.log()
+	if strings.Contains(all, "one-shot, not live") || !strings.Contains(all, "Tart VM gateway") {
+		t.Errorf("the runs were not live with a gateway")
+	}
+	runner.StopLive(r)
+	time.Sleep(2 * time.Second)
+	lease, _ := exec.Command("tart-lease", "status").CombinedOutput()
+	t.Logf("$ tart-lease status\n%s", lease)
+	if strings.Contains(string(lease), "agora-elliot-smoke") {
+		t.Errorf("a lease outlived the process")
+	}
+	list, _ := exec.Command("tart", "list").CombinedOutput()
+	t.Logf("$ tart list\n%s", list)
+}
+
+// tartSmoke is TestSmokeLiveTart's setup: a runner with live runtimes, a
+// real Claude Code (haiku) coder granted Tart in a test config folder, its
+// host in the real Belfry.
+type tartSmoke struct {
+	ctx     context.Context
+	bc      *belfry.Client
+	a       *runner.TestAgora
+	r       *runner.Runner
+	root    string
+	proj    string
+	mk      func(id, reason, status, body string) *runner.Run
+	running func() *belfry.Terminal
+	show    func(args ...string)
+	log     func() string
+}
+
+func newTartSmoke(t *testing.T, tune func(r *runner.Runner)) *tartSmoke {
 	kolo := os.Getenv("KOLO_BIN")
 	if os.Getenv("AGORA_RUNNER_SMOKE") != "1" || os.Getenv("AGORA_BELFRY_SMOKE") != "1" || os.Getenv("AGORA_TART_SMOKE") != "1" || kolo == "" {
 		t.Skip("set AGORA_RUNNER_SMOKE=1, AGORA_BELFRY_SMOKE=1, AGORA_TART_SMOKE=1 and KOLO_BIN to run a real CLI with real Tart in a real Belfry")
@@ -62,12 +154,22 @@ func TestSmokeLiveTart(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(root) })
-	proj := filepath.Join(root, "ws", "proj")
+	// AGORA_SMOKE_WORKSPACE runs in the owner's real workspace (for its
+	// sandbox rules), in a folder of the test's own inside it.
+	wsDir, sub := filepath.Join(root, "ws"), filepath.Join(root, "ws")
+	if w := os.Getenv("AGORA_SMOKE_WORKSPACE"); w != "" {
+		wsDir = w
+		if sub, err = os.MkdirTemp(w, ".agora-smoke-"); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(sub) })
+	}
+	proj := filepath.Join(sub, "proj")
 	os.MkdirAll(proj, 0o700)
 	os.WriteFile(filepath.Join(proj, "AGENTS.md"), []byte("# Test project\n\nEach task is a shell check. Run exactly the commands it gives, in one Bash call, and reply with the command and its complete output, verbatim. Change no files and don't update tasks.\n"), 0o600)
 	// The client commands link to kolo, which the sandbox must be able to
 	// run: a copy in the workspace.
-	kbin := filepath.Join(root, "ws", "kolo-bin", "kolo")
+	kbin := filepath.Join(sub, "kolo-bin", "kolo")
 	os.MkdirAll(filepath.Dir(kbin), 0o700)
 	if b, err := os.ReadFile(kolo); err != nil {
 		t.Fatal(err)
@@ -108,11 +210,14 @@ func TestSmokeLiveTart(t *testing.T) {
 		Belfry: bc, WatchOrigin: st.Origin}
 	r := &runner.Runner{
 		Client: client.New(a.URL(), runner.RunnerKeyForTest), Name: "smoke", Dir: filepath.Join(root, "runner"), Version: "test",
-		Detector: d, Timeout: 10 * time.Minute, HeartbeatEvery: time.Hour, Outer: mech, Home: home, Workspace: filepath.Join(root, "ws"),
+		Detector: d, Timeout: 10 * time.Minute, HeartbeatEvery: time.Hour, Outer: mech, Home: home, Workspace: wsDir,
 		SessionTurns: runner.DefaultSessionTurns, SessionChars: runner.DefaultSessionChars, SessionContext: runner.DefaultSessionContext,
 		LiveRuntimes: true, Live: m, Logf: logf, GrantsPath: runner.GrantsPath(cfg), ToolsPath: runner.UserToolsPath(cfg),
 	}
 	r.Environ = os.Environ()
+	if tune != nil {
+		tune(r)
+	}
 	r.Policy.Outer = true
 	runner.SetVMClientForTest(r, kbin)
 	os.MkdirAll(r.Dir, 0o700)
@@ -182,77 +287,6 @@ func TestSmokeLiveTart(t *testing.T) {
 		run.Trigger = client.Message{Seq: 1, Author: client.Author{ID: "u-owner", Handle: "brennan", Name: "Brennan"}, Body: body}
 		return run
 	}
-	check := func(n int) string {
-		return fmt.Sprintf("Run exactly this, as one Bash command, and reply with its complete output verbatim (nothing else; don't change files or tasks):\n\n"+
-			"```sh\ntart list; LEASE=$(tart-lease acquire --label smoke%d) && echo \"lease: $LEASE\" && tart clone \"$(tart-golden require)\" kolo-smoke-%d && tart list | grep -E 'Name|kolo-smoke' && tart delete kolo-smoke-%d && tart-lease release --id \"$LEASE\"; echo \"exit: $?\"\n```", n, n, n)
-	}
-
-	// Turn 1.
-	start := time.Now()
-	out1, err := r.Execute(ctx, mk("smoke-tart-1", "assignment", "claimed", "**Task:** #0001 VM check\n\n"+check(1)))
-	if err != nil {
-		t.Fatalf("run 1: %v", err)
-	}
-	t.Logf("run 1 (%s) answered:\n%s", time.Since(start).Round(time.Second), out1.Text)
-	term := running()
-	if term == nil {
-		t.Fatal("no running kolo terminal after run 1")
-	}
-	t.Logf("terminal %s: client %q, tags %v, labels %v, purpose %s, command %q, description %q", term.ID, term.Client, term.Tags, term.Labels, term.Purpose, term.Command, term.Description)
-	checkCLIRunning(t, ctx, bc, term.ID)
-	show("list", "--client", "kolo")
-	gate, bound, _ := runner.LiveVMGate(r, "ag1", "queue:r1")
-	if gate == "" {
-		t.Fatal("the live process has no Tart gateway")
-	}
-	if bound != "" {
-		t.Errorf("between turns the gateway is bound to %s", bound)
-	}
-	// Between turns: refused.
-	t.Setenv(runner.VMGateEnv, gate)
-	var bo, be bytes.Buffer
-	code := runner.VMGateClient("tart", []string{"list"}, nil, &bo, &be)
-	t.Logf("between turns, tart list through the gateway: exit %d: %s", code, strings.TrimSpace(be.String()))
-	if code == 0 {
-		t.Error("the gateway served a call between turns")
-	}
-
-	// Turn 2, same process.
-	a.SetTask(taskA, "status", "changes_requested")
-	out2, err := r.Execute(ctx, mk("smoke-tart-2", "status", "changes_requested", "**Status → changes_requested**. @dennis: run the VM check once more.\n\n"+check(2)))
-	if err != nil {
-		t.Fatalf("run 2: %v", err)
-	}
-	t.Logf("run 2 answered:\n%s", out2.Text)
-	if n := runner.LiveStarts(r); n != 1 {
-		t.Errorf("%d live processes started, want 1 (turn 2 in the same process)", n)
-	}
-	if t2 := running(); t2 == nil || t2.ID != term.ID {
-		t.Errorf("turn 2 is not in turn 1's terminal")
-	}
-	if view, err := bc.Output(ctx, term.ID, 200); err == nil {
-		t.Logf("terminal output:\n%s", view)
-	}
-	show("list", "--client", "kolo")
-	show("output", term.ID, "--lines", "40")
-	for i, o := range []string{out1.Text, out2.Text} {
-		if !strings.Contains(o, "uitest-golden") || !strings.Contains(o, fmt.Sprintf("kolo-smoke-%d", i+1)) {
-			t.Errorf("turn %d's answer lacks tart list's golden image or its clone: %q", i+1, o)
-		}
-	}
-	mu.Lock()
-	all := strings.Join(logs, "\n")
-	mu.Unlock()
-	if strings.Contains(all, "one-shot, not live") || !strings.Contains(all, "Tart VM gateway") {
-		t.Errorf("the runs were not live with a gateway")
-	}
-	runner.StopLive(r)
-	time.Sleep(2 * time.Second)
-	lease, _ := exec.Command("tart-lease", "status").CombinedOutput()
-	t.Logf("$ tart-lease status\n%s", lease)
-	if strings.Contains(string(lease), "agora-elliot-smoke") {
-		t.Errorf("a lease outlived the process")
-	}
-	list, _ := exec.Command("tart", "list").CombinedOutput()
-	t.Logf("$ tart list\n%s", list)
+	return &tartSmoke{ctx: ctx, bc: bc, a: a, r: r, root: root, proj: proj, mk: mk, running: running, show: show,
+		log: func() string { mu.Lock(); defer mu.Unlock(); return strings.Join(logs, "\n") }}
 }

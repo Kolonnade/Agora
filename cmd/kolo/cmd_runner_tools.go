@@ -277,6 +277,9 @@ func runnerTools(a *app, args []string) error {
 			a.printf("ok: %s works in the sandbox.\n", res.Tool)
 			return nil
 		}
+		if res.Problem != "" {
+			return fmt.Errorf("%s: %s", res.Tool, res.Problem)
+		}
 		return fmt.Errorf("%s failed in the sandbox: look above for a refused path (Operation not permitted), socket or host, add it with kolo runner tools add %s ..., and check again", res.Tool, res.Tool)
 	}
 	return fmt.Errorf("kolo runner tools: list, catalog, add, remove or check (kolo runner tools --help)")

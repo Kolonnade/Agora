@@ -53,6 +53,10 @@ import (
 // VMGateEnv names the gateway's address in a run's environment.
 const VMGateEnv = "KOLO_VM_GATE"
 
+// VMGateBinEnv names the folder of the gateway's client commands in a
+// run's environment (0188), so a run can call them by path.
+const VMGateBinEnv = "KOLO_VM_BIN"
+
 // The gateway's own secret for the run travels in VMGateEnv itself, as
 // ADDRESS/SECRET: the run's Agora token is kept out of the agent's shell
 // (envDrop), and Claude Code's CLAUDE_CODE_SUBPROCESS_ENV_SCRUB removes
@@ -94,6 +98,7 @@ type vmGate struct {
 	ln     net.Listener
 	token  string
 	bin    string
+	shell  string // kolo's zsh and bash startup wrappers (0188)
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -187,6 +192,10 @@ func (r *Runner) newVMGate(bin, name string) (*vmGate, error) {
 			return nil, err
 		}
 	}
+	if g.shell, err = writeVMShell(g.bin); err != nil {
+		os.RemoveAll(g.bin)
+		return nil, err
+	}
 	g.ln, err = net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		os.RemoveAll(g.bin)
@@ -279,10 +288,15 @@ func (g *vmGate) Refused() int {
 	return g.refused
 }
 
-// Env is what the run's environment gains: the gateway's address and the
-// client commands first on PATH.
+// Env is what the run's environment gains: the gateway's address, the
+// client commands first on PATH, and kolo's shell startup wrappers that
+// keep them first whatever the owner's profile does (0188).
 func (g *vmGate) Env(path string) []string {
-	return []string{VMGateEnv + "=" + g.ln.Addr().String() + "/" + g.token, "PATH=" + g.bin + string(os.PathListSeparator) + path}
+	env := []string{VMGateEnv + "=" + g.ln.Addr().String() + "/" + g.token, VMGateBinEnv + "=" + g.bin, "PATH=" + g.bin + string(os.PathListSeparator) + path}
+	if g.shell != "" {
+		env = append(env, vmShellEnv(g.shell, g.r.environ(), g.r.Home)...)
+	}
+	return env
 }
 
 // Close stops serving, stops and deletes the bound run's VMs and releases
@@ -1044,7 +1058,10 @@ var gateways = map[string]gateway{
 			"`tart exec <clone> ...`, `tart stop`/`tart delete` your clone, and `tart-lease release --id \"$LEASE\"` as soon as you are done. " +
 			"Do the build and the setup before you acquire, so you hold the slot only for the VM itself. Without a lease, clone and run are refused; " +
 			"a lease lasts at most 30 minutes; your VMs are stopped and deleted when your run ends. Share a folder you made (an export under $TMPDIR or your scratch), " +
-			"never the whole workspace: files the deny list hides are refused. A VM's own network is not limited by your sandbox.",
+			"never the whole workspace: files the deny list hides are refused. A VM's own network is not limited by your sandbox. " +
+			"These three commands are kolo's, in the folder $KOLO_VM_BIN, which is first on your PATH. If `command -v tart-golden` (or tart, tart-lease) names another path, " +
+			"such as ~/bin or /opt/homebrew/bin, a shell profile put your owner's own tool ahead of kolo's: it can't see the VMs from your sandbox, " +
+			"so it reports no golden image or no leases although they exist. Call `\"$KOLO_VM_BIN/tart-golden\"` (and the others) by path, and tell your owner to run kolo runner tools check tart.",
 	},
 }
 

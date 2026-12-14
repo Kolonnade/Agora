@@ -287,6 +287,9 @@ type ToolCheck struct {
 	Command string `json:"command"`
 	Passed  bool   `json:"passed"`
 	Output  string `json:"output"`
+	// Problem says why a gateway's commands would not be kolo's in a run
+	// (0188); "" when they are.
+	Problem string `json:"problem,omitempty"`
 }
 
 // CheckTool runs a tool's probe (or argv, when given) once in the outer
@@ -376,6 +379,18 @@ func (r *Runner) CheckTool(ctx context.Context, name string, argv []string) (*To
 	res.Passed = err == nil
 	if cctx.Err() != nil && ctx.Err() == nil {
 		res.Output += "\n(timed out after 2m)"
+	}
+	if c.Gateway == "tart" {
+		// The commands must also be kolo's where a run's CLI looks them up
+		// (0188).
+		o, problem, err := r.checkGatewayShells(ctx, tmp)
+		if err != nil {
+			return nil, err
+		}
+		res.Output = strings.TrimRight(res.Output, "\n") + "\n\n" + o
+		if problem != "" {
+			res.Passed, res.Problem = false, problem
+		}
 	}
 	return res, nil
 }
