@@ -22,6 +22,9 @@ import (
 //	blocked                   the team's lead, with the board
 //	done, cancelled           nobody, unless it was the team's last
 //	                          unfinished task: the lead, to close out
+//	done (waited on)          the owners of tasks waiting on it alone
+//	                          (continue); a task blocked on it goes back
+//	                          to claimed or open first (0191)
 //
 // The lead plans once and is woken only for exceptions (0177, leadwake.go):
 // a task blocked, changes asked twice, a coder's queue run dry while
@@ -311,7 +314,8 @@ func (s *Store) WakeLead(ctx context.Context, teamID, roomID, why string) (*Wake
 // already past open or claimed (the coder went on to it while t was under
 // review, 0176) isn't waiting, unless it is approved and waits to be
 // merged after t; and an owner whose queue run is running in the room
-// takes it up there (0175): neither is woken.
+// takes it up there (0175): neither is woken. Blocked tasks waiting on t
+// are unblockWaiting's (0191).
 func (s *Store) wakeWaiting(ctx context.Context, t Task, by string) ([]Wake, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT t.id::text, `+ownerSQL+`::text FROM tasks t
 		WHERE $1::uuid = ANY(t.waits_on) AND t.status IN ('open', 'claimed', 'approved') AND `+ownerSQL+` IS NOT NULL
@@ -342,6 +346,78 @@ func (s *Store) wakeWaiting(ctx context.Context, t Task, by string) ([]Wake, err
 			text = fmt.Sprintf("Task %q (%s), which this task builds on, is done. This task is approved: merge it following the project's workflow and set it done.", oneLine(t.Title), shortID(t.ID))
 		}
 		w, err := s.wakeAgent(ctx, k, x.owner, ReasonContinue, text)
+		if err != nil {
+			return out, err
+		}
+		if w != nil {
+			out = append(out, *w)
+		}
+	}
+	more, err := s.unblockWaiting(ctx, t, by)
+	return append(out, more...), err
+}
+
+// unblockWaiting handles the blocked tasks waiting on t, now done (0191).
+// One its coder blocked while one of its waits_on was unfinished
+// (blocked_waiting), and that waits on nothing unfinished now, goes back
+// to claimed (it has a claim) or open, with a status note naming t, and
+// its coder is woken with reason continue, also when the coder's queue
+// run is running in the room: a queue run doesn't take up a task that was
+// blocked when it looked, and the wake reaches a live process as its next
+// turn. A task blocked for another reason keeps its status; its coder is
+// told, to decide. by, who finished t, is not woken.
+func (s *Store) unblockWaiting(ctx context.Context, t Task, by string) ([]Wake, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT t.id::text, COALESCE(COALESCE(t.assignee_member_id, t.claimed_member_id)::text, ''),
+			t.claimed_member_id IS NOT NULL, t.blocked_waiting, `+waitingSQL+`
+		FROM tasks t WHERE $1::uuid = ANY(t.waits_on) AND t.status = 'blocked'`, t.ID)
+	if err != nil {
+		return nil, err
+	}
+	type blocked struct {
+		id, owner                string
+		claimed, onWait, waiting bool
+	}
+	bs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (blocked, error) {
+		var b blocked
+		err := r.Scan(&b.id, &b.owner, &b.claimed, &b.onWait, &b.waiting)
+		return b, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	done := fmt.Sprintf("%q (%s)", oneLine(t.Title), shortID(t.ID))
+	var out []Wake
+	for _, b := range bs {
+		if b.onWait && b.waiting {
+			continue // still blocked on another of its waits_on: its last one unblocks it
+		}
+		k, err := s.Task(ctx, b.id)
+		if err != nil {
+			continue
+		}
+		var text string
+		if b.onWait {
+			status := "open"
+			if b.claimed {
+				status = "claimed"
+			}
+			note := fmt.Sprintf("Unblocked: %s, which this task waited on, is done.", done)
+			if k, err = s.UpdateTask(ctx, b.id, TaskUpdate{Status: &status, StatusNote: &note}); err != nil {
+				return out, err
+			}
+			s.log().Info("unblocked", "task", k.ID, "status", status, "done", t.ID)
+			text = fmt.Sprintf("Task %s, which this task waits on, is done. This task was blocked on it and is %s again: go on with it.", done, status)
+		} else {
+			text = fmt.Sprintf("Task %s, which this task waits on, is done. This task stays blocked for its own reason", done)
+			if n := strings.TrimSpace(k.StatusNote); n != "" {
+				text += fmt.Sprintf(" (status note: %s)", oneLine(n))
+			}
+			text += ". If that is resolved now, set it back to claimed (update_task) and go on with it; if not, leave it blocked."
+		}
+		if b.owner == "" || b.owner == by {
+			continue
+		}
+		w, err := s.wakeAgent(ctx, k, b.owner, ReasonContinue, text)
 		if err != nil {
 			return out, err
 		}

@@ -509,6 +509,11 @@ func (s *Store) UpdateTask(ctx context.Context, id string, u TaskUpdate) (Task, 
 				reviewer_member_id = CASE WHEN $10::text IS NULL THEN reviewer_member_id ELSE NULLIF($10, '')::uuid END,
 				reviewers = COALESCE($11::uuid[], reviewers),
 				waits_on = COALESCE($12::uuid[], waits_on),
+				blocked_waiting = CASE
+					WHEN COALESCE($2, status) <> 'blocked' THEN false
+					WHEN $2 = 'blocked' AND status <> 'blocked' THEN
+						EXISTS (SELECT 1 FROM tasks bw WHERE bw.id = ANY(COALESCE($12::uuid[], tasks.waits_on)) AND bw.status NOT IN ('done', 'cancelled'))
+					ELSE blocked_waiting END,
 				rest_wakes = CASE WHEN $2::text IS NOT NULL AND $2 <> status THEN 0 ELSE rest_wakes END,
 				claimed_member_id = CASE WHEN $2 = 'open' THEN NULL ELSE claimed_member_id END,
 				claimed_key_id = CASE WHEN $2 = 'open' THEN NULL ELSE claimed_key_id END,

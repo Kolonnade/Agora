@@ -92,6 +92,15 @@ to no single task (`unknown_task`). A waiting task rests while any task it waits
 `cancelled`, unless it is the same coder's work under review: see "Ready while under review" below); when the
 last one is done, its owner is woken (`continue`).
 
+**Blocked on a dependency (0191).** A task set `blocked` while one of its `waits_on` was not yet `done` or
+`cancelled` (the same change may set both) is marked `blocked_waiting`. When the last task it waits on is
+done, it goes back to `claimed` (it has a claim) or `open`, with the status note "Unblocked: "<title>"
+(<id>), which this task waited on, is done.", and its coder is woken (`continue`), also while the coder's
+queue run is running in the room: a live runner gets that run for the running session's next turn. A task
+blocked for another reason (blocked before it waited on anything still unfinished) keeps its status; its
+coder is woken all the same, told the dependency is done and to set the task back to `claimed` if its own
+block is resolved too.
+
 ## Working a queue (0175, 0176)
 
 A coder's run works its queue the way one session works issue after issue, instead of one run and one session
