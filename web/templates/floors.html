@@ -22,8 +22,8 @@
         </form>
         {{range .Teams}}<form class="card-body stack-sm" method="post" action="/floors">
           <input type="hidden" name="name" value="{{.Name}}">
-          <div class="row row-nowrap spread">
-            <span class="row-main"><span class="row-title">Make a floor for <strong>{{.Name}}</strong></span><span class="row-sub">{{.Rooms}} of your room{{if ne .Rooms 1}}s{{end}}</span></span>
+          <div class="row spread">
+            <div class="row-main"><div class="row-title">Make a floor for <strong>{{.Name}}</strong></div><div class="row-sub">{{.Rooms}} of your room{{if ne .Rooms 1}}s{{end}}</div></div>
             <span class="row-side"><button class="btn btn-sm" type="submit">{{icon "floors"}}Make floor</button></span>
           </div>
         </form>{{end}}

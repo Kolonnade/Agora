@@ -1477,6 +1477,11 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 
   .rows > li { flex-wrap: wrap; }
   .row-side { flex: 0 0 100%; justify-content: flex-end; margin: var(--space-2) 0 0; }
+  /* With a 0 basis, a row without an avatar fit .row-main (0) and the
+     full-width .row-side on one line, leaving the text no width: it ran
+     down the page a letter at a time (0194, 0195). A 50% basis still
+     keeps .row-main beside an avatar and sends .row-side to its own line. */
+  .row-main { flex-basis: 50%; }
 
   /* .table-stack: each row becomes a labelled block. Cells need data-label. */
   .table-stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
