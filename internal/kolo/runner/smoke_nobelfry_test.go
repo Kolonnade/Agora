@@ -26,6 +26,24 @@ func TestSmokeLiveNoBelfry(t *testing.T) {
 	if os.Getenv("AGORA_RUNNER_SMOKE") != "1" {
 		t.Skip("set AGORA_RUNNER_SMOKE=1 to run the real CLI")
 	}
+	smokeMissingBelfry(t, false)
+}
+
+// TestSmokeLiveBelfryMoved (0196, the actual cause): the runner holds
+// Belfry's old socket, gone since Belfry.app moved it; this Mac's real
+// Belfry answers at the new one. The run looks for Belfry again and runs
+// in its terminal. It needs Belfry: AGORA_BELFRY_SMOKE=1 too.
+func TestSmokeLiveBelfryMoved(t *testing.T) {
+	if os.Getenv("AGORA_RUNNER_SMOKE") != "1" || os.Getenv("AGORA_BELFRY_SMOKE") != "1" {
+		t.Skip("set AGORA_RUNNER_SMOKE=1 and AGORA_BELFRY_SMOKE=1 to run the real CLI in a real Belfry")
+	}
+	if _, _, err := belfry.Find(context.Background(), belfry.Candidates()); err != nil {
+		t.Skip(err.Error())
+	}
+	smokeMissingBelfry(t, true)
+}
+
+func smokeMissingBelfry(t *testing.T, moved bool) {
 	ctx := context.Background()
 	d := &runner.Detector{}
 	if d.Bin(runner.Claude) == "" {
@@ -69,6 +87,12 @@ func TestSmokeLiveNoBelfry(t *testing.T) {
 	gone := filepath.Join(root, "belfry", "run", "belfry.sock") // never created
 	m := &runtimehost.Manager{Dir: filepath.Join(root, "h"), Exe: os.Args[0], Args: []string{}, Env: []string{liveHostEnv + "=1"}, Logf: logf,
 		Belfry: belfry.New(gone)}
+	if moved {
+		m.Find = func(ctx context.Context) (*belfry.Client, string, error) {
+			c, _, err := belfry.Find(ctx, belfry.Candidates())
+			return c, "", err
+		}
+	}
 	r := &runner.Runner{
 		Client: client.New(a.URL(), runner.RunnerKeyForTest), Name: "smoke", Dir: filepath.Join(root, "runner"), Version: "test",
 		Detector: d, Timeout: 10 * time.Minute, HeartbeatEvery: time.Hour, Outer: mech, Home: home, Workspace: filepath.Join(root, "ws"),
@@ -83,6 +107,9 @@ func TestSmokeLiveNoBelfry(t *testing.T) {
 
 	run := runner.SampleRunForTest()
 	run.ID, run.Reason = "smoke-nobelfry-1", "assignment"
+	if moved {
+		run.ID = "smoke-belfrymoved-1"
+	}
 	run.Agent.Runtime, run.Agent.Model, run.Agent.Access = runner.Claude, "haiku", runner.AccessWorkspace
 	run.Agent.Owner = runner.Person{ID: "u-owner", Handle: "brennan"}
 	run.Agent.Instructions = "You are Elliot, a coder. Be brief."
@@ -93,6 +120,18 @@ func TestSmokeLiveNoBelfry(t *testing.T) {
 	run.ThreadID = &thread
 	run.Context = nil
 	run.Trigger = client.Message{Seq: 1, Author: client.Author{ID: "u-owner", Handle: "brennan", Name: "Brennan"}, Body: "**Task:** #0001 Add alpha.txt", Via: &client.Via{Label: "task status"}}
+	// The kolo terminals before the run: the new one is the run's.
+	kolo := func() map[string]bool {
+		out := map[string]bool{}
+		if bc, _, err := belfry.Find(ctx, belfry.Candidates()); err == nil {
+			ts, _ := bc.Terminals(ctx, "kolo", nil, []string{"agora"})
+			for _, x := range ts {
+				out[x.ID] = true
+			}
+		}
+		return out
+	}
+	before := kolo()
 	start := time.Now()
 	out, err := r.Execute(ctx, run)
 	if err != nil {
@@ -107,7 +146,27 @@ func TestSmokeLiveNoBelfry(t *testing.T) {
 			n++
 		}
 	}
-	if n != 1 {
+	found := 0
+	for _, l := range logs {
+		if strings.Contains(l, "Belfry found at") {
+			found++
+		}
+	}
+	if moved {
+		var term string
+		for id := range kolo() {
+			if !before[id] {
+				term = id
+			}
+		}
+		if n != 0 || found != 1 || term == "" {
+			t.Errorf("moved: %d down lines, %d found lines, terminal %q; want 0, 1, a terminal", n, found, term)
+		}
+		if term != "" {
+			bc, _, _ := belfry.Find(ctx, belfry.Candidates())
+			t.Cleanup(func() { _ = bc.Close(ctx, term); time.Sleep(time.Second); _ = bc.Forget(ctx, term) })
+		}
+	} else if n != 1 {
 		t.Errorf("%d \"Belfry isn't running\" lines, want 1", n)
 	}
 	if _, err := os.Stat(filepath.Join(proj, "alpha.txt")); err != nil {

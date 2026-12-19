@@ -52,11 +52,50 @@ type Manager struct {
 	Belfry      *belfry.Client
 	WatchOrigin string
 
+	// Find, when set, looks for Belfry again (0196): when its socket stops
+	// answering (Belfry quit, or moved its socket), and at most once a
+	// minute while there is none. It returns the client and its web UI
+	// origin.
+	Find func(ctx context.Context) (*belfry.Client, string, error)
+
 	// noBelfry is set while Belfry can't be reached (0196): hosts run as
 	// the runner's children until a create reaches it again. Each change
 	// is logged once.
 	mu       sync.Mutex
 	noBelfry bool
+	lastFind time.Time
+}
+
+// belfryNow is the Belfry to use and its web origin (nil for none).
+func (m *Manager) belfryNow() (*belfry.Client, string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.Belfry, m.WatchOrigin
+}
+
+// refind looks for Belfry again, at most once a minute unless now is set
+// (a socket that just stopped answering). It reports a Belfry other than
+// was (nil for none), which it now uses.
+func (m *Manager) refind(ctx context.Context, was *belfry.Client, now bool) (*belfry.Client, string, bool) {
+	if m.Find == nil || m.InProcess {
+		return nil, "", false
+	}
+	m.mu.Lock()
+	if !now && time.Since(m.lastFind) < time.Minute {
+		m.mu.Unlock()
+		return nil, "", false
+	}
+	m.lastFind = time.Now()
+	m.mu.Unlock()
+	c, origin, err := m.Find(ctx)
+	if err != nil || c == nil || was != nil && c.Socket == was.Socket {
+		return nil, "", false
+	}
+	m.mu.Lock()
+	m.Belfry, m.WatchOrigin = c, origin
+	m.mu.Unlock()
+	m.logf("live runtimes: Belfry found at %s; hosts run in its terminals", c.Socket)
+	return c, origin, true
 }
 
 // belfryDown records whether Belfry was reachable on the last try, and
@@ -127,8 +166,19 @@ func (m *Manager) Open(ctx context.Context, spec runner.LiveSpec) (runner.LiveHo
 	var wait func()
 	var term *terminal
 	alive := func() bool { return true }
-	if m.Belfry != nil && !m.InProcess {
-		t, err := m.openTerminal(ctx, spec, sock)
+	bc, origin := m.belfryNow()
+	if bc == nil {
+		// None at startup, or none the last time: Belfry may be up now.
+		bc, origin, _ = m.refind(ctx, nil, false)
+	}
+	if bc != nil && !m.InProcess {
+		t, err := m.openTerminal(ctx, spec, sock, bc, origin)
+		if belfry.IsUnreachable(err) {
+			// Its socket is gone: Belfry quit, or moved the socket.
+			if nc, norigin, ok := m.refind(ctx, bc, true); ok {
+				t, err = m.openTerminal(ctx, spec, sock, nc, norigin)
+			}
+		}
 		switch {
 		case err == nil:
 			m.belfryDown(false, nil)

@@ -353,3 +353,48 @@ func TestIsUnreachable(t *testing.T) {
 		t.Error("a refusal or other error counted as unreachable")
 	}
 }
+
+// TestBelfryMovedSocket (0196, the actual cause): the runner found Belfry
+// at its old socket (Belfry/run), and Belfry.app later moved it to
+// co.sstools.Belfry/run. The next host looks for Belfry again, finds it
+// at the new socket and runs in its terminal; nothing fails. A runner
+// that found no Belfry at startup picks it up once it is there.
+func TestBelfryMovedSocket(t *testing.T) {
+	f := belfrytest.New(t)
+	m := belfryManager(t, f)
+	m.Belfry = belfry.New(f.Socket + ".old")
+	var logs []string
+	m.Logf = func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }
+	finds := 0
+	m.Find = func(context.Context) (*belfry.Client, string, error) {
+		finds++
+		return belfry.New(f.Socket), f.Origin, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	h, err := m.Open(ctx, belfrySpec(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Stop(ctx)
+	if lt, ok := h.(runner.LiveTerminal); !ok || lt.TerminalID() == "" || f.Creates() != 1 {
+		t.Fatalf("not in a terminal at the new socket (creates %d)", f.Creates())
+	}
+	if finds != 1 || !slices.ContainsFunc(logs, func(l string) bool { return strings.Contains(l, "Belfry found at "+f.Socket) }) ||
+		slices.ContainsFunc(logs, func(l string) bool { return strings.Contains(l, "isn't running") }) {
+		t.Errorf("finds %d, logs %q", finds, logs)
+	}
+
+	// No Belfry at startup: found on a later open.
+	m2 := belfryManager(t, f)
+	m2.Belfry = nil
+	m2.Find = func(context.Context) (*belfry.Client, string, error) { return belfry.New(f.Socket), f.Origin, nil }
+	h2, err := m2.Open(ctx, testSpec(t, "ag2/queue:r1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h2.Stop(ctx)
+	if lt, ok := h2.(runner.LiveTerminal); !ok || lt.TerminalID() == "" {
+		t.Error("a Belfry that appeared after startup was not used")
+	}
+}

@@ -89,8 +89,7 @@ func (m *Manager) createRequest(spec runner.LiveSpec, exe string, args []string,
 
 // openTerminal creates the host's terminal and waits for its socket. A
 // refusal for a limit comes back as *runner.LiveLimitError (0180).
-func (m *Manager) openTerminal(ctx context.Context, spec runner.LiveSpec, sock string) (*terminal, error) {
-	c := m.Belfry
+func (m *Manager) openTerminal(ctx context.Context, spec runner.LiveSpec, sock string, c *belfry.Client, origin string) (*terminal, error) {
 	// Pre-check: Belfry's usage for kolo. A create that would be refused
 	// is not sent (it would only spend the create rate).
 	uctx, ucancel := context.WithTimeout(ctx, 10*time.Second)
@@ -130,7 +129,7 @@ func (m *Manager) openTerminal(ctx context.Context, spec runner.LiveSpec, sock s
 		}
 		return nil, fmt.Errorf("creating a Belfry terminal for kolo runtime-host: %w", err)
 	}
-	t := &terminal{c: c, id: created.ID, secret: created.Secrets.Control, watch: belfry.WatchURL(m.WatchOrigin, created.ID), desc: created.Description}
+	t := &terminal{c: c, id: created.ID, secret: created.Secrets.Control, watch: belfry.WatchURL(origin, created.ID), desc: created.Description}
 	m.logf("runtime host %s: Belfry terminal %s", hashName(spec.Key), t.id)
 	// Wait for the host's socket; a host that exits first failed to start.
 	deadline := time.Now().Add(15 * time.Second)
