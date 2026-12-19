@@ -1665,6 +1665,28 @@ try {
   } finally {
     for (const c of seed.cookies) await send('Network.setCookie', { name: c.name, value: c.value, url: BASE });
   }
+
+  // ---- Teams and Floors rows on a phone (0194, 0195) -------------------------
+  // A row without an avatar had its text squeezed to one character wide
+  // beside the full-width side column.
+  console.log('phone: team rows and the Floors page\'s team offer show their text on readable lines');
+  const tm = await ev(`fetch('/api/v1/teams', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Phone rows team', room: ${JSON.stringify(SHARE.slug)} }) }).then(r => r.status)`);
+  check(tm === 201 || tm === 200, 'phone: made a team linked to a room', tm);
+  const rowFit = (sel) => ev(`(() => {
+    const rows = [...document.querySelectorAll(${JSON.stringify(sel)})].filter(e => e.getClientRects().length > 0);
+    return { n: rows.length, widths: rows.map(e => Math.round(e.getBoundingClientRect().width)),
+      tall: rows.map(e => Math.round(e.getBoundingClientRect().height)), scrollWidth: document.documentElement.scrollWidth };
+  })()`);
+  await go('/teams');
+  let tr = await rowFit('.rows > li > .row-main');
+  check(tr.n > 0 && tr.widths.every(w => w > W * 0.6) && tr.tall.every(h => h < 120) && tr.scrollWidth <= W, 'phone: each team row\'s text is most of the screen wide', tr);
+  await shot('phone-teams');
+  await go('/floors');
+  tr = await rowFit('form[action="/floors"] .row-main');
+  check(tr.n > 0 && tr.widths.every(w => w > W * 0.6) && tr.tall.every(h => h < 120) && tr.scrollWidth <= W, 'phone: the Floors page\'s Make a floor rows are readable', tr);
+  tr = await rowFit('.floor-card .rows > li > .row-main');
+  check(tr.widths.every(w => w > W * 0.4) && tr.scrollWidth <= W, 'phone: room rows on the Floors page keep their names readable', tr);
+  await shot('phone-floors');
 } catch (e) {
   failures++;
   console.log('  FAIL ' + (e && e.message || e));
