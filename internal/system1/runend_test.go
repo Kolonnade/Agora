@@ -100,6 +100,11 @@ func TestDecideRunEnd(t *testing.T) {
 		{"laya cap", with(func(e *RunEnd) { e.Continues = 6 }), &fixedAsk{choice: NextContinue, p: 0.9}, EndWakeLead, ByLimit, false, true},
 		{"two errors", with(func(e *RunEnd) { e.End, e.Errors = EndError, 2 }), &fixedAsk{choice: NextContinue, p: 0.9}, EndWakeLead, ByLimit, false, true},
 		{"one error", with(func(e *RunEnd) { e.End, e.Errors = EndError, 1 }), &fixedAsk{choice: NextContinue, p: 0.9}, NextContinue, ByLaya, false, true},
+		// A run that could not start wakes the lead with the error, no retry (0196).
+		{"could not start", with(func(e *RunEnd) {
+			e.End, e.Errors, e.Error = EndError, 1, "could not start: starting the live claude runtime: creating a Belfry terminal: dial unix belfry.sock: no such file or directory"
+		}), &fixedAsk{choice: NextContinue, p: 0.9}, EndWakeLead, ByRule, false, false},
+		{"could not start, old kolo", with(func(e *RunEnd) { e.End, e.Errors, e.Error = EndError, 1, "starting the live codex runtime: boom" }), nil, EndWakeLead, ByRule, false, false},
 	} {
 		var ask Asker
 		if c.ask != nil {
@@ -220,4 +225,21 @@ func TestRunEndEval(t *testing.T) {
 		}
 	}
 	t.Logf("run end: %d/%d", ok, n)
+}
+
+// TestStartFailureWhy (0196): the lead's reason carries the runner's error.
+func TestStartFailureWhy(t *testing.T) {
+	err := "could not start: starting the live claude runtime: creating a Belfry terminal for kolo runtime-host: dial unix /x/belfry.sock: connect: no such file or directory"
+	d := DecideRunEnd(context.Background(), nil, RunEnd{End: EndError, Errors: 1, Error: err}, RunEndSettings{})
+	if !strings.Contains(d.Why, "belfry.sock: connect: no such file or directory") || strings.Contains(d.Why, "could not start: starting") ||
+		!strings.Contains(d.Why, "not the task") {
+		t.Errorf("why %q", d.Why)
+	}
+	if StartFailure("the turn failed") || StartFailure("") || !StartFailure(" could not start: x") {
+		t.Error("StartFailure")
+	}
+	d = DecideRunEnd(context.Background(), &fixedAsk{choice: NextContinue, p: 0.9}, RunEnd{End: EndError, Errors: 2, Error: "claude exited 1: rate limited"}, RunEndSettings{})
+	if !strings.Contains(d.Why, "claude exited 1: rate limited") {
+		t.Errorf("two errors: why %q lacks the error", d.Why)
+	}
 }

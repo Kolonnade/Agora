@@ -76,6 +76,18 @@ func (a *API) runEnded(ctx context.Context, run store.Run) {
 		a.ruleRunEnd(ctx, run, *task, f)
 		return
 	}
+	if !f.Pending && !(f.StartStatus != "" && f.StartStatus != task.Status) && a.startFailed(ctx, run, *task, f) {
+		why := system1.StartFailureWhy(run.Error)
+		d := system1.RunEndDecision{Action: system1.NextBlocked, By: system1.ByRule, P: -1, Why: "the run could not start on its runner"}
+		if _, err := a.st.RecordRunEnd(ctx, run.ID, d.Action, d.Why, d.By); err != nil {
+			a.log.Warn("run end: record", "run", run.ID, "err", err)
+		}
+		// On a pipeline team the lead hears it from the run end, with the
+		// runner's error.
+		x := runEnd{a: a, run: run, task: *task, root: root, f: f, d: d}
+		x.wakeLead(ctx, "blocked: "+inertText(why), false)
+		return
+	}
 	if !f.Worker {
 		return // another agent's run in the task's thread (a reviewer, the lead)
 	}
@@ -432,6 +444,8 @@ func (a *API) ruleRunEnd(ctx context.Context, run store.Run, t store.Task, f sto
 	case changed:
 	case f.Pending:
 		decide(system1.EndNone, "another run of it on this task is already queued", system1.ByStatus)
+	case a.startFailed(ctx, run, t, f):
+		decide(system1.NextBlocked, "the run could not start on its runner", system1.ByRule)
 	case f.Worker:
 		a.workerStep(ctx, run, t, f, decide)
 	}
@@ -555,6 +569,28 @@ func (a *API) workerStep(ctx context.Context, run store.Run, t store.Task, f sto
 		a.statusChanged(ctx, t, cur, run.AgentID)
 		decide(system1.NextBlocked, "the agent's next step: "+step.String(), system1.ByAgent)
 	}
+}
+
+// startFailed handles a run of the task's owner (its claimer, or its
+// assignee before a claim) that could not start on its runner (0196): the
+// agent never began, so a retry or another wake fails the same way, once
+// more in the thread. The task is blocked with the runner's error as its
+// status note, and its people and lead are told, once. It reports
+// whether it was such a run.
+func (a *API) startFailed(ctx context.Context, run store.Run, t store.Task, f store.RunEndFacts) bool {
+	if store.RunEndKind(run.Status, run.Error) != system1.EndError || !system1.StartFailure(run.Error) {
+		return false
+	}
+	owner := f.Worker
+	if !owner && t.ClaimedBy == nil && t.Assignee != nil {
+		h, _, _ := strings.Cut(strings.TrimPrefix(*t.Assignee, "@"), "/")
+		owner = h == strings.TrimPrefix(run.AgentHandle, "@")
+	}
+	if !owner || t.Status == "blocked" {
+		return false
+	}
+	a.blockByRule(ctx, t, system1.StartFailureWhy(run.Error))
+	return true
 }
 
 // blockByRule sets task t blocked with why as its status note: its

@@ -484,3 +484,8 @@ func (r *Run) setOnUntrusted(f func()) {
 		f()
 	}
 }
+
+// CouldNotStart begins the error of a run its runner could not start
+// (0196): the agent never began. The server reads it (system1.StartFailure)
+// to tell the lead the runner's error instead of retrying the run.
+const CouldNotStart = "could not start: "

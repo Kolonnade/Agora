@@ -958,7 +958,7 @@ func (r *Runner) openLive(ctx context.Context, a *liveArgs, key string, prompt P
 		m.Close()
 		vm.Close()
 		os.RemoveAll(stateDir)
-		return nil, fmt.Errorf("starting the live %s runtime: %w", rt, err)
+		return nil, fmt.Errorf("%sstarting the live %s runtime: %w", CouldNotStart, rt, err)
 	}
 	p := &liveProc{pool: r.live, key: key, agentID: run.Agent.ID, room: orStr(run.Room.ID, run.Room.Slug), rt: rt, fp: a.fp, loose: looseFingerprint(run),
 		profile: run.Agent.ActiveProfileID, sysHash: sysHash, host: host, mcp: m, vm: vm, ws: a.ws, stateDir: stateDir, started: time.Now(),

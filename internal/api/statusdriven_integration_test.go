@@ -443,6 +443,22 @@ func TestRestingRule(t *testing.T) {
 	x.finish(t, x.want(t, "gideon", "queue"))
 	x.wantQueued(t, "after the failures")
 
+	// A run that could not start (0196) is not retried: the task is
+	// blocked with the runner's error as its note, and the lead is woken.
+	k6 := newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": "No Belfry", "assignee": "@james"})
+	jm = x.want(t, "james", "assignment")
+	x.finishWith(t, jm, map[string]any{"status": "failed",
+		"error": "could not start: starting the live claude runtime: creating a Belfry terminal for kolo runtime-host: dial unix /x/belfry.sock: connect: no such file or directory"})
+	if a, by, why := x.decision(t, jm.Run.ID); a != "blocked" || by != "rule" || !strings.Contains(why, "could not start") {
+		t.Fatalf("start failure: %s by %s: %s", a, by, why)
+	}
+	if got := x.task(t, k6.ID); got.Status != "blocked" || !strings.Contains(got.StatusNote, "belfry.sock: connect: no such file or directory") ||
+		!strings.Contains(got.StatusNote, "not the task") {
+		t.Fatalf("task after a start failure: %s %q", got.Status, got.StatusNote)
+	}
+	x.finish(t, x.want(t, "gideon", "queue"))
+	x.wantQueued(t, "after the start failure: no retry")
+
 	// The sweep: an assigned task whose wake was lost is woken within a
 	// minute; done and blocked tasks never are.
 	k4 := newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": "Lost wake", "assignee": "@dennis"})

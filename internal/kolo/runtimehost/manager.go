@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -50,6 +51,27 @@ type Manager struct {
 	// for watch links ("" for none).
 	Belfry      *belfry.Client
 	WatchOrigin string
+
+	// noBelfry is set while Belfry can't be reached (0196): hosts run as
+	// the runner's children until a create reaches it again. Each change
+	// is logged once.
+	mu       sync.Mutex
+	noBelfry bool
+}
+
+// belfryDown records whether Belfry was reachable on the last try, and
+// logs the change in one line.
+func (m *Manager) belfryDown(down bool, err error) {
+	m.mu.Lock()
+	was := m.noBelfry
+	m.noBelfry = down
+	m.mu.Unlock()
+	switch {
+	case down && !was:
+		m.logf("live runtimes: Belfry isn't running (%v); hosts run as the runner's children, without watch links, until it is back", err)
+	case !down && was:
+		m.logf("live runtimes: Belfry is back; hosts run in Belfry terminals again")
+	}
 }
 
 func (m *Manager) logf(format string, args ...any) {
@@ -96,13 +118,6 @@ func (m *Manager) Open(ctx context.Context, spec runner.LiveSpec) (runner.LiveHo
 		return nil, fmt.Errorf("runtime host: socket path %s is too long for a Unix socket", sock)
 	}
 	var view *os.File
-	if m.Belfry == nil || m.InProcess {
-		v, err := os.OpenFile(filepath.Join(m.Dir, name+".log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-		if err != nil {
-			return nil, err
-		}
-		view = v
-	}
 	cleanup := func() {
 		if view != nil {
 			view.Close()
@@ -114,12 +129,29 @@ func (m *Manager) Open(ctx context.Context, spec runner.LiveSpec) (runner.LiveHo
 	alive := func() bool { return true }
 	if m.Belfry != nil && !m.InProcess {
 		t, err := m.openTerminal(ctx, spec, sock)
-		if err != nil {
+		switch {
+		case err == nil:
+			m.belfryDown(false, nil)
+			term = t
+			wait = t.wait
+		case belfry.IsUnreachable(err):
+			// Belfry quit or isn't running (0196): the host runs as the
+			// runner's child instead of failing the run.
+			m.belfryDown(true, err)
+		default:
 			cleanup()
 			return nil, err
 		}
-		term = t
-		wait = t.wait
+	}
+	if term == nil {
+		v, err := os.OpenFile(filepath.Join(m.Dir, name+".log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		if err != nil {
+			return nil, err
+		}
+		view = v
+	}
+	if term != nil {
+		// In its Belfry terminal.
 	} else if m.InProcess {
 		ln, err := listen(sock)
 		if err != nil {

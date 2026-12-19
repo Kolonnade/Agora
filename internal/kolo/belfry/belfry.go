@@ -24,6 +24,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -328,6 +329,22 @@ func (e *StatusError) Error() string { return fmt.Sprintf("belfry: %d %s", e.Sta
 func IsNotFound(err error) bool {
 	var se *StatusError
 	return errors.As(err, &se) && se.Status == http.StatusNotFound
+}
+
+// IsUnreachable reports an error from not reaching Belfry's socket at
+// all (0196): Belfry isn't running (the socket is gone) or nothing
+// listens on it. It is not a refusal from a running Belfry.
+func IsUnreachable(err error) bool {
+	if err == nil {
+		return false
+	}
+	var se *StatusError
+	if errors.As(err, &se) {
+		return false
+	}
+	var oe *net.OpError
+	return errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) ||
+		errors.As(err, &oe) && oe.Op == "dial"
 }
 
 // IsConflict reports a 409 (not permitted, or the terminal has exited).

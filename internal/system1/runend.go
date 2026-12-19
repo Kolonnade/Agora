@@ -208,9 +208,41 @@ func DecideRunEnd(ctx context.Context, ask Asker, e RunEnd, set RunEndSettings) 
 	return limitRunEnd(e, d)
 }
 
+// CouldNotStart begins a run's error when its runner could not start it
+// (0196): the agent never began, so the task is not at fault and a retry
+// fails the same way until the runner's machine is fixed. kolo writes it
+// (runner.CouldNotStart); a kolo from before it wrote "starting the live
+// <runtime> runtime: …" alone.
+const CouldNotStart = "could not start: "
+
+// StartFailure reports a run error from before its agent began.
+func StartFailure(errText string) bool {
+	e := strings.TrimSpace(errText)
+	return strings.HasPrefix(e, CouldNotStart) || strings.HasPrefix(e, "starting the live ")
+}
+
+// StartFailureWhy is the reason given for a run that could not start,
+// with the runner's error (up to 400 bytes): what the lead and the task's
+// status note say.
+func StartFailureWhy(errText string) string {
+	e := strings.TrimPrefix(strings.Join(strings.Fields(errText), " "), CouldNotStart)
+	if len(e) > 400 {
+		cut := 400
+		for cut > 0 && !utf8Start(e[cut]) {
+			cut--
+		}
+		e = e[:cut] + "…"
+	}
+	return "the run could not start on its runner, so the agent never began the task (the runner's machine, not the task; a retry fails the same way until it is fixed): " + e
+}
+
 // RuleRunEnd is code's decision: the explicit step, or what the task's
 // status says. unclear is why Laya must be asked ("" when code decided).
 func RuleRunEnd(e RunEnd) (d RunEndDecision, unclear string) {
+	if e.End == EndError && StartFailure(e.Error) {
+		// No retry (0196): the lead hears what failed, once.
+		return RunEndDecision{Action: EndWakeLead, By: ByRule, P: -1, Why: StartFailureWhy(e.Error)}, ""
+	}
 	raw := strings.TrimSpace(e.Next)
 	if raw == "" {
 		raw = FinalNext(e.Final)
@@ -329,6 +361,9 @@ func limitRunEnd(e RunEnd, d RunEndDecision) RunEndDecision {
 	switch {
 	case e.Errors >= 2:
 		d.Action, d.By, d.Why = EndWakeLead, ByLimit, fmt.Sprintf("the run failed %d times in a row on this task", e.Errors)
+		if e.Error != "" {
+			d.Why += "; the last error: " + short(e.Error)
+		}
 	case e.Continues >= limit:
 		d.Action, d.By, d.Why = EndWakeLead, ByLimit, fmt.Sprintf("%d automatic continues in a row on this task (the team allows %d)", e.Continues, limit)
 	}

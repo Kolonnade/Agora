@@ -392,3 +392,43 @@ func TestRosterCreatesTheTeam(t *testing.T) {
 		t.Fatalf("second roster: %d %v", r.Status, r.Map(t))
 	}
 }
+
+// A coder's run that could not start on its runner (0196), on a pipeline
+// team, before it claimed the task: no retry and no second failure post;
+// the task is blocked with the runner's error as its note, and the lead
+// is woken once.
+func TestPipelineStartFailure(t *testing.T) {
+	x := newPipeEnv(t)
+	task := newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": "Rows on iPhone", "assignee": "@elliot"})
+	_, c := x.agentRun(t, "elliot", task)
+	errText := "could not start: starting the live claude runtime: creating a Belfry terminal for kolo runtime-host: dial unix /x/belfry.sock: connect: no such file or directory"
+	x.runner.Do("POST", "/api/v1/runner/runs/"+c.Run.ID+"/finish", map[string]any{"status": "failed", "error": errText}).Expect(t, http.StatusOK)
+	delete(x.open, "elliot")
+	got := x.task(t, task.ID)
+	if got.Status != "blocked" || !strings.Contains(got.StatusNote, "belfry.sock: connect: no such file or directory") {
+		t.Fatalf("task %s %q", got.Status, got.StatusNote)
+	}
+	var queued []string
+	rows, err := x.e.Pool.Query(context.Background(), `SELECT m.handle FROM agent_runs r JOIN members m ON m.id = r.agent_id WHERE r.status = 'queued'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var h string
+		rows.Scan(&h)
+		queued = append(queued, h)
+	}
+	rows.Close()
+	if !slices.Equal(queued, []string{"paige"}) {
+		t.Fatalf("queued %q: want the lead only, no retry for elliot", queued)
+	}
+	m := x.lastInThread(t, task)
+	if !strings.Contains(m.Body, "@paige") || !strings.Contains(m.Body, "belfry.sock: connect: no such file or directory") {
+		t.Fatalf("the lead's wake lacks the error: %s", m.Body)
+	}
+	var fails int
+	x.e.Pool.QueryRow(context.Background(), `SELECT count(*) FROM agent_runs WHERE status = 'failed'`).Scan(&fails)
+	if fails != 1 {
+		t.Fatalf("%d failed runs, want 1", fails)
+	}
+}

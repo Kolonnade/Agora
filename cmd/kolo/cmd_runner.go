@@ -125,7 +125,11 @@ once with the session saved: the run ends cancelled, the next one resumes.
 Within Belfry's terminal limits, a refusal stops the least recently used
 idle process and tries again; when all are working the run waits. The
 agent's page lists where it is warm, with Stop. --belfry off, or no
-Belfry, runs each process as the runner's child.
+Belfry, runs each process as the runner's child. So does a Belfry that
+quit after the runner started (0196): its processes start as the
+runner's children, without watch links, until it is back; the runner
+logs each change in one line, and kolo doctor warns "Belfry not
+running".
 
 Time. An agent is told it has --budget (default 60m; --agent-budget
 elliot=20m for one agent, e.g. a chat agent) for a run, and to call

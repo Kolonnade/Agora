@@ -105,6 +105,8 @@ func (m *Manager) openTerminal(ctx context.Context, spec runner.LiveSpec, sock s
 		}
 	} else if ctx.Err() != nil {
 		return nil, ctx.Err()
+	} else if belfry.IsUnreachable(err) {
+		return nil, fmt.Errorf("reaching Belfry at %s: %w", c.Socket, err)
 	} else {
 		m.logf("runtime host: reading Belfry's usage: %v", err)
 	}

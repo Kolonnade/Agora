@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/gitstatus"
+	"github.com/Kolonnade/Agora/internal/kolo/belfry"
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/kolo/config"
 	"github.com/Kolonnade/Agora/internal/kolo/daemon"
@@ -115,7 +116,9 @@ type doctorDeps struct {
 	sessionEnv func(pid int) ([]string, error)
 	check      func(ctx context.Context, hc *http.Client, base string) (*update.Status, error)
 	home       func() (string, error)
-	timeout    time.Duration
+	// belfry finds this Mac's Belfry (socket "" for the usual places).
+	belfry  func(ctx context.Context, socket string) error
+	timeout time.Duration
 }
 
 var doctorEnv = doctorDeps{
@@ -133,7 +136,15 @@ var doctorEnv = doctorDeps{
 	sessionEnv: procSessionEnv,
 	check:      update.Check,
 	home:       os.UserHomeDir,
-	timeout:    15 * time.Second,
+	belfry: func(ctx context.Context, socket string) error {
+		cands := belfry.Candidates()
+		if socket != "" {
+			cands = []string{socket}
+		}
+		_, _, err := belfry.Find(ctx, cands)
+		return err
+	},
+	timeout: 15 * time.Second,
 }
 
 // errDoctorFailed makes kolo doctor exit 1.
@@ -420,6 +431,7 @@ func (d *doctorRun) checkRunner(f *flags) []runner.ParentStatus {
 				"kolo runner reload (runs in progress keep going)", false)
 		}
 		d.checkSavedApplied(subj, p.Profile, active)
+		d.checkBelfry(subj, active.Flags)
 	}
 	var clis []string
 	for _, c := range runner.AllRuntimes {
@@ -434,6 +446,30 @@ func (d *doctorRun) checkRunner(f *flags) []runner.ParentStatus {
 		d.add("clis", "", statusOK, strings.Join(clis, ", ")+"; each must be signed in as this user", "", false)
 	}
 	return ps
+}
+
+// checkBelfry warns when the runner has live runtimes on, with Belfry
+// terminals (--belfry auto, the default, on a Mac), and Belfry isn't
+// running (0196): its live processes then run as the runner's children,
+// without watch links, until Belfry is back.
+func (d *doctorRun) checkBelfry(subj string, flags map[string][]string) {
+	on := func(n string) string {
+		if v := flags[n]; len(v) > 0 {
+			return v[len(v)-1]
+		}
+		return ""
+	}
+	if on("live-runtimes") != "true" || on("belfry") == "off" || runtime.GOOS != "darwin" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(d.ctx, doctorEnv.timeout)
+	defer cancel()
+	if err := doctorEnv.belfry(ctx, on("belfry-socket")); err != nil {
+		d.add("belfry", subj, statusWarn, "Belfry not running ("+err.Error()+"): live runtimes run as the runner's children, without Belfry terminals or watch links",
+			"open Belfry; the next live process uses it again", false)
+		return
+	}
+	d.add("belfry", subj, statusOK, "Belfry is running: live runtimes run in Belfry terminals", "", false)
 }
 
 // checkSessionEnv warns when a runner (its parent or a worker) was started

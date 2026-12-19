@@ -5,11 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -142,6 +144,7 @@ func newDoctorFixture(t *testing.T) *doctorFixture {
 			return &update.Status{Have: "a", Want: "a"}, nil
 		},
 		home:    func() (string, error) { return home, nil },
+		belfry:  func(context.Context, string) error { return nil },
 		timeout: 5 * time.Second,
 	}
 	return &doctorFixture{ta: ta, fa: fa, url: srv.URL, repo: repo, home: home}
@@ -586,5 +589,46 @@ func TestDoctorFullAccessWarnings(t *testing.T) {
 	_, fs = x.run(t)
 	if f := find(fs, "full access", statusOK); f == nil || !strings.Contains(f.Message, "1 full-access agent") {
 		t.Errorf("no ok line for a safe full-access agent: %+v", fs)
+	}
+}
+
+// TestDoctorBelfry (0196): with live runtimes on, doctor says when Belfry
+// isn't running; with them off, or --belfry off, it doesn't look.
+func TestDoctorBelfry(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("Belfry is a Mac app")
+	}
+	x := newDoctorFixture(t)
+	flags := map[string][]string{"pipeline": {"true"}}
+	doctorEnv.parents = func() ([]runner.ParentStatus, error) {
+		return []runner.ParentStatus{{Pid: 10, Name: "studio", Workers: []runner.WorkerStatus{{Pid: 11, State: runner.WorkerActive,
+			WorkerInfo: runner.WorkerInfo{Version: versionString(), Concurrency: 3, Timeout: "3h0m0s", Budget: "1h0m0s", Stall: "15m0s", Flags: flags}}}}}, nil
+	}
+	var asked []string
+	running := false
+	doctorEnv.belfry = func(_ context.Context, socket string) error {
+		asked = append(asked, socket)
+		if !running {
+			return errors.New("no Belfry local-tier socket answers")
+		}
+		return nil
+	}
+	if _, fs := x.run(t); find(fs, "belfry", statusWarn) != nil || find(fs, "belfry", statusOK) != nil || len(asked) != 0 {
+		t.Errorf("live runtimes off: no belfry finding wanted: %+v", fs)
+	}
+	flags["live-runtimes"] = []string{"true"}
+	_, fs := x.run(t)
+	if w := find(fs, "belfry", statusWarn); w == nil || !strings.Contains(w.Message, "Belfry not running") || !strings.Contains(w.Message, "runner's children") {
+		t.Errorf("Belfry down: %+v", fs)
+	}
+	running = true
+	flags["belfry-socket"] = []string{"/tmp/b.sock"}
+	if _, fs = x.run(t); find(fs, "belfry", statusOK) == nil || asked[len(asked)-1] != "/tmp/b.sock" {
+		t.Errorf("Belfry up: %+v (asked %q)", fs, asked)
+	}
+	flags["belfry"] = []string{"off"}
+	n := len(asked)
+	if _, fs = x.run(t); find(fs, "belfry", statusOK) != nil || len(asked) != n {
+		t.Errorf("--belfry off: %+v", fs)
 	}
 }

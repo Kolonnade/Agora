@@ -3,6 +3,7 @@ package runtimehost
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -283,5 +284,72 @@ func TestNoBelfryIsChild(t *testing.T) {
 	}
 	if lt, ok := h.(runner.LiveTerminal); ok && lt.Describe(ctx, "x") != nil {
 		t.Error("Describe on a child should do nothing")
+	}
+}
+
+// TestBelfryGoneFallsBack (0196): with Belfry set but its socket gone
+// (Belfry quit after the runner started), the host runs as the runner's
+// child instead of failing the run, and that is logged once; when Belfry
+// answers again, hosts go back to its terminals.
+func TestBelfryGoneFallsBack(t *testing.T) {
+	f := belfrytest.New(t)
+	m := belfryManager(t, f)
+	m.Belfry = belfry.New(f.Socket + ".gone")
+	var logs []string
+	m.Logf = func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for i := range 2 {
+		h, err := m.Open(ctx, testSpec(t, fmt.Sprintf("ag1/queue:r%d", i)))
+		if err != nil {
+			t.Fatalf("open %d without Belfry: %v", i, err)
+		}
+		if end := turn(t, h, "turn-1", "Say hello"); end.Status != "completed" {
+			t.Fatalf("turn: %+v", end)
+		}
+		if lt, ok := h.(runner.LiveTerminal); ok && lt.TerminalID() != "" {
+			t.Errorf("host %d is in terminal %q, want a child", i, lt.TerminalID())
+		}
+		if err := h.Stop(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var down []string
+	for _, l := range logs {
+		if strings.Contains(l, "Belfry isn't running") {
+			down = append(down, l)
+		}
+	}
+	if len(down) != 1 {
+		t.Errorf("%d \"Belfry isn't running\" lines, want 1: %q", len(down), logs)
+	}
+	if f.Creates() != 0 {
+		t.Errorf("%d creates reached Belfry", f.Creates())
+	}
+	// Belfry is back.
+	m.Belfry = belfry.New(f.Socket)
+	h, err := m.Open(ctx, belfrySpec(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Stop(ctx)
+	if lt, ok := h.(runner.LiveTerminal); !ok || lt.TerminalID() == "" {
+		t.Error("with Belfry back, the host should run in a terminal")
+	}
+	if !slices.ContainsFunc(logs, func(l string) bool { return strings.Contains(l, "Belfry is back") }) {
+		t.Errorf("no \"Belfry is back\" line: %q", logs)
+	}
+}
+
+// A refusal from a running Belfry is not "unreachable": only a missing or
+// dead socket falls back.
+func TestIsUnreachable(t *testing.T) {
+	c := belfry.New(t.TempDir() + "/none.sock")
+	_, err := c.Info(context.Background())
+	if !belfry.IsUnreachable(err) {
+		t.Errorf("missing socket: %v is not unreachable", err)
+	}
+	if belfry.IsUnreachable(&belfry.StatusError{Status: 409}) || belfry.IsUnreachable(errors.New("x")) || belfry.IsUnreachable(nil) {
+		t.Error("a refusal or other error counted as unreachable")
 	}
 }
