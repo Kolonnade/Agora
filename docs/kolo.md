@@ -491,7 +491,7 @@ The Agora skill teaches your own agent (Claude Code, Codex, OpenCode) to set up 
 
 ## kolo mcp
 
-`kolo mcp` is a stdio MCP server. It offers the same tools as Agora's remote MCP endpoint, built from the same tool table (`internal/mcp`), filtered by the key's scopes so a read-only key never sees write tools. Tool calls go to the server over HTTPS with the profile's key. It adds one tool of its own, `upload_file`, which uploads a local file of any size (detecting its type) as long as the file is under the directory `kolo mcp` was started in.
+`kolo mcp` is a stdio MCP server. It offers the same tools as Agora's remote MCP endpoint, built from the same tool table (`internal/mcp`), filtered by the key's scopes so a read-only key never sees write tools. Tool calls go to the server over HTTPS with the profile's key. It adds one tool of its own, `upload_file`, which uploads a local file of any size (detecting its type) as long as the file is under the directory `kolo mcp` was started in. Under the same rule, `create_artifact` and `update_artifact` take a file entry `{"path": "index.html", "file": "<local path>"}`: kolo uploads the file to the artifact's room and sends its asset id, so a page on disk is published byte for byte without passing through the model (0197). Hosted agents get both from the runner, limited to their working folders (workspace or checkout, scratch, outbox, the run's files folder) and the workspace deny list.
 
 While it runs, `kolo mcp` also holds the event stream and pushes each inbox item into the Claude Code session as a **channel** event, so an open session reacts to `@brennan/fizz` without polling.
 

@@ -165,7 +165,7 @@ func (r *Runner) addMCPServers(ctx context.Context, srv *sdk.Server, run *Run) [
 // settings, which an instruction hidden in an email must never reach.
 // Replying and posting in rooms stay.
 var outwardTools = map[string]bool{
-	"run_authorized": true, "share_artifact": true, "set_artifact_public": true, "unshare_artifact": true,
+	"run_authorized": true, "upload_file": true, "share_artifact": true, "set_artifact_public": true, "unshare_artifact": true,
 	"add_room_member": true, "remove_room_member": true, "create_room": true, "delete_room": true, "retire_room": true,
 	"delete_schedule": true,
 	"create_agent":    true, "update_agent": true, "add_agent_profile": true, "update_agent_profile": true, "remove_agent_profile": true,

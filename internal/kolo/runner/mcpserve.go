@@ -66,7 +66,7 @@ func (r *Runner) serveMCP(ctx context.Context, run *Run, files *runFiles) (*loca
 }
 
 // buildMCP builds the run's tool server: Agora's tools called with the run
-// token, fetch_file, the broker's tools, generate_image and the connected
+// token, fetch_file, upload_file, the broker's tools, generate_image and the connected
 // MCP servers the run may use (upstream, to close after the run).
 func (r *Runner) buildMCP(ctx context.Context, run *Run, files *runFiles) (*sdk.Server, []*sdk.ClientSession, error) {
 	// A restricted schedule's run (0162) starts as a run that has read a
@@ -93,6 +93,9 @@ func (r *Runner) buildMCP(ctx context.Context, run *Run, files *runFiles) (*sdk.
 	srv := mcp.BuildProfile(caller, scopes, orStr(r.Version, "kolo"), nil, prof)
 	if files != nil && slices.Contains(scopes, "assets:read") {
 		addFetchFile(srv, c, files)
+	}
+	if slices.Contains(scopes, "assets:write") {
+		addLocalFiles(srv, c, run)
 	}
 	if br := r.brokerFor(run); br != nil {
 		addBrokerTools(srv, br)

@@ -149,6 +149,18 @@ func (s *Server) Run(ctx context.Context, t sdk.Transport) error {
 	srv := mcp.BuildWithOptions(caller, scopes, s.Version, opts)
 	if slices.Contains(scopes, "assets:write") {
 		s.addUploadFile(srv)
+		// create_artifact and update_artifact take "file" entries (0197).
+		srv.AddReceivingMiddleware(mcp.LocalFiles(func(ctx context.Context, room, path string) (string, error) {
+			p, err := s.resolveLocal(path)
+			if err != nil {
+				return "", err
+			}
+			a, _, err := s.Client.Upload(ctx, room, p, "", "")
+			if err != nil {
+				return "", err
+			}
+			return a.ID, nil
+		}, ""))
 	}
 	s.addLocal(srv)
 	if s.live != nil {

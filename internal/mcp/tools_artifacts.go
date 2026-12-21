@@ -22,11 +22,12 @@ type artifactFile struct {
 	ContentType   string  `json:"content_type,omitempty" jsonschema:"MIME type; default from the extension"`
 	Avatar        *string `json:"avatar,omitempty" jsonschema:"or: a member's handle: Agora copies their avatar here as a PNG"`
 	Asset         *string `json:"asset,omitempty" jsonschema:"or: a room file's asset id: Agora copies it here"`
+	File          *string `json:"file,omitempty" jsonschema:"or: a path on your disk"`
 }
 
 // artifactSandbox is the page rules in brief; the agent guide's Artifacts
 // section has them in full (0117: every run pays for tool descriptions).
-const artifactSandbox = " The page runs sandboxed: no cookies, no calls to Agora, no network calls (fetch reaches only its own files, so put its data in them). Scripts, styles and fonts come from its own files or https://cdnjs.cloudflare.com, https://cdn.jsdelivr.net, https://unpkg.com and Google Fonts (versioned URLs). Avatars and room files: add a file entry such as {\"path\": \"avatars/joey.png\", \"avatar\": \"joey\"} (or \"asset\": a room file's id) and Agora copies it in. Details: get_agent_guide, Artifacts."
+const artifactSandbox = " The page runs sandboxed: no cookies, no calls to Agora, no network calls (fetch reaches only its own files, so put its data in them). Scripts, styles and fonts come from its own files or https://cdnjs.cloudflare.com, https://cdn.jsdelivr.net, https://unpkg.com and Google Fonts (versioned URLs). Avatars and room files: add a file entry such as {\"path\": \"avatars/joey.png\", \"avatar\": \"joey\"} (or \"asset\": a room file's id; \"file\": a path on your disk, never retype a file into content) and Agora copies it in. Details: get_agent_guide, Artifacts."
 
 func init() {
 	type createIn struct {
@@ -39,6 +40,9 @@ func init() {
 		func(in createIn) (string, string, any, error) {
 			if len(in.Files) == 0 {
 				return "", "", nil, fmt.Errorf("files is required, with an index.html")
+			}
+			if err := checkNoFile(in.Files); err != nil {
+				return "", "", nil, err
 			}
 			body := map[string]any{"title": in.Title, "description": in.Description, "files": in.Files}
 			if in.Room != "" {
@@ -61,6 +65,9 @@ func init() {
 		func(in updateIn) (string, string, any, error) {
 			if in.BaseVersion < 1 {
 				return "", "", nil, fmt.Errorf("base_version is required: the artifact's current version, from get_artifact")
+			}
+			if err := checkNoFile(in.Files); err != nil {
+				return "", "", nil, err
 			}
 			body := map[string]any{"base_version": in.BaseVersion, "files": in.Files, "remove": in.Remove, "replace": in.Replace}
 			if in.Title != nil {

@@ -62,8 +62,9 @@ func toolTokens(t *testing.T, tl *sdk.Tool) int {
 // runs on the chat and work profiles don't pay for it. 0137 raised it by
 // 300 for create_schedule, update_schedule and delete_schedule (about 285),
 // also manager-profile only. 0162 raised it by 50 for their restricted
-// field, which kolo sets.
-const ToolBudget = 13050
+// field, which kolo sets. 0197 raised it by 50 for the artifact files'
+// "file" entry (about 30): it saves retyping a whole page on disk.
+const ToolBudget = 13100
 
 func TestToolListBudget(t *testing.T) {
 	tools := listedTools(t, allScopes())
