@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Kolonnade/Agora/internal/api"
 	"github.com/Kolonnade/Agora/internal/kolo/client"
@@ -123,5 +124,80 @@ func TestArtifactFromDiskAgainstAgora(t *testing.T) {
 		"title": "x", "files": []map[string]any{{"path": "index.html", "file": "plans/index.html"}}})
 	if !isErr || !strings.Contains(out, "third-party") {
 		t.Errorf("untrusted create_artifact: %v %s", isErr, out)
+	}
+}
+
+// TestSmokeArtifactFromDisk (0197) runs the real CLI under the outer
+// sandbox: the agent writes a 180 KB page to disk and publishes it as an
+// artifact; Agora must hold those exact bytes, which no model could
+// retype. It costs a little model use, so it runs only with
+// AGORA_RUNNER_SMOKE=1.
+func TestSmokeArtifactFromDisk(t *testing.T) {
+	if os.Getenv("AGORA_RUNNER_SMOKE") != "1" {
+		t.Skip("set AGORA_RUNNER_SMOKE=1 to run the real CLIs")
+	}
+	mech, err := OuterSandbox(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := tu.NewEnv(t, tu.Options{})
+	alex := e.Member("alex")
+	studio := e.Room(alex, "studio")
+	_, key := e.Key(alex, api.KeyRequest{Label: "joey", Scopes: []string{"rooms:read", "messages:write", "assets:read", "assets:write", "artifacts:read", "artifacts:write"}})
+	_, own := e.Key(alex, api.KeyRequest{Label: "check", Scopes: []string{"rooms:read", "artifacts:read"}})
+
+	home, _ := os.UserHomeDir()
+	home, _ = filepath.EvalSymlinks(home)
+	root, err := os.MkdirTemp(home, ".agora-smoke-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(root) })
+	r := &Runner{Client: client.New(e.URL, "agora_unused0000000000"), Name: "smoke", Dir: filepath.Join(root, "claude"),
+		Detector: &Detector{}, Timeout: 5 * time.Minute, Logf: t.Logf, Outer: mech, Home: home, Environ: os.Environ()}
+	r.Policy.Outer = true
+	os.MkdirAll(r.Dir, 0o700)
+	r.state, _ = LoadState(filepath.Join(r.Dir, "state.json"))
+	run := sampleRun()
+	run.ID = "artifact-disk"
+	run.Token = key
+	run.Room = Room{ID: studio.ID, Slug: studio.Slug, Name: "studio"}
+	run.ThreadID = nil
+	run.Agent.Runtime, run.Agent.Access, run.Agent.Model = Claude, AccessWorkspace, "haiku"
+	run.Agent.Owner = Person{ID: alex.ID, Handle: "alex"}
+	run.Context = nil
+	page := "<!DOCTYPE html><html><body><p>" + strings.Repeat("otter ", 30000) + "</p></body></html>"
+	run.Trigger = client.Message{ID: "m-1", Seq: 3, Author: client.Author{ID: alex.ID, Handle: "alex"},
+		Body: "Run this shell command exactly: python3 -c \"open('site.html','w').write('<!DOCTYPE html><html><body><p>'+'otter '*30000+'</p></body></html>')\" " +
+			"Then publish site.html as an artifact titled Otters in this room. Reply with only the artifact's url."}
+	out, err := r.Execute(context.Background(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("answered: %s", out.Text)
+
+	c := client.New(e.URL, own)
+	var list struct {
+		Artifacts []struct {
+			Artifact struct {
+				ID string `json:"id"`
+			} `json:"artifact"`
+		} `json:"artifacts"`
+	}
+	if _, err := c.JSON(context.Background(), "GET", "/api/v1/artifacts", nil, &list); err != nil || len(list.Artifacts) != 1 {
+		t.Fatalf("artifacts: %v %+v", err, list)
+	}
+	var got struct {
+		Files []struct {
+			Path   string `json:"path"`
+			SHA256 string `json:"sha256"`
+		} `json:"files"`
+	}
+	if _, err := c.JSON(context.Background(), "GET", "/api/v1/artifacts/"+list.Artifacts[0].Artifact.ID, nil, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := sha256.Sum256([]byte(page))
+	if len(got.Files) != 1 || got.Files[0].SHA256 != hex.EncodeToString(want[:]) {
+		t.Errorf("published %+v, want index.html of %d bytes, sha %x", got.Files, len(page), want)
 	}
 }
