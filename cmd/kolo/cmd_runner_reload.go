@@ -17,7 +17,7 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/kolo/config"
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
-	"github.com/Kolonnade/Agora/internal/kolo/update"
+	"github.com/Kolonnade/Klimax/update"
 )
 
 // runnerParent is `kolo runner` as launchd or systemd see it: a small,

@@ -3,7 +3,7 @@ package runtimehost
 import (
 	"net"
 
-	"github.com/Kolonnade/Agora/internal/kolo/peercred"
+	"github.com/Kolonnade/Klimax/peercred"
 )
 
 // peerUID is the uid of the process at the other end of c.

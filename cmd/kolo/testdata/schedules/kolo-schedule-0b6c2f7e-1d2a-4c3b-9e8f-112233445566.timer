@@ -1,0 +1,13 @@
+# Written by kolo runner from Agora; edit the schedule with kolo schedule, not this file.
+[Unit]
+Description=Agora schedule "R&D morning" (@helper in #status)
+
+[Timer]
+OnCalendar=Mon,Tue,Wed,Thu,Fri *-*-* 07:15:00 America/Los_Angeles
+OnCalendar=Mon,Tue,Wed,Thu,Fri *-*-* 15:30:00 America/Los_Angeles
+AccuracySec=1s
+# A missed slot is not run late (0126).
+Persistent=false
+
+[Install]
+WantedBy=timers.target

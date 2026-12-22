@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -19,7 +20,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/kolo/daemon"
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
-	"github.com/Kolonnade/Agora/internal/kolo/schedjobs"
+	"github.com/Kolonnade/Klimax/schedjobs"
 )
 
 const helpSchedule = `usage: kolo schedule add <room> <@agent> --at HH:MM [--at HH:MM ...] [--days daily|weekdays|weekends|mon-fri|mon,wed,fri]
@@ -560,17 +561,41 @@ func (a *app) installer() (*schedjobs.Installer, error) {
 	if err != nil {
 		return nil, err
 	}
-	exe := stableExe()
-	in := &schedjobs.Installer{Home: home, Exe: exe, Path: daemon.ServicePath(home, filepath.Dir(exe))}
-	if a.profile != "" {
-		in.Args = []string{"--profile", a.profile}
+	return scheduleInstaller(home, stableExe(), a.profile), nil
+}
+
+// scheduleIDRE: schedule ids are UUIDs; anything else never becomes a file
+// name.
+var scheduleIDRE = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// scheduleInstaller installs schedules (0126) as launchd or systemd jobs
+// that run exe. The prefixes and paths are those of the jobs already on
+// people's computers: with others, their schedules would fire twice. With
+// no exe it can list and remove jobs but not install them.
+func scheduleInstaller(home, exe, profile string) *schedjobs.Installer {
+	in := &schedjobs.Installer{
+		LabelPrefix: "dev.kolonnade.kolo.schedule.",
+		UnitPrefix:  "kolo-schedule-",
+		LogPrefix:   filepath.Join(home, "Library", "Logs", "kolo", "schedule-"),
+		Notice:      "Written by kolo runner from Agora; edit the schedule with kolo schedule, not this file.",
+		ValidID:     scheduleIDRE.MatchString,
+		Home:        home,
 	}
-	return in, nil
+	if exe == "" {
+		return in
+	}
+	in.Command = []string{exe}
+	if profile != "" {
+		in.Command = append(in.Command, "--profile", profile)
+	}
+	in.Path = daemon.ServicePath(home, filepath.Dir(exe))
+	return in
 }
 
 // stableExe is the path the OS jobs run kolo by: the kolo on PATH when it
 // is this binary (Homebrew's bin symlink survives upgrades; its Cellar
-// path does not), else this binary.
+// path does not), else this binary. It is absolute, or "" when kolo can't
+// tell where it is.
 func stableExe() string {
 	self, _ := os.Executable()
 	selfReal, _ := filepath.EvalSymlinks(self)
@@ -585,24 +610,56 @@ func stableExe() string {
 			}
 		}
 	}
-	if self != "" {
-		return self
+	if !filepath.IsAbs(self) {
+		return ""
 	}
-	return "kolo"
+	return self
 }
 
 type runnerJobs struct {
-	Schedules []schedjobs.Job `json:"schedules"`
-	Version   string          `json:"version"`
+	Schedules []runnerSchedule `json:"schedules"`
+	Version   string           `json:"version"`
+}
+
+// runnerSchedule is one schedule as Agora hands it to the runner.
+type runnerSchedule struct {
+	ID    string   `json:"id"`
+	Agent string   `json:"agent"`
+	Room  string   `json:"room"`
+	Name  string   `json:"name"`
+	Times []string `json:"times"` // "HH:MM", local to TZ
+	Days  string   `json:"days"`  // daily, weekdays, weekends, mon-fri, mon,wed,fri…
+	TZ    string   `json:"tz"`
+}
+
+// job is the OS job that fires the schedule. Agora decides whether this
+// runner runs the slot, and refuses a fire that lands off it.
+func (s runnerSchedule) job() schedjobs.Job {
+	return schedjobs.Job{
+		ID:          s.ID,
+		Name:        s.Name,
+		Description: `Agora schedule "` + s.Name + `" (@` + s.Agent + ` in #` + s.Room + `)`,
+		Args:        []string{"schedule", "fire", s.ID},
+		Times:       s.Times,
+		Days:        s.Days,
+		TZ:          s.TZ,
+	}
 }
 
 // syncJobs fetches the runner's schedules and installs them.
 func syncJobs(ctx context.Context, c *client.Client, in *schedjobs.Installer) ([]schedjobs.Change, string, error) {
+	if len(in.Command) == 0 {
+		return nil, "", errors.New("can't tell where kolo is installed, so schedule jobs could not run it; put kolo's folder on the PATH")
+	}
 	var out runnerJobs
 	if _, err := c.JSON(ctx, "GET", "/api/v1/runner/schedules", nil, &out); err != nil {
 		return nil, "", err
 	}
-	ch, err := in.Sync(ctx, out.Schedules)
+	var jobs []schedjobs.Job
+	for _, s := range out.Schedules {
+		jobs = append(jobs, s.job())
+	}
+	ch, err := in.Sync(ctx, jobs)
 	return ch, out.Version, err
 }
 

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,9 +12,10 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/Kolonnade/Agora/internal/kolo/config"
 	"github.com/Kolonnade/Agora/internal/kolo/daemon"
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
-	"github.com/Kolonnade/Agora/internal/kolo/update"
+	"github.com/Kolonnade/Klimax/update"
 )
 
 const helpUpdate = `usage: kolo update [--profile name] [--check [--json]] [--restart | --no-restart]
@@ -46,6 +48,19 @@ kolo skill install put on this computer differs from the server's (kolo
 skill update refreshes it).
 `
 
+// updateSource is where an Agora server serves kolo's builds:
+// <base>/downloads/kolo-<os>-<arch>, with their sums in
+// <base>/downloads/SHA256SUMS.
+func updateSource(hc *http.Client, base string) *update.Source {
+	return &update.Source{
+		Name:      "kolo",
+		URL:       strings.TrimSuffix(base, "/") + "/downloads/{asset}",
+		Command:   "kolo update",
+		Client:    hc,
+		AllowHTTP: config.AllowHTTP(),
+	}
+}
+
 func cmdUpdate(a *app, args []string) error {
 	f := newFlags("update")
 	check := f.Bool("check", false, "only report whether an update is available")
@@ -67,7 +82,8 @@ func cmdUpdate(a *app, args []string) error {
 	if err != nil {
 		return err
 	}
-	st, err := update.Check(a.ctx, c.HTTP, res.URL)
+	src := updateSource(c.HTTP, res.URL)
+	st, err := update.Check(a.ctx, src)
 	if err != nil {
 		return err
 	}
@@ -98,7 +114,7 @@ func cmdUpdate(a *app, args []string) error {
 	}
 	defer skillNote()
 	a.printf("Downloading %s ...\n", st.URL)
-	if err := update.Apply(a.ctx, c.HTTP, st); err != nil {
+	if err := update.Apply(a.ctx, src, st); err != nil {
 		return err
 	}
 	a.printf("Installed %s (%s)\n", st.Exe, newVersion(st.Exe))

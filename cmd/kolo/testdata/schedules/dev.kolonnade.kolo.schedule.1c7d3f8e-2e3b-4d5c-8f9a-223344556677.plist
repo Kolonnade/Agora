@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Agora schedule "It&#39;s &#34;late&#34; - - 100%" (@helper in #status): 01:00 daily Asia/Tokyo.
+  Written by kolo runner from Agora; edit the schedule with kolo schedule, not this file.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>dev.kolonnade.kolo.schedule.1c7d3f8e-2e3b-4d5c-8f9a-223344556677</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/bin/kolo</string>
+    <string>schedule</string>
+    <string>fire</string>
+    <string>1c7d3f8e-2e3b-4d5c-8f9a-223344556677</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/Users/me/.local/bin:/Users/me/.opencode/bin:/Users/me/.bun/bin:/Users/me/go/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>WorkingDirectory</key>
+  <string>/Users/me</string>
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict><key>Weekday</key><integer>0</integer><key>Hour</key><integer>8</integer><key>Minute</key><integer>0</integer></dict>
+    <dict><key>Weekday</key><integer>1</integer><key>Hour</key><integer>8</integer><key>Minute</key><integer>0</integer></dict>
+    <dict><key>Weekday</key><integer>2</integer><key>Hour</key><integer>8</integer><key>Minute</key><integer>0</integer></dict>
+    <dict><key>Weekday</key><integer>3</integer><key>Hour</key><integer>8</integer><key>Minute</key><integer>0</integer></dict>
+    <dict><key>Weekday</key><integer>4</integer><key>Hour</key><integer>8</integer><key>Minute</key><integer>0</integer></dict>
+    <dict><key>Weekday</key><integer>5</integer><key>Hour</key><integer>8</integer><key>Minute</key><integer>0</integer></dict>
+    <dict><key>Weekday</key><integer>6</integer><key>Hour</key><integer>8</integer><key>Minute</key><integer>0</integer></dict>
+  </array>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>/Users/me/Library/Logs/kolo/schedule-1c7d3f8e-2e3b-4d5c-8f9a-223344556677.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/me/Library/Logs/kolo/schedule-1c7d3f8e-2e3b-4d5c-8f9a-223344556677.log</string>
+</dict>
+</plist>

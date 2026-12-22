@@ -20,8 +20,8 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/kolo/config"
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
-	"github.com/Kolonnade/Agora/internal/kolo/update"
 	"github.com/Kolonnade/Agora/skills"
+	"github.com/Kolonnade/Klimax/update"
 )
 
 // fakeAgora answers what kolo doctor asks: /me per key, teams, rooms,
@@ -140,7 +140,7 @@ func newDoctorFixture(t *testing.T) *doctorFixture {
 				WorkerInfo: runner.WorkerInfo{Version: versionString(), Concurrency: 3, Timeout: "3h0m0s", Budget: "1h0m0s", Stall: "15m0s",
 					Flags: map[string][]string{"pipeline": {"true"}}}}}}}, nil
 		},
-		check: func(context.Context, *http.Client, string) (*update.Status, error) {
+		check: func(context.Context, *update.Source) (*update.Status, error) {
 			return &update.Status{Have: "a", Want: "a"}, nil
 		},
 		home:    func() (string, error) { return home, nil },
@@ -259,7 +259,7 @@ func TestDoctorFindings(t *testing.T) {
 	f, _ := x.ta.store.Load()
 	f.Profiles["agora"].Runner.Flags["concurrency"] = []string{"6"}
 	x.ta.store.Save(f)
-	doctorEnv.check = func(context.Context, *http.Client, string) (*update.Status, error) {
+	doctorEnv.check = func(context.Context, *update.Source) (*update.Status, error) {
 		return &update.Status{Have: "aaaaaaaaaaaaaaaa", Want: "bbbbbbbbbbbbbbbb"}, nil
 	}
 	other := t.TempDir()

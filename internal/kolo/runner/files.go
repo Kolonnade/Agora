@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Klimax/filelock"
 )
 
 // Default limits on the room files a run downloads (kolo runner's
@@ -71,7 +72,7 @@ func newRunFiles(scratch string, c *client.Client, fileMax, totalMax int64) (*ru
 		os.RemoveAll(dir)
 		return nil, err
 	}
-	unlock, ok, err := tryLockDir(dir)
+	unlock, ok, err := filelock.TryLockDir(dir)
 	if err != nil || !ok {
 		os.RemoveAll(dir)
 		if err == nil {
@@ -135,7 +136,7 @@ func sweepFiles(dir string, logf func(string, ...any)) {
 			}
 			continue
 		}
-		unlock, ok, err := tryLockDir(p)
+		unlock, ok, err := filelock.TryLockDir(p)
 		if err != nil || !ok {
 			continue
 		}

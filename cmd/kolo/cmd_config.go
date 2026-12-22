@@ -17,6 +17,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/config"
 	"github.com/Kolonnade/Agora/internal/kolo/issuesync"
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
+	"github.com/Kolonnade/Klimax/secrets"
 )
 
 // parseWorkspaceFor reads HANDLE=DIR.
@@ -503,7 +504,7 @@ func profileViews(a *app, f *flags, st *config.Store, file *config.File) []profi
 		switch {
 		case err == nil && k != "":
 			v.Key, v.KeyStore = "stored", st.Keys.Kind()
-		case err == nil || errors.Is(err, config.ErrNoKey):
+		case err == nil || errors.Is(err, secrets.ErrNotFound):
 			v.Key = "not_set"
 		default:
 			v.Key, v.KeyError = "unreadable", err.Error()
@@ -560,7 +561,7 @@ func configShow(a *app, args []string) error {
 		switch {
 		case err == nil && k != "":
 			a.printf("    key:  stored (%s)\n", st.Keys.Kind())
-		case errors.Is(err, config.ErrNoKey):
+		case errors.Is(err, secrets.ErrNotFound):
 			a.printf("    key:  (not set)\n")
 		default:
 			a.printf("    key:  unreadable: %v\n", err)

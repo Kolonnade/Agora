@@ -23,7 +23,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/config"
 	"github.com/Kolonnade/Agora/internal/kolo/daemon"
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
-	"github.com/Kolonnade/Agora/internal/kolo/update"
+	"github.com/Kolonnade/Klimax/update"
 )
 
 const helpDoctor = `usage: kolo doctor [--profile name] [--json] [checkout ...]
@@ -114,7 +114,7 @@ type doctorDeps struct {
 	parents  func() ([]runner.ParentStatus, error)
 	// sessionEnv lists the session variables in a process's environment.
 	sessionEnv func(pid int) ([]string, error)
-	check      func(ctx context.Context, hc *http.Client, base string) (*update.Status, error)
+	check      func(ctx context.Context, src *update.Source) (*update.Status, error)
 	home       func() (string, error)
 	// belfry finds this Mac's Belfry (socket "" for the usual places).
 	belfry  func(ctx context.Context, socket string) error
@@ -672,7 +672,7 @@ func (d *doctorRun) checkScopes(profile string, scopes []string, runsRunner bool
 func (d *doctorRun) checkBuild(profile, url string, c *client.Client) {
 	ctx, cancel := context.WithTimeout(d.ctx, doctorEnv.timeout)
 	defer cancel()
-	st, err := doctorEnv.check(ctx, c.HTTP, url)
+	st, err := doctorEnv.check(ctx, updateSource(c.HTTP, url))
 	switch {
 	case err != nil:
 		d.add("build", profile, statusWarn, "cannot compare with the server's build: "+err.Error(), "", false)

@@ -22,7 +22,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/config"
 	"github.com/Kolonnade/Agora/internal/kolo/daemon"
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
-	"github.com/Kolonnade/Agora/internal/kolo/update"
+	"github.com/Kolonnade/Klimax/update"
 )
 
 // kolo runner disconnect (0088): take this computer's runner out of

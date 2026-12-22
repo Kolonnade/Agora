@@ -13,6 +13,7 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/kolo/config"
 	"github.com/Kolonnade/Agora/internal/kolo/kolotest"
+	"github.com/Kolonnade/Klimax/secrets"
 )
 
 func TestFlagsInterspersed(t *testing.T) {
@@ -95,7 +96,7 @@ func newTestApp(t *testing.T) *testApp {
 	out, errb := &bytes.Buffer{}, &bytes.Buffer{}
 	return &testApp{
 		app: &app{stdin: strings.NewReader(""), stdout: out, stderr: errb, ctx: context.Background(),
-			store: &config.Store{Dir: dir, Keys: &config.FileKeys{Path: filepath.Join(dir, "credentials.json")}}},
+			store: &config.Store{Dir: dir, Keys: &secrets.File{Path: filepath.Join(dir, "credentials.json")}}},
 		out: out, errb: errb, dir: dir,
 	}
 }

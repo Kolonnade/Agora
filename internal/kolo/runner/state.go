@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/Kolonnade/Klimax/filelock"
 )
 
 // Session is the CLI session an agent keeps in one room, or for one task
@@ -112,7 +114,7 @@ func (s *State) locked(fn func() error) error {
 	if err := os.MkdirAll(filepath.Dir(s.Path), 0o700); err != nil {
 		return err
 	}
-	unlock, err := lockFile(s.Path + ".lock")
+	unlock, err := filelock.Lock(s.Path + ".lock")
 	if err != nil {
 		return err
 	}

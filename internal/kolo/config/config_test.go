@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/Kolonnade/Klimax/secrets"
 )
 
 func testStore(t *testing.T) *Store {
@@ -16,7 +18,7 @@ func testStore(t *testing.T) *Store {
 	t.Setenv("AGORA_URL", "")
 	t.Setenv("AGORA_KEY", "")
 	t.Setenv("KOLO_PROFILE", "")
-	return &Store{Dir: dir, Keys: &FileKeys{Path: filepath.Join(dir, "credentials.json")}}
+	return &Store{Dir: dir, Keys: &secrets.File{Path: filepath.Join(dir, "credentials.json")}}
 }
 
 func TestSaveLoadResolve(t *testing.T) {
@@ -93,20 +95,6 @@ func TestResolveNotConfigured(t *testing.T) {
 	}
 }
 
-func TestFileKeysDelete(t *testing.T) {
-	s := testStore(t)
-	_ = s.Keys.Set("a", "agora_AAAAAAAAAAAAAAAA")
-	if err := s.Keys.Delete("a"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Keys.Get("a"); !errors.Is(err, ErrNoKey) {
-		t.Errorf("after delete: %v", err)
-	}
-	if err := s.Keys.Delete("never"); err != nil {
-		t.Errorf("deleting a missing key: %v", err)
-	}
-}
-
 func TestCommandJSON(t *testing.T) {
 	var d Daemon
 	if err := json.Unmarshal([]byte(`{"run":"claude -p \"hi\"","ack_on_success":true}`), &d); err != nil {
@@ -169,26 +157,5 @@ func TestValidKeyAndProfile(t *testing.T) {
 		if ValidProfile(p) == nil {
 			t.Errorf("%q accepted", p)
 		}
-	}
-}
-
-func TestKeychainRoundTrip(t *testing.T) {
-	if runtime.GOOS != "darwin" || os.Getenv("KOLO_TEST_KEYCHAIN") != "1" {
-		t.Skip("set KOLO_TEST_KEYCHAIN=1 on macOS to test the login Keychain")
-	}
-	k := &Keychain{Service: "kolo-test"}
-	if err := k.Set("probe", "agora_TESTTESTTEST1234"); err != nil {
-		t.Fatal(err)
-	}
-	defer k.Delete("probe")
-	got, err := k.Get("probe")
-	if err != nil || got != "agora_TESTTESTTEST1234" {
-		t.Fatalf("get: %q %v", got, err)
-	}
-	if err := k.Delete("probe"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := k.Get("probe"); !errors.Is(err, ErrNoKey) {
-		t.Errorf("after delete: %v", err)
 	}
 }

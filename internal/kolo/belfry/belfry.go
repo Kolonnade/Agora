@@ -29,7 +29,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/Kolonnade/Agora/internal/kolo/peercred"
+	"github.com/Kolonnade/Klimax/peercred"
 )
 
 // ClientName is the name kolo creates terminals as (Belfry-Client).

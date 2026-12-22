@@ -1,0 +1,9 @@
+# Written by kolo runner from Agora; edit the schedule with kolo schedule, not this file.
+[Unit]
+Description=Agora schedule "It's "late" -- 100%%" (@helper in #status)
+
+[Service]
+Type=oneshot
+ExecStart=/opt/homebrew/bin/kolo schedule fire 1c7d3f8e-2e3b-4d5c-8f9a-223344556677
+Environment=PATH=/opt/homebrew/bin:/Users/me/.local/bin:/Users/me/.opencode/bin:/Users/me/.bun/bin:/Users/me/go/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+WorkingDirectory=/Users/me

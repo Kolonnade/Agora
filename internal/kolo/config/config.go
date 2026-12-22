@@ -13,6 +13,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/Kolonnade/Klimax/secrets"
+	"github.com/Kolonnade/Klimax/settings"
 )
 
 // DefaultProfile is used when no profile is named.
@@ -162,7 +165,7 @@ type File struct {
 // Store reads and writes settings and keys.
 type Store struct {
 	Dir  string
-	Keys KeyStore
+	Keys secrets.Store
 }
 
 // Open returns the store for this user: the directory from
@@ -173,73 +176,32 @@ func Open() (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Store{Dir: dir, Keys: PlatformKeyStore(dir)}, nil
+	keys, err := keyStore(dir)
+	if err != nil {
+		return nil, err
+	}
+	return &Store{Dir: dir, Keys: keys}, nil
 }
 
 // Dir is kolo's configuration directory.
-func Dir() (string, error) {
-	if x := os.Getenv("XDG_CONFIG_HOME"); x != "" && filepath.IsAbs(x) {
-		return filepath.Join(x, "kolo"), nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("config: no home directory: %w", err)
-	}
-	return filepath.Join(home, ".config", "kolo"), nil
-}
+func Dir() (string, error) { return settings.Dir("kolo") }
 
 func (s *Store) path() string { return filepath.Join(s.Dir, "config.json") }
 
 // Load reads the settings file; a missing file is an empty configuration.
 func (s *Store) Load() (*File, error) {
 	f := &File{Profiles: map[string]*Profile{}}
-	b, err := os.ReadFile(s.path())
-	if errors.Is(err, os.ErrNotExist) {
-		return f, nil
-	}
-	if err != nil {
+	if err := settings.Load(s.path(), f); err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(b, f); err != nil {
-		return nil, fmt.Errorf("config: %s: %w", s.path(), err)
-	}
-	if f.Profiles == nil {
+	if f.Profiles == nil { // the file says null
 		f.Profiles = map[string]*Profile{}
 	}
 	return f, nil
 }
 
 // Save writes the settings file atomically, 0600.
-func (s *Store) Save(f *File) error {
-	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
-		return err
-	}
-	b, err := json.MarshalIndent(f, "", "  ")
-	if err != nil {
-		return err
-	}
-	return writeFileAtomic(s.path(), append(b, '\n'))
-}
-
-func writeFileAtomic(path string, b []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(b); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
-}
+func (s *Store) Save(f *File) error { return settings.Save(s.path(), f) }
 
 var profileRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
@@ -279,7 +241,7 @@ func NormalizeURL(raw string) (string, error) {
 	switch u.Scheme {
 	case "https":
 	case "http":
-		if !isLoopback(u.Hostname()) && os.Getenv("KOLO_ALLOW_HTTP") != "1" {
+		if !isLoopback(u.Hostname()) && !AllowHTTP() {
 			return "", fmt.Errorf("refusing plain http for %s: the key would travel unencrypted (use https, or set KOLO_ALLOW_HTTP=1)", u.Host)
 		}
 	default:
@@ -288,6 +250,10 @@ func NormalizeURL(raw string) (string, error) {
 	u.RawQuery, u.Fragment = "", ""
 	return strings.TrimSuffix(u.String(), "/"), nil
 }
+
+// AllowHTTP reports whether plain http to other machines is allowed
+// (KOLO_ALLOW_HTTP=1).
+func AllowHTTP() bool { return os.Getenv("KOLO_ALLOW_HTTP") == "1" }
 
 func isLoopback(h string) bool {
 	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
@@ -354,7 +320,7 @@ func (s *Store) resolve(f *File, name string, env bool) (*Resolved, error) {
 		r.Key, r.KeySource = strings.TrimSpace(v), "env"
 	} else if s.Keys != nil {
 		k, err := s.Keys.Get(name)
-		if err != nil && !errors.Is(err, ErrNoKey) {
+		if err != nil && !errors.Is(err, secrets.ErrNotFound) {
 			return nil, err
 		}
 		if k != "" {

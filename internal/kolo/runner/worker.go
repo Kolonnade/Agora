@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Kolonnade/Klimax/filelock"
 )
 
 // kolo runner is a small, long-lived parent (what launchd or systemd
@@ -155,7 +157,7 @@ func HoldStatusLock(path string) (func(), error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	return lockFile(path + ".lock")
+	return filelock.Lock(path + ".lock")
 }
 
 // LiveParents reads the status files in dir of the runner parents that are
@@ -175,7 +177,7 @@ func LiveParents(dir string) ([]ParentStatus, error) {
 			continue
 		}
 		p := filepath.Join(dir, n)
-		held, err := lockHeld(p + ".lock")
+		held, err := filelock.Held(p + ".lock")
 		if err != nil {
 			continue
 		}

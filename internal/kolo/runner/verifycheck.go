@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Kolonnade/Klimax/filelock"
 )
 
 // VerifyCheck is the result of CheckVerify: one run of a repository's
@@ -158,7 +160,7 @@ func PeekParents(dir string) ([]ParentStatus, error) {
 			continue
 		}
 		p := filepath.Join(dir, n)
-		if held, err := lockHeld(p + ".lock"); err != nil || !held {
+		if held, err := filelock.Held(p + ".lock"); err != nil || !held {
 			continue
 		}
 		st, err := ReadStatus(p)

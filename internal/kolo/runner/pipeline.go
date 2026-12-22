@@ -18,6 +18,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/gitstatus"
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/kolo/issuesync"
+	"github.com/Kolonnade/Klimax/filelock"
 )
 
 // The pipeline's runner side (0018). A team with the pipeline on gives
@@ -362,7 +363,7 @@ func (r *Runner) repoLock(remote string) func() {
 	m.Lock()
 	dir := filepath.Join(r.Dir, "worktrees", repoID(remote))
 	_ = os.MkdirAll(dir, 0o700)
-	unlockFile, err := lockFile(filepath.Join(dir, ".merge.lock"))
+	unlockFile, err := filelock.Lock(filepath.Join(dir, ".merge.lock"))
 	if err != nil {
 		r.logf("merge lock: %v", err)
 		unlockFile = func() {}

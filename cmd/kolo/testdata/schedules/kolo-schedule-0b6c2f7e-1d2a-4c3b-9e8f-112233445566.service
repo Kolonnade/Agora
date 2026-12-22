@@ -1,0 +1,9 @@
+# Written by kolo runner from Agora; edit the schedule with kolo schedule, not this file.
+[Unit]
+Description=Agora schedule "R&D morning" (@helper in #status)
+
+[Service]
+Type=oneshot
+ExecStart=/opt/homebrew/bin/kolo --profile work schedule fire 0b6c2f7e-1d2a-4c3b-9e8f-112233445566
+Environment=PATH=/opt/homebrew/bin:/Users/me/.local/bin:/Users/me/.opencode/bin:/Users/me/.bun/bin:/Users/me/go/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+WorkingDirectory=/Users/me

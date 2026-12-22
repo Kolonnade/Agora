@@ -3,6 +3,7 @@ module github.com/Kolonnade/Agora
 go 1.26.0
 
 require (
+	github.com/Kolonnade/Klimax v0.1.0
 	github.com/Kolonnade/Poikile v0.0.0-20261120080848-c6d80696a6ba
 	github.com/Kolonnade/Portiko v0.0.0-20261123045132-97d6f86abfa3
 	github.com/SherClockHolmes/webpush-go v1.4.0

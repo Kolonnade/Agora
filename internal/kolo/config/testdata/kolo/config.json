@@ -1,0 +1,29 @@
+{
+  "default_profile": "work",
+  "profiles": {
+    "runner": {
+      "url": "https://agora.example",
+      "runner": {
+        "workspace": "/srv/work",
+        "flags": {
+          "allow-host": [
+            "a.example",
+            "b.example"
+          ]
+        }
+      },
+      "git": {
+        "repo_paths": {
+          "git.example/o/r": "/srv/r"
+        }
+      }
+    },
+    "work": {
+      "url": "https://agora.example",
+      "daemon": {
+        "run": "echo \u003chi\u003e \u0026 true",
+        "ack_on_success": true
+      }
+    }
+  }
+}

@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Agora schedule "R&amp;D morning" (@helper in #status): 07:15, 15:30 mon-fri America/Los_Angeles.
+  Written by kolo runner from Agora; edit the schedule with kolo schedule, not this file.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>dev.kolonnade.kolo.schedule.0b6c2f7e-1d2a-4c3b-9e8f-112233445566</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/bin/kolo</string>
+    <string>--profile</string>
+    <string>work</string>
+    <string>schedule</string>
+    <string>fire</string>
+    <string>0b6c2f7e-1d2a-4c3b-9e8f-112233445566</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/Users/me/.local/bin:/Users/me/.opencode/bin:/Users/me/.bun/bin:/Users/me/go/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>WorkingDirectory</key>
+  <string>/Users/me</string>
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict><key>Weekday</key><integer>1</integer><key>Hour</key><integer>7</integer><key>Minute</key><integer>15</integer></dict>
+    <dict><key>Weekday</key><integer>1</integer><key>Hour</key><integer>15</integer><key>Minute</key><integer>30</integer></dict>
+    <dict><key>Weekday</key><integer>2</integer><key>Hour</key><integer>7</integer><key>Minute</key><integer>15</integer></dict>
+    <dict><key>Weekday</key><integer>2</integer><key>Hour</key><integer>15</integer><key>Minute</key><integer>30</integer></dict>
+    <dict><key>Weekday</key><integer>3</integer><key>Hour</key><integer>7</integer><key>Minute</key><integer>15</integer></dict>
+    <dict><key>Weekday</key><integer>3</integer><key>Hour</key><integer>15</integer><key>Minute</key><integer>30</integer></dict>
+    <dict><key>Weekday</key><integer>4</integer><key>Hour</key><integer>7</integer><key>Minute</key><integer>15</integer></dict>
+    <dict><key>Weekday</key><integer>4</integer><key>Hour</key><integer>15</integer><key>Minute</key><integer>30</integer></dict>
+    <dict><key>Weekday</key><integer>5</integer><key>Hour</key><integer>7</integer><key>Minute</key><integer>15</integer></dict>
+    <dict><key>Weekday</key><integer>5</integer><key>Hour</key><integer>15</integer><key>Minute</key><integer>30</integer></dict>
+  </array>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>/Users/me/Library/Logs/kolo/schedule-0b6c2f7e-1d2a-4c3b-9e8f-112233445566.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/me/Library/Logs/kolo/schedule-0b6c2f7e-1d2a-4c3b-9e8f-112233445566.log</string>
+</dict>
+</plist>

@@ -21,7 +21,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/daemon"
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
 	"github.com/Kolonnade/Agora/internal/kolo/runtimehost"
-	"github.com/Kolonnade/Agora/internal/kolo/update"
+	"github.com/Kolonnade/Klimax/update"
 )
 
 const helpRunner = `usage: kolo runner [--profile name] [--name NAME] [--notes TEXT] [--concurrency 3]
@@ -791,7 +791,7 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 		OpenCodePlugins: *o.openCodePlugins,
 		Logf:            func(format string, args ...any) { logger.Printf(format, args...) },
 		UpdateAvailable: func(ctx context.Context) (bool, error) {
-			st, err := update.Check(ctx, c.HTTP, res.URL)
+			st, err := update.Check(ctx, updateSource(c.HTTP, res.URL))
 			if err != nil {
 				return false, err
 			}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Klimax/filelock"
 )
 
 // A task's files folder (0053). A task's runs (0043) share one CLI session,
@@ -61,7 +62,7 @@ func (ix *taskIndex) update(fn func(m map[string]*taskFolder) error) error {
 	if err := os.MkdirAll(filepath.Dir(ix.Path), 0o700); err != nil {
 		return err
 	}
-	unlock, err := lockFile(ix.Path + ".lock")
+	unlock, err := filelock.Lock(ix.Path + ".lock")
 	if err != nil {
 		return err
 	}
@@ -100,7 +101,7 @@ func (ix *taskIndex) update(fn func(m map[string]*taskFolder) error) error {
 // it back.
 func (ix *taskIndex) read() map[string]*taskFolder {
 	m := map[string]*taskFolder{}
-	unlock, err := lockFile(ix.Path + ".lock")
+	unlock, err := filelock.Lock(ix.Path + ".lock")
 	if err != nil {
 		return m
 	}
@@ -158,7 +159,7 @@ func newTaskFiles(scratch string, ix *taskIndex, task, agent, room string, c *cl
 				return err
 			}
 		}
-		u, ok, err := tryLockDir(dir)
+		u, ok, err := filelock.TryLockDir(dir)
 		if err != nil {
 			return err
 		}
@@ -413,7 +414,7 @@ func removeTaskFolder(ix *taskIndex, key string) bool {
 	_ = ix.update(func(m map[string]*taskFolder) error {
 		files := filepath.Join(key, "files")
 		if fi, err := os.Lstat(files); err == nil && fi.IsDir() {
-			unlock, ok, err := tryLockDir(files)
+			unlock, ok, err := filelock.TryLockDir(files)
 			if err != nil || !ok {
 				return nil
 			}

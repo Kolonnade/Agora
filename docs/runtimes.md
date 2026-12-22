@@ -360,7 +360,7 @@ haiku; add `AGORA_RUNNER_SMOKE_CODEX=1` for Codex).
 with `terminals.client`, `terminals.tags`, `terminals.description` and `terminals.status`)
 starts each host in a Belfry terminal instead of as a child. `internal/kolo/belfry` is the
 client: HTTP over the Unix socket, `Belfry-Client: kolo`, the server's uid checked on each
-connection (`internal/kolo/peercred`), no new dependency.
+connection (`peercred` in Klimax).
 
 | Call | When |
 |---|---|
