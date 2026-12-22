@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	agentrt "github.com/Kolonnade/Karyatid/runtime"
+
 	"github.com/Kolonnade/Karyatid/cli"
 	"github.com/Kolonnade/Karyatid/confine"
 )
@@ -140,7 +142,7 @@ func TestBwrapMasksSessionSockets(t *testing.T) {
 func TestClaudeRefusesCrossSession(t *testing.T) {
 	for _, acc := range []string{AccessChat, AccessWorkspace, AccessFull} {
 		j := job(t, cli.Claude, acc, "", "", "")
-		inv, err := Build(cli.Claude, "/bin/claude", j)
+		inv, err := agentrt.Build(cli.Claude, "/bin/cli", j)
 		if err != nil {
 			t.Fatal(err)
 		}

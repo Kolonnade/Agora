@@ -1,12 +1,17 @@
 # Long-lived runtimes: the adapter contract
 
 kolo runs each hosted agent's turn by starting its CLI (`claude -p`, `codex exec`,
-`opencode run`) and letting it exit (`internal/kolo/runner/command.go`). The Efficient
+`opencode run`) and letting it exit (`runtime.Build` and `runtime.Parse`). The Efficient
 runtimes milestone keeps a CLI process and its session alive between runs instead
 (plan: [design/persistent-runtimes.md](design/persistent-runtimes.md)). This page is the
 contract every runtime adapter keeps (0169), the plumbing they share, how each tool maps
 onto it (from 0168's prototypes, [experiments/runtimes/README.md](experiments/runtimes/README.md)),
 and the conformance test that holds all of them to the same behaviour.
+
+**The adapters are in [Karyatid](https://github.com/Kolonnade/Karyatid)'s `runtime` package (0201).**
+Agora calls it with its own names and policy. Paths below that start with `runtime/` are in
+that repository: change them there, release it and raise the version in Agora's `go.mod`.
+Names without a package (`Spec`, `Turns`, `Build`) are `runtime`'s.
 
 **Who uses it:** `kolo runner --live-runtimes` (0173, 0181). Coder queue runs and reviewer runs
 become turns of a long-lived process; everything else stays one-shot. A coder's queue is one turn
@@ -20,25 +25,25 @@ endpoint and the lifecycle are described in [The host (0173)](#the-host-0173) be
 
 | | |
 |---|---|
-| `internal/kolo/runner/runtime/runtime.go` | the `Runtime` interface, `Spec`, `Turn`, `Delivery`, `Event`, `Capabilities`, errors, `NeedsRestart` |
+| `runtime/runtime.go` | the `Runtime` interface, `Spec`, `Turn`, `Delivery`, `Event`, `Capabilities`, errors, `NeedsRestart` |
+| `runtime/build.go`, `oneshot.go` | `Build` and `Parse`: a one-shot run's command line and answer; the adapters take their flags, permission rules and MCP config from `Build` too |
+| `runtime/steps.go` | `StepExtractor`: tool calls to redacted one-line steps |
 | `runtime/registry.go` | `Register`, `Lookup`, `Registered` |
 | `runtime/turns.go` | `Turns`: turn bookkeeping and the event channel every adapter uses |
-| `runtime/process.go` | `StartProcess`: the child under kolo's sandbox, proxy and scrubbed env; graceful stop, TERM, KILL |
+| `runtime/process.go` | `StartProcess`: the child under the sandbox, proxy and scrubbed env; graceful stop, TERM, KILL |
 | `runtime/lines.go` | `ReadLines`, `LineWriter` (JSON lines), `FreePort`, `Secret`, `NewSessionID` |
-| `runtime/fake.go` | the fake runtime (adapter and CLI) the conformance test runs in CI |
+| `runtime/fake.go` | the fake runtime (adapter and CLI) for tests, Agora's included |
 | `runtime/runtimetest/` | the conformance scenario (`Run`) and the MCP stub |
-| `runtime/conformance_test.go` | runs the scenario against the fakes, and against the real CLIs on request |
-| [Karyatid](https://github.com/Kolonnade/Karyatid) (0200) | the sandbox, proxy and environment scrub (`confine`), redaction (`redact`), the loop and stall guards (`guard`), token counts (`usage`), sign-in retries (`authretry`), the Codex mirror (`codexhome`), finding the CLIs (`detect`) |
-| `internal/kolo/runner/agora.go` | Agora's names for Karyatid: what is never passed to an agent, always denied, write-protected and redacted. **Call its functions (`runner.CleanEnv`, `NewSandbox`, `NewJail`, `Redact`, …), never the library's own of the same name**: the library knows no `AGORA_KEY` |
-
+| Karyatid's other packages (0200) | the sandbox, proxy and environment scrub (`confine`), redaction (`redact`), the loop and stall guards (`guard`), token counts (`usage`), sign-in retries (`authretry`), the Codex mirror (`codexhome`), finding the CLIs (`detect`) |
+| `internal/kolo/runner/agora.go` | Agora's names for Karyatid: the MCP server `agora` and `AGORA_RUN_TOKEN`; what is never passed to an agent, always denied, write-protected and redacted. **Call its functions (`runner.CleanEnv`, `NewSandbox`, `NewJail`, `NewSpec`, `Redact`, …), never the library's own of the same name**: the library knows no `AGORA_KEY` |
 | `internal/kolo/runtimehost/` | `kolo runtime-host`: the host process (`host.go`), its protocol (`protocol.go`), the runner's client and `Manager` (`client.go`, `manager.go`) |
 | `internal/kolo/runner/livehost.go` | what the runner sees of a host: `LiveHosts`, `LiveHost`, `LiveSpec`, `LiveEvent` |
 | `internal/kolo/runner/liverun.go`, `livemcp.go` | the runner side: which runs go live, the pool and lifecycle, one turn per run, the per-process MCP endpoint |
 
-Imports point one way: `runtime` imports `runner` (builders, steps, usage, sandbox);
-`runner` must never import `runtime`. `runtimehost` sits above both, and the runner
-talks to it over its socket through the `LiveHosts` interface (`cmd/kolo` wires in
-`runtimehost.Manager`).
+The runner builds one-shot commands with `runtime` itself, and gives live runs to
+`runtimehost`, which holds the adapters: it talks to it over its socket through the
+`LiveHosts` interface (`cmd/kolo` wires in `runtimehost.Manager`). `runtimehost` imports
+`runner`, never the other way round.
 
 ## The interface
 
@@ -62,14 +67,15 @@ started with `Spec.ResumeID`.
 **`Spec`** is what's fixed for the process's life: `Runtime`, `Bin`, `Name`; `Home`,
 `WorkDir`, `StartDir`, `Scratch`, `StateDir` (0700, for config files with secrets), `Deny`;
 `Confine` (a `*confine.Sandbox` from `runner.NewSandbox`, or nil for unconfined), `Outer`, `NetHosts`, `CodexNetwork`,
-`Access`; `System`, `Model`, `Effort`, `Compact`, `Skills`; `MCPURL` and `MCPSecret` (the
+`UnsandboxedShell`, `Access` (always the runner's decision, `Policy.Decide`; empty would mean chat); `System`, `Model`, `Effort`, `Compact`, `Skills`; `MCPURL` and `MCPSecret` (the
 per-process bearer, never in argv); `SessionID` (kolo's id for a fresh session, Claude
 only) or `ResumeID`; `Env`, already scrubbed by `runner.CleanEnv`; `CodexHome`,
-`CodexEnvHome`; `Steps` (a `*runner.StepExtractor`, or nil for one built from the folders);
-`Stderr`, `Logf`, `StopGrace`.
+`CodexEnvHome`; `Steps` (a `*StepExtractor`, or nil for one built from the folders);
+`Stderr`, `Logf`, `StopGrace`. `runner.NewSpec` adds Agora's: `MCPName`, `TokenEnv`, `ClientName`,
+`HomeDeny`, `StepLabel` and `Redactor`.
 
-`Spec.Job()` turns the spec into a one-shot `runner.Job`, so an adapter takes kolo's flags,
-tool lists, settings, MCP config file and permission rules from `runner.Build` rather than
+`Spec.Job()` turns the spec into a one-shot `Job`, so an adapter takes the flags,
+tool lists, settings, MCP config file and permission rules from `Build` rather than
 copying them: Claude Code's arguments, OpenCode's `OPENCODE_CONFIG_CONTENT`, the Codex
 profile. The MCP bearer in them is `MCPSecret`.
 
@@ -80,7 +86,7 @@ profile. The MCP bearer in them is `MCPSecret`.
 
 | Kind | Carries | When |
 |---|---|---|
-| `step` | `Step` (`runner.Step`: redacted one-line text, tool), `TurnID` | each tool call, as one-shot runs post to `/steps` |
+| `step` | `Step` (`runtime.Step`: redacted one-line text, tool), `TurnID` | each tool call, as one-shot runs post to `/steps` |
 | `text` | `Text`, `TurnID` | each whole assistant message (not deltas) |
 | `usage` | `Usage` (`*usage.Usage`), `TurnID` | once per turn, just before its turn end; **this turn's**, never the session's running total |
 | `turn_end` | `Status` (`completed`, `interrupted`, `failed`), `Text` (final reply), `Err`, `Usage` | once per turn Send accepted as Started or Queued |
@@ -157,7 +163,7 @@ worked under kolo's Seatbelt profile and proxy with no prompt or approval ever b
 
 | | |
 |---|---|
-| Start | `runner.Build(Claude, bin, spec.Job())`, then replace `-p <prompt>` with `-p --input-format stream-json` (keep `--output-format stream-json --verbose --forward-subagent-text`); add `--replay-user-messages` (a `user` line with `isReplay` says when a queued message is taken) and `--session-id spec.SessionID` when fresh (`Build` adds `--resume` for `ResumeID`). `Build` writes the MCP config (Bearer `MCPSecret`, 0600, StateDir) and adds `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` and the subagent model variables to `inv.Env`: pass that as `StartProcess`'s env. No `initialize` is needed; the session starts on the first line |
+| Start | `Build(Claude, bin, spec.Job())`, then replace `-p <prompt>` with `-p --input-format stream-json` (keep `--output-format stream-json --verbose --forward-subagent-text`); add `--replay-user-messages` (a `user` line with `isReplay` says when a queued message is taken) and `--session-id spec.SessionID` when fresh (`Build` adds `--resume` for `ResumeID`). `Build` writes the MCP config (Bearer `MCPSecret`, 0600, StateDir) and adds `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` and the subagent model variables to `inv.Env`: pass that as `StartProcess`'s env. No `initialize` is needed; the session starts on the first line |
 | Send | `{"type":"user","message":{"role":"user","content":"…"}}` |
 | Turn end | `{"type":"result"}`: `subtype` `success` → completed; `error_during_execution` after kolo's interrupt → interrupted; else failed. `result` is the reply |
 | During a turn | **hold it** (`Turns.Hold`) and write it at the running turn's `result` (0170). Claude Code would queue it, but two queued messages run as **one** turn (`"SECOND\nTHIRD"`, one `result`) and an interrupt doesn't cancel queued messages (`still_queued` empty, they run afterwards, `cancelQueued` or not). Holding keeps one turn end per turn and lets an interrupt drop waiting turns unsent |
@@ -173,9 +179,9 @@ worked under kolo's Seatbelt profile and proxy with no prompt or approval ever b
 
 | | |
 |---|---|
-| Start | `codex app-server` over stdio (one JSON-RPC 2.0 object per line; closing stdin stops it). `--listen unix://PATH` is WebSocket over a 0600 socket, for attaching later; not needed here. Env: `CODEX_HOME` = kolo's mirror (`runner.CodexMirror`: `Link`, and `Relink` at exit), `AGORA_RUN_TOKEN` = `MCPSecret` |
+| Start | `codex app-server` over stdio (one JSON-RPC 2.0 object per line; closing stdin stops it). `--listen unix://PATH` is WebSocket over a 0600 socket, for attaching later; not needed here. Env: `CODEX_HOME` = a mirror in `StateDir` (`codexhome.Mirror`: `Link`, and `Relink` at exit), `AGORA_RUN_TOKEN` = `MCPSecret` |
 | Handshake | `initialize` `{"clientInfo":{"name":"kolo",…},"capabilities":{"experimentalApi":true}}`, then the `initialized` notification |
-| Session | `thread/start` `{model, cwd, approvalPolicy:"never", sandbox:"danger-full-access" under the outer sandbox (Codex's Seatbelt can't nest; else "workspace-write"), developerInstructions: spec.System, config:{model_reasoning_effort, model_auto_compact_token_limit, mcp_servers:{agora:{url, bearer_token_env_var:"AGORA_RUN_TOKEN", default_tools_approval_mode:"approve"}, <user's servers>:{enabled:false}}, features:{apps:false}}}` → `thread.id` (`features.apps` false keeps the built-in `codex_apps` server from starting). `config` takes `config.toml`'s keys (what `runner`'s `codexProfile` writes as TOML; `runner.CodexThreadSettings(spec.Job())` builds the sandbox mode and `config` from the same job) |
+| Session | `thread/start` `{model, cwd, approvalPolicy:"never", sandbox:"danger-full-access" under the outer sandbox (Codex's Seatbelt can't nest; else "workspace-write"), developerInstructions: spec.System, config:{model_reasoning_effort, model_auto_compact_token_limit, mcp_servers:{agora:{url, bearer_token_env_var:"AGORA_RUN_TOKEN", default_tools_approval_mode:"approve"}, <user's servers>:{enabled:false}}, features:{apps:false}}}` → `thread.id` (`features.apps` false keeps the built-in `codex_apps` server from starting). `config` takes `config.toml`'s keys (what `Build` writes as TOML in a one-shot run's profile; the adapter makes the sandbox mode and `config` from the same `Job`) |
 | Send | `turn/start` `{threadId, input:[{type:"text",text}], effort}` → `turn.id` at once; map it to `Turn.ID` |
 | Turn end | `turn/completed` `turn.status` `completed`/`interrupted`/`failed` (`turn.error`); the reply is the last `agentMessage` item (`phase` `final_answer`) |
 | During a turn | `turn/steer` `{threadId, expectedTurnId, input}` → `Steered`. If it fails because the turn just ended, `turn/start` it: `Started` |
@@ -191,7 +197,7 @@ worked under kolo's Seatbelt profile and proxy with no prompt or approval ever b
 
 | | |
 |---|---|
-| Start | `opencode serve --hostname 127.0.0.1 --port <FreePort()>`; wait for `opencode server listening on http://…`. Env after the scrub (it drops both): `OPENCODE_SERVER_PASSWORD` = `Secret(16)` and `OPENCODE_CONFIG_CONTENT` from `runner.Build(OpenCode, …).Env` (MCP with `{env:AGORA_RUN_TOKEN}`, permission per access, instructions file); `AGORA_RUN_TOKEN` = `MCPSecret`. **Check that a request without the password gets 401 before using the server**: without the variable it runs open |
+| Start | `opencode serve --hostname 127.0.0.1 --port <FreePort()>`; wait for `opencode server listening on http://…`. Env after the scrub (it drops both): `OPENCODE_SERVER_PASSWORD` = `Secret(16)` and `OPENCODE_CONFIG_CONTENT` from `Build(OpenCode, …).Env` (MCP with `{env:AGORA_RUN_TOKEN}`, permission per access, instructions file); `AGORA_RUN_TOKEN` = `MCPSecret`. **Check that a request without the password gets 401 before using the server**: without the variable it runs open |
 | Session | `POST /session {"title":…}` → `id`; resume: `GET /session/{id}` 200 on the new server (sessions live in `~/.local/share/opencode`). Basic auth, user `opencode` |
 | Send | `POST /session/{id}/prompt_async` `{model:{providerID,modelID} (split spec.Model at the first "/"), parts:[{type:"text",text}], variant: effort, system?, tools?}` → 204 |
 | Turn end | `GET /event` (SSE `data: {"type","properties"}`; filter on `properties.sessionID`, `.info.sessionID`, `.part.sessionID`): `session.status` busy, then `session.idle`. Wait for busy before idle: abort sends **two** `session.idle` |
@@ -206,10 +212,10 @@ worked under kolo's Seatbelt profile and proxy with no prompt or approval ever b
 **The adapter (0171)** is `runtime/opencode.go` (the session) and `opencode_server.go`
 (the `opencode serve` process). Choices it made:
 
-- The server's environment is `runner.OpenCodeServerEnv` (password, kolo's config with
+- The server's environment is `openCodeServerEnv`'s (password, kolo's config with
   the owner's MCP servers turned off by name, `OPENCODE_PURE` unless
   `Spec.OpenCodePlugins`) plus `AGORA_RUN_TOKEN`; `Spec.Job()` passes `Home` and `Env`
-  so `runner.Build` finds the owner's configs. `GET /mcp` then shows `agora` connected
+  so `Build` finds the owner's configs. `GET /mcp` then shows `agora` connected
   and the owner's servers `disabled` (`TestOpenCodeLiveMCP`).
 - Every request, `/event` included, carries `?directory=<Spec.Dir()>`; OpenCode keeps an
   instance per folder and `/event` only carries that folder's events. The password is
@@ -236,21 +242,25 @@ worked under kolo's Seatbelt profile and proxy with no prompt or approval ever b
 
 ## Adding an adapter
 
-1. One file in `internal/kolo/runner/runtime/` (`claude.go`, `codex.go`, `opencode.go`)
+In Karyatid:
+
+1. One file in `runtime/` (`claude.go`, `codex.go`, `opencode.go`)
    with the adapter and `func init() { Register(Claude, func() Runtime { return &claude{turns: NewTurns(256)} }) }`.
    Copy the shape of `fake.go`: `Start` with `StartProcess`, a reader goroutine mapping the
    tool's messages onto `Turns`, `Send`/`Interrupt`/`Compact`/`Stop` as in the table above.
-2. Unit tests from recorded lines (0168's `docs/experiments/runtimes/results/` and the
+2. Unit tests from recorded lines (0168's `docs/experiments/runtimes/results/` here and the
    programs there show every message).
-3. `AGORA_RUNTIME_CONFORMANCE=<name> GOWORK=off go test -v -run TestConformance ./internal/kolo/runner/runtime/`
-   passes. The test finds the adapter by name; nothing else to add.
+3. `KARYATID_RUNTIME_CONFORMANCE=<name> GOWORK=off go test -v -run TestConformance ./runtime`
+   passes. The test finds the adapter by name.
+
+Then a new version of Karyatid in Agora's `go.mod`.
 
 ## Conformance
 
 `runtimetest.Run` runs one scenario as numbered subtests (a failure skips the rest):
 
 1. **start** with a system prompt (a codename) and an MCP endpoint (the stub's
-   `agora_whisper` tool behind a bearer);
+   `whisper` tool behind a bearer);
 2. **a turn that calls the MCP tool**: the reply has the tool's word and the codename; the
    stub saw the call with the bearer; it tells the marker word;
 3. **a message during a turn** ("count to 40", then "reply STEERED"): `Steered` with one
@@ -266,23 +276,27 @@ worked under kolo's Seatbelt profile and proxy with no prompt or approval ever b
    is the same, and the turn's tokens are below the earlier turns' together (a running total
    would not be).
 
-Run it:
+Run it in Karyatid:
 
 ```sh
-# CI: the fakes ("fake" holds for the boundary, "fake-steer" steers), under kolo's sandbox where it works
-GOWORK=off go test -v -run TestConformanceFake ./internal/kolo/runner/runtime/
+# CI: the fakes ("fake" holds for the boundary, "fake-steer" steers), under the sandbox where it works
+GOWORK=off go test -v -run TestConformanceFake ./runtime
 
 # The real CLIs (cost tokens; cheap models by default)
-AGORA_RUNTIME_CONFORMANCE=claude,codex,opencode GOWORK=off go test -v -run TestConformance -timeout 30m ./internal/kolo/runner/runtime/
-AGORA_RUNTIME_CONFORMANCE=all …
-AGORA_RUNTIME_CONFORMANCE_CLAUDE_MODEL=sonnet AGORA_RUNTIME_CONFORMANCE_CODEX_EFFORT=medium …
+KARYATID_RUNTIME_CONFORMANCE=claude,codex,opencode GOWORK=off go test -v -run TestConformance -timeout 30m ./runtime
+KARYATID_RUNTIME_CONFORMANCE=all …
+KARYATID_RUNTIME_CONFORMANCE_CLAUDE_MODEL=sonnet KARYATID_RUNTIME_CONFORMANCE_CODEX_EFFORT=medium …
 ```
 
 Without the variable the real test is skipped with that hint; a runtime without an adapter
 yet, or not installed, is skipped with the reason. Default models: Claude `haiku`, Codex
 `gpt-6-luna` at effort `low`, OpenCode `opencode/deepseek-v4.1-flash-free`. Each runs with
 chat access, a scrubbed environment and, when `confine.OuterSandbox` works (not inside
-another sandbox), kolo's Seatbelt profile and proxy with the runtime's provider hosts.
+another sandbox), the Seatbelt profile and proxy with the runtime's provider hosts.
+
+Agora's own side of it with the real CLIs is `TestSmokeLiveQueue` (`AGORA_RUNNER_SMOKE=1`, see
+`internal/kolo/runner/smoke_live_test.go`); with the fakes, `TestLive*` and the tests in
+`internal/kolo/runtimehost`.
 
 ## The host (0173)
 
@@ -301,7 +315,7 @@ or SIGINT, it stops the runtime at the turn boundary (interrupting after 30 s) a
 | op | does |
 |---|---|
 | `hello` | version check (`version` must equal 1); returns the host's pid |
-| `start` | `spec` (`runner.LiveSpec`) and `adapter`: builds `runtime.Spec` and the sandbox, starts the runtime; returns the session id |
+| `start` | `spec` (`runner.LiveSpec`) and `adapter`: builds `runtime.Spec` (with `runner.NewSpec`) and the sandbox, starts the runtime; returns the session id |
 | `send` | `turn` (the run id) and `text`: returns the delivery, `started`, `queued` (held) or `steered` |
 | `interrupt`, `compact` | passed to the adapter |
 | `narrow` | the #0138 mark: the proxy's `Narrow` flips to the narrowed host list |

@@ -25,6 +25,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Kolonnade/Karyatid/runtime"
+
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/kolo/taskfiles"
 	"github.com/Kolonnade/Karyatid/authretry"
@@ -1744,7 +1746,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		// Agent runs see the user's Codex login and settings, but not the
 		// user's own global AGENTS.md.
 		r.mu.Lock()
-		mirror := CodexMirror(codexHome, filepath.Join(r.Dir, ".codex-home"))
+		mirror := codexMirror(codexHome, filepath.Join(r.Dir, ".codex-home"))
 		err := mirror.Link()
 		r.mu.Unlock()
 		if err != nil {
@@ -1754,7 +1756,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		env = append(env, "CODEX_HOME="+mirror.Dir)
 		defer func() { r.mu.Lock(); _ = mirror.Relink(); r.mu.Unlock() }()
 	}
-	var res Result
+	var res runtime.Result
 	var prompt Prompt
 	// The run's usage over every attempt (0097), kept on the run so a
 	// failed run reports it too.
@@ -1778,7 +1780,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 			// Claude sign-in is failing for another run here (0159): wait
 			// with it rather than fail the same way.
 			if d := r.auth.ClosedFor(); d > 0 && run.steps != nil {
-				run.steps.Push(Step{Text: fmt.Sprintf("Waiting for Claude to answer again (another run here is retrying); next try in %s", d.Round(time.Second)), At: time.Now()})
+				run.steps.Push(runtime.Step{Text: fmt.Sprintf("Waiting for Claude to answer again (another run here is retrying); next try in %s", d.Round(time.Second)), At: time.Now()})
 			}
 			if d := r.auth.Wait(ctx); d >= time.Second && ctx.Err() == nil {
 				r.logf("run %s: waited %s for Claude sign-in to work again", short(run.ID), d.Round(time.Second))
@@ -1808,9 +1810,12 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 			used.PromptChars = len(prompt.System) + len(prompt.User)
 			used.Prompt = PromptParts(run, last, prompt)
 		}
-		job := &Job{Run: run, WorkDir: ws.Dir, StartDir: run.startDir, Scratch: work, StateDir: stateDir, Prompt: prompt, MCPURL: mcpURL, CodexHome: codexHome, CodexEnvHome: codexEnvHome,
-			Deny: ws.Deny, Outer: r.Outer != "", CodexNetwork: r.CodexNetwork, NetHosts: r.netHosts(run, rt),
-			Home: r.homeDir(), Env: env, OpenCodePlugins: r.OpenCodePlugins}
+		job := newJob(runtime.Job{ID: run.ID, Model: run.Agent.Model, Effort: run.Agent.Effort, Access: run.access(),
+			System: prompt.System, Prompt: prompt.User,
+			WorkDir: ws.Dir, StartDir: run.startDir, Scratch: work, StateDir: stateDir,
+			MCPURL: mcpURL, MCPSecret: run.Token, CodexHome: codexHome, CodexEnvHome: codexEnvHome,
+			Deny: ws.Deny, Outer: r.Outer != "", UnsandboxedShell: r.Policy.UnsandboxedShell, CodexNetwork: r.CodexNetwork, NetHosts: r.netHosts(run, rt),
+			Home: r.homeDir(), Env: env, OpenCodePlugins: r.OpenCodePlugins})
 		if run.compacts() {
 			job.Compact = r.compactAt()
 		}
@@ -1820,7 +1825,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		if resumed {
 			job.SessionID = sess.SessionID
 		}
-		inv, err := Build(rt, bin, job)
+		inv, err := runtime.Build(rt, bin, job)
 		if err != nil {
 			return nil, err
 		}
@@ -1836,7 +1841,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		stdout, stderr, liveUsage, runErr := r.runCLI(ctx, inv, env, run)
 		cleanup()
 		removeAll(written)
-		res, err = Parse(rt, stdout, inv)
+		res, err = runtime.Parse(rt, stdout, inv)
 		u := res.Usage
 		if u == nil && liveUsage != nil {
 			u = liveUsage.Usage()
@@ -2036,7 +2041,7 @@ func (t *tail) Write(p []byte) (int, error) {
 
 // runCLI runs the CLI until it exits, it stalls (no output and no
 // report_progress for Stall), or Timeout, the backstop, passes.
-func (r *Runner) runCLI(ctx context.Context, inv *Invocation, env []string, run *Run) (stdout []byte, stderr string, liveUsage *usage.ClaudeLive, err error) {
+func (r *Runner) runCLI(ctx context.Context, inv *runtime.Invocation, env []string, run *Run) (stdout []byte, stderr string, liveUsage *usage.ClaudeLive, err error) {
 	timeout := r.timeoutFor(run)
 	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -2060,15 +2065,7 @@ func (r *Runner) runCLI(ctx context.Context, inv *Invocation, env []string, run 
 		cmd.Env = append(cmd.Env, "AGORA_FILES_DIR="+run.filesDir)
 	}
 	out := guard.NewStreamSink(run.live, guard.KeepFor(run.Agent.Runtime), 64<<20)
-	var deny []string
-	var workDir, scratch string
-	if run.ws != nil {
-		workDir, scratch, deny = run.ws.Dir, run.ws.Scratch, run.ws.Deny
-	}
-	extractor := &StepExtractor{
-		Runtime: run.Agent.Runtime,
-		San:     NewStepSanitizer(run.startDir, workDir, scratch, r.Home, deny),
-	}
+	extractor := newStepExtractor(run.Agent.Runtime, run.startDir, run.ws, r.Home)
 	if run.Agent.Runtime == cli.Claude {
 		liveUsage = &usage.ClaudeLive{}
 	}
@@ -2471,7 +2468,7 @@ func removeAll(files []string) {
 
 // confine wraps an invocation in the outer sandbox and starts the run's
 // network proxy. cleanup stops the proxy.
-func (r *Runner) confine(run *Run, rt string, inv *Invocation, ws *Workspace, stateDir, codexHome, codexEnvHome string) (*Invocation, func(), error) {
+func (r *Runner) confine(run *Run, rt string, inv *runtime.Invocation, ws *Workspace, stateDir, codexHome, codexEnvHome string) (*runtime.Invocation, func(), error) {
 	sb := r.sandbox(run, rt, ws, stateDir, codexHome, codexEnvHome)
 	if sb == nil {
 		return inv, func() {}, nil
@@ -2703,18 +2700,14 @@ const (
 // (a coder's queue, a reviewer's room; 0175) may run before starting over.
 const CompactTurns = 5
 
-// MinCompact is the smallest context Claude Code compacts at
-// (--autocompact takes at least 100k tokens).
-const MinCompact = 100000
-
 // compactAt is the context, in tokens, at which a compacting session
-// compacts (0175): --session-context, at least MinCompact; 0 (no limit
+// compacts (0175): --session-context, at least runtime.MinCompact; 0 (no limit
 // set) leaves it to the CLI ("auto").
 func (r *Runner) compactAt() int64 {
 	if r.SessionContext <= 0 {
 		return -1
 	}
-	return max(r.SessionContext, MinCompact)
+	return max(r.SessionContext, runtime.MinCompact)
 }
 
 // sessionFull says why a saved session should not be resumed: it reached

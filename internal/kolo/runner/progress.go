@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Kolonnade/Karyatid/runtime"
+
 	"github.com/Kolonnade/Agora/internal/mcp"
 	"github.com/Kolonnade/Karyatid/guard"
 )
@@ -151,5 +153,5 @@ func (c progressCaller) claimed(out []byte) {
 	}
 	c.run.tookTask(res.Task.ID, res.Task.Title)
 	c.live.Touch()
-	c.run.steps.Push(Step{Text: fmt.Sprintf("Next task of the queue: %s (%s)", oneLine(truncate(res.Task.Title, 120)), shortTask(res.Task.ID)), At: time.Now()})
+	c.run.steps.Push(runtime.Step{Text: fmt.Sprintf("Next task of the queue: %s (%s)", oneLine(truncate(res.Task.Title, 120)), shortTask(res.Task.ID)), At: time.Now()})
 }

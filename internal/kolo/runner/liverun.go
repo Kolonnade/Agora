@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Kolonnade/Karyatid/runtime"
+
 	"github.com/Kolonnade/Karyatid/guard"
 	"github.com/Kolonnade/Karyatid/usage"
 )
@@ -693,7 +695,7 @@ var errResumeFailed = errors.New("resuming the session failed")
 // executeLive runs one run as one turn of its live process (0173, 0181),
 // starting the process when there is none (or it can't take this run),
 // and returns the turn's result for Execute's usual ending.
-func (r *Runner) executeLive(ctx context.Context, a *liveArgs) (Result, Prompt, bool, error) {
+func (r *Runner) executeLive(ctx context.Context, a *liveArgs) (runtime.Result, Prompt, bool, error) {
 	run := a.run
 	run.liveTurn = true
 	key := liveKey(a.agentKey, a.roomKey)
@@ -740,7 +742,7 @@ func (r *Runner) executeLive(ctx context.Context, a *liveArgs) (Result, Prompt, 
 		cold := p == nil
 		bind, err := r.liveBinding(ctx, run, a.files)
 		if err != nil {
-			return Result{}, prompt, a.resumed, fmt.Errorf("live MCP endpoint: %w", err)
+			return runtime.Result{}, prompt, a.resumed, fmt.Errorf("live MCP endpoint: %w", err)
 		}
 		if cold {
 			r.live.makeRoom()
@@ -755,7 +757,7 @@ func (r *Runner) executeLive(ctx context.Context, a *liveArgs) (Result, Prompt, 
 						attempt--
 						continue
 					}
-					return Result{}, prompt, a.resumed, fmt.Errorf("no terminal for the live runtime: %w", err)
+					return runtime.Result{}, prompt, a.resumed, fmt.Errorf("no terminal for the live runtime: %w", err)
 				}
 				if a.resumed && attempt == 0 && ctx.Err() == nil {
 					r.logf("run %s: resuming the session in a live process failed (%v); starting a new session", short(run.ID), err)
@@ -764,7 +766,7 @@ func (r *Runner) executeLive(ctx context.Context, a *liveArgs) (Result, Prompt, 
 					sysHash = hashText(prompt.System)
 					continue
 				}
-				return Result{}, prompt, a.resumed, err
+				return runtime.Result{}, prompt, a.resumed, err
 			}
 		}
 		res, err := r.liveTurn(ctx, p, run, prompt.User, bind, cold, deliver)
@@ -806,7 +808,7 @@ func (r *Runner) awaitTerminal(ctx context.Context, run *Run, le *LiveLimitError
 		d := min(le.RetryAfter, time.Minute)
 		r.logf("run %s: %s; waiting %s", short(run.ID), le.Why, d.Round(time.Second))
 		if run.steps != nil {
-			run.steps.Push(Step{Text: fmt.Sprintf("Waiting %s for a terminal (Belfry's create rate)", d.Round(time.Second)), At: time.Now()})
+			run.steps.Push(runtime.Step{Text: fmt.Sprintf("Waiting %s for a terminal (Belfry's create rate)", d.Round(time.Second)), At: time.Now()})
 		}
 		if !sleep(ctx, d) {
 			return context.Cause(ctx)
@@ -822,7 +824,7 @@ func (r *Runner) awaitTerminal(ctx context.Context, run *Run, le *LiveLimitError
 		w.queued = true
 		r.logf("run %s: queued: %s, and every live process of this runner is working", short(run.ID), le.Why)
 		if run.steps != nil {
-			run.steps.Push(Step{Text: "Queued: waiting for a free terminal on this computer (" + le.Why + "); every live session here is working", At: time.Now()})
+			run.steps.Push(runtime.Step{Text: "Queued: waiting for a free terminal on this computer (" + le.Why + "); every live session here is working", At: time.Now()})
 		}
 	}
 	// Until a process is idle (then free it), or 15 s (then ask again:
@@ -941,7 +943,7 @@ func (r *Runner) openLive(ctx context.Context, a *liveArgs, key string, prompt P
 		Runtime: rt, Bin: a.bin, Home: r.homeDir(),
 		WorkDir: a.ws.Dir, StartDir: run.startDir, Scratch: a.work, StateDir: stateDir, Deny: a.ws.Deny,
 		Sandbox: r.sandbox(run, rt, a.ws, stateDir, a.codexHome, ""), Narrowed: run.isUntrusted(),
-		Outer: r.Outer != "", NetHosts: r.netHosts(run, rt), CodexNetwork: r.CodexNetwork, Access: run.access(),
+		Outer: r.Outer != "", UnsandboxedShell: r.Policy.UnsandboxedShell, NetHosts: r.netHosts(run, rt), CodexNetwork: r.CodexNetwork, Access: run.access(),
 		System: prompt.System, Model: run.Agent.Model, Effort: run.Agent.Effort,
 		MCPURL: m.URL, MCPSecret: m.secret, Env: env, CodexHome: a.codexHome, OpenCodePlugins: r.OpenCodePlugins,
 	}
@@ -1012,7 +1014,7 @@ func liveDescription(run *Run, role string) string {
 // liveTurn sends the run's turn into p and follows it to its end: steps to
 // /steps, progress for the stall window, the turn's own usage. A run that
 // joins a running turn (steered) ends with it, with no usage of its own.
-func (r *Runner) liveTurn(ctx context.Context, p *liveProc, run *Run, text string, bind *mcpBinding, cold, deliver bool) (Result, error) {
+func (r *Runner) liveTurn(ctx context.Context, p *liveProc, run *Run, text string, bind *mcpBinding, cold, deliver bool) (runtime.Result, error) {
 	// The process's mark is the run's, and the run's goes to the process.
 	if p.untrusted.Load() && !run.isUntrusted() {
 		run.markUntrusted()
@@ -1040,7 +1042,7 @@ func (r *Runner) liveTurn(ctx context.Context, p *liveProc, run *Run, text strin
 	if p.stopping {
 		p.mu.Unlock()
 		bind.close()
-		return Result{}, errors.New("the live process is stopping")
+		return runtime.Result{}, errors.New("the live process is stopping")
 	}
 	p.opening = false
 	running := p.busy
@@ -1066,7 +1068,7 @@ func (r *Runner) liveTurn(ctx context.Context, p *liveProc, run *Run, text strin
 				what = "Live session: joining the running turn"
 			}
 		}
-		run.steps.Push(Step{Text: what, At: time.Now()})
+		run.steps.Push(runtime.Step{Text: what, At: time.Now()})
 	}
 	d, err := p.host.Send(ctx, run.ID, text)
 	if err != nil {
@@ -1082,9 +1084,9 @@ func (r *Runner) liveTurn(ctx context.Context, p *liveProc, run *Run, text strin
 		p.unbindTurn(run)
 		bind.close()
 		if cold {
-			return Result{}, fmt.Errorf("%w: %v", errResumeFailed, err)
+			return runtime.Result{}, fmt.Errorf("%w: %v", errResumeFailed, err)
 		}
-		return Result{}, fmt.Errorf("sending the turn to the live runtime: %w", err)
+		return runtime.Result{}, fmt.Errorf("sending the turn to the live runtime: %w", err)
 	}
 	if d == LiveSteered {
 		// The message joined the running turn: this run ends with it.
@@ -1094,9 +1096,9 @@ func (r *Runner) liveTurn(ctx context.Context, p *liveProc, run *Run, text strin
 		case <-running.done:
 		case <-p.exited:
 		case <-ctx.Done():
-			return Result{}, context.Cause(ctx)
+			return runtime.Result{}, context.Cause(ctx)
 		}
-		return Result{SessionID: p.host.SessionID()}, nil
+		return runtime.Result{SessionID: p.host.SessionID()}, nil
 	}
 	if steer && d == LiveStarted {
 		// The running turn ended before the steer reached it: a turn of
@@ -1118,7 +1120,7 @@ func (r *Runner) liveTurn(ctx context.Context, p *liveProc, run *Run, text strin
 }
 
 // followTurn reads the turn's events until its end.
-func (r *Runner) followTurn(ctx context.Context, p *liveProc, run *Run, t *liveTurnState, text string, cold bool) (Result, error) {
+func (r *Runner) followTurn(ctx context.Context, p *liveProc, run *Run, t *liveTurnState, text string, cold bool) (runtime.Result, error) {
 	timeout := r.timeoutFor(run)
 	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -1154,10 +1156,10 @@ func (r *Runner) followTurn(ctx context.Context, p *liveProc, run *Run, t *liveT
 				p.mu.Unlock()
 				switch ev.Status {
 				case "completed":
-					return Result{Text: ev.Text, SessionID: orStr(ev.SessionID, p.host.SessionID())}, nil
+					return runtime.Result{Text: ev.Text, SessionID: orStr(ev.SessionID, p.host.SessionID())}, nil
 				case "interrupted":
 					if p.isClosed() {
-						return Result{}, ErrLiveClosed
+						return runtime.Result{}, ErrLiveClosed
 					}
 					if !resent && sctx.Err() == nil && p.alive() {
 						// A turn held behind another one was dropped by its
@@ -1180,15 +1182,15 @@ func (r *Runner) followTurn(ctx context.Context, p *liveProc, run *Run, t *liveT
 							continue
 						}
 					}
-					return Result{}, r.liveStopped(ctx, sctx, run)
+					return runtime.Result{}, r.liveStopped(ctx, sctx, run)
 				default:
 					if p.isClosed() {
-						return Result{}, ErrLiveClosed
+						return runtime.Result{}, ErrLiveClosed
 					}
 					if cold && (!p.alive() || strings.Contains(ev.Err, "exited")) {
-						return Result{}, fmt.Errorf("%w: %s", errResumeFailed, orStr(ev.Err, "the process exited"))
+						return runtime.Result{}, fmt.Errorf("%w: %s", errResumeFailed, orStr(ev.Err, "the process exited"))
 					}
-					return Result{}, fmt.Errorf("%s failed: %s", p.rt, orStr(ev.Err, "the turn failed"))
+					return runtime.Result{}, fmt.Errorf("%s failed: %s", p.rt, orStr(ev.Err, "the turn failed"))
 				}
 			}
 		case <-sctx.Done():
@@ -1212,11 +1214,11 @@ func (r *Runner) followTurn(ctx context.Context, p *liveProc, run *Run, t *liveT
 						turnUsage, ctxLen = ev.Usage, ev.Context
 					case LiveTurnEnd:
 						r.addLiveUsage(run, orUsage(turnUsage, ev.Usage), orInt(ctxLen, ev.Context))
-						return Result{}, r.liveStopped(ctx, sctx, run)
+						return runtime.Result{}, r.liveStopped(ctx, sctx, run)
 					}
 				case <-deadline:
 					go p.stop("its turn did not end after an interrupt", time.Second)
-					return Result{}, r.liveStopped(ctx, sctx, run)
+					return runtime.Result{}, r.liveStopped(ctx, sctx, run)
 				}
 			}
 		}

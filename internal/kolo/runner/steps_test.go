@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Kolonnade/Karyatid/runtime"
+
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Karyatid/cli"
 	"github.com/Kolonnade/Karyatid/confine"
@@ -22,18 +24,34 @@ import (
 	"github.com/Kolonnade/Karyatid/usage"
 )
 
+// stepSanitizer and stepExtractor are the runner's own for one run.
+func stepSanitizer(startDir, workDir, scratch, home string, deny []string) *runtime.StepSanitizer {
+	return newStepExtractor("", startDir, &Workspace{Dir: workDir, Scratch: scratch, Deny: deny}, home).San
+}
+
+func stepExtractor(rt string, san *runtime.StepSanitizer) *runtime.StepExtractor {
+	ex := newStepExtractor(rt, "", nil, "")
+	ex.San = san
+	return ex
+}
+
+func at(ex *runtime.StepExtractor, now time.Time) *runtime.StepExtractor {
+	ex.Now = func() time.Time { return now }
+	return ex
+}
+
 func TestStepExtractionFrom0097Fixtures(t *testing.T) {
-	san := NewStepSanitizer("/ws/repo", "/ws", "/scratch", "/Users/alice", confine.DenyPatterns("/ws", "/Users/alice", confine.DefaultWorkspaceDeny()))
+	san := stepSanitizer("/ws/repo", "/ws", "/scratch", "/Users/alice", confine.DenyPatterns("/ws", "/Users/alice", confine.DefaultWorkspaceDeny()))
 	fixed := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
 
-	feedFile := func(rt, path string) []Step {
+	feedFile := func(rt, path string) []runtime.Step {
 		t.Helper()
 		b, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		ex := &StepExtractor{Runtime: rt, San: san, Now: func() time.Time { return fixed }}
-		var out []Step
+		ex := at(stepExtractor(rt, san), fixed)
+		var out []runtime.Step
 		sc := bufio.NewScanner(bytes.NewReader(b))
 		sc.Buffer(make([]byte, 0, 1<<20), 16<<20)
 		for sc.Scan() {
@@ -69,11 +87,11 @@ func TestStepExtractionFrom0097Fixtures(t *testing.T) {
 
 func TestStepExtractionAllRuntimes(t *testing.T) {
 	deny := confine.DenyPatterns("/ws", "/Users/alice", append(append([]string(nil), confine.DefaultWorkspaceDeny()...), "**/private-notes/**"))
-	san := NewStepSanitizer("/ws/Agora", "/ws", "/scratch", "/Users/alice", deny)
+	san := stepSanitizer("/ws/Agora", "/ws", "/scratch", "/Users/alice", deny)
 	fixed := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
 
 	t.Run("claude", func(t *testing.T) {
-		ex := &StepExtractor{Runtime: cli.Claude, San: san, Now: func() time.Time { return fixed }}
+		ex := at(stepExtractor(cli.Claude, san), fixed)
 		lines := []string{
 			`{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"tu1","name":"Read","input":{"file_path":"/ws/Agora/internal/web/web.go"}}]}}`,
 			// Duplicate id is ignored.
@@ -102,7 +120,7 @@ func TestStepExtractionAllRuntimes(t *testing.T) {
 	})
 
 	t.Run("codex", func(t *testing.T) {
-		ex := &StepExtractor{Runtime: cli.Codex, San: san, Now: func() time.Time { return fixed }}
+		ex := at(stepExtractor(cli.Codex, san), fixed)
 		lines := []string{
 			`{"type":"item.started","item":{"id":"i1","type":"command_execution","command":"/bin/zsh -lc 'go test ./... && echo done'"}}`,
 			// item.completed with same id must not duplicate.
@@ -129,7 +147,7 @@ func TestStepExtractionAllRuntimes(t *testing.T) {
 	})
 
 	t.Run("opencode", func(t *testing.T) {
-		ex := &StepExtractor{Runtime: cli.OpenCode, San: san, Now: func() time.Time { return fixed }}
+		ex := at(stepExtractor(cli.OpenCode, san), fixed)
 		lines := []string{
 			`{"type":"tool_use","part":{"callID":"c1","tool":"read","state":{"status":"completed","input":{"filePath":"/ws/Agora/web/static/js/agora.js"},"output":"FILE CONTENTS HERE"}}}`,
 			`{"type":"tool_use","part":{"callID":"c1","tool":"read","state":{"status":"completed","input":{"filePath":"/ws/Agora/web/static/js/agora.js"}}}}`,
@@ -155,8 +173,8 @@ func TestStepExtractionAllRuntimes(t *testing.T) {
 
 func TestStepRedactionAndDeniedPaths(t *testing.T) {
 	deny := confine.DenyPatterns("/ws", "/Users/alice", append(append([]string(nil), confine.DefaultWorkspaceDeny()...), "**/top-secret/**"))
-	san := NewStepSanitizer("/ws/Agora", "/ws", "/scratch", "/Users/alice", deny)
-	ex := &StepExtractor{Runtime: cli.Claude, San: san}
+	san := stepSanitizer("/ws/Agora", "/ws", "/scratch", "/Users/alice", deny)
+	ex := stepExtractor(cli.Claude, san)
 
 	secretTokens := []string{
 		"sk-ant-api03-1234567890abcdefghijklmnop",
@@ -192,7 +210,7 @@ func TestStepRedactionAndDeniedPaths(t *testing.T) {
 		`{"type":"user","message":{"content":[{"type":"tool_result","content":"TOOL_OUTPUT_SHOULD_NEVER_LEAK"}]}}`,
 	}
 
-	var all []Step
+	var all []runtime.Step
 	for _, l := range lines {
 		all = append(all, ex.Feed([]byte(l))...)
 	}
@@ -222,29 +240,6 @@ func TestStepRedactionAndDeniedPaths(t *testing.T) {
 	}
 }
 
-func TestClaudeLiveUsageFallbackOnCancel(t *testing.T) {
-	var live usage.ClaudeLive
-	lines := []string{
-		`{"type":"system","subtype":"init","apiKeySource":"none","model":"claude-haiku-5-5"}`,
-		`{"type":"assistant","message":{"id":"msg_1","model":"claude-haiku-5-5","content":[{"type":"tool_use","id":"tu_1","name":"Read","input":{"file_path":"a.go"}}],"usage":{"input_tokens":100,"output_tokens":50,"cache_read_input_tokens":500,"cache_creation_input_tokens":200}}}`,
-		`{"type":"assistant","message":{"id":"msg_2","model":"claude-haiku-5-5","content":[{"type":"text","text":"working"}],"usage":{"input_tokens":40,"output_tokens":30,"cache_read_input_tokens":600,"cache_creation_input_tokens":0}}}`,
-	}
-	for _, l := range lines {
-		live.Feed([]byte(l))
-	}
-	u := live.Usage()
-	if u == nil {
-		t.Fatal("expected partial usage, got nil")
-	}
-	if u.InputTokens != 140 || u.OutputTokens != 80 || u.CacheReadTokens != 1100 || u.CacheWriteTokens != 200 {
-		t.Errorf("tokens = %+v", u)
-	}
-	if u.Turns != 2 || u.ToolCalls != 1 || u.Model != "claude-haiku-5-5" || u.CostKind != usage.CostUnknown {
-		// CostUSD is nil when Claude is killed before result, so CostKind is unknown.
-		t.Errorf("meta = %+v", u)
-	}
-}
-
 func TestRunnerFastStopAndUsage(t *testing.T) {
 	// Fake CLI (OpenCode format) emits a tool_use, a step_finish with usage,
 	// then sleeps until SIGTERM so we prove fast stop kills it within ~1s
@@ -265,7 +260,7 @@ sleep 30
 	}
 
 	var mu sync.Mutex
-	var gotSteps []Step
+	var gotSteps []runtime.Step
 	var finishBody map[string]any
 	stopNow := false
 
@@ -275,7 +270,7 @@ sleep 30
 			_ = json.NewEncoder(w).Encode(map[string]any{"last_seq": 1, "messages": []any{}})
 		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/steps"):
 			var in struct {
-				Steps []Step `json:"steps"`
+				Steps []runtime.Step `json:"steps"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&in)
 			mu.Lock()
@@ -406,5 +401,19 @@ func TestDeliverFinish409RecordsCancelledUsage(t *testing.T) {
 	}
 	if lastUsage == nil || lastUsage["input_tokens"].(float64) != 250 {
 		t.Fatalf("cancelled fallback usage = %+v, want input_tokens=250", lastUsage)
+	}
+}
+
+// Agora's tools have Agora's wording under each CLI's prefix, and bare.
+func TestAgoraToolLabels(t *testing.T) {
+	ex := newStepExtractor(cli.Codex, "", nil, "")
+	for name, want := range map[string]string{
+		"mcp__agora__claim_task": "Claiming task", "agora_claim_task": "Claiming task", "agora:claim_task": "Claiming task",
+		"agora/claim_task": "Claiming task", "claim_task": "Claiming task", "search": "Searching Agora",
+		"mcp__agora__new_tool": "Calling new_tool", "other_claim_task": "Calling other_claim_task", "mcp__other__reply": "Calling other__reply",
+	} {
+		if st, ok := ex.ToolStep("", name, nil, ""); !ok || st.Text != want {
+			t.Errorf("%s: %q, want %q", name, st.Text, want)
+		}
 	}
 }

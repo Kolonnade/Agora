@@ -368,7 +368,7 @@ func newSetup(t *testing.T, runtime, body string) *setup {
 	t.Helper()
 	s := &setup{f: newFake(t), bin: t.TempDir(), dir: t.TempDir(), home: t.TempDir()}
 	s.argsF = filepath.Join(s.bin, "args.txt")
-	exe := script(t, s.bin, runtime, `if [ "$1" = --version ]; then echo 1.0.0; exit 0; fi
+	exe := script(t, s.bin, runtime, `case "$1" in --version) echo 1.0.0; exit;; models) exit;; esac
 printf '%s\n' "$@" > "`+s.argsF+`"
 env > "`+s.argsF+`.env"
 `+body)

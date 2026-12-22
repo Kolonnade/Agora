@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	agentrt "github.com/Kolonnade/Karyatid/runtime"
+
 	"github.com/Kolonnade/Karyatid/cli"
 	"github.com/Kolonnade/Karyatid/confine"
 )
@@ -166,7 +168,7 @@ func TestBwrapArgs(t *testing.T) {
 	}
 }
 
-func shared(t *testing.T, rt, access string, outer bool) *Job {
+func shared(t *testing.T, rt, access string, outer bool) *agentrt.Job {
 	j := job(t, rt, access, "", "", "")
 	os.MkdirAll(j.StateDir, 0o700)
 	j.Scratch = filepath.Join(j.StateDir, "scratch")
@@ -180,7 +182,7 @@ func shared(t *testing.T, rt, access string, outer bool) *Job {
 func TestBuildWithWorkspace(t *testing.T) {
 	// Claude under the outer sandbox: scratch added, deny rules, no inner sandbox.
 	j := shared(t, cli.Claude, AccessWorkspace, true)
-	inv, _ := Build(cli.Claude, "/bin/claude", j)
+	inv, _ := agentrt.Build(cli.Claude, "/bin/cli", j)
 	if inv.Dir != j.WorkDir {
 		t.Errorf("dir %s", inv.Dir)
 	}
@@ -209,24 +211,24 @@ func TestBuildWithWorkspace(t *testing.T) {
 	}
 	// Without the outer sandbox, Claude's own sandbox carries the policy.
 	j = shared(t, cli.Claude, AccessWorkspace, false)
-	inv, _ = Build(cli.Claude, "/bin/claude", j)
+	inv, _ = agentrt.Build(cli.Claude, "/bin/cli", j)
 	v, _ = flagValue(inv.Args, "--settings")
 	set.Sandbox = nil
 	json.Unmarshal([]byte(v), &set)
-	if set.Sandbox == nil || !slices.Contains(set.Sandbox.Filesystem["allowWrite"], j.Scratch) || !slices.Contains(set.Sandbox.Filesystem["denyRead"], "~/.ssh") ||
+	if set.Sandbox == nil || !slices.Contains(set.Sandbox.Filesystem["allowWrite"], j.Scratch) || !slices.Contains(set.Sandbox.Filesystem["denyRead"], "~/.ssh") || !slices.Contains(set.Sandbox.Filesystem["denyRead"], "~/.config/kolo") ||
 		!slices.Equal(set.Sandbox.Network["allowedDomains"], j.NetHosts) {
 		t.Errorf("inner sandbox %+v", set.Sandbox)
 	}
 
 	// Codex: the outer sandbox replaces Codex's own.
 	j = shared(t, cli.Codex, AccessWorkspace, true)
-	inv, _ = Build(cli.Codex, "/bin/codex", j)
+	inv, _ = agentrt.Build(cli.Codex, "/bin/cli", j)
 	if v, _ := flagValue(inv.Args, "-C"); v != j.WorkDir || !slices.Contains(inv.Args, "--dangerously-bypass-approvals-and-sandbox") || slices.Contains(inv.Args, "-s") {
 		t.Errorf("codex outer %q", inv.Args)
 	}
 	j = shared(t, cli.Codex, AccessWorkspace, false)
 	j.CodexNetwork = true
-	inv, _ = Build(cli.Codex, "/bin/codex", j)
+	inv, _ = agentrt.Build(cli.Codex, "/bin/cli", j)
 	if prof := codexProfileOf(t, j, inv); !strings.Contains(prof, "\n[sandbox_workspace_write]\nwritable_roots = [\""+j.Scratch+"\"]\nnetwork_access = true\n") ||
 		slices.Contains(inv.Args, "--dangerously-bypass-approvals-and-sandbox") {
 		t.Errorf("codex inner %q %s", inv.Args, prof)
@@ -234,7 +236,7 @@ func TestBuildWithWorkspace(t *testing.T) {
 
 	// OpenCode: only the scratch directory outside the workspace; denied globs.
 	j = shared(t, cli.OpenCode, AccessWorkspace, true)
-	inv, _ = Build(cli.OpenCode, "/bin/opencode", j)
+	inv, _ = agentrt.Build(cli.OpenCode, "/bin/cli", j)
 	var cfg struct {
 		Permission map[string]json.RawMessage `json:"permission"`
 	}

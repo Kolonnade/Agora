@@ -5,6 +5,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/Kolonnade/Karyatid/runtime"
+
 	"github.com/Kolonnade/Karyatid/confine"
 	"github.com/Kolonnade/Karyatid/usage"
 )
@@ -17,9 +19,9 @@ import (
 // owns the CLI, `kolo runtime-host`, gets only what is fixed for the
 // process's life (LiveSpec) and the turns' text.
 //
-// runner never imports the runtime adapters (internal/kolo/runner/runtime
-// imports runner). The host side (internal/kolo/runtimehost) implements
-// LiveHosts, and cmd/kolo hands it to the Runner.
+// runner never starts a runtime adapter itself. The host side
+// (internal/kolo/runtimehost, which imports runner) implements LiveHosts,
+// and cmd/kolo hands it to the Runner.
 
 // LiveHosts starts host processes. internal/kolo/runtimehost.Manager is
 // the real one.
@@ -113,12 +115,12 @@ const (
 
 // LiveEvent is one event of a live runtime.
 type LiveEvent struct {
-	Kind   string       `json:"kind"`
-	TurnID string       `json:"turn_id,omitempty"`
-	At     time.Time    `json:"at,omitzero"`
-	Step   *Step        `json:"step,omitempty"`
-	Text   string       `json:"text,omitempty"`
-	Usage  *usage.Usage `json:"usage,omitempty"`
+	Kind   string        `json:"kind"`
+	TurnID string        `json:"turn_id,omitempty"`
+	At     time.Time     `json:"at,omitzero"`
+	Step   *runtime.Step `json:"step,omitempty"`
+	Text   string        `json:"text,omitempty"`
+	Usage  *usage.Usage  `json:"usage,omitempty"`
 	// Context is Usage.Context, which Usage's JSON leaves out.
 	Context   int64  `json:"context,omitempty"`
 	Status    string `json:"status,omitempty"` // completed, interrupted, failed
@@ -164,10 +166,13 @@ type LiveSpec struct {
 	Sandbox  *confine.Sandbox `json:"sandbox,omitempty"`
 	Narrowed bool             `json:"narrowed,omitempty"`
 
-	Outer        bool     `json:"outer,omitempty"`
-	NetHosts     []string `json:"net_hosts,omitempty"`
-	CodexNetwork bool     `json:"codex_network,omitempty"`
-	Access       string   `json:"access"`
+	Outer bool `json:"outer,omitempty"`
+	// UnsandboxedShell is the owner's --unsandboxed-shell: without an
+	// outer sandbox, OpenCode gets a shell only with it.
+	UnsandboxedShell bool     `json:"unsandboxed_shell,omitempty"`
+	NetHosts         []string `json:"net_hosts,omitempty"`
+	CodexNetwork     bool     `json:"codex_network,omitempty"`
+	Access           string   `json:"access"`
 
 	System  string `json:"system"`
 	Model   string `json:"model,omitempty"`

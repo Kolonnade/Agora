@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
-	"github.com/Kolonnade/Agora/internal/kolo/runner/runtime"
+	"github.com/Kolonnade/Karyatid/runtime"
 )
 
 // e2eTart stands in for tart, tart-lease and tart-golden behind the

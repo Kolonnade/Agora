@@ -83,12 +83,21 @@ func agoraProtected(profile string) bool {
 	return false
 }
 
-// specHosts takes a live run's spec and starts nothing.
-type specHosts struct{ spec LiveSpec }
+// specHosts takes a live run's specs (the first is the run's own; a resume
+// that fails is tried again fresh) and starts nothing.
+type specHosts struct{ specs []LiveSpec }
+
+func (h *specHosts) first(t *testing.T) LiveSpec {
+	t.Helper()
+	if len(h.specs) == 0 {
+		t.Fatal("no live process")
+	}
+	return h.specs[0]
+}
 
 func (h *specHosts) Supports(string) bool { return true }
 func (h *specHosts) Open(_ context.Context, s LiveSpec) (LiveHost, error) {
-	h.spec = s
+	h.specs = append(h.specs, s)
 	return nil, errors.New("not started")
 }
 
@@ -142,10 +151,11 @@ func TestAgoraNamesReachEveryRun(t *testing.T) {
 					s.r.LiveRuntimes, s.r.Live = true, hosts
 					liveTask(run)
 					_, _ = s.r.Execute(context.Background(), run)
-					if hosts.spec.Sandbox == nil {
+					spec := hosts.first(t)
+					if spec.Sandbox == nil {
 						t.Fatalf("%s: no sandbox", where)
 					}
-					env, prof = strings.Join(hosts.spec.Env, "\n"), hosts.spec.Sandbox.Jail().Seatbelt()
+					env, prof = strings.Join(spec.Env, "\n"), spec.Sandbox.Jail().Seatbelt()
 				} else {
 					if _, err := s.r.Execute(context.Background(), run); err != nil {
 						t.Fatalf("%s: %v", where, err)
@@ -157,6 +167,69 @@ func TestAgoraNamesReachEveryRun(t *testing.T) {
 				checkKoloHomeDenied(t, where, prof, home)
 				if got, want := agoraProtected(prof), access != AccessFull; got != want {
 					t.Errorf("%s: .agora write-protected: %v, want %v", where, got, want)
+				}
+			}
+		}
+	}
+}
+
+// Every one-shot command: Agora's MCP server has its name and gets the run
+// token by the right variable, the token is in no argument, and the CLI's
+// own rules close kolo's folder where no outer sandbox does.
+func TestAgoraNamesInEveryCommand(t *testing.T) {
+	for _, rt := range cli.AllRuntimes {
+		for _, access := range []string{AccessChat, AccessWorkspace, AccessFull} {
+			where := rt + " " + access
+			s := newSetup(t, rt, "")
+			conf := filepath.Join(s.bin, "conf")
+			s.r.Detector.Bins[rt] = script(t, s.bin, rt, `case "$1" in --version) echo 1.0.0; exit;; models) exit;; esac
+printf '%s\n' "$@" > "`+s.argsF+`"; env > "`+s.argsF+`.env"
+cat "`+s.dir+`"/.runs/*/mcp.json "$CODEX_HOME"/*-run-*.config.toml > "`+conf+`" 2>/dev/null
+`+fakeAnswers[rt])
+			s.r.Policy.UnsandboxedShell = true
+			run := sampleRun()
+			run.Agent.Runtime, run.Agent.Access = rt, access
+			run.Agent.Owner = Person{ID: "u1", Handle: "alex"}
+			run.Trigger.Author.ID, run.Trigger.Author.Handle = "u1", "alex"
+			if fin := s.runOne(t, run); fin["status"] != "done" {
+				t.Fatalf("%s: %v", where, fin)
+			}
+			read := func(p string) string { b, _ := os.ReadFile(p); return string(b) }
+			args, env, conf := read(s.argsF), read(s.argsF+".env"), read(conf)
+			if strings.Contains(args, run.Token) {
+				t.Errorf("%s: the run token is an argument", where)
+			}
+			if !strings.Contains(env, "AGORA_RUN_TOKEN="+run.Token+"\n") {
+				t.Errorf("%s: no run token in the environment", where)
+			}
+			has := func(what, text string, want ...string) {
+				for _, w := range want {
+					if !strings.Contains(text, w) {
+						t.Errorf("%s: the %s lacks %s:\n%.3000s", where, what, w, text)
+					}
+				}
+			}
+			switch rt {
+			case cli.Claude:
+				has("MCP config", conf, `{"mcpServers":{"agora":{`, `"Bearer `+run.Token+`"`)
+				if access != AccessFull {
+					has("command", args, "Skill,Agent,mcp__agora\n", "--restricted\n")
+				}
+				if access == AccessWorkspace {
+					has("command", args, `"~/.config/kolo"`, `"failIfUnavailable":true`)
+				}
+			case cli.Codex:
+				has("profile", conf, "[mcp_servers.agora]\n", "bearer_token_env_var = \"AGORA_RUN_TOKEN\"\n")
+				if strings.Contains(conf, run.Token) {
+					t.Errorf("%s: the run token is in the profile", where)
+				}
+				if (access == AccessFull) != strings.Contains(args, "--dangerously-bypass-approvals-and-sandbox") {
+					t.Errorf("%s: %s", where, args)
+				}
+			case cli.OpenCode:
+				has("config", env, `"mcp":{"agora":{`, `"Bearer {env:AGORA_RUN_TOKEN}"`)
+				if got, want := strings.Contains(env, `"bash":"deny"`), access == AccessChat; got != want {
+					t.Errorf("%s: shell denied: %v, want %v", where, got, want)
 				}
 			}
 		}
@@ -211,7 +284,7 @@ func TestAgoraNamesCannotBeGranted(t *testing.T) {
 			t.Errorf("a tool may open %s", p)
 		}
 	}
-	if san := NewStepSanitizer("", "", "", "/h", nil); !san.IsDeniedPath("/h/.config/kolo/config.json") || !san.IsDeniedPath(".config/kolo/config.json") {
+	if san := newStepExtractor("", "", nil, "/h").San; !san.IsDeniedPath("/h/.config/kolo/config.json") || !san.IsDeniedPath(".config/kolo/config.json") {
 		t.Error("a step may name a file of kolo's configuration")
 	}
 }
@@ -288,14 +361,14 @@ echo '{"type":"result","is_error":false,"result":"it is `+fakeKey+` .","session_
 	}
 }
 
-// A crashed run's Codex profile is removed from the mirror after a day; the
-// owner's own files and a running run's profile stay.
+// A crashed run's Codex profile is removed from the mirror after a day,
+// also one of a kolo from before 0201 (kolo-run-*); the owner's own files and a running run's profile stay.
 func TestCodexProfileLeftoversSwept(t *testing.T) {
 	s := newSetup(t, cli.Codex, fakeAnswers[cli.Codex])
 	dir := filepath.Join(s.dir, ".codex-home")
 	os.MkdirAll(dir, 0o700)
 	old := time.Now().Add(-25 * time.Hour)
-	for _, n := range []string{"kolo-run-old.config.toml", "mine.config.toml", "kolo-run-new.config.toml"} {
+	for _, n := range []string{"kolo-run-old.config.toml", "karyatid-run-old.config.toml", "mine.config.toml", "kolo-run-new.config.toml"} {
 		os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o600)
 		if n != "kolo-run-new.config.toml" {
 			os.Chtimes(filepath.Join(dir, n), old, old)
@@ -304,7 +377,7 @@ func TestCodexProfileLeftoversSwept(t *testing.T) {
 	run := sampleRun()
 	run.Agent.Runtime = cli.Codex
 	s.runOne(t, run)
-	for n, want := range map[string]bool{"kolo-run-old.config.toml": false, "mine.config.toml": true, "kolo-run-new.config.toml": true} {
+	for n, want := range map[string]bool{"kolo-run-old.config.toml": false, "karyatid-run-old.config.toml": false, "mine.config.toml": true, "kolo-run-new.config.toml": true} {
 		if exists(filepath.Join(dir, n)) != want {
 			t.Errorf("%s there: %v, want %v", n, !want, want)
 		}
@@ -326,17 +399,21 @@ func TestNewSandboxAddsToPrebuilt(t *testing.T) {
 }
 
 // bare are the library's functions and types that need Agora's names, and
-// so only agora.go may use. A Jail or Sandbox literal may also be the direct
-// argument of NewJail or NewSandbox.
+// so only agora.go may use. A literal of bareLiterals may also be the direct
+// argument of the function in agora.go that adds the names (names).
 var bare = map[string][]string{
 	"github.com/Kolonnade/Karyatid/confine": {"CleanEnv", "CheckAgentEnv", "AlwaysDeny", "WriteProtected"},
 	"github.com/Kolonnade/Karyatid/redact":  {"Redact", "New", "Redactor"},
 	"github.com/Kolonnade/Karyatid/guard":   {"NewLoop"},
+	"github.com/Kolonnade/Karyatid/runtime": {"NewStepSanitizer"},
 }
 
 var bareLiterals = map[string][]string{
 	"github.com/Kolonnade/Karyatid/confine": {"Jail", "Sandbox"},
+	"github.com/Kolonnade/Karyatid/runtime": {"Job", "Spec", "StepExtractor", "StepSanitizer"},
 }
+
+var names = []string{"NewJail", "NewSandbox", "newJob", "NewSpec"}
 
 // bareUses lists a file's uses of the library that skip agora.go.
 func bareUses(f *ast.File) []string {
@@ -372,7 +449,7 @@ func bareUses(f *ast.File) []string {
 			case *ast.SelectorExpr:
 				name = fn.Sel.Name
 			}
-			if len(n.Args) == 1 && (name == "NewJail" || name == "NewSandbox") {
+			if len(n.Args) == 1 && slices.Contains(names, name) {
 				wrapped[n.Args[0]] = true
 			}
 			if name == "new" && len(n.Args) == 1 {
@@ -432,14 +509,15 @@ func TestOnlyAgoraGoCallsKaryatidBare(t *testing.T) {
 
 	// The scan itself: each forbidden form is seen.
 	f, err := parser.ParseFile(fset, "x.go", `package x
-import ("github.com/Kolonnade/Karyatid/confine"; r "github.com/Kolonnade/Karyatid/redact"; "github.com/Kolonnade/Karyatid/guard")
+import ("github.com/Kolonnade/Karyatid/confine"; r "github.com/Kolonnade/Karyatid/redact"; "github.com/Kolonnade/Karyatid/guard"; agentrt "github.com/Kolonnade/Karyatid/runtime")
 var v confine.Jail
+var _ = []any{agentrt.Spec{}, &agentrt.Job{}, agentrt.NewStepSanitizer("", "", "", "", nil, nil), &agentrt.StepExtractor{}, newJob(agentrt.Job{}), r.NewSpec(agentrt.Spec{})}
 var _ = []any{confine.CleanEnv(nil, confine.EnvOptions{}), &confine.Jail{}, confine.Sandbox{}, new(confine.Sandbox), r.Redact(""), guard.NewLoop(""), NewJail(confine.Jail{})}
 `, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := bareUses(f); len(got) != 7 {
-		t.Errorf("the scan found %d of 7: %v", len(got), got)
+	if got := bareUses(f); len(got) != 11 {
+		t.Errorf("the scan found %d of 11: %v", len(got), got)
 	}
 }

@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
-	"github.com/Kolonnade/Agora/internal/kolo/runner/runtime"
+	"github.com/Kolonnade/Karyatid/runtime"
 )
 
 // Host serves one runtime to one controller (the runner) over a Unix
@@ -324,18 +324,17 @@ func (h *Host) start(ls *runner.LiveSpec, adapter string) error {
 	h.rt, h.spec = rt, ls
 	h.mu.Unlock()
 	h.narrowed.Store(ls.Narrowed)
-	spec := runtime.Spec{
+	spec := runner.NewSpec(runtime.Spec{
 		Runtime: ls.Runtime, Bin: ls.Bin, Name: ls.Name,
 		Home: ls.Home, WorkDir: ls.WorkDir, StartDir: ls.StartDir, Scratch: ls.Scratch, StateDir: ls.StateDir, Deny: ls.Deny,
-		Outer: ls.Outer, NetHosts: ls.NetHosts, CodexNetwork: ls.CodexNetwork, Access: ls.Access,
+		Outer: ls.Outer, UnsandboxedShell: ls.UnsandboxedShell, NetHosts: ls.NetHosts, CodexNetwork: ls.CodexNetwork, Access: ls.Access,
 		System: ls.System, Model: ls.Model, Effort: ls.Effort, Compact: ls.Compact, Skills: ls.Skills,
 		MCPURL: ls.MCPURL, MCPSecret: ls.MCPSecret, SessionID: ls.SessionID, ResumeID: ls.ResumeID,
-		Env: ls.Env, CodexHome: ls.CodexHome,
+		Env: ls.Env, CodexHome: ls.CodexHome, OpenCodePlugins: ls.OpenCodePlugins,
 		Logf:      h.logf,
 		Alert:     h.alert,
 		StopGrace: time.Duration(ls.StopGraceMS) * time.Millisecond,
-	}
-	applySpecExtras(&spec, ls)
+	})
 	if ls.Sandbox != nil {
 		// NewSandbox again, whatever the runner sent: one started before an
 		// update leaves out what this host's policy needs (0200).

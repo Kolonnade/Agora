@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Kolonnade/Karyatid/runtime"
+
 	"github.com/Kolonnade/Karyatid/cli"
 )
 
@@ -174,9 +176,9 @@ func TestRunnerQueueUntrustedNewTask(t *testing.T) {
 func TestCompactionFlags(t *testing.T) {
 	dir := t.TempDir()
 	for _, compact := range []int64{0, 120000, 50000, -1} {
-		j := &Job{Run: queueRun("run-1", "task-a", RoleCoder), WorkDir: dir, StateDir: filepath.Join(dir, "state"), CodexEnvHome: filepath.Join(dir, "codex"),
-			Prompt: Prompt{System: "s", User: "u"}, MCPURL: "http://127.0.0.1:1/mcp", Compact: compact}
-		inv, err := Build(cli.Claude, "claude", j)
+		j := newJob(runtime.Job{ID: "run-1", Access: AccessWorkspace, Outer: true, WorkDir: dir, StateDir: filepath.Join(dir, "state"), CodexEnvHome: filepath.Join(dir, "codex"),
+			System: "s", Prompt: "u", MCPURL: "http://127.0.0.1:1/mcp", Compact: compact})
+		inv, err := runtime.Build(cli.Claude, "/bin/cli", j)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -185,7 +187,7 @@ func TestCompactionFlags(t *testing.T) {
 		if (i >= 0) != (want != "") || (i >= 0 && inv.Args[i+1] != want) {
 			t.Errorf("claude, compact %d: %q", compact, inv.Args)
 		}
-		inv, err = Build(cli.Codex, "codex", j)
+		inv, err = runtime.Build(cli.Codex, "/bin/cli", j)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -194,7 +196,7 @@ func TestCompactionFlags(t *testing.T) {
 		if has != (compact > 0) || (compact == 120000 && !strings.Contains(string(prof), "model_auto_compact_token_limit = 120000\n")) {
 			t.Errorf("codex, compact %d: profile\n%s", compact, prof)
 		}
-		inv, err = Build(cli.OpenCode, "opencode", j)
+		inv, err = runtime.Build(cli.OpenCode, "/bin/cli", j)
 		if err != nil {
 			t.Fatal(err)
 		}

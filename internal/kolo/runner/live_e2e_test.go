@@ -16,10 +16,10 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
-	"github.com/Kolonnade/Agora/internal/kolo/runner/runtime"
 	"github.com/Kolonnade/Agora/internal/kolo/runtimehost"
 	"github.com/Kolonnade/Karyatid/cli"
 	"github.com/Kolonnade/Karyatid/detect"
+	"github.com/Kolonnade/Karyatid/runtime"
 )
 
 // The live runtime tests (0173, 0181) run the whole path: kolo runner

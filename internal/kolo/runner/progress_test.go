@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Kolonnade/Karyatid/runtime"
+
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Karyatid/cli"
 	"github.com/Kolonnade/Karyatid/guard"
@@ -139,7 +141,7 @@ func TestParseClaudeStreamJSON(t *testing.T) {
 	if len(kept) > 2000 || bytes.Contains(kept, []byte(`"tool_use"`)) {
 		t.Fatalf("kept %d bytes: %.200s", len(kept), kept)
 	}
-	res, err := Parse(cli.Claude, kept, nil)
+	res, err := runtime.Parse(cli.Claude, kept, nil)
 	if err != nil || res.Text != "All **done**." || res.SessionID != "fc08f666" || res.Err != "" {
 		t.Fatalf("parse %+v %v", res, err)
 	}
@@ -148,14 +150,14 @@ func TestParseClaudeStreamJSON(t *testing.T) {
 	sink = guard.NewStreamSink(nil, guard.KeepFor(cli.Claude), 64<<20)
 	_, _ = sink.Write([]byte(`{"type":"system","subtype":"init","session_id":"s2"}` + "\n" +
 		`{"type":"result","subtype":"error_max_turns","is_error":true,"result":"","session_id":"s2"}`))
-	res, err = Parse(cli.Claude, sink.Bytes(), nil)
+	res, err = runtime.Parse(cli.Claude, sink.Bytes(), nil)
 	if err != nil || res.Err != "error_max_turns" || res.SessionID != "s2" {
 		t.Fatalf("error result %+v %v", res, err)
 	}
 	// No result at all (killed): no answer.
 	sink = guard.NewStreamSink(nil, guard.KeepFor(cli.Claude), 64<<20)
 	_, _ = sink.Write([]byte(`{"type":"assistant","message":{"content":[]},"session_id":"s3"}` + "\n"))
-	if _, err := Parse(cli.Claude, sink.Bytes(), nil); err == nil {
+	if _, err := runtime.Parse(cli.Claude, sink.Bytes(), nil); err == nil {
 		t.Fatal("no result parsed as an answer")
 	}
 }

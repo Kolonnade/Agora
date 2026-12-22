@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Kolonnade/Karyatid/runtime"
+
 	"github.com/Kolonnade/Karyatid/cli"
 	"github.com/Kolonnade/Karyatid/confine"
 )
@@ -19,7 +21,7 @@ import (
 func TestBuildClaudeSubagents(t *testing.T) {
 	for _, access := range []string{AccessChat, AccessWorkspace, AccessFull} {
 		j := job(t, cli.Claude, access, "", "", "")
-		inv, err := Build(cli.Claude, "/bin/claude", j)
+		inv, err := runtime.Build(cli.Claude, "/bin/cli", j)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -52,7 +54,7 @@ func TestBuildClaudeSubagents(t *testing.T) {
 		}
 	}
 	for _, rt := range []string{cli.Codex, cli.OpenCode} {
-		inv, err := Build(rt, "/bin/"+rt, job(t, rt, AccessWorkspace, "", "", ""))
+		inv, err := runtime.Build(rt, "/bin/"+rt, job(t, rt, AccessWorkspace, "", "", ""))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -73,7 +75,7 @@ func TestBuildClaudeSubagents(t *testing.T) {
 func TestBuildClaudeSubagentLimits(t *testing.T) {
 	for _, access := range []string{AccessChat, AccessWorkspace, AccessFull} {
 		for _, model := range []string{"haiku", ""} {
-			inv, err := Build(cli.Claude, "/bin/claude", job(t, cli.Claude, access, model, "", ""))
+			inv, err := runtime.Build(cli.Claude, "/bin/cli", job(t, cli.Claude, access, model, "", ""))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -99,7 +101,7 @@ func TestBuildClaudeSubagentLimits(t *testing.T) {
 		}
 	}
 	for _, rt := range []string{cli.Codex, cli.OpenCode} {
-		inv, err := Build(rt, "/bin/"+rt, job(t, rt, AccessWorkspace, "m", "", ""))
+		inv, err := runtime.Build(rt, "/bin/"+rt, job(t, rt, AccessWorkspace, "m", "", ""))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -116,7 +118,7 @@ func TestBuildClaudeSubagentLimits(t *testing.T) {
 // either (that would reach OpenCode's internal agents too).
 func TestBuildOpenCodeSubagents(t *testing.T) {
 	for _, access := range []string{AccessChat, AccessWorkspace, AccessFull} {
-		inv, err := Build(cli.OpenCode, "/bin/opencode", job(t, cli.OpenCode, access, "", "", ""))
+		inv, err := runtime.Build(cli.OpenCode, "/bin/cli", job(t, cli.OpenCode, access, "", "", ""))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -142,15 +144,16 @@ func TestBuildOpenCodeSubagents(t *testing.T) {
 	}
 }
 
-func feedSteps(t *testing.T, rt, path string, san *StepSanitizer) []Step {
+func feedSteps(t *testing.T, rt, path string, san *runtime.StepSanitizer) []runtime.Step {
 	t.Helper()
 	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	fixed := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
-	ex := &StepExtractor{Runtime: rt, San: san, Now: func() time.Time { return fixed }}
-	var out []Step
+	ex := stepExtractor(rt, san)
+	ex.Now = func() time.Time { return fixed }
+	var out []runtime.Step
 	sc := bufio.NewScanner(bytes.NewReader(b))
 	sc.Buffer(make([]byte, 0, 1<<20), 16<<20)
 	for sc.Scan() {
@@ -159,7 +162,7 @@ func feedSteps(t *testing.T, rt, path string, san *StepSanitizer) []Step {
 	return out
 }
 
-func stepTexts(steps []Step) []string {
+func stepTexts(steps []runtime.Step) []string {
 	var s []string
 	for _, st := range steps {
 		s = append(s, st.Tool+"|"+st.Text)
@@ -172,7 +175,7 @@ func stepTexts(steps []Step) []string {
 // numbered steps, each subagent's tool calls are marked as its own, and
 // the subagents' forwarded text and thinking never become steps.
 func TestStepsClaudeSubagents(t *testing.T) {
-	san := NewStepSanitizer("/work/root/ws", "/work/root/ws", "/work/root/scratch", "/Users/alice", confine.DenyPatterns("/work/root/ws", "/Users/alice", confine.DefaultWorkspaceDeny()))
+	san := stepSanitizer("/work/root/ws", "/work/root/ws", "/work/root/scratch", "/Users/alice", confine.DenyPatterns("/work/root/ws", "/Users/alice", confine.DefaultWorkspaceDeny()))
 	got := stepTexts(feedSteps(t, cli.Claude, "testdata/claude-subagents.jsonl", san))
 	want := []string{
 		"agent|Starting subagent 1 (general-purpose)",
@@ -189,7 +192,7 @@ func TestStepsClaudeSubagents(t *testing.T) {
 	// The recorded run's result is the parent's answer, with the
 	// subagents' usage in the totals.
 	b, _ := os.ReadFile("testdata/claude-subagents.jsonl")
-	res, err := parseClaude(b)
+	res, err := runtime.Parse(cli.Claude, b, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +207,7 @@ func TestStepsClaudeSubagents(t *testing.T) {
 // Redaction holds inside subagents: denied paths, secrets in commands and
 // odd subagent types stay out of the steps.
 func TestStepsClaudeSubagentRedaction(t *testing.T) {
-	san := NewStepSanitizer("/ws", "/ws", "/scratch", "/Users/alice", confine.DenyPatterns("/ws", "/Users/alice", confine.DefaultWorkspaceDeny()))
+	san := stepSanitizer("/ws", "/ws", "/scratch", "/Users/alice", confine.DenyPatterns("/ws", "/Users/alice", confine.DefaultWorkspaceDeny()))
 	lines := []string{
 		`{"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":"toolu_A","name":"Agent","input":{"description":"Fix #0012 with token sk-ant-api03-abcdefghijklmnopqrstuvwxyz","subagent_type":"rm -rf /; x","prompt":"secret plan"}},{"type":"tool_use","id":"toolu_B","name":"Task","input":{"subagent_type":"Explore","prompt":"look"}}]}}`,
 		`{"type":"assistant","parent_tool_use_id":"toolu_A","message":{"content":[{"type":"thinking","thinking":"private reasoning"},{"type":"text","text":"subagent says hello"}]}}`,
@@ -215,8 +218,8 @@ func TestStepsClaudeSubagentRedaction(t *testing.T) {
 		// Repeated events are not repeated steps.
 		`{"type":"assistant","parent_tool_use_id":"toolu_A","message":{"content":[{"type":"tool_use","id":"toolu_C","name":"Read","input":{"file_path":"/ws/.env"}}]}}`,
 	}
-	ex := &StepExtractor{Runtime: cli.Claude, San: san}
-	var steps []Step
+	ex := stepExtractor(cli.Claude, san)
+	var steps []runtime.Step
 	for _, l := range lines {
 		steps = append(steps, ex.Feed([]byte(l))...)
 	}
@@ -244,14 +247,14 @@ func TestStepsClaudeSubagentRedaction(t *testing.T) {
 // general subagents with the task tool: OpenCode reports each task call
 // once it has finished, and nothing of the subagents' own tool calls.
 func TestStepsOpenCodeSubagents(t *testing.T) {
-	san := NewStepSanitizer("/work/oc", "/work/oc", "/work/scratch", "/Users/alice", nil)
+	san := stepSanitizer("/work/oc", "/work/oc", "/work/scratch", "/Users/alice", nil)
 	got := stepTexts(feedSteps(t, cli.OpenCode, "testdata/opencode-subagents.jsonl", san))
 	want := []string{"agent|Ran subagent 1 (general)", "agent|Ran subagent 2 (general)"}
 	if !slices.Equal(got, want) {
 		t.Errorf("steps %q, want %q", got, want)
 	}
 	b, _ := os.ReadFile("testdata/opencode-subagents.jsonl")
-	res, err := parseOpenCode(b)
+	res, err := runtime.Parse(cli.OpenCode, b, nil)
 	if err != nil || res.Text != "alpha and beta" || res.SessionID != "ses_d931748d4ffewzwLPhK9n1c5lT" {
 		t.Errorf("result %+v %v", res, err)
 	}
@@ -267,7 +270,7 @@ func TestParseClaudeSeveralResults(t *testing.T) {
 		`{"type":"result","subtype":"success","is_error":false,"result":"One finished.","session_id":"s1","num_turns":1,"total_cost_usd":0.03,"modelUsage":{"claude-haiku-5-5":{"inputTokens":12,"outputTokens":150,"costUSD":0.03}}}`,
 		`{"type":"result","subtype":"success","is_error":false,"result":"Both finished: kiwi-55.","session_id":"s1","num_turns":1,"total_cost_usd":0.04,"modelUsage":{"claude-haiku-5-5":{"inputTokens":14,"outputTokens":180,"costUSD":0.04}}}`,
 	}, "\n")
-	res, err := parseClaude([]byte(out))
+	res, err := runtime.Parse(cli.Claude, []byte(out), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

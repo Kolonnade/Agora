@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Kolonnade/Karyatid/runtime"
+
 	"github.com/Kolonnade/Karyatid/cli"
 )
 
@@ -45,10 +47,10 @@ func TestChatStartDir(t *testing.T) {
 
 func TestStartDirCommands(t *testing.T) {
 	for _, rt := range []string{cli.Claude, cli.Codex, cli.OpenCode} {
-		j := job(t, rt, AccessChat, "", "", "")
+		j := job(t, rt, map[bool]string{true: AccessWorkspace, false: AccessChat}[rt == cli.Claude], "", "", "")
 		os.MkdirAll(j.StateDir, 0o700)
 		j.StartDir = filepath.Join(j.WorkDir, "repo")
-		inv, err := Build(rt, "/bin/"+rt, j)
+		inv, err := runtime.Build(rt, "/bin/"+rt, j)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -61,8 +63,8 @@ func TestStartDirCommands(t *testing.T) {
 			if v, _ := flagValue(a, "--add-dir"); v != j.WorkDir {
 				t.Errorf("claude --add-dir %q, want the workspace", v)
 			}
-			if !strings.Contains(claudeSettings(j, true), `"additionalDirectories":["`+j.WorkDir+`"]`) {
-				t.Errorf("claude settings miss the workspace: %s", claudeSettings(j, true))
+			if set, _ := flagValue(a, "--settings"); !strings.Contains(set, `"additionalDirectories":["`+j.WorkDir+`"]`) {
+				t.Errorf("claude settings miss the workspace: %s", set)
 			}
 		case cli.Codex:
 			if v, _ := flagValue(a, "-C"); v != j.StartDir {
@@ -87,7 +89,7 @@ func TestStartDirCommands(t *testing.T) {
 	}
 	// Without a start directory nothing changes.
 	j := job(t, cli.Codex, AccessChat, "", "", "")
-	inv, _ := Build(cli.Codex, "/bin/codex", j)
+	inv, _ := runtime.Build(cli.Codex, "/bin/cli", j)
 	if inv.Dir != j.WorkDir || strings.Contains(codexProfileOf(t, j, inv), "writable_roots") {
 		t.Errorf("no start dir: dir %q args %q", inv.Dir, inv.Args)
 	}

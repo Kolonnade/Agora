@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	agentrt "github.com/Kolonnade/Karyatid/runtime"
+
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Karyatid/cli"
 	"github.com/Kolonnade/Karyatid/confine"
@@ -57,7 +59,7 @@ func TestSmokeToolPresets(t *testing.T) {
 		{"brew prefix read only", "touch /opt/homebrew/.agora-preset-test", false},
 		{"unlisted host", "curl -sf -m 10 https://example.com >/dev/null", false},
 	} {
-		inv := &Invocation{Command: confine.Command{Bin: "/bin/sh", Args: []string{"-c", c.cmd}, Dir: scratch}}
+		inv := &agentrt.Invocation{Command: confine.Command{Bin: "/bin/sh", Args: []string{"-c", c.cmd}, Dir: scratch}}
 		wrapped, cleanup, err := r.confine(run, cli.Claude, inv, ws, filepath.Join(dir, ".runs", "x"), "", "")
 		if err != nil {
 			t.Fatal(err)

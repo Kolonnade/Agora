@@ -17,7 +17,7 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/kolo/belfry"
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
-	"github.com/Kolonnade/Agora/internal/kolo/runner/runtime"
+	"github.com/Kolonnade/Karyatid/runtime"
 )
 
 // Manager starts runtime hosts for the runner (runner.LiveHosts). Each

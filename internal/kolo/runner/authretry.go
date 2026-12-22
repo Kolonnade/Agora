@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/Kolonnade/Karyatid/runtime"
+
 	"github.com/Kolonnade/Karyatid/authretry"
 )
 
@@ -39,7 +41,7 @@ func (r *Runner) authWait(ctx context.Context, run *Run, n int, why string) (boo
 	r.auth.Hold(time.Now().Add(wait))
 	r.logf("run %s: Claude sign-in failed (%s); %s; Claude runs here pause, trying again in %s (%d of %d)", short(run.ID), why, health, wait, n+1, len(authRetryWaits))
 	if run.steps != nil {
-		run.steps.Push(Step{Text: fmt.Sprintf("Waiting for Claude to answer again; retrying in %s", wait), At: time.Now()})
+		run.steps.Push(runtime.Step{Text: fmt.Sprintf("Waiting for Claude to answer again; retrying in %s", wait), At: time.Now()})
 	}
 	r.auth.Wait(ctx)
 	return ctx.Err() == nil, health

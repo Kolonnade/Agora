@@ -1,7 +1,7 @@
 // Package runtimehost is `kolo runtime-host` (0173): the process that owns
 // one long-lived agent runtime (a Claude Code, Codex or OpenCode process
-// from internal/kolo/runner/runtime) and its session, and the runner's
-// side of it (Manager, which implements runner.LiveHosts).
+// behind an adapter of Karyatid's package runtime) and its session, and
+// the runner's side of it (Manager, which implements runner.LiveHosts).
 //
 // The runner starts one host per agent, room and session scope and
 // controls it over a Unix socket in kolo's state folder (folder 0700,

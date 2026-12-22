@@ -3,10 +3,12 @@ package runtimehost
 import (
 	"bufio"
 	"context"
+	"errors"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -14,9 +16,9 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
-	"github.com/Kolonnade/Agora/internal/kolo/runner/runtime"
 	"github.com/Kolonnade/Karyatid/cli"
 	"github.com/Kolonnade/Karyatid/confine"
+	"github.com/Kolonnade/Karyatid/runtime"
 )
 
 // hostEnv, set to 1, makes the test binary run `kolo runtime-host`.
@@ -406,5 +408,56 @@ func TestHostClosesKoloFolder(t *testing.T) {
 	b, _ := os.ReadFile(prof)
 	if want := `(deny file-read* file-write* (subpath "` + filepath.Join(spec.Home, ".config/kolo") + `"))`; !strings.Contains(string(b), want) {
 		t.Errorf("profile lacks %s:\n%s", want, b)
+	}
+}
+
+// specTap is a runtime that keeps the spec it is started with.
+type specTap struct{ got chan runtime.Spec }
+
+func (s *specTap) Start(_ context.Context, spec runtime.Spec) error {
+	s.got <- spec
+	return errors.New("only looking")
+}
+func (*specTap) Send(context.Context, runtime.Turn) (runtime.Delivery, error) {
+	return 0, runtime.ErrExited
+}
+func (*specTap) Interrupt(context.Context) error    { return nil }
+func (*specTap) Events() <-chan runtime.Event       { return nil }
+func (*specTap) Idle() bool                         { return true }
+func (*specTap) Compact(context.Context) error      { return nil }
+func (*specTap) Stop(context.Context) error         { return nil }
+func (*specTap) SessionID() string                  { return "" }
+func (*specTap) Capabilities() runtime.Capabilities { return runtime.Capabilities{} }
+
+// The adapter gets Agora's names and the access the runner decided, for
+// each runtime: without them the library uses its own names, and leaves
+// kolo's folder and keys out of its rules and steps (0201).
+func TestHostSpecHasAgorasNames(t *testing.T) {
+	got := make(chan runtime.Spec, 1)
+	runtime.Register("spec-tap", func() runtime.Runtime { return &specTap{got} })
+	for _, rt := range cli.AllRuntimes {
+		for _, access := range []string{runner.AccessChat, runner.AccessWorkspace, runner.AccessFull} {
+			ls := testSpec(t, "ag1/queue:r1")
+			ls.Runtime, ls.Access, ls.UnsandboxedShell, ls.OpenCodePlugins, ls.ResumeID = rt, access, true, true, "sess-1"
+			h := &Host{done: make(chan struct{})}
+			if err := h.start(&ls, "spec-tap"); err == nil {
+				t.Fatal("started")
+			}
+			s := <-got
+			if s.MCPName != "agora" || s.TokenEnv != "AGORA_RUN_TOKEN" || s.ClientName != "kolo" || s.Access != access || !slices.Contains(s.HomeDeny, ".config/kolo") ||
+				!s.UnsandboxedShell || !s.OpenCodePlugins || s.ResumeID != "sess-1" {
+				t.Errorf("%s %s: %+v", rt, access, s)
+			}
+			ex := s.Extractor()
+			if st, _ := ex.ToolStep("1", "agora_claim_task", nil, ""); st.Text != "Claiming task" {
+				t.Errorf("step %q", st.Text)
+			}
+			if st, _ := ex.ToolStep("2", "x:agora_AbCdEfGh0123456789", nil, ""); strings.Contains(st.Text, "AbCdEfGh") {
+				t.Errorf("a step shows an Agora key: %q", st.Text)
+			}
+			if !ex.San.IsDeniedPath(filepath.Join(ls.Home, ".config/kolo/config.json")) {
+				t.Error("a step may name kolo's configuration")
+			}
+		}
 	}
 }

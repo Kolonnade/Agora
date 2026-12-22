@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Kolonnade/Karyatid/runtime"
+
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Karyatid/cli"
 	"github.com/Kolonnade/Karyatid/confine"
@@ -136,7 +138,7 @@ func TestPolicyDecide(t *testing.T) {
 	// The command follows the decision.
 	r := mk(cli.Claude, AccessFull, false)
 	Policy{}.Decide(r)
-	inv, _ := Build(cli.Claude, "/bin/claude", &Job{Run: r, WorkDir: t.TempDir(), StateDir: t.TempDir(), Prompt: BuildPrompt(r, 0)})
+	inv, _ := runtime.Build(cli.Claude, "/bin/cli", newJob(runtime.Job{Access: r.access(), WorkDir: t.TempDir(), StateDir: t.TempDir()}))
 	if slices.Contains(inv.Args, "--dangerously-skip-permissions") || !slices.Contains(inv.Args, "--restricted") {
 		t.Errorf("downgraded run still has full access: %q", inv.Args)
 	}

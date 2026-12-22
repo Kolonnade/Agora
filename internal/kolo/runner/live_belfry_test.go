@@ -11,8 +11,8 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/belfry"
 	"github.com/Kolonnade/Agora/internal/kolo/belfry/belfrytest"
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
-	"github.com/Kolonnade/Agora/internal/kolo/runner/runtime"
 	"github.com/Kolonnade/Agora/internal/kolo/runtimehost"
+	"github.com/Kolonnade/Karyatid/runtime"
 )
 
 // The live runtime path with hosts in (fake) Belfry terminals (0179,

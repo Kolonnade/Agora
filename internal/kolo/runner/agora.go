@@ -10,6 +10,7 @@ import (
 	"github.com/Kolonnade/Karyatid/confine"
 	"github.com/Kolonnade/Karyatid/guard"
 	"github.com/Kolonnade/Karyatid/redact"
+	"github.com/Kolonnade/Karyatid/runtime"
 )
 
 // Agora's names for Karyatid (0200). The library that confines, scrubs and
@@ -17,6 +18,18 @@ import (
 // them silently if it forgot to pass them. They are listed here once, and
 // kolo uses the functions below, never the library's own of the same name:
 // TestOnlyAgoraGoCallsKaryatidBare fails when another file does.
+
+const (
+	// TokenEnv is the environment variable that carries the run token (a
+	// live process's secret) to the CLI, which hands it to Agora's MCP
+	// server. The token never appears on a command line.
+	TokenEnv = "AGORA_RUN_TOKEN"
+	// mcpName is Agora's MCP server in each CLI's config, and so the prefix
+	// of its tools (mcp__agora__reply).
+	mcpName = "agora"
+	// clientName is what Codex's app server is told it talks to.
+	clientName = "kolo"
+)
 
 var (
 	// agoraEnv are kolo's own variables, never passed to an agent: the
@@ -34,8 +47,8 @@ var (
 	// redactor also knows Agora's own keys and run tokens.
 	redactor = redact.New(redact.Pattern{Kind: "Agora key", RE: regexp.MustCompile(`\bagora_[A-Za-z0-9]{16,}\b`)})
 	// codexSweep are the Codex profiles a crashed run leaves in the mirror
-	// of CODEX_HOME.
-	codexSweep = []string{"kolo-run-*.config.toml"}
+	// of CODEX_HOME; kolo-run-* are those of kolo before 0201.
+	codexSweep = []string{runtime.CodexProfileGlob, "kolo-run-*.config.toml"}
 )
 
 // CleanEnv filters environ down to what a CLI needs (confine.CleanEnv),
@@ -115,7 +128,35 @@ func newLoopGuard(rt string) *guard.Loop {
 	return g
 }
 
-// CodexMirror is the runner's mirror dir of the user's CODEX_HOME real.
-func CodexMirror(real, dir string) codexhome.Mirror {
+// newJob is j, a one-shot run's settings, with Agora's names: its MCP
+// server, the variable with the run token, and kolo's folder denied to the
+// CLI's own tools.
+func newJob(j runtime.Job) *runtime.Job {
+	j.MCPName, j.TokenEnv = mcpName, TokenEnv
+	j.HomeDeny = withAll(j.HomeDeny, agoraHome)
+	return &j
+}
+
+// NewSpec is newJob for a long-lived runtime, whose steps the adapter
+// writes itself: they get Agora's wording and redaction.
+func NewSpec(s runtime.Spec) runtime.Spec {
+	s.MCPName, s.TokenEnv, s.ClientName = mcpName, TokenEnv, clientName
+	s.HomeDeny = withAll(s.HomeDeny, agoraHome)
+	s.StepLabel, s.Redactor = stepLabel, redactor
+	return s
+}
+
+// newStepExtractor reads the steps of a one-shot run in ws from rt's output.
+func newStepExtractor(rt, startDir string, ws *Workspace, home string) *runtime.StepExtractor {
+	if ws == nil {
+		ws = &Workspace{}
+	}
+	san := runtime.NewStepSanitizer(startDir, ws.Dir, ws.Scratch, home, ws.Deny, agoraHome)
+	san.Redactor = redactor
+	return &runtime.StepExtractor{Runtime: rt, MCPName: mcpName, Label: stepLabel, San: san}
+}
+
+// codexMirror is the runner's mirror dir of the user's CODEX_HOME real.
+func codexMirror(real, dir string) codexhome.Mirror {
 	return codexhome.Mirror{Real: real, Dir: dir, Sweep: codexSweep}
 }

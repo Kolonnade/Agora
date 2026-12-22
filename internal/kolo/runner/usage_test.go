@@ -2,7 +2,6 @@ package runner
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,13 +20,42 @@ import (
 //     model, rebuilt in run --format json's event shape from the parts in
 //     OpenCode's database (tool inputs and outputs left out).
 
-func fixture(t *testing.T, name string) []byte {
+// usageJSON is the usage JSON a run of rt reports whose CLI prints fixture,
+// without the fields that depend on the prompt or the clock.
+func usageJSON(t *testing.T, rt, model, fixture string) string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join("testdata", name))
-	if err != nil {
-		t.Fatal(err)
+	fx, _ := filepath.Abs(filepath.Join("testdata", fixture))
+	s := newSetup(t, rt, `cat '`+fx+`'`)
+	run := sampleRun()
+	run.Agent.Runtime, run.Agent.Model = rt, model
+	u, _ := s.runOne(t, run)["usage"].(map[string]any)
+	for _, k := range []string{"duration_ms", "prompt_chars", "prompt_parts"} {
+		if u[k] == nil {
+			t.Errorf("%s: no %s", rt, k)
+		}
+		delete(u, k)
 	}
-	return b
+	b, _ := json.Marshal(u)
+	return string(b)
+}
+
+// The usage JSON the server gets has the same fields and values as before
+// the parsing moved to Karyatid (0200, 0201), byte for byte.
+func TestUsageJSONUnchanged(t *testing.T) {
+	for _, c := range []struct{ rt, model, fixture, want string }{
+		{"claude", "haiku", "usage-claude-stream.jsonl",
+			`{"cache_read_tokens":11851,"cache_write_tokens":22197,"cost_kind":"api_equivalent","cost_usd":0.004560110000000001,"fresh":true,"fresh_reason":"no_session","input_tokens":2,"model":"claude-haiku-5-5","output_tokens":4,"reasoning_tokens":0,"runtime":"claude","session_chars":0,"session_turns":0,"turns":1}`},
+		{"claude", "haiku", "claude-subagents.jsonl",
+			`{"cache_read_tokens":98254,"cache_write_tokens":54390,"cost_kind":"api_equivalent","cost_usd":0.010544965,"fresh":true,"fresh_reason":"no_session","input_tokens":14,"model":"claude-haiku-5-5","output_tokens":1469,"reasoning_tokens":226,"runtime":"claude","session_chars":0,"session_turns":0,"turns":3}`},
+		{"codex", "gpt-6-sol", "usage-codex-exec.jsonl",
+			`{"cache_read_tokens":0,"cache_write_tokens":0,"cost_kind":"api_equivalent","cost_usd":0.04101,"fresh":true,"fresh_reason":"no_session","input_tokens":20480,"model":"gpt-6-sol","output_tokens":5,"reasoning_tokens":0,"runtime":"codex","session_chars":0,"session_turns":0,"turns":1}`},
+		{"opencode", "openrouter/x/y", "usage-opencode-run.jsonl",
+			`{"cache_read_tokens":74240,"cache_write_tokens":0,"cost_kind":"billed","cost_usd":0.0012204386400000002,"fresh":true,"fresh_reason":"no_session","input_tokens":19930,"model":"openrouter/x/y","output_tokens":773,"reasoning_tokens":321,"runtime":"opencode","session_chars":0,"session_turns":0,"tool_calls":4,"turns":5}`},
+	} {
+		if got := usageJSON(t, c.rt, c.model, c.fixture); got != c.want {
+			t.Errorf("%s:\n%s\nwant\n%s", c.fixture, got, c.want)
+		}
+	}
 }
 
 // The runner sends a run's usage, with its session and prompt facts, in

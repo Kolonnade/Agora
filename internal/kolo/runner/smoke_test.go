@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	agentrt "github.com/Kolonnade/Karyatid/runtime"
+
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Karyatid/cli"
 	"github.com/Kolonnade/Karyatid/codexhome"
@@ -220,7 +222,7 @@ func TestSmokeCodexProfile(t *testing.T) {
 	home, _ := os.UserHomeDir()
 	home, _ = filepath.EvalSymlinks(home)
 	realHome := codexhome.Dir(home, os.Environ())
-	ownServers := codexUserMCPServers(realHome)
+	ownServers := ownMCPServers(t, cli.Codex, agentrt.Job{WorkDir: t.TempDir(), CodexHome: realHome})
 	cfgBefore, _ := os.ReadFile(filepath.Join(realHome, "config.toml"))
 	root, err := os.MkdirTemp(home, ".agora-smoke-")
 	if err != nil {
