@@ -100,7 +100,7 @@
 {{define "side-account"}}<div class="side-account" data-side-account>
       <div class="sidebar-label"><span>Account</span><a class="side-more" href="/settings/sidebar?account=open&amp;next={{.Here}}" hidden data-account-toggle="open" data-more="{{.AccountMoreNum}} more">{{.AccountMoreNum}} more</a></div>
       <ul>
-        {{range .AccountAll}}<li{{if .More}} data-account-more{{end}}><a class="side-link" href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}{{if eq .Href "/a"}} data-side-artifacts{{end}}>{{icon .Icon}}<span class="room-name">{{.Name}}</span></a></li>
+        {{range .AccountAll}}<li{{if .More}} data-account-more{{end}}><a class="side-link{{if .Update}} side-update{{end}}" href="{{.Href}}"{{if .Update}} target="_blank" rel="noopener noreferrer" title="Release notes"{{end}}{{if .Current}} aria-current="page"{{end}}{{if eq .Href "/a"}} data-side-artifacts{{end}}>{{icon .Icon}}<span class="room-name">{{.Name}}</span></a></li>
         {{end}}
       </ul>
     </div>{{end}}

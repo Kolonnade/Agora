@@ -122,7 +122,7 @@ func Pool(t testing.TB) *pgxpool.Pool {
 	}
 	t.Cleanup(pool.Close)
 	if _, err := pool.Exec(ctx, `TRUNCATE members, api_keys, rooms, room_members, invites, messages, assets,
-		message_assets, tasks, events, inbox, audit_log RESTART IDENTITY CASCADE`); err != nil {
+		message_assets, tasks, events, inbox, audit_log, update_check RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatal(err)
 	}
 	return pool

@@ -67,6 +67,10 @@ type Config struct {
 	DownloadsDir      string        // DOWNLOADS_DIR: where the kolo binaries served at /downloads/ live; empty serves none
 	LullEvery         time.Duration // LULL_CHECK_EVERY: how often to look for teams whose rooms went quiet (default 1m; 0 turns lull checks off)
 
+	// UpdateCheck asks the website once a day for a newer release (0204,
+	// UPDATE_CHECK; on unless turned off, never with INSECURE=1).
+	UpdateCheck bool
+
 	// System 1 routing (docs/system1-routing.md). Off when System1URL is empty.
 	System1URL           string        // SYSTEM1_URL: laya-server base URLs, comma-separated, fastest first; the rest are fallbacks
 	System1Key           string        // SYSTEM1_KEY: bearer tokens, one for all servers or one per URL in the same order
@@ -195,6 +199,12 @@ func Load() (*Config, error) {
 	if c.LullEvery, err = envMinutes("LULL_CHECK_EVERY", time.Minute); err != nil {
 		errs = append(errs, err.Error())
 	}
+	if strings.TrimSpace(os.Getenv("UPDATE_CHECK")) == "" {
+		c.UpdateCheck = true
+	} else if c.UpdateCheck, err = envBool("UPDATE_CHECK"); err != nil {
+		errs = append(errs, err.Error())
+	}
+	c.UpdateCheck = c.UpdateCheck && !c.Insecure
 	if c.AllowSharedAgents, err = envBool("ALLOW_SHARED_AGENTS"); err != nil {
 		errs = append(errs, err.Error())
 	}

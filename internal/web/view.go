@@ -82,6 +82,9 @@ type accountLink struct {
 	// More marks a link the compact layout hides while collapsed (0100):
 	// past the essentials, and not the current page's own.
 	More bool
+	// Update marks the newer-release link (0204): first, never hidden,
+	// and opened in a new tab.
+	Update bool
 }
 
 // accountSections are the pinned section's links, in sidebar order. Profile
@@ -107,10 +110,14 @@ const accountEssentials = 3
 // everything past the essentials, except the current page's own link,
 // which always stays reachable.
 func (sb *sidebarView) accountMoreNum() {
-	n := 0
+	n, essentials := 0, accountEssentials
 	for i := range sb.AccountAll {
 		l := &sb.AccountAll[i]
-		l.More = i >= accountEssentials && !l.Current
+		if l.Update {
+			essentials++ // an extra link, so it hides none of the usual ones
+			continue
+		}
+		l.More = i >= essentials && !l.Current
 		if l.More {
 			n++
 		}
@@ -146,6 +153,12 @@ func (u *UI) sidebar(ctx context.Context, v *viewer, current, section string) (*
 		return nil, nil, err
 	}
 	sb := &sidebarView{Section: section, IsAdmin: v.M.IsAdmin}
+	// A newer release (0204) comes first, for the admin, who can act on it.
+	if v.M.IsAdmin && u.cfg.Update != nil {
+		if ver, notes := u.cfg.Update(); ver != "" {
+			sb.AccountAll = append(sb.AccountAll, accountLink{Href: notes, Name: "Update to " + ver, Icon: "download", Update: true})
+		}
+	}
 	for _, l := range accountSections {
 		sb.AccountAll = append(sb.AccountAll, accountLink{Href: l.href, Name: l.name, Icon: l.icon, Section: l.section,
 			Current: l.section != "" && l.section == section})

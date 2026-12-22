@@ -71,6 +71,8 @@ type Config struct {
 	DigestKey []byte
 	// Voice shows the composer's microphone button (EARSHOT_URL, 0120).
 	Voice bool
+	// Update returns a newer release and its notes, "" for none (0204).
+	Update func() (version, notesURL string)
 }
 
 // UI serves pages.

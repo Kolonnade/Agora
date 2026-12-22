@@ -42,6 +42,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/store"
 	"github.com/Kolonnade/Agora/internal/stream"
 	"github.com/Kolonnade/Agora/internal/system1"
+	"github.com/Kolonnade/Agora/internal/updates"
 	"github.com/Kolonnade/Agora/internal/web"
 	"github.com/Kolonnade/Agora/skills"
 )
@@ -74,6 +75,8 @@ type Server struct {
 	Push *push.Service
 	// Digest sends the evening email (0029); nil without SMTP.
 	Digest *digest.Service
+	// Updates checks daily for a newer release (0204); nil when off.
+	Updates *updates.Checker
 
 	wake        chan struct{}
 	archiveWake chan struct{}
@@ -291,10 +294,15 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 		disc.PublicTools = append(disc.PublicTools, discovery.Tool{Name: t.Name, Description: t.Summary})
 	}
 
+	if c.UpdateCheck {
+		s.Updates = &updates.Checker{Store: st, Log: log, Version: Version}
+		log.Info("update check on: asks once a day, sending this version; UPDATE_CHECK=off stops it", "url", updates.DefaultURL)
+	}
+
 	ui, err := web.New(web.Config{Store: st, API: s.API, RP: rpc, BaseURL: c.BaseURL, Log: log, Version: Version, Insecure: c.Insecure,
 		AllowSharedAgents: c.AllowSharedAgents, DownloadsDir: c.DownloadsDir, RunQueueTTL: c.RunQueueTTL, ArchiveKeep: c.RoomArchiveKeep,
 		Invites: s.inviteSettings(), InviteOnly: c.InviteOnly(), PushKey: c.Push.PublicKey,
-		EmailOn: s.Digest != nil, DigestKey: digestKey, Voice: transcriber != nil})
+		EmailOn: s.Digest != nil, DigestKey: digestKey, Voice: transcriber != nil, Update: s.Updates.Available})
 	if err != nil {
 		return nil, err
 	}
@@ -452,6 +460,9 @@ func (s *Server) Run(ctx context.Context) {
 	}
 	if s.Digest != nil {
 		go s.Digest.Run(ctx, digest.DefaultEvery)
+	}
+	if s.Updates != nil {
+		go s.Updates.Run(ctx)
 	}
 }
 

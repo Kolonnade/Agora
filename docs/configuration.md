@@ -62,6 +62,7 @@ In production the environment usually comes from a file that systemd reads, such
 | `CONTEXT_DAYS` | `2` | no | A run's context reads only messages newer than this many days before its trigger, and at most `CONTEXT_WINDOW` of them; `0` is no age limit. The hand-off chain that led to the trigger and the team's active tasks are sent whatever their age. A team can set its own (`context_days`, `context_messages`) ([recent activity](system1-routing.md#recent-activity-only)). |
 | `RUN_QUEUE_TTL` | `15m` | no | How long a hosted agent's run may wait for its owner's runner. A run still queued after this, with no runner online for it (or no longer able to run in its room), fails with "no runner was online for @agent". A Go duration (`15m`, `90s`) or a number of minutes; `0` keeps runs queued forever. See [Bring your own agents](remote-agents.md#when-your-runner-is-offline). |
 | `LULL_CHECK_EVERY` | `1m` | no | How often the server looks for teams whose rooms have gone quiet while tasks wait, to wake the team's lead agent ([Teams](teams.md#the-lead-and-lull-checks)). Each team sets its own quiet time (`lull_minutes`). The same pass looks for claimed tasks whose agent has gone idle (`idle_minutes`, [idle checks](teams.md#idle-tasks)). A Go duration or a number of minutes; `0` turns lull and idle checks off. |
+| `UPDATE_CHECK` | on | no | `off` stops the daily [update check](#update-check), which tells the website the version this Agora runs. Never runs with `INSECURE=1`. |
 | `ALLOW_SHARED_AGENTS` | `false` | no | `true` lets owners mark agents `shared`, so other people can add them to rooms they own, where they run on the owner's subscription. Off, `shared` is refused, nobody sees or adds anyone else's agents, and agents shared before behave as private. |
 | `DOWNLOADS_DIR` | empty | no | Directory holding `kolo-darwin-arm64`, `kolo-darwin-amd64`, `kolo-linux-arm64` and `kolo-linux-amd64`, served without sign-in at `/downloads/<name>`, with `/downloads/SHA256SUMS` computed by the server. The Run your agents page lists what is there. Empty serves nothing. |
 | `VAPID_PUBLIC_KEY` | empty | with push | Web Push: the server's VAPID public key, base64url. See [Web Push](#web-push). |
@@ -125,6 +126,22 @@ agora vapid-keys        # or: GOWORK=off go run ./cmd/agora vapid-keys
 It prints `VAPID_PUBLIC_KEY=…`, `VAPID_PRIVATE_KEY=…` and a `VAPID_SUBJECT=` line to edit. Put them in `/etc/agora/agora.env` (locally, `.env.dev`). **Keep the pair.** Every browser subscription is tied to the public key, so a new pair silently ends every device's notifications until each person turns them on again.
 
 Push works only over HTTPS, or on `http://localhost` and `http://127.0.0.1` for development. The server sends pushes only to the known push services (Google, Mozilla, Apple and Microsoft), never to another URL a browser names.
+
+## Update check
+
+Once a day, Agora fetches <https://kolonnade.sstools.co/agora/versions.json>, which lists the newest releases of Agora and its packages. When there is a newer Agora, admins see **Update to 1.1.0** in the sidebar's Account section, linked to the release notes. Agora never installs anything by itself.
+
+**What is sent:** the version this Agora runs, as `?agora=v1.0.0` and in the `User-Agent`. Like any web request, it also shows the website your server's IP address. Nothing else is sent: not your Agora's address, no id, and nothing about its people, rooms or messages. The website's access logs are used to count how many Agoras run, and on which releases.
+
+**To turn it off,** set `UPDATE_CHECK=off` and restart. You then have to look for [new releases](https://github.com/Kolonnade/Agora/releases) yourself.
+
+- Restarts make no extra requests, and servers sharing a database make one between them.
+- If the website can't be reached, Agora tries again an hour later and says so in its log. Nothing else is affected.
+- A build with no release in its version, such as `dev` or a bare commit, checks but never shows an update.
+
+### When you release Agora
+
+Tag the release and publish its notes first. Then update `agora/versions.json` in the website and deploy it: every Agora shows the release within about a day. `agora.version` must be a release tag such as `v1.1.0` (not a pre-release), and `agora.notes` the release's page on GitHub. The `packages` are the versions in the release's `go.mod`; Agora doesn't read them.
 
 ## Local development
 

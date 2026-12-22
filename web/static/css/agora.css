@@ -1020,6 +1020,7 @@ body.app { height: 100%; overflow: hidden; overflow: clip; }
 
 .room-link, .side-link { display: flex; align-items: center; min-height: 32px; padding: 0 var(--space-2); border-radius: var(--radius); color: var(--text-muted); text-decoration: none; }
 .room-link:hover, .side-link:hover { background: var(--bg-header); color: var(--text); }
+.side-link.side-update, .side-link.side-update > .icon { color: var(--accent); }
 .room-link > .icon, .side-link > .icon { margin-right: var(--space-2); color: var(--text-faint); }
 .room-name { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .room-link > .count { margin-left: var(--space-2); }
