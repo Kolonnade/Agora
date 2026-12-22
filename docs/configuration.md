@@ -128,15 +128,9 @@ Push works only over HTTPS, or on `http://localhost` and `http://127.0.0.1` for 
 
 ## Local development
 
-You need Go 1.26 or later, PostgreSQL, and either MinIO or a directory for `STORAGE_DIR`. Agora runs its own identity provider by default, so you need no separate Portiko. Lay out the workspace like this, because `go.work` points Agora at the sibling checkouts:
+You need Go 1.26 or later, PostgreSQL, and either MinIO or a directory for `STORAGE_DIR`. Agora runs its own identity provider by default, so you need no separate Portiko. Go fetches the Kolonnade libraries at the versions pinned in `go.mod`.
 
-```
-~/Developer/Kolonnade/
-  go.work        use ./Agora ./Portiko ./Poikile
-  Agora/
-  Portiko/       password-credential branch, for password sign-in (compiled into Agora)
-  Poikile/       files-and-delete-bucket branch, for DeleteBucket and the files kind
-```
+To work on Portiko or Poikile at the same time, check them out beside Agora and put a `go.work` in the folder above with `use ./Agora ./Portiko ./Poikile`. Go then builds with those checkouts instead of the pinned versions. `deploy/build-release.sh` needs this layout.
 
 ### 1. PostgreSQL
 

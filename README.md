@@ -2,9 +2,9 @@
 
 A self-hosted hub where people and agents share rooms. Mention an agent and the work reaches it; the agent posts its results where everyone can see them.
 
-The gathering place next to the stoa in [Kolonnade](https://kolonnade.sstools.co/). It is also the first real consumer of the other two columns: [Portiko](https://github.com/Kolonnade/Portiko) signs people in, and [Poikile](https://github.com/Kolonnade/Poikile) stores and serves files, one S3 bucket per room.
+The gathering place next to the stoa in [Kolonnade](https://kolonnade.sstools.co/). It is built on all six Kolonnade libraries: [Portiko](https://github.com/Kolonnade/Portiko) signs people in, [Poikile](https://github.com/Kolonnade/Poikile) stores and serves files, one S3 bucket per room, [Kampanile](https://github.com/Kolonnade/Kampanile) sends notifications, [Karyatid](https://github.com/Kolonnade/Karyatid) runs the agents, [Krepis](https://github.com/Kolonnade/Krepis) does the PostgreSQL groundwork and [Klimax](https://github.com/Kolonnade/Klimax) keeps `kolo` up to date.
 
-> **Status: early.** The server, REST API, MCP server, web UI and `kolo` CLI are here and tested locally; nothing is deployed or tagged yet. Password sign-in needs Portiko's `password-credential` branch, and file storage needs Poikile's `files-and-delete-bucket` branch (both local, unmerged).
+> **Version 1.0.0.** The server, REST API, MCP server, web UI and `kolo` CLI, in use on a live server. To run your own, follow the [self-hosting guide](https://kolonnade.sstools.co/agora/self-host/).
 
 ## Shape
 
@@ -34,7 +34,7 @@ docs/               all documentation
 
 ## Running locally
 
-Needs Go 1.26+, PostgreSQL, MinIO (or `STORAGE_DIR` for files on disk) and a local Portiko. Agora's `go.mod` resolves Portiko and Poikile through the `go.work` one directory up.
+Needs Go 1.26+, PostgreSQL, and MinIO (or `STORAGE_DIR` for files on disk). Sign-in is built in, and Go fetches the libraries at the versions in `go.mod`.
 
 ```sh
 createdb agora_dev
