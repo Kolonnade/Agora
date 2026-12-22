@@ -15,6 +15,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 // Live run steps and fast stop (0101):
@@ -52,8 +54,8 @@ type StepSanitizer struct {
 	WorkDir  string
 	Scratch  string
 	Home     string
-	deny     globMatcher
-	relDeny  globMatcher
+	deny     confine.Globs
+	relDeny  confine.Globs
 }
 
 // NewStepSanitizer builds a sanitizer for a run's directories and deny
@@ -68,23 +70,23 @@ func NewStepSanitizer(startDir, workDir, scratch, home string, denyPatterns []st
 	var allDeny []string
 	allDeny = append(allDeny, denyPatterns...)
 	if s.Home != "" {
-		for _, p := range alwaysDeny {
+		for _, p := range AlwaysDeny() {
 			allDeny = append(allDeny, filepath.Join(s.Home, p))
 		}
 	}
 	if len(allDeny) > 0 {
-		s.deny = newGlobMatcher(allDeny)
+		s.deny = confine.NewGlobs(allDeny)
 	}
 	// Match default secret globs against relative paths too (e.g. ".env",
 	// "AWS/Secrets.md", ".ssh/id_rsa") even when WorkDir is empty.
 	var relPatterns []string
-	for _, g := range DefaultWorkspaceDeny {
+	for _, g := range confine.DefaultWorkspaceDeny() {
 		relPatterns = append(relPatterns, "/"+strings.TrimPrefix(g, "./"))
 	}
-	for _, p := range alwaysDeny {
+	for _, p := range AlwaysDeny() {
 		relPatterns = append(relPatterns, "/**/"+p, "/**/"+p+"/**")
 	}
-	s.relDeny = newGlobMatcher(relPatterns)
+	s.relDeny = confine.NewGlobs(relPatterns)
 	return s
 }
 
@@ -108,11 +110,11 @@ func (s *StepSanitizer) IsDeniedPath(raw string) bool {
 	if BlockedFile(p) {
 		return true
 	}
-	// Check every path component for alwaysDeny entries (like .ssh, .aws,
+	// Check every path component for AlwaysDeny() entries (like .ssh, .aws,
 	// .gnupg, .config/kolo, Library/Keychains).
 	slashed := filepath.ToSlash(p)
 	lower := strings.ToLower(slashed)
-	for _, d := range alwaysDeny {
+	for _, d := range AlwaysDeny() {
 		dl := strings.ToLower(d)
 		if lower == dl || strings.HasPrefix(lower, dl+"/") || strings.Contains(lower, "/"+dl+"/") || strings.HasSuffix(lower, "/"+dl) {
 			return true
@@ -124,7 +126,7 @@ func (s *StepSanitizer) IsDeniedPath(raw string) bool {
 	if s.relDeny.Match("/" + strings.TrimPrefix(slashed, "/")) {
 		return true
 	}
-	expanded := ExpandHome(p, s.Home)
+	expanded := confine.ExpandHome(p, s.Home)
 	if filepath.IsAbs(expanded) {
 		c := filepath.Clean(expanded)
 		if s.deny.Match(c) {
@@ -162,7 +164,7 @@ func (s *StepSanitizer) SafePath(raw string) string {
 	}
 	if strings.HasPrefix(p, "~") {
 		if s != nil && s.Home != "" {
-			p = ExpandHome(p, s.Home)
+			p = confine.ExpandHome(p, s.Home)
 		} else {
 			return ""
 		}
@@ -638,7 +640,7 @@ func cutMCPName(lower string) (string, bool) {
 }
 
 // StepExtractor turns one runtime's stdout JSON lines into deduplicated,
-// redacted Steps. It is safe for sequential calls from streamSink.
+// redacted Steps. It is safe for sequential calls from guard.StreamSink.
 type StepExtractor struct {
 	Runtime string
 	San     *StepSanitizer
@@ -733,11 +735,11 @@ func (e *StepExtractor) Feed(line []byte) []Step {
 		return nil
 	}
 	switch e.Runtime {
-	case Claude:
+	case cli.Claude:
 		return e.feedClaude(m)
-	case Codex:
+	case cli.Codex:
 		return e.feedCodex(m)
-	case OpenCode:
+	case cli.OpenCode:
 		return e.feedOpenCode(m)
 	}
 	return nil

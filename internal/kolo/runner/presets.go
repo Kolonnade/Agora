@@ -6,6 +6,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 // Tool presets (0022) make package managers and toolchains work inside the
@@ -152,7 +154,7 @@ func (r *Runner) presetHosts(run *Run) []string {
 // open (the deny list, anchored at the scratch directory when it is the
 // workspace, would otherwise refuse a cached package's test key), shared
 // home caches become read only, and Homebrew's prefix is read only.
-func (r *Runner) presetJail(run *Run, j *Jail, scratch string) {
+func (r *Runner) presetJail(run *Run, j *confine.Jail, scratch string) {
 	ps := r.presetsFor(run)
 	if len(ps) == 0 {
 		return

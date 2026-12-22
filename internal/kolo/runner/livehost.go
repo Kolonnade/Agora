@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/Kolonnade/Karyatid/confine"
+	"github.com/Kolonnade/Karyatid/usage"
 )
 
 // Live runtimes (0173, 0181): with Runner.LiveRuntimes on, a coder's queue
@@ -110,12 +113,12 @@ const (
 
 // LiveEvent is one event of a live runtime.
 type LiveEvent struct {
-	Kind   string    `json:"kind"`
-	TurnID string    `json:"turn_id,omitempty"`
-	At     time.Time `json:"at,omitzero"`
-	Step   *Step     `json:"step,omitempty"`
-	Text   string    `json:"text,omitempty"`
-	Usage  *Usage    `json:"usage,omitempty"`
+	Kind   string       `json:"kind"`
+	TurnID string       `json:"turn_id,omitempty"`
+	At     time.Time    `json:"at,omitzero"`
+	Step   *Step        `json:"step,omitempty"`
+	Text   string       `json:"text,omitempty"`
+	Usage  *usage.Usage `json:"usage,omitempty"`
 	// Context is Usage.Context, which Usage's JSON leaves out.
 	Context   int64  `json:"context,omitempty"`
 	Status    string `json:"status,omitempty"` // completed, interrupted, failed
@@ -158,8 +161,8 @@ type LiveSpec struct {
 	// Sandbox is the outer sandbox (nil: none). Narrowed starts the
 	// process narrowed (a resumed session that holds third-party
 	// content, 0166).
-	Sandbox  *Sandbox `json:"sandbox,omitempty"`
-	Narrowed bool     `json:"narrowed,omitempty"`
+	Sandbox  *confine.Sandbox `json:"sandbox,omitempty"`
+	Narrowed bool             `json:"narrowed,omitempty"`
 
 	Outer        bool     `json:"outer,omitempty"`
 	NetHosts     []string `json:"net_hosts,omitempty"`

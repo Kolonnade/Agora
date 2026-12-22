@@ -27,6 +27,13 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/kolo/taskfiles"
+	"github.com/Kolonnade/Karyatid/authretry"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/codexhome"
+	"github.com/Kolonnade/Karyatid/confine"
+	"github.com/Kolonnade/Karyatid/detect"
+	"github.com/Kolonnade/Karyatid/guard"
+	"github.com/Kolonnade/Karyatid/usage"
 )
 
 // Runner claims runs and runs them.
@@ -93,7 +100,7 @@ type Runner struct {
 	SessionContext int64
 	// Dir is the runner's directory (default ~/.local/share/agora-runner).
 	Dir      string
-	Detector *Detector
+	Detector *detect.Detector
 	// NoModelRefresh skips the `opencode models --refresh` a runner runs
 	// once when it starts (0093).
 	NoModelRefresh bool
@@ -283,7 +290,7 @@ type Runner struct {
 	inflight   map[string]RunInfo
 	notifyMu   sync.Mutex
 	mu         sync.Mutex
-	auth       authGate // Claude sign-in pause (0159)
+	auth       authretry.Gate // Claude sign-in pause (0159)
 	agentMu    map[string]*sync.Mutex
 	agents     string // last reported served agents, for logging changes
 	// ownAgents are the ids of the agents this runner serves: the owner's.
@@ -349,13 +356,13 @@ func (r *Runner) Run(ctx context.Context) error {
 		r.Dir = d
 	}
 	if r.Detector == nil {
-		r.Detector = &Detector{}
+		r.Detector = &detect.Detector{}
 	}
 	if r.Environ == nil {
 		r.Environ = os.Environ()
 	}
 	if r.Detector.Env == nil {
-		r.Detector.Env = CleanEnv(r.Environ, EnvOptions{Extra: r.ExtraEnv})
+		r.Detector.Env = CleanEnv(r.Environ, confine.EnvOptions{Extra: r.ExtraEnv})
 	}
 	if err := os.MkdirAll(r.Dir, 0o700); err != nil {
 		return err
@@ -427,7 +434,7 @@ func (r *Runner) Run(ctx context.Context) error {
 		r.logf("no runtime found (claude, codex, opencode); install one and sign in")
 	} else {
 		var parts []string
-		for _, n := range Names(rts) {
+		for _, n := range detect.Names(rts) {
 			parts = append(parts, fmt.Sprintf("%s %s (%d models)", n, rts[n].Version, len(rts[n].Models)))
 		}
 		r.logf("runtimes: %s", strings.Join(parts, ", "))
@@ -449,7 +456,7 @@ func (r *Runner) Run(ctx context.Context) error {
 			r.watchUpdates(claimCtx)
 		}()
 	}
-	if _, ok := rts[OpenCode]; ok && !r.NoModelRefresh {
+	if _, ok := rts[cli.OpenCode]; ok && !r.NoModelRefresh {
 		// OpenCode's catalog from models.dev, once per start (0093): in
 		// the background, as it needs the network; the next report has
 		// the refreshed list.
@@ -514,7 +521,7 @@ loop:
 			}
 			full = false
 		}
-		names := Names(r.Detector.Get(claimCtx))
+		names := detect.Names(r.Detector.Get(claimCtx))
 		if len(names) == 0 {
 			<-sem
 			if !sleep(claimCtx, time.Minute) {
@@ -1298,7 +1305,7 @@ func (r *Runner) Handle(ctx context.Context, run *Run) {
 	defer cancel(nil)
 
 	// Progress, for the stall window (0064), from the moment of the claim.
-	run.live = newLiveness()
+	run.live = guard.NewLiveness()
 	run.budget = r.budgetFor(run.Agent.Handle)
 	if run.queueRole() == RoleCoder {
 		// A coder's run works its queue (0175): a longer budget.
@@ -1358,7 +1365,7 @@ func (r *Runner) Handle(ctx context.Context, run *Run) {
 					}
 				}
 				if err == nil && hb.ProgressAt != nil {
-					run.live.serverReport(*hb.ProgressAt, hb.ProgressDoing)
+					run.live.ReportedAt(*hb.ProgressAt, hb.ProgressDoing)
 				}
 				if client.IsStatus(err, http.StatusConflict) || client.IsStatus(err, http.StatusNotFound) {
 					r.logf("%s: cancelled in Agora; stopping", tag)
@@ -1523,7 +1530,7 @@ func (r *Runner) syncTasks(ctx context.Context, run *Run, scratch string) string
 // Execute runs the CLI for a run and collects its answer and files.
 func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	rt := run.Agent.Runtime
-	if !slices.Contains(AllRuntimes, rt) {
+	if !slices.Contains(cli.AllRuntimes, rt) {
 		return nil, fmt.Errorf("unknown runtime %q", rt)
 	}
 	bin := r.Detector.Bin(rt)
@@ -1567,8 +1574,8 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		} else {
 			run.worktree = wt
 			ws.Dir, ws.Shared = wt, true
-			ws.Deny = DenyPatterns(wt, r.Home, append(slices.Clone(DefaultWorkspaceDeny), r.WorkspaceDeny...))
-			ws.Allow = DenyPatterns(wt, r.Home, r.WorkspaceAllow)
+			ws.Deny = confine.DenyPatterns(wt, r.Home, append(confine.DefaultWorkspaceDeny(), r.WorkspaceDeny...))
+			ws.Allow = confine.DenyPatterns(wt, r.Home, r.WorkspaceAllow)
 		}
 	}
 	run.ws = ws
@@ -1604,7 +1611,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	// Why this run starts a fresh session, for its usage (0097).
 	freshWhy := ""
 	if !resumed {
-		freshWhy = FreshNoSession
+		freshWhy = usage.FreshNoSession
 	}
 	if run.freshEachRun() {
 		// A lead's wake starts from the board, never from earlier wakes
@@ -1617,20 +1624,20 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	if resumed && sess.Fingerprint != fp {
 		r.logf("run %s: instructions, rules or requester changed since the last session; starting a new one", short(run.ID))
 		_ = r.state.Forget(agentKey, roomKey)
-		resumed, freshWhy = false, FreshChanged
+		resumed, freshWhy = false, usage.FreshChanged
 	}
 	if resumed && profileSwitched(sess, run) {
 		// A new profile never continues another profile's conversation
 		// (0037), even with the same runtime, model and effort.
 		r.logf("run %s: @%s switched to profile %s since the last session; starting a new one", short(run.ID), run.Agent.Handle, orStr(run.Agent.ActiveProfile, "?"))
 		_ = r.state.Forget(agentKey, roomKey)
-		resumed, freshWhy = false, FreshProfile
+		resumed, freshWhy = false, usage.FreshProfile
 	}
 	if resumed {
 		if why := r.sessionFull(sess, run.compacts()); why != "" {
 			r.logf("run %s: the session %s; starting a fresh one with the pinned notes and the selected context", short(run.ID), why)
 			_ = r.state.Forget(agentKey, roomKey)
-			resumed, freshWhy = false, FreshFull
+			resumed, freshWhy = false, usage.FreshFull
 		}
 	}
 	// A queue or review session spans tasks (0175, 0176). One that holds
@@ -1678,7 +1685,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	run.fetched = files.Prefetch(ctx, run.Trigger.Attachments, func(f string, a ...any) {
 		r.logf("run %s: "+f, append([]any{short(run.ID)}, a...)...)
 	})
-	if rt == Codex && r.Outer == "" && ws.Shared {
+	if rt == cli.Codex && r.Outer == "" && ws.Shared {
 		r.mu.Lock()
 		first := !r.codexReadsNoted
 		r.codexReadsNoted = true
@@ -1717,7 +1724,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	}
 	r.noteURL(run)
 	agentNames, agentSet := r.agentEnvFor(run)
-	env := setEnv(CleanEnv(r.Environ, EnvOptions{Runtime: rt, Extra: r.ExtraEnv, Pass: r.PassEnv, Full: run.access() == AccessFull, Agent: agentNames}), agentSet)
+	env := setEnv(CleanEnv(r.Environ, confine.EnvOptions{Runtime: rt, Extra: r.ExtraEnv, Pass: r.PassEnv, Full: run.access() == AccessFull, Agent: agentNames}), agentSet)
 	env = setEnv(env, r.presetEnv(run, work))
 	env = setEnv(env, r.capabilityEnv(run))
 	// Tart VMs go through the runner, leased and one at a time (0148). A
@@ -1731,48 +1738,49 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 			env = setEnv(env, gate.Env(envValue(env, "PATH")))
 		}
 	}
-	codexHome := codexHome(r.Detector.home(), env)
+	codexHome := codexhome.Dir(r.homeDir(), env)
 	codexEnvHome := codexHome
-	if rt == Codex && !live {
+	if rt == cli.Codex && !live {
 		// Agent runs see the user's Codex login and settings, but not the
 		// user's own global AGENTS.md.
 		r.mu.Lock()
-		h, err := linkCodexHome(codexHome, filepath.Join(r.Dir, ".codex-home"))
+		mirror := CodexMirror(codexHome, filepath.Join(r.Dir, ".codex-home"))
+		err := mirror.Link()
 		r.mu.Unlock()
 		if err != nil {
 			return nil, fmt.Errorf("preparing CODEX_HOME: %w", err)
 		}
-		codexEnvHome = h
-		env = append(env, "CODEX_HOME="+h)
-		defer func() { r.mu.Lock(); relinkCodexHome(codexHome, h); r.mu.Unlock() }()
+		codexEnvHome = mirror.Dir
+		env = append(env, "CODEX_HOME="+mirror.Dir)
+		defer func() { r.mu.Lock(); _ = mirror.Relink(); r.mu.Unlock() }()
 	}
 	var res Result
 	var prompt Prompt
 	// The run's usage over every attempt (0097), kept on the run so a
 	// failed run reports it too.
-	usage := &Usage{Runtime: rt}
-	run.usage = usage
+	used := &usage.Usage{Runtime: rt}
+	run.usage = used
 	cliStart := time.Now()
 	authTries := 0
 	if live {
 		a := &liveArgs{run: run, rt: rt, bin: bin, ws: ws, work: work, agentKey: agentKey, roomKey: roomKey, fp: fp,
-			sess: sess, resumed: resumed, freshWhy: freshWhy, files: files, env: env, codexHome: codexHome, usage: usage, cliStart: cliStart}
+			sess: sess, resumed: resumed, freshWhy: freshWhy, files: files, env: env, codexHome: codexHome, usage: used, cliStart: cliStart}
 		var err error
 		res, prompt, resumed, err = r.executeLive(ctx, a)
 		sess = a.sess
-		usage.DurationMS = time.Since(cliStart).Milliseconds()
+		used.DurationMS = time.Since(cliStart).Milliseconds()
 		if err != nil {
 			return nil, err
 		}
 	}
 	for attempt := 0; !live; attempt++ {
-		if rt == Claude {
+		if rt == cli.Claude {
 			// Claude sign-in is failing for another run here (0159): wait
 			// with it rather than fail the same way.
-			if d := r.auth.closedFor(); d > 0 && run.steps != nil {
+			if d := r.auth.ClosedFor(); d > 0 && run.steps != nil {
 				run.steps.Push(Step{Text: fmt.Sprintf("Waiting for Claude to answer again (another run here is retrying); next try in %s", d.Round(time.Second)), At: time.Now()})
 			}
-			if d := r.auth.wait(ctx); d >= time.Second && ctx.Err() == nil {
+			if d := r.auth.Wait(ctx); d >= time.Second && ctx.Err() == nil {
 				r.logf("run %s: waited %s for Claude sign-in to work again", short(run.ID), d.Round(time.Second))
 			}
 			if ctx.Err() != nil {
@@ -1792,17 +1800,17 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		}
 		prompt = BuildPrompt(run, last)
 		if attempt == 0 || !resumed {
-			usage.Fresh, usage.FreshReason = !resumed, freshWhy
-			usage.SessionTurns, usage.SessionChars = 0, 0
+			used.Fresh, used.FreshReason = !resumed, freshWhy
+			used.SessionTurns, used.SessionChars = 0, 0
 			if resumed {
-				usage.SessionTurns, usage.SessionChars = sess.Turns, sess.Chars
+				used.SessionTurns, used.SessionChars = sess.Turns, sess.Chars
 			}
-			usage.PromptChars = len(prompt.System) + len(prompt.User)
-			usage.Prompt = PromptParts(run, last, prompt)
+			used.PromptChars = len(prompt.System) + len(prompt.User)
+			used.Prompt = PromptParts(run, last, prompt)
 		}
 		job := &Job{Run: run, WorkDir: ws.Dir, StartDir: run.startDir, Scratch: work, StateDir: stateDir, Prompt: prompt, MCPURL: mcpURL, CodexHome: codexHome, CodexEnvHome: codexEnvHome,
 			Deny: ws.Deny, Outer: r.Outer != "", CodexNetwork: r.CodexNetwork, NetHosts: r.netHosts(run, rt),
-			Home: r.Detector.home(), Env: env, OpenCodePlugins: r.OpenCodePlugins}
+			Home: r.homeDir(), Env: env, OpenCodePlugins: r.OpenCodePlugins}
 		if run.compacts() {
 			job.Compact = r.compactAt()
 		}
@@ -1839,23 +1847,23 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		}
 		if u != nil {
 			switch rt {
-			case Codex:
+			case cli.Codex:
 				// exec resume prints the thread's running totals (0185).
-				if job.SessionID != "" && !codexRunUsage(u, codexHome, orStr(res.SessionID, job.SessionID)) {
+				if job.SessionID != "" && !usage.CodexRunUsage(u, codexHome, orStr(res.SessionID, job.SessionID)) {
 					r.logf("run %s: Codex rollout for thread %s not found; usage is the thread's total so far", short(run.ID), orStr(res.SessionID, job.SessionID))
 				}
-				codexPriced(u, run.Agent.Model, codexHome, env, res.SessionID)
-			case OpenCode:
+				usage.CodexPriced(u, run.Agent.Model, codexHome, env, res.SessionID)
+			case cli.OpenCode:
 				u.Model = strings.TrimSpace(run.Agent.Model)
-				u.CostKind = openCodeCostKind(u)
+				u.CostKind = usage.OpenCodeCostKind(u)
 			}
-			usage.add(u)
+			used.Add(u)
 		}
-		usage.DurationMS = time.Since(cliStart).Milliseconds()
-		if errors.Is(runErr, errStalled) {
+		used.DurationMS = time.Since(cliStart).Milliseconds()
+		if errors.Is(runErr, guard.ErrStalled) {
 			return nil, runErr
 		}
-		if errors.Is(runErr, errLooping) {
+		if errors.Is(runErr, guard.ErrLooping) {
 			// The session now holds the loop, and a resumed model tends to
 			// repeat it: the next run starts a new one (0130).
 			_ = r.state.Forget(agentKey, roomKey)
@@ -1872,12 +1880,12 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 			return nil, fmt.Errorf("%s timed out after %s", rt, r.timeoutFor(run))
 		}
 		if err == nil && res.Err == "" && runErr == nil {
-			if rt == Claude {
-				r.auth.clear()
+			if rt == cli.Claude {
+				r.auth.Clear()
 			}
 			break
 		}
-		if why := describe(runErr, err, res.Err, stderr); authFailure(rt, why) {
+		if why := describe(runErr, err, res.Err, stderr); authretry.Failure(rt, why) {
 			// A sign-in failure (0159) says nothing about the session or the
 			// work: keep the session, pause and try again.
 			ok, health := r.authWait(ctx, run, authTries, why)
@@ -1888,13 +1896,13 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 			if ctx.Err() != nil {
 				return nil, context.Cause(ctx)
 			}
-			return nil, fmt.Errorf("Claude sign-in failed %d times over %s (%s): %s", authTries, totalWait(AuthRetryWaits), health, why)
+			return nil, fmt.Errorf("Claude sign-in failed %d times over %s (%s): %s", authTries, authretry.TotalWait(authRetryWaits), health, why)
 		}
 		if resumed && attempt == 0 {
 			// The saved session may be gone or broken: start a new one.
 			r.logf("run %s: resuming session failed (%s); starting a new session", short(run.ID), describe(runErr, err, res.Err, stderr))
 			_ = r.state.Forget(agentKey, roomKey)
-			resumed, freshWhy = false, FreshResumeError
+			resumed, freshWhy = false, usage.FreshResumeError
 			continue
 		}
 		return nil, fmt.Errorf("%s failed: %s", rt, describe(runErr, err, res.Err, stderr))
@@ -1909,7 +1917,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 			next.Turns, next.Chars, next.Seen = sess.Turns+1, sess.Chars+len(prompt.User)+len(res.Text), sess.Seen
 		}
 		next.Seen = addSeen(next.Seen, run)
-		next.Context = usage.Context
+		next.Context = used.Context
 		next.Task = run.currentTask()
 		// The mark stays with the session (0166).
 		next.Untrusted = run.isUntrusted()
@@ -1924,7 +1932,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	}
 	// Codex keeps its own copy of every generated image. Attach those only
 	// when the agent did not curate an outbox, and never the same bytes twice.
-	if rt == Codex && res.SessionID != "" && len(out.Files) == 0 {
+	if rt == cli.Codex && res.SessionID != "" && len(out.Files) == 0 {
 		seen := map[[32]byte]bool{}
 		// The mirror's generated_images links to the user's, or is the
 		// mirror's own when the user's CODEX_HOME has none.
@@ -2028,17 +2036,17 @@ func (t *tail) Write(p []byte) (int, error) {
 
 // runCLI runs the CLI until it exits, it stalls (no output and no
 // report_progress for Stall), or Timeout, the backstop, passes.
-func (r *Runner) runCLI(ctx context.Context, inv *Invocation, env []string, run *Run) (stdout []byte, stderr string, liveUsage *claudeLiveUsage, err error) {
+func (r *Runner) runCLI(ctx context.Context, inv *Invocation, env []string, run *Run) (stdout []byte, stderr string, liveUsage *usage.ClaudeLive, err error) {
 	timeout := r.timeoutFor(run)
 	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	rctx, stop := context.WithCancelCause(tctx)
 	defer stop(nil)
 	if run.live == nil {
-		run.live = newLiveness()
+		run.live = guard.NewLiveness()
 	}
-	run.live.touch()
-	go watchStall(rctx, stop, run.live, r.stall())
+	run.live.Touch()
+	go guard.WatchStall(rctx, stop, run.live, r.stall())
 	cmd := exec.CommandContext(rctx, inv.Bin, inv.Args...)
 	cmd.Dir = inv.Dir
 	cmd.Env = append(slices.Clone(env), inv.Env...)
@@ -2051,7 +2059,7 @@ func (r *Runner) runCLI(ctx context.Context, inv *Invocation, env []string, run 
 	if run.filesDir != "" {
 		cmd.Env = append(cmd.Env, "AGORA_FILES_DIR="+run.filesDir)
 	}
-	out := newStreamSink(run.live, keepFor(run.Agent.Runtime), 64<<20)
+	out := guard.NewStreamSink(run.live, guard.KeepFor(run.Agent.Runtime), 64<<20)
 	var deny []string
 	var workDir, scratch string
 	if run.ws != nil {
@@ -2061,15 +2069,15 @@ func (r *Runner) runCLI(ctx context.Context, inv *Invocation, env []string, run 
 		Runtime: run.Agent.Runtime,
 		San:     NewStepSanitizer(run.startDir, workDir, scratch, r.Home, deny),
 	}
-	if run.Agent.Runtime == Claude {
-		liveUsage = &claudeLiveUsage{}
+	if run.Agent.Runtime == cli.Claude {
+		liveUsage = &usage.ClaudeLive{}
 	}
-	guard := newLoopGuard(run.Agent.Runtime)
-	out.onLine = func(line []byte) {
+	loop := newLoopGuard(run.Agent.Runtime)
+	out.OnLine = func(line []byte) {
 		if r.streamTap != nil {
 			r.streamTap(line)
 		}
-		if err := guard.Feed(line); err != nil {
+		if err := loop.Feed(line); err != nil {
 			stop(err)
 		}
 		if run.steps != nil {
@@ -2089,7 +2097,7 @@ func (r *Runner) runCLI(ctx context.Context, inv *Invocation, env []string, run 
 	cmd.Cancel = func() error { return killGroup(cmd, syscall.SIGTERM) }
 	cmd.WaitDelay = 5 * time.Second
 	err = cmd.Run()
-	if cause := context.Cause(rctx); (errors.Is(cause, errStalled) || errors.Is(cause, errLooping)) && ctx.Err() == nil {
+	if cause := context.Cause(rctx); (errors.Is(cause, guard.ErrStalled) || errors.Is(cause, guard.ErrLooping)) && ctx.Err() == nil {
 		err = cause
 	} else if rctx.Err() != nil && ctx.Err() == nil {
 		err = context.DeadlineExceeded
@@ -2104,7 +2112,7 @@ func (r *Runner) finishStopped(ctx context.Context, run *Run, tag string) {
 	body := map[string]any{"status": "cancelled"}
 	if u != nil {
 		if u.CostKind == "" {
-			u.CostKind = CostUnknown
+			u.CostKind = usage.CostUnknown
 		}
 		body["usage"] = u
 	}
@@ -2123,7 +2131,7 @@ func (r *Runner) reportCancelledUsage(ctx context.Context, run *Run, tag string)
 		return
 	}
 	if u.CostKind == "" {
-		u.CostKind = CostUnknown
+		u.CostKind = usage.CostUnknown
 	}
 	uctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -2135,11 +2143,11 @@ func (r *Runner) reportCancelledUsage(ctx context.Context, run *Run, tag string)
 }
 
 // touchWriter counts writes as progress.
-type touchWriter struct{ l *liveness }
+type touchWriter struct{ l *guard.Liveness }
 
 func (t touchWriter) Write(p []byte) (int, error) {
 	if len(p) > 0 {
-		t.l.touch()
+		t.l.Touch()
 	}
 	return len(p), nil
 }
@@ -2179,7 +2187,7 @@ func (r *Runner) deliver(ctx context.Context, run *Run, tag string, out *Output,
 		in := map[string]any{"status": status}
 		if u := run.usage; u != nil && (u.Tokens() > 0 || u.CostUSD != nil || u.PromptChars > 0) {
 			if u.CostKind == "" {
-				u.CostKind = CostUnknown
+				u.CostKind = usage.CostUnknown
 			}
 			in["usage"] = u
 		}
@@ -2227,7 +2235,7 @@ func (r *Runner) deliver(ctx context.Context, run *Run, tag string, out *Output,
 	var notes []string
 	var blocked []string
 	n := 0
-	var denied globMatcher
+	var denied confine.Globs
 	if run.ws != nil {
 		denied = basenamePatterns(run.ws.Deny)
 	}
@@ -2421,8 +2429,8 @@ func (r *Runner) workspace(run *Run, scratch, outbox string) *Workspace {
 	if dir != "" {
 		ws.Dir, ws.Shared = dir, true
 	}
-	ws.Deny = DenyPatterns(ws.Dir, r.Home, append(slices.Clone(DefaultWorkspaceDeny), r.WorkspaceDeny...))
-	ws.Allow = DenyPatterns(ws.Dir, r.Home, r.WorkspaceAllow)
+	ws.Deny = confine.DenyPatterns(ws.Dir, r.Home, append(confine.DefaultWorkspaceDeny(), r.WorkspaceDeny...))
+	ws.Allow = confine.DenyPatterns(ws.Dir, r.Home, r.WorkspaceAllow)
 	return ws
 }
 
@@ -2431,15 +2439,15 @@ func (r *Runner) workspace(run *Run, scratch, outbox string) *Workspace {
 // Codex with --codex-network, may reach any host.
 func (r *Runner) netHosts(run *Run, rt string) []string {
 	access := run.access()
-	if access == AccessFull || (rt == Codex && r.CodexNetwork) {
+	if access == AccessFull || (rt == cli.Codex && r.CodexNetwork) {
 		return []string{"*"}
 	}
-	hosts := slices.Clone(providerHosts[rt])
+	hosts := confine.ProviderHosts(rt)
 	if u, err := url.Parse(r.Client.BaseURL); err == nil && u.Hostname() != "" {
 		hosts = append(hosts, u.Hostname())
 	}
-	if access == AccessWorkspace && rt != Codex {
-		hosts = append(hosts, gitHosts...)
+	if access == AccessWorkspace && rt != cli.Codex {
+		hosts = append(hosts, confine.GitHosts()...)
 	}
 	return append(append(append(hosts, r.AllowHosts...), r.presetHosts(run)...), r.capabilityHosts(run)...)
 }
@@ -2447,15 +2455,13 @@ func (r *Runner) netHosts(run *Run, rt string) []string {
 // untrustedHosts are what a run may still reach once it has read a
 // connected server's content (0138): its model provider and Agora.
 func (r *Runner) untrustedHosts(rt string) []string {
-	hosts := slices.Clone(providerHosts[rt])
+	hosts := confine.ProviderHosts(rt)
 	if u, err := url.Parse(r.Client.BaseURL); err == nil && u.Hostname() != "" {
 		hosts = append(hosts, u.Hostname())
 	}
 	return hosts
 }
 
-// confine wraps an invocation in the outer sandbox and starts the run's
-// network proxy. cleanup stops the proxy.
 // removeAll removes the files an invocation wrote outside its state folder.
 func removeAll(files []string) {
 	for _, f := range files {
@@ -2463,41 +2469,44 @@ func removeAll(files []string) {
 	}
 }
 
+// confine wraps an invocation in the outer sandbox and starts the run's
+// network proxy. cleanup stops the proxy.
 func (r *Runner) confine(run *Run, rt string, inv *Invocation, ws *Workspace, stateDir, codexHome, codexEnvHome string) (*Invocation, func(), error) {
-	if r.Outer == "" {
+	sb := r.sandbox(run, rt, ws, stateDir, codexHome, codexEnvHome)
+	if sb == nil {
 		return inv, func() {}, nil
 	}
-	j := r.runJail(run, rt, ws, stateDir, codexHome, codexEnvHome)
-	cleanup := func() {}
-	hosts := r.netHosts(run, rt)
-	if r.Outer == "seatbelt" && !slices.Contains(hosts, "*") {
-		p := &Proxy{Allow: hosts, Logf: func(f string, a ...any) { r.logf("run %s: "+f, append([]any{short(run.ID)}, a...)...) },
-			Narrow: run.isUntrusted, NarrowAllow: r.untrustedHosts(rt)}
-		if err := p.Start(); err != nil {
-			return nil, nil, err
-		}
-		j.ProxyPort = p.Port()
-		u := p.URL()
-		inv.Env = append(inv.Env, ProxyEnv(u)...)
-		cleanup = p.Close
-	}
-	out, err := j.wrap(r.Outer, inv)
+	sb.Narrow = run.isUntrusted
+	sb.Logf = func(f string, a ...any) { r.logf("run %s: "+f, append([]any{short(run.ID)}, a...)...) }
+	cmd, cleanup, err := sb.Confine(&inv.Command)
 	if err != nil {
-		cleanup()
 		return nil, nil, err
 	}
-	return out, cleanup, nil
+	out := *inv
+	out.Command = *cmd
+	return &out, cleanup, nil
 }
 
-// runJail is a run's file policy in the outer sandbox, for a one-shot
-// run (confine) and a live process (liveSandbox) alike.
-func (r *Runner) runJail(run *Run, rt string, ws *Workspace, stateDir, codexHome, codexEnvHome string) *Jail {
+// sandbox is a run's outer sandbox (nil without one), for a one-shot run
+// (confine) and a live process alike. Its paths and hosts are fixed for the
+// process's life.
+func (r *Runner) sandbox(run *Run, rt string, ws *Workspace, stateDir, codexHome, codexEnvHome string) *confine.Sandbox {
+	if r.Outer == "" {
+		return nil
+	}
+	return NewSandbox(confine.Sandbox{Mech: r.Outer, Runtime: rt, Home: r.Home, Work: ws.Dir, Scratch: ws.Scratch, State: stateDir,
+		Prebuilt: r.runJail(run, rt, ws, stateDir, codexHome, codexEnvHome),
+		Hosts:    r.netHosts(run, rt), NarrowHosts: r.untrustedHosts(rt)})
+}
+
+// runJail is a run's file policy in the outer sandbox.
+func (r *Runner) runJail(run *Run, rt string, ws *Workspace, stateDir, codexHome, codexEnvHome string) *confine.Jail {
 	j := r.jail(rt, ws, stateDir, codexHome)
 	if codexEnvHome != "" && codexEnvHome != codexHome {
 		j.RW = append(j.RW, codexEnvHome)
 	}
 	if r.keychainFor(run, rt, r.netHosts(run, rt)) {
-		j.ROFiles = append(j.ROFiles, loginKeychain(r.Home))
+		j.ROFiles = append(j.ROFiles, confine.LoginKeychain(r.Home))
 	}
 	if run.access() == AccessFull || !ws.Shared {
 		j.NoWrite = nil
@@ -2536,7 +2545,7 @@ func (r *Runner) ownerCheckouts(run *Run, ws *Workspace) []string {
 	}
 	var out []string
 	for _, d := range cands {
-		if d = ExpandHome(d, r.Home); d == "" {
+		if d = confine.ExpandHome(d, r.Home); d == "" {
 			continue
 		}
 		d = realPath(d)
@@ -2560,7 +2569,7 @@ func (r *Runner) ownerCheckouts(run *Run, ws *Workspace) []string {
 // in such a run can ask the Keychain for what the security tool and git's
 // credential helper may read; see docs/kolo.md.
 func (r *Runner) keychainFor(run *Run, rt string, hosts []string) bool {
-	if rt == Claude {
+	if rt == cli.Claude {
 		token := false
 		for _, kv := range r.Environ {
 			if strings.HasPrefix(kv, "CLAUDE_CODE_OAUTH_TOKEN=") || strings.HasPrefix(kv, "ANTHROPIC_API_KEY=") {
@@ -2578,8 +2587,9 @@ func (r *Runner) keychainFor(run *Run, rt string, hosts []string) bool {
 }
 
 // jail is the outer sandbox's file policy for a run.
-func (r *Runner) jail(rt string, ws *Workspace, stateDir, codexHome string) *Jail {
-	j := newJail(rt, r.Home, codexHome, ws.Dir, ws.Scratch, stateDir, ws.Deny, ws.Allow, r.environ())
+func (r *Runner) jail(rt string, ws *Workspace, stateDir, codexHome string) *confine.Jail {
+	j := NewSandbox(confine.Sandbox{Runtime: rt, Home: r.Home, CodexHome: codexHome, Work: ws.Dir, Scratch: ws.Scratch, State: stateDir,
+		Shared: true, Deny: ws.Deny, Allow: ws.Allow, Environ: r.environ()}).Jail()
 	j.RO = append(j.RO, r.SandboxRead...)
 	j.RW = append(j.RW, r.SandboxWrite...)
 	return j
@@ -2614,15 +2624,17 @@ func (r *Runner) describeSandbox() {
 	if len(dirs) == 0 {
 		r.logf("workspace: none (each agent works in its private directory under %s; --workspace ~/Developer shares your projects)", r.Dir)
 	}
-	var shown []string
-	for _, g := range DefaultWorkspaceDeny {
-		if !strings.HasPrefix(g, "**/credentials*.") && !strings.HasPrefix(g, "**/secrets*.") {
+	var shown, exts []string
+	for _, g := range confine.DefaultWorkspaceDeny() {
+		if ext, ok := strings.CutPrefix(g, "**/credentials*."); ok {
+			exts = append(exts, ext)
+		} else if !strings.HasPrefix(g, "**/secrets*.") {
 			shown = append(shown, g)
 		}
 	}
-	shown = append(shown, "**/{credentials,secrets}*.{"+strings.Join(secretDataExts, ",")+"}")
+	shown = append(shown, "**/{credentials,secrets}*.{"+strings.Join(exts, ",")+"}")
 	r.logf("denied in workspaces (read, write and upload): %s", strings.Join(append(shown, r.WorkspaceDeny...), " "))
-	r.logf("write-protected in shared workspaces: %s", strings.Join(writeProtected, " "))
+	r.logf("write-protected in shared workspaces: %s", strings.Join(WriteProtected(), " "))
 	if r.CodexNetwork {
 		r.logf("--codex-network: Codex agents may reach any host")
 	}
@@ -2632,14 +2644,14 @@ func (r *Runner) describeSandbox() {
 	}
 	sort.Strings(ds)
 	for _, d := range ds {
-		deny := DenyPatterns(d, r.Home, append(slices.Clone(DefaultWorkspaceDeny), r.WorkspaceDeny...))
+		deny := confine.DenyPatterns(d, r.Home, append(confine.DefaultWorkspaceDeny(), r.WorkspaceDeny...))
 		res := ScanWorkspace(d, deny, 6, 50000, 3*time.Second)
 		more := ""
 		if res.Truncated {
 			more = " (scan stopped early; there may be more)"
 		}
 		if len(r.WorkspaceAllow) > 0 {
-			allow := newGlobMatcher(DenyPatterns(d, r.Home, r.WorkspaceAllow))
+			allow := confine.NewGlobs(confine.DenyPatterns(d, r.Home, r.WorkspaceAllow))
 			var denied, opened []string
 			for _, f := range res.Denied {
 				if allow.Match(f) {
@@ -2821,7 +2833,7 @@ func (r *Runner) projectDir(run *Run, ws *Workspace) (string, string) {
 	case ws == nil || !ws.Shared:
 		return "", "this runner has no --workspace for @" + run.Agent.Handle
 	}
-	dir := realPath(ExpandHome(p, r.Home))
+	dir := realPath(confine.ExpandHome(p, r.Home))
 	if dir == "" {
 		return "", "it isn't on this computer"
 	}

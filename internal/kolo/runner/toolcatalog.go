@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 // The tool catalog (0151): ready-made tools.json entries for common tools,
@@ -60,11 +62,11 @@ func (e CatalogEntry) Installed(home string) bool {
 		return err == nil
 	}
 	if len(e.Probe) > 0 && strings.HasPrefix(e.Probe[0], "~/") {
-		return exists(ExpandHome(e.Probe[0], home))
+		return exists(confine.ExpandHome(e.Probe[0], home))
 	}
 	for _, ps := range [][]string{e.Read, e.Write, e.Sockets} {
 		if len(ps) > 0 {
-			return exists(ExpandHome(ps[0], home))
+			return exists(confine.ExpandHome(ps[0], home))
 		}
 	}
 	return false

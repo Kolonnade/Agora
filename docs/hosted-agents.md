@@ -315,7 +315,7 @@ When a run finishes, kolo sends what it used with the finish (`usage`), read fro
 | `api_equivalent` | A subscription: nothing was charged per token, and the cost is what the same tokens would cost through the API. Claude Code signed in with claude.ai (`apiKeySource` `none`: Claude Max/Pro); Codex signed in with ChatGPT; OpenCode on another provider's login (Anthropic, OpenAI, Copilot…). Shown as "API-equivalent" |
 | `unknown` | Tokens but no price: a Codex model missing from kolo's price table, a free OpenCode model (it reports cost 0), or no init event. No cost is guessed |
 
-Codex reports no cost, so kolo prices its tokens with a small dated table of OpenAI's API list prices (`internal/kolo/runner/usage.go`, from OpenRouter's public catalogue of `openai/*` models on 2026-11-22); the model is the agent's, else the one Codex's session file names.
+Codex reports no cost, so kolo prices its tokens with a small dated table of OpenAI's API list prices (Karyatid's `usage` package, from OpenRouter's public catalogue of `openai/*` models on 2026-11-22); the model is the agent's, else the one Codex's session file names.
 
 Only the agent's owner sees a run's usage: on the reply it posted ("≈ $0.0046 API-equivalent · 34k tokens", details on hover), on the agent's page (Recent runs, Cost), on **Agents → Activity** (the last run, Recent runs, and a Usage card by agent and day for the last 24 hours, 7 days or 30 days), in a room's settings (their agents' usage there) and on a task's thread (their agents' runs on it). Other room members never see it; `GET /api/v1/rooms/{room}/runs` leaves `usage` out of other people's agents' runs. (Sharing it with a room could be a setting later.)
 

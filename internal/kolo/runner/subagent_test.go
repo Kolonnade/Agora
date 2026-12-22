@@ -9,14 +9,17 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 // Claude Code may run subagents at chat and workspace access, as at full
 // access, and every run forwards subagent activity to the stream (0164).
 func TestBuildClaudeSubagents(t *testing.T) {
 	for _, access := range []string{AccessChat, AccessWorkspace, AccessFull} {
-		j := job(t, Claude, access, "", "", "")
-		inv, err := Build(Claude, "/bin/claude", j)
+		j := job(t, cli.Claude, access, "", "", "")
+		inv, err := Build(cli.Claude, "/bin/claude", j)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -48,7 +51,7 @@ func TestBuildClaudeSubagents(t *testing.T) {
 			t.Errorf("%s: lost a restriction: %q %q", access, a, inv.Env)
 		}
 	}
-	for _, rt := range []string{Codex, OpenCode} {
+	for _, rt := range []string{cli.Codex, cli.OpenCode} {
 		inv, err := Build(rt, "/bin/"+rt, job(t, rt, AccessWorkspace, "", "", ""))
 		if err != nil {
 			t.Fatal(err)
@@ -70,7 +73,7 @@ func TestBuildClaudeSubagents(t *testing.T) {
 func TestBuildClaudeSubagentLimits(t *testing.T) {
 	for _, access := range []string{AccessChat, AccessWorkspace, AccessFull} {
 		for _, model := range []string{"haiku", ""} {
-			inv, err := Build(Claude, "/bin/claude", job(t, Claude, access, model, "", ""))
+			inv, err := Build(cli.Claude, "/bin/claude", job(t, cli.Claude, access, model, "", ""))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -95,7 +98,7 @@ func TestBuildClaudeSubagentLimits(t *testing.T) {
 			}
 		}
 	}
-	for _, rt := range []string{Codex, OpenCode} {
+	for _, rt := range []string{cli.Codex, cli.OpenCode} {
 		inv, err := Build(rt, "/bin/"+rt, job(t, rt, AccessWorkspace, "m", "", ""))
 		if err != nil {
 			t.Fatal(err)
@@ -113,7 +116,7 @@ func TestBuildClaudeSubagentLimits(t *testing.T) {
 // either (that would reach OpenCode's internal agents too).
 func TestBuildOpenCodeSubagents(t *testing.T) {
 	for _, access := range []string{AccessChat, AccessWorkspace, AccessFull} {
-		inv, err := Build(OpenCode, "/bin/opencode", job(t, OpenCode, access, "", "", ""))
+		inv, err := Build(cli.OpenCode, "/bin/opencode", job(t, cli.OpenCode, access, "", "", ""))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -169,8 +172,8 @@ func stepTexts(steps []Step) []string {
 // numbered steps, each subagent's tool calls are marked as its own, and
 // the subagents' forwarded text and thinking never become steps.
 func TestStepsClaudeSubagents(t *testing.T) {
-	san := NewStepSanitizer("/work/root/ws", "/work/root/ws", "/work/root/scratch", "/Users/alice", DenyPatterns("/work/root/ws", "/Users/alice", DefaultWorkspaceDeny))
-	got := stepTexts(feedSteps(t, Claude, "testdata/claude-subagents.jsonl", san))
+	san := NewStepSanitizer("/work/root/ws", "/work/root/ws", "/work/root/scratch", "/Users/alice", confine.DenyPatterns("/work/root/ws", "/Users/alice", confine.DefaultWorkspaceDeny()))
+	got := stepTexts(feedSteps(t, cli.Claude, "testdata/claude-subagents.jsonl", san))
 	want := []string{
 		"agent|Starting subagent 1 (general-purpose)",
 		"agent|Starting subagent 2 (general-purpose)",
@@ -201,7 +204,7 @@ func TestStepsClaudeSubagents(t *testing.T) {
 // Redaction holds inside subagents: denied paths, secrets in commands and
 // odd subagent types stay out of the steps.
 func TestStepsClaudeSubagentRedaction(t *testing.T) {
-	san := NewStepSanitizer("/ws", "/ws", "/scratch", "/Users/alice", DenyPatterns("/ws", "/Users/alice", DefaultWorkspaceDeny))
+	san := NewStepSanitizer("/ws", "/ws", "/scratch", "/Users/alice", confine.DenyPatterns("/ws", "/Users/alice", confine.DefaultWorkspaceDeny()))
 	lines := []string{
 		`{"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":"toolu_A","name":"Agent","input":{"description":"Fix #0012 with token sk-ant-api03-abcdefghijklmnopqrstuvwxyz","subagent_type":"rm -rf /; x","prompt":"secret plan"}},{"type":"tool_use","id":"toolu_B","name":"Task","input":{"subagent_type":"Explore","prompt":"look"}}]}}`,
 		`{"type":"assistant","parent_tool_use_id":"toolu_A","message":{"content":[{"type":"thinking","thinking":"private reasoning"},{"type":"text","text":"subagent says hello"}]}}`,
@@ -212,7 +215,7 @@ func TestStepsClaudeSubagentRedaction(t *testing.T) {
 		// Repeated events are not repeated steps.
 		`{"type":"assistant","parent_tool_use_id":"toolu_A","message":{"content":[{"type":"tool_use","id":"toolu_C","name":"Read","input":{"file_path":"/ws/.env"}}]}}`,
 	}
-	ex := &StepExtractor{Runtime: Claude, San: san}
+	ex := &StepExtractor{Runtime: cli.Claude, San: san}
 	var steps []Step
 	for _, l := range lines {
 		steps = append(steps, ex.Feed([]byte(l))...)
@@ -242,7 +245,7 @@ func TestStepsClaudeSubagentRedaction(t *testing.T) {
 // once it has finished, and nothing of the subagents' own tool calls.
 func TestStepsOpenCodeSubagents(t *testing.T) {
 	san := NewStepSanitizer("/work/oc", "/work/oc", "/work/scratch", "/Users/alice", nil)
-	got := stepTexts(feedSteps(t, OpenCode, "testdata/opencode-subagents.jsonl", san))
+	got := stepTexts(feedSteps(t, cli.OpenCode, "testdata/opencode-subagents.jsonl", san))
 	want := []string{"agent|Ran subagent 1 (general)", "agent|Ran subagent 2 (general)"}
 	if !slices.Equal(got, want) {
 		t.Errorf("steps %q, want %q", got, want)
@@ -283,12 +286,12 @@ func TestBuildPromptSubagents(t *testing.T) {
 		rt, access string
 		want, not  []string
 	}{
-		{Claude, AccessWorkspace, []string{"parallel subagents with the Agent tool", "at most 3 at a time", "work dependent issues in order",
+		{cli.Claude, AccessWorkspace, []string{"parallel subagents with the Agent tool", "at most 3 at a time", "work dependent issues in order",
 			"its own git worktree and branch", "merge their branches into this task's worktree in issue order", "you keep the per-issue status note",
 			"wait for their results before you end the turn", "share your sandbox and access"}, []string{"task tool", "has none here"}},
-		{Claude, AccessChat, []string{"with the Agent tool", "at most 3 at a time", "no shell", "touch different files"}, []string{"git worktree"}},
-		{OpenCode, AccessWorkspace, []string{"with the task tool (the general subagent)", "at most 3 at a time", "its own git worktree"}, []string{"Agent tool"}},
-		{Codex, AccessWorkspace, []string{"this runtime has none here", "work the task's issues in order", "the lead giving separate tasks to separate coders"},
+		{cli.Claude, AccessChat, []string{"with the Agent tool", "at most 3 at a time", "no shell", "touch different files"}, []string{"git worktree"}},
+		{cli.OpenCode, AccessWorkspace, []string{"with the task tool (the general subagent)", "at most 3 at a time", "its own git worktree"}, []string{"Agent tool"}},
+		{cli.Codex, AccessWorkspace, []string{"this runtime has none here", "work the task's issues in order", "the lead giving separate tasks to separate coders"},
 			[]string{"Agent tool", "task tool", "at most 3"}},
 	}
 	for _, c := range cases {

@@ -280,3 +280,11 @@ func TestViaSession(t *testing.T) {
 		t.Errorf("bad id: %q", got)
 	}
 }
+
+// A command action's output leaves the machine without Agora keys (0200).
+func TestScrubRedactsAgoraKeys(t *testing.T) {
+	const key = "agora_AbCdEfGh0123456789"
+	if got := (&live{}).scrub("it is " + key); got != "it is [redacted]" {
+		t.Errorf("scrub: %s", got)
+	}
+}

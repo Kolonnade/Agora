@@ -14,6 +14,7 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/mcp"
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 // upload_file (0197): a hosted agent sends a file it made or found in its
@@ -62,7 +63,7 @@ func uploadRoots(run *Run) []string {
 }
 
 // resolveUpload is p as a real path inside one of roots and not denied.
-func resolveUpload(p, start string, roots []string, deny globMatcher) (string, error) {
+func resolveUpload(p, start string, roots []string, deny confine.Globs) (string, error) {
 	p = strings.TrimSpace(p)
 	if p == "" {
 		return "", errors.New("path is required")
@@ -110,10 +111,10 @@ func runUploader(c *client.Client, run *Run) uploader {
 		if run.isUntrusted() {
 			return nil, nil, errors.New("files from disk can't be sent after reading third-party content (mail and the like) in this run")
 		}
-		var deny globMatcher
+		var deny confine.Globs
 		start := run.startDir
 		if ws := run.ws; ws != nil {
-			deny = append(newGlobMatcher(ws.Deny), basenamePatterns(ws.Deny)...)
+			deny = append(confine.NewGlobs(ws.Deny), basenamePatterns(ws.Deny)...)
 			if start == "" {
 				start = ws.Dir
 			}

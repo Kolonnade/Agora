@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 func TestGrantsForRevoke(t *testing.T) {
@@ -84,7 +86,7 @@ func TestCapabilityJail(t *testing.T) {
 	r := grantRunner(t, home, "elliot")
 	run := &Run{Agent: Agent{Handle: "elliot"}, Room: Room{Slug: "agora-playground"}}
 	// Tart goes through the VM gateway (0148): the sandbox opens nothing.
-	j := &Jail{Home: home}
+	j := &confine.Jail{Home: home}
 	r.capabilityJail(run, j)
 	if len(j.RO)+len(j.RW)+len(j.UnixSockets)+len(j.Frozen) != 0 {
 		t.Fatalf("tart opened the sandbox: %+v", j)
@@ -104,7 +106,7 @@ func TestSeatbeltTart(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("macOS only")
 	}
-	if _, err := OuterSandbox(context.Background()); err != nil {
+	if _, err := confine.OuterSandbox(context.Background()); err != nil {
 		t.Skipf("no Seatbelt here: %v", err)
 	}
 	tart, err := exec.LookPath("tart")
@@ -116,7 +118,7 @@ func TestSeatbeltTart(t *testing.T) {
 		t.Skip("no ~/.tart/vms")
 	}
 	r := grantRunner(t, home, "elliot")
-	j := &Jail{Home: home}
+	j := &confine.Jail{Home: home}
 	r.capabilityJail(&Run{Agent: Agent{Handle: "elliot"}}, j)
 	prof := filepath.Join(t.TempDir(), "p.sb")
 	os.WriteFile(prof, []byte(j.Seatbelt()), 0o600)

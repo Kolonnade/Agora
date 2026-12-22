@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Kolonnade/Karyatid/cli"
 )
 
 // A chat run in a room linked to a repository starts in the agent's
@@ -42,7 +44,7 @@ func TestChatStartDir(t *testing.T) {
 }
 
 func TestStartDirCommands(t *testing.T) {
-	for _, rt := range []string{Claude, Codex, OpenCode} {
+	for _, rt := range []string{cli.Claude, cli.Codex, cli.OpenCode} {
 		j := job(t, rt, AccessChat, "", "", "")
 		os.MkdirAll(j.StateDir, 0o700)
 		j.StartDir = filepath.Join(j.WorkDir, "repo")
@@ -55,21 +57,21 @@ func TestStartDirCommands(t *testing.T) {
 		}
 		a := inv.Args
 		switch rt {
-		case Claude:
+		case cli.Claude:
 			if v, _ := flagValue(a, "--add-dir"); v != j.WorkDir {
 				t.Errorf("claude --add-dir %q, want the workspace", v)
 			}
 			if !strings.Contains(claudeSettings(j, true), `"additionalDirectories":["`+j.WorkDir+`"]`) {
 				t.Errorf("claude settings miss the workspace: %s", claudeSettings(j, true))
 			}
-		case Codex:
+		case cli.Codex:
 			if v, _ := flagValue(a, "-C"); v != j.StartDir {
 				t.Errorf("codex -C %q", v)
 			}
 			if prof := codexProfileOf(t, j, inv); !strings.Contains(prof, "writable_roots = [\""+j.WorkDir+"\"]\n") {
 				t.Errorf("codex writable roots miss the workspace: %s", prof)
 			}
-		case OpenCode:
+		case cli.OpenCode:
 			if v, _ := flagValue(a, "--dir"); v != j.StartDir {
 				t.Errorf("opencode --dir %q", v)
 			}
@@ -84,8 +86,8 @@ func TestStartDirCommands(t *testing.T) {
 		}
 	}
 	// Without a start directory nothing changes.
-	j := job(t, Codex, AccessChat, "", "", "")
-	inv, _ := Build(Codex, "/bin/codex", j)
+	j := job(t, cli.Codex, AccessChat, "", "", "")
+	inv, _ := Build(cli.Codex, "/bin/codex", j)
 	if inv.Dir != j.WorkDir || strings.Contains(codexProfileOf(t, j, inv), "writable_roots") {
 		t.Errorf("no start dir: dir %q args %q", inv.Dir, inv.Args)
 	}

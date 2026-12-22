@@ -64,7 +64,7 @@ What a call can and can't do:
 - **No agent-writable programs.** The program is resolved in the runner's `PATH` when it's called, and refused if it (or its symlink target) is in a workspace, the runner directory, an agent's scratch directory or a `--sandbox-write` path. Otherwise an agent could put an `aws` of its own in a workspace directory that sits early in `PATH`.
 - **A small environment.** The command gets `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_*`, `TZ`, `TMPDIR` and the runner's proxy settings, plus its `env` and `pass_env`, `AGORA_RUN_ID`, `AGORA_AGENT`, `NO_COLOR=1` and an empty `AWS_PAGER`. It never gets `AGORA_KEY`, the run token or anything else from the runner's environment.
 - **Limits.** Each command has its own timeout; the whole process group is killed when it runs out. Output is capped at 64 KB per stream (the rest is counted and dropped). A run can make at most `--broker-max-calls` calls (default 30); refused calls count too. Calls in a run run one at a time.
-- **Redaction.** Output goes through the runner's redactor (`redact.go`), and the values of `pass_env` variables and of the keys in `~/.aws/credentials` are replaced with `[redacted]` wherever they appear.
+- **Redaction.** Output goes through the runner's redactor (`runner.Redact`), and the values of `pass_env` variables and of the keys in `~/.aws/credentials` are replaced with `[redacted]` wherever they appear.
 
 ### Who may call
 

@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/detect"
 )
 
 // TestHelperWorkerProcess is a worker process for TestExecWorkerReload: it
@@ -26,7 +28,7 @@ func TestHelperWorkerProcess(t *testing.T) {
 	r := &Runner{
 		Client: client.New(os.Getenv("KOLO_TEST_WORKER_URL"), runnerKey), Name: "test", Hostname: "host",
 		Dir: os.Getenv("KOLO_TEST_WORKER_DIR"), Version: os.Getenv("KOLO_TEST_WORKER_VERSION"),
-		Detector: &Detector{Bins: map[string]string{Claude: bin}, Only: []string{Claude}, Home: os.Getenv("KOLO_TEST_WORKER_DIR")},
+		Detector: &detect.Detector{Bins: map[string]string{cli.Claude: bin}, Only: []string{cli.Claude}, Home: os.Getenv("KOLO_TEST_WORKER_DIR")},
 		Environ:  []string{"HOME=" + os.Getenv("KOLO_TEST_WORKER_DIR"), "PATH=/usr/bin:/bin"},
 		Timeout:  10 * time.Second, HeartbeatEvery: 50 * time.Millisecond, ClaimWait: 1,
 		Logf: func(format string, args ...any) {
@@ -52,7 +54,7 @@ func TestExecWorkerReload(t *testing.T) {
 	dir := t.TempDir()
 	bins := t.TempDir()
 	// The reply names the worker process (the CLI's parent).
-	bin := script(t, bins, Claude, `if [ "$1" = --version ]; then echo 1.0.0; exit 0; fi
+	bin := script(t, bins, cli.Claude, `if [ "$1" = --version ]; then echo 1.0.0; exit 0; fi
 sleep 1
 echo "{\"type\":\"result\",\"is_error\":false,\"result\":\"pid $PPID\",\"session_id\":\"s\"}"`)
 	status := filepath.Join(t.TempDir(), "1.json")

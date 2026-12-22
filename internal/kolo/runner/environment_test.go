@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Karyatid/cli"
 )
 
 // fakeProbe is a Raspberry Pi with git and python3, no Postgres and no
@@ -36,7 +37,7 @@ func fakeProbe(calls *atomic.Int32) *EnvProbe {
 // Postgres, a browser and the owner's notes, worked out once per worker,
 // never with an environment value. The heartbeat reports the same.
 func TestEnvironmentInPrompt(t *testing.T) {
-	s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
+	s := newSetup(t, cli.Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
 	var calls atomic.Int32
 	s.r.EnvProbe = fakeProbe(&calls)
 	s.r.Notes = "Raspberry Pi 5, 8 GB; no Postgres; OpenRouter models only"
@@ -121,7 +122,7 @@ func TestEnvironmentNoteSandboxAndWorktree(t *testing.T) {
 	run.TaskID = "abcdef0123456789"
 	run.worktree = "/Users/me/.local/share/agora-runner/worktrees/x/abcdef01"
 	run.ws = &Workspace{Dir: run.worktree, Shared: true}
-	note := r.environmentNote(t.Context(), run, Claude)
+	note := r.environmentNote(t.Context(), run, cli.Claude)
 	for _, want := range []string{
 		"- Runner: studio\n",
 		"- System: macOS 15.1, arm64, Mac16,10",
@@ -142,7 +143,7 @@ func TestEnvironmentNoteSandboxAndWorktree(t *testing.T) {
 	// Full access is open.
 	run.Agent.Access = AccessFull
 	run.effAccess = AccessFull
-	if note := r.environmentNote(t.Context(), run, Claude); !strings.Contains(note, "network: open") {
+	if note := r.environmentNote(t.Context(), run, cli.Claude); !strings.Contains(note, "network: open") {
 		t.Errorf("full access:\n%s", note)
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/gitstatus"
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/kolo/issuesync"
+	"github.com/Kolonnade/Karyatid/confine"
 	"github.com/Kolonnade/Klimax/filelock"
 )
 
@@ -747,16 +748,16 @@ func (r *Runner) verify(ctx context.Context, checkout, dir string) (string, bool
 	for k, v := range sc.Env {
 		env = append(env, k+"="+v)
 	}
-	inv := &Invocation{Bin: prog, Args: args, Dir: dir}
+	inv := &confine.Command{Bin: prog, Args: args, Dir: dir}
 	cleanup := func() {}
 	if r.Outer != "" {
-		tro, trw := toolchains(r.Home)
+		tro, trw := confine.Toolchains(r.Home)
 		gitDir := filepath.Join(checkout, ".git")
-		j := &Jail{Home: r.Home, RO: append(append([]string{gitDir, tmp}, tro...), r.SandboxRead...),
-			RW: append(append([]string{dir, scratch}, trw...), r.SandboxWrite...), SessionSockets: SessionSocketPaths(r.environ())}
-		j.Deny = DenyPatterns(dir, r.Home, append(append([]string{}, DefaultWorkspaceDeny...), r.WorkspaceDeny...))
+		j := NewJail(confine.Jail{Home: r.Home, RO: append(append([]string{gitDir, tmp}, tro...), r.SandboxRead...),
+			RW: append(append([]string{dir, scratch}, trw...), r.SandboxWrite...), SessionSockets: confine.SessionSocketPaths(r.environ())})
+		j.Deny = confine.DenyPatterns(dir, r.Home, append(append([]string{}, confine.DefaultWorkspaceDeny()...), r.WorkspaceDeny...))
 		if r.Outer == "seatbelt" {
-			p := &Proxy{Allow: r.AllowHosts, Logf: r.logf}
+			p := &confine.Proxy{Allow: r.AllowHosts, Logf: r.logf}
 			if err := p.Start(); err != nil {
 				return "", false, err
 			}
@@ -765,7 +766,7 @@ func (r *Runner) verify(ctx context.Context, checkout, dir string) (string, bool
 			u := p.URL()
 			env = append(env, "HTTPS_PROXY="+u, "HTTP_PROXY="+u, "https_proxy="+u, "http_proxy="+u, "NO_PROXY=localhost,127.0.0.1,::1")
 		}
-		w, err := j.wrap(r.Outer, inv)
+		w, err := j.Wrap(r.Outer, inv)
 		if err != nil {
 			cleanup()
 			return "", false, err

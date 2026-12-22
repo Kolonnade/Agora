@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 // The OpenCode adapter against a stand-in for `opencode serve` that plays
@@ -703,7 +704,7 @@ func TestOpenCodeStartServerEnv(t *testing.T) {
 	}
 	spec := ocTestSpec(t)
 	spec.Bin, spec.MCPURL, spec.MCPSecret, spec.System = bin, "http://127.0.0.1:9/mcp", "mcp-secret", "Be brief."
-	spec.Env = runner.CleanEnv(append(os.Environ(), "OPENCODE_SERVER_PASSWORD=leak", "OPENCODE_CONFIG_CONTENT={}"), runner.EnvOptions{Runtime: OpenCode})
+	spec.Env = runner.CleanEnv(append(os.Environ(), "OPENCODE_SERVER_PASSWORD=leak", "OPENCODE_CONFIG_CONTENT={}"), confine.EnvOptions{Runtime: OpenCode})
 	_, err := startOCServer(context.Background(), &spec, bin)
 	// Nothing listens on port 1: the auth check fails, and the server is
 	// stopped.

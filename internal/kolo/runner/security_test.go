@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 func TestCleanEnv(t *testing.T) {
@@ -19,44 +21,31 @@ func TestCleanEnv(t *testing.T) {
 		"ANTHROPIC_API_KEY=a", "CLAUDE_CODE_OAUTH_TOKEN=c", "OPENAI_API_KEY=o", "OPENROUTER_API_KEY=r",
 		"MY_VAR=1", "MY_TOKEN=t",
 	}
-	got := CleanEnv(environ, EnvOptions{Runtime: Claude, Extra: []string{"MY_VAR", "MY_TOKEN"}, Pass: []string{"GITHUB_TOKEN"}})
+	got := CleanEnv(environ, confine.EnvOptions{Runtime: cli.Claude, Extra: []string{"MY_VAR", "MY_TOKEN"}, Pass: []string{"GITHUB_TOKEN"}})
 	want := []string{"HOME=/h", "PATH=/bin", "LC_ALL=C", "HTTPS_PROXY=http://p", "ANTHROPIC_API_KEY=a", "CLAUDE_CODE_OAUTH_TOKEN=c", "MY_VAR=1"}
 	if !slices.Equal(got, want) {
 		t.Errorf("claude workspace:\n got %q\nwant %q", got, want)
 	}
 	// Codex gets OpenAI's key, not Anthropic's.
-	got = CleanEnv(environ, EnvOptions{Runtime: Codex})
+	got = CleanEnv(environ, confine.EnvOptions{Runtime: cli.Codex})
 	if !slices.Contains(got, "OPENAI_API_KEY=o") || slices.Contains(got, "ANTHROPIC_API_KEY=a") {
 		t.Errorf("codex: %q", got)
 	}
 	// --pass-env only reaches full access.
-	got = CleanEnv(environ, EnvOptions{Runtime: Claude, Pass: []string{"GITHUB_TOKEN"}, Full: true})
+	got = CleanEnv(environ, confine.EnvOptions{Runtime: cli.Claude, Pass: []string{"GITHUB_TOKEN"}, Full: true})
 	if !slices.Contains(got, "GITHUB_TOKEN=ghp_x") || slices.Contains(got, "AWS_PROFILE=x") {
 		t.Errorf("full with pass-env: %q", got)
 	}
 	// Bedrock needs AWS credentials.
-	got = CleanEnv(append(environ, "CLAUDE_CODE_USE_BEDROCK=1"), EnvOptions{Runtime: Claude})
+	got = CleanEnv(append(environ, "CLAUDE_CODE_USE_BEDROCK=1"), confine.EnvOptions{Runtime: cli.Claude})
 	if !slices.Contains(got, "AWS_PROFILE=x") || slices.Contains(got, "GITHUB_TOKEN=ghp_x") {
 		t.Errorf("bedrock: %q", got)
 	}
-	for _, kv := range CleanEnv(environ, EnvOptions{}) {
+	for _, kv := range CleanEnv(environ, confine.EnvOptions{}) {
 		for _, bad := range []string{"AGORA_KEY", "AGORA_RUN_TOKEN", "AWS_", "GITHUB_", "SSH_AUTH_SOCK", "STRIPE_", "BATTY_"} {
 			if strings.HasPrefix(kv, bad) {
 				t.Errorf("detection env has %s", kv)
 			}
-		}
-	}
-}
-
-func TestSecretName(t *testing.T) {
-	for _, n := range []string{"GITHUB_TOKEN", "AWS_PROFILE", "STRIPE_API_KEY", "DB_PASSWORD", "SSH_AUTH_SOCK", "MY_SECRET"} {
-		if !SecretName(n) {
-			t.Errorf("%s should be secret", n)
-		}
-	}
-	for _, n := range []string{"EDITOR", "GOPATH", "NODE_ENV", "JAVA_HOME"} {
-		if SecretName(n) {
-			t.Errorf("%s should not be secret", n)
 		}
 	}
 }
@@ -128,15 +117,15 @@ func TestPolicyDecide(t *testing.T) {
 		want   string
 		warned bool
 	}{
-		{Policy{}, mk(Claude, AccessFull, true), AccessFull, false},
-		{Policy{}, mk(Claude, AccessFull, false), AccessWorkspace, true},
-		{Policy{FullFromOthers: true}, mk(Claude, AccessFull, false), AccessFull, true},
-		{Policy{}, mk(Claude, AccessWorkspace, false), AccessWorkspace, false},
-		{Policy{}, mk(Codex, "", false), AccessWorkspace, false},
-		{Policy{}, mk(OpenCode, AccessWorkspace, true), AccessChat, true},
-		{Policy{UnsandboxedShell: true}, mk(OpenCode, AccessWorkspace, true), AccessWorkspace, false},
-		{Policy{}, mk(OpenCode, AccessFull, false), AccessChat, true},
-		{Policy{}, mk(OpenCode, AccessFull, true), AccessFull, false},
+		{Policy{}, mk(cli.Claude, AccessFull, true), AccessFull, false},
+		{Policy{}, mk(cli.Claude, AccessFull, false), AccessWorkspace, true},
+		{Policy{FullFromOthers: true}, mk(cli.Claude, AccessFull, false), AccessFull, true},
+		{Policy{}, mk(cli.Claude, AccessWorkspace, false), AccessWorkspace, false},
+		{Policy{}, mk(cli.Codex, "", false), AccessWorkspace, false},
+		{Policy{}, mk(cli.OpenCode, AccessWorkspace, true), AccessChat, true},
+		{Policy{UnsandboxedShell: true}, mk(cli.OpenCode, AccessWorkspace, true), AccessWorkspace, false},
+		{Policy{}, mk(cli.OpenCode, AccessFull, false), AccessChat, true},
+		{Policy{}, mk(cli.OpenCode, AccessFull, true), AccessFull, false},
 	}
 	for i, c := range cases {
 		notes := c.p.Decide(c.run)
@@ -145,9 +134,9 @@ func TestPolicyDecide(t *testing.T) {
 		}
 	}
 	// The command follows the decision.
-	r := mk(Claude, AccessFull, false)
+	r := mk(cli.Claude, AccessFull, false)
 	Policy{}.Decide(r)
-	inv, _ := Build(Claude, "/bin/claude", &Job{Run: r, WorkDir: t.TempDir(), StateDir: t.TempDir(), Prompt: BuildPrompt(r, 0)})
+	inv, _ := Build(cli.Claude, "/bin/claude", &Job{Run: r, WorkDir: t.TempDir(), StateDir: t.TempDir(), Prompt: BuildPrompt(r, 0)})
 	if slices.Contains(inv.Args, "--dangerously-skip-permissions") || !slices.Contains(inv.Args, "--restricted") {
 		t.Errorf("downgraded run still has full access: %q", inv.Args)
 	}
@@ -240,7 +229,7 @@ func TestBlockedFile(t *testing.T) {
 }
 
 func TestRunnerRedactsAndBlocks(t *testing.T) {
-	s := newSetup(t, Claude, `mkdir -p outbox
+	s := newSetup(t, cli.Claude, `mkdir -p outbox
 printf 'SECRET=1\n' > outbox/prod.env
 printf 'notes\nAWS key AKIAIOSFODNN7EXAMPLE\n' > outbox/notes.txt
 printf 'chart' > outbox/chart.png
@@ -289,7 +278,7 @@ echo '{"type":"result","is_error":false,"result":"Done. The key is sk-ant-api03-
 }
 
 func TestRunnerFullFromOthersDowngraded(t *testing.T) {
-	s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
+	s := newSetup(t, cli.Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
 	s.r.Environ = append(s.r.Environ, "GITHUB_TOKEN=ghp_secret", "SSH_AUTH_SOCK=/tmp/agent")
 	s.r.PassEnv = []string{"GITHUB_TOKEN"}
 	run := sampleRun()
@@ -342,7 +331,7 @@ func TestAgentEnv(t *testing.T) {
 	}
 	envFor := func(run *Run) []string {
 		names, set := r.agentEnvFor(run)
-		return setEnv(CleanEnv(r.Environ, EnvOptions{Runtime: Claude, Agent: names}), set)
+		return setEnv(CleanEnv(r.Environ, confine.EnvOptions{Runtime: cli.Claude, Agent: names}), set)
 	}
 	owned := func() *Run {
 		run := sampleRun()

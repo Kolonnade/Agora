@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
+	"github.com/Kolonnade/Karyatid/usage"
 )
 
 // Lines recorded from Claude Code 2.1.346 (haiku) in stream-json mode,
@@ -221,7 +222,7 @@ func TestClaudeTurn(t *testing.T) {
 	if end.Text != "periwinkle Marigold" || u.Tokens() != 4+54+12033+12116 || u.ToolCalls != 1 || u.Turns != 2 {
 		t.Errorf("turn end %q usage %+v", end.Text, u)
 	}
-	if u.CostKind != runner.CostAPIEquivalent {
+	if u.CostKind != usage.CostAPIEquivalent {
 		t.Errorf("cost kind %q, want api_equivalent for apiKeySource none", u.CostKind)
 	}
 	if u.Context != 2+12033+14 {
@@ -234,7 +235,7 @@ func TestClaudeTurn(t *testing.T) {
 	send(t, c, "t2", "again")
 	c.feed(recInit, recResult2)
 	evs = c.drain()
-	if evs[len(evs)-1].Usage.ToolCalls != 0 || evs[len(evs)-1].Usage.CostKind != runner.CostAPIEquivalent {
+	if evs[len(evs)-1].Usage.ToolCalls != 0 || evs[len(evs)-1].Usage.CostKind != usage.CostAPIEquivalent {
 		t.Errorf("second turn usage %+v", evs[len(evs)-1].Usage)
 	}
 }

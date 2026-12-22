@@ -20,6 +20,8 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/kolo/taskfiles"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/detect"
 )
 
 const runnerKey = "agora_RunnerKey0123456789"
@@ -372,7 +374,7 @@ env > "`+s.argsF+`.env"
 `+body)
 	s.r = &Runner{
 		Client: client.New(s.f.URL, runnerKey), Name: "test", Hostname: "host", Dir: s.dir,
-		Detector:       &Detector{Bins: map[string]string{runtime: exe}, Only: []string{runtime}, Home: s.home},
+		Detector:       &detect.Detector{Bins: map[string]string{runtime: exe}, Only: []string{runtime}, Home: s.home},
 		Environ:        []string{"HOME=" + s.home, "PATH=/usr/bin:/bin", "AGORA_KEY=agora_ShouldNotLeak000", "CODEX_HOME=" + filepath.Join(s.home, ".codex")},
 		Timeout:        10 * time.Second,
 		HeartbeatEvery: 50 * time.Millisecond,
@@ -423,7 +425,7 @@ func (s *setup) runOne(t *testing.T, run *Run) map[string]any {
 }
 
 func TestRunnerClaude(t *testing.T) {
-	s := newSetup(t, Claude, `mkdir -p outbox && printf 'chart' > outbox/chart.png
+	s := newSetup(t, cli.Claude, `mkdir -p outbox && printf 'chart' > outbox/chart.png
 echo '{"type":"result","is_error":false,"result":"Here is the chart.","session_id":"sess-42"}'`)
 	run := sampleRun()
 	fin := s.runOne(t, run)
@@ -457,7 +459,7 @@ echo '{"type":"result","is_error":false,"result":"Here is the chart.","session_i
 		t.Errorf("env:\n%s", env)
 	}
 	st, _ := LoadState(filepath.Join(s.dir, "state.json"))
-	if ss, ok := st.Get("ag1", "r1", Claude); !ok || ss.SessionID != "sess-42" || ss.LastSeq != 12 {
+	if ss, ok := st.Get("ag1", "r1", cli.Claude); !ok || ss.SessionID != "sess-42" || ss.LastSeq != 12 {
 		t.Errorf("state %+v", st.Sessions)
 	}
 	// Heartbeat reported the runtime. Only a heartbeat whose runtimes
@@ -499,7 +501,7 @@ echo '{"type":"result","is_error":false,"result":"Here is the chart.","session_i
 }
 
 func TestRunnerNoReply(t *testing.T) {
-	s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"NO_REPLY","session_id":"s"}'`)
+	s := newSetup(t, cli.Claude, `echo '{"type":"result","is_error":false,"result":"NO_REPLY","session_id":"s"}'`)
 	fin := s.runOne(t, sampleRun())
 	if fin["status"] != "done" || fin["reply_message_id"] != nil {
 		t.Errorf("finish %v", fin)
@@ -510,7 +512,7 @@ func TestRunnerNoReply(t *testing.T) {
 }
 
 func TestRunnerFailure(t *testing.T) {
-	s := newSetup(t, Claude, `echo "boom: disk full" >&2; exit 1`)
+	s := newSetup(t, cli.Claude, `echo "boom: disk full" >&2; exit 1`)
 	fin := s.runOne(t, sampleRun())
 	if fin["status"] != "failed" || !strings.Contains(fmt.Sprint(fin["error"]), "disk full") {
 		t.Errorf("finish %v", fin)
@@ -522,7 +524,7 @@ func TestRunnerFailure(t *testing.T) {
 }
 
 func TestRunnerCancelled(t *testing.T) {
-	s := newSetup(t, Claude, `sleep 30`)
+	s := newSetup(t, cli.Claude, `sleep 30`)
 	s.f.cancelRun = true
 	s.f.mu.Lock()
 	s.f.runs = append(s.f.runs, sampleRun())
@@ -564,7 +566,7 @@ func TestRunnerCancelled(t *testing.T) {
 }
 
 func TestRunnerTimeout(t *testing.T) {
-	s := newSetup(t, Claude, `sleep 30`)
+	s := newSetup(t, cli.Claude, `sleep 30`)
 	s.r.Timeout = 300 * time.Millisecond
 	fin := s.runOne(t, sampleRun())
 	if fin["status"] != "failed" || !strings.Contains(fmt.Sprint(fin["error"]), "timed out") {
@@ -573,13 +575,13 @@ func TestRunnerTimeout(t *testing.T) {
 }
 
 func TestRunnerCodexImages(t *testing.T) {
-	s := newSetup(t, Codex, `img="$CODEX_HOME/generated_images/th-1"
+	s := newSetup(t, cli.Codex, `img="$CODEX_HOME/generated_images/th-1"
 mkdir -p "$img" && printf 'PNG' > "$img/cat.png"
 while [ $# -gt 0 ]; do if [ "$1" = -o ]; then printf 'Drew a cat.' > "$2"; fi; shift; done
 echo '{"type":"thread.started","thread_id":"th-1"}'
 echo '{"type":"item.completed","item":{"type":"agent_message","text":"Drew a cat."}}'`)
 	run := sampleRun()
-	run.Agent.Runtime = Codex
+	run.Agent.Runtime = cli.Codex
 	run.ThreadID = nil
 	os.MkdirAll(filepath.Join(s.home, ".codex", "generated_images"), 0o700)
 	fin := s.runOne(t, run)
@@ -600,22 +602,22 @@ echo '{"type":"item.completed","item":{"type":"agent_message","text":"Drew a cat
 }
 
 func TestRunnerResumeFallback(t *testing.T) {
-	s := newSetup(t, Claude, `case "$*" in *--resume*) echo "No conversation found" >&2; exit 1;; esac
+	s := newSetup(t, cli.Claude, `case "$*" in *--resume*) echo "No conversation found" >&2; exit 1;; esac
 echo '{"type":"result","is_error":false,"result":"fresh","session_id":"new"}'`)
 	st, _ := LoadState(filepath.Join(s.dir, "state.json"))
-	st.Put("ag1", "r1", Session{Runtime: Claude, SessionID: "gone", LastSeq: 5})
+	st.Put("ag1", "r1", Session{Runtime: cli.Claude, SessionID: "gone", LastSeq: 5})
 	fin := s.runOne(t, sampleRun())
 	if fin["status"] != "done" {
 		t.Fatalf("finish %v", fin)
 	}
 	st, _ = LoadState(filepath.Join(s.dir, "state.json"))
-	if ss, _ := st.Get("ag1", "r1", Claude); ss.SessionID != "new" {
+	if ss, _ := st.Get("ag1", "r1", cli.Claude); ss.SessionID != "new" {
 		t.Errorf("state %+v", st.Sessions)
 	}
 }
 
 func TestRunnerUnauthorized(t *testing.T) {
-	s := newSetup(t, Claude, `true`)
+	s := newSetup(t, cli.Claude, `true`)
 	s.r.Client = client.New(s.f.URL, "agora_WrongKey000000000")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -625,7 +627,7 @@ func TestRunnerUnauthorized(t *testing.T) {
 }
 
 func TestRunnerUsesItsOwnURLAndRidesOutRestarts(t *testing.T) {
-	s := newSetup(t, Claude, `while [ $# -gt 0 ]; do if [ "$1" = --mcp-config ]; then cp "$2" "$(dirname "$0")/mcp.json"; fi; shift; done
+	s := newSetup(t, cli.Claude, `while [ $# -gt 0 ]; do if [ "$1" = --mcp-config ]; then cp "$2" "$(dirname "$0")/mcp.json"; fi; shift; done
 echo '{"type":"result","is_error":false,"result":"Back.","session_id":"s"}'`)
 	s.r.Version = "kolo test"
 	// The server names itself differently (its BASE_URL); the runner keeps
@@ -706,7 +708,7 @@ func TestTransient(t *testing.T) {
 // posted a second time; its task announcements and other members' messages
 // do not count.
 func TestRunnerSkipsFinalTextAfterToolPost(t *testing.T) {
-	s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"I posted the summary above.","session_id":"s"}'`)
+	s := newSetup(t, cli.Claude, `echo '{"type":"result","is_error":false,"result":"I posted the summary above.","session_id":"s"}'`)
 	s.f.listed = []map[string]any{
 		{"id": "m-other", "seq": 11, "author": map[string]any{"id": "u-alex"}, "body": "thanks"},
 		{"id": "m-task", "seq": 12, "author": map[string]any{"id": "ag1"}, "body": "Task", "task": map[string]any{"id": "t1"}},
@@ -723,7 +725,7 @@ func TestRunnerSkipsFinalTextAfterToolPost(t *testing.T) {
 
 // Only a task announcement by the agent: the final text is still posted.
 func TestRunnerPostsWhenOnlyTaskAnnounced(t *testing.T) {
-	s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"Made a task for it.","session_id":"s"}'`)
+	s := newSetup(t, cli.Claude, `echo '{"type":"result","is_error":false,"result":"Made a task for it.","session_id":"s"}'`)
 	s.f.listed = []map[string]any{
 		{"id": "m-task", "seq": 12, "author": map[string]any{"id": "ag1"}, "body": "Task", "task": map[string]any{"id": "t1"}},
 	}
@@ -766,7 +768,7 @@ func TestWatchUpdates(t *testing.T) {
 }
 
 func TestRunnerMirrorsTasks(t *testing.T) {
-	s := newSetup(t, Claude, `cat tasks/core/1a2b3c4d.md > "$HOME/seen.md"
+	s := newSetup(t, cli.Claude, `cat tasks/core/1a2b3c4d.md > "$HOME/seen.md"
 echo '{"type":"result","is_error":false,"result":"Read it.","session_id":"sess-7"}'`)
 	s.f.tasks = []map[string]any{{"id": "1a2b3c4d-0000-4000-8000-000000000001", "team_id": "9f9f9f9f-0000-4000-8000-000000000009", "team": "core",
 		"room": "studio", "title": "Ship the chart", "body": "Use the new colours.", "status": "open", "created_by": "dana",
@@ -807,11 +809,11 @@ echo '{"type":"result","is_error":false,"result":"Read it.","session_id":"sess-7
 }
 
 func TestRunnerSessionLimits(t *testing.T) {
-	s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"sess-1"}'`)
+	s := newSetup(t, cli.Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"sess-1"}'`)
 	s.r.SessionTurns = 2
 	s.runOne(t, sampleRun())
 	st, _ := LoadState(filepath.Join(s.dir, "state.json"))
-	ss, _ := st.Get("ag1", "r1", Claude)
+	ss, _ := st.Get("ag1", "r1", cli.Claude)
 	if ss.Turns != 1 || ss.Chars == 0 || len(ss.Seen) != 3 {
 		t.Fatalf("after one turn %+v", ss)
 	}
@@ -823,7 +825,7 @@ func TestRunnerSessionLimits(t *testing.T) {
 		t.Errorf("second turn not resumed:\n%s", args)
 	}
 	st, _ = LoadState(filepath.Join(s.dir, "state.json"))
-	if ss, _ = st.Get("ag1", "r1", Claude); ss.Turns != 2 {
+	if ss, _ = st.Get("ag1", "r1", cli.Claude); ss.Turns != 2 {
 		t.Fatalf("after two turns %+v", ss)
 	}
 	// The third run starts fresh, with the whole context again.
@@ -835,7 +837,7 @@ func TestRunnerSessionLimits(t *testing.T) {
 		t.Errorf("third turn should start a fresh session with the context:\n%s", args)
 	}
 	st, _ = LoadState(filepath.Join(s.dir, "state.json"))
-	if ss, _ = st.Get("ag1", "r1", Claude); ss.Turns != 1 {
+	if ss, _ = st.Get("ag1", "r1", cli.Claude); ss.Turns != 1 {
 		t.Errorf("fresh session %+v", ss)
 	}
 	// A size limit does the same.
@@ -854,11 +856,11 @@ func TestRunnerSessionLimits(t *testing.T) {
 // thread resumes the first task's, and a run that is not a task's keeps
 // the room's session (including one saved before task sessions existed).
 func TestRunnerSessionPerTask(t *testing.T) {
-	s := newSetup(t, Claude, `n=$(cat "$(dirname "$0")/n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$(dirname "$0")/n"
+	s := newSetup(t, cli.Claude, `n=$(cat "$(dirname "$0")/n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$(dirname "$0")/n"
 echo '{"type":"result","is_error":false,"result":"ok","session_id":"sess-'$n'"}'`)
 	st, _ := LoadState(filepath.Join(s.dir, "state.json"))
 	// A room session saved by an older runner.
-	if err := st.Put("ag1", "r1", Session{Runtime: Claude, SessionID: "room-old", LastSeq: 5, Fingerprint: sessionFingerprint(sampleRun())}); err != nil {
+	if err := st.Put("ag1", "r1", Session{Runtime: cli.Claude, SessionID: "room-old", LastSeq: 5, Fingerprint: sessionFingerprint(sampleRun())}); err != nil {
 		t.Fatal(err)
 	}
 	task := func(id, runID string) *Run {
@@ -896,9 +898,9 @@ echo '{"type":"result","is_error":false,"result":"ok","session_id":"sess-'$n'"}'
 		t.Fatalf("non-task run resumed %q, want the room's session", got)
 	}
 	st, _ = LoadState(filepath.Join(s.dir, "state.json"))
-	a, _ := st.Get("ag1", "task:task-a", Claude)
-	b, _ := st.Get("ag1", "task:task-b", Claude)
-	room, _ := st.Get("ag1", "r1", Claude)
+	a, _ := st.Get("ag1", "task:task-a", cli.Claude)
+	b, _ := st.Get("ag1", "task:task-b", cli.Claude)
+	room, _ := st.Get("ag1", "r1", cli.Claude)
 	// (The fake CLI names a new session id on every call.)
 	if a.SessionID != "sess-3" || a.Turns != 2 || b.SessionID != "sess-2" || b.Turns != 1 || room.SessionID != "sess-4" {
 		t.Fatalf("sessions %+v", st.Sessions)

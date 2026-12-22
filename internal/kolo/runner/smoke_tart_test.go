@@ -18,6 +18,9 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
 	"github.com/Kolonnade/Agora/internal/kolo/runtimehost"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
+	"github.com/Kolonnade/Karyatid/detect"
 )
 
 // TestSmokeLiveTart (0187) runs a real Claude Code (haiku) coder granted
@@ -139,11 +142,11 @@ func newTartSmoke(t *testing.T, tune func(r *runner.Runner)) *tartSmoke {
 	}
 	st, _ := bc.Status(ctx)
 	t.Logf("Belfry %s instance at %s (web origin %q)", info.Instance, bc.Socket, st.Origin)
-	d := &runner.Detector{}
-	if d.Bin(runner.Claude) == "" {
+	d := &detect.Detector{}
+	if d.Bin(cli.Claude) == "" {
 		t.Skip("claude not installed")
 	}
-	mech, err := runner.OuterSandbox(ctx)
+	mech, err := confine.OuterSandbox(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,12 +247,12 @@ func newTartSmoke(t *testing.T, tune func(r *runner.Runner)) *tartSmoke {
 			}
 		}
 	})
-	cli := os.Getenv("AGORA_BELFRY_CLI")
+	belfryCLI := os.Getenv("AGORA_BELFRY_CLI")
 	show := func(args ...string) {
-		if cli == "" {
+		if belfryCLI == "" {
 			return
 		}
-		out, err := exec.Command(cli, args...).CombinedOutput()
+		out, err := exec.Command(belfryCLI, args...).CombinedOutput()
 		t.Logf("$ belfry %s (%v)\n%s", strings.Join(args, " "), err, out)
 	}
 	ours := func() []belfry.Terminal {
@@ -275,7 +278,7 @@ func newTartSmoke(t *testing.T, tune func(r *runner.Runner)) *tartSmoke {
 	mk := func(id, reason, status, body string) *runner.Run {
 		run := runner.SampleRunForTest()
 		run.ID, run.Reason = id, reason
-		run.Agent.Runtime, run.Agent.Model, run.Agent.Access = runner.Claude, "haiku", runner.AccessWorkspace
+		run.Agent.Runtime, run.Agent.Model, run.Agent.Access = cli.Claude, "haiku", runner.AccessWorkspace
 		run.Agent.Owner = runner.Person{ID: "u-owner", Handle: "brennan"}
 		run.Agent.Instructions = "You are Elliot, a coder. Be brief. When a message gives shell commands, run exactly those commands in one Bash call and reply with the command and its complete output, verbatim."
 		run.Room.ProjectPath = proj

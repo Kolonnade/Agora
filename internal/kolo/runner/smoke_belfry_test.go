@@ -19,6 +19,9 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
 	"github.com/Kolonnade/Agora/internal/kolo/runtimehost"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
+	"github.com/Kolonnade/Karyatid/detect"
 )
 
 // TestSmokeLiveBelfry (0179, E5) runs a real Claude Code (haiku) coder
@@ -44,11 +47,11 @@ func TestSmokeLiveBelfry(t *testing.T) {
 	}
 	st, _ := bc.Status(ctx)
 	t.Logf("Belfry %s instance at %s (web origin %q)", info.Instance, bc.Socket, st.Origin)
-	d := &runner.Detector{}
-	if d.Bin(runner.Claude) == "" {
+	d := &detect.Detector{}
+	if d.Bin(cli.Claude) == "" {
 		t.Skip("claude not installed")
 	}
-	mech, err := runner.OuterSandbox(ctx)
+	mech, err := confine.OuterSandbox(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,12 +121,12 @@ func TestSmokeLiveBelfry(t *testing.T) {
 			}
 		}
 	})
-	cli := os.Getenv("AGORA_BELFRY_CLI")
+	belfryCLI := os.Getenv("AGORA_BELFRY_CLI")
 	show := func(args ...string) {
-		if cli == "" {
+		if belfryCLI == "" {
 			return
 		}
-		out, err := exec.Command(cli, args...).CombinedOutput()
+		out, err := exec.Command(belfryCLI, args...).CombinedOutput()
 		t.Logf("$ belfry %s (%v)\n%s", strings.Join(args, " "), err, out)
 	}
 	ours := func() []belfry.Terminal {
@@ -150,7 +153,7 @@ func TestSmokeLiveBelfry(t *testing.T) {
 	mk := func(id, reason string, k int, status, body string) *runner.Run {
 		run := runner.SampleRunForTest()
 		run.ID, run.Reason = id, reason
-		run.Agent.Runtime, run.Agent.Model, run.Agent.Access = runner.Claude, "haiku", runner.AccessWorkspace
+		run.Agent.Runtime, run.Agent.Model, run.Agent.Access = cli.Claude, "haiku", runner.AccessWorkspace
 		run.Agent.Owner = runner.Person{ID: "u-owner", Handle: "brennan"}
 		run.Agent.Instructions = "You are Elliot, a coder. Be brief."
 		run.Room.ProjectPath = proj
@@ -209,7 +212,7 @@ func TestSmokeLiveBelfry(t *testing.T) {
 	show("list", "--client", "kolo")
 	show("info", term.ID)
 	show("output", term.ID, "--lines", "30")
-	sess1, ok := runner.SavedSession(r, "ag1", "queue:r1", runner.Claude)
+	sess1, ok := runner.SavedSession(r, "ag1", "queue:r1", cli.Claude)
 	if !ok || sess1.SessionID == "" {
 		t.Fatalf("no saved session after run 1: %+v", sess1)
 	}
@@ -272,7 +275,7 @@ func TestSmokeLiveBelfry(t *testing.T) {
 	if !strings.Contains(view, "its terminal was closed") {
 		t.Errorf("the view lacks the close")
 	}
-	sess2, ok := runner.SavedSession(r, "ag1", "queue:r1", runner.Claude)
+	sess2, ok := runner.SavedSession(r, "ag1", "queue:r1", cli.Claude)
 	if !ok || sess2.SessionID != sess1.SessionID {
 		t.Errorf("the session after the close: %+v (was %s)", sess2, sess1.SessionID)
 	}

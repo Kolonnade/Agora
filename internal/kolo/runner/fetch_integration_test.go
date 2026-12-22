@@ -12,6 +12,9 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	tu "github.com/Kolonnade/Agora/internal/testutil"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
+	"github.com/Kolonnade/Karyatid/detect"
 )
 
 // TestFetchFileAgainstAgora serves the run's MCP tools locally over a real
@@ -85,7 +88,7 @@ func TestSmokeFiles(t *testing.T) {
 	if os.Getenv("AGORA_RUNNER_SMOKE") != "1" {
 		t.Skip("set AGORA_RUNNER_SMOKE=1 to run the real CLIs")
 	}
-	mech, err := OuterSandbox(context.Background())
+	mech, err := confine.OuterSandbox(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,15 +107,15 @@ func TestSmokeFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(root) })
-	rts := []string{Claude}
+	rts := []string{cli.Claude}
 	if v := os.Getenv("AGORA_RUNNER_SMOKE_RUNTIMES"); v != "" {
 		rts = strings.Split(v, ",")
 	}
-	models := map[string]string{Claude: "haiku", OpenCode: "opencode/big-pickle"}
+	models := map[string]string{cli.Claude: "haiku", cli.OpenCode: "opencode/big-pickle"}
 	for _, rt := range rts {
 		t.Run(rt, func(t *testing.T) {
 			r := &Runner{Client: client.New(e.URL, "agora_unused0000000000"), Name: "smoke", Dir: filepath.Join(root, rt),
-				Detector: &Detector{}, Timeout: 5 * time.Minute, Logf: t.Logf, Outer: mech, Home: home, Environ: os.Environ()}
+				Detector: &detect.Detector{}, Timeout: 5 * time.Minute, Logf: t.Logf, Outer: mech, Home: home, Environ: os.Environ()}
 			r.Policy.Outer = true
 			os.MkdirAll(r.Dir, 0o700)
 			r.state, _ = LoadState(filepath.Join(r.Dir, "state.json"))

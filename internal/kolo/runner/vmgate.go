@@ -25,6 +25,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 // The VM gateway (0148) is how a run granted "tart" uses Tart VMs. The
@@ -59,7 +61,7 @@ const VMGateBinEnv = "KOLO_VM_BIN"
 
 // The gateway's own secret for the run travels in VMGateEnv itself, as
 // ADDRESS/SECRET: the run's Agora token is kept out of the agent's shell
-// (envDrop), and Claude Code's CLAUDE_CODE_SUBPROCESS_ENV_SCRUB removes
+// (neverPassed), and Claude Code's CLAUDE_CODE_SUBPROCESS_ENV_SCRUB removes
 // variables named like secrets (*_TOKEN, *_SECRET) from the shells it runs.
 
 // VMGateTools are the commands the gateway serves; kolo run under one of
@@ -119,8 +121,8 @@ type vmRun struct {
 	g      *vmGate
 	run    *Run
 	roots  []string
-	deny   globMatcher
-	base   globMatcher
+	deny   confine.Globs
+	base   confine.Globs
 	ctx    context.Context
 	cancel context.CancelFunc
 	calls  sync.WaitGroup
@@ -216,7 +218,7 @@ func (g *vmGate) Bind(lease context.Context, run *Run, ws *Workspace) {
 		v.helpers = VMHelpersDir(filepath.Dir(g.r.GrantsPath))
 	}
 	if ws != nil {
-		v.deny = newGlobMatcher(ws.Deny)
+		v.deny = confine.NewGlobs(ws.Deny)
 		v.base = basenamePatterns(ws.Deny)
 	}
 	var dirs []string
@@ -428,7 +430,7 @@ func (g *vmRun) keepAlive() {
 			busy := g.active > 0
 			g.mu.Unlock()
 			if busy && g.run.live != nil {
-				g.run.live.touch()
+				g.run.live.Touch()
 			}
 		}
 	}

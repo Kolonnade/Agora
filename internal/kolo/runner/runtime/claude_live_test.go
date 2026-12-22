@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Kolonnade/Agora/internal/kolo/runner"
 	"github.com/Kolonnade/Agora/internal/kolo/runner/runtime"
 	"github.com/Kolonnade/Agora/internal/kolo/runner/runtime/runtimetest"
+	"github.com/Kolonnade/Karyatid/detect"
 )
 
 // TestClaudeLiveQueueInterrupt checks against the real CLI what the
@@ -22,7 +22,7 @@ func TestClaudeLiveQueueInterrupt(t *testing.T) {
 	if want := os.Getenv(ConformanceEnv); want != "all" && !strings.Contains(want, runtime.Claude) {
 		t.Skipf("set %s=claude to run against the real CLI", ConformanceEnv)
 	}
-	bin := (&runner.Detector{}).Bin(runtime.Claude)
+	bin := (&detect.Detector{}).Bin(runtime.Claude)
 	if bin == "" {
 		t.Skip("claude is not installed")
 	}

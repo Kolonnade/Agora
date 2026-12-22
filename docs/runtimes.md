@@ -28,7 +28,8 @@ endpoint and the lifecycle are described in [The host (0173)](#the-host-0173) be
 | `runtime/fake.go` | the fake runtime (adapter and CLI) the conformance test runs in CI |
 | `runtime/runtimetest/` | the conformance scenario (`Run`) and the MCP stub |
 | `runtime/conformance_test.go` | runs the scenario against the fakes, and against the real CLIs on request |
-| `internal/kolo/runner/live.go` | what the adapters reuse from the runner: `Sandbox`, `CLIState`, `Toolchains`, `ProviderHosts`, `GitHosts`, `WriteProtected`, `LoginKeychain`, `ProxyEnv`, `CodexHome`, `LinkCodexHome`, `RelinkCodexHome`, `StepExtractor.ToolStep` |
+| [Karyatid](https://github.com/Kolonnade/Karyatid) (0200) | the sandbox, proxy and environment scrub (`confine`), redaction (`redact`), the loop and stall guards (`guard`), token counts (`usage`), sign-in retries (`authretry`), the Codex mirror (`codexhome`), finding the CLIs (`detect`) |
+| `internal/kolo/runner/agora.go` | Agora's names for Karyatid: what is never passed to an agent, always denied, write-protected and redacted. **Call its functions (`runner.CleanEnv`, `NewSandbox`, `NewJail`, `Redact`, …), never the library's own of the same name**: the library knows no `AGORA_KEY` |
 
 | `internal/kolo/runtimehost/` | `kolo runtime-host`: the host process (`host.go`), its protocol (`protocol.go`), the runner's client and `Manager` (`client.go`, `manager.go`) |
 | `internal/kolo/runner/livehost.go` | what the runner sees of a host: `LiveHosts`, `LiveHost`, `LiveSpec`, `LiveEvent` |
@@ -60,7 +61,7 @@ started with `Spec.ResumeID`.
 
 **`Spec`** is what's fixed for the process's life: `Runtime`, `Bin`, `Name`; `Home`,
 `WorkDir`, `StartDir`, `Scratch`, `StateDir` (0700, for config files with secrets), `Deny`;
-`Confine` (a `*runner.Sandbox`, or nil for unconfined), `Outer`, `NetHosts`, `CodexNetwork`,
+`Confine` (a `*confine.Sandbox` from `runner.NewSandbox`, or nil for unconfined), `Outer`, `NetHosts`, `CodexNetwork`,
 `Access`; `System`, `Model`, `Effort`, `Compact`, `Skills`; `MCPURL` and `MCPSecret` (the
 per-process bearer, never in argv); `SessionID` (kolo's id for a fresh session, Claude
 only) or `ResumeID`; `Env`, already scrubbed by `runner.CleanEnv`; `CodexHome`,
@@ -81,7 +82,7 @@ profile. The MCP bearer in them is `MCPSecret`.
 |---|---|---|
 | `step` | `Step` (`runner.Step`: redacted one-line text, tool), `TurnID` | each tool call, as one-shot runs post to `/steps` |
 | `text` | `Text`, `TurnID` | each whole assistant message (not deltas) |
-| `usage` | `Usage` (`*runner.Usage`), `TurnID` | once per turn, just before its turn end; **this turn's**, never the session's running total |
+| `usage` | `Usage` (`*usage.Usage`), `TurnID` | once per turn, just before its turn end; **this turn's**, never the session's running total |
 | `turn_end` | `Status` (`completed`, `interrupted`, `failed`), `Text` (final reply), `Err`, `Usage` | once per turn Send accepted as Started or Queued |
 | `compacted` | `Usage` when reported | a compaction finished; never a turn end |
 | `exited` | `ExitCode`, `Err`, `SessionID` | last, then the channel closes |
@@ -132,12 +133,12 @@ What each tool is expected to declare:
   SIGKILL. Every 2 s it checks that the process isn't stopped (state T); a stopped one is
   resumed with SIGCONT and reported through `Spec.Alert` (the host's view, and a `notice`
   event the runner logs as `live <key>: the CLI (pid N) was stopped …`).
-- **`runner.Sandbox`** builds that confinement without a `*Runner`: the same `newJail` as
-  one-shot runs (CLI state, toolchains, working, scratch and state folders, deny, allow and
+- **`confine.Sandbox`** (made with `runner.NewSandbox`) builds that confinement without a `*Runner`,
+  as for one-shot runs (CLI state, toolchains, working, scratch and state folders, deny, allow and
   write-protected globs, cross-session sockets closed), plus `Keychain`, `Checkouts`, `RW`,
   `RO`, and the proxy with `Hosts` and the #0138 `Narrow`/`NarrowHosts`. The runner fills
-  it from the run with the same `runJail` as `Runner.confine` (`Sandbox.Prebuilt`), so a
-  live process is confined exactly as a one-shot run would be.
+  it from the run with `Runner.sandbox` for both (`Sandbox.Prebuilt`), so a live process is
+  confined exactly as a one-shot run would be.
 - **`Turns`** keeps the contract's bookkeeping: `Begin`, `Queue`, `Hold`, `End` (one usage
   and one turn end, then the next turn), `DropWaiting`, `Fail`, `Exit`, `WaitIdle`, and the
   event channel. The fake adapter shows the whole pattern in about 150 lines.
@@ -164,7 +165,7 @@ worked under kolo's Seatbelt profile and proxy with no prompt or approval ever b
 | Compact | `/compact` as a user message: `system/status` compacting, `system/compact_boundary`, then a `result` `success` with zero `usage` (its `model_usage_since_last_result` has the compaction's own tokens: they go on `compacted`). Don't `Begin` a turn for it; turn that `result` into `compacted`. A `Send` during it waits for it (a turn behind it would make an interrupt stop the compaction). A `compact_boundary` without kolo's `/compact` (`--autocompact`) is `compacted` too |
 | Stop | close stdin at a turn boundary: exits 0 in 0.2-0.3 s |
 | Resume | `--resume <id>`; the session id stays the same |
-| Usage per turn | `result.usage` (`input_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`, `output_tokens`) and `model_usage_since_last_result` per model (cost, subagents included). **Never** `modelUsage` or `total_cost_usd`: session running totals, carried across `--resume`. `runner/usage.go`'s `claudeUsage` sums those (0185 is fixing it on another branch): add a per-turn function in a new file, don't change `usage.go` |
+| Usage per turn | `result.usage` (`input_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`, `output_tokens`) and `model_usage_since_last_result` per model (cost, subagents included). **Never** `modelUsage` or `total_cost_usd`: session running totals, carried across `--resume`. |
 | Steps | `spec.Extractor().Feed(line)` (the one-shot parser) |
 | Gotchas | `system/init` comes at **every** turn: don't reset state on it. Rights per turn: no, restart (`NeedsRestart`). `Keychain` on the Sandbox unless `CLAUDE_CODE_OAUTH_TOKEN`/`ANTHROPIC_API_KEY` |
 
@@ -172,7 +173,7 @@ worked under kolo's Seatbelt profile and proxy with no prompt or approval ever b
 
 | | |
 |---|---|
-| Start | `codex app-server` over stdio (one JSON-RPC 2.0 object per line; closing stdin stops it). `--listen unix://PATH` is WebSocket over a 0600 socket, for attaching later; not needed here. Env: `CODEX_HOME` = kolo's mirror (`runner.LinkCodexHome`; `RelinkCodexHome` at exit), `AGORA_RUN_TOKEN` = `MCPSecret` |
+| Start | `codex app-server` over stdio (one JSON-RPC 2.0 object per line; closing stdin stops it). `--listen unix://PATH` is WebSocket over a 0600 socket, for attaching later; not needed here. Env: `CODEX_HOME` = kolo's mirror (`runner.CodexMirror`: `Link`, and `Relink` at exit), `AGORA_RUN_TOKEN` = `MCPSecret` |
 | Handshake | `initialize` `{"clientInfo":{"name":"kolo",…},"capabilities":{"experimentalApi":true}}`, then the `initialized` notification |
 | Session | `thread/start` `{model, cwd, approvalPolicy:"never", sandbox:"danger-full-access" under the outer sandbox (Codex's Seatbelt can't nest; else "workspace-write"), developerInstructions: spec.System, config:{model_reasoning_effort, model_auto_compact_token_limit, mcp_servers:{agora:{url, bearer_token_env_var:"AGORA_RUN_TOKEN", default_tools_approval_mode:"approve"}, <user's servers>:{enabled:false}}, features:{apps:false}}}` → `thread.id` (`features.apps` false keeps the built-in `codex_apps` server from starting). `config` takes `config.toml`'s keys (what `runner`'s `codexProfile` writes as TOML; `runner.CodexThreadSettings(spec.Job())` builds the sandbox mode and `config` from the same job) |
 | Send | `turn/start` `{threadId, input:[{type:"text",text}], effort}` → `turn.id` at once; map it to `Turn.ID` |
@@ -182,7 +183,7 @@ worked under kolo's Seatbelt profile and proxy with no prompt or approval ever b
 | Compact | `thread/compact/start` → `{}`; it runs as a turn of its own (`turn/started`, a `contextCompaction` item, zero usage, `turn/completed`). Swallow that turn; emit `compacted` |
 | Stop | close stdin (0.4 s) |
 | Resume | `thread/resume` with the thread id, the same params as `thread/start`, and `excludeTurns: true` (full history hydration is deprecated) |
-| Usage per turn | `thread/tokenUsage/updated` `tokenUsage.last` is **one model call**, and after `turn/interrupt` the interrupted turn gets an update whose `last` **repeats the previous turn's call** with `total` unchanged: so the adapter takes the growth of `total` per update, by `turnId` (`last` only before a resumed thread's first update). `inputTokens` includes `cachedInputTokens` (fresh = input − cached − cacheWrite, as `codexUsage` does). An interrupted model call is never reported. No cost: `runner.CodexPriced` prices it as one-shot runs do |
+| Usage per turn | `thread/tokenUsage/updated` `tokenUsage.last` is **one model call**, and after `turn/interrupt` the interrupted turn gets an update whose `last` **repeats the previous turn's call** with `total` unchanged: so the adapter takes the growth of `total` per update, by `turnId` (`last` only before a resumed thread's first update). `inputTokens` includes `cachedInputTokens` (fresh = input − cached − cacheWrite, as `usage.FromCodex` does). An interrupted model call is never reported. No cost: `usage.CodexPriced` prices it as one-shot runs do |
 | Steps | `item/started` items, camelCase unlike `exec --json`: `commandExecution` (`command`) → `ToolStep(id, "command_execution", {command})`; `mcpToolCall` → `server+":"+tool` with `arguments`; `fileChange` → "Editing <path>"; `webSearch` |
 | Gotchas | Server requests (`…/requestApproval`, `elicitation`, `requestUserInput`): none with `approvalPolicy: never`; the adapter declines any. Interrupted in its first second, a turn often has only a `commentary` message: the turn end's text falls back to it when there is no `final_answer`. gpt-6-luna at low effort refuses the scenario's 3,000-line turn within a second, so the conformance test interrupts Codex in `sleep 60` instead (`Setup.LongTurn`). The protocol is marked experimental: `codex app-server generate-json-schema --experimental` gives the schema per release. Subagents: none, so work runs in order |
 
@@ -280,7 +281,7 @@ AGORA_RUNTIME_CONFORMANCE_CLAUDE_MODEL=sonnet AGORA_RUNTIME_CONFORMANCE_CODEX_EF
 Without the variable the real test is skipped with that hint; a runtime without an adapter
 yet, or not installed, is skipped with the reason. Default models: Claude `haiku`, Codex
 `gpt-6-luna` at effort `low`, OpenCode `opencode/deepseek-v4.1-flash-free`. Each runs with
-chat access, a scrubbed environment and, when `runner.OuterSandbox` works (not inside
+chat access, a scrubbed environment and, when `confine.OuterSandbox` works (not inside
 another sandbox), kolo's Seatbelt profile and proxy with the runtime's provider hosts.
 
 ## The host (0173)

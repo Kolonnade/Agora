@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Kolonnade/Karyatid/redact"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -322,7 +323,7 @@ func randomTag() string {
 // scrub removes the server's key from text it sends back.
 func scrub(s, key string) string {
 	if key != "" {
-		s = strings.ReplaceAll(s, key, Redacted)
+		s = strings.ReplaceAll(s, key, redact.Redacted)
 	}
 	return s
 }

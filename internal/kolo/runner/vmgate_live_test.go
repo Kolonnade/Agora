@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 // TestVMGateLive (0148) drives a real VM through the gateway from inside
@@ -32,7 +35,7 @@ func TestVMGateLive(t *testing.T) {
 	os.MkdirAll(scratch, 0o700)
 	defer os.RemoveAll(scratch)
 	ws := &Workspace{Dir: filepath.Join(home, "Developer"), Scratch: scratch}
-	ws.Deny = DenyPatterns(ws.Dir, home, DefaultWorkspaceDeny)
+	ws.Deny = confine.DenyPatterns(ws.Dir, home, confine.DefaultWorkspaceDeny())
 	run := &Run{ID: "11111111-0000-4000-8000-00000000live", Token: "live-token", Agent: Agent{Handle: "elliot"}, Room: Room{Slug: "x"}}
 	gate, err := r.startVMGate(context.Background(), run, ws)
 	if err != nil {
@@ -43,7 +46,7 @@ func TestVMGateLive(t *testing.T) {
 		os.Remove(filepath.Join(gate.bin, tool))
 		os.Symlink(kolo, filepath.Join(gate.bin, tool))
 	}
-	j := r.jail(Claude, ws, scratch, "")
+	j := r.jail(cli.Claude, ws, scratch, "")
 	j.RO = append(j.RO, filepath.Dir(kolo))
 	j.ProxyPort = 9
 	prof := filepath.Join(t.TempDir(), "p.sb")

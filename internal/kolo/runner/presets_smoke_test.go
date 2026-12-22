@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 // TestSmokeToolPresets runs the real npm, npx, pip and go under the outer
@@ -25,7 +27,7 @@ func TestSmokeToolPresets(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("Seatbelt smoke test")
 	}
-	mech, err := OuterSandbox(context.Background())
+	mech, err := confine.OuterSandbox(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,8 +57,8 @@ func TestSmokeToolPresets(t *testing.T) {
 		{"brew prefix read only", "touch /opt/homebrew/.agora-preset-test", false},
 		{"unlisted host", "curl -sf -m 10 https://example.com >/dev/null", false},
 	} {
-		inv := &Invocation{Bin: "/bin/sh", Args: []string{"-c", c.cmd}, Dir: scratch}
-		wrapped, cleanup, err := r.confine(run, Claude, inv, ws, filepath.Join(dir, ".runs", "x"), "", "")
+		inv := &Invocation{Command: confine.Command{Bin: "/bin/sh", Args: []string{"-c", c.cmd}, Dir: scratch}}
+		wrapped, cleanup, err := r.confine(run, cli.Claude, inv, ws, filepath.Join(dir, ".runs", "x"), "", "")
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -9,6 +9,8 @@ import (
 	"sync"
 
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
+	"github.com/Kolonnade/Karyatid/detect"
+	"github.com/Kolonnade/Karyatid/usage"
 )
 
 // The Claude Code adapter (0170): one `claude -p --input-format
@@ -119,7 +121,7 @@ func (c *claude) Start(ctx context.Context, spec Spec) error {
 	spec.Runtime = Claude
 	bin := spec.Bin
 	if bin == "" {
-		bin = (&runner.Detector{}).Bin(Claude)
+		bin = (&detect.Detector{}).Bin(Claude)
 	}
 	args, env, sid, err := claudeArgs(&spec, bin)
 	if err != nil {
@@ -331,9 +333,9 @@ func claudeErr(m claudeLine) string {
 // model_usage_since_last_result (per model, subagents included, with
 // Claude Code's own cost) or, without it, `usage` (the main model's).
 // Never `modelUsage` or `total_cost_usd`: those are the session's running
-// totals, carried across --resume (0168, 0185); runner's claudeUsage
+// totals, carried across --resume (0168, 0185); usage.FromClaude
 // still reads them for one-shot runs.
-func claudeTurnUsage(line []byte) *runner.Usage {
+func claudeTurnUsage(line []byte) *usage.Usage {
 	var r struct {
 		Turns int `json:"num_turns"`
 		Usage struct {
@@ -354,7 +356,7 @@ func claudeTurnUsage(line []byte) *runner.Usage {
 			Cost       *float64 `json:"costUSD"`
 		} `json:"model_usage_since_last_result"`
 	}
-	u := &runner.Usage{Runtime: Claude}
+	u := &usage.Usage{Runtime: Claude}
 	if json.Unmarshal(line, &r) != nil {
 		return u
 	}
@@ -398,14 +400,14 @@ func claudeTurnUsage(line []byte) *runner.Usage {
 // claudeKeyCostKind is runner's claudeCostKind from the init line's
 // apiKeySource: "none" is a claude.ai login (API-equivalent), any other
 // source pays per token.
-func claudeKeyCostKind(u *runner.Usage, source string) string {
+func claudeKeyCostKind(u *usage.Usage, source string) string {
 	switch {
 	case u.CostUSD == nil || source == "":
-		return runner.CostUnknown
+		return usage.CostUnknown
 	case source == "none":
-		return runner.CostAPIEquivalent
+		return usage.CostAPIEquivalent
 	}
-	return runner.CostBilled
+	return usage.CostBilled
 }
 
 func (c *claude) write(v any) error {

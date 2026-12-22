@@ -9,6 +9,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 // The owner's shell profile can put other tart, tart-lease and
@@ -115,7 +118,7 @@ func (r *Runner) checkGatewayShells(ctx context.Context, tmp string) (out string
 		return "", "", err
 	}
 	defer g.Close()
-	env := CleanEnv(r.environ(), EnvOptions{Runtime: Claude})
+	env := CleanEnv(r.environ(), confine.EnvOptions{Runtime: cli.Claude})
 	env = setEnv(env, []string{"HOME=" + orStr(envValue(env, "HOME"), r.Home)})
 	env = setEnv(env, g.Env(envValue(env, "PATH")))
 	shell := orStr(envValue(env, "SHELL"), "/bin/zsh")

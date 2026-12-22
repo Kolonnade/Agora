@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Kolonnade/Agora/internal/kolo/runner"
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 // Process is a runtime's child process, started exactly as a one-shot run
@@ -43,7 +43,7 @@ func StartProcess(spec *Spec, bin string, args, env []string, pipes bool) (*Proc
 	if bin == "" {
 		return nil, errors.New("runtime: no executable")
 	}
-	inv := &runner.Invocation{Bin: bin, Args: args, Env: env, Dir: spec.Dir()}
+	inv := &confine.Command{Bin: bin, Args: args, Env: env, Dir: spec.Dir()}
 	cleanup := func() {}
 	if spec.Confine != nil {
 		w, c, err := spec.Confine.Confine(inv)

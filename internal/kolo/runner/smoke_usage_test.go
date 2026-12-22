@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,6 +14,10 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
+	"github.com/Kolonnade/Karyatid/detect"
+	"github.com/Kolonnade/Karyatid/usage"
 )
 
 // smokeRunner is a runner for the smoke tests below: the fake Agora, the
@@ -25,11 +30,11 @@ func smokeRunner(t *testing.T, rt string) (*Runner, func() []string) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("Seatbelt smoke test")
 	}
-	d := &Detector{}
+	d := &detect.Detector{}
 	if d.Bin(rt) == "" {
 		t.Skip(rt + " not installed")
 	}
-	mech, err := OuterSandbox(context.Background())
+	mech, err := confine.OuterSandbox(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,10 +95,10 @@ func smokeExecute(t *testing.T, r *Runner, rt, model, id string, seq int64, body
 // the second run reports its own turn's tokens and cost, not the
 // session's running totals. A cent or so; AGORA_RUNNER_SMOKE=1 only.
 func TestSmokeResumedClaudeUsage(t *testing.T) {
-	r, take := smokeRunner(t, Claude)
-	run1, _ := smokeExecute(t, r, Claude, "haiku", "smoke-usage-1", 1, "Remember the word tangerine. Reply with just: OK")
+	r, take := smokeRunner(t, cli.Claude)
+	run1, _ := smokeExecute(t, r, cli.Claude, "haiku", "smoke-usage-1", 1, "Remember the word tangerine. Reply with just: OK")
 	take()
-	run2, _ := smokeExecute(t, r, Claude, "haiku", "smoke-usage-2", 2, "What word did I ask you to remember? Reply with just that word.")
+	run2, _ := smokeExecute(t, r, cli.Claude, "haiku", "smoke-usage-2", 2, "What word did I ask you to remember? Reply with just that word.")
 	lines := take()
 	u1, u2 := run1.usage, run2.usage
 	if u1 == nil || u2 == nil || !u1.Fresh || u2.Fresh {
@@ -130,7 +135,7 @@ func TestSmokeResumedClaudeUsage(t *testing.T) {
 		}
 		sessionCost = m.Cost
 	}
-	cost := func(u *Usage) string {
+	cost := func(u *usage.Usage) string {
 		if u.CostUSD == nil {
 			return "none"
 		}
@@ -144,7 +149,7 @@ func TestSmokeResumedClaudeUsage(t *testing.T) {
 	if u2.Tokens() != own {
 		t.Errorf("run 2 reported %d tokens, its own turn was %d (the session %d)", u2.Tokens(), own, session)
 	}
-	if u2.CostUSD == nil || *u2.CostUSD >= sessionCost || u1.CostUSD == nil || !near(*u1.CostUSD+*u2.CostUSD, sessionCost) {
+	if u2.CostUSD == nil || *u2.CostUSD >= sessionCost || u1.CostUSD == nil || math.Abs(*u1.CostUSD+*u2.CostUSD-sessionCost) > 1e-9 {
 		t.Errorf("costs: run 1 %s + run 2 %s should make the session's $%.6f", cost(u1), cost(u2), sessionCost)
 	}
 	if !strings.Contains(strings.ToLower(strings.Join(lines, "\n")), "tangerine") {
@@ -158,14 +163,14 @@ func TestSmokeResumedClaudeUsage(t *testing.T) {
 // servers' and plugins' are not. AGORA_RUNNER_SMOKE_OPENCODE_MODEL picks
 // the model. Prints what the owner's config defines, for the record.
 func TestSmokeOpenCodeOwnConfigOff(t *testing.T) {
-	r, take := smokeRunner(t, OpenCode)
+	r, take := smokeRunner(t, cli.OpenCode)
 	model := os.Getenv("AGORA_RUNNER_SMOKE_OPENCODE_MODEL")
 	if model == "" {
 		model = "opencode/deepseek-v4.1-flash-free"
 	}
 	owner := openCodeUserMCPServers(&Job{Home: r.Home, Env: r.Environ, WorkDir: r.Workspace})
 	t.Logf("the owner's OpenCode MCP servers: %q", owner)
-	_, text := smokeExecute(t, r, OpenCode, model, "smoke-oc-tools", 1,
+	_, text := smokeExecute(t, r, cli.OpenCode, model, "smoke-oc-tools", 1,
 		"List the exact names of every tool you have, one per line, including every MCP tool, with nothing else. Then on a last line write MCP SERVERS: followed by the MCP server names your MCP tools come from.")
 	take()
 	answer := strings.ToLower(text)

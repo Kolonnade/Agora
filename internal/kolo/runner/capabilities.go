@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 // Capabilities (0140) open the outer sandbox for one local system to the
@@ -202,7 +204,7 @@ func (r *Runner) capabilitiesFor(run *Run) []string {
 }
 
 // capabilityJail opens the sandbox for the run's capabilities.
-func (r *Runner) capabilityJail(run *Run, j *Jail) {
+func (r *Runner) capabilityJail(run *Run, j *confine.Jail) {
 	defs := r.capabilityDefs()
 	for _, n := range r.capabilitiesFor(run) {
 		applyCapability(j, defs[n], r.Home)
@@ -212,7 +214,7 @@ func (r *Runner) capabilityJail(run *Run, j *Jail) {
 // applyCapability opens a jail for one tool. A gateway tool opens nothing:
 // its gateway works outside the sandbox. A tool's socket folders in the
 // home folder are readable too (bubblewrap binds only what it may see).
-func applyCapability(j *Jail, c capability, home string) {
+func applyCapability(j *confine.Jail, c capability, home string) {
 	if c.Gateway != "" {
 		return
 	}

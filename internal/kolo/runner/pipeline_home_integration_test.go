@@ -15,6 +15,8 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/store"
 	tu "github.com/Kolonnade/Agora/internal/testutil"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/detect"
 )
 
 // Two computers of one owner, each with a pipeline runner and its own
@@ -85,7 +87,7 @@ echo '{"type":"result","is_error":false,"result":"Done.","session_id":"sess-1"}'
 		gitT(t, checkout, "config", "remote.origin.pushurl", bare)
 		_, key := e.Key(brennan, api.KeyRequest{Label: name, Preset: "runner"})
 		r := &Runner{Client: client.New(e.URL, key), Name: name, Hostname: name, Dir: dir, Home: home, Workspace: ws,
-			Detector: &Detector{Bins: map[string]string{Claude: fake}, Only: []string{Claude}, Home: home},
+			Detector: &detect.Detector{Bins: map[string]string{cli.Claude: fake}, Only: []string{cli.Claude}, Home: home},
 			Environ:  []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "FAKE_CTRL=" + ctrl, "GIT_CONFIG_GLOBAL=/dev/null"},
 			ExtraEnv: []string{"FAKE_CTRL", "GIT_CONFIG_GLOBAL"}, Timeout: time.Minute, ClaimWait: 0,
 			Pipeline: true, PipelinePush: true, PipelineApprovals: approvals, Logf: testLogf(t)}
@@ -139,7 +141,7 @@ echo '{"type":"result","is_error":false,"result":"Done.","session_id":"sess-1"}'
 	}
 	claim := func(r *Runner) *Run {
 		t.Helper()
-		run, err := r.claim(ctx, []string{Claude})
+		run, err := r.claim(ctx, []string{cli.Claude})
 		if err != nil {
 			t.Fatal(err)
 		}

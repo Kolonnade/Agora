@@ -2,6 +2,8 @@ github.com/Kolonnade/Klimax v0.1.0 h1:O7zt/7VJd3NDoRrD84aDc3f8c320Mw4sdhLRkMFchD
 github.com/Kolonnade/Klimax v0.1.0/go.mod h1:66Jqy9Js9wmo27iSFdbifAlAHnwwPCs9ElNwk4K7CcM=
 github.com/Kolonnade/Krepis v0.1.0 h1:qHK8TQ54aWK3V+kuh0nted8PaXNUgrQzArvWKo5howI=
 github.com/Kolonnade/Krepis v0.1.0/go.mod h1:aCQit9gcbrxb8vjL16K0nkW4N16VtDklfRwd43X6xOU=
+github.com/Kolonnade/Karyatid v0.1.0 h1:lNHemvevAftDSidKTHvYFM0U+YvjAcWWeI9JHqvYF5s=
+github.com/Kolonnade/Karyatid v0.1.0/go.mod h1:mJeTvxcDS2uKuz3I+cxcI2CJLCeOfM3YWUUKxpRpRWk=
 github.com/Kolonnade/Poikile v0.0.0-20261120080848-c6d80696a6ba h1:P9P3CWwbyXlOQp7paPi376atvKPtUq3MpaYM1zgCyJg=
 github.com/Kolonnade/Poikile v0.0.0-20261120080848-c6d80696a6ba/go.mod h1:+PQ/QuzRw5LT80cYnDbPdH8zpjZpUXcSM5tfRuW7LWE=
 github.com/Kolonnade/Portiko v0.0.0-20261123045132-97d6f86abfa3 h1:5mbyaRikdf4lP1eddwAQPU3B5pqdPgLl+I5nkFMiIqE=

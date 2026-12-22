@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Kolonnade/Karyatid/cli"
 )
 
 // TestRunnerSessionPerProfile: the runner runs the CLI with the active
@@ -12,7 +14,7 @@ import (
 // to a profile with the same settings (0037). A session saved before
 // profiles is resumed, so upgrading does not reset every agent.
 func TestRunnerSessionPerProfile(t *testing.T) {
-	s := newSetup(t, Claude, `n=$(cat "$(dirname "$0")/n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$(dirname "$0")/n"
+	s := newSetup(t, cli.Claude, `n=$(cat "$(dirname "$0")/n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$(dirname "$0")/n"
 echo '{"type":"result","is_error":false,"result":"ok","session_id":"sess-'$n'"}'`)
 	run := func(id, profileID, profile, model string) *Run {
 		r := sampleRun()
@@ -35,7 +37,7 @@ echo '{"type":"result","is_error":false,"result":"ok","session_id":"sess-'$n'"}'
 
 	// A session saved by a runner from before profiles, for these settings.
 	st, _ := LoadState(filepath.Join(s.dir, "state.json"))
-	if err := st.Put("ag1", "r1", Session{Runtime: Claude, SessionID: "old", LastSeq: 5, Fingerprint: sessionFingerprint(run("x", "pa", "A", "claude-opus-5-5"))}); err != nil {
+	if err := st.Put("ag1", "r1", Session{Runtime: cli.Claude, SessionID: "old", LastSeq: 5, Fingerprint: sessionFingerprint(run("x", "pa", "A", "claude-opus-5-5"))}); err != nil {
 		t.Fatal(err)
 	}
 	s.runOne(t, run("run-1", "pa", "A", "claude-opus-5-5"))
@@ -61,7 +63,7 @@ echo '{"type":"result","is_error":false,"result":"ok","session_id":"sess-'$n'"}'
 		t.Fatalf("switching to C, same settings as B, resumed %q", got)
 	}
 	st, _ = LoadState(filepath.Join(s.dir, "state.json"))
-	if ss, _ := st.Get("ag1", "r1", Claude); ss.Profile != "pc" || ss.SessionID != "sess-5" {
+	if ss, _ := st.Get("ag1", "r1", cli.Claude); ss.Profile != "pc" || ss.SessionID != "sess-5" {
 		t.Fatalf("saved session %+v", ss)
 	}
 }

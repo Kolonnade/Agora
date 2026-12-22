@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Kolonnade/Karyatid/detect"
 )
 
 // What the computer is like (0067). Each worker works out once what an
@@ -127,7 +129,7 @@ func lookTool(name, home string) (string, error) {
 	if p, err := exec.LookPath(name); err == nil {
 		return p, nil
 	}
-	for _, d := range append(InstallDirs(home), "/usr/local/go/bin", "/usr/bin") {
+	for _, d := range append(detect.InstallDirs(home), "/usr/local/go/bin", "/usr/bin") {
 		p := filepath.Join(d, name)
 		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode()&0o111 != 0 {
 			return p, nil

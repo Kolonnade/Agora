@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 // TestUserToolCheck (0150): a definition can't open the home folder, what
@@ -99,7 +101,7 @@ func TestUserToolGrant(t *testing.T) {
 	if got := r.capabilitiesFor(run); !slices.Equal(got, []string{"mytool"}) {
 		t.Fatalf("capabilities: %v", got)
 	}
-	j := &Jail{Home: home}
+	j := &confine.Jail{Home: home}
 	r.capabilityJail(run, j)
 	if !slices.Contains(j.RO, home+"/.mytool/config") || !slices.Contains(j.RW, home+"/.mytool/cache") || !slices.Contains(j.UnixSockets, home+"/.mytool/run") {
 		t.Errorf("jail: %+v", j)
@@ -132,7 +134,7 @@ func TestUserToolSeatbelt(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("macOS only")
 	}
-	mech, err := OuterSandbox(context.Background())
+	mech, err := confine.OuterSandbox(context.Background())
 	if err != nil {
 		t.Skipf("no Seatbelt here: %v", err)
 	}

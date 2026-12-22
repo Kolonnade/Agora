@@ -14,6 +14,9 @@ import (
 	"github.com/Kolonnade/Agora/internal/api"
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	tu "github.com/Kolonnade/Agora/internal/testutil"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
+	"github.com/Kolonnade/Karyatid/detect"
 )
 
 // TestArtifactFromDiskAgainstAgora (0197): a hosted run publishes a page it
@@ -45,7 +48,7 @@ func TestArtifactFromDiskAgainstAgora(t *testing.T) {
 
 	r := &Runner{Client: client.New(e.URL, "agora_unused0000000000"), Version: "test"}
 	run := &Run{ID: "run-int", Token: key, Room: Room{ID: studio.ID, Slug: studio.Slug}}
-	run.ws = &Workspace{Dir: ws, Scratch: ws, Deny: DenyPatterns(ws, t.TempDir(), DefaultWorkspaceDeny)}
+	run.ws = &Workspace{Dir: ws, Scratch: ws, Deny: confine.DenyPatterns(ws, t.TempDir(), confine.DefaultWorkspaceDeny())}
 	lm, err := r.serveMCP(context.Background(), run, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +139,7 @@ func TestSmokeArtifactFromDisk(t *testing.T) {
 	if os.Getenv("AGORA_RUNNER_SMOKE") != "1" {
 		t.Skip("set AGORA_RUNNER_SMOKE=1 to run the real CLIs")
 	}
-	mech, err := OuterSandbox(context.Background())
+	mech, err := confine.OuterSandbox(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +157,7 @@ func TestSmokeArtifactFromDisk(t *testing.T) {
 	}
 	t.Cleanup(func() { os.RemoveAll(root) })
 	r := &Runner{Client: client.New(e.URL, "agora_unused0000000000"), Name: "smoke", Dir: filepath.Join(root, "claude"),
-		Detector: &Detector{}, Timeout: 5 * time.Minute, Logf: t.Logf, Outer: mech, Home: home, Environ: os.Environ()}
+		Detector: &detect.Detector{}, Timeout: 5 * time.Minute, Logf: t.Logf, Outer: mech, Home: home, Environ: os.Environ()}
 	r.Policy.Outer = true
 	os.MkdirAll(r.Dir, 0o700)
 	r.state, _ = LoadState(filepath.Join(r.Dir, "state.json"))
@@ -163,7 +166,7 @@ func TestSmokeArtifactFromDisk(t *testing.T) {
 	run.Token = key
 	run.Room = Room{ID: studio.ID, Slug: studio.Slug, Name: "studio"}
 	run.ThreadID = nil
-	run.Agent.Runtime, run.Agent.Access, run.Agent.Model = Claude, AccessWorkspace, "haiku"
+	run.Agent.Runtime, run.Agent.Access, run.Agent.Model = cli.Claude, AccessWorkspace, "haiku"
 	run.Agent.Owner = Person{ID: alex.ID, Handle: "alex"}
 	run.Context = nil
 	page := "<!DOCTYPE html><html><body><p>" + strings.Repeat("otter ", 30000) + "</p></body></html>"

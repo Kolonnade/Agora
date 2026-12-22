@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/guard"
 )
 
 // Scaled clocks for these tests: a minute is 10ms, so the old 20-minute
@@ -33,7 +35,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done after
 // A CLI that keeps streaming events for longer than the old 20-minute
 // limit is not stopped: its output is progress.
 func TestStreamingRunIsNotKilled(t *testing.T) {
-	s := newSetup(t, Claude, claudeStream(3*oldLimit))
+	s := newSetup(t, cli.Claude, claudeStream(3*oldLimit))
 	s.r.Stall = 15 * scaledMinute
 	s.r.Timeout = 180 * scaledMinute
 	s.r.Budget = 90 * time.Second
@@ -64,7 +66,7 @@ func TestStreamingRunIsNotKilled(t *testing.T) {
 // A CLI that goes silent for longer than --stall is stopped, and its
 // thread gets a notice with the last report.
 func TestSilentRunIsStopped(t *testing.T) {
-	s := newSetup(t, Claude, `echo '{"type":"system","subtype":"init","session_id":"s-quiet"}'
+	s := newSetup(t, cli.Claude, `echo '{"type":"system","subtype":"init","session_id":"s-quiet"}'
 sleep 30
 echo '{"type":"result","is_error":false,"result":"too late","session_id":"s-quiet"}'`)
 	s.r.Stall = 300 * time.Millisecond
@@ -90,7 +92,7 @@ echo '{"type":"result","is_error":false,"result":"too late","session_id":"s-quie
 
 // The backstop (--timeout) still stops a run that keeps streaming.
 func TestBackstopStopsRun(t *testing.T) {
-	s := newSetup(t, Claude, claudeStream(30*time.Second))
+	s := newSetup(t, cli.Claude, claudeStream(30*time.Second))
 	s.r.Stall = 5 * time.Second
 	s.r.Timeout = 400 * time.Millisecond
 	start := time.Now()
@@ -115,9 +117,9 @@ func TestParseClaudeStreamJSON(t *testing.T) {
 {"type":"rate_limit_event","rate_limit_info":{},"uuid":"u","session_id":"fc08f666"}
 {"duration_api_ms":687,"stop_reason":"end_turn","session_id":"fc08f666","usage":{"iterations":[{"input_tokens":2,"type":"message"}]},"type":"result","subtype":"success","is_error":false,"num_turns":2,"result":"All **done**."}
 `
-	live := newLiveness()
-	live.last = time.Now().Add(-time.Hour)
-	sink := newStreamSink(live, keepFor(Claude), 64<<20)
+	live := guard.NewLiveness()
+	started := time.Now()
+	sink := guard.NewStreamSink(live, guard.KeepFor(cli.Claude), 64<<20)
 	// In odd-sized chunks, as a pipe delivers them.
 	src := strings.NewReader(stream)
 	buf := make([]byte, 4093)
@@ -130,30 +132,30 @@ func TestParseClaudeStreamJSON(t *testing.T) {
 			break
 		}
 	}
-	if quiet, _ := live.since(); quiet > time.Minute {
+	if quiet, _ := live.Since(); quiet >= time.Since(started) {
 		t.Fatal("the stream did not count as progress")
 	}
 	kept := sink.Bytes()
 	if len(kept) > 2000 || bytes.Contains(kept, []byte(`"tool_use"`)) {
 		t.Fatalf("kept %d bytes: %.200s", len(kept), kept)
 	}
-	res, err := Parse(Claude, kept, nil)
+	res, err := Parse(cli.Claude, kept, nil)
 	if err != nil || res.Text != "All **done**." || res.SessionID != "fc08f666" || res.Err != "" {
 		t.Fatalf("parse %+v %v", res, err)
 	}
 
 	// An error result is the error.
-	sink = newStreamSink(nil, keepFor(Claude), 64<<20)
+	sink = guard.NewStreamSink(nil, guard.KeepFor(cli.Claude), 64<<20)
 	_, _ = sink.Write([]byte(`{"type":"system","subtype":"init","session_id":"s2"}` + "\n" +
 		`{"type":"result","subtype":"error_max_turns","is_error":true,"result":"","session_id":"s2"}`))
-	res, err = Parse(Claude, sink.Bytes(), nil)
+	res, err = Parse(cli.Claude, sink.Bytes(), nil)
 	if err != nil || res.Err != "error_max_turns" || res.SessionID != "s2" {
 		t.Fatalf("error result %+v %v", res, err)
 	}
 	// No result at all (killed): no answer.
-	sink = newStreamSink(nil, keepFor(Claude), 64<<20)
+	sink = guard.NewStreamSink(nil, guard.KeepFor(cli.Claude), 64<<20)
 	_, _ = sink.Write([]byte(`{"type":"assistant","message":{"content":[]},"session_id":"s3"}` + "\n"))
-	if _, err := Parse(Claude, sink.Bytes(), nil); err == nil {
+	if _, err := Parse(cli.Claude, sink.Bytes(), nil); err == nil {
 		t.Fatal("no result parsed as an answer")
 	}
 }
@@ -161,10 +163,10 @@ func TestParseClaudeStreamJSON(t *testing.T) {
 // A report_progress call that Agora took counts as progress at once, with
 // its doing; one Agora refused does not.
 func TestReportProgressThroughLocalMCP(t *testing.T) {
-	s := newSetup(t, Claude, `true`)
+	s := newSetup(t, cli.Claude, `true`)
 	run := sampleRun()
-	run.live = newLiveness()
-	run.live.last = time.Now().Add(-time.Hour)
+	run.live = guard.NewLiveness()
+	started := time.Now()
 	lm, err := s.r.serveMCP(context.Background(), run, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -179,8 +181,8 @@ func TestReportProgressThroughLocalMCP(t *testing.T) {
 	if isErr || !strings.Contains(out, "Next report in about 5 minutes") {
 		t.Fatalf("report_progress: %v %s", isErr, out)
 	}
-	quiet, doing := run.live.since()
-	if quiet > time.Minute || doing != "running the tests" {
+	quiet, doing := run.live.Since()
+	if quiet >= time.Since(started) || doing != "running the tests" {
 		t.Fatalf("liveness %s %q", quiet, doing)
 	}
 	var sent map[string]any
@@ -193,10 +195,12 @@ func TestReportProgressThroughLocalMCP(t *testing.T) {
 		t.Fatalf("sent %v", sent)
 	}
 
-	refused := progressCaller{Caller: client.New(s.f.URL, "agora_WrongToken").Caller(), live: newLiveness()}
-	refused.live.last = time.Now().Add(-time.Hour)
+	refused := progressCaller{Caller: client.New(s.f.URL, "agora_WrongToken").Caller(), live: guard.NewLiveness()}
+	started = time.Now()
 	st, _, _, _ := refused.Do(context.Background(), "", http.MethodPost, "/api/v1/runs/current/progress", strings.NewReader(`{"doing":"x","eta_minutes":1}`), nil)
-	if quiet, _ := refused.live.since(); st != http.StatusUnauthorized || quiet < time.Minute {
+	// Nothing was recorded, so the quiet time goes back to before started.
+	elapsed := time.Since(started)
+	if quiet, doing := refused.live.Since(); st != http.StatusUnauthorized || quiet < elapsed || doing != "" {
 		t.Fatalf("a refused report counted: %d %s", st, quiet)
 	}
 }
@@ -233,7 +237,7 @@ func TestBudgetFor(t *testing.T) {
 	if r.budgetFor("chatty") != 10*time.Minute || r.budgetFor("@Chatty") != 10*time.Minute || r.budgetFor("coder") != 45*time.Minute {
 		t.Fatal("budgetFor")
 	}
-	if (&Runner{}).budgetFor("x") != DefaultBudget || (&Runner{}).stall() != DefaultStall {
+	if (&Runner{}).budgetFor("x") != DefaultBudget || (&Runner{}).stall() != guard.DefaultStall {
 		t.Fatal("defaults")
 	}
 }

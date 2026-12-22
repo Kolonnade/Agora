@@ -8,6 +8,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 func job(t *testing.T, rt, access, model, effort, session string) *Job {
@@ -38,8 +41,8 @@ func noToken(t *testing.T, inv *Invocation, token string) {
 }
 
 func TestBuildClaude(t *testing.T) {
-	j := job(t, Claude, AccessWorkspace, "claude-opus-5-5", "high", "")
-	inv, err := Build(Claude, "/bin/claude", j)
+	j := job(t, cli.Claude, AccessWorkspace, "claude-opus-5-5", "high", "")
+	inv, err := Build(cli.Claude, "/bin/claude", j)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,8 +87,8 @@ func TestBuildClaude(t *testing.T) {
 	}
 
 	// Empty model and effort produce no flags; resume; chat has no Bash.
-	j = job(t, Claude, AccessChat, "", " ", "sess-1")
-	inv, _ = Build(Claude, "/bin/claude", j)
+	j = job(t, cli.Claude, AccessChat, "", " ", "sess-1")
+	inv, _ = Build(cli.Claude, "/bin/claude", j)
 	a = inv.Args
 	if slices.Contains(a, "--model") || slices.Contains(a, "--effort") {
 		t.Errorf("empty model/effort produced flags: %q", a)
@@ -100,8 +103,8 @@ func TestBuildClaude(t *testing.T) {
 		t.Errorf("chat has no shell to sandbox: %s", v)
 	}
 
-	j = job(t, Claude, AccessFull, "", "", "")
-	inv, _ = Build(Claude, "/bin/claude", j)
+	j = job(t, cli.Claude, AccessFull, "", "", "")
+	inv, _ = Build(cli.Claude, "/bin/claude", j)
 	if !slices.Contains(inv.Args, "--dangerously-skip-permissions") || slices.Contains(inv.Args, "--restricted") || slices.Contains(inv.Args, "--permission-mode") {
 		t.Errorf("full: %q", inv.Args)
 	}
@@ -114,9 +117,9 @@ func TestBuildClaudeSkills(t *testing.T) {
 	os.MkdirAll(filepath.Join(skills, "issues"), 0o700)
 	os.WriteFile(filepath.Join(skills, "issues", "SKILL.md"), []byte("---\nname: issues\n---\n"), 0o600)
 	for _, access := range []string{AccessChat, AccessWorkspace} {
-		j := job(t, Claude, access, "", "", "")
+		j := job(t, cli.Claude, access, "", "", "")
 		j.Skills = skills
-		inv, err := Build(Claude, "/bin/claude", j)
+		inv, err := Build(cli.Claude, "/bin/claude", j)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -160,9 +163,9 @@ func TestBuildClaudeSkills(t *testing.T) {
 	}
 
 	// No skills folder: no plugin.
-	j := job(t, Claude, AccessWorkspace, "", "", "")
+	j := job(t, cli.Claude, AccessWorkspace, "", "", "")
 	j.Skills = filepath.Join(t.TempDir(), "missing")
-	inv, _ := Build(Claude, "/bin/claude", j)
+	inv, _ := Build(cli.Claude, "/bin/claude", j)
 	if slices.Contains(inv.Args, "--plugin-dir") {
 		t.Errorf("plugin without skills: %q", inv.Args)
 	}
@@ -197,9 +200,9 @@ func noDashC(t *testing.T, inv *Invocation) {
 func TestBuildCodex(t *testing.T) {
 	home := t.TempDir()
 	os.WriteFile(filepath.Join(home, "config.toml"), []byte("model = \"x\"\n[mcp_servers.node_repl]\ncommand = \"n\"\n[mcp_servers.node_repl.env]\nA = \"1\"\n[mcp_servers.\"computer-use\"]\nenabled = false\n[mcp_servers.agora]\nurl = \"u\"\n"), 0o600)
-	j := job(t, Codex, AccessWorkspace, "gpt-6-sol", "high", "")
+	j := job(t, cli.Codex, AccessWorkspace, "gpt-6-sol", "high", "")
 	j.CodexHome = home
-	inv, err := Build(Codex, "/bin/codex", j)
+	inv, err := Build(cli.Codex, "/bin/codex", j)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,8 +253,8 @@ func TestBuildCodex(t *testing.T) {
 		t.Errorf("args %q", a)
 	}
 
-	j = job(t, Codex, AccessFull, "", "", "thread-9")
-	inv, _ = Build(Codex, "/bin/codex", j)
+	j = job(t, cli.Codex, AccessFull, "", "", "thread-9")
+	inv, _ = Build(cli.Codex, "/bin/codex", j)
 	a = inv.Args
 	t.Logf("codex resume: %q", a)
 	noDashC(t, inv)
@@ -269,8 +272,8 @@ func TestBuildCodex(t *testing.T) {
 		t.Errorf("full access sets no sandbox: %s", prof)
 	}
 
-	j = job(t, Codex, AccessChat, "", "", "thread-9")
-	inv, _ = Build(Codex, "/bin/codex", j)
+	j = job(t, cli.Codex, AccessChat, "", "", "thread-9")
+	inv, _ = Build(cli.Codex, "/bin/codex", j)
 	noDashC(t, inv)
 	if prof := codexProfileOf(t, j, inv); !strings.Contains(prof, "sandbox_mode = \"workspace-write\"\n") || slices.Contains(inv.Args, "-s") {
 		t.Errorf("chat resume: args %q profile %s", inv.Args, prof)
@@ -278,7 +281,7 @@ func TestBuildCodex(t *testing.T) {
 
 	// No mirror of CODEX_HOME: refuse rather than write elsewhere.
 	j.CodexEnvHome = ""
-	if _, err := Build(Codex, "/bin/codex", j); err == nil {
+	if _, err := Build(cli.Codex, "/bin/codex", j); err == nil {
 		t.Error("built without a CODEX_HOME for the profile")
 	}
 }
@@ -292,9 +295,9 @@ func TestCodexProfileName(t *testing.T) {
 }
 
 func TestBuildOpenCode(t *testing.T) {
-	j := job(t, OpenCode, AccessChat, "lmstudio/qwen/qwen3-coder-30b", "high", "ses_1")
+	j := job(t, cli.OpenCode, AccessChat, "lmstudio/qwen/qwen3-coder-30b", "high", "ses_1")
 	os.MkdirAll(j.StateDir, 0o700)
-	inv, err := Build(OpenCode, "/bin/opencode", j)
+	inv, err := Build(cli.OpenCode, "/bin/opencode", j)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,24 +340,24 @@ func TestBuildOpenCode(t *testing.T) {
 		t.Errorf("instructions file %q", b)
 	}
 
-	j = job(t, OpenCode, AccessWorkspace, "", "", "")
+	j = job(t, cli.OpenCode, AccessWorkspace, "", "", "")
 	os.MkdirAll(j.StateDir, 0o700)
-	inv, _ = Build(OpenCode, "/bin/opencode", j)
+	inv, _ = Build(cli.OpenCode, "/bin/opencode", j)
 	if slices.Contains(inv.Args, "-m") || slices.Contains(inv.Args, "--variant") || slices.Contains(inv.Args, "-s") || !slices.Contains(inv.Args, "--auto") {
 		t.Errorf("workspace args %q", inv.Args)
 	}
 }
 
 func TestParseClaude(t *testing.T) {
-	r, err := Parse(Claude, []byte(`{"type":"result","subtype":"success","is_error":false,"result":"All good.","session_id":"s-1"}`), nil)
+	r, err := Parse(cli.Claude, []byte(`{"type":"result","subtype":"success","is_error":false,"result":"All good.","session_id":"s-1"}`), nil)
 	if err != nil || r.Text != "All good." || r.SessionID != "s-1" || r.Err != "" {
 		t.Errorf("%+v %v", r, err)
 	}
-	r, _ = Parse(Claude, []byte(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"Credit balance too low","session_id":"s-2"}`), nil)
+	r, _ = Parse(cli.Claude, []byte(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"Credit balance too low","session_id":"s-2"}`), nil)
 	if r.Err != "Credit balance too low" || r.Text != "" {
 		t.Errorf("%+v", r)
 	}
-	if _, err := Parse(Claude, []byte("not json"), nil); err == nil {
+	if _, err := Parse(cli.Claude, []byte("not json"), nil); err == nil {
 		t.Error("garbage accepted")
 	}
 }
@@ -367,17 +370,17 @@ func TestParseCodex(t *testing.T) {
 {"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"Final answer."}}
 {"type":"turn.completed","usage":{}}
 `
-	r, _ := Parse(Codex, []byte(out), &Invocation{})
+	r, _ := Parse(cli.Codex, []byte(out), &Invocation{})
 	if r.SessionID != "01a1-th" || r.Text != "Final answer." || r.Err != "" {
 		t.Errorf("%+v", r)
 	}
 	lm := filepath.Join(t.TempDir(), "last.txt")
 	os.WriteFile(lm, []byte("From the file."), 0o600)
-	r, _ = Parse(Codex, []byte(out), &Invocation{LastMessage: lm})
+	r, _ = Parse(cli.Codex, []byte(out), &Invocation{LastMessage: lm})
 	if r.Text != "From the file." {
 		t.Errorf("%+v", r)
 	}
-	r, _ = Parse(Codex, []byte(`{"type":"thread.started","thread_id":"t"}
+	r, _ = Parse(cli.Codex, []byte(`{"type":"thread.started","thread_id":"t"}
 {"type":"turn.failed","error":{"message":"model not found"}}`), &Invocation{})
 	if r.Err != "model not found" {
 		t.Errorf("%+v", r)
@@ -391,11 +394,11 @@ func TestParseOpenCode(t *testing.T) {
 {"type":"text","sessionID":"ses_A","part":{"messageID":"msg_2","type":"text","text":"pong"}}
 {"type":"step_finish","sessionID":"ses_A","part":{"messageID":"msg_2","type":"step-finish"}}
 `
-	r, _ := Parse(OpenCode, []byte(out), nil)
+	r, _ := Parse(cli.OpenCode, []byte(out), nil)
 	if r.SessionID != "ses_A" || r.Text != "pong" || r.Err != "" {
 		t.Errorf("%+v", r)
 	}
-	r, _ = Parse(OpenCode, []byte(`{"type":"error","sessionID":"ses_B","error":{"name":"ProviderModelNotFoundError","data":{"message":"no such model"}}}`), nil)
+	r, _ = Parse(cli.OpenCode, []byte(`{"type":"error","sessionID":"ses_B","error":{"name":"ProviderModelNotFoundError","data":{"message":"no such model"}}}`), nil)
 	if r.Err != "no such model" || r.SessionID != "ses_B" {
 		t.Errorf("%+v", r)
 	}
@@ -407,7 +410,7 @@ func TestParseOpenCode(t *testing.T) {
 // and the owner's plugins stay unloaded unless they opt in. Their files
 // are read, never written.
 func TestBuildOpenCodeOwnerConfig(t *testing.T) {
-	j := job(t, OpenCode, AccessWorkspace, "opencode/big-pickle", "", "")
+	j := job(t, cli.OpenCode, AccessWorkspace, "opencode/big-pickle", "", "")
 	os.MkdirAll(j.StateDir, 0o700)
 	home := t.TempDir()
 	xdg := filepath.Join(home, "xdg")
@@ -432,7 +435,7 @@ func TestBuildOpenCodeOwnerConfig(t *testing.T) {
 	}
 	j.Home = home
 	j.Env = []string{"HOME=" + home, "XDG_CONFIG_HOME=" + xdg, "OPENCODE_CONFIG=" + filepath.Join(home, "custom.json")}
-	inv, err := Build(OpenCode, "/bin/opencode", j)
+	inv, err := Build(cli.OpenCode, "/bin/opencode", j)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -469,7 +472,7 @@ func TestBuildOpenCodeOwnerConfig(t *testing.T) {
 	}
 	// Opted in: plugins load; the owner's MCP servers are still off.
 	j.OpenCodePlugins = true
-	inv, _ = Build(OpenCode, "/bin/opencode", j)
+	inv, _ = Build(cli.OpenCode, "/bin/opencode", j)
 	if envValue(inv.Env, "OPENCODE_PURE") != "" || !strings.Contains(envValue(inv.Env, "OPENCODE_CONFIG_CONTENT"), `"batty":{"enabled":false}`) {
 		t.Errorf("opted in: %q", inv.Env)
 	}
@@ -495,7 +498,7 @@ func TestJSONCToJSON(t *testing.T) {
 // after the scrub, which drops both (and an inherited OPENCODE_PERMISSION).
 func TestOpenCodeServerEnv(t *testing.T) {
 	environ := []string{"HOME=/h", "PATH=/bin", "OPENCODE_SERVER_PASSWORD=inherited", "OPENCODE_CONFIG_CONTENT={}", `OPENCODE_PERMISSION={"bash":"allow"}`, "OPENCODE_DISABLE_AUTOUPDATE=1"}
-	env := CleanEnv(environ, EnvOptions{Runtime: OpenCode})
+	env := CleanEnv(environ, confine.EnvOptions{Runtime: cli.OpenCode})
 	for _, n := range []string{"OPENCODE_SERVER_PASSWORD", "OPENCODE_CONFIG_CONTENT", "OPENCODE_PERMISSION"} {
 		if envValue(env, n) != "" {
 			t.Errorf("the scrub passed %s", n)

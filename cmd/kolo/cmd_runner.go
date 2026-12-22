@@ -21,6 +21,9 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/daemon"
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
 	"github.com/Kolonnade/Agora/internal/kolo/runtimehost"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
+	"github.com/Kolonnade/Karyatid/detect"
 	"github.com/Kolonnade/Klimax/update"
 )
 
@@ -455,7 +458,7 @@ func (o *runnerOpts) check() error {
 		return usagef("--file-limit, --files-limit and --task-files-limit must be at least 1 (MB)")
 	}
 	for _, n := range o.envs {
-		if runner.SecretName(n) {
+		if confine.SecretName(n) {
 			return usagef("--env %s looks like a secret; use --pass-env %s, which passes it only to agents with full access", n, n)
 		}
 	}
@@ -504,7 +507,7 @@ func (o *runnerOpts) check() error {
 			if r == "" {
 				continue
 			}
-			if !slices.Contains(runner.AllRuntimes, r) {
+			if !slices.Contains(cli.AllRuntimes, r) {
 				return usagef("--runtime: unknown runtime %q (claude, codex or opencode)", r)
 			}
 			o.only = append(o.only, r)
@@ -537,7 +540,7 @@ func (o *runnerOpts) check() error {
 		}
 	}
 	for _, g := range o.wsAllow {
-		if err := runner.CheckWorkspaceAllow(g); err != nil {
+		if err := confine.CheckWorkspaceAllow(g); err != nil {
 			return usagef("--workspace-allow: %v", err)
 		}
 	}
@@ -700,7 +703,7 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 		ws = *o.workspace
 	}
 	if ws != "" {
-		if ws, err = runner.CheckWorkspace(ws, home); err != nil {
+		if ws, err = confine.CheckWorkspace(ws, home); err != nil {
 			return usagef("--workspace: %v", err)
 		}
 	}
@@ -713,7 +716,7 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 		wsMap[h] = dd
 	}
 	for h, dd := range wsMap {
-		if wsMap[h], err = runner.CheckWorkspace(dd, home); err != nil {
+		if wsMap[h], err = confine.CheckWorkspace(dd, home); err != nil {
 			return usagef("workspace for @%s: %v", h, err)
 		}
 	}
@@ -724,13 +727,13 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 	expand := func(ps []string) []string {
 		var out []string
 		for _, p := range ps {
-			out = append(out, runner.ExpandHome(p, home))
+			out = append(out, confine.ExpandHome(p, home))
 		}
 		return out
 	}
 	mech := ""
 	if *o.outer {
-		m, err := runner.OuterSandbox(a.ctx)
+		m, err := confine.OuterSandbox(a.ctx)
 		if err != nil {
 			return fmt.Errorf("the outer sandbox is unavailable: %v. Runs would not be confined, so the runner will not start. Fix it, or start with --outer-sandbox=false to rely on each CLI's own sandbox (Codex can then read your home folder)", err)
 		}
@@ -769,7 +772,7 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 		FilesLimit:      int64(*o.filesLimit) << 20,
 		TaskFilesLimit:  int64(*o.taskFilesLimit) << 20,
 		Dir:             d,
-		Detector:        &runner.Detector{Only: o.only},
+		Detector:        &detect.Detector{Only: o.only},
 		ExtraEnv:        o.envs,
 		PassEnv:         o.passEnv,
 		AgentEnv:        agentEnvMap,
@@ -787,7 +790,7 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 		GrantsPath:      grantsPath(),
 		ToolsPath:       toolsPath(),
 		Home:            home,
-		OpenCodeAuth:    runner.ExpandHome(strings.TrimSpace(*o.openCodeAuth), home),
+		OpenCodeAuth:    confine.ExpandHome(strings.TrimSpace(*o.openCodeAuth), home),
 		OpenCodePlugins: *o.openCodePlugins,
 		Logf:            func(format string, args ...any) { logger.Printf(format, args...) },
 		UpdateAvailable: func(ctx context.Context) (bool, error) {

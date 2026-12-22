@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Karyatid/cli"
 )
 
 func sampleRun() *Run {
@@ -16,7 +17,7 @@ func sampleRun() *Run {
 	return &Run{
 		ID: "run-1", Attempt: 1, LeaseSeconds: 120, Reason: "mention",
 		Agent: Agent{ID: "ag1", Handle: "elliot", Name: "Elliot", Owner: Person{Handle: "brennan", Name: "Brennan"},
-			Runtime: Claude, Instructions: "You are Elliot, a terse release engineer.", Access: AccessWorkspace},
+			Runtime: cli.Claude, Instructions: "You are Elliot, a terse release engineer.", Access: AccessWorkspace},
 		Room:     Room{ID: "r1", Slug: "studio", Name: "Studio", Topic: "Shipping\nthe app"},
 		ThreadID: &thread,
 		Context: []client.Message{
@@ -442,7 +443,7 @@ func TestBuildPromptStatusDriven(t *testing.T) {
 // in order, one commit each, done when all are (0163). The rules are
 // prompt text, the same for every runtime.
 func TestBuildPromptCombinedTasks(t *testing.T) {
-	for _, rt := range AllRuntimes {
+	for _, rt := range cli.AllRuntimes {
 		r := sampleRun()
 		r.Agent.Runtime = rt
 		r.Reason, r.Task, r.ThreadID = "queue", nil, nil

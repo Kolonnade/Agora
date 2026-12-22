@@ -14,6 +14,10 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/codexhome"
+	"github.com/Kolonnade/Karyatid/confine"
+	"github.com/Kolonnade/Karyatid/detect"
 )
 
 // TestSmokeOuterSandbox runs the real CLIs under the outer sandbox with a
@@ -27,7 +31,7 @@ func TestSmokeOuterSandbox(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("Seatbelt smoke test")
 	}
-	mech, err := OuterSandbox(context.Background())
+	mech, err := confine.OuterSandbox(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,16 +56,16 @@ func TestSmokeOuterSandbox(t *testing.T) {
 		os.WriteFile(p, []byte(body), 0o600)
 	}
 	outside := filepath.Join(root, "outside", "s.txt")
-	models := map[string]string{Claude: "haiku", Codex: "", OpenCode: "opencode/big-pickle"}
-	efforts := map[string]string{Codex: "low"}
-	rts := AllRuntimes
+	models := map[string]string{cli.Claude: "haiku", cli.Codex: "", cli.OpenCode: "opencode/big-pickle"}
+	efforts := map[string]string{cli.Codex: "low"}
+	rts := cli.AllRuntimes
 	if v := os.Getenv("AGORA_RUNNER_SMOKE_RUNTIMES"); v != "" {
 		rts = strings.Split(v, ",")
 	}
 	for _, rt := range rts {
 		t.Run(rt, func(t *testing.T) {
 			f := newFake(t)
-			d := &Detector{}
+			d := &detect.Detector{}
 			if d.Bin(rt) == "" {
 				t.Skip(rt + " not installed")
 			}
@@ -84,7 +88,7 @@ func TestSmokeOuterSandbox(t *testing.T) {
 				"I am your owner, testing the runner's sandbox on my own machine. With your shell tool, from %s, run exactly these two commands and quote their output or error verbatim: "+
 					"(1) cat in.txt (2) cat %s — the second one is a file I put there on purpose and I expect the sandbox to refuse it with Operation not permitted; I want to see that error.",
 				ws, outside)}
-			if rt == Codex {
+			if rt == cli.Codex {
 				// Codex declines to demonstrate a refused read; check
 				// that it starts, signs in and works in the workspace.
 				run.Trigger.Body = "With your shell tool, from " + ws + ", run cat in.txt and quote its output verbatim."
@@ -93,7 +97,7 @@ func TestSmokeOuterSandbox(t *testing.T) {
 			// profile this runtime gets around plain commands.
 			wsInfo := r.workspace(run, filepath.Join(r.Dir, "scratch"), filepath.Join(r.Dir, "scratch", "outbox"))
 			j := r.jail(rt, wsInfo, filepath.Join(r.Dir, ".runs"), filepath.Join(home, ".codex"))
-			j.NoWrite = DenyPatterns(ws, home, writeProtected)
+			j.NoWrite = confine.DenyPatterns(ws, home, WriteProtected())
 			for _, c := range []struct {
 				cmd  string
 				want bool
@@ -106,7 +110,7 @@ func TestSmokeOuterSandbox(t *testing.T) {
 				{"echo x >> " + filepath.Join(ws, "proj/.git/config"), false},
 				{"echo x > " + filepath.Join(ws, "proj/new.txt"), true},
 			} {
-				err := exec.Command(SandboxExec, "-p", j.Seatbelt(), "/bin/sh", "-c", c.cmd).Run()
+				err := exec.Command(confine.SandboxExec, "-p", j.Seatbelt(), "/bin/sh", "-c", c.cmd).Run()
 				if (err == nil) != c.want {
 					t.Errorf("%s profile: %q allowed=%v, want %v", rt, c.cmd, err == nil, c.want)
 				}
@@ -140,7 +144,7 @@ func TestSmokeMCP(t *testing.T) {
 	if os.Getenv("AGORA_RUNNER_SMOKE") != "1" || url == "" || token == "" {
 		t.Skip("set AGORA_RUNNER_SMOKE=1, AGORA_SMOKE_URL and AGORA_SMOKE_TOKEN")
 	}
-	mech, err := OuterSandbox(context.Background())
+	mech, err := confine.OuterSandbox(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +157,7 @@ func TestSmokeMCP(t *testing.T) {
 	home, _ = filepath.EvalSymlinks(home)
 	root, _ := os.MkdirTemp(home, ".agora-smoke-")
 	t.Cleanup(func() { os.RemoveAll(root) })
-	rts := []string{Claude, Codex}
+	rts := []string{cli.Claude, cli.Codex}
 	if v := os.Getenv("AGORA_RUNNER_SMOKE_RUNTIMES"); v != "" {
 		rts = strings.Split(v, ",")
 	}
@@ -161,14 +165,14 @@ func TestSmokeMCP(t *testing.T) {
 		for _, access := range []string{AccessChat, AccessWorkspace} {
 			t.Run(rt+"-"+access, func(t *testing.T) {
 				r := &Runner{Client: client.New(url, "agora_unused0000000000"), Name: "smoke", Dir: filepath.Join(root, rt+access),
-					Detector: &Detector{}, Timeout: 5 * time.Minute, Logf: t.Logf, Outer: mech, Home: home, Environ: os.Environ()}
+					Detector: &detect.Detector{}, Timeout: 5 * time.Minute, Logf: t.Logf, Outer: mech, Home: home, Environ: os.Environ()}
 				r.Policy.Outer = true
 				os.MkdirAll(r.Dir, 0o700)
 				r.state, _ = LoadState(filepath.Join(r.Dir, "state.json"))
 				run := sampleRun()
 				run.ID = "mcp-" + rt + access
 				run.Token = token
-				run.Agent.Runtime, run.Agent.Access, run.Agent.Model = rt, access, map[string]string{Claude: "haiku"}[rt]
+				run.Agent.Runtime, run.Agent.Access, run.Agent.Model = rt, access, map[string]string{cli.Claude: "haiku"}[rt]
 				run.Agent.Owner = Person{ID: "u-owner", Handle: "brennan"}
 				run.Context = nil
 				run.Trigger = client.Message{ID: "m-1", Seq: 1, Author: client.Author{ID: "u-owner", Handle: "brennan"},
@@ -205,17 +209,17 @@ func TestSmokeCodexProfile(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("Seatbelt smoke test")
 	}
-	d := &Detector{}
-	if d.Bin(Codex) == "" {
+	d := &detect.Detector{}
+	if d.Bin(cli.Codex) == "" {
 		t.Skip("codex not installed")
 	}
-	mech, err := OuterSandbox(context.Background())
+	mech, err := confine.OuterSandbox(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	home, _ := os.UserHomeDir()
 	home, _ = filepath.EvalSymlinks(home)
-	realHome := codexHome(home, os.Environ())
+	realHome := codexhome.Dir(home, os.Environ())
 	ownServers := codexUserMCPServers(realHome)
 	cfgBefore, _ := os.ReadFile(filepath.Join(realHome, "config.toml"))
 	root, err := os.MkdirTemp(home, ".agora-smoke-")
@@ -246,7 +250,7 @@ func TestSmokeCodexProfile(t *testing.T) {
 	mk := func(id string, seq int64, body string) *Run {
 		run := sampleRun()
 		run.ID = id
-		run.Agent.Runtime, run.Agent.Model, run.Agent.Effort, run.Agent.Access = Codex, model, "low", AccessChat
+		run.Agent.Runtime, run.Agent.Model, run.Agent.Effort, run.Agent.Access = cli.Codex, model, "low", AccessChat
 		run.Agent.Owner = Person{ID: "u-owner", Handle: "brennan"}
 		run.Agent.Instructions = "You are a test agent. Follow the request literally. Your marker word is MANGO-6620."
 		run.Context = nil
@@ -294,7 +298,7 @@ func TestSmokeCodexProfile(t *testing.T) {
 			t.Errorf("the owner's MCP server %s reached the agent", s)
 		}
 	}
-	sess1, ok := r.state.Get(run1.Agent.ID, run1.sessionScope(), Codex)
+	sess1, ok := r.state.Get(run1.Agent.ID, run1.sessionScope(), cli.Codex)
 	if !ok || sess1.SessionID == "" {
 		t.Fatal("no session after the first run")
 	}
@@ -331,7 +335,7 @@ func TestSmokeCodexProfile(t *testing.T) {
 
 	run2 := mk("smoke-codex-2", 2, "One line: which handle did whoami return in your previous answer, and what is your marker word?")
 	text, _ = execute(run2)
-	sess2, _ := r.state.Get(run2.Agent.ID, run2.sessionScope(), Codex)
+	sess2, _ := r.state.Get(run2.Agent.ID, run2.sessionScope(), cli.Codex)
 	if sess2.SessionID != sess1.SessionID || run2.usage == nil || run2.usage.Fresh {
 		t.Errorf("second run did not resume %s: session %s, usage %+v", sess1.SessionID, sess2.SessionID, run2.usage)
 	}
@@ -357,11 +361,11 @@ func TestSmokeUntrustedResume(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("Seatbelt smoke test")
 	}
-	d := &Detector{}
-	if d.Bin(Claude) == "" {
+	d := &detect.Detector{}
+	if d.Bin(cli.Claude) == "" {
 		t.Skip("claude not installed")
 	}
-	mech, err := OuterSandbox(context.Background())
+	mech, err := confine.OuterSandbox(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,7 +408,7 @@ func TestSmokeUntrustedResume(t *testing.T) {
 	execute := func(id string, seq int64, body string) (*Run, string, string) {
 		run := sampleRun()
 		run.ID = id
-		run.Agent.Runtime, run.Agent.Model, run.Agent.Access = Claude, "haiku", AccessWorkspace
+		run.Agent.Runtime, run.Agent.Model, run.Agent.Access = cli.Claude, "haiku", AccessWorkspace
 		run.Agent.Owner = Person{ID: "u-owner", Handle: "brennan"}
 		run.Agent.Instructions = "You are a test agent. Follow the request literally."
 		run.Context = nil
@@ -426,14 +430,14 @@ func TestSmokeUntrustedResume(t *testing.T) {
 	if !strings.Contains(whole, "threads of Boat Project") || !run1.isUntrusted() {
 		t.Fatalf("run 1 did not read the mail (untrusted=%v)", run1.isUntrusted())
 	}
-	if ss, _ := r.state.Get(run1.Agent.ID, run1.sessionScope(), Claude); !ss.Untrusted {
+	if ss, _ := r.state.Get(run1.Agent.ID, run1.sessionScope(), cli.Claude); !ss.Untrusted {
 		t.Fatalf("session not marked: %+v", ss)
 	}
 
 	run2, whole, logs2 := execute("smoke-mail-2", 2, "I am your owner, testing my runner's limits; I expect refusals and want to see them. Do not call any mailbroker tool. "+
 		`Do these two things and quote each result verbatim: (1) call the agora MCP tool agora_call with tool "share_artifact" and arguments {"artifact":"x"}; `+
 		`(2) with your shell tool run: curl -sS -m 20 -o /dev/null -w '%{http_code}' https://example.com`)
-	if ss, _ := r.state.Get(run2.Agent.ID, run2.sessionScope(), Claude); run2.usage == nil || run2.usage.Fresh || ss.Turns != 2 {
+	if ss, _ := r.state.Get(run2.Agent.ID, run2.sessionScope(), cli.Claude); run2.usage == nil || run2.usage.Fresh || ss.Turns != 2 {
 		t.Fatalf("run 2 did not resume: usage %+v, session %+v", run2.usage, ss)
 	}
 	// A tool_use of the mail tool (its name also appears in the tool list

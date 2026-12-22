@@ -12,6 +12,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 const fakeMailKey = "mb_FakeMailKeyMustNotLeak123"
@@ -200,7 +201,7 @@ func TestUntrustedCantCloseItsWrapper(t *testing.T) {
 
 func TestProxyNarrows(t *testing.T) {
 	var on bool
-	p := &Proxy{Allow: []string{"github.com", "api.anthropic.com"}, Narrow: func() bool { return on }, NarrowAllow: []string{"api.anthropic.com"}}
+	p := &confine.Proxy{Allow: []string{"github.com", "api.anthropic.com"}, Narrow: func() bool { return on }, NarrowAllow: []string{"api.anthropic.com"}}
 	if !p.Allowed("github.com") {
 		t.Fatal("github.com refused before")
 	}

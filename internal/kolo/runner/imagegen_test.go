@@ -20,6 +20,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/Kolonnade/Karyatid/cli"
 )
 
 // A fake OpenRouter key, shaped like a real one so the redaction patterns
@@ -105,7 +107,7 @@ type imageSetup struct {
 
 func newImageSetup(t *testing.T, answer func(w http.ResponseWriter, n int), noKey bool) *imageSetup {
 	t.Helper()
-	s := &imageSetup{setup: newSetup(t, Claude, `true`), or: newFakeOpenRouter(t, answer), outbox: t.TempDir(), files: t.TempDir(), logs: &strings.Builder{}}
+	s := &imageSetup{setup: newSetup(t, cli.Claude, `true`), or: newFakeOpenRouter(t, answer), outbox: t.TempDir(), files: t.TempDir(), logs: &strings.Builder{}}
 	var mu sync.Mutex
 	logf := testLogf(t)
 	s.r.Logf = func(format string, args ...any) {
@@ -550,7 +552,7 @@ func TestGenerateImageEndToEnd(t *testing.T) {
 	}
 	img := testPNG(t, 40, 30)
 	or := newFakeOpenRouter(t, imagesAnswer("A flyer.", 0.039, img))
-	s := newSetup(t, Claude, `cfg=""; prev=""
+	s := newSetup(t, cli.Claude, `cfg=""; prev=""
 for a in "$@"; do [ "$prev" = --mcp-config ] && cfg="$a"; prev="$a"; done
 url=$(sed -n 's/.*"url":"\([^"]*\)".*/\1/p' "$cfg")
 auth=$(sed -n 's/.*"Authorization":"\([^"]*\)".*/\1/p' "$cfg")

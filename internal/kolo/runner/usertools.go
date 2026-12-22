@@ -14,6 +14,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 // Owner-defined tools (0150). The owner describes, in tools.json in kolo's
@@ -139,12 +141,12 @@ func reservedEnv(n string) bool {
 // sensitiveHome are home-relative paths no tool may open, nor any folder
 // holding them: kolo's always-hidden list and the runner's own folder.
 func sensitiveHome() []string {
-	return append(slices.Clone(alwaysDeny), ".local/share/agora-runner", "Library/Cookies", "Library/Mail", "Library/Messages")
+	return append(AlwaysDeny(), ".local/share/agora-runner", "Library/Cookies", "Library/Mail", "Library/Messages")
 }
 
 // toolPath checks one path of a tool and returns it absolute and clean.
 func toolPath(p, home string) (string, error) {
-	abs := filepath.Clean(ExpandHome(strings.TrimSpace(p), home))
+	abs := filepath.Clean(confine.ExpandHome(strings.TrimSpace(p), home))
 	if !filepath.IsAbs(abs) {
 		return "", fmt.Errorf("%q: give an absolute path or ~/...", p)
 	}
@@ -310,7 +312,7 @@ func (r *Runner) CheckTool(ctx context.Context, name string, argv []string) (*To
 	}
 	argv = slices.Clone(argv)
 	for i := range argv {
-		argv[i] = ExpandHome(argv[i], r.Home)
+		argv[i] = confine.ExpandHome(argv[i], r.Home)
 	}
 	outer := r.Outer
 	if c.Gateway != "" {
@@ -341,14 +343,14 @@ func (r *Runner) CheckTool(ctx context.Context, name string, argv []string) (*To
 			env = append(env, k+"="+v)
 		}
 	}
-	inv := &Invocation{Bin: bin, Args: argv[1:], Dir: tmp}
+	inv := &confine.Command{Bin: bin, Args: argv[1:], Dir: tmp}
 	cleanup := func() {}
 	if outer != "" {
-		tro, trw := toolchains(r.Home)
-		j := &Jail{Home: r.Home, RO: tro, RW: append(trw, tmp), SessionSockets: SessionSocketPaths(r.environ())}
+		tro, trw := confine.Toolchains(r.Home)
+		j := NewJail(confine.Jail{Home: r.Home, RO: tro, RW: append(trw, tmp), SessionSockets: confine.SessionSocketPaths(r.environ())})
 		applyCapability(j, c, r.Home)
 		if outer == "seatbelt" {
-			p := &Proxy{Allow: c.Hosts, Logf: r.logf}
+			p := &confine.Proxy{Allow: c.Hosts, Logf: r.logf}
 			if err := p.Start(); err != nil {
 				return nil, err
 			}
@@ -357,7 +359,7 @@ func (r *Runner) CheckTool(ctx context.Context, name string, argv []string) (*To
 			u := p.URL()
 			env = append(env, "HTTPS_PROXY="+u, "HTTP_PROXY="+u, "https_proxy="+u, "http_proxy="+u, "NO_PROXY=localhost,127.0.0.1,::1")
 		}
-		w, err := j.wrap(outer, inv)
+		w, err := j.Wrap(outer, inv)
 		if err != nil {
 			cleanup()
 			return nil, err

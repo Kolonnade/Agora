@@ -12,6 +12,9 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/detect"
 )
 
 // waitFor polls cond until it holds or 15s pass.
@@ -45,7 +48,7 @@ func (f *fake) claimCount() int {
 }
 
 func TestDrainFinishesRunsInProgress(t *testing.T) {
-	s := newSetup(t, Claude, `sleep 1
+	s := newSetup(t, cli.Claude, `sleep 1
 echo '{"type":"result","is_error":false,"result":"done after a drain","session_id":"sess-d"}'`)
 	drain := make(chan struct{})
 	s.r.Drain = drain
@@ -83,13 +86,13 @@ echo '{"type":"result","is_error":false,"result":"done after a drain","session_i
 		t.Error("a draining worker claimed a new run")
 	}
 	st, _ := LoadState(filepath.Join(s.dir, "state.json"))
-	if ss, ok := st.Get("ag1", "r1", Claude); !ok || ss.SessionID != "sess-d" {
+	if ss, ok := st.Get("ag1", "r1", cli.Claude); !ok || ss.SessionID != "sess-d" {
 		t.Errorf("conversation state not recorded: %+v", st.Sessions)
 	}
 }
 
 func TestDrainDeadlineStopsRuns(t *testing.T) {
-	s := newSetup(t, Claude, `sleep 30`)
+	s := newSetup(t, cli.Claude, `sleep 30`)
 	drain := make(chan struct{})
 	s.r.Drain = drain
 	s.r.DrainTimeout = 300 * time.Millisecond
@@ -129,7 +132,7 @@ func TestDrainDeadlineStopsRuns(t *testing.T) {
 }
 
 func TestOtherWorkersRunsCountAgainstTheCap(t *testing.T) {
-	s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
+	s := newSetup(t, cli.Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
 	s.r.Concurrency = 2
 	var other atomic.Int32
 	other.Store(2)
@@ -163,13 +166,13 @@ func TestStateTwoWriters(t *testing.T) {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			if err := a.Put("ag-a", fmt.Sprint("room", i), Session{Runtime: Claude, SessionID: fmt.Sprint("a", i)}); err != nil {
+			if err := a.Put("ag-a", fmt.Sprint("room", i), Session{Runtime: cli.Claude, SessionID: fmt.Sprint("a", i)}); err != nil {
 				t.Error(err)
 			}
 		}()
 		go func() {
 			defer wg.Done()
-			if err := b.Put("ag-b", fmt.Sprint("room", i), Session{Runtime: Claude, SessionID: fmt.Sprint("b", i)}); err != nil {
+			if err := b.Put("ag-b", fmt.Sprint("room", i), Session{Runtime: cli.Claude, SessionID: fmt.Sprint("b", i)}); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -180,13 +183,13 @@ func TestStateTwoWriters(t *testing.T) {
 		t.Fatalf("%d sessions survived two writers, want 80", len(final.Sessions))
 	}
 	// Each sees the other's latest write.
-	if ss, ok := a.Get("ag-b", "room7", Claude); !ok || ss.SessionID != "b7" {
+	if ss, ok := a.Get("ag-b", "room7", cli.Claude); !ok || ss.SessionID != "b7" {
 		t.Errorf("a reads %+v %v", ss, ok)
 	}
 	if err := b.Forget("ag-a", "room3"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := a.Get("ag-a", "room3", Claude); ok {
+	if _, ok := a.Get("ag-a", "room3", cli.Claude); ok {
 		t.Error("a still sees a session b forgot")
 	}
 }
@@ -484,10 +487,10 @@ func (w *procWorker) Signal(sig os.Signal) error {
 // new worker claims the next runs, and the agent busy on the old worker is
 // not run twice.
 func TestReloadWithRunInProgress(t *testing.T) {
-	s := newSetup(t, Claude, `sleep 1.5
+	s := newSetup(t, cli.Claude, `sleep 1.5
 echo '{"type":"result","is_error":false,"result":"old worker","session_id":"sess-old"}'`)
 	s.f.onePerAgent = true
-	newBin := script(t, t.TempDir(), Claude, `if [ "$1" = --version ]; then echo 2.0.0; exit 0; fi
+	newBin := script(t, t.TempDir(), cli.Claude, `if [ "$1" = --version ]; then echo 2.0.0; exit 0; fi
 echo '{"type":"result","is_error":false,"result":"new worker","session_id":"sess-new"}'`)
 	path := filepath.Join(t.TempDir(), "1.json")
 	var started []*procWorker
@@ -495,14 +498,14 @@ echo '{"type":"result","is_error":false,"result":"new worker","session_id":"sess
 	newRunner := func(bin string, version string) *Runner {
 		o := s.r
 		return &Runner{Client: o.Client, Name: o.Name, Hostname: o.Hostname, Dir: o.Dir, Version: version,
-			Detector: &Detector{Bins: map[string]string{Claude: bin}, Only: []string{Claude}, Home: s.home},
+			Detector: &detect.Detector{Bins: map[string]string{cli.Claude: bin}, Only: []string{cli.Claude}, Home: s.home},
 			Environ:  o.Environ, Timeout: o.Timeout, HeartbeatEvery: o.HeartbeatEvery, ClaimWait: o.ClaimWait, Logf: o.Logf}
 	}
 	n := 0
 	sup := &Supervisor{
 		Start: func() (WorkerProc, error) {
 			n++
-			bin, v := s.r.Detector.Bins[Claude], "v1"
+			bin, v := s.r.Detector.Bins[cli.Claude], "v1"
 			if n > 1 {
 				bin, v = newBin, "v2"
 			}

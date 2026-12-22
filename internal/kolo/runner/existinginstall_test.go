@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/config"
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 // During an update the old kolo's worker finishes its runs beside the new
@@ -106,7 +107,7 @@ func TestSandboxHidesConfigFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	hidden := func(p string) bool {
-		for _, d := range alwaysDeny {
+		for _, d := range AlwaysDeny() {
 			if strings.HasPrefix(p, filepath.Join(home, d)+"/") {
 				return true
 			}
@@ -128,7 +129,7 @@ func TestSandboxHidesConfigFolder(t *testing.T) {
 	}
 	// Wherever the folder is, the MCP servers' keys are hidden by path.
 	r := &Runner{MCPKeysFile: config.MCPKeysFile(st.Dir)}
-	j := &Jail{}
+	j := &confine.Jail{}
 	r.brokerJail(j, nil)
 	if _, err := os.Stat(r.MCPKeysFile); err != nil || len(j.Hide) != 1 || j.Hide[0] != r.MCPKeysFile {
 		t.Errorf("hides %q, not %s (%v)", j.Hide, r.MCPKeysFile, err)

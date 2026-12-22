@@ -8,6 +8,7 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/kolo/config"
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 const helpRunnerTools = `usage: kolo runner tools list [--json]
@@ -262,7 +263,7 @@ func runnerTools(a *app, args []string) error {
 			return fmt.Errorf("kolo runner tools check NAME [-- COMMAND ARGS ...]")
 		}
 		r := &runner.Runner{Home: home, ToolsPath: path, Logf: func(string, ...any) {}}
-		mech, err := runner.OuterSandbox(a.ctx)
+		mech, err := confine.OuterSandbox(a.ctx)
 		if err != nil {
 			a.printf("The outer sandbox is unavailable (%v); runs would not be sandboxed either. Running without it.\n", err)
 		} else {

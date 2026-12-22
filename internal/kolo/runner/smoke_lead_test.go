@@ -13,6 +13,9 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
+	"github.com/Kolonnade/Karyatid/detect"
 )
 
 // TestSmokeLeadWake runs a real Claude Code (haiku), built by kolo under
@@ -28,11 +31,11 @@ func TestSmokeLeadWake(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("Seatbelt smoke test")
 	}
-	d := &Detector{}
-	if d.Bin(Claude) == "" {
+	d := &detect.Detector{}
+	if d.Bin(cli.Claude) == "" {
 		t.Skip("claude not installed")
 	}
-	mech, err := OuterSandbox(context.Background())
+	mech, err := confine.OuterSandbox(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,12 +94,12 @@ func TestSmokeLeadWake(t *testing.T) {
 	run := sampleRun()
 	run.ID, run.Reason, run.ThreadID, run.Context = "smoke-lead-1", "queue", nil, nil
 	run.Agent.Handle, run.Agent.Name, run.Agent.ID = "gideon", "Gideon", "ag-lead"
-	run.Agent.Runtime, run.Agent.Model, run.Agent.Access = Claude, "haiku", AccessWorkspace
+	run.Agent.Runtime, run.Agent.Model, run.Agent.Access = cli.Claude, "haiku", AccessWorkspace
 	run.Agent.Owner = Person{ID: "u-owner", Handle: "brennan"}
 	run.Agent.Instructions = "You are Gideon, the team's lead. Be brief."
 	run.Room.ProjectPath = proj
 	// A saved lead session from an earlier wake: it must not be resumed.
-	r.state.Put(run.Agent.ID, run.sessionScope(), Session{Runtime: Claude, SessionID: "00000000-0000-4000-8000-00000000dead", Fingerprint: sessionFingerprint(run), Turns: 7})
+	r.state.Put(run.Agent.ID, run.sessionScope(), Session{Runtime: cli.Claude, SessionID: "00000000-0000-4000-8000-00000000dead", Fingerprint: sessionFingerprint(run), Turns: 7})
 	board := "**What woke you:**\n" +
 		"- New task \"#0001 Add alpha.txt\" (a1b2c3d4) arrived, unassigned.\n" +
 		"- New task \"#0002 Second line in alpha.txt\" (b2c3d4e5) arrived, unassigned.\n\n" +

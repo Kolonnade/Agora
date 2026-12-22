@@ -15,6 +15,8 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/store"
 	tu "github.com/Kolonnade/Agora/internal/testutil"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/detect"
 )
 
 // gitT runs git in dir for a test.
@@ -124,7 +126,7 @@ pwd > "$FAKE_CTRL/pwd"
 if [ -f "$FAKE_CTRL/step.sh" ]; then . "$FAKE_CTRL/step.sh" > "$FAKE_CTRL/step.out" 2>&1 || { echo step failed >&2; cat "$FAKE_CTRL/step.out" >&2; exit 1; }; fi
 echo '{"type":"result","is_error":false,"result":"Done.","session_id":"sess-1"}'`)
 	r := &Runner{Client: client.New(e.URL, rkey), Name: "mac", Hostname: "mac", Dir: dir, Home: home, Workspace: ws,
-		Detector: &Detector{Bins: map[string]string{Claude: fake}, Only: []string{Claude}, Home: home},
+		Detector: &detect.Detector{Bins: map[string]string{cli.Claude: fake}, Only: []string{cli.Claude}, Home: home},
 		Environ:  []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "FAKE_CTRL=" + ctrl, "GIT_CONFIG_GLOBAL=/dev/null"},
 		ExtraEnv: []string{"FAKE_CTRL", "GIT_CONFIG_GLOBAL"}, Timeout: time.Minute, ClaimWait: 0,
 		Pipeline: true, PipelineApprovals: approvals, Logf: testLogf(t)}
@@ -186,7 +188,7 @@ if ! git rebase -q origin/main; then printf 'A\nB\n' > shared.txt; git add share
 		if step > 60 {
 			t.Fatal("the pipeline did not settle")
 		}
-		run, err := r.claim(ctx, []string{Claude})
+		run, err := r.claim(ctx, []string{cli.Claude})
 		if err != nil {
 			t.Fatal(err)
 		}

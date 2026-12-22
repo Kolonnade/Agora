@@ -11,12 +11,14 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/Kolonnade/Karyatid/cli"
 )
 
 // TestAgentLockPerRoom (0173): an agent runs one run at a time in a room,
 // but its runs in different rooms run side by side.
 func TestAgentLockPerRoom(t *testing.T) {
-	s := newSetup(t, Claude, `log="$(dirname "$0")/spans.txt"
+	s := newSetup(t, cli.Claude, `log="$(dirname "$0")/spans.txt"
 room=$(basename "$PWD")
 echo "start $room $(perl -MTime::HiRes=time -e 'printf "%d", time*1000')" >> "$log"
 sleep 0.6
@@ -91,7 +93,7 @@ func (noLive) Open(context.Context, LiveSpec) (LiveHost, error) {
 // one_shot, so Agora keeps that coder to one run per room instead of
 // handing out a second for a live delivery kolo can't make.
 func TestOneShotFallbackLogged(t *testing.T) {
-	s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s1"}'`)
+	s := newSetup(t, cli.Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s1"}'`)
 	var mu sync.Mutex
 	var logs strings.Builder
 	s.r.Logf = func(f string, a ...any) { mu.Lock(); fmt.Fprintf(&logs, f+"\n", a...); mu.Unlock() }

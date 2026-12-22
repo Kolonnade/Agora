@@ -26,13 +26,16 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
+	"github.com/Kolonnade/Karyatid/usage"
 )
 
 // Runtime names, the same as the runner's (registry keys).
 const (
-	Claude   = runner.Claude
-	Codex    = runner.Codex
-	OpenCode = runner.OpenCode
+	Claude   = cli.Claude
+	Codex    = cli.Codex
+	OpenCode = cli.OpenCode
 )
 
 // Runtime is one long-lived agent CLI process holding one session.
@@ -115,7 +118,7 @@ type Spec struct {
 	Deny []string
 
 	// Confine puts the process in kolo's outer sandbox and proxy
-	// (*runner.Sandbox). nil runs it unconfined, as --outer-sandbox=false
+	// (*confine.Sandbox). nil runs it unconfined, as --outer-sandbox=false
 	// does for one-shot runs.
 	Confine Confiner
 	// Outer says Confine applies an outer sandbox, so the CLI's own
@@ -186,10 +189,10 @@ type Spec struct {
 // its input, and again after SIGTERM, before escalating.
 const DefaultStopGrace = 5 * time.Second
 
-// Confiner wraps an invocation in kolo's outer sandbox. *runner.Sandbox
+// Confiner wraps an invocation in kolo's outer sandbox. *confine.Sandbox
 // is the real one; cleanup runs once the process has exited.
 type Confiner interface {
-	Confine(inv *runner.Invocation) (*runner.Invocation, func(), error)
+	Confine(inv *confine.Command) (*confine.Command, func(), error)
 }
 
 // Dir is where the CLI starts.
@@ -383,7 +386,7 @@ type Event struct {
 	// Usage is per turn. Adapters fill runner.Usage's token fields,
 	// CostUSD when the tool reports it, Model, Turns (model calls) and
 	// ToolCalls; the runner adds the rest (cost kind, session, prompt).
-	Usage     *runner.Usage
+	Usage     *usage.Usage
 	Status    Status
 	Err       string
 	SessionID string

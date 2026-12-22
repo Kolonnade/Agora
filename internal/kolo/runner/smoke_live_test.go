@@ -16,6 +16,10 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
 	"github.com/Kolonnade/Agora/internal/kolo/runtimehost"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
+	"github.com/Kolonnade/Karyatid/detect"
+	"github.com/Kolonnade/Karyatid/usage"
 )
 
 // TestSmokeLiveQueue (0173, 0181) runs a real coder with --live-runtimes:
@@ -34,9 +38,9 @@ func TestSmokeLiveQueue(t *testing.T) {
 	if goruntime.GOOS != "darwin" {
 		t.Skip("Seatbelt smoke test")
 	}
-	for _, rt := range []string{runner.Claude, runner.Codex} {
+	for _, rt := range []string{cli.Claude, cli.Codex} {
 		t.Run(rt, func(t *testing.T) {
-			if rt == runner.Codex && os.Getenv("AGORA_RUNNER_SMOKE_CODEX") != "1" {
+			if rt == cli.Codex && os.Getenv("AGORA_RUNNER_SMOKE_CODEX") != "1" {
 				t.Skip("set AGORA_RUNNER_SMOKE_CODEX=1 for Codex too")
 			}
 			smokeLiveQueue(t, rt)
@@ -45,11 +49,11 @@ func TestSmokeLiveQueue(t *testing.T) {
 }
 
 func smokeLiveQueue(t *testing.T, rt string) {
-	d := &runner.Detector{}
+	d := &detect.Detector{}
 	if d.Bin(rt) == "" {
 		t.Skip(rt + " not installed")
 	}
-	mech, err := runner.OuterSandbox(context.Background())
+	mech, err := confine.OuterSandbox(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +121,7 @@ func smokeLiveQueue(t *testing.T, rt string) {
 	})
 
 	model, effort := "haiku", ""
-	if rt == runner.Codex {
+	if rt == cli.Codex {
 		model, effort = "", "low" // the account's default model
 	}
 	mk := func(id, reason string, k int, status, body string) *runner.Run {
@@ -211,7 +215,7 @@ func smokeLiveQueue(t *testing.T, rt string) {
 	runner.StopLive(r)
 }
 
-func costOf(u *runner.Usage) any {
+func costOf(u *usage.Usage) any {
 	if u.CostUSD == nil {
 		return "none"
 	}

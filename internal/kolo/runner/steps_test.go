@@ -16,10 +16,14 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
+	"github.com/Kolonnade/Karyatid/detect"
+	"github.com/Kolonnade/Karyatid/usage"
 )
 
 func TestStepExtractionFrom0097Fixtures(t *testing.T) {
-	san := NewStepSanitizer("/ws/repo", "/ws", "/scratch", "/Users/alice", DenyPatterns("/ws", "/Users/alice", DefaultWorkspaceDeny))
+	san := NewStepSanitizer("/ws/repo", "/ws", "/scratch", "/Users/alice", confine.DenyPatterns("/ws", "/Users/alice", confine.DefaultWorkspaceDeny()))
 	fixed := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
 
 	feedFile := func(rt, path string) []Step {
@@ -39,7 +43,7 @@ func TestStepExtractionFrom0097Fixtures(t *testing.T) {
 	}
 
 	// OpenCode real 0097 fixture has 4 Agora tool calls and reasoning_details.
-	oc := feedFile(OpenCode, "testdata/usage-opencode-run.jsonl")
+	oc := feedFile(cli.OpenCode, "testdata/usage-opencode-run.jsonl")
 	wantOC := []string{"Checking room members", "Posting reply", "Checking inbox", "Posting message"}
 	if len(oc) != len(wantOC) {
 		t.Fatalf("opencode fixture steps = %+v, want %v", oc, wantOC)
@@ -55,21 +59,21 @@ func TestStepExtractionFrom0097Fixtures(t *testing.T) {
 	}
 
 	// Claude and Codex minimal 0097 fixtures have only text replies (0 tool calls): must not panic or emit garbage.
-	if cl := feedFile(Claude, "testdata/usage-claude-stream.jsonl"); len(cl) != 0 {
+	if cl := feedFile(cli.Claude, "testdata/usage-claude-stream.jsonl"); len(cl) != 0 {
 		t.Errorf("claude text-only fixture emitted steps: %+v", cl)
 	}
-	if cx := feedFile(Codex, "testdata/usage-codex-exec.jsonl"); len(cx) != 0 {
+	if cx := feedFile(cli.Codex, "testdata/usage-codex-exec.jsonl"); len(cx) != 0 {
 		t.Errorf("codex text-only fixture emitted steps: %+v", cx)
 	}
 }
 
 func TestStepExtractionAllRuntimes(t *testing.T) {
-	deny := DenyPatterns("/ws", "/Users/alice", append(append([]string(nil), DefaultWorkspaceDeny...), "**/private-notes/**"))
+	deny := confine.DenyPatterns("/ws", "/Users/alice", append(append([]string(nil), confine.DefaultWorkspaceDeny()...), "**/private-notes/**"))
 	san := NewStepSanitizer("/ws/Agora", "/ws", "/scratch", "/Users/alice", deny)
 	fixed := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
 
 	t.Run("claude", func(t *testing.T) {
-		ex := &StepExtractor{Runtime: Claude, San: san, Now: func() time.Time { return fixed }}
+		ex := &StepExtractor{Runtime: cli.Claude, San: san, Now: func() time.Time { return fixed }}
 		lines := []string{
 			`{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"tu1","name":"Read","input":{"file_path":"/ws/Agora/internal/web/web.go"}}]}}`,
 			// Duplicate id is ignored.
@@ -98,7 +102,7 @@ func TestStepExtractionAllRuntimes(t *testing.T) {
 	})
 
 	t.Run("codex", func(t *testing.T) {
-		ex := &StepExtractor{Runtime: Codex, San: san, Now: func() time.Time { return fixed }}
+		ex := &StepExtractor{Runtime: cli.Codex, San: san, Now: func() time.Time { return fixed }}
 		lines := []string{
 			`{"type":"item.started","item":{"id":"i1","type":"command_execution","command":"/bin/zsh -lc 'go test ./... && echo done'"}}`,
 			// item.completed with same id must not duplicate.
@@ -125,7 +129,7 @@ func TestStepExtractionAllRuntimes(t *testing.T) {
 	})
 
 	t.Run("opencode", func(t *testing.T) {
-		ex := &StepExtractor{Runtime: OpenCode, San: san, Now: func() time.Time { return fixed }}
+		ex := &StepExtractor{Runtime: cli.OpenCode, San: san, Now: func() time.Time { return fixed }}
 		lines := []string{
 			`{"type":"tool_use","part":{"callID":"c1","tool":"read","state":{"status":"completed","input":{"filePath":"/ws/Agora/web/static/js/agora.js"},"output":"FILE CONTENTS HERE"}}}`,
 			`{"type":"tool_use","part":{"callID":"c1","tool":"read","state":{"status":"completed","input":{"filePath":"/ws/Agora/web/static/js/agora.js"}}}}`,
@@ -150,9 +154,9 @@ func TestStepExtractionAllRuntimes(t *testing.T) {
 }
 
 func TestStepRedactionAndDeniedPaths(t *testing.T) {
-	deny := DenyPatterns("/ws", "/Users/alice", append(append([]string(nil), DefaultWorkspaceDeny...), "**/top-secret/**"))
+	deny := confine.DenyPatterns("/ws", "/Users/alice", append(append([]string(nil), confine.DefaultWorkspaceDeny()...), "**/top-secret/**"))
 	san := NewStepSanitizer("/ws/Agora", "/ws", "/scratch", "/Users/alice", deny)
-	ex := &StepExtractor{Runtime: Claude, San: san}
+	ex := &StepExtractor{Runtime: cli.Claude, San: san}
 
 	secretTokens := []string{
 		"sk-ant-api03-1234567890abcdefghijklmnop",
@@ -219,7 +223,7 @@ func TestStepRedactionAndDeniedPaths(t *testing.T) {
 }
 
 func TestClaudeLiveUsageFallbackOnCancel(t *testing.T) {
-	var live claudeLiveUsage
+	var live usage.ClaudeLive
 	lines := []string{
 		`{"type":"system","subtype":"init","apiKeySource":"none","model":"claude-haiku-5-5"}`,
 		`{"type":"assistant","message":{"id":"msg_1","model":"claude-haiku-5-5","content":[{"type":"tool_use","id":"tu_1","name":"Read","input":{"file_path":"a.go"}}],"usage":{"input_tokens":100,"output_tokens":50,"cache_read_input_tokens":500,"cache_creation_input_tokens":200}}}`,
@@ -235,7 +239,7 @@ func TestClaudeLiveUsageFallbackOnCancel(t *testing.T) {
 	if u.InputTokens != 140 || u.OutputTokens != 80 || u.CacheReadTokens != 1100 || u.CacheWriteTokens != 200 {
 		t.Errorf("tokens = %+v", u)
 	}
-	if u.Turns != 2 || u.ToolCalls != 1 || u.Model != "claude-haiku-5-5" || u.CostKind != CostUnknown {
+	if u.Turns != 2 || u.ToolCalls != 1 || u.Model != "claude-haiku-5-5" || u.CostKind != usage.CostUnknown {
 		// CostUSD is nil when Claude is killed before result, so CostKind is unknown.
 		t.Errorf("meta = %+v", u)
 	}
@@ -304,7 +308,7 @@ sleep 30
 		Client:         client.New(srv.URL, "runner-tok"),
 		Dir:            filepath.Join(dir, "runner"),
 		Home:           dir,
-		Detector:       &Detector{Bins: map[string]string{OpenCode: fakeBin}},
+		Detector:       &detect.Detector{Bins: map[string]string{cli.OpenCode: fakeBin}},
 		EnvProbe:       fakeProbe(&probeCalls),
 		Timeout:        30 * time.Second,
 		HeartbeatEvery: 30 * time.Second, // long heartbeat: stop MUST come from /steps!
@@ -325,7 +329,7 @@ sleep 30
 	run := &Run{
 		ID:      "run-stop-1",
 		Attempt: 1,
-		Agent:   Agent{ID: "ag-1", Handle: "elliot", Name: "Elliot", Runtime: OpenCode, Model: "openrouter/test/model", Access: AccessChat, Owner: Person{ID: "p1", Handle: "brennan"}},
+		Agent:   Agent{ID: "ag-1", Handle: "elliot", Name: "Elliot", Runtime: cli.OpenCode, Model: "openrouter/test/model", Access: AccessChat, Owner: Person{ID: "p1", Handle: "brennan"}},
 		Room:    Room{ID: "rm-1", Slug: "general", Name: "General"},
 		Trigger: client.Message{ID: "m1", Seq: 1, Body: "@elliot check readme", Author: client.Author{ID: "p1", Handle: "brennan", Name: "Brennan", Kind: "person"}},
 		Token:   "run-tok",
@@ -391,7 +395,7 @@ func TestDeliverFinish409RecordsCancelledUsage(t *testing.T) {
 		ID:    "run-race-1",
 		Room:  Room{ID: "rm-1", Slug: "general"},
 		Token: "run-tok",
-		usage: &Usage{Runtime: Claude, Model: "claude-haiku-5-5", InputTokens: 250, OutputTokens: 40, CostKind: CostUnknown},
+		usage: &usage.Usage{Runtime: cli.Claude, Model: "claude-haiku-5-5", InputTokens: 250, OutputTokens: 40, CostKind: usage.CostUnknown},
 	}
 	r.deliver(context.Background(), run, "run race", &Output{Text: "NO_REPLY"}, nil)
 

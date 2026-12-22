@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Kolonnade/Agora/internal/kolo/runner"
+	"github.com/Kolonnade/Karyatid/usage"
 )
 
 // Turns is the turn bookkeeping the contract asks of every adapter, so
@@ -128,7 +128,7 @@ func (t *Turns) Hold(turn Turn) {
 // tool reported none), then KindTurnEnd. The next turn the tool queued
 // becomes the running one; else the next held turn does and is returned
 // for the caller to send. With no running turn it does nothing.
-func (t *Turns) End(status Status, text, errText string, u *runner.Usage) *Turn {
+func (t *Turns) End(status Status, text, errText string, u *usage.Usage) *Turn {
 	t.mu.Lock()
 	id := t.running
 	if id == "" {
@@ -148,7 +148,7 @@ func (t *Turns) End(status Status, text, errText string, u *runner.Usage) *Turn 
 	}
 	t.mu.Unlock()
 	if u == nil {
-		u = &runner.Usage{}
+		u = &usage.Usage{}
 	}
 	t.Emit(Event{Kind: KindUsage, TurnID: id, Usage: u})
 	t.Emit(Event{Kind: KindTurnEnd, TurnID: id, Status: status, Text: text, Err: errText, Usage: u})
@@ -168,7 +168,7 @@ func (t *Turns) DropWaiting(status Status, errText string) {
 	t.held = nil
 	t.mu.Unlock()
 	for _, h := range held {
-		u := &runner.Usage{}
+		u := &usage.Usage{}
 		t.Emit(Event{Kind: KindUsage, TurnID: h.ID, Usage: u})
 		t.Emit(Event{Kind: KindTurnEnd, TurnID: h.ID, Status: status, Err: errText, Usage: u})
 	}
@@ -188,7 +188,7 @@ func (t *Turns) Fail(errText string) {
 	t.queued = nil
 	t.mu.Unlock()
 	for _, id := range queued {
-		u := &runner.Usage{}
+		u := &usage.Usage{}
 		t.Emit(Event{Kind: KindUsage, TurnID: id, Usage: u})
 		t.Emit(Event{Kind: KindTurnEnd, TurnID: id, Status: StatusFailed, Err: errText, Usage: u})
 	}

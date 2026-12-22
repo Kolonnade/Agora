@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
+	"github.com/Kolonnade/Karyatid/usage"
 )
 
 // The fake runtime is a real child process speaking a small JSON-lines
@@ -156,7 +157,7 @@ func (f *fake) read(ready chan<- string) {
 			Text      string          `json:"text"`
 			Status    string          `json:"status"`
 			Err       string          `json:"error"`
-			Usage     *runner.Usage   `json:"usage"`
+			Usage     *usage.Usage    `json:"usage"`
 		}
 		if json.Unmarshal(line, &m) != nil {
 			return
@@ -440,7 +441,7 @@ var (
 )
 
 func (c *fakeCLI) result(status, text, errText string, in string) {
-	u := &runner.Usage{Model: "fake", InputTokens: int64(100 + len(in)/4), OutputTokens: int64(len(text)/4 + 1),
+	u := &usage.Usage{Model: "fake", InputTokens: int64(100 + len(in)/4), OutputTokens: int64(len(text)/4 + 1),
 		CacheReadTokens: int64(50 * c.mem.Turns), Turns: 1, ToolCalls: c.calls}
 	c.mem.Turns++
 	c.save()

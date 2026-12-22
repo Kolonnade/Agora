@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Kolonnade/Karyatid/cli"
 )
 
 // makeRepo makes a git repository at dir with one commit and origin set to
@@ -103,7 +105,7 @@ func TestPromptNamesTheRepo(t *testing.T) {
 // TestRunnerRelaysGitStatus: a run in a room with a repo tells the agent
 // where its checkout is and reports its status; nothing local is sent.
 func TestRunnerRelaysGitStatus(t *testing.T) {
-	s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"Done.","session_id":"s1"}'`)
+	s := newSetup(t, cli.Claude, `echo '{"type":"result","is_error":false,"result":"Done.","session_id":"s1"}'`)
 	ws := filepath.Join(t.TempDir(), "Developer")
 	repo := filepath.Join(ws, "Agora")
 	makeRepo(t, repo, "https://bot:ghp_SecretToken123@github.com/brennanMKE/Agora.git")
@@ -152,7 +154,7 @@ func TestRunnerRelaysGitStatus(t *testing.T) {
 // TestRunnerAnswersGitStatusClaim: a git_status claim is answered with a
 // report per agent, forced, and runs no CLI.
 func TestRunnerAnswersGitStatusClaim(t *testing.T) {
-	s := newSetup(t, Claude, `echo should-not-run`)
+	s := newSetup(t, cli.Claude, `echo should-not-run`)
 	ws := t.TempDir()
 	makeRepo(t, filepath.Join(ws, "Agora"), "git@github.com:brennanMKE/Agora.git")
 	s.r.Workspace = ws
@@ -191,7 +193,7 @@ func TestRunnerAnswersGitStatusClaim(t *testing.T) {
 // TestRunnerClaimsFromOldServer: an Agora from before 0034 refuses the
 // claim's kinds; the runner claims without them from then on.
 func TestRunnerClaimsFromOldServer(t *testing.T) {
-	s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"Hi.","session_id":"s1"}'`)
+	s := newSetup(t, cli.Claude, `echo '{"type":"result","is_error":false,"result":"Hi.","session_id":"s1"}'`)
 	s.f.legacyClaim = true
 	if fin := s.runOne(t, sampleRun()); fin["status"] != "done" {
 		t.Fatalf("finish %v", fin)

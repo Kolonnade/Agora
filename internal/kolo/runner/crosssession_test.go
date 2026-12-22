@@ -12,6 +12,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 // Cross-session messaging (0059): a hosted run must not reach the person's
@@ -30,20 +33,20 @@ var sessionEnviron = []string{
 
 func TestCleanEnvDropsSessionVars(t *testing.T) {
 	keep := map[string][]string{
-		Claude:   {"ANTHROPIC_API_KEY=a", "ANTHROPIC_BASE_URL=u", "CLAUDE_CODE_OAUTH_TOKEN=c", "CLAUDE_CODE_USE_BEDROCK=1", "CLAUDE_CODE_MAX_OUTPUT_TOKENS=9", "CLAUDE_CONFIG_DIR=/c"},
-		Codex:    {"OPENAI_API_KEY=o", "CODEX_HOME=/x"},
-		OpenCode: {"ANTHROPIC_API_KEY=a", "OPENAI_API_KEY=o", "OPENCODE_CONFIG=/oc"},
+		cli.Claude:   {"ANTHROPIC_API_KEY=a", "ANTHROPIC_BASE_URL=u", "CLAUDE_CODE_OAUTH_TOKEN=c", "CLAUDE_CODE_USE_BEDROCK=1", "CLAUDE_CODE_MAX_OUTPUT_TOKENS=9", "CLAUDE_CONFIG_DIR=/c"},
+		cli.Codex:    {"OPENAI_API_KEY=o", "CODEX_HOME=/x"},
+		cli.OpenCode: {"ANTHROPIC_API_KEY=a", "OPENAI_API_KEY=o", "OPENCODE_CONFIG=/oc"},
 	}
 	var named []string
 	for _, kv := range sessionEnviron {
 		k, _, _ := strings.Cut(kv, "=")
 		named = append(named, k)
 	}
-	for _, rt := range AllRuntimes {
+	for _, rt := range cli.AllRuntimes {
 		// Even named by --env, --pass-env (full access) and --agent-env.
-		got := CleanEnv(sessionEnviron, EnvOptions{Runtime: rt, Extra: named, Pass: named, Full: true, Agent: named})
+		got := CleanEnv(sessionEnviron, confine.EnvOptions{Runtime: rt, Extra: named, Pass: named, Full: true, Agent: named})
 		for _, kv := range got {
-			if k, _, _ := strings.Cut(kv, "="); SessionVar(k) {
+			if k, _, _ := strings.Cut(kv, "="); confine.SessionVar(k) {
 				t.Errorf("%s: passes %s", rt, kv)
 			}
 		}
@@ -56,7 +59,7 @@ func TestCleanEnvDropsSessionVars(t *testing.T) {
 	want := []string{"CLAUDECODE", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_ENTRYPOINT",
 		"CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_SESSION_ID",
 		"CLAUDE_PID", "CODEX_SESSION_ID", "CODEX_THREAD_ID", "OPENCODE", "OPENCODE_PID", "OPENCODE_SERVER_PASSWORD"}
-	if got := SessionVars(sessionEnviron); !slices.Equal(got, want) {
+	if got := confine.SessionVars(sessionEnviron); !slices.Equal(got, want) {
 		t.Errorf("SessionVars:\n got %q\nwant %q", got, want)
 	}
 	if err := CheckAgentEnv("CLAUDE_CODE_MESSAGING_SOCKET", true); err == nil {
@@ -65,7 +68,7 @@ func TestCleanEnvDropsSessionVars(t *testing.T) {
 }
 
 func TestSessionSocketPaths(t *testing.T) {
-	got := SessionSocketPaths([]string{"TMPDIR=/var/folders/x/T/", "XDG_RUNTIME_DIR=/run/user/1000",
+	got := confine.SessionSocketPaths([]string{"TMPDIR=/var/folders/x/T/", "XDG_RUNTIME_DIR=/run/user/1000",
 		"CLAUDE_CODE_MESSAGING_SOCKET=/tmp/cc-socks-501/9.sock", "CLAUDE_CODE_TMPDIR=relative"})
 	want := []string{"/var/folders/x/T/cc-socks", "/run/user/1000/cc-socks", "/tmp/cc-socks-501/9.sock", "/tmp/cc-socks-501"}
 	if runtime.GOOS == "darwin" {
@@ -82,7 +85,7 @@ func TestSessionSocketPaths(t *testing.T) {
 		}
 	}
 	// A socket outside a cc-socks directory: only the socket, not its folder.
-	if got := SessionSocketPaths([]string{"CLAUDE_CODE_MESSAGING_SOCKET=/tmp/x.sock"}); slices.Contains(got, "/tmp") {
+	if got := confine.SessionSocketPaths([]string{"CLAUDE_CODE_MESSAGING_SOCKET=/tmp/x.sock"}); slices.Contains(got, "/tmp") {
 		t.Errorf("denies all of /tmp: %q", got)
 	}
 }
@@ -120,7 +123,7 @@ func TestBwrapMasksSessionSockets(t *testing.T) {
 	socks := filepath.Join(base, "cc-socks")
 	os.MkdirAll(socks, 0o700)
 	j := testJail(home, filepath.Join(home, "Developer"), base) // the socket folder's parent is writable
-	j.SessionSockets = SessionSocketPaths([]string{"TMPDIR=" + base})
+	j.SessionSockets = confine.SessionSocketPaths([]string{"TMPDIR=" + base})
 	a := j.Bwrap(nil)
 	i := slices.Index(a, socks)
 	if i < 1 || a[i-1] != "--tmpfs" {
@@ -136,8 +139,8 @@ func TestBwrapMasksSessionSockets(t *testing.T) {
 
 func TestClaudeRefusesCrossSession(t *testing.T) {
 	for _, acc := range []string{AccessChat, AccessWorkspace, AccessFull} {
-		j := job(t, Claude, acc, "", "", "")
-		inv, err := Build(Claude, "/bin/claude", j)
+		j := job(t, cli.Claude, acc, "", "", "")
+		inv, err := Build(cli.Claude, "/bin/claude", j)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -165,7 +168,7 @@ func TestSeatbeltBlocksSessionSocket(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("macOS only")
 	}
-	if _, err := OuterSandbox(context.Background()); err != nil {
+	if _, err := confine.OuterSandbox(context.Background()); err != nil {
 		t.Skipf("no Seatbelt here: %v", err)
 	}
 	// Socket paths are limited to 104 bytes: a short folder under /tmp.
@@ -201,7 +204,7 @@ func TestSeatbeltBlocksSessionSocket(t *testing.T) {
 	home, _ := filepath.EvalSymlinks(t.TempDir())
 	for _, proxy := range []int{0, 1} {
 		j := testJail(home, filepath.Join(home, "Developer"), base) // /tmp form; Seatbelt matches /private/tmp
-		j.SessionSockets = SessionSocketPaths([]string{"TMPDIR=" + base})
+		j.SessionSockets = confine.SessionSocketPaths([]string{"TMPDIR=" + base})
 		// With the proxy every Unix socket is closed; the cc-socks rules
 		// must hold either way.
 		j.ProxyPort = proxy
@@ -213,7 +216,7 @@ func TestSeatbeltBlocksSessionSocket(t *testing.T) {
 			{"/usr/bin/nc -U -w1 " + sock + " </dev/null", false},
 			{"ls " + filepath.Dir(sock), false},
 		} {
-			out, err := exec.Command(SandboxExec, "-p", j.Seatbelt(), "/bin/sh", "-c", c.cmd).CombinedOutput()
+			out, err := exec.Command(confine.SandboxExec, "-p", j.Seatbelt(), "/bin/sh", "-c", c.cmd).CombinedOutput()
 			if (err == nil) != c.want {
 				t.Errorf("proxy %d: %q: allowed=%v, want %v (%s)", proxy, c.cmd, err == nil, c.want, strings.TrimSpace(string(out)))
 			}

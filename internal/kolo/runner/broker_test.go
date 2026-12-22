@@ -14,6 +14,9 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
+	"github.com/Kolonnade/Karyatid/redact"
 )
 
 // Credentials that must never reach an agent or the audit log.
@@ -178,7 +181,7 @@ func TestBrokerRunsCommand(t *testing.T) {
 	if !strings.Contains(res.Stdout, "cwd:"+e.ws+"\n") {
 		t.Errorf("cwd: %s", res.Stdout)
 	}
-	if !strings.Contains(res.Stdout, "AWS_PROFILE=readonly") || !strings.Contains(res.Stdout, "BROKER_PASS="+Redacted) {
+	if !strings.Contains(res.Stdout, "AWS_PROFILE=readonly") || !strings.Contains(res.Stdout, "BROKER_PASS="+redact.Redacted) {
 		t.Errorf("env: %s", res.Stdout)
 	}
 	if strings.Contains(res.Stdout, "AGORA_KEY=") || strings.Contains(res.Stdout, TokenEnv) || strings.Contains(res.Stdout, "GITHUB_TOKEN") {
@@ -580,18 +583,18 @@ func TestToolPresets(t *testing.T) {
 		}
 	}
 	for _, kv := range env {
-		if n, _, _ := strings.Cut(kv, "="); SecretName(n) {
+		if n, _, _ := strings.Cut(kv, "="); confine.SecretName(n) {
 			t.Errorf("a preset sets a secret-looking variable: %s", kv)
 		}
 	}
-	hosts := r.netHosts(run, Claude)
+	hosts := r.netHosts(run, cli.Claude)
 	for _, h := range []string{"registry.npmjs.org", "pypi.org", "files.pythonhosted.org", "proxy.golang.org", "formulae.brew.sh"} {
 		if !slices.Contains(hosts, h) {
 			t.Errorf("hosts have no %s: %v", h, hosts)
 		}
 	}
 	ws := &Workspace{Dir: scratch, Scratch: scratch}
-	j := r.jail(Claude, ws, "/tmp/state", "")
+	j := r.jail(cli.Claude, ws, "/tmp/state", "")
 	r.presetJail(run, j, scratch)
 	if slices.Contains(j.RW, home+"/.npm") || !slices.Contains(j.RO, home+"/.npm") || slices.Contains(j.RW, home+"/go/pkg/mod") {
 		t.Errorf("shared caches still writable: RW %v", j.RW)
@@ -601,7 +604,7 @@ func TestToolPresets(t *testing.T) {
 	}
 	// Chat runs have no shell: no presets.
 	run.Agent.Access = AccessChat
-	if len(r.presetEnv(run, scratch)) != 0 || slices.Contains(r.netHosts(run, Claude), "pypi.org") {
+	if len(r.presetEnv(run, scratch)) != 0 || slices.Contains(r.netHosts(run, cli.Claude), "pypi.org") {
 		t.Error("presets for a chat run")
 	}
 }
@@ -615,7 +618,7 @@ func TestSeatbeltBroker(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("macOS only")
 	}
-	if _, err := OuterSandbox(context.Background()); err != nil {
+	if _, err := confine.OuterSandbox(context.Background()); err != nil {
 		t.Skipf("no Seatbelt here: %v", err)
 	}
 	e := newBrokerEnv(t)
@@ -630,9 +633,9 @@ func TestSeatbeltBroker(t *testing.T) {
 	for _, shared := range []bool{true, false} {
 		ws := e.r.workspace(run, scratch, filepath.Join(scratch, "outbox"))
 		if !shared {
-			ws = &Workspace{Dir: scratch, Scratch: scratch, Deny: DenyPatterns(scratch, e.home, DefaultWorkspaceDeny)}
+			ws = &Workspace{Dir: scratch, Scratch: scratch, Deny: confine.DenyPatterns(scratch, e.home, confine.DefaultWorkspaceDeny())}
 		}
-		j := e.r.jail(Claude, ws, filepath.Join(e.dir, ".runs", "x"), "")
+		j := e.r.jail(cli.Claude, ws, filepath.Join(e.dir, ".runs", "x"), "")
 		e.r.presetJail(run, j, ws.Scratch)
 		e.r.brokerJail(j, ws)
 		ln, _ := net.Listen("tcp", "127.0.0.1:0")
@@ -669,7 +672,7 @@ func TestSeatbeltBroker(t *testing.T) {
 			cases = append(cases, c{"echo k > " + scratch + "/other.pem", false})
 		}
 		for _, c := range cases {
-			cmd := exec.Command(SandboxExec, "-p", j.Seatbelt(), "/bin/sh", "-c", c.cmd)
+			cmd := exec.Command(confine.SandboxExec, "-p", j.Seatbelt(), "/bin/sh", "-c", c.cmd)
 			cmd.Dir = e.home
 			out, err := cmd.CombinedOutput()
 			if (err == nil) != c.want {
@@ -681,7 +684,7 @@ func TestSeatbeltBroker(t *testing.T) {
 	// open to Seatbelt's (allow default); Hide closes its .broker.
 	outside, _ := filepath.EvalSymlinks(t.TempDir())
 	writeFiles(t, outside, map[string]string{".broker/audit.jsonl": "{}\n", "other.txt": "x"})
-	j := &Jail{Home: e.home, Hide: []string{filepath.Join(outside, ".broker")}}
+	j := &confine.Jail{Home: e.home, Hide: []string{filepath.Join(outside, ".broker")}}
 	for _, c := range []struct {
 		cmd  string
 		want bool
@@ -691,7 +694,7 @@ func TestSeatbeltBroker(t *testing.T) {
 		{"echo x >> " + outside + "/.broker/audit.jsonl", false},
 		{"mv " + outside + "/.broker " + outside + "/b2", false},
 	} {
-		out, err := exec.Command(SandboxExec, "-p", j.Seatbelt(), "/bin/sh", "-c", c.cmd).CombinedOutput()
+		out, err := exec.Command(confine.SandboxExec, "-p", j.Seatbelt(), "/bin/sh", "-c", c.cmd).CombinedOutput()
 		if (err == nil) != c.want {
 			t.Errorf("%q: allowed=%v, want %v (%s)", c.cmd, err == nil, c.want, strings.TrimSpace(string(out)))
 		}
@@ -709,7 +712,7 @@ func TestBwrapBrokerArgs(t *testing.T) {
 	e.approve(t)
 	outside := t.TempDir()
 	os.MkdirAll(filepath.Join(outside, ".broker"), 0o700)
-	j := &Jail{Home: e.home, RW: []string{e.ws}, ReadOnly: []string{filepath.Join(e.repo, ".agora"), filepath.Join(e.repo, "scripts", "hello.sh")},
+	j := &confine.Jail{Home: e.home, RW: []string{e.ws}, ReadOnly: []string{filepath.Join(e.repo, ".agora"), filepath.Join(e.repo, "scripts", "hello.sh")},
 		Hide: []string{filepath.Join(e.dir, ".broker"), filepath.Join(outside, ".broker")}}
 	a := strings.Join(j.Bwrap(nil), " ")
 	for _, want := range []string{"--ro-bind " + filepath.Join(e.repo, ".agora") + " " + filepath.Join(e.repo, ".agora"),

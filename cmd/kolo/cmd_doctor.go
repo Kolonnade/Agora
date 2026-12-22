@@ -23,6 +23,8 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/config"
 	"github.com/Kolonnade/Agora/internal/kolo/daemon"
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
 	"github.com/Kolonnade/Klimax/update"
 )
 
@@ -434,7 +436,7 @@ func (d *doctorRun) checkRunner(f *flags) []runner.ParentStatus {
 		d.checkBelfry(subj, active.Flags)
 	}
 	var clis []string
-	for _, c := range runner.AllRuntimes {
+	for _, c := range cli.AllRuntimes {
 		if p, err := doctorEnv.lookPath(c); err == nil {
 			clis = append(clis, c+" ("+p+")")
 		}
@@ -916,9 +918,9 @@ func (d *doctorRun) checkRepos(f *flags, given []string) {
 		x := d.repos[remote]
 		dir := ""
 		if p, ok := g.RepoPaths[remote]; ok {
-			dir = runner.ExpandHome(p, d.home)
+			dir = confine.ExpandHome(p, d.home)
 		} else if ws != "" {
-			if found := gitstatus.Find([]string{runner.ExpandHome(ws, d.home)}, remote, 3, time.Second); len(found) > 0 {
+			if found := gitstatus.Find([]string{confine.ExpandHome(ws, d.home)}, remote, 3, time.Second); len(found) > 0 {
 				dir = found[0]
 			}
 		}

@@ -14,6 +14,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/kolo/config"
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 // A room's git repository and its members' git status (0034).
@@ -29,7 +30,7 @@ func parseRepoPath(kv, home, flag string) (string, string, error) {
 	if err != nil {
 		return "", "", usagef("%s: %v", flag, err)
 	}
-	dir, err := filepath.Abs(runner.ExpandHome(strings.TrimSpace(d), home))
+	dir, err := filepath.Abs(confine.ExpandHome(strings.TrimSpace(d), home))
 	if err != nil {
 		return "", "", err
 	}

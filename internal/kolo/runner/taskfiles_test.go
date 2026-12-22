@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 const (
@@ -318,7 +320,7 @@ func TestSweepTaskFiles(t *testing.T) {
 // session empties it, and the run that leaves the task done removes it.
 // A run that isn't a task's still gets a fresh folder, deleted after.
 func TestRunnerTaskFiles(t *testing.T) {
-	s := newSetup(t, Claude, `printf '%s' "$AGORA_FILES_DIR" > "$(dirname "$0")/files-dir"
+	s := newSetup(t, cli.Claude, `printf '%s' "$AGORA_FILES_DIR" > "$(dirname "$0")/files-dir"
 ls "$AGORA_FILES_DIR" > "$(dirname "$0")/files-ls"
 echo '{"type":"result","is_error":false,"result":"ok","session_id":"sess-1"}'`)
 	s.f.addFile(client.Asset{ID: "3f2a9c1e-aaaa", Filename: "logo.png", ContentType: "image/png", Kind: "image", Status: "ready"},
@@ -403,7 +405,7 @@ func TestRunnerTaskFilesCleanup(t *testing.T) {
 		"gone":      nil,
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
+			s := newSetup(t, cli.Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
 			s.f.taskState = map[string]map[string]any{}
 			if st != nil {
 				s.f.taskState[taskA] = st
@@ -419,7 +421,7 @@ func TestRunnerTaskFilesCleanup(t *testing.T) {
 	// A task still in progress in the same room and team keeps its folder,
 	// and the index remembers the task's team.
 	{
-		s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
+		s := newSetup(t, cli.Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
 		s.f.taskState = map[string]map[string]any{taskA: {"status": "claimed", "room_id": "r1", "team_id": "team-1"}}
 		r := sampleRun()
 		r.TaskID = taskA
@@ -435,7 +437,7 @@ func TestRunnerTaskFilesCleanup(t *testing.T) {
 		}
 	}
 	// An older Agora (no tasks/state): the folder stays for the idle sweep.
-	s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
+	s := newSetup(t, cli.Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
 	r := sampleRun()
 	r.TaskID = taskA
 	r.Task = &TaskInfo{ID: taskA, Title: "T", Status: "claimed"}
@@ -480,7 +482,7 @@ func TestSeatbeltTaskFiles(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("macOS only")
 	}
-	if _, err := OuterSandbox(context.Background()); err != nil {
+	if _, err := confine.OuterSandbox(context.Background()); err != nil {
 		t.Skipf("no Seatbelt here: %v", err)
 	}
 	home, _ := filepath.EvalSymlinks(t.TempDir())
@@ -503,7 +505,7 @@ func TestSeatbeltTaskFiles(t *testing.T) {
 	os.WriteFile(filepath.Join(b.Dir, "theirs.png"), []byte("x"), 0o600)
 
 	ws := r.workspace(&Run{}, mine, filepath.Join(mine, "outbox"))
-	j := r.jail(Claude, ws, filepath.Join(runnerDir, ".runs", "run-1"), "")
+	j := r.jail(cli.Claude, ws, filepath.Join(runnerDir, ".runs", "run-1"), "")
 	ln, _ := net.Listen("tcp", "127.0.0.1:0")
 	defer ln.Close()
 	j.ProxyPort = 1
@@ -519,7 +521,7 @@ func TestSeatbeltTaskFiles(t *testing.T) {
 		{"echo x > " + filepath.Join(b.Dir, "planted.txt"), false},
 		{"echo '{}' > " + index, false},
 	} {
-		out, err := exec.Command(SandboxExec, "-p", j.Seatbelt(), "/bin/sh", "-c", c.cmd).CombinedOutput()
+		out, err := exec.Command(confine.SandboxExec, "-p", j.Seatbelt(), "/bin/sh", "-c", c.cmd).CombinedOutput()
 		if (err == nil) != c.want {
 			t.Errorf("%q: allowed=%v, want %v (%s)", c.cmd, err == nil, c.want, strings.TrimSpace(string(out)))
 		}

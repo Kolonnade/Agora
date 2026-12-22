@@ -15,6 +15,8 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
 	"github.com/Kolonnade/Agora/internal/kolo/runner/runtime"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 // hostEnv, set to 1, makes the test binary run `kolo runtime-host`.
@@ -46,7 +48,7 @@ func shortDir(t *testing.T) string {
 
 func testManager(t *testing.T, inProcess bool) *Manager {
 	m := &Manager{Dir: filepath.Join(shortDir(t), "hosts"), InProcess: inProcess,
-		Adapters: map[string]string{runner.Claude: runtime.Fake}, Bins: map[string]string{runner.Claude: os.Args[0]}, Logf: t.Logf}
+		Adapters: map[string]string{cli.Claude: runtime.Fake}, Bins: map[string]string{cli.Claude: os.Args[0]}, Logf: t.Logf}
 	if !inProcess {
 		m.Exe, m.Args, m.Env = os.Args[0], []string{}, []string{hostEnv + "=1"}
 	}
@@ -57,7 +59,7 @@ func testSpec(t *testing.T, key string) runner.LiveSpec {
 	work := t.TempDir()
 	state := filepath.Join(work, ".state")
 	os.MkdirAll(state, 0o700)
-	return runner.LiveSpec{Key: key, Name: "@elliot in #studio (queue)", Runtime: runner.Claude, Home: work, WorkDir: work, Scratch: work, StateDir: state,
+	return runner.LiveSpec{Key: key, Name: "@elliot in #studio (queue)", Runtime: cli.Claude, Home: work, WorkDir: work, Scratch: work, StateDir: state,
 		Access: runner.AccessWorkspace, System: "Your codename is Marigold.", MCPSecret: "kolo_live_test",
 		Env: []string{"PATH=/usr/bin:/bin", "HOME=" + work}}
 }
@@ -133,7 +135,7 @@ func TestHostLifecycle(t *testing.T) {
 			if mode == "process" && (h.Pid() == 0 || h.Pid() == os.Getpid()) {
 				t.Errorf("host pid %d: not its own process", h.Pid())
 			}
-			if !m.Supports(runner.Claude) || m.Supports("nope") {
+			if !m.Supports(cli.Claude) || m.Supports("nope") {
 				t.Error("Supports")
 			}
 			sid := h.SessionID()
@@ -365,5 +367,44 @@ func TestHostStoppedRuntime(t *testing.T) {
 	view, _ := os.ReadFile(m.ViewPath(spec.Key))
 	if !strings.Contains(string(view), "⚠ the CLI (pid "+strconv.Itoa(cli)+") was stopped (state T") {
 		t.Errorf("view lacks the stop:\n%s", view)
+	}
+}
+
+// The host's view shows neither a turn's nor the model's Agora keys (0200).
+func TestHostViewRedactsAgoraKeys(t *testing.T) {
+	const key = "agora_AbCdEfGh0123456789"
+	var out strings.Builder
+	h := &Host{Out: &out}
+	h.viewEvent(runner.LiveEvent{Kind: runner.LiveText, Text: "it is " + key})
+	h.viewEvent(runner.LiveEvent{Kind: runner.LiveTurnEnd, Status: "failed", Err: "bad " + key})
+	if strings.Contains(out.String(), key) || strings.Count(out.String(), "[redacted]") != 2 {
+		t.Errorf("view: %s", out.String())
+	}
+}
+
+// A runner that started before an update sends a sandbox without what this
+// host's policy needs: the host adds kolo's own folder (0200).
+func TestHostClosesKoloFolder(t *testing.T) {
+	old := confine.SandboxExec
+	dir := t.TempDir()
+	prof := filepath.Join(dir, "profile")
+	confine.SandboxExec = filepath.Join(dir, "sandbox-exec")
+	t.Cleanup(func() { confine.SandboxExec = old })
+	if err := os.WriteFile(confine.SandboxExec, []byte("#!/bin/sh\nprintf '%s' \"$2\" > '"+prof+"'; shift 2; exec \"$@\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	m := testManager(t, true)
+	spec := testSpec(t, "ag1/queue:r1")
+	spec.Sandbox = &confine.Sandbox{Mech: "seatbelt", Runtime: cli.Claude, Home: spec.Home, Hosts: []string{"*"}, Prebuilt: &confine.Jail{Home: spec.Home}}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	h, err := m.Open(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Stop(ctx)
+	b, _ := os.ReadFile(prof)
+	if want := `(deny file-read* file-write* (subpath "` + filepath.Join(spec.Home, ".config/kolo") + `"))`; !strings.Contains(string(b), want) {
+		t.Errorf("profile lacks %s:\n%s", want, b)
 	}
 }

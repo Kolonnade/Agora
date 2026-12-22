@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Karyatid/cli"
 )
 
 // leadWake is a lead's queue wake (0153, 0177): no task, no thread, its
@@ -22,7 +23,7 @@ func leadWake(runID, board string) *Run {
 // A lead's queue wake starts a fresh session every time, with the board
 // in its prompt (0177), and leaves the lead's room session alone.
 func TestRunnerLeadWakeFresh(t *testing.T) {
-	s := newSetup(t, Claude, `n=$(cat "$(dirname "$0")/n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$(dirname "$0")/n"
+	s := newSetup(t, cli.Claude, `n=$(cat "$(dirname "$0")/n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$(dirname "$0")/n"
 echo '{"type":"result","is_error":false,"result":"NO_REPLY","session_id":"sess-'$n'"}'`)
 	args := func() string {
 		b, _ := os.ReadFile(s.argsF)
@@ -69,7 +70,7 @@ echo '{"type":"result","is_error":false,"result":"NO_REPLY","session_id":"sess-'
 		t.Fatalf("the lead's room conversation resumed %q, want its room session sess-1", got)
 	}
 	st, _ := LoadState(filepath.Join(s.dir, "state.json"))
-	if room, _ := st.Get("ag1", "r1", Claude); room.Turns != 2 {
+	if room, _ := st.Get("ag1", "r1", cli.Claude); room.Turns != 2 {
 		t.Fatalf("room session %+v", room)
 	}
 }

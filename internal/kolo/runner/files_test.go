@@ -19,6 +19,8 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 func TestSafeFileName(t *testing.T) {
@@ -365,7 +367,7 @@ func TestLocalMCPFetchFile(t *testing.T) {
 // the run's files folder, edits a copy into the outbox, and checks that
 // the folder is gone afterwards.
 func TestRunnerFilesFolder(t *testing.T) {
-	s := newSetup(t, Claude, `printf '%s' "$AGORA_FILES_DIR" > "$(dirname "$0")/files-dir"
+	s := newSetup(t, cli.Claude, `printf '%s' "$AGORA_FILES_DIR" > "$(dirname "$0")/files-dir"
 ls -l "$AGORA_FILES_DIR" > "$(dirname "$0")/files-ls"
 mkdir -p outbox && sed 's/ORIGINAL/CROPPED/' "$AGORA_FILES_DIR"/3f2a9c1e-logo.png > outbox/logo-square.png
 echo '{"type":"result","is_error":false,"result":"Cropped.","session_id":"s"}'`)
@@ -438,14 +440,14 @@ func TestRunnerFilesFolderRemoved(t *testing.T) {
 		}
 	}
 	t.Run("failure", func(t *testing.T) {
-		s := newSetup(t, Claude, record+`echo boom >&2; exit 1`)
+		s := newSetup(t, cli.Claude, record+`echo boom >&2; exit 1`)
 		if fin := s.runOne(t, sampleRun()); fin["status"] != "failed" {
 			t.Fatalf("finish %v", fin)
 		}
 		check(t, s)
 	})
 	t.Run("timeout", func(t *testing.T) {
-		s := newSetup(t, Claude, record+`sleep 30`)
+		s := newSetup(t, cli.Claude, record+`sleep 30`)
 		s.r.Timeout = 500 * time.Millisecond
 		if fin := s.runOne(t, sampleRun()); fin["status"] != "failed" {
 			t.Fatalf("finish %v", fin)
@@ -453,7 +455,7 @@ func TestRunnerFilesFolderRemoved(t *testing.T) {
 		check(t, s)
 	})
 	t.Run("cancel", func(t *testing.T) {
-		s := newSetup(t, Claude, record+`sleep 30`)
+		s := newSetup(t, cli.Claude, record+`sleep 30`)
 		s.f.queue(sampleRun())
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
@@ -475,7 +477,7 @@ func TestRunnerFilesFolderRemoved(t *testing.T) {
 		check(t, s)
 	})
 	t.Run("runner stops", func(t *testing.T) {
-		s := newSetup(t, Claude, record+`sleep 30`)
+		s := newSetup(t, cli.Claude, record+`sleep 30`)
 		s.f.queue(sampleRun())
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
@@ -522,7 +524,7 @@ func TestSeatbeltFilesFolder(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("macOS only")
 	}
-	if _, err := OuterSandbox(context.Background()); err != nil {
+	if _, err := confine.OuterSandbox(context.Background()); err != nil {
 		t.Skipf("no Seatbelt here: %v", err)
 	}
 	home, _ := filepath.EvalSymlinks(t.TempDir())
@@ -545,7 +547,7 @@ func TestSeatbeltFilesFolder(t *testing.T) {
 
 	r := &Runner{Dir: runnerDir, Home: home}
 	ws := r.workspace(&Run{}, mine, filepath.Join(mine, "outbox"))
-	j := r.jail(Claude, ws, filepath.Join(runnerDir, ".runs", "run-1"), "")
+	j := r.jail(cli.Claude, ws, filepath.Join(runnerDir, ".runs", "run-1"), "")
 	ln, _ := net.Listen("tcp", "127.0.0.1:0")
 	defer ln.Close()
 	go func() {
@@ -570,7 +572,7 @@ func TestSeatbeltFilesFolder(t *testing.T) {
 		{"echo x > " + filepath.Join(b.Dir, "planted.txt"), false},
 		{"/usr/bin/nc -z -w 2 127.0.0.1 " + itoa(ln.Addr().(*net.TCPAddr).Port), true},
 	} {
-		cmd := exec.Command(SandboxExec, "-p", j.Seatbelt(), "/bin/sh", "-c", c.cmd)
+		cmd := exec.Command(confine.SandboxExec, "-p", j.Seatbelt(), "/bin/sh", "-c", c.cmd)
 		out, err := cmd.CombinedOutput()
 		if (err == nil) != c.want {
 			t.Errorf("%q: allowed=%v, want %v (%s)", c.cmd, err == nil, c.want, strings.TrimSpace(string(out)))

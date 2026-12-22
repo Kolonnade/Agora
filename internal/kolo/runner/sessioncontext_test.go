@@ -5,13 +5,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Kolonnade/Karyatid/cli"
 )
 
 // TestRunnerSessionContext (0160): a session is resumed only while the
 // context its last run ended with is under SessionContext; the size is
 // measured from Claude's last model call and never sent to the server.
 func TestRunnerSessionContext(t *testing.T) {
-	s := newSetup(t, Claude, `ctx=$(cat "$(dirname "$0")/ctx" 2>/dev/null || echo 1000)
+	s := newSetup(t, cli.Claude, `ctx=$(cat "$(dirname "$0")/ctx" 2>/dev/null || echo 1000)
 echo '{"type":"assistant","message":{"id":"m1","model":"claude-opus-5-5","content":[{"type":"text","text":"x"}],"usage":{"input_tokens":5,"cache_read_input_tokens":1000,"cache_creation_input_tokens":0,"output_tokens":10}}}'
 echo '{"type":"assistant","message":{"id":"m2","model":"claude-opus-5-5","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":10,"cache_read_input_tokens":'$ctx',"cache_creation_input_tokens":90,"output_tokens":100}}}'
 echo '{"type":"result","is_error":false,"result":"ok","session_id":"sess-c"}'`)
@@ -19,7 +21,7 @@ echo '{"type":"result","is_error":false,"result":"ok","session_id":"sess-c"}'`)
 	setCtx := func(n string) { os.WriteFile(filepath.Join(s.bin, "ctx"), []byte(n), 0o644) }
 	get := func() Session {
 		st, _ := LoadState(filepath.Join(s.dir, "state.json"))
-		ss, _ := st.Get("ag1", "r1", Claude)
+		ss, _ := st.Get("ag1", "r1", cli.Claude)
 		return ss
 	}
 	resumed := func() bool {

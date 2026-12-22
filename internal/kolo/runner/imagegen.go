@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Kolonnade/Karyatid/redact"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -641,7 +642,7 @@ func imageConfig(size string) (map[string]string, error) {
 // a message.
 func redactKey(msg, key string) string {
 	if key != "" {
-		msg = strings.ReplaceAll(msg, key, Redacted)
+		msg = strings.ReplaceAll(msg, key, redact.Redacted)
 	}
 	msg, _ = Redact(msg)
 	return msg

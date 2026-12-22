@@ -11,17 +11,9 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Karyatid/guard"
+	"github.com/Kolonnade/Karyatid/usage"
 )
-
-// Runtime names.
-const (
-	Claude   = "claude"
-	Codex    = "codex"
-	OpenCode = "opencode"
-)
-
-// AllRuntimes is every runtime the runner knows, in a stable order.
-var AllRuntimes = []string{Claude, Codex, OpenCode}
 
 // Access levels.
 const (
@@ -164,19 +156,19 @@ type Run struct {
 	toolProfile string            // the Agora tool profile its MCP serves (0117)
 	// untrusted is set once the run has read a connected MCP server's
 	// results (0138): from then on its network and outward tools narrow.
-	untrusted   int32         // atomic
-	repoDir     string        // the agent's checkout of Repo ("" when none was found)
-	startDir    string        // where the CLI starts when not the workspace: the room's project folder (0128), or the agent's worktree of repoDir (0098, 0116)
-	projectDir  string        // the room's project folder, when the run works there (0128)
-	projectNote string        // why the room's project folder was not used ("" when it was, or there is none)
-	worktree    string        // the task's worktree, for a pipeline coder ("" otherwise)
-	wtNote      string        // why a pipeline coder has no worktree ("" when it has one)
-	wtStart     string        // how a moved task's worktree was made here, for the coder ("" when not moved)
-	live        *liveness     // when the run last showed progress (0064)
-	budget      time.Duration // the time the agent is told it has (0064)
-	envNote     string        // the "Your environment" section (0067; "" for none)
-	usage       *Usage        // what the run used, sent with its finish (0097)
-	steps       *stepSender   // live step batching and fast stop (0101)
+	untrusted   int32           // atomic
+	repoDir     string          // the agent's checkout of Repo ("" when none was found)
+	startDir    string          // where the CLI starts when not the workspace: the room's project folder (0128), or the agent's worktree of repoDir (0098, 0116)
+	projectDir  string          // the room's project folder, when the run works there (0128)
+	projectNote string          // why the room's project folder was not used ("" when it was, or there is none)
+	worktree    string          // the task's worktree, for a pipeline coder ("" otherwise)
+	wtNote      string          // why a pipeline coder has no worktree ("" when it has one)
+	wtStart     string          // how a moved task's worktree was made here, for the coder ("" when not moved)
+	live        *guard.Liveness // when the run last showed progress (0064)
+	budget      time.Duration   // the time the agent is told it has (0064)
+	envNote     string          // the "Your environment" section (0067; "" for none)
+	usage       *usage.Usage    // what the run used, sent with its finish (0097)
+	steps       *stepSender     // live step batching and fast stop (0101)
 	// curTask is the task the run works now: its own, until it claims the
 	// next one of its queue (0175). Set by the local MCP when a claim_task
 	// succeeds.

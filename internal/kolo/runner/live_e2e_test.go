@@ -18,6 +18,8 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
 	"github.com/Kolonnade/Agora/internal/kolo/runner/runtime"
 	"github.com/Kolonnade/Agora/internal/kolo/runtimehost"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/detect"
 )
 
 // The live runtime tests (0173, 0181) run the whole path: kolo runner
@@ -82,7 +84,7 @@ func newLiveSetup(t *testing.T, adapter string, tune func(r *runner.Runner)) *li
 	}
 	t.Cleanup(func() { os.RemoveAll(hosts) })
 	m := &runtimehost.Manager{Dir: filepath.Join(hosts, "h"), Exe: os.Args[0], Args: []string{}, Env: []string{liveHostEnv + "=1"},
-		Adapters: map[string]string{runner.Claude: adapter}, Bins: map[string]string{runner.Claude: os.Args[0]}}
+		Adapters: map[string]string{cli.Claude: adapter}, Bins: map[string]string{cli.Claude: os.Args[0]}}
 	s := &liveSetup{a: a, m: m, logs: &strings.Builder{}, mu: &sync.Mutex{}}
 	dir, _ := filepath.EvalSymlinks(t.TempDir())
 	fakeState := filepath.Join(dir, "fake-state")
@@ -94,7 +96,7 @@ func newLiveSetup(t *testing.T, adapter string, tune func(r *runner.Runner)) *li
 	m.Logf = logf
 	s.r = &runner.Runner{
 		Client: client.New(a.URL(), runner.RunnerKeyForTest), Name: "test", Hostname: "host", Dir: filepath.Join(dir, "runner"), Version: "test",
-		Detector:     &runner.Detector{Bins: map[string]string{runner.Claude: exe}, Only: []string{runner.Claude}, Home: home},
+		Detector:     &detect.Detector{Bins: map[string]string{cli.Claude: exe}, Only: []string{cli.Claude}, Home: home},
 		Environ:      []string{"HOME=" + home, "PATH=/usr/bin:/bin", runtime.FakeStateEnv + "=" + fakeState},
 		ExtraEnv:     []string{runtime.FakeStateEnv},
 		Timeout:      30 * time.Second,
@@ -246,7 +248,7 @@ func TestLiveReviewLandsInSameProcess(t *testing.T) {
 	if u2["turns"] != float64(1) || u2["cache_read_tokens"] != float64(50) || u2["input_tokens"].(float64) >= u1["input_tokens"].(float64)+100 {
 		t.Errorf("run 2's usage is not its own turn's: %v (run 1: %v)", u2, u1)
 	}
-	sess, ok := runner.SavedSession(s.r, "ag1", "queue:r1", runner.Claude)
+	sess, ok := runner.SavedSession(s.r, "ag1", "queue:r1", cli.Claude)
 	if !ok || sess.Turns != 2 || sess.Task != taskA {
 		t.Errorf("saved session %+v", sess)
 	}

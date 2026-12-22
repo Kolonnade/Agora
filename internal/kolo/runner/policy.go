@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+
+	"github.com/Kolonnade/Karyatid/cli"
 )
 
 // Policy is what the runner's owner allows beyond the agents' settings.
@@ -74,7 +76,7 @@ func (p Policy) Decide(r *Run) []string {
 			notes = append(notes, fmt.Sprintf("WARNING: @%s has full access but %s, not its owner, woke it: running with workspace access instead (--no-full-from-others=false allows full)", r.Agent.Handle, r.Requester()))
 		}
 	}
-	if access == AccessWorkspace && r.Agent.Runtime == OpenCode && !p.UnsandboxedShell && !p.Outer {
+	if access == AccessWorkspace && r.Agent.Runtime == cli.OpenCode && !p.UnsandboxedShell && !p.Outer {
 		access = AccessChat
 		notes = append(notes, fmt.Sprintf("@%s: OpenCode has no sandbox, so workspace access runs as chat (no shell); start the runner with --unsandboxed-shell to allow shell commands", r.Agent.Handle))
 	}

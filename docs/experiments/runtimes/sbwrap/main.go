@@ -1,13 +1,13 @@
 // Command sbwrap runs a command the way kolo's runner confines a run on
-// macOS: inside kolo's Seatbelt profile (runner.Jail.Seatbelt), with the
-// network limited to kolo's allow-list proxy (runner.Proxy) and kolo's
+// macOS: inside kolo's Seatbelt profile (confine.Jail.Seatbelt, with kolo's
+// own paths from runner.NewJail), with the
+// network limited to kolo's allow-list proxy (confine.Proxy) and kolo's
 // environment scrub (runner.CleanEnv). It is an experiment helper (0168),
 // not product code.
 //
-// It uses kolo's own pieces: runner.CLIState, Toolchains, ProviderHosts and
-// WriteProtected, exported for the runtime adapters in 0169 (0168 had to
-// copy them). runner.Sandbox does all of this in one call; sbwrap keeps
-// its flags so the 0168 scripts still run.
+// It uses the pieces kolo uses: Karyatid's confine (0200) with Agora's names
+// from package runner. confine.Sandbox does all of this in one call; sbwrap
+// keeps its flags so the 0168 scripts still run.
 //
 //	sbwrap -rt claude -work DIR -state DIR [-codex-home DIR] [-allow host] [-profile-out F] -- CMD ARGS...
 //
@@ -29,6 +29,8 @@ import (
 	"syscall"
 
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 type list []string
@@ -37,7 +39,7 @@ func (l *list) String() string     { return strings.Join(*l, ",") }
 func (l *list) Set(v string) error { *l = append(*l, v); return nil }
 
 func main() {
-	rt := flag.String("rt", runner.Claude, "runtime: claude, codex or opencode")
+	rt := flag.String("rt", cli.Claude, "runtime: claude, codex or opencode")
 	work := flag.String("work", "", "the run's working folder (read and write)")
 	state := flag.String("state", "", "the run's private state folder (read and write)")
 	codexHome := flag.String("codex-home", "", "Codex: the user's CODEX_HOME (default ~/.codex)")
@@ -62,20 +64,20 @@ func main() {
 	}
 	os.MkdirAll(*state, 0o700)
 
-	cRW, cRO, _, patterns := runner.CLIState(*rt, home, *codexHome)
-	tro, trw := runner.Toolchains(home)
-	j := &runner.Jail{Home: home, RWPatterns: patterns,
-		Deny:           runner.DenyPatterns(*work, home, runner.DefaultWorkspaceDeny),
-		NoWrite:        runner.DenyPatterns(*work, home, runner.WriteProtected()),
-		SessionSockets: runner.SessionSocketPaths(os.Environ())}
+	cRW, cRO, _, patterns := confine.CLIState(*rt, home, *codexHome)
+	tro, trw := confine.Toolchains(home)
+	j := runner.NewJail(confine.Jail{Home: home, RWPatterns: patterns,
+		Deny:           confine.DenyPatterns(*work, home, confine.DefaultWorkspaceDeny()),
+		NoWrite:        confine.DenyPatterns(*work, home, runner.WriteProtected()),
+		SessionSockets: confine.SessionSocketPaths(os.Environ())})
 	j.RO = append(append(j.RO, cRO...), tro...)
 	j.RW = append(append(append(append(j.RW, trw...), cRW...), rw...), *work, *state)
-	if *rt == runner.Codex && *codexEnvHome != "" && *codexEnvHome != *codexHome {
+	if *rt == cli.Codex && *codexEnvHome != "" && *codexEnvHome != *codexHome {
 		j.RW = append(j.RW, *codexEnvHome)
 	}
-	if *rt == runner.Claude {
+	if *rt == cli.Claude {
 		// keychainFor: Claude Code signs in from the login Keychain.
-		j.ROFiles = append(j.ROFiles, runner.LoginKeychain(home))
+		j.ROFiles = append(j.ROFiles, confine.LoginKeychain(home))
 	}
 	j.UnixSockets = unixSock
 
@@ -83,7 +85,7 @@ func main() {
 	if *keepEnv {
 		cenv = os.Environ()
 	} else {
-		cenv = runner.CleanEnv(os.Environ(), runner.EnvOptions{Runtime: *rt})
+		cenv = runner.CleanEnv(os.Environ(), confine.EnvOptions{Runtime: *rt})
 	}
 	// What kolo adds to a run's environment after the scrub (a runtime's
 	// config, a server password, the MCP token): names listed in
@@ -94,12 +96,12 @@ func main() {
 		}
 	}
 	cenv = append(cenv, env...)
-	if *rt == runner.Codex && *codexEnvHome != "" {
+	if *rt == cli.Codex && *codexEnvHome != "" {
 		cenv = append(cenv, "CODEX_HOME="+*codexEnvHome)
 	}
-	var proxy *runner.Proxy
+	var proxy *confine.Proxy
 	if !*noProxy {
-		proxy = &runner.Proxy{Allow: append(runner.ProviderHosts(*rt), allow...),
+		proxy = &confine.Proxy{Allow: append(confine.ProviderHosts(*rt), allow...),
 			Logf: func(f string, a ...any) { fmt.Fprintf(os.Stderr, "[sbwrap] proxy: "+f+"\n", a...) }}
 		if err := proxy.Start(); err != nil {
 			fmt.Fprintln(os.Stderr, "sbwrap: proxy:", err)
@@ -108,13 +110,13 @@ func main() {
 		defer proxy.Close()
 		j.ProxyPort = proxy.Port()
 		u := proxy.URL()
-		cenv = append(cenv, runner.ProxyEnv(u)...)
+		cenv = append(cenv, confine.ProxyEnv(u)...)
 	}
 	profile := j.Seatbelt()
 	if *profileOut != "" {
 		os.WriteFile(*profileOut, []byte(profile), 0o600)
 	}
-	cmd := exec.Command(runner.SandboxExec, append([]string{"-p", profile}, args...)...)
+	cmd := exec.Command(confine.SandboxExec, append([]string{"-p", profile}, args...)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	cmd.Env = cenv
 	cmd.Dir = *work

@@ -1,12 +1,9 @@
 package runner
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
-	"io"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,51 +13,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
 )
-
-func TestGlobRegex(t *testing.T) {
-	ws := "/Users/b/Developer"
-	deny := newGlobMatcher(DenyPatterns(ws, "/Users/b", append(slices.Clone(DefaultWorkspaceDeny), "AWS/**", "~/Private/**")))
-	for _, p := range []string{
-		ws + "/.env", ws + "/app/.env.local", ws + "/a/b/c/.ENV", ws + "/app/tls/server.pem", ws + "/app/.aws/credentials",
-		ws + "/AWS/Secrets.md", ws + "/AWS/notes/x.txt", ws + "/app/secrets.yaml", ws + "/app/Secrets.md", ws + "/k/id_rsa", ws + "/k/id_ed25519.pub",
-		ws + "/app/credentials.json", "/Users/b/Private/diary.txt", ws + "/app/.env/inner",
-	} {
-		if !deny.Match(p) {
-			t.Errorf("%s should be denied", p)
-		}
-	}
-	for _, p := range []string{ws + "/app/README.md", ws + "/app/environment.go", ws + "/AWSome/x", ws + "/app/main.go", "/Users/b/Developer2/.env", ws + "/app/id_card.png.txt"} {
-		if deny.Match(p) {
-			t.Errorf("%s should be allowed", p)
-		}
-	}
-	// The regex is plain POSIX ERE (what Seatbelt takes): no (?i), no \d.
-	for _, g := range DefaultWorkspaceDeny {
-		re := globRegex(ws + "/" + g)
-		if strings.Contains(re, "(?") || strings.Contains(re, `\d`) {
-			t.Errorf("%s: %s", g, re)
-		}
-		if _, err := regexp.CompilePOSIX(re); err != nil {
-			t.Errorf("%s: %v", g, err)
-		}
-	}
-}
-
-func TestCheckWorkspace(t *testing.T) {
-	home := t.TempDir()
-	home, _ = filepath.EvalSymlinks(home)
-	dev := filepath.Join(home, "Developer")
-	os.MkdirAll(dev, 0o700)
-	if got, err := CheckWorkspace("~/Developer", home); err != nil || got != dev {
-		t.Errorf("%q %v", got, err)
-	}
-	for _, bad := range []string{"~", "/", home, filepath.Dir(home), "~/missing", ""} {
-		if _, err := CheckWorkspace(bad, home); err == nil {
-			t.Errorf("%q accepted", bad)
-		}
-	}
-}
 
 func TestScanWorkspace(t *testing.T) {
 	ws := t.TempDir()
@@ -68,7 +24,7 @@ func TestScanWorkspace(t *testing.T) {
 		os.MkdirAll(filepath.Join(ws, filepath.Dir(p)), 0o700)
 		os.WriteFile(filepath.Join(ws, p), []byte("x"), 0o600)
 	}
-	res := ScanWorkspace(ws, DenyPatterns(ws, "/nohome", DefaultWorkspaceDeny), 6, 1000, time.Second)
+	res := ScanWorkspace(ws, confine.DenyPatterns(ws, "/nohome", confine.DefaultWorkspaceDeny()), 6, 1000, time.Second)
 	rel := func(ps []string) []string {
 		var out []string
 		for _, p := range ps {
@@ -85,14 +41,14 @@ func TestScanWorkspace(t *testing.T) {
 	}
 }
 
-func testJail(home, ws, scratch string) *Jail {
-	return &Jail{
+func testJail(home, ws, scratch string) *confine.Jail {
+	return NewJail(confine.Jail{
 		Home: home, RW: []string{ws, scratch, filepath.Join(home, ".claude")}, RO: []string{filepath.Join(home, ".gitconfig")},
 		RWPatterns: []string{"^" + regexp.QuoteMeta(filepath.Join(home, ".claude.json")) + `\..*$`},
 		ROFiles:    []string{filepath.Join(home, "Library/Keychains/login.keychain-db")},
-		Deny:       DenyPatterns(ws, home, append(slices.Clone(DefaultWorkspaceDeny), "AWS/**")),
-		NoWrite:    DenyPatterns(ws, home, writeProtected),
-	}
+		Deny:       confine.DenyPatterns(ws, home, append(confine.DefaultWorkspaceDeny(), "AWS/**")),
+		NoWrite:    confine.DenyPatterns(ws, home, WriteProtected()),
+	})
 }
 
 func TestSeatbeltProfile(t *testing.T) {
@@ -132,7 +88,7 @@ func TestSeatbeltEnforces(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("macOS only")
 	}
-	if _, err := OuterSandbox(context.Background()); err != nil {
+	if _, err := confine.OuterSandbox(context.Background()); err != nil {
 		t.Skipf("no Seatbelt here: %v", err)
 	}
 	home, _ := filepath.EvalSymlinks(t.TempDir())
@@ -181,7 +137,7 @@ func TestSeatbeltEnforces(t *testing.T) {
 		{"/usr/bin/nc -z -w 2 127.0.0.1 " + itoa(j.ProxyPort), true},
 		{"/usr/bin/nc -z -w 2 1.1.1.1 443", false},
 	} {
-		cmd := exec.Command(SandboxExec, "-p", j.Seatbelt(), "/bin/sh", "-c", c.cmd)
+		cmd := exec.Command(confine.SandboxExec, "-p", j.Seatbelt(), "/bin/sh", "-c", c.cmd)
 		cmd.Dir = home
 		out, err := cmd.CombinedOutput()
 		if (err == nil) != c.want {
@@ -198,7 +154,7 @@ func TestBwrapArgs(t *testing.T) {
 	os.MkdirAll(filepath.Join(ws, "app"), 0o700)
 	os.WriteFile(filepath.Join(ws, "app", ".env"), []byte("S"), 0o600)
 	j := testJail(home, ws, filepath.Join(home, "missing"))
-	denied := ScanDenied(ws, j.Deny, 8, 1000, time.Second)
+	denied := confine.ScanDenied(ws, j.Deny, 8, 1000, time.Second)
 	a := strings.Join(j.Bwrap(denied), " ")
 	for _, want := range []string{"--ro-bind / /", "--tmpfs " + home, "--bind " + ws + " " + ws, "--ro-bind /dev/null " + filepath.Join(ws, "app", ".env")} {
 		if !strings.Contains(a, want) {
@@ -210,68 +166,12 @@ func TestBwrapArgs(t *testing.T) {
 	}
 }
 
-func TestProxy(t *testing.T) {
-	up, _ := net.Listen("tcp", "127.0.0.1:0")
-	defer up.Close()
-	go func() {
-		for {
-			c, err := up.Accept()
-			if err != nil {
-				return
-			}
-			go func() { defer c.Close(); io.Copy(c, c) }()
-		}
-	}()
-	var logs []string
-	p := &Proxy{Allow: []string{"api.anthropic.com", "*.github.com"}, Logf: func(f string, a ...any) { logs = append(logs, f) }}
-	if err := p.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer p.Close()
-	for host, want := range map[string]bool{"api.anthropic.com": true, "x.api.github.com": true, "github.com": true, "evil.com": false, "anthropic.com.evil.com": false, "localhost": true} {
-		if p.Allowed(host) != want {
-			t.Errorf("Allowed(%s) != %v", host, want)
-		}
-	}
-	connect := func(target string) (int, net.Conn) {
-		c, err := net.Dial("tcp", p.ln.Addr().String())
-		if err != nil {
-			t.Fatal(err)
-		}
-		io.WriteString(c, "CONNECT "+target+" HTTP/1.1\r\nHost: "+target+"\r\n\r\n")
-		resp, err := http.ReadResponse(bufio.NewReader(c), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return resp.StatusCode, c
-	}
-	code, c := connect(up.Addr().String())
-	if code != 200 {
-		t.Fatalf("local CONNECT: %d", code)
-	}
-	io.WriteString(c, "ping")
-	buf := make([]byte, 4)
-	c.SetReadDeadline(time.Now().Add(2 * time.Second))
-	if _, err := io.ReadFull(c, buf); err != nil || string(buf) != "ping" {
-		t.Errorf("tunnel: %q %v", buf, err)
-	}
-	c.Close()
-	if code, c := connect("evil.com:443"); code != 403 {
-		t.Errorf("evil.com: %d", code)
-	} else {
-		c.Close()
-	}
-	if b := p.Blocked(); !slices.Equal(b, []string{"evil.com"}) || len(logs) != 1 {
-		t.Errorf("blocked %q logs %q", b, logs)
-	}
-}
-
 func shared(t *testing.T, rt, access string, outer bool) *Job {
 	j := job(t, rt, access, "", "", "")
 	os.MkdirAll(j.StateDir, 0o700)
 	j.Scratch = filepath.Join(j.StateDir, "scratch")
 	j.WorkDir = "/Users/b/Developer"
-	j.Deny = DenyPatterns(j.WorkDir, "/Users/b", DefaultWorkspaceDeny)
+	j.Deny = confine.DenyPatterns(j.WorkDir, "/Users/b", confine.DefaultWorkspaceDeny())
 	j.Outer = outer
 	j.NetHosts = []string{"api.anthropic.com", "github.com"}
 	return j
@@ -279,8 +179,8 @@ func shared(t *testing.T, rt, access string, outer bool) *Job {
 
 func TestBuildWithWorkspace(t *testing.T) {
 	// Claude under the outer sandbox: scratch added, deny rules, no inner sandbox.
-	j := shared(t, Claude, AccessWorkspace, true)
-	inv, _ := Build(Claude, "/bin/claude", j)
+	j := shared(t, cli.Claude, AccessWorkspace, true)
+	inv, _ := Build(cli.Claude, "/bin/claude", j)
 	if inv.Dir != j.WorkDir {
 		t.Errorf("dir %s", inv.Dir)
 	}
@@ -308,8 +208,8 @@ func TestBuildWithWorkspace(t *testing.T) {
 		t.Error("the inner sandbox cannot nest inside the outer one")
 	}
 	// Without the outer sandbox, Claude's own sandbox carries the policy.
-	j = shared(t, Claude, AccessWorkspace, false)
-	inv, _ = Build(Claude, "/bin/claude", j)
+	j = shared(t, cli.Claude, AccessWorkspace, false)
+	inv, _ = Build(cli.Claude, "/bin/claude", j)
 	v, _ = flagValue(inv.Args, "--settings")
 	set.Sandbox = nil
 	json.Unmarshal([]byte(v), &set)
@@ -319,22 +219,22 @@ func TestBuildWithWorkspace(t *testing.T) {
 	}
 
 	// Codex: the outer sandbox replaces Codex's own.
-	j = shared(t, Codex, AccessWorkspace, true)
-	inv, _ = Build(Codex, "/bin/codex", j)
+	j = shared(t, cli.Codex, AccessWorkspace, true)
+	inv, _ = Build(cli.Codex, "/bin/codex", j)
 	if v, _ := flagValue(inv.Args, "-C"); v != j.WorkDir || !slices.Contains(inv.Args, "--dangerously-bypass-approvals-and-sandbox") || slices.Contains(inv.Args, "-s") {
 		t.Errorf("codex outer %q", inv.Args)
 	}
-	j = shared(t, Codex, AccessWorkspace, false)
+	j = shared(t, cli.Codex, AccessWorkspace, false)
 	j.CodexNetwork = true
-	inv, _ = Build(Codex, "/bin/codex", j)
+	inv, _ = Build(cli.Codex, "/bin/codex", j)
 	if prof := codexProfileOf(t, j, inv); !strings.Contains(prof, "\n[sandbox_workspace_write]\nwritable_roots = [\""+j.Scratch+"\"]\nnetwork_access = true\n") ||
 		slices.Contains(inv.Args, "--dangerously-bypass-approvals-and-sandbox") {
 		t.Errorf("codex inner %q %s", inv.Args, prof)
 	}
 
 	// OpenCode: only the scratch directory outside the workspace; denied globs.
-	j = shared(t, OpenCode, AccessWorkspace, true)
-	inv, _ = Build(OpenCode, "/bin/opencode", j)
+	j = shared(t, cli.OpenCode, AccessWorkspace, true)
+	inv, _ = Build(cli.OpenCode, "/bin/opencode", j)
 	var cfg struct {
 		Permission map[string]json.RawMessage `json:"permission"`
 	}
@@ -352,7 +252,7 @@ func TestBuildWithWorkspace(t *testing.T) {
 
 func TestPolicyOuterKeepsOpenCodeShell(t *testing.T) {
 	r := sampleRun()
-	r.Agent.Runtime, r.Agent.Access = OpenCode, AccessWorkspace
+	r.Agent.Runtime, r.Agent.Access = cli.OpenCode, AccessWorkspace
 	if notes := (Policy{Outer: true}).Decide(r); r.access() != AccessWorkspace || len(notes) != 0 {
 		t.Errorf("%s %q", r.access(), notes)
 	}
@@ -361,7 +261,7 @@ func TestPolicyOuterKeepsOpenCodeShell(t *testing.T) {
 func TestPromptWorkspace(t *testing.T) {
 	r := sampleRun()
 	r.ws = &Workspace{Dir: "/Users/b/Developer", Shared: true, Scratch: "/Users/b/.local/share/agora-runner/elliot/studio", Outbox: "/Users/b/.local/share/agora-runner/elliot/studio/outbox",
-		Deny: DenyPatterns("/Users/b/Developer", "/Users/b", []string{"**/.env*", "~/Developer/AWS/**"})}
+		Deny: confine.DenyPatterns("/Users/b/Developer", "/Users/b", []string{"**/.env*", "~/Developer/AWS/**"})}
 	p := BuildPrompt(r, 0)
 	for _, want := range []string{
 		"save them in /Users/b/.local/share/agora-runner/elliot/studio/outbox", "Your scratch directory", "# Your workspace",
@@ -378,7 +278,7 @@ func TestPromptWorkspace(t *testing.T) {
 }
 
 func TestRunnerSharedWorkspace(t *testing.T) {
-	s := newSetup(t, Claude, `pwd > "$(dirname "$0")/pwd.txt"
+	s := newSetup(t, cli.Claude, `pwd > "$(dirname "$0")/pwd.txt"
 for d in "$@"; do :; done
 echo '{"type":"result","is_error":false,"result":"see AWS/Secrets.md","session_id":"s"}'`)
 	ws, _ := filepath.EvalSymlinks(t.TempDir())
@@ -420,12 +320,12 @@ func TestKeychainFor(t *testing.T) {
 		hosts []string
 		want  bool
 	}{
-		{nil, Claude, AccessChat, providerHosts[Claude], true}, // its sign-in
-		{[]string{"CLAUDE_CODE_OAUTH_TOKEN=x"}, Claude, AccessChat, providerHosts[Claude], false},
-		{[]string{"CLAUDE_CODE_OAUTH_TOKEN=x"}, Claude, AccessWorkspace, append(providerHosts[Claude], gitHosts...), true}, // git push
-		{nil, Codex, AccessWorkspace, providerHosts[Codex], false},
-		{nil, Codex, AccessWorkspace, []string{"*"}, true},
-		{nil, OpenCode, AccessChat, []string{"*"}, false},
+		{nil, cli.Claude, AccessChat, confine.ProviderHosts(cli.Claude), true}, // its sign-in
+		{[]string{"CLAUDE_CODE_OAUTH_TOKEN=x"}, cli.Claude, AccessChat, confine.ProviderHosts(cli.Claude), false},
+		{[]string{"CLAUDE_CODE_OAUTH_TOKEN=x"}, cli.Claude, AccessWorkspace, append(confine.ProviderHosts(cli.Claude), confine.GitHosts()...), true}, // git push
+		{nil, cli.Codex, AccessWorkspace, confine.ProviderHosts(cli.Codex), false},
+		{nil, cli.Codex, AccessWorkspace, []string{"*"}, true},
+		{nil, cli.OpenCode, AccessChat, []string{"*"}, false},
 	}
 	for i, c := range cases {
 		r.Environ = c.env
@@ -435,67 +335,15 @@ func TestKeychainFor(t *testing.T) {
 	}
 }
 
-func TestLinkCodexHome(t *testing.T) {
-	real, dir := t.TempDir(), filepath.Join(t.TempDir(), ".codex-home")
-	for _, f := range []string{"AGENTS.md", "auth.json", "config.toml"} {
-		os.WriteFile(filepath.Join(real, f), []byte(f), 0o600)
-	}
-	os.MkdirAll(filepath.Join(real, "sessions"), 0o700)
-	got, err := linkCodexHome(real, dir)
-	if err != nil || got != dir {
-		t.Fatal(got, err)
-	}
-	for _, f := range []string{"auth.json", "config.toml", "sessions"} {
-		if l, err := os.Readlink(filepath.Join(dir, f)); err != nil || l != filepath.Join(real, f) {
-			t.Errorf("%s: %q %v", f, l, err)
-		}
-	}
-	if _, err := os.Lstat(filepath.Join(dir, "AGENTS.md")); err == nil {
-		t.Error("the user's global AGENTS.md is visible")
-	}
-	// Codex rewrote auth.json atomically (replacing the link): copy back.
-	os.Remove(filepath.Join(dir, "auth.json"))
-	os.WriteFile(filepath.Join(dir, "auth.json"), []byte("refreshed"), 0o600)
-	future := time.Now().Add(time.Minute)
-	os.Chtimes(filepath.Join(dir, "auth.json"), future, future)
-	relinkCodexHome(real, dir)
-	if b, _ := os.ReadFile(filepath.Join(real, "auth.json")); string(b) != "refreshed" {
-		t.Errorf("auth.json not copied back: %q", b)
-	}
-	if l, _ := os.Readlink(filepath.Join(dir, "auth.json")); l != filepath.Join(real, "auth.json") {
-		t.Error("auth.json not relinked")
-	}
-	// No CODEX_HOME: still a mirror (empty), where run profiles go (0165).
-	if got, _ := linkCodexHome(filepath.Join(real, "missing"), dir+"2"); got != dir+"2" {
-		t.Errorf("missing home: %s", got)
-	}
-	if _, err := os.Stat(filepath.Join(real, "missing")); err == nil {
-		t.Error("created the user's CODEX_HOME")
-	}
-	// Run profiles survive relinking; a crashed run's day-old one is swept.
-	live, stale := filepath.Join(dir, "kolo-run-a.config.toml"), filepath.Join(dir, "kolo-run-b.config.toml")
-	os.WriteFile(live, nil, 0o600)
-	os.WriteFile(stale, nil, 0o600)
-	old := time.Now().Add(-25 * time.Hour)
-	os.Chtimes(stale, old, old)
-	relinkCodexHome(real, dir)
-	if _, err := os.Stat(live); err != nil {
-		t.Error("a live run's profile was removed")
-	}
-	if _, err := os.Stat(stale); err == nil {
-		t.Error("a stale profile was kept")
-	}
-}
-
 func TestRunnerCodexHomeMirror(t *testing.T) {
-	s := newSetup(t, Codex, `echo "{\"type\":\"thread.started\",\"thread_id\":\"t\"}"
+	s := newSetup(t, cli.Codex, `echo "{\"type\":\"thread.started\",\"thread_id\":\"t\"}"
 echo "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"$CODEX_HOME\"}}"`)
 	real := filepath.Join(s.home, ".codex")
 	os.MkdirAll(real, 0o700)
 	os.WriteFile(filepath.Join(real, "AGENTS.md"), []byte("user rules"), 0o600)
 	os.WriteFile(filepath.Join(real, "auth.json"), []byte("{}"), 0o600)
 	run := sampleRun()
-	run.Agent.Runtime = Codex
+	run.Agent.Runtime = cli.Codex
 	s.runOne(t, run)
 	home := s.f.posts()[0].Body["body"].(string)
 	if home != filepath.Join(s.dir, ".codex-home") {
@@ -516,7 +364,7 @@ func TestSeatbeltWorkspaceAllow(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("macOS only")
 	}
-	if _, err := OuterSandbox(context.Background()); err != nil {
+	if _, err := confine.OuterSandbox(context.Background()); err != nil {
 		t.Skipf("no Seatbelt here: %v", err)
 	}
 	home, _ := filepath.EvalSymlinks(t.TempDir())
@@ -530,7 +378,7 @@ func TestSeatbeltWorkspaceAllow(t *testing.T) {
 	}
 	os.MkdirAll(scratch, 0o700)
 	j := testJail(home, ws, scratch)
-	j.Allow = DenyPatterns(ws, home, []string{"**/.venv/**", "**/node_modules/**"})
+	j.Allow = confine.DenyPatterns(ws, home, []string{"**/.venv/**", "**/node_modules/**"})
 	for _, c := range []struct {
 		cmd  string
 		want bool
@@ -543,7 +391,7 @@ func TestSeatbeltWorkspaceAllow(t *testing.T) {
 		{"cat Developer/app/.env", false},
 		{"cat .ssh/id_rsa", false},
 	} {
-		cmd := exec.Command(SandboxExec, "-p", j.Seatbelt(), "/bin/sh", "-c", c.cmd)
+		cmd := exec.Command(confine.SandboxExec, "-p", j.Seatbelt(), "/bin/sh", "-c", c.cmd)
 		cmd.Dir = home
 		out, err := cmd.CombinedOutput()
 		if (err == nil) != c.want {
@@ -551,25 +399,19 @@ func TestSeatbeltWorkspaceAllow(t *testing.T) {
 		}
 	}
 	// bwrap masks denied files up front; allowed ones are left alone.
-	denied := j.notAllowed(ScanDenied(ws, j.Deny, 8, 1000, time.Second))
-	for _, p := range denied {
-		if strings.Contains(p, ".venv") {
-			t.Errorf("bwrap would mask an allowed file: %s", p)
-		}
+	bin := t.TempDir()
+	script(t, bin, "bwrap", "exit 0")
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	w, err := j.Wrap("bwrap", &confine.Command{Bin: "/bin/sh"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !slices.Contains(denied, filepath.Join(ws, "app", "certs", "server.pem")) {
-		t.Errorf("denied %v", denied)
+	args := strings.Join(w.Args, "\n")
+	if strings.Contains(args, ".venv") {
+		t.Errorf("bwrap would mask an allowed file: %v", w.Args)
 	}
-}
-
-func TestCheckWorkspaceAllow(t *testing.T) {
-	for g, ok := range map[string]bool{
-		"**/.venv/**": true, "**/node_modules/**": true, "./.tmp/**": true,
-		"**": false, "**/*": false, "*": false, "": false, "/etc/**": false, "~/.ssh/**": false, "../other/**": false, "a/../../b": false,
-	} {
-		if err := CheckWorkspaceAllow(g); (err == nil) != ok {
-			t.Errorf("CheckWorkspaceAllow(%q) = %v", g, err)
-		}
+	if !strings.Contains(args, filepath.Join(ws, "app", "certs", "server.pem")) {
+		t.Errorf("denied file not masked: %v", w.Args)
 	}
 }
 
@@ -579,7 +421,7 @@ func TestSeatbeltCheckout(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("macOS only")
 	}
-	if _, err := OuterSandbox(context.Background()); err != nil {
+	if _, err := confine.OuterSandbox(context.Background()); err != nil {
 		t.Skipf("no Seatbelt here: %v", err)
 	}
 	home, _ := filepath.EvalSymlinks(t.TempDir())
@@ -611,7 +453,7 @@ func TestSeatbeltCheckout(t *testing.T) {
 		{wt, "git update-ref refs/stash HEAD", false},
 		{checkout, "git config user.name x", false},
 	} {
-		cmd := exec.Command(SandboxExec, "-p", j.Seatbelt(), "/bin/sh", "-c", c.cmd)
+		cmd := exec.Command(confine.SandboxExec, "-p", j.Seatbelt(), "/bin/sh", "-c", c.cmd)
 		cmd.Dir = c.dir
 		cmd.Env = append(os.Environ(), "HOME="+home, "GIT_CONFIG_NOSYSTEM=1")
 		out, err := cmd.CombinedOutput()
@@ -640,7 +482,7 @@ func TestBwrapCheckout(t *testing.T) {
 	os.WriteFile(filepath.Join(checkout, ".env"), []byte("S"), 0o600)
 	j := testJail(home, ws, filepath.Join(home, "missing"))
 	j.Checkouts = []string{checkout}
-	a := strings.Join(j.Bwrap(ScanDenied(ws, j.Deny, 8, 1000, time.Second)), " ")
+	a := strings.Join(j.Bwrap(confine.ScanDenied(ws, j.Deny, 8, 1000, time.Second)), " ")
 	g := filepath.Join(checkout, ".git")
 	last := -1
 	for _, want := range []string{"--bind " + ws + " " + ws, "--ro-bind " + checkout + " " + checkout, "--bind " + g + "/objects ",

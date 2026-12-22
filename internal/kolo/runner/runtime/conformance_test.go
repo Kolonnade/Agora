@@ -12,6 +12,10 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
 	"github.com/Kolonnade/Agora/internal/kolo/runner/runtime"
 	"github.com/Kolonnade/Agora/internal/kolo/runner/runtime/runtimetest"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/codexhome"
+	"github.com/Kolonnade/Karyatid/confine"
+	"github.com/Kolonnade/Karyatid/detect"
 )
 
 // ConformanceEnv names the real runtimes to run the conformance scenario
@@ -48,7 +52,7 @@ func TestMain(m *testing.M) {
 // outer is kolo's outer sandbox here, or "" (already inside one, or no
 // sandbox on this OS): the scenario then runs unconfined.
 func outer(t *testing.T) string {
-	mech, err := runner.OuterSandbox(context.Background())
+	mech, err := confine.OuterSandbox(context.Background())
 	if err != nil {
 		t.Logf("outer sandbox unavailable (%v): running unconfined", err)
 		return ""
@@ -67,7 +71,7 @@ func baseSpec(t *testing.T, rt, bin string) runtime.Spec {
 	work, state := t.TempDir(), t.TempDir()
 	spec := runtime.Spec{Runtime: rt, Bin: bin, Name: "conformance-" + rt, Home: home,
 		WorkDir: work, Scratch: work, StateDir: state, Access: runner.AccessChat,
-		Env:  runner.CleanEnv(os.Environ(), runner.EnvOptions{Runtime: rt}),
+		Env:  runner.CleanEnv(os.Environ(), confine.EnvOptions{Runtime: rt}),
 		Logf: t.Logf, StopGrace: 3 * time.Second}
 	if m, ok := conformanceModels[rt]; ok {
 		spec.Model, spec.Effort = m[0], m[1]
@@ -80,23 +84,23 @@ func baseSpec(t *testing.T, rt, bin string) runtime.Spec {
 		spec.Effort = v
 	}
 	if rt == runtime.Codex {
-		spec.CodexHome = runner.CodexHome(home, nil)
-		mirror, err := runner.LinkCodexHome(spec.CodexHome, filepath.Join(state, "codex-home"))
-		if err != nil {
+		spec.CodexHome = codexhome.Dir(home, nil)
+		mirror := runner.CodexMirror(spec.CodexHome, filepath.Join(state, "codex-home"))
+		if err := mirror.Link(); err != nil {
 			t.Fatal(err)
 		}
-		spec.CodexEnvHome = mirror
-		spec.Env = append(spec.Env, "CODEX_HOME="+mirror)
-		t.Cleanup(func() { runner.RelinkCodexHome(spec.CodexHome, mirror) })
+		spec.CodexEnvHome = mirror.Dir
+		spec.Env = append(spec.Env, "CODEX_HOME="+mirror.Dir)
+		t.Cleanup(func() { _ = mirror.Relink() })
 	}
 	if mech := outer(t); mech != "" {
-		hosts := runner.ProviderHosts(rt)
+		hosts := confine.ProviderHosts(rt)
 		if rt == runtime.Fake || rt == runtime.FakeSteer {
 			hosts = []string{"example.invalid"} // the fake talks to localhost only
 		}
-		spec.Confine = &runner.Sandbox{Mech: mech, Runtime: rt, Home: home, Work: work, Scratch: work, State: state,
+		spec.Confine = runner.NewSandbox(confine.Sandbox{Mech: mech, Runtime: rt, Home: home, Work: work, Scratch: work, State: state,
 			CodexHome: spec.CodexHome, CodexEnvHome: spec.CodexEnvHome,
-			Hosts: hosts, Keychain: rt == runtime.Claude, Environ: os.Environ(), Logf: t.Logf}
+			Hosts: hosts, Keychain: rt == runtime.Claude, Environ: os.Environ(), Logf: t.Logf})
 		spec.Outer = true
 		t.Logf("confined as kolo confines a run: %s outer sandbox, proxy allowing %v, scrubbed env (%d variables)", mech, hosts, len(spec.Env))
 	}
@@ -136,21 +140,21 @@ func TestConformance(t *testing.T) {
 	}
 	names := strings.Split(want, ",")
 	if want == "all" {
-		names = runner.AllRuntimes
+		names = cli.AllRuntimes
 	}
 	for _, name := range names {
 		name = strings.TrimSpace(name)
 		t.Run(name, func(t *testing.T) {
-			if !slices.Contains(runner.AllRuntimes, name) {
-				t.Fatalf("unknown runtime %q (want one of %v)", name, runner.AllRuntimes)
+			if !slices.Contains(cli.AllRuntimes, name) {
+				t.Fatalf("unknown runtime %q (want one of %v)", name, cli.AllRuntimes)
 			}
 			f, ok := runtime.Lookup(name)
 			if !ok {
 				t.Skipf("no %s adapter registered yet (0170 Claude Code, 0171 OpenCode, 0172 Codex); registered: %v", name, runtime.Registered())
 			}
-			bin := (&runner.Detector{}).Bin(name)
+			bin := (&detect.Detector{}).Bin(name)
 			if bin == "" {
-				t.Skipf("%s is not installed (not on PATH or in %v)", name, runner.InstallDirs(os.Getenv("HOME")))
+				t.Skipf("%s is not installed (not on PATH or in %v)", name, detect.InstallDirs(os.Getenv("HOME")))
 			}
 			t.Logf("%s: %s", name, bin)
 			runtimetest.Run(t, runtimetest.Setup{Name: name, New: f, LongTurn: conformanceLongTurns[name],

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Karyatid/cli"
 )
 
 // mcpCallerCLI is a fake Claude Code that calls kolo's local MCP server
@@ -49,7 +50,7 @@ func mailSetup(t *testing.T) *setup {
 	if _, err := exec.LookPath("curl"); err != nil {
 		t.Skip("needs curl")
 	}
-	s := newSetup(t, Claude, mcpCallerCLI)
+	s := newSetup(t, cli.Claude, mcpCallerCLI)
 	mail := fakeMail(t)
 	m, err := ParseMCPServer(`{"name":"mailbroker","url":"` + mail.URL + `","agents":["elliot"],"tools":["list_threads"]}`)
 	if err != nil {
@@ -86,7 +87,7 @@ func (s *setup) mailRun(t *testing.T, id string, calls ...string) (*Run, string,
 func (s *setup) savedSession(t *testing.T) Session {
 	t.Helper()
 	st, _ := LoadState(filepath.Join(s.dir, "state.json"))
-	ss, _ := st.Get("ag1", "r1", Claude)
+	ss, _ := st.Get("ag1", "r1", cli.Claude)
 	return ss
 }
 
@@ -179,17 +180,17 @@ func TestStateUntrustedCompat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ss, ok := st.Get("ag1", "r1", Claude)
+	ss, ok := st.Get("ag1", "r1", cli.Claude)
 	if !ok || ss.Untrusted {
 		t.Fatalf("old state: %+v %v", ss, ok)
 	}
 	st.MarkUntrusted("ag1", "r1", "other")
-	if ss, _ := st.Get("ag1", "r1", Claude); ss.Untrusted {
+	if ss, _ := st.Get("ag1", "r1", cli.Claude); ss.Untrusted {
 		t.Fatal("marked a different session")
 	}
 	st.MarkUntrusted("ag1", "r1", "s1")
 	st2, _ := LoadState(p)
-	if ss, _ := st2.Get("ag1", "r1", Claude); !ss.Untrusted || ss.LastSeq != 3 {
+	if ss, _ := st2.Get("ag1", "r1", cli.Claude); !ss.Untrusted || ss.LastSeq != 3 {
 		t.Fatalf("not marked: %+v", ss)
 	}
 	b, _ := os.ReadFile(p)
@@ -202,11 +203,11 @@ func TestStateUntrustedCompat(t *testing.T) {
 // resumed Claude Code, Codex or OpenCode session starts narrowed alike.
 func TestUntrustedResumeEveryRuntime(t *testing.T) {
 	for rt, c := range map[string]struct{ body, resume string }{
-		Claude: {`echo '{"type":"result","is_error":false,"result":"ok","session_id":"S1"}'`, "--resume\nS1\n"},
-		Codex: {`while [ $# -gt 0 ]; do if [ "$1" = -o ]; then printf ok > "$2"; fi; shift; done
+		cli.Claude: {`echo '{"type":"result","is_error":false,"result":"ok","session_id":"S1"}'`, "--resume\nS1\n"},
+		cli.Codex: {`while [ $# -gt 0 ]; do if [ "$1" = -o ]; then printf ok > "$2"; fi; shift; done
 echo '{"type":"thread.started","thread_id":"S1"}'
 echo '{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}'`, "resume\n"},
-		OpenCode: {`if [ "$1" = models ]; then exit 0; fi
+		cli.OpenCode: {`if [ "$1" = models ]; then exit 0; fi
 echo '{"type":"text","sessionID":"S1","part":{"messageID":"m1","type":"text","text":"ok"}}'`, "-s\nS1\n"},
 	} {
 		t.Run(rt, func(t *testing.T) {

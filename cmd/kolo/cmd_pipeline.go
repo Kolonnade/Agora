@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 const helpPipeline = `usage: kolo pipeline check [--profile name] [--ref REF] [--json] <checkout>
@@ -118,7 +119,7 @@ func verifyRunner(a *app, f *flags) (*runner.Runner, error) {
 	expand := func(ps []string) []string {
 		var out []string
 		for _, p := range ps {
-			out = append(out, runner.ExpandHome(p, home))
+			out = append(out, confine.ExpandHome(p, home))
 		}
 		return out
 	}
@@ -126,7 +127,7 @@ func verifyRunner(a *app, f *flags) (*runner.Runner, error) {
 		SandboxRead: expand(o.sbRead), SandboxWrite: expand(o.sbWrite),
 		Pipeline: true, PipelineApprovals: approvals, Logf: func(string, ...any) {}}
 	if *o.outer {
-		mech, err := runner.OuterSandbox(a.ctx)
+		mech, err := confine.OuterSandbox(a.ctx)
 		if err != nil {
 			return nil, fmt.Errorf("the outer sandbox is unavailable: %v; a pipeline build would not run either", err)
 		}

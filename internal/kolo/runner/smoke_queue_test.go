@@ -15,6 +15,9 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
+	"github.com/Kolonnade/Karyatid/detect"
 )
 
 // queueTasks is a stateful two-task queue for the fake Agora (0175): just
@@ -162,11 +165,11 @@ func TestSmokeQueue(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("Seatbelt smoke test")
 	}
-	d := &Detector{}
-	if d.Bin(Claude) == "" {
+	d := &detect.Detector{}
+	if d.Bin(cli.Claude) == "" {
 		t.Skip("claude not installed")
 	}
-	mech, err := OuterSandbox(context.Background())
+	mech, err := confine.OuterSandbox(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +243,7 @@ func TestSmokeQueue(t *testing.T) {
 	mk := func(id, reason string, ti *TaskInfo, body string) *Run {
 		run := sampleRun()
 		run.ID, run.Reason = id, reason
-		run.Agent.Runtime, run.Agent.Model, run.Agent.Access = Claude, "haiku", AccessWorkspace
+		run.Agent.Runtime, run.Agent.Model, run.Agent.Access = cli.Claude, "haiku", AccessWorkspace
 		run.Agent.Owner = Person{ID: "u-owner", Handle: "brennan"}
 		run.Agent.Instructions = "You are Elliot, a coder. Be brief."
 		run.Room.ProjectPath = proj
@@ -280,7 +283,7 @@ func TestSmokeQueue(t *testing.T) {
 	if run1.currentTask() != q.tasks[1]["id"] {
 		t.Errorf("kolo did not see the run go on to task 2 (current %q)", run1.currentTask())
 	}
-	sess1, ok := r.state.Get(run1.Agent.ID, "queue:r1", Claude)
+	sess1, ok := r.state.Get(run1.Agent.ID, "queue:r1", cli.Claude)
 	if !ok || sess1.SessionID == "" || sess1.Task != q.tasks[1]["id"] {
 		t.Fatalf("queue session after run 1: %+v", sess1)
 	}
@@ -308,7 +311,7 @@ func TestSmokeQueue(t *testing.T) {
 	events = slices.Clone(q.events)
 	q.mu.Unlock()
 	t.Logf("task events in run 2: %q", events)
-	sess2, _ := r.state.Get(run2.Agent.ID, "queue:r1", Claude)
+	sess2, _ := r.state.Get(run2.Agent.ID, "queue:r1", cli.Claude)
 	if run2.usage == nil || run2.usage.Fresh || sess2.SessionID != sess1.SessionID || sess2.Turns != 2 {
 		t.Errorf("run 2 did not resume the queue session %s: session %+v, usage %+v", sess1.SessionID, sess2, run2.usage)
 	}

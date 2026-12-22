@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
+	"github.com/Kolonnade/Karyatid/usage"
 )
 
 // The OpenCode adapter (0171): one session of an `opencode serve` process
@@ -687,9 +688,9 @@ func (o *openCode) finish(t *ocTurn) {
 }
 
 // usage sums the turn's assistant messages, as one-shot runs sum their
-// step_finish parts (runner's openCodeTotal): output includes reasoning.
-func (o *openCode) usage(t *ocTurn) *runner.Usage {
-	u := &runner.Usage{Runtime: OpenCode}
+// step_finish parts (usage.FromOpenCode): output includes reasoning.
+func (o *openCode) usage(t *ocTurn) *usage.Usage {
+	u := &usage.Usage{Runtime: OpenCode}
 	var cost float64
 	priced := false
 	for _, id := range t.msgs {
@@ -706,7 +707,7 @@ func (o *openCode) usage(t *ocTurn) *runner.Usage {
 	return u
 }
 
-func addOCInfo(u *runner.Usage, in *ocInfo, cost *float64, priced *bool) {
+func addOCInfo(u *usage.Usage, in *ocInfo, cost *float64, priced *bool) {
 	if in == nil {
 		return
 	}
@@ -726,7 +727,7 @@ func addOCInfo(u *runner.Usage, in *ocInfo, cost *float64, priced *bool) {
 
 // fetchTurn reads the last turn from GET /session/{id}/message: the
 // assistant messages after the last user message.
-func (o *openCode) fetchTurn() (*runner.Usage, string) {
+func (o *openCode) fetchTurn() (*usage.Usage, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	o.mu.Lock()
@@ -745,7 +746,7 @@ func (o *openCode) fetchTurn() (*runner.Usage, string) {
 			start = i + 1
 		}
 	}
-	u := &runner.Usage{Runtime: OpenCode}
+	u := &usage.Usage{Runtime: OpenCode}
 	var cost float64
 	priced := false
 	text := ""

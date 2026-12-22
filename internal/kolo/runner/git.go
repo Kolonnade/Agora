@@ -7,13 +7,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/gitstatus"
 	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 // Git status relay (0034): when a run's room is linked to a repository,
@@ -103,7 +103,7 @@ func (r *Runner) CheckoutFor(handle, remote string) string {
 		return ""
 	}
 	try := func(d, from string) string {
-		d = ExpandHome(d, r.Home)
+		d = confine.ExpandHome(d, r.Home)
 		if d == "" {
 			return ""
 		}
@@ -181,7 +181,7 @@ func (run *Run) repoNote() string {
 // dir) is on the workspace deny list (DefaultWorkspaceDeny and extra), so
 // its name is not sent.
 func GitDeny(dir, home string, extra []string) func(string) bool {
-	m := newGlobMatcher(DenyPatterns(dir, home, append(slices.Clone(DefaultWorkspaceDeny), extra...)))
+	m := confine.NewGlobs(confine.DenyPatterns(dir, home, append(confine.DefaultWorkspaceDeny(), extra...)))
 	return func(rel string) bool { return m.Match(filepath.Join(dir, rel)) }
 }
 
@@ -300,7 +300,7 @@ func (r *Runner) roomFolder(room Room, handle string) string {
 	if p == "" || ws == "" {
 		return ""
 	}
-	dir, root := realPath(ExpandHome(p, r.Home)), realPath(ExpandHome(ws, r.Home))
+	dir, root := realPath(confine.ExpandHome(p, r.Home)), realPath(confine.ExpandHome(ws, r.Home))
 	if dir == "" || root == "" || (dir != root && !within(dir, root)) {
 		return ""
 	}

@@ -20,6 +20,9 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Kolonnade/Karyatid/confine"
+	"github.com/Kolonnade/Karyatid/redact"
 )
 
 // The command broker (0022) runs a few commands the machine's owner has
@@ -146,7 +149,7 @@ func (c *BrokerCommand) compile() (*brokerTool, error) {
 		return fail("%v", err)
 	}
 	for _, n := range c.PassEnv {
-		if !envNameRE.MatchString(n) || slices.Contains(envDrop, n) {
+		if neverPassed(n) {
 			return fail("pass_env %q: not a variable kolo may pass", n)
 		}
 		t.passEnv = append(t.passEnv, n)
@@ -221,9 +224,9 @@ func checkBrokerEnv(env map[string]string) ([]string, error) {
 	for _, n := range slices.Sorted(maps.Keys(env)) {
 		v := env[n]
 		switch {
-		case !envNameRE.MatchString(n) || slices.Contains(envDrop, n):
+		case neverPassed(n):
 			return nil, fmt.Errorf("env %q: not a variable kolo may set", n)
-		case SecretName(n) && !nonSecretAWS(n):
+		case confine.SecretName(n) && !nonSecretAWS(n):
 			return nil, fmt.Errorf("env %s looks like a secret: list it in pass_env so its value stays in the runner's environment, not in the configuration", n)
 		case strings.ContainsRune(v, 0):
 			return nil, fmt.Errorf("env %s contains a NUL byte", n)
@@ -364,7 +367,7 @@ func (r *Runner) brokerFor(run *Run) *brokerRun {
 // they are), and with the broker on, the approved repositories' .agora
 // folders and scripts in the workspace are read only, for every access
 // level.
-func (r *Runner) brokerJail(j *Jail, ws *Workspace) {
+func (r *Runner) brokerJail(j *confine.Jail, ws *Workspace) {
 	if r.Dir != "" {
 		j.Hide = append(j.Hide, filepath.Join(r.Dir, ".broker"))
 	}
@@ -496,7 +499,7 @@ func appendLine(path string, line []byte) error {
 func (s *brokerRun) redact(v string) string {
 	for _, sec := range s.secrets {
 		if len(sec) >= 4 {
-			v = strings.ReplaceAll(v, sec, Redacted)
+			v = strings.ReplaceAll(v, sec, redact.Redacted)
 		}
 	}
 	v, _ = Redact(v)
@@ -737,7 +740,7 @@ func (s *brokerRun) env(t *brokerTool) (env, names []string) {
 	env = setEnv(env, t.env)
 	s.secrets = s.secrets[:0]
 	for _, n := range t.passEnv {
-		if v := envValue(s.r.Environ, n); v != "" && !slices.Contains(envDrop, n) && !SessionVar(n) {
+		if v := envValue(s.r.Environ, n); v != "" && !neverPassed(n) {
 			env = setEnv(env, []string{n + "=" + v})
 			s.secrets = append(s.secrets, v)
 		}

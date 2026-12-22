@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Kolonnade/Agora/internal/kolo/runner"
 	"github.com/Kolonnade/Agora/internal/kolo/runner/runtime"
 	"github.com/Kolonnade/Agora/internal/kolo/runner/runtime/runtimetest"
+	"github.com/Kolonnade/Karyatid/detect"
 )
 
 // TestOpenCodeLiveMCP starts the real opencode serve as kolo would (its
@@ -21,7 +21,7 @@ func TestOpenCodeLiveMCP(t *testing.T) {
 	if want != "all" && !strings.Contains(want, runtime.OpenCode) {
 		t.Skipf("set %s=opencode to run against the real opencode", ConformanceEnv)
 	}
-	bin := (&runner.Detector{}).Bin(runtime.OpenCode)
+	bin := (&detect.Detector{}).Bin(runtime.OpenCode)
 	if bin == "" {
 		t.Skip("opencode is not installed")
 	}

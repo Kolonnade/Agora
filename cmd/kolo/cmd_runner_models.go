@@ -5,7 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Kolonnade/Agora/internal/kolo/runner"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/detect"
 )
 
 const helpRunnerModels = `usage: kolo runner models [--refresh] [--dir DIR] [--json]
@@ -34,9 +35,9 @@ func runnerModels(a *app, args []string) error {
 	} else if len(pos) > 0 {
 		return usagef("unexpected argument %q", pos[0])
 	}
-	d := &runner.Detector{Only: []string{runner.OpenCode}, CacheDir: orDefaultDir(*dir),
+	d := &detect.Detector{Only: []string{cli.OpenCode}, CacheDir: orDefaultDir(*dir),
 		Logf: func(format string, args ...any) { fmt.Fprintf(a.stderr, "kolo: "+format+"\n", args...) }}
-	if d.Bin(runner.OpenCode) == "" {
+	if d.Bin(cli.OpenCode) == "" {
 		return fmt.Errorf("opencode is not installed on this computer (or not on PATH or in ~/.opencode/bin)")
 	}
 	if *refresh {
@@ -44,18 +45,18 @@ func runnerModels(a *app, args []string) error {
 			return fmt.Errorf("opencode models --refresh: %v", err)
 		}
 	}
-	info, ok := d.Get(a.ctx)[runner.OpenCode]
+	info, ok := d.Get(a.ctx)[cli.OpenCode]
 	if !ok {
 		return fmt.Errorf("opencode --version failed")
 	}
 	if *asJSON {
 		if info.ModelInfo == nil {
-			info.ModelInfo = []runner.ModelInfo{}
+			info.ModelInfo = []detect.ModelInfo{}
 		}
 		b, _ := json.Marshal(info)
 		return a.printJSON(b)
 	}
-	detail := map[string]runner.ModelInfo{}
+	detail := map[string]detect.ModelInfo{}
 	for _, m := range info.ModelInfo {
 		detail[m.ID] = m
 	}

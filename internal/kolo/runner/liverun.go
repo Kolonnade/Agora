@@ -13,6 +13,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/Kolonnade/Karyatid/guard"
+	"github.com/Kolonnade/Karyatid/usage"
 )
 
 // Live runtime defaults (0173).
@@ -680,7 +683,7 @@ type liveArgs struct {
 	files     *runFiles
 	env       []string
 	codexHome string
-	usage     *Usage
+	usage     *usage.Usage
 	cliStart  time.Time
 }
 
@@ -840,7 +843,7 @@ func (r *Runner) awaitTerminal(ctx context.Context, run *Run, le *LiveLimitError
 // freshLive makes a run that was to resume start a fresh session instead.
 func (r *Runner) freshLive(a *liveArgs) {
 	_ = r.state.Forget(a.agentKey, a.roomKey)
-	a.resumed, a.freshWhy, a.sess = false, FreshResumeError, Session{}
+	a.resumed, a.freshWhy, a.sess = false, usage.FreshResumeError, Session{}
 	a.run.seen = nil
 }
 
@@ -935,9 +938,9 @@ func (r *Runner) openLive(ctx context.Context, a *liveArgs, key string, prompt P
 	spec := LiveSpec{
 		Key: key, Name: "@" + run.Agent.Handle + " in #" + run.roomRef() + " (" + scope + ")",
 		Agent: run.Agent.Handle, Room: run.roomRef(), Proc: scope, Role: role, Description: desc,
-		Runtime: rt, Bin: a.bin, Home: r.Detector.home(),
+		Runtime: rt, Bin: a.bin, Home: r.homeDir(),
 		WorkDir: a.ws.Dir, StartDir: run.startDir, Scratch: a.work, StateDir: stateDir, Deny: a.ws.Deny,
-		Sandbox: r.liveSandbox(run, rt, a.ws, stateDir, a.codexHome), Narrowed: run.isUntrusted(),
+		Sandbox: r.sandbox(run, rt, a.ws, stateDir, a.codexHome, ""), Narrowed: run.isUntrusted(),
 		Outer: r.Outer != "", NetHosts: r.netHosts(run, rt), CodexNetwork: r.CodexNetwork, Access: run.access(),
 		System: prompt.System, Model: run.Agent.Model, Effort: run.Agent.Effort,
 		MCPURL: m.URL, MCPSecret: m.secret, Env: env, CodexHome: a.codexHome, OpenCodePlugins: r.OpenCodePlugins,
@@ -1004,18 +1007,6 @@ func liveDescription(run *Run, role string) string {
 		d += " · " + role
 	}
 	return d
-}
-
-// liveSandbox is the process's outer sandbox, built from the run as
-// Runner.confine builds a one-shot run's. Its paths and hosts are fixed
-// for the process's life.
-func (r *Runner) liveSandbox(run *Run, rt string, ws *Workspace, stateDir, codexHome string) *Sandbox {
-	if r.Outer == "" {
-		return nil
-	}
-	return &Sandbox{Mech: r.Outer, Runtime: rt, Home: r.Home, Work: ws.Dir, Scratch: ws.Scratch, State: stateDir,
-		Prebuilt: r.runJail(run, rt, ws, stateDir, codexHome, ""),
-		Hosts:    r.netHosts(run, rt), NarrowHosts: r.untrustedHosts(rt)}
 }
 
 // liveTurn sends the run's turn into p and follows it to its end: steps to
@@ -1134,17 +1125,17 @@ func (r *Runner) followTurn(ctx context.Context, p *liveProc, run *Run, t *liveT
 	sctx, stop := context.WithCancelCause(tctx)
 	defer stop(nil)
 	if run.live == nil {
-		run.live = newLiveness()
+		run.live = guard.NewLiveness()
 	}
-	run.live.touch()
-	go watchStall(sctx, stop, run.live, r.stall())
-	var turnUsage *Usage
+	run.live.Touch()
+	go guard.WatchStall(sctx, stop, run.live, r.stall())
+	var turnUsage *usage.Usage
 	var ctxLen int64
 	resent := false
 	for {
 		select {
 		case ev := <-t.events:
-			run.live.touch()
+			run.live.Touch()
 			switch ev.Kind {
 			case LiveStep:
 				if ev.Step != nil && run.steps != nil {
@@ -1239,7 +1230,7 @@ func orInt(a, b int64) int64 {
 	return b
 }
 
-func orUsage(a, b *Usage) *Usage {
+func orUsage(a, b *usage.Usage) *usage.Usage {
 	if a != nil {
 		return a
 	}
@@ -1253,7 +1244,7 @@ func (r *Runner) liveStopped(ctx, sctx context.Context, run *Run) error {
 		return context.Cause(ctx)
 	}
 	cause := context.Cause(sctx)
-	if errors.Is(cause, errStalled) {
+	if errors.Is(cause, guard.ErrStalled) {
 		return cause
 	}
 	if errors.Is(cause, context.DeadlineExceeded) {
@@ -1263,7 +1254,7 @@ func (r *Runner) liveStopped(ctx, sctx context.Context, run *Run) error {
 }
 
 // addLiveUsage adds a turn's usage to the run's.
-func (r *Runner) addLiveUsage(run *Run, u *Usage, ctxLen int64) {
+func (r *Runner) addLiveUsage(run *Run, u *usage.Usage, ctxLen int64) {
 	if run.usage == nil || u == nil {
 		return
 	}
@@ -1274,5 +1265,5 @@ func (r *Runner) addLiveUsage(run *Run, u *Usage, ctxLen int64) {
 	if c.Model == "" {
 		c.Model = strings.TrimSpace(run.Agent.Model)
 	}
-	run.usage.add(&c)
+	run.usage.Add(&c)
 }

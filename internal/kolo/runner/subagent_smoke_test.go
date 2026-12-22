@@ -13,6 +13,9 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
+	"github.com/Kolonnade/Karyatid/detect"
 )
 
 // TestSmokeSubagents runs a real Claude Code at workspace access, built the
@@ -82,11 +85,11 @@ func newSubagentSmoke(t *testing.T) *subagentSmoke {
 	if runtime.GOOS != "darwin" {
 		t.Skip("Seatbelt smoke test")
 	}
-	d := &Detector{}
-	if d.Bin(Claude) == "" {
+	d := &detect.Detector{}
+	if d.Bin(cli.Claude) == "" {
 		t.Skip("claude not installed")
 	}
-	mech, err := OuterSandbox(context.Background())
+	mech, err := confine.OuterSandbox(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +139,7 @@ func newSubagentSmoke(t *testing.T) *subagentSmoke {
 func (sm *subagentSmoke) run(id, access, body string) *Run {
 	run := sampleRun()
 	run.ID = id
-	run.Agent.Runtime, run.Agent.Model, run.Agent.Access = Claude, "haiku", access
+	run.Agent.Runtime, run.Agent.Model, run.Agent.Access = cli.Claude, "haiku", access
 	run.Agent.Owner = Person{ID: "u-owner", Handle: "brennan"}
 	run.Agent.Instructions = "You are a test agent. Follow the request literally."
 	run.Context = nil

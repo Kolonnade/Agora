@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Kolonnade/Agora/internal/kolo/runner"
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 // envNameRE finds NAME= at the start of a word.
@@ -31,7 +31,7 @@ func procSessionEnv(pid int) ([]string, error) {
 		for _, kv := range bytes.Split(b, []byte{0}) {
 			names = append(names, string(kv))
 		}
-		return runner.SessionVars(names), nil
+		return confine.SessionVars(names), nil
 	case "darwin":
 		out, err := exec.Command("ps", "-E", "-ww", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
 		if err != nil {
@@ -49,7 +49,7 @@ func sessionVarsIn(text string) []string {
 	for _, m := range envNameRE.FindAllStringSubmatch(text, -1) {
 		env = append(env, m[1]+"=")
 	}
-	return runner.SessionVars(env)
+	return confine.SessionVars(env)
 }
 
 var (
@@ -76,7 +76,7 @@ func serviceSessionEnv(file string) []string {
 			}
 		}
 	}
-	return runner.SessionVars(env)
+	return confine.SessionVars(env)
 }
 
 func mergeNames(a []string, b ...string) []string {

@@ -337,10 +337,12 @@ func (h *Host) start(ls *runner.LiveSpec, adapter string) error {
 	}
 	applySpecExtras(&spec, ls)
 	if ls.Sandbox != nil {
-		sb := *ls.Sandbox
+		// NewSandbox again, whatever the runner sent: one started before an
+		// update leaves out what this host's policy needs (0200).
+		sb := runner.NewSandbox(*ls.Sandbox)
 		sb.Narrow = h.narrowed.Load
 		sb.Logf = h.logf
-		spec.Confine = &sb
+		spec.Confine = sb
 	}
 	how := "a fresh session"
 	if ls.ResumeID != "" {

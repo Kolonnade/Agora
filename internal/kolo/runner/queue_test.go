@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/Kolonnade/Karyatid/cli"
 )
 
 // Coders work their queue in one session (0175); reviewers keep one
@@ -84,7 +86,7 @@ func TestQueueRole(t *testing.T) {
 // size limits. Other task runs keep a session per task, and the room's
 // conversation its own session.
 func TestRunnerQueueSession(t *testing.T) {
-	s := newSetup(t, Claude, `n=$(cat "$(dirname "$0")/n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$(dirname "$0")/n"
+	s := newSetup(t, cli.Claude, `n=$(cat "$(dirname "$0")/n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$(dirname "$0")/n"
 echo '{"type":"result","is_error":false,"result":"ok","session_id":"sess-'$n'"}'`)
 	// Size limits a queue session ignores: chars after the first run.
 	s.r.SessionTurns, s.r.SessionChars, s.r.SessionContext = 20, 10, 150000
@@ -120,8 +122,8 @@ echo '{"type":"result","is_error":false,"result":"ok","session_id":"sess-'$n'"}'
 		t.Fatalf("a run asked in another task's thread resumed %q (args %q)", got, args())
 	}
 	st, _ := LoadState(filepath.Join(s.dir, "state.json"))
-	q, _ := st.Get("ag1", "queue:r1", Claude)
-	rv, _ := st.Get("ag1", "review:r1", Claude)
+	q, _ := st.Get("ag1", "queue:r1", cli.Claude)
+	rv, _ := st.Get("ag1", "review:r1", cli.Claude)
 	if q.SessionID != "sess-2" || q.Turns != 2 || q.Task != "task-b" || rv.Turns != 2 || rv.Task != "task-d" {
 		t.Fatalf("sessions %+v", st.Sessions)
 	}
@@ -141,15 +143,15 @@ echo '{"type":"result","is_error":false,"result":"ok","session_id":"sess-'$n'"}'
 // A queue session that holds third-party content (0166) is resumed,
 // narrowed, for the same task, and not carried into another task.
 func TestRunnerQueueUntrustedNewTask(t *testing.T) {
-	s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"sess-x"}'`)
+	s := newSetup(t, cli.Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"sess-x"}'`)
 	put := func() {
 		st, _ := LoadState(filepath.Join(s.dir, "state.json"))
 		r := queueRun("x", "task-a", RoleCoder)
-		st.Put("ag1", "queue:r1", Session{Runtime: Claude, SessionID: "sess-u", Fingerprint: sessionFingerprint(r), Untrusted: true, Task: "task-a", Turns: 1})
+		st.Put("ag1", "queue:r1", Session{Runtime: cli.Claude, SessionID: "sess-u", Fingerprint: sessionFingerprint(r), Untrusted: true, Task: "task-a", Turns: 1})
 	}
 	saved := func() Session {
 		st, _ := LoadState(filepath.Join(s.dir, "state.json"))
-		ss, _ := st.Get("ag1", "queue:r1", Claude)
+		ss, _ := st.Get("ag1", "queue:r1", cli.Claude)
 		return ss
 	}
 	// (The runner decodes its own copy of the run from the claim, so the
@@ -174,7 +176,7 @@ func TestCompactionFlags(t *testing.T) {
 	for _, compact := range []int64{0, 120000, 50000, -1} {
 		j := &Job{Run: queueRun("run-1", "task-a", RoleCoder), WorkDir: dir, StateDir: filepath.Join(dir, "state"), CodexEnvHome: filepath.Join(dir, "codex"),
 			Prompt: Prompt{System: "s", User: "u"}, MCPURL: "http://127.0.0.1:1/mcp", Compact: compact}
-		inv, err := Build(Claude, "claude", j)
+		inv, err := Build(cli.Claude, "claude", j)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -183,7 +185,7 @@ func TestCompactionFlags(t *testing.T) {
 		if (i >= 0) != (want != "") || (i >= 0 && inv.Args[i+1] != want) {
 			t.Errorf("claude, compact %d: %q", compact, inv.Args)
 		}
-		inv, err = Build(Codex, "codex", j)
+		inv, err = Build(cli.Codex, "codex", j)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -192,7 +194,7 @@ func TestCompactionFlags(t *testing.T) {
 		if has != (compact > 0) || (compact == 120000 && !strings.Contains(string(prof), "model_auto_compact_token_limit = 120000\n")) {
 			t.Errorf("codex, compact %d: profile\n%s", compact, prof)
 		}
-		inv, err = Build(OpenCode, "opencode", j)
+		inv, err = Build(cli.OpenCode, "opencode", j)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -221,7 +223,7 @@ func TestQueueBudgetAndTimeout(t *testing.T) {
 	if r.timeoutFor(coder) != 8*time.Hour || r.LongestTimeout() != 8*time.Hour || r.queueBudget() != 90*time.Minute {
 		t.Fatalf("timeout %s, longest %s, budget %s", r.timeoutFor(coder), r.LongestTimeout(), r.queueBudget())
 	}
-	s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
+	s := newSetup(t, cli.Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
 	s.runOne(t, queueRun("run-1", "task-a", RoleCoder))
 	var budget float64
 	for _, q := range s.f.requests() {
@@ -244,7 +246,7 @@ func TestQueueBudgetAndTimeout(t *testing.T) {
 func TestBuildPromptQueue(t *testing.T) {
 	// Codex has no subagents: one task after another.
 	cx := queueRun("r", "task-a", RoleCoder)
-	cx.Agent.Runtime = Codex
+	cx.Agent.Runtime = cli.Codex
 	p := BuildPrompt(cx, 0)
 	for _, want := range []string{"## Your queue: one run and one session, task after task", "This run starts with this task, then works your queue",
 		"list_tasks with room studio, assignee elliot, status open and ready true", "changes_requested comes first", "Claim it (claim_task)",
@@ -259,7 +261,7 @@ func TestBuildPromptQueue(t *testing.T) {
 	}
 	// Claude Code and OpenCode plan the queue and run independent ready
 	// tasks as parallel subagents (0192).
-	for rt, tool := range map[string]string{Claude: "the Agent tool", OpenCode: "the task tool"} {
+	for rt, tool := range map[string]string{cli.Claude: "the Agent tool", cli.OpenCode: "the task tool"} {
 		q := queueRun("r", "task-a", RoleCoder)
 		q.Agent.Runtime = rt
 		u := BuildPrompt(q, 0).User
@@ -322,7 +324,7 @@ func TestBuildPromptQueue(t *testing.T) {
 // kolo's MCP sees the claim, the run's steps name B, and the queue session
 // is saved as ending on B, resumed by the next task run.
 func TestRunnerQueueClaimsNext(t *testing.T) {
-	s := newSetup(t, Claude, `cfg=""; prev=""
+	s := newSetup(t, cli.Claude, `cfg=""; prev=""
 for a in "$@"; do [ "$prev" = --mcp-config ] && cfg="$a"; prev="$a"; done
 url=$(sed -E 's/.*"url":"([^"]+)".*/\1/' "$cfg")
 call() { curl -s -X POST "$url" -H "Authorization: Bearer $AGORA_RUN_TOKEN" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
@@ -376,7 +378,7 @@ echo '{"type":"result","is_error":false,"result":"A and B are with their reviewe
 		t.Errorf("no step names the next task:\n%s", all)
 	}
 	st, _ := LoadState(filepath.Join(s.dir, "state.json"))
-	if q, _ := st.Get("ag1", "queue:r1", Claude); q.SessionID != "sess-q" || q.Task != "task-b" {
+	if q, _ := st.Get("ag1", "queue:r1", cli.Claude); q.SessionID != "sess-q" || q.Task != "task-b" {
 		t.Fatalf("queue session %+v", q)
 	}
 	// B's review comes back: its status wake resumes the queue session.

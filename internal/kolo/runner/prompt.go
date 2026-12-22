@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
+	"github.com/Kolonnade/Karyatid/cli"
 )
 
 // NoReply is what an agent answers when it has nothing to say.
@@ -449,9 +450,9 @@ const MaxSubagents = 3
 // subagentTool names the runtime's subagent tool ("" for none: Codex).
 func subagentTool(rt string) string {
 	switch rt {
-	case Claude:
+	case cli.Claude:
 		return "the Agent tool"
-	case OpenCode:
+	case cli.OpenCode:
 		return "the task tool (the general subagent)"
 	}
 	return ""

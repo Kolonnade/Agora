@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/Kolonnade/Karyatid/usage"
 )
 
 // What the live runtime tests (package runner_test, live_e2e_test.go)
@@ -142,7 +144,7 @@ func UseState(r *Runner, path string) {
 }
 
 // RunUsage is what the run used, as its finish reports it.
-func RunUsage(run *Run) *Usage { return run.usage }
+func RunUsage(run *Run) *usage.Usage { return run.usage }
 
 // StopLive stops r's live processes (a test that called Execute itself).
 func StopLive(r *Runner) {

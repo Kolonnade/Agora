@@ -16,7 +16,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/kolo/config"
 	"github.com/Kolonnade/Agora/internal/kolo/issuesync"
-	"github.com/Kolonnade/Agora/internal/kolo/runner"
+	"github.com/Kolonnade/Karyatid/confine"
 	"github.com/Kolonnade/Klimax/secrets"
 )
 
@@ -27,7 +27,7 @@ func parseWorkspaceFor(kv, home string) (string, string, error) {
 	if !ok || h == "" || strings.TrimSpace(d) == "" {
 		return "", "", usagef("--workspace-for wants HANDLE=DIR (got %q)", kv)
 	}
-	dir, err := runner.CheckWorkspace(d, home)
+	dir, err := confine.CheckWorkspace(d, home)
 	if err != nil {
 		return "", "", usagef("--workspace-for %s: %v", h, err)
 	}
@@ -326,7 +326,7 @@ func configSet(a *app, args []string) error {
 			if strings.TrimSpace(*workspace) == "" {
 				rs.Workspace = ""
 			} else {
-				d, err := runner.CheckWorkspace(*workspace, home)
+				d, err := confine.CheckWorkspace(*workspace, home)
 				if err != nil {
 					return usagef("--workspace: %v", err)
 				}
@@ -349,7 +349,7 @@ func configSet(a *app, args []string) error {
 			}
 		}
 		for _, g := range wsAllow {
-			if err := runner.CheckWorkspaceAllow(g); err != nil {
+			if err := confine.CheckWorkspaceAllow(g); err != nil {
 				return usagef("--workspace-allow: %v", err)
 			}
 			if g = strings.TrimSpace(g); !slices.Contains(rs.WorkspaceAllow, g) {

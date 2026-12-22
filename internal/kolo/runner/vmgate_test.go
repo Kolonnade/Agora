@@ -6,11 +6,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 // fakeTart records what the gateway runs and answers like the real tools.
@@ -54,7 +55,7 @@ func startTestGate(t *testing.T) (*vmGate, *fakeTart, *Workspace) {
 	ws := &Workspace{Dir: filepath.Join(home, "Developer"), Scratch: filepath.Join(home, "scratch")}
 	os.MkdirAll(ws.Dir, 0o755)
 	os.MkdirAll(ws.Scratch, 0o755)
-	ws.Deny = DenyPatterns(ws.Dir, home, DefaultWorkspaceDeny)
+	ws.Deny = confine.DenyPatterns(ws.Dir, home, confine.DefaultWorkspaceDeny())
 	run := &Run{ID: "8f0c2d4e-0000-4000-8000-000000000001", Token: "run-token", Agent: Agent{Handle: "elliot"}, Room: Room{Slug: "agora-playground"}}
 	g, err := r.startVMGate(context.Background(), run, ws)
 	if err != nil || g == nil {
@@ -65,11 +66,11 @@ func startTestGate(t *testing.T) (*vmGate, *fakeTart, *Workspace) {
 	t.Cleanup(g.Close)
 	env := g.Env("/usr/bin")
 	// The gateway's own secret, not the run's Agora token, which the
-	// runner keeps out of the agent's shell (envDrop), in a variable whose
+	// runner keeps out of the agent's shell (neverPassed), in a variable whose
 	// name Claude Code's env scrub keeps (it drops *_TOKEN, *_SECRET, ...).
 	gate := envValue(env, VMGateEnv)
 	addr, secret, _ := strings.Cut(gate, "/")
-	if addr == "" || secret == "" || secret == run.Token || slices.Contains(envDrop, VMGateEnv) {
+	if addr == "" || secret == "" || secret == run.Token || neverPassed(VMGateEnv) {
 		t.Fatalf("gateway env: %v", env)
 	}
 	for _, w := range []string{"TOKEN", "SECRET", "KEY", "PASS", "AUTH", "CRED"} {
@@ -230,7 +231,7 @@ func TestLiveVMGatePerTurn(t *testing.T) {
 	ws := &Workspace{Dir: filepath.Join(home, "Developer"), Scratch: filepath.Join(home, "scratch")}
 	os.MkdirAll(ws.Dir, 0o755)
 	os.MkdirAll(ws.Scratch, 0o755)
-	ws.Deny = DenyPatterns(ws.Dir, home, DefaultWorkspaceDeny)
+	ws.Deny = confine.DenyPatterns(ws.Dir, home, confine.DefaultWorkspaceDeny())
 	g, err := r.startLiveVMGate("ag1/queue:r1", ws)
 	if err != nil {
 		t.Fatal(err)

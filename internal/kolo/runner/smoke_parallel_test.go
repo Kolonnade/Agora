@@ -16,6 +16,9 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
 	"github.com/Kolonnade/Agora/internal/kolo/runtimehost"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
+	"github.com/Kolonnade/Karyatid/detect"
 )
 
 // TestSmokeQueueParallel (0192) runs a real Claude Code (haiku) as a live
@@ -32,11 +35,11 @@ func TestSmokeQueueParallel(t *testing.T) {
 	if goruntime.GOOS != "darwin" {
 		t.Skip("Seatbelt smoke test")
 	}
-	d := &runner.Detector{}
-	if d.Bin(runner.Claude) == "" {
+	d := &detect.Detector{}
+	if d.Bin(cli.Claude) == "" {
 		t.Skip("claude not installed")
 	}
-	mech, err := runner.OuterSandbox(context.Background())
+	mech, err := confine.OuterSandbox(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +106,7 @@ func TestSmokeQueueParallel(t *testing.T) {
 
 	run := runner.SampleRunForTest()
 	run.ID, run.Reason = "smoke-par-1", "assignment"
-	run.Agent.Runtime, run.Agent.Model, run.Agent.Access = runner.Claude, "haiku", runner.AccessWorkspace
+	run.Agent.Runtime, run.Agent.Model, run.Agent.Access = cli.Claude, "haiku", runner.AccessWorkspace
 	run.Agent.Owner = runner.Person{ID: "u-owner", Handle: "brennan"}
 	run.Agent.Instructions = "You are Elliot, a coder. Be brief."
 	run.Room.ProjectPath = proj

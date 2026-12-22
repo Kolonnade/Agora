@@ -19,7 +19,8 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/kolo/config"
-	"github.com/Kolonnade/Agora/internal/kolo/runner"
+	"github.com/Kolonnade/Karyatid/confine"
+	"github.com/Kolonnade/Karyatid/detect"
 )
 
 const helpConnect = `usage: kolo connect URL [--profile agora] [--name NAME]
@@ -49,7 +50,7 @@ from Agora to this computer's key store.
 var (
 	openBrowser       = defaultOpenBrowser
 	installService    = installRunnerService
-	detectRuntimes    = func(ctx context.Context) []string { return runner.Names((&runner.Detector{}).Get(ctx)) }
+	detectRuntimes    = func(ctx context.Context) []string { return detect.Names((&detect.Detector{}).Get(ctx)) }
 	minConnectPoll    = time.Second
 	connectHTTPClient = &http.Client{Timeout: 30 * time.Second}
 )
@@ -169,7 +170,7 @@ func cmdConnect(a *app, args []string) error {
 			p.Runner.Workspace = ""
 		}
 	case *workspace != "":
-		d, err := runner.CheckWorkspace(*workspace, home)
+		d, err := confine.CheckWorkspace(*workspace, home)
 		if err != nil {
 			return usagef("--workspace: %v", err)
 		}
@@ -181,7 +182,7 @@ func cmdConnect(a *app, args []string) error {
 		dev := filepath.Join(home, "Developer")
 		if fi, err := os.Stat(dev); err == nil && fi.IsDir() &&
 			ask("Let your agents work on the projects in ~/Developer? (Secrets there stay off limits.)") {
-			if d, err := runner.CheckWorkspace(dev, home); err == nil {
+			if d, err := confine.CheckWorkspace(dev, home); err == nil {
 				if p.Runner == nil {
 					p.Runner = &config.Runner{}
 				}

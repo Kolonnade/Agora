@@ -12,6 +12,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
+	"github.com/Kolonnade/Karyatid/usage"
 )
 
 // TokenEnv is the environment variable that carries the run token to the
@@ -34,7 +38,7 @@ type Job struct {
 	// CodexHome is $CODEX_HOME (for disabling the user's own MCP servers).
 	CodexHome string
 	// CodexEnvHome is the CODEX_HOME the CLI runs with: kolo's mirror of
-	// CodexHome (linkCodexHome). The run's Codex profile is written there,
+	// CodexHome (CodexMirror). The run's Codex profile is written there,
 	// never in the user's own CODEX_HOME.
 	CodexEnvHome string
 
@@ -141,11 +145,11 @@ func claudeSettings(j *Job, sandbox bool) string {
 		sb := map[string]any{"enabled": true, "autoAllowBashIfSandboxed": true, "allowUnsandboxedCommands": false, "failIfUnavailable": true}
 		fsys := map[string]any{"allowWrite": []string{j.WorkDir, j.scratch()}}
 		var denyRead []string
-		for _, p := range alwaysDeny {
+		for _, p := range AlwaysDeny() {
 			denyRead = append(denyRead, "~/"+p)
 		}
 		denyRead = append(denyRead, j.Deny...)
-		denyRead = append(denyRead, sessionSocketDirs()...)
+		denyRead = append(denyRead, confine.SessionSocketDirs()...)
 		fsys["denyRead"] = denyRead
 		fsys["denyWrite"] = j.Deny
 		sb["filesystem"] = fsys
@@ -160,11 +164,8 @@ func claudeSettings(j *Job, sandbox bool) string {
 
 // Invocation is a command line ready to run.
 type Invocation struct {
-	Bin  string
-	Args []string
-	// Env is added to the runner's clean environment.
-	Env []string
-	Dir string
+	// Command's Env is added to the runner's clean environment.
+	confine.Command
 	// LastMessage is a file the CLI writes its final answer to (Codex).
 	LastMessage string
 	// Remove are files Build wrote outside StateDir that the runner removes
@@ -179,7 +180,7 @@ type Result struct {
 	// Err is an error the CLI reported in its output.
 	Err string
 	// Usage is what the run used, when the CLI reported it (0097).
-	Usage *Usage
+	Usage *usage.Usage
 }
 
 // Claude Code tools per access level. Skill runs the owner's installed
@@ -226,11 +227,11 @@ func claudeSkills(j *Job) (string, error) {
 // Build returns the invocation for a job. bin is the runtime's executable.
 func Build(rt, bin string, j *Job) (*Invocation, error) {
 	switch rt {
-	case Claude:
+	case cli.Claude:
 		return buildClaude(bin, j)
-	case Codex:
+	case cli.Codex:
 		return buildCodex(bin, j)
-	case OpenCode:
+	case cli.OpenCode:
 		return buildOpenCode(bin, j)
 	}
 	return nil, fmt.Errorf("unknown runtime %q", rt)
@@ -258,7 +259,7 @@ func claudeMCPConfig(j *Job) (string, error) {
 }
 
 func buildClaude(bin string, j *Job) (*Invocation, error) {
-	inv := &Invocation{Bin: bin, Dir: j.start()}
+	inv := &Invocation{Command: confine.Command{Bin: bin, Dir: j.start()}}
 	// stream-json (which needs --verbose with -p) prints an event per step,
 	// so the runner sees progress (0064); the result event is the reply.
 	// --forward-subagent-text adds subagents' text and thinking to the
@@ -453,7 +454,7 @@ func tomlKey(k string) string {
 }
 
 func buildCodex(bin string, j *Job) (*Invocation, error) {
-	inv := &Invocation{Bin: bin, Dir: j.start(), LastMessage: filepath.Join(j.StateDir, "last-message.txt")}
+	inv := &Invocation{Command: confine.Command{Bin: bin, Dir: j.start()}, LastMessage: filepath.Join(j.StateDir, "last-message.txt")}
 	// The run's settings go in a profile in kolo's mirror of CODEX_HOME,
 	// layered on the user's config.toml for this run only.
 	if j.CodexEnvHome == "" {
@@ -501,7 +502,7 @@ func buildCodex(bin string, j *Job) (*Invocation, error) {
 }
 
 func buildOpenCode(bin string, j *Job) (*Invocation, error) {
-	inv := &Invocation{Bin: bin, Dir: j.start()}
+	inv := &Invocation{Command: confine.Command{Bin: bin, Dir: j.start()}}
 	cfg := map[string]any{
 		"$schema": "https://opencode.ai/config.json",
 		"mcp": map[string]any{"agora": map[string]any{
@@ -724,11 +725,11 @@ func OpenCodeServerEnv(env []string, password, config string, plugins bool) []st
 // Parse reads a CLI's output.
 func Parse(rt string, stdout []byte, inv *Invocation) (Result, error) {
 	switch rt {
-	case Claude:
+	case cli.Claude:
 		return parseClaude(stdout)
-	case Codex:
+	case cli.Codex:
 		return parseCodex(stdout, inv)
-	case OpenCode:
+	case cli.OpenCode:
 		return parseOpenCode(stdout)
 	}
 	return Result{}, fmt.Errorf("unknown runtime %q", rt)
@@ -758,9 +759,8 @@ func str(m map[string]json.RawMessage, k string) string {
 
 func parseClaude(out []byte) (Result, error) {
 	var res *Result
-	u := &Usage{Runtime: Claude}
+	u := usage.FromClaude(out)
 	consider := func(m map[string]json.RawMessage) {
-		claudeUsage(u, m)
 		if str(m, "type") != "result" {
 			return
 		}
@@ -780,21 +780,17 @@ func parseClaude(out []byte) (Result, error) {
 	} else {
 		jsonLines(out, consider)
 	}
-	claudeFinish(u)
-	u.CostKind = claudeCostKind(u)
 	if res == nil {
-		return Result{Usage: nonEmpty(u)}, errors.New("claude printed no result")
+		return Result{Usage: u}, errors.New("claude printed no result")
 	}
-	res.Usage = nonEmpty(u)
+	res.Usage = u
 	return *res, nil
 }
 
 func parseCodex(out []byte, inv *Invocation) (Result, error) {
 	var r Result
 	var lastMsg string
-	u := &Usage{Runtime: Codex}
 	jsonLines(out, func(m map[string]json.RawMessage) {
-		codexUsage(u, m)
 		switch str(m, "type") {
 		case "thread.started":
 			r.SessionID = str(m, "thread_id")
@@ -827,8 +823,8 @@ func parseCodex(out []byte, inv *Invocation) (Result, error) {
 		// A transient error (a retried stream) that still ended in an answer.
 		r.Err = ""
 	}
-	// The model and the cost kind are filled in by the runner (codexPriced).
-	r.Usage = nonEmpty(u)
+	// The model and the cost kind are filled in by the runner (usage.CodexPriced).
+	r.Usage = usage.FromCodex(out)
 	return r, nil
 }
 
@@ -837,11 +833,7 @@ func parseOpenCode(out []byte) (Result, error) {
 	// The final answer is the text of the last assistant message.
 	var lastMsgID string
 	texts := map[string][]string{}
-	steps := map[string]openCodeStep{}
-	var order []string
-	tools := 0
 	jsonLines(out, func(m map[string]json.RawMessage) {
-		openCodeUsage(steps, &order, &tools, m)
 		if id := str(m, "sessionID"); id != "" {
 			r.SessionID = id
 		}
@@ -882,18 +874,6 @@ func parseOpenCode(out []byte) (Result, error) {
 	if r.Text != "" {
 		r.Err = ""
 	}
-	if len(order) > 0 {
-		u := &Usage{Runtime: OpenCode}
-		openCodeTotal(u, steps, order, tools)
-		r.Usage = u
-	}
+	r.Usage = usage.FromOpenCode(out)
 	return r, nil
-}
-
-// nonEmpty is u, or nil when it holds nothing.
-func nonEmpty(u *Usage) *Usage {
-	if u.empty() && u.Turns == 0 {
-		return nil
-	}
-	return u
 }

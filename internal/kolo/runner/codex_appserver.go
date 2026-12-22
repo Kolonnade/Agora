@@ -1,6 +1,10 @@
 package runner
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/Kolonnade/Karyatid/usage"
+)
 
 // What the long-lived Codex adapter (0172, runtime/codex.go) reuses from
 // the one-shot Codex runs, so its threads get the same settings as a
@@ -70,6 +74,6 @@ func CodexThreadSettings(j *Job) CodexThread {
 // CodexPriced fills in what the Codex app server's usage leaves out, as
 // for one-shot runs: the model (the agent's, else the session's), the cost
 // at the price table's prices and the cost kind.
-func CodexPriced(u *Usage, model, codexHome string, env []string, threadID string) {
-	codexPriced(u, model, codexHome, env, threadID)
+func CodexPriced(u *usage.Usage, model, codexHome string, env []string, threadID string) {
+	usage.CodexPriced(u, model, codexHome, env, threadID)
 }

@@ -3,6 +3,7 @@ module github.com/Kolonnade/Agora
 go 1.26.0
 
 require (
+	github.com/Kolonnade/Karyatid v0.1.0
 	github.com/Kolonnade/Klimax v0.1.0
 	github.com/Kolonnade/Krepis v0.1.0
 	github.com/Kolonnade/Poikile v0.0.0-20261120080848-c6d80696a6ba

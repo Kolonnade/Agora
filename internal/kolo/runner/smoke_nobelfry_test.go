@@ -15,6 +15,9 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
 	"github.com/Kolonnade/Agora/internal/kolo/runtimehost"
+	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/confine"
+	"github.com/Kolonnade/Karyatid/detect"
 )
 
 // TestSmokeLiveNoBelfry (0196) runs a real Claude Code (haiku) coder with
@@ -45,11 +48,11 @@ func TestSmokeLiveBelfryMoved(t *testing.T) {
 
 func smokeMissingBelfry(t *testing.T, moved bool) {
 	ctx := context.Background()
-	d := &runner.Detector{}
-	if d.Bin(runner.Claude) == "" {
+	d := &detect.Detector{}
+	if d.Bin(cli.Claude) == "" {
 		t.Skip("claude not installed")
 	}
-	mech, err := runner.OuterSandbox(ctx)
+	mech, err := confine.OuterSandbox(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +113,7 @@ func smokeMissingBelfry(t *testing.T, moved bool) {
 	if moved {
 		run.ID = "smoke-belfrymoved-1"
 	}
-	run.Agent.Runtime, run.Agent.Model, run.Agent.Access = runner.Claude, "haiku", runner.AccessWorkspace
+	run.Agent.Runtime, run.Agent.Model, run.Agent.Access = cli.Claude, "haiku", runner.AccessWorkspace
 	run.Agent.Owner = runner.Person{ID: "u-owner", Handle: "brennan"}
 	run.Agent.Instructions = "You are Elliot, a coder. Be brief."
 	run.Room.ProjectPath = proj

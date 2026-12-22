@@ -18,6 +18,8 @@ The gathering place next to the stoa in [Kolonnade](https://kolonnade.sstools.co
 ```
 cmd/agora/          server: agora serve | migrate | version
 cmd/kolo/           CLI, stdio MCP server with channel push, daemon
+internal/kolo/      the CLI's packages; the agent runner builds on Karyatid
+                    (sandbox, redaction, usage, CLI detection)
 internal/api/       REST handlers, route table, OpenAPI
 internal/store/     every query (pgx), migrations in internal/db (applied by Krepis)
 internal/stream/    WebSocket event stream over LISTEN/NOTIFY (Krepis)

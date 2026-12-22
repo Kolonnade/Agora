@@ -12,6 +12,8 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
 	"github.com/Kolonnade/Agora/internal/kolo/runner/runtime"
+	"github.com/Kolonnade/Karyatid/confine"
+	"github.com/Kolonnade/Karyatid/usage"
 )
 
 func drain(t *testing.T, tr *runtime.Turns, n int) []runtime.Event {
@@ -38,7 +40,7 @@ func TestTurnsHoldQueueEnd(t *testing.T) {
 	if tr.Idle() {
 		t.Fatal("idle with turns waiting")
 	}
-	if next := tr.End(runtime.StatusCompleted, "A", "", &runner.Usage{InputTokens: 5}); next != nil || tr.Running() != "b" {
+	if next := tr.End(runtime.StatusCompleted, "A", "", &usage.Usage{InputTokens: 5}); next != nil || tr.Running() != "b" {
 		t.Fatalf("after a: next %v running %q, want the queued b running and nothing to send", next, tr.Running())
 	}
 	next := tr.End(runtime.StatusCompleted, "B", "", nil)
@@ -166,7 +168,7 @@ func TestProcessEnvAndConfine(t *testing.T) {
 
 type prefixConfiner struct{}
 
-func (prefixConfiner) Confine(inv *runner.Invocation) (*runner.Invocation, func(), error) {
+func (prefixConfiner) Confine(inv *confine.Command) (*confine.Command, func(), error) {
 	out := *inv
 	out.Env = append(append([]string{}, inv.Env...), "CONFINED=yes")
 	return &out, func() {}, nil

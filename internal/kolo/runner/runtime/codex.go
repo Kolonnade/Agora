@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
+	"github.com/Kolonnade/Karyatid/codexhome"
+	"github.com/Kolonnade/Karyatid/usage"
 )
 
 // The Codex adapter (0172) keeps one `codex app-server` process with one
@@ -71,7 +73,7 @@ type codex struct {
 
 // codexTurnAcc is what one Codex turn has reported so far.
 type codexTurnAcc struct {
-	u runner.Usage
+	u usage.Usage
 	// final is the last final answer (or message without a phase), last
 	// the last message of any phase (commentary before a tool call).
 	final, last string
@@ -140,17 +142,17 @@ func (c *codex) Start(ctx context.Context, spec Spec) error {
 		bin = p
 	}
 	if spec.CodexHome == "" {
-		spec.CodexHome = runner.CodexHome(spec.Home, nil)
+		spec.CodexHome = codexhome.Dir(spec.Home, nil)
 	}
 	mirror := spec.CodexEnvHome
 	if mirror == "" && spec.CodexHome != "" && spec.StateDir != "" {
 		// Normally the caller links it (and confines the process with it);
 		// otherwise a mirror in the process's state folder.
-		m, err := runner.LinkCodexHome(spec.CodexHome, filepath.Join(spec.StateDir, "codex-home"))
-		if err != nil {
+		m := runner.CodexMirror(spec.CodexHome, filepath.Join(spec.StateDir, "codex-home"))
+		if err := m.Link(); err != nil {
 			return fmt.Errorf("codex: linking CODEX_HOME: %w", err)
 		}
-		mirror, spec.CodexEnvHome = m, m
+		mirror, spec.CodexEnvHome = m.Dir, m.Dir
 	}
 	env := []string{runner.TokenEnv + "=" + spec.MCPSecret}
 	if mirror != "" {
@@ -356,7 +358,7 @@ func (c *codex) exited() {
 	if mirror != "" && spec.CodexHome != "" {
 		// A token Codex refreshed in the mirror reaches the user's own
 		// CODEX_HOME, as after one-shot runs.
-		runner.RelinkCodexHome(spec.CodexHome, mirror)
+		_ = runner.CodexMirror(spec.CodexHome, mirror).Relink()
 	}
 	c.turns.Fail("the process exited " + strings.TrimSpace("early "+reason))
 	c.turns.Exit(code, reason, c.SessionID())
@@ -501,7 +503,7 @@ func (c *codex) addUsage(turnID string, last, total codexTokens) {
 		return
 	}
 	a := c.accFor(turnID)
-	// Input includes the cached part (as codexUsage reads exec --json).
+	// Input includes the cached part (as usage.FromCodex reads exec --json).
 	a.u.InputTokens += max(0, d.Input-d.Cached-d.CacheWrite)
 	a.u.CacheReadTokens += d.Cached
 	a.u.CacheWriteTokens += d.CacheWrite

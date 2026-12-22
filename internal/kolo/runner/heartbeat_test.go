@@ -8,13 +8,15 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/Kolonnade/Karyatid/cli"
 )
 
 // The heartbeat reports the runner's --concurrency and its workers, this one
 // active with its runs in progress and an old one draining, so Agora's
 // activity page can show both (0038).
 func TestHeartbeatReportsConcurrencyAndWorkers(t *testing.T) {
-	s := newSetup(t, Claude, `sleep 1; echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
+	s := newSetup(t, cli.Claude, `sleep 1; echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
 	s.r.Concurrency = 4
 	s.r.Pid = 4812
 	drained := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
@@ -62,7 +64,7 @@ func TestHeartbeatReportsConcurrencyAndWorkers(t *testing.T) {
 // An Agora from before 0038 refuses the new fields: the runner reports
 // without them, and is still ready (a reload waits for that).
 func TestHeartbeatToAnOlderServer(t *testing.T) {
-	s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
+	s := newSetup(t, cli.Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
 	s.f.legacy = true
 	ready := make(chan struct{})
 	s.r.OnReady = func() { close(ready) }
@@ -119,7 +121,7 @@ func TestOtherWorkersFromStatusFile(t *testing.T) {
 // the kinds, and the runner reports without them but keeps its workers.
 func TestHeartbeatReportsKinds(t *testing.T) {
 	for _, older := range []bool{false, true} {
-		s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
+		s := newSetup(t, cli.Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
 		s.r.Pipeline = true
 		s.f.legacyKinds = older
 		ctx := context.Background()
@@ -152,7 +154,7 @@ func TestHeartbeatReportsKinds(t *testing.T) {
 
 // A heartbeat that says the runner was removed (0088) calls OnRemove, once.
 func TestHeartbeatRemove(t *testing.T) {
-	s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
+	s := newSetup(t, cli.Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
 	calls := 0
 	s.r.OnRemove = func() { calls++ }
 	ctx := context.Background()
@@ -178,7 +180,7 @@ func TestHeartbeatRemove(t *testing.T) {
 // full report (0118).
 func TestHeartbeatRuntimesHash(t *testing.T) {
 	for _, older := range []bool{false, true} {
-		s := newSetup(t, Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
+		s := newSetup(t, cli.Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
 		s.f.legacyHash = older
 		ctx := context.Background()
 		beats := func() []map[string]any {

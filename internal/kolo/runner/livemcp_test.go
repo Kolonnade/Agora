@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/Kolonnade/Karyatid/cli"
 )
 
 // mcpPost sends one JSON-RPC request to a live endpoint with bearer.
@@ -38,7 +40,7 @@ func whoamiCall(t *testing.T, m *liveMCP, bearer string) (int, map[string]any) {
 // still work), serves each call with the run bound now (its token), and
 // stops serving a run whose lease has ended.
 func TestLiveMCPEndpoint(t *testing.T) {
-	s := newSetup(t, Claude, "")
+	s := newSetup(t, cli.Claude, "")
 	const tokB = "agora_RunTokenBBBBBBBBBBBBBB"
 	s.f.tokens = []string{tokB}
 	s.f.extra = func(w http.ResponseWriter, r *http.Request, body map[string]any) bool {
