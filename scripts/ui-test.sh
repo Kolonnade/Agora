@@ -34,7 +34,7 @@ mkdir -p "$OUT"
 say()  { printf '==> %s\n' "$*"; }
 fail() { printf '!! %s\n' "$*" >&2; exit 1; }
 
-FWD_PID="" TART_PID="" LEASE_ID="" VM_UP=0 DB_MADE=0 OR_PID="" ES_PID="" VM_LOCKED=0
+FWD_PID="" TART_PID="" LEASE_ID="" VM_UP=0 DB_MADE=0 OR_PID="" ES_PID="" NM_PID="" NM_MADE=0 VM_LOCKED=0
 # One Agora VM at a time on this host, deploys included (Homelab's request):
 # runs queue on this lock before taking a tart-lease slot. shlock writes our
 # pid and breaks a lock whose pid is dead, so a killed run can't wedge it.
@@ -52,9 +52,11 @@ cleanup() {
     [[ -n "$OR_PID" ]] && { kill "$OR_PID" 2>/dev/null || true; wait "$OR_PID" 2>/dev/null || true; }
     [[ -n "$ES_PID" ]] && { kill "$ES_PID" 2>/dev/null || true; wait "$ES_PID" 2>/dev/null || true; }
     [[ -f "$WORK/agora.pid" ]] && { kill "$(cat "$WORK/agora.pid")" 2>/dev/null || true; sleep 0.3; }
+    [[ -n "$NM_PID" ]] && { kill "$NM_PID" 2>/dev/null || true; wait "$NM_PID" 2>/dev/null || true; }
+    (( NM_MADE )) && { dropdb --if-exists "${DB}_nm" >/dev/null 2>&1 || true; }
     (( DB_MADE )) && { dropdb --if-exists "$DB" >/dev/null 2>&1 || true; }
     (( VM_LOCKED )) && [[ "$(cat "$VM_LOCK" 2>/dev/null)" == "$$" ]] && rm -f "$VM_LOCK"
-    cp "$WORK/agora.log" "$OUT/agora.log" 2>/dev/null || true
+    cp "$WORK/agora.log" "$WORK/agora-nm.log" "$OUT/" 2>/dev/null || true
     rm -rf "$WORK"
     exit "$rc"
 }
@@ -168,6 +170,35 @@ if AGORA_REDEPLOY="$ROOT/scripts/ui/redeploy.sh $WORK $BASE" EARSHOT_STANDIN="ht
     RESULTS+=("chromium passed")
 else
     RESULTS+=("chromium FAILED"); FAILED=1
+fi
+
+# ---- without email (0207) ---------------------------------------------------
+
+# A second, empty Agora: no mail server, so people join by link.
+NM_PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+say "Chromium: an Agora without email on http://localhost:$NM_PORT"
+createdb "${DB}_nm"; NM_MADE=1
+mkdir -p "$WORK/storage-nm"
+cat > "$WORK/env-nm" <<EOF
+PORT=$NM_PORT
+BASE_URL=http://localhost:$NM_PORT
+INSECURE=1
+DATABASE_URL=postgres://localhost:5432/${DB}_nm?sslmode=disable
+COOKIE_KEY=$(openssl rand -hex 32)
+SESSION_KEY=$(openssl rand -hex 32)
+PORTIKO_EMBEDDED=1
+PORTIKO_NO_MAIL=1
+PORTIKO_CRYPTO_KEY=$(openssl rand -hex 32)
+STORAGE_DIR=$WORK/storage-nm
+EOF
+( set -a; . "$WORK/env-nm"; set +a; exec "$WORK/agora" serve ) > "$WORK/agora-nm.log" 2>&1 &
+NM_PID=$!
+for _ in $(seq 1 100); do curl -fs "http://localhost:$NM_PORT/healthz" >/dev/null 2>&1 && break; sleep 0.1; done
+if env -u DATABASE_URL node "$ROOT/scripts/ui/nomail.mjs" "$CHROME_BIN" "http://localhost:$NM_PORT" "$WORK/agora" "$WORK/env-nm" "$OUT/nomail"; then
+    RESULTS+=("without email passed")
+else
+    tail -20 "$WORK/agora-nm.log" >&2
+    RESULTS+=("without email FAILED"); FAILED=1
 fi
 
 # ---- iOS Safari in a Tart VM -------------------------------------------------

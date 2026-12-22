@@ -36,7 +36,7 @@ type Config struct {
 	S3SecretKey  string // S3_SECRET_KEY, with S3_ENDPOINT
 	AWSProfile   string // AWS_PROFILE, optional; otherwise the default credential chain
 	BucketPrefix string // BUCKET_PREFIX (default "agora-")
-	StorageDir   string // STORAGE_DIR: use Poikile's filesystem store instead of S3 (development)
+	StorageDir   string // STORAGE_DIR: use Poikile's filesystem store instead of S3
 	LogBucket    string // S3_LOG_BUCKET, optional access-log bucket
 	MaxFileBytes int64  // MAX_FILE_BYTES (default 10 MiB)
 	DailyUpload  int64  // ROOM_DAILY_UPLOAD_BYTES (default 200 MiB per room per 24 hours; 0 turns it off)

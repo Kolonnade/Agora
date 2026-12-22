@@ -9,6 +9,7 @@ pass.
 |---|---|---|---|
 | Chromium, desktop | headless Chromium, 1280×800 | the host | open rooms from the sidebar, type, send; the room picker: floors as headings, typing a floor's name lists its rooms, opening another floor's room moves the sidebar, Waiting elsewhere, Alt+↓/↑; artifacts: the viewer fills the window, Share, public and signed out; the Turn on notifications button, with the permission prompt and the push service stood in for |
 | Chromium, phone | headless Chromium, 390×844 touch | the host | the room menu, type, send; the ☰ dot; the room picker from the room's title, a bottom sheet that opens without the keyboard; the page fits the screen; a stand-in on-screen keyboard opened the ways Safari opens it; the artifact viewer fills the screen; the starter room's Getting started card fits |
+| Without email | headless Chromium, phone-sized, virtual passkeys | the host | a second, empty Agora with no mail server: `agora setup-link` makes the admin with a passkey, who signs in again and invites someone; a recovery link lets them back in (0207) |
 | iOS Safari | Safari on an iPhone Simulator, with the real on-screen keyboard | a disposable Tart VM | sign in, open a room from the menu, type, send; the composer stays above the keyboard |
 
 Run them all:

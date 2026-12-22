@@ -14,6 +14,7 @@ func baseEnv(t *testing.T, extra map[string]string) {
 		"PORTIKO_ISSUER": "", "PORTIKO_CLIENT_ID": "", "PORTIKO_CLIENT_SECRET": "", "PORTIKO_EMBEDDED": "",
 		"PORTIKO_CRYPTO_KEY": "", "PORTIKO_DATABASE_URL": "", "PORTIKO_REGISTRATION": "", "PORTIKO_BOOTSTRAP_CODE": "",
 		"PORTIKO_PASSWORDS": "", "PORTIKO_SMTP_HOST": "", "PORTIKO_SMTP_PORT": "", "PORTIKO_EMAIL_FROM": "",
+		"PORTIKO_NO_MAIL": "", "PORTIKO_SMTP_USERNAME": "", "PORTIKO_SMTP_PASSWORD": "",
 		"PORTIKO_TEST_MAIL_DOMAINS": "", "PORTIKO_RATE_LIMIT_EXEMPT": "", "PORTIKO_TRUSTED_PROXIES": "",
 		"SIGNUP": "", "ADMIN_EMAILS": "", "MEMBERS_CAN_INVITE": "", "INVITES_PER_MEMBER": "",
 	}
@@ -63,7 +64,9 @@ func TestEmbeddedConfigRefusals(t *testing.T) {
 	}{
 		{map[string]string{}, "PORTIKO_ISSUER is required"},
 		{map[string]string{"PORTIKO_EMBEDDED": "1"}, "PORTIKO_CRYPTO_KEY is required"},
-		{map[string]string{"PORTIKO_EMBEDDED": "1", "PORTIKO_CRYPTO_KEY": testKey}, "PORTIKO_SMTP_HOST is required"},
+		{map[string]string{"PORTIKO_EMBEDDED": "1", "PORTIKO_CRYPTO_KEY": testKey, "PORTIKO_EMAIL_FROM": "a@example.com"}, "PORTIKO_SMTP_HOST is missing"},
+		{map[string]string{"PORTIKO_EMBEDDED": "1", "PORTIKO_CRYPTO_KEY": testKey, "SIGNUP": "open"}, "SIGNUP=open needs email"},
+		{map[string]string{"PORTIKO_EMBEDDED": "1", "PORTIKO_NO_MAIL": "1", "PORTIKO_SMTP_HOST": "smtp.example.com"}, "contradict each other"},
 		{map[string]string{"PORTIKO_EMBEDDED": "1", "PORTIKO_ISSUER": "https://accounts.example.com"}, "PORTIKO_ISSUER must be unset"},
 		{map[string]string{"PORTIKO_EMBEDDED": "1", "PORTIKO_REGISTRATION": "code"}, "needs PORTIKO_BOOTSTRAP_CODE"},
 		{map[string]string{"PORTIKO_EMBEDDED": "1", "PORTIKO_REGISTRATION": "invite"}, "must be open, code or closed"},
@@ -77,6 +80,28 @@ func TestEmbeddedConfigRefusals(t *testing.T) {
 		baseEnv(t, tc.env)
 		if _, err := Load(); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%v: got %v, want %q", tc.env, err, tc.want)
+		}
+	}
+}
+
+func TestNoMailConfig(t *testing.T) {
+	for _, tc := range []struct {
+		env  map[string]string
+		want bool
+	}{
+		{map[string]string{}, true},
+		{map[string]string{"PORTIKO_SMTP_HOST": "smtp.example.com", "PORTIKO_EMAIL_FROM": "a@example.com"}, false},
+		{map[string]string{"INSECURE": "1"}, false},
+		{map[string]string{"INSECURE": "1", "PORTIKO_NO_MAIL": "1"}, true},
+	} {
+		tc.env["PORTIKO_EMBEDDED"], tc.env["PORTIKO_CRYPTO_KEY"] = "1", testKey
+		baseEnv(t, tc.env)
+		c, err := Load()
+		if err != nil {
+			t.Fatalf("%v: %v", tc.env, err)
+		}
+		if c.NoMail() != tc.want {
+			t.Errorf("%v: NoMail = %v", tc.env, c.NoMail())
 		}
 	}
 }

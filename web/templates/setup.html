@@ -1,0 +1,26 @@
+{{define "body"}}{{with .Data}}<div class="terminal">
+    <div class="terminal-bar" aria-hidden="true"><span class="terminal-dot"></span><span class="terminal-dot"></span><span class="terminal-dot"></span><span class="terminal-title">setup</span></div>
+    <div class="terminal-body">
+      <p class="status-line"><b>[ OK ]</b> link valid</p>
+      {{if .Recover}}<h1 class="page-title error-title">Get back into Agora</h1>
+      <p class="page-lede">This link adds a new way to sign in to the account of <strong>{{.Name}}</strong> (@{{.Handle}}). Next you create a passkey or choose a password.</p>
+      <form class="stack" method="post" action="{{.Action}}">
+        <div class="hero-actions row">
+          <button class="btn btn-primary btn-lg" type="submit">{{icon "lock"}}Continue as @{{.Handle}}</button>
+        </div>
+      </form>
+      <p class="hint">Not you? Close this page. Anyone who uses this link can sign in as @{{.Handle}}.</p>{{else}}<h1 class="page-title error-title">Set up your Agora</h1>
+      <p class="page-lede">Create the first account. It becomes the admin, who can invite everyone else.</p>
+      <form class="stack" method="post" action="{{.Action}}">
+        <div class="field">
+          <label class="label" for="setup-email">Your email address</label>
+          <input class="input" id="setup-email" name="email" type="email" value="{{.Email}}" maxlength="254" required autocomplete="email" autocapitalize="none" spellcheck="false" aria-describedby="setup-hint{{if .Error}} setup-error{{end}}"{{if .Error}} aria-invalid="true"{{end}}>
+          {{if .Error}}<span class="field-error" id="setup-error" role="alert">{{.Error}}</span>{{end}}
+          <span class="hint" id="setup-hint">This is your sign-in name. Nothing is sent to it. Next you create a passkey or choose a password.</span>
+        </div>
+        <div class="hero-actions row">
+          <button class="btn btn-primary btn-lg" type="submit">{{icon "users"}}Create the admin account</button>
+        </div>
+      </form>{{end}}
+    </div>
+  </div>{{end}}{{end}}

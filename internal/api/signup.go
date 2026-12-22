@@ -22,6 +22,9 @@ type InviteSettings struct {
 // SignupHash is the stored form of a sign-up invite code.
 func SignupHash(code string) []byte { return keys.Hash("signup:" + code) }
 
+// SetupHash is the stored form of a setup link's code.
+func SetupHash(code string) []byte { return keys.Hash("setup:" + code) }
+
 // SignupURL is where a sign-up invite code is opened.
 func (a *API) SignupURL(code string) string {
 	return strings.TrimSuffix(a.cfg.BaseURL, "/") + "/join/" + code

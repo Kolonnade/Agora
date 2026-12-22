@@ -35,6 +35,10 @@ TimeoutStopSec=20
 # wins over this line; keep it under the cache directory.
 CacheDirectory=agora agora/uploads
 CacheDirectoryMode=0700
+# STORAGE_DIR, when files are kept on this computer instead of in S3, belongs
+# under here: /var/lib/agora/files. Unlike the cache it must be backed up.
+StateDirectory=agora
+StateDirectoryMode=0700
 Environment=TMPDIR=/var/cache/agora/uploads
 
 # Image processing (thumbnails, re-encoding) is the memory-hungry part. Keep

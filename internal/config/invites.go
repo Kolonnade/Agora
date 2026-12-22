@@ -28,6 +28,9 @@ type Invites struct {
 // InviteOnly reports whether new accounts need an invite.
 func (c *Config) InviteOnly() bool { return c.Invites.Signup == "invite" }
 
+// NoMail reports whether this Agora signs people up without email.
+func (c *Config) NoMail() bool { return c.Embedded != nil && c.Embedded.NoMail }
+
 func loadInvites(c *Config) []string {
 	var errs []string
 	i := &c.Invites
@@ -40,6 +43,8 @@ func loadInvites(c *Config) []string {
 		i.Signup = "invite"
 	case i.Signup != "invite" && i.Signup != "open":
 		errs = append(errs, "SIGNUP must be invite or open")
+	case i.Signup == "open" && c.NoMail():
+		errs = append(errs, "SIGNUP=open needs email (PORTIKO_SMTP_HOST); without it people join by invite link")
 	}
 	for _, e := range strings.Split(os.Getenv("ADMIN_EMAILS"), ",") {
 		if e = strings.ToLower(strings.TrimSpace(e)); e != "" {

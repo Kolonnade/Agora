@@ -128,7 +128,8 @@ func (s *Store) ApproveSignup(ctx context.Context, email, inviteID, roomInviteID
 const approvalLive = `a.used_at IS NULL AND a.expires_at > now() AND (
 	EXISTS (SELECT 1 FROM signup_invites i WHERE i.id = a.invite_id AND i.revoked_at IS NULL AND i.expires_at > now() AND i.uses < i.max_uses)
 	OR EXISTS (SELECT 1 FROM invites ri JOIN rooms r ON r.id = ri.room_id AND r.status = 'active'
-		WHERE ri.id = a.room_invite_id AND ri.revoked_at IS NULL AND ri.expires_at > now() AND ri.uses < ri.max_uses))`
+		WHERE ri.id = a.room_invite_id AND ri.revoked_at IS NULL AND ri.expires_at > now() AND ri.uses < ri.max_uses)
+	OR EXISTS (SELECT 1 FROM setup_links sl WHERE sl.id = a.setup_link_id AND sl.used_at IS NULL AND ` + noPeople + `))`
 
 // SignupApproved reports whether email holds a usable approval.
 func (s *Store) SignupApproved(ctx context.Context, email string) (bool, error) {
@@ -149,32 +150,43 @@ func (s *Store) HasMembers(ctx context.Context) (bool, error) {
 type Approval struct {
 	ID           string
 	InviteID     string // a sign-up invite, or
-	RoomInviteID string // a room invite link
+	RoomInviteID string // a room invite link, or
+	SetupLinkID  string // the link for the first account
 }
 
 // ClaimApproval uses email's newest usable approval: it is marked used and
 // its invite's use count goes up, in one transaction, so a single-use invite
-// admits one account. ErrNotFound when there is none.
+// admits one account, however many arrive at once. ErrNotFound when there is none.
 func (s *Store) ClaimApproval(ctx context.Context, email string) (Approval, error) {
 	var a Approval
 	err := s.tx(ctx, func(tx pgx.Tx) error {
-		var inv, rinv *string
-		if err := tx.QueryRow(ctx, `SELECT a.id, a.invite_id::text, a.room_invite_id::text FROM signup_approvals a
-			WHERE a.email = $1 AND `+approvalLive+` ORDER BY a.created_at DESC LIMIT 1 FOR UPDATE`, NormalizeEmail(email)).Scan(&a.ID, &inv, &rinv); err != nil {
+		var inv, rinv, setup *string
+		if err := tx.QueryRow(ctx, `SELECT a.id, a.invite_id::text, a.room_invite_id::text, a.setup_link_id::text FROM signup_approvals a
+			WHERE a.email = $1 AND `+approvalLive+` ORDER BY a.created_at DESC LIMIT 1 FOR UPDATE`, NormalizeEmail(email)).Scan(&a.ID, &inv, &rinv, &setup); err != nil {
 			return notFound(err)
 		}
-		if inv != nil {
-			a.InviteID = *inv
-			if _, err := tx.Exec(ctx, `UPDATE signup_invites SET uses = uses + 1 WHERE id = $1`, a.InviteID); err != nil {
-				return err
-			}
-		} else if rinv != nil {
-			a.RoomInviteID = *rinv
-			if _, err := tx.Exec(ctx, `UPDATE invites SET uses = uses + 1 WHERE id = $1`, a.RoomInviteID); err != nil {
-				return err
-			}
+		// Each update repeats the limit: another transaction may have used the
+		// link since the approval was read.
+		var use, id string
+		switch {
+		case inv != nil:
+			a.InviteID, id = *inv, *inv
+			use = `UPDATE signup_invites SET uses = uses + 1 WHERE id = $1 AND uses < max_uses`
+		case rinv != nil:
+			a.RoomInviteID, id = *rinv, *rinv
+			use = `UPDATE invites SET uses = uses + 1 WHERE id = $1 AND uses < max_uses`
+		default:
+			a.SetupLinkID, id = *setup, *setup
+			use = `UPDATE setup_links SET used_at = now() WHERE id = $1 AND used_at IS NULL`
 		}
-		_, err := tx.Exec(ctx, `UPDATE signup_approvals SET used_at = now() WHERE id = $1`, a.ID)
+		tag, err := tx.Exec(ctx, use, id)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		_, err = tx.Exec(ctx, `UPDATE signup_approvals SET used_at = now() WHERE id = $1`, a.ID)
 		return err
 	})
 	return a, err
@@ -185,6 +197,9 @@ func (s *Store) ClaimApproval(ctx context.Context, email string) (Approval, erro
 func (s *Store) FinishApproval(ctx context.Context, a Approval, memberID string) (string, error) {
 	if _, err := s.Pool.Exec(ctx, `UPDATE signup_approvals SET member_id = $2 WHERE id = $1`, a.ID, memberID); err != nil {
 		return "", err
+	}
+	if a.SetupLinkID != "" {
+		return "", nil
 	}
 	var roomID, slug string
 	var err error

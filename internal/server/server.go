@@ -299,7 +299,16 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 		log.Info("update check on: asks once a day, sending this version; UPDATE_CHECK=off stops it", "url", updates.DefaultURL)
 	}
 
-	ui, err := web.New(web.Config{Store: st, API: s.API, RP: rpc, BaseURL: c.BaseURL, Log: log, Version: Version, Insecure: c.Insecure,
+	var links web.SignUp
+	if c.NoMail() {
+		links = s.IdP
+		if has, err := st.HasMembers(ctx); err != nil {
+			return nil, err
+		} else if !has {
+			log.Warn("no accounts yet: run `agora setup-link` on this computer for the link that creates the first one, the admin")
+		}
+	}
+	ui, err := web.New(web.Config{SignUp: links, Store: st, API: s.API, RP: rpc, BaseURL: c.BaseURL, Log: log, Version: Version, Insecure: c.Insecure,
 		AllowSharedAgents: c.AllowSharedAgents, DownloadsDir: c.DownloadsDir, RunQueueTTL: c.RunQueueTTL, ArchiveKeep: c.RoomArchiveKeep,
 		Invites: s.inviteSettings(), InviteOnly: c.InviteOnly(), PushKey: c.Push.PublicKey,
 		EmailOn: s.Digest != nil, DigestKey: digestKey, Voice: transcriber != nil, Update: s.Updates.Available})

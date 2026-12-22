@@ -21,6 +21,10 @@ import (
 func embedded(t *testing.T, extra map[string]string) (string, *Server, *codeLog) {
 	t.Helper()
 	pool := tu.Pool(t)
+	// The provider's accounts outlive the members the pool clears.
+	if _, err := pool.Exec(context.Background(), `DROP SCHEMA IF EXISTS portiko CASCADE`); err != nil {
+		t.Fatal(err)
+	}
 	codes := &codeLog{codes: map[string]string{}}
 	prev := slog.Default()
 	slog.SetDefault(slog.New(codes))
@@ -35,7 +39,7 @@ func embedded(t *testing.T, extra map[string]string) (string, *Server, *codeLog)
 		"COOKIE_KEY": hexKey(t), "SESSION_KEY": hexKey(t), "STORAGE_DIR": t.TempDir(),
 		"PORTIKO_EMBEDDED": "1", "PORTIKO_CRYPTO_KEY": testCryptoKey, "PORTIKO_REGISTRATION": "",
 		"PORTIKO_TEST_MAIL_DOMAINS": "example.test", "PORTIKO_RATE_LIMIT_EXEMPT": "127.0.0.1,::1",
-		"PORTIKO_ISSUER": "", "PORTIKO_CLIENT_ID": "", "PORTIKO_CLIENT_SECRET": "", "SYSTEM1_URL": "",
+		"PORTIKO_NO_MAIL": "", "PORTIKO_ISSUER": "", "PORTIKO_CLIENT_ID": "", "PORTIKO_CLIENT_SECRET": "", "SYSTEM1_URL": "",
 		"SIGNUP": "", "ADMIN_EMAILS": "", "MEMBERS_CAN_INVITE": "", "INVITES_PER_MEMBER": "",
 	}
 	for k, v := range extra {

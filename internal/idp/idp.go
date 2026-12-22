@@ -43,6 +43,7 @@ func Start(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.
 	}
 	p, err := provider.New(ctx, ProviderConfig(c), provider.Options{
 		RegistrationPolicy: policy,
+		NoMail:             e.NoMail,
 		OnSignInEvent: func(ctx context.Context, ev provider.SignInEvent) {
 			log.Debug("sign-in", "stage", ev.Stage, "outcome", ev.Outcome, "reason", ev.Reason, "flow", ev.FlowID, "source", ev.Source)
 		},

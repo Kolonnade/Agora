@@ -63,6 +63,8 @@ type Config struct {
 	// Invites bounds sign-up invites; InviteOnly says new accounts need one.
 	Invites    api.InviteSettings
 	InviteOnly bool
+	// SignUp is set when this Agora sends no email.
+	SignUp SignUp
 	// PushKey is the VAPID public key when Web Push is on (0028).
 	PushKey string
 	// EmailOn says the server sends the evening email (0029: SMTP is set);
@@ -96,7 +98,7 @@ type UI struct {
 
 // pageFiles are the templates under web/templates that are full pages. Each
 // is parsed together with layout.html.
-var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "pins", "git", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agents_activity", "agent", "runners", "profile", "join", "invites", "connect", "teams", "team", "search", "jump", "unsubscribe", "notifications", "welcome", "docs", "artifact", "artifacts", "floors", "floors_new", "setup_agent"}
+var pageFiles = []string{"landing", "error", "rooms_new", "room", "tasks", "pins", "git", "room_settings", "invite", "keys", "activity", "admin_members", "agents", "agents_activity", "agent", "runners", "profile", "join", "setup", "invites", "connect", "teams", "team", "search", "jump", "unsubscribe", "notifications", "welcome", "docs", "artifact", "artifacts", "floors", "floors_new", "setup_agent"}
 
 // New parses the templates and fingerprints the static files.
 func New(cfg Config) (*UI, error) {
@@ -585,8 +587,9 @@ func viewerLocation(r *http.Request) *time.Location {
 	return time.UTC
 }
 
-// landingData says whether new accounts need an invite.
-type landingData struct{ InviteOnly bool }
+// landingData says whether new accounts need an invite, whether this Agora
+// sends no email, and whether it still has no accounts.
+type landingData struct{ InviteOnly, NoMail, Empty bool }
 
 // root is the landing page for visitors and the way into the app for members.
 func (u *UI) root(w http.ResponseWriter, r *http.Request) {
@@ -597,7 +600,16 @@ func (u *UI) root(w http.ResponseWriter, r *http.Request) {
 		signedIn = true
 	}
 	if !signedIn {
-		u.render(w, r, http.StatusOK, "landing", &page{Title: "Agora", Frame: "site", Data: landingData{InviteOnly: u.cfg.InviteOnly}})
+		d := landingData{InviteOnly: u.cfg.InviteOnly, NoMail: u.cfg.SignUp != nil}
+		if d.NoMail {
+			has, err := u.st.HasMembers(r.Context())
+			if err != nil {
+				u.serverError(w, r, err)
+				return
+			}
+			d.Empty = !has
+		}
+		u.render(w, r, http.StatusOK, "landing", &page{Title: "Agora", Frame: "site", Data: d})
 		return
 	}
 	u.signedIn(u.home).ServeHTTP(w, r)

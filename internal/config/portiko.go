@@ -43,6 +43,12 @@ type Embedded struct {
 	SMTPUsername string // PORTIKO_SMTP_USERNAME (the SES SMTP user name)
 	SMTPPassword string // PORTIKO_SMTP_PASSWORD (the SES SMTP password)
 
+	// NoMail: this Agora sends no email. People get in through links, never
+	// emailed codes (docs/invites.md). It is so when PORTIKO_SMTP_HOST is
+	// empty, except in development, where codes go to the log unless
+	// PORTIKO_NO_MAIL=1.
+	NoMail bool
+
 	TrustedProxies  []netip.Prefix // PORTIKO_TRUSTED_PROXIES (default 127.0.0.1,::1)
 	RateLimitExempt []netip.Prefix // PORTIKO_RATE_LIMIT_EXEMPT, test machines only
 	TestMailDomains []string       // PORTIKO_TEST_MAIL_DOMAINS, reserved test domains only
@@ -150,10 +156,22 @@ func loadPortiko(c *Config) []string {
 	if e.SMTPHost != "" && e.EmailFrom == "" {
 		errs = append(errs, "PORTIKO_SMTP_HOST needs PORTIKO_EMAIL_FROM")
 	}
-	if e.SMTPHost == "" && !c.Insecure {
-		// Without SMTP the provider prints sign-in codes to the log, which is
-		// a development convenience and an account takeover in production.
-		errs = append(errs, "PORTIKO_SMTP_HOST is required with PORTIKO_EMBEDDED=1 (only INSECURE=1 may print codes to the log)")
+	// Without SMTP the provider would print sign-in codes to the log, which is
+	// a development convenience and an account takeover in production.
+	e.NoMail = e.SMTPHost == "" && !c.Insecure
+	switch v := os.Getenv("PORTIKO_NO_MAIL"); v {
+	case "", "0":
+	case "1":
+		if e.SMTPHost != "" {
+			errs = append(errs, "PORTIKO_NO_MAIL=1 and PORTIKO_SMTP_HOST contradict each other; unset one of them")
+		}
+		e.NoMail = true
+	default:
+		errs = append(errs, "PORTIKO_NO_MAIL must be 1 or 0")
+	}
+	if e.NoMail && e.SMTPHost == "" && (e.EmailFrom != "" || e.SMTPUsername != "" || e.SMTPPassword != "") {
+		// Half a mail configuration is a mistake, not a choice.
+		errs = append(errs, "PORTIKO_SMTP_HOST is missing, but other email settings are set; set it, or unset PORTIKO_EMAIL_FROM, PORTIKO_SMTP_USERNAME and PORTIKO_SMTP_PASSWORD to run without email")
 	}
 	if v := os.Getenv("PORTIKO_MAX_EMAILS"); v != "" {
 		if n, err := strconv.Atoi(v); err != nil || n < 1 || n > 10 {

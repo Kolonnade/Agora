@@ -41,7 +41,12 @@ func (s *Server) registrationPolicy() provider.RegistrationPolicy {
 // admitWithoutInvite is the way in for the people who run the instance: an
 // address in ADMIN_EMAILS, or, when ADMIN_EMAILS is empty, anyone while the
 // instance has no members yet (so the first account, the admin, can exist).
+// An Agora that sends no email has neither: its first account needs the link
+// from agora setup-link.
 func (s *Server) admitWithoutInvite(ctx context.Context, email string) (bool, error) {
+	if s.Cfg.NoMail() {
+		return false, nil // no code would prove the address; a link is needed
+	}
 	admins := s.Cfg.Invites.AdminEmails
 	if len(admins) > 0 {
 		return slices.Contains(admins, store.NormalizeEmail(email)), nil
@@ -87,12 +92,17 @@ func (s *Server) onSignIn(ctx context.Context, sess *session.Session) error {
 	if m.Status != "active" {
 		return errors.New("this account is disabled in Agora")
 	}
+	if !isNew && s.Cfg.NoMail() {
+		if err := s.Store.UseRecoveryLinks(ctx, m.ID); err != nil {
+			s.Log.Error("ending recovery links", "member", m.ID, "err", err)
+		}
+	}
 	if approval != nil {
 		room, err := s.Store.FinishApproval(ctx, *approval, m.ID)
 		if err != nil {
 			s.Log.Error("joining the invite's room", "member", m.ID, "err", err)
 		}
-		s.Log.Info("member joined by invite", "member", m.ID, "invite", approval.InviteID+approval.RoomInviteID, "room", room)
+		s.Log.Info("member joined by invite", "member", m.ID, "invite", approval.InviteID+approval.RoomInviteID+approval.SetupLinkID, "room", room)
 	}
 	return nil
 }

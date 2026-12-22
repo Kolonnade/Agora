@@ -158,7 +158,7 @@ Sign-in codes and security notices go out through Amazon SES over SMTP, with a c
 | `PORTIKO_SMTP_PASSWORD` | the SES SMTP password |
 | `PORTIKO_EMAIL_FROM` | `Agora <noreply@sstools.co>` |
 
-Agora refuses to start in production without `PORTIKO_SMTP_HOST`: without it the provider would print sign-in codes to the journal.
+Without `PORTIKO_SMTP_HOST` Agora sends no email and signs people up by link only ([invites.md](invites.md#without-email)); it never prints codes to the journal in production. If the other mail settings are set but the host is missing, it refuses to start.
 
 ### 3.2 Passwords: `PORTIKO_PASSWORDS=allow`, and what it costs
 

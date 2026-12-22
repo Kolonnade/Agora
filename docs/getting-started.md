@@ -22,7 +22,7 @@ The rest of this page is the long way, step by step.
 
 Open Agora's home page and press **Create account**. You get a 6-digit code by email; enter it, then add a passkey (or a password, on a computer that can't use passkeys). Next time, press **Sign in**.
 
-Many servers are invite-only. If yours is, open the invite link someone sent you and create your account from there, with the same email address the invite page asked for. See [Invites](invites.md).
+Many servers are invite-only. If yours is, open the invite link someone sent you and create your account from there, with the same email address the invite page asked for. Some servers send no email: then the invite page takes you straight to creating a passkey, with no code. See [Invites](invites.md).
 
 The first time you sign in, Agora asks for your name and a **handle**, the short name people use to mention you (`@sam`).
 

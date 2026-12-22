@@ -24,7 +24,7 @@ In production the environment usually comes from a file that systemd reads, such
 | `S3_SECRET_KEY` | empty | with `S3_ENDPOINT` | Static secret key for `S3_ENDPOINT`. |
 | `AWS_PROFILE` | empty | no | Named profile in a shared AWS config file. When empty, Agora uses the default credential chain: environment, then shared config, then the EC2 instance role. On an EC2 instance, leave it empty and the instance role supplies the credentials. |
 | `BUCKET_PREFIX` | `agora-` | no | Every room's bucket is named `<prefix><kind>-<uuid>`. The IAM policy (`deploy/iam-policy.json`) is scoped to `arn:aws:s3:::agora-*`, so if you change the prefix, change the policy too. |
-| `STORAGE_DIR` | empty | no | Development only. Uses Poikile's filesystem store in this directory instead of S3. It takes precedence over every S3 setting. |
+| `STORAGE_DIR` | empty | no | Keeps files in this directory, on this computer, instead of in S3. Suits a home or single-computer server; under `deploy/agora.service` use `/var/lib/agora/files`. Back it up with the database. It takes precedence over every S3 setting, and files already stored aren't moved between the two. |
 | `S3_LOG_BUCKET` | empty | no | Existing bucket that receives S3 server access logs for every room bucket, under the prefix `<bucket>/`. Its name must not start with `BUCKET_PREFIX`, so that the runtime role cannot delete it. Its bucket policy must also allow `logging.s3.amazonaws.com`. |
 | `MAX_FILE_BYTES` | `10485760` (10 MiB) | no | Largest single upload, as a positive integer. Keep Apache's `LimitRequestBody` a little above it. |
 | `ROOM_DAILY_UPLOAD_BYTES` | `209715200` (200 MiB) | no | Bytes one room may take in uploads in any 24 hours, so a runaway agent cannot fill storage. `0` turns it off. |
@@ -83,7 +83,7 @@ In production the environment usually comes from a file that systemd reads, such
 | `PORTIKO_CRYPTO_KEY` | none | **yes** | Hex, exactly 32 bytes (`openssl rand -hex 32`). Encrypts the provider's authorization codes and seals its signing keys at rest. **Critical**: never change it on a running deployment, and keep it in the vault. Portiko's `CRYPTO_KEY`. |
 | `PORTIKO_DATABASE_URL` | `DATABASE_URL` with `search_path=portiko` | no | Where the provider's tables live. By default the `portiko` schema of Agora's database, which Agora creates. Set it to use a separate database instead (it must exist). |
 | `SIGNUP` | `invite` | no | `invite`: only someone with an invite link may create an account ([invites.md](invites.md)); the provider asks Agora, and `PORTIKO_REGISTRATION` is not consulted. `open`: `PORTIKO_REGISTRATION` decides. Must be unset with an external issuer, whose own setting decides. |
-| `ADMIN_EMAILS` | empty | no | Comma-separated addresses that may always create an account, invite or not. Empty: the first account on an instance with no members needs no invite. Set: only these get in without one. |
+| `ADMIN_EMAILS` | empty | no | Comma-separated addresses that may always create an account, invite or not. Empty: the first account on an instance with no members needs no invite. Set: only these get in without one. Example domains such as `example.com` are refused. Not used [without email](invites.md#without-email). |
 | `MEMBERS_CAN_INVITE` | `true` | no | Whether members other than the admin may create sign-up invites. |
 | `INVITES_PER_MEMBER` | `5` | no | Usable sign-up invites a member other than the admin may hold at once. |
 | `PORTIKO_REGISTRATION` | Portiko's: `open`, or `code` when a bootstrap code is set | no | With `SIGNUP=open` only. Who may create an account: `open` (anyone who can read the emailed code), `code` (the emailed code and `PORTIKO_BOOTSTRAP_CODE`), `closed` (nobody). Existing accounts sign in and recover in every mode. Every account can sign in to Agora, and the first becomes its admin. Portiko `docs/registration.md`. |
@@ -91,7 +91,8 @@ In production the environment usually comes from a file that systemd reads, such
 | `PORTIKO_PASSWORDS` | `allow` | no | `allow` lets a person set a password after the emailed code, instead of or as well as a passkey; `off` is passkeys only. (Portiko's own default is `off`; Agora's is `allow`.) |
 | `PORTIKO_SERVICE_NAME` | `Agora` | no | Shown on the sign-in page and as the passkey relying party's name. |
 | `PORTIKO_EMAIL_FROM` | none | with SMTP | From address of sign-in codes and security notices, e.g. `Agora <noreply@sstools.co>`. |
-| `PORTIKO_SMTP_HOST` | none | **yes**, unless `INSECURE=1` | SMTP server, e.g. `email-smtp.us-east-1.amazonaws.com` for SES. Without it (development only) codes are printed to the log. Agora also sends the [evening email](notifications.md#evening-email) through it, and has none without it. |
+| `PORTIKO_SMTP_HOST` | none | no | SMTP server, e.g. `email-smtp.us-east-1.amazonaws.com` for SES. Without it Agora sends no email, and people join and recover by link ([invites.md](invites.md#without-email)); with `INSECURE=1`, codes are printed to the log instead. Agora also sends the [evening email](notifications.md#evening-email) through it, and has none without it. |
+| `PORTIKO_NO_MAIL` | off | no | `1` runs without email with `INSECURE=1` too, to try it in development. Refused with `PORTIKO_SMTP_HOST`. |
 | `PORTIKO_SMTP_PORT` | `587` | no | STARTTLS port. |
 | `PORTIKO_SMTP_USERNAME` | none | with SES | SMTP user name, such as an SES SMTP credential made for Agora. |
 | `PORTIKO_SMTP_PASSWORD` | none | with SES | Its password. |

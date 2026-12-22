@@ -10,7 +10,7 @@
           <label class="label" for="join-email">Your email address</label>
           <input class="input" id="join-email" name="email" type="email" value="{{.Email}}" maxlength="254" required autocomplete="email" autocapitalize="none" spellcheck="false"{{if .Error}} aria-invalid="true" aria-describedby="join-error"{{end}}>
           {{if .Error}}<span class="field-error" id="join-error" role="alert">{{.Error}}</span>{{end}}
-          <span class="hint">Next you create your account with this address: we email you a code, then you choose a passkey or a password. Use the same address on the next page. The invitation holds for 24 hours.</span>
+          <span class="hint">{{if .NoMail}}This is your sign-in name here. Nothing is sent to it. Next you create a passkey or choose a password.{{else}}Next you create your account with this address: we email you a code, then you choose a passkey or a password. Use the same address on the next page. The invitation holds for 24 hours.{{end}}</span>
         </div>
         <div class="hero-actions row">
           <button class="btn btn-primary btn-lg" type="submit">{{icon "users"}}Create my account</button>

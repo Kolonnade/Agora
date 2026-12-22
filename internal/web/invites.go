@@ -23,6 +23,8 @@ const approvalTTL = 24 * time.Hour
 func (u *UI) registerInvites(mux *http.ServeMux) {
 	mux.Handle("GET /join/{code}", u.maybeSignedIn(u.joinSignedIn, u.joinPage))
 	mux.HandleFunc("POST /join/{code}", u.joinApprove)
+	mux.HandleFunc("GET /setup/{code}", u.setupPage)
+	mux.HandleFunc("POST /setup/{code}", u.setupApprove)
 	mux.Handle("GET /invite/{token}", u.maybeSignedIn(u.invitePage, u.roomInviteSignup))
 	mux.HandleFunc("POST /invite/{token}/signup", u.roomInviteApprove)
 	mux.Handle("GET /settings/invites", u.signedIn(u.invitesPage))
@@ -56,6 +58,7 @@ type joinData struct {
 	Action, SignIn      string
 	Email, Error        string
 	RoomOnly            bool // a room invite link rather than a sign-up invite
+	NoMail              bool // no code is emailed
 }
 
 func (u *UI) invalidInvite(w http.ResponseWriter, r *http.Request) {
@@ -80,6 +83,7 @@ func (u *UI) joinPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (u *UI) renderJoin(w http.ResponseWriter, r *http.Request, status int, d joinData) {
+	d.NoMail = u.cfg.SignUp != nil
 	title := "Join Agora"
 	if d.Room != "" {
 		title = "Join " + d.Room + " · Agora"
@@ -96,12 +100,14 @@ func displayName(name, handle string) string {
 	return "@" + handle
 }
 
+const badEmail = "Enter an email address, like ada@example.com."
+
 // formEmail reads and checks the address on an invite page.
 func formEmail(r *http.Request) (string, string) {
 	raw := strings.TrimSpace(r.PostFormValue("email"))
 	a, err := mail.ParseAddress(raw)
 	if raw == "" || err != nil || a.Address != raw || len(raw) > 254 {
-		return raw, "Enter an email address, like ada@example.com."
+		return raw, badEmail
 	}
 	return raw, ""
 }
@@ -124,16 +130,17 @@ func (u *UI) joinApprove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email, msg := formEmail(r)
+	if msg == "" {
+		if err := u.st.ApproveSignup(r.Context(), email, inv.ID, "", approvalTTL); err != nil {
+			u.serverError(w, r, err)
+			return
+		}
+		msg = u.createAccount(w, r, email)
+	}
 	if msg != "" {
 		u.renderJoin(w, r, http.StatusBadRequest, joinData{Inviter: displayName(inv.CreatorN, inv.Creator), Room: inv.RoomName, Note: inv.Note,
 			Action: "/join/" + url.PathEscape(code), SignIn: "/auth/login?return_to=" + url.QueryEscape("/join/"+code), Email: email, Error: msg})
-		return
 	}
-	if err := u.st.ApproveSignup(r.Context(), email, inv.ID, "", approvalTTL); err != nil {
-		u.serverError(w, r, err)
-		return
-	}
-	signUp(w, r, email, "/")
 }
 
 // joinSignedIn is an invite opened by someone who already has an account:
@@ -181,17 +188,18 @@ func (u *UI) roomInviteApprove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email, msg := formEmail(r)
+	if msg == "" {
+		if err := u.st.ApproveSignup(ctx, email, "", id, approvalTTL); err != nil {
+			u.serverError(w, r, err)
+			return
+		}
+		msg = u.createAccount(w, r, email)
+	}
 	if msg != "" {
 		_, name, _ := u.st.InviteRoom(ctx, api.InviteHash(tok))
 		u.renderJoin(w, r, http.StatusBadRequest, joinData{Room: name, RoomOnly: true, Email: email, Error: msg,
 			Action: "/invite/" + url.PathEscape(tok) + "/signup", SignIn: "/auth/login?return_to=" + url.QueryEscape("/invite/"+tok)})
-		return
 	}
-	if err := u.st.ApproveSignup(ctx, email, "", id, approvalTTL); err != nil {
-		u.serverError(w, r, err)
-		return
-	}
-	signUp(w, r, email, "/")
 }
 
 // --- the invites a member made ---
