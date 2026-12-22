@@ -4114,31 +4114,17 @@
   }
 
   // ── Web Push (0028, docs/notifications.md#web-push) ──────────────────
+  // Kampanile's subscribe module does the browser's part (js/push.js).
+  // withPush runs fn with it: now, or once it has loaded.
+  function withPush(fn) {
+    if (window.agoraPush) { fn(window.agoraPush); return; }
+    on(d, 'agora:push', function () { fn(window.agoraPush); });
+  }
+
   // closeShownNotifications closes this browser's push notifications and
   // its app badge: the person is back. It never registers the worker.
   function closeShownNotifications() {
-    var sw = window.navigator.serviceWorker;
-    if (sw && sw.getRegistration) {
-      sw.getRegistration('/').then(function (reg) {
-        if (!reg || !reg.getNotifications) { return; }
-        return reg.getNotifications().then(function (list) { each(list, function (n) { n.close(); }); });
-      })['catch'](function () {});
-    }
-    if (window.navigator.clearAppBadge) {
-      try { window.navigator.clearAppBadge()['catch'](function () {}); } catch (e) {}
-    }
-  }
-
-  // A click on a notification asks a tab the worker doesn't control to go
-  // to the message.
-  if (window.navigator.serviceWorker && window.navigator.serviceWorker.addEventListener) {
-    window.navigator.serviceWorker.addEventListener('message', function (ev) {
-      var m = ev.data || {};
-      if (m.type !== 'navigate' || typeof m.url !== 'string') { return; }
-      var a = d.createElement('a');
-      a.href = m.url;
-      if (a.protocol + '//' + a.host === window.location.protocol + '//' + window.location.host) { window.location.href = a.href; }
-    });
+    withPush(function (push) { push.closeShown(); });
   }
 
   // The Push notifications card on the profile page: turn notifications on
@@ -4146,7 +4132,6 @@
   (function pushCard() {
     var card = $('[data-push="1"]');
     if (!card) { return; }
-    var nav = window.navigator;
     var status = $('[data-push-status]', card);
     var buttons = $('[data-push-buttons]', card);
     var onBtn = $('[data-push-subscribe]', card);
@@ -4163,95 +4148,67 @@
         if (mark) { mark.hidden = !(sub && attr(row, 'data-push-endpoint') === sub.endpoint); }
       });
     }
-
-    var ua = nav.userAgent || '';
-    var ios = /iPad|iPhone|iPod/.test(ua) || (nav.platform === 'MacIntel' && nav.maxTouchPoints > 1);
-    var standalone = nav.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
-    if (ios && !standalone) {
-      // iOS shows web notifications only for the Home Screen app.
-      $('[data-push-ios]', card).hidden = false;
-      return;
-    }
-    if (!nav.serviceWorker || !window.PushManager || !window.Notification || !hasFetch) {
-      say('This browser can’t receive push notifications from Agora.');
-      return;
-    }
-    if (window.Notification.permission === 'denied') {
-      say('Notifications are blocked for Agora in this browser’s settings. Allow them there, then reload this page.');
-      return;
-    }
-
-    function keyBytes(b64) {
-      var pad = new Array((4 - b64.length % 4) % 4 + 1).join('=');
-      var raw = window.atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
-      var out = new window.Uint8Array(raw.length);
-      for (var i = 0; i < raw.length; i++) { out[i] = raw.charCodeAt(i); }
-      return out;
-    }
-    function current() {
-      return nav.serviceWorker.getRegistration('/').then(function (reg) {
-        return reg && reg.pushManager ? reg.pushManager.getSubscription() : null;
-      });
-    }
     function known(sub) {
       if (!sub) { return false; }
       var hit = false;
       each($$('[data-push-endpoint]', card), function (row) { hit = hit || attr(row, 'data-push-endpoint') === sub.endpoint; });
       return hit;
     }
+    // unavailable says why notifications can't be turned on here.
+    function unavailable(reason) {
+      if (reason === 'ios-home-screen') {
+        // iOS shows web notifications only for the Home Screen app.
+        $('[data-push-ios]', card).hidden = false;
+      } else if (reason === 'denied') {
+        say('Notifications are blocked for Agora in this browser’s settings. Allow them there, then reload this page.');
+      } else {
+        say('This browser can’t receive push notifications from Agora.');
+      }
+    }
     function failed(e) {
       onBtn.disabled = false;
       offBtn.disabled = false;
-      say((e && e.message) || 'Notifications could not be turned on. Try again.');
+      var code = e && e.code;
+      say(code === 'denied' ? 'Notifications are blocked for Agora in this browser’s settings.'
+        : code === 'dismissed' ? 'Notifications stay off.'
+        : (e && e.message) || 'Notifications could not be turned on. Try again.');
     }
 
-    current().then(function (sub) {
-      // A browser subscription the server doesn't know (removed in the
-      // list) counts as off; turning on again sends it anew.
-      show(known(sub) ? sub : null);
-    })['catch'](function () { show(null); });
+    // A browser without module scripts has no push either.
+    if (!('noModule' in d.createElement('script')) || !hasFetch) { unavailable(''); return; }
 
-    on(onBtn, 'click', function () {
-      onBtn.disabled = true;
-      say('');
-      // Ask right away, in the click: Safari allows the prompt only then.
-      // Older Safari takes a callback; newer browsers return a promise.
-      var permission = new Promise(function (resolve) {
-        var asked = window.Notification.requestPermission(resolve);
-        if (asked && asked.then) { asked.then(resolve, function () { resolve('default'); }); }
-      });
-      permission.then(function (p) {
-        if (p !== 'granted') {
-          onBtn.disabled = false;
-          say(p === 'denied' ? 'Notifications are blocked for Agora in this browser’s settings.' : 'Notifications stay off.');
-          return null;
-        }
-        return nav.serviceWorker.register('/sw.js', { scope: '/' }).then(function () {
-          return nav.serviceWorker.ready;
-        }).then(function (reg) {
-          return reg.pushManager.getSubscription().then(function (old) {
-            return old || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
-          });
-        }).then(function (sub) {
-          api('POST', '/api/v1/push/subscriptions', JSON.parse(JSON.stringify(sub)), function (err) {
+    withPush(function (push) {
+      var can = push.support();
+      if (!can.ok) { unavailable(can.reason); return; }
+
+      push.current().then(function (sub) {
+        // A browser subscription the server doesn't know (removed in the
+        // list) counts as off; turning on again sends it anew.
+        show(known(sub) ? sub : null);
+      })['catch'](function () { show(null); });
+
+      on(onBtn, 'click', function () {
+        onBtn.disabled = true;
+        say('');
+        // Right away, in the click: Safari allows the permission prompt,
+        // which subscribe opens first, only then.
+        push.subscribe(key).then(function (sub) {
+          api('POST', '/api/v1/push/subscriptions', sub, function (err) {
             if (err) { failed(err); return; }
             window.location.href = '/settings/profile?done=push-on#p-push';
           });
-        });
-      })['catch'](failed);
-    });
+        })['catch'](failed);
+      });
 
-    on(offBtn, 'click', function () {
-      offBtn.disabled = true;
-      current().then(function (sub) {
-        if (!sub) { window.location.reload(); return; }
-        var endpoint = sub.endpoint;
-        return sub.unsubscribe()['catch'](function () {}).then(function () {
+      on(offBtn, 'click', function () {
+        offBtn.disabled = true;
+        push.unsubscribe().then(function (endpoint) {
+          if (!endpoint) { window.location.reload(); return; }
           api('DELETE', '/api/v1/push/subscriptions?endpoint=' + enc(endpoint), null, function () {
             window.location.href = '/settings/profile?done=push-removed#p-push';
           });
-        });
-      })['catch'](failed);
+        })['catch'](failed);
+      });
     });
   })();
 

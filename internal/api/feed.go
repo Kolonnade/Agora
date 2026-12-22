@@ -8,8 +8,8 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/Kolonnade/Agora/internal/push"
 	"github.com/Kolonnade/Agora/internal/store"
+	"github.com/Kolonnade/Kampanile/push"
 )
 
 // FeedPreviewLen is about how many characters of the newest message an

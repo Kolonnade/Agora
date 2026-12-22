@@ -6,9 +6,6 @@ package digest
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
 	"errors"
 	"log/slog"
 	"strings"
@@ -16,6 +13,7 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/mail"
 	"github.com/Kolonnade/Agora/internal/store"
+	"github.com/Kolonnade/Kampanile/unsubscribe"
 )
 
 // DefaultEvery is how often the job looks for due digests.
@@ -96,55 +94,32 @@ func (s *Service) Message(b store.DigestBatch, now time.Time) mail.Message {
 	base := strings.TrimSuffix(s.BaseURL, "/")
 	unsub := base + UnsubscribePath(Token(s.Key, b.MemberID))
 	c := Build(b, base, unsub, now)
-	return mail.Message{To: b.Email, Subject: c.Subject, HTML: c.HTML, Text: c.Text, Header: map[string]string{
-		"List-Unsubscribe":      "<" + unsub + ">",
-		"List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
-		"Auto-Submitted":        "auto-generated",
-	}}
+	header := unsubscribe.Headers(unsub)
+	header["Auto-Submitted"] = "auto-generated"
+	return mail.Message{To: b.Email, Subject: c.Subject, HTML: c.HTML, Text: c.Text, Header: header}
 }
+
+// The label and scope of Agora's unsubscribe tokens. Emails already sent
+// carry tokens made with them, so they never change.
+const (
+	unsubscribeLabel = "agora/digest-unsubscribe"
+	unsubscribeScope = "email_digest"
+)
 
 // UnsubscribeKey derives the key that signs unsubscribe links from the
 // server's cookie key, so it survives restarts and differs per deployment.
-func UnsubscribeKey(cookieKey []byte) []byte {
-	m := hmac.New(sha256.New, cookieKey)
-	m.Write([]byte("agora/digest-unsubscribe"))
-	return m.Sum(nil)
-}
+func UnsubscribeKey(cookieKey []byte) []byte { return unsubscribe.Key(cookieKey, unsubscribeLabel) }
 
 // UnsubscribePath is the link's path on Agora.
 func UnsubscribePath(token string) string { return "/unsubscribe/" + token }
 
-const tokenPrefix = "e1."
-
 // Token is a person's unsubscribe token: their id and a MAC over it. It
 // carries no sign-in power; it can only turn the evening email off.
 func Token(key []byte, memberID string) string {
-	return tokenPrefix + base64.RawURLEncoding.EncodeToString([]byte(memberID)) + "." +
-		base64.RawURLEncoding.EncodeToString(tokenMAC(key, memberID))
-}
-
-func tokenMAC(key []byte, memberID string) []byte {
-	m := hmac.New(sha256.New, key)
-	m.Write([]byte("unsubscribe:email_digest:" + memberID))
-	return m.Sum(nil)[:20]
+	return unsubscribe.Token(key, unsubscribeScope, memberID)
 }
 
 // Verify returns the member a token names, if its MAC is right.
 func Verify(key []byte, token string) (string, bool) {
-	if len(key) == 0 || len(token) > 200 || !strings.HasPrefix(token, tokenPrefix) {
-		return "", false
-	}
-	id64, mac64, ok := strings.Cut(strings.TrimPrefix(token, tokenPrefix), ".")
-	if !ok {
-		return "", false
-	}
-	id, err1 := base64.RawURLEncoding.DecodeString(id64)
-	mac, err2 := base64.RawURLEncoding.DecodeString(mac64)
-	if err1 != nil || err2 != nil || len(id) == 0 {
-		return "", false
-	}
-	if !hmac.Equal(mac, tokenMAC(key, string(id))) {
-		return "", false
-	}
-	return string(id), true
+	return unsubscribe.Verify(key, unsubscribeScope, token)
 }

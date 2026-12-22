@@ -21,7 +21,8 @@ func TestServiceWorkerAndManifest(t *testing.T) {
 	e := newEnv(t)
 	// Both are public: browsers fetch the manifest without cookies.
 	w := e.get("/sw.js", store.Member{})
-	body := expect(t, w, 200, "addEventListener('push'", "showNotification", "notificationclick", "'clear'", "getNotifications")
+	body := expect(t, w, 200, "addEventListener('push'", "showNotification", "notificationclick", "'clear'", "getNotifications",
+		`"title":"Agora","icon":"/static/app-icon-192.png","badgeIcon":"/static/app-icon-192.png","tag":"agora","home":"/","appBadge":true`)
 	if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/javascript") {
 		t.Errorf("sw.js Content-Type %q", ct)
 	}
@@ -30,6 +31,13 @@ func TestServiceWorkerAndManifest(t *testing.T) {
 	}
 	if regexp.MustCompile(`=>|\blet |\bconst |\beval\(|importScripts`).MatchString(body) {
 		t.Error("sw.js should stay plain ES5 and load nothing else")
+	}
+
+	// The page's script half, from the same package.
+	w = e.get("/kampanile/subscribe.js", store.Member{})
+	expect(t, w, 200, "export async function subscribe(")
+	if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/javascript") || w.Header().Get("Cache-Control") != "no-cache" || w.Header().Get("ETag") == "" {
+		t.Errorf("subscribe.js headers %v", w.Header())
 	}
 
 	w = e.get("/manifest.webmanifest", store.Member{})
@@ -119,19 +127,34 @@ func TestPushProfileCard(t *testing.T) {
 	expect(t, e.get("/settings/profile?done=push-removed", e.mina), 200, "Device removed.", "No devices have notifications on yet.")
 }
 
-// The script asks for permission only from the button, never on load.
+// Permission is asked only from the button, never on load, and in the click
+// itself: Safari refuses the prompt after anything asynchronous.
 func TestPushPermissionOnlyFromClick(t *testing.T) {
-	b, err := webroot.Files.ReadFile("static/js/agora.js")
-	if err != nil {
-		t.Fatal(err)
+	static := func(name string) string {
+		b, err := webroot.Files.ReadFile("static/js/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
 	}
-	js := string(b)
-	i := strings.Index(js, "requestPermission")
-	if i < 0 || strings.Count(js, "requestPermission(") != 1 {
-		t.Fatal("agora.js should call Notification.requestPermission exactly once")
+	js, bridge := static("agora.js"), static("push.js")
+	if strings.Contains(js+bridge, "requestPermission") || strings.Contains(bridge, "subscribe(") {
+		t.Error("only Kampanile's subscribe() asks for permission")
 	}
-	click := strings.LastIndex(js[:i], "on(onBtn, 'click'")
-	if click < 0 || strings.Contains(js[click:i], "\n  }") {
-		t.Error("requestPermission must run inside the Turn on button's click handler")
+	i := strings.Index(js, "push.subscribe(")
+	if i < 0 || strings.Count(js, "push.subscribe(") != 1 {
+		t.Fatal("agora.js should call push.subscribe exactly once")
+	}
+	click := strings.LastIndex(js[:i], "on(onBtn, 'click', function () {")
+	if click < 0 || strings.Count(js[click:i], "function") != 1 || strings.Contains(js[click:i], "});") {
+		t.Error("push.subscribe must run directly in the Turn on button's click handler")
+	}
+
+	// In the module, requestPermission comes before the first await.
+	mod := newEnv(t).get("/kampanile/subscribe.js", store.Member{}).Body.String()
+	fn := mod[strings.Index(mod, "export async function subscribe("):]
+	ask, await := strings.Index(fn, "Notification.requestPermission("), strings.Index(fn, "= await ")
+	if ask < 0 || await < ask || strings.Count(mod, "requestPermission(") != 1 {
+		t.Errorf("subscribe() asks at %d, first awaits at %d", ask, await)
 	}
 }

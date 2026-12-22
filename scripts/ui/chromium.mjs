@@ -23,7 +23,9 @@
 //            typing a floor's name lists its rooms, opening another floor's
 //            room moves the sidebar there, Waiting elsewhere, "/", the
 //            search box, Alt+↓/↑ and Alt+Shift+↓ (0122); a risky
-//            full-access agent's warnings on its page and card (0107)
+//            full-access agent's warnings on its page and card (0107);
+//            the Turn on notifications button, with the permission prompt
+//            and the push service stood in for (0119)
 //   phone    open a room from the menu, type, send; the ☰ dot; the room
 //            picker from the room's title, a bottom sheet that opens
 //            without focusing its field (0122); the page fits the
@@ -451,6 +453,52 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   acc = await waitFor(`(() => { const a = ${account}; return a.compact ? null : a; })()`, 3000) || await ev(account);
   check(!acc.compact && acc.toggle === null && acc.vis.length === acc.all, 'a taller window fits again: the section is back to plain', acc);
+
+  // ---- Web Push (0119) -------------------------------------------------------
+  // Kampanile's subscribe module reaches agora.js under the page's CSP, asks
+  // for permission inside the click, and registers its worker. The prompt's
+  // answer and the push service are stood in for, so nothing leaves this
+  // machine; the device is removed again before anything could be sent to it.
+  console.log('desktop: the Turn on notifications button');
+  const pushSay = () => ev(`document.querySelector('[data-push-status]').textContent`);
+  // The headless shell always says notifications are denied.
+  const asked = (await send('Page.addScriptToEvaluateOnNewDocument', { source: `Object.defineProperty(Notification, 'permission', { get: () => 'default' });` })).result.identifier;
+  const pushPage = async answer => {
+    await go('/settings/profile');
+    await waitFor(`!document.querySelector('[data-push-buttons]').hidden`);
+    await ev(`(() => {
+      window.__ask = null; let inClick = false;
+      addEventListener('click', () => { inClick = true; setTimeout(() => { inClick = false; }, 0); }, true);
+      Notification.requestPermission = () => { window.__ask = inClick; return Promise.resolve(${JSON.stringify(answer)}); };
+      PushManager.prototype.subscribe = async function () {
+        const b64 = b => btoa(String.fromCharCode(...new Uint8Array(b))).split('+').join('-').split('/').join('_').split('=').join('');
+        const k = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+        const p256dh = b64(await crypto.subtle.exportKey('raw', k.publicKey));
+        return { toJSON: () => ({ endpoint: 'https://fcm.googleapis.com/fcm/send/ui-test', expirationTime: null, keys: { p256dh, auth: b64(new Uint8Array(16)) } }) };
+      };
+      return true;
+    })()`);
+  };
+  await pushPage('default');
+  check(await ev(`!!window.agoraPush && !document.querySelector('[data-push-subscribe]').hidden && document.querySelector('[data-push-unsubscribe]').hidden`), 'the subscribe module is loaded and Turn on is offered', await pushSay());
+  await ev(`document.querySelector('[data-push-subscribe]').scrollIntoView({ block: 'center' })`);
+  await press('[data-push-subscribe]');
+  check(await waitFor(`document.querySelector('[data-push-status]').textContent === 'Notifications stay off.'`), 'dismissing the prompt says so', await pushSay());
+  check(await ev('window.__ask') === true, 'permission is asked inside the click', await ev('window.__ask'));
+  await pushPage('denied');
+  await ev(`document.querySelector('[data-push-subscribe]').scrollIntoView({ block: 'center' })`);
+  await press('[data-push-subscribe]');
+  check(await waitFor(`/blocked for Agora/.test(document.querySelector('[data-push-status]').textContent)`), 'a refused prompt says so', await pushSay());
+  await pushPage('granted');
+  await ev(`document.querySelector('[data-push-subscribe]').scrollIntoView({ block: 'center' })`);
+  await press('[data-push-subscribe]');
+  check(await waitFor(`location.search === '?done=push-on' && !!document.querySelector('[data-push-endpoint="https://fcm.googleapis.com/fcm/send/ui-test"]')`), 'turning on registers this device', await pushSay());
+  check(await ev(`navigator.serviceWorker.getRegistration('/').then(r => !!r && r.scope === location.origin + '/' && new URL((r.active || r.waiting || r.installing).scriptURL).pathname === '/sw.js')`), 'the service worker is /sw.js at scope /', null);
+  await ev(`document.querySelector('[data-push-endpoint] form button').scrollIntoView({ block: 'center' })`);
+  await press('[data-push-endpoint] form button');
+  check(await waitFor(`location.search === '?done=push-removed' && !document.querySelector('[data-push-endpoint]')`), 'Remove takes the device off again', await ev('location.search'));
+  await ev(`navigator.serviceWorker.getRegistration('/').then(r => r && r.unregister())`);
+  await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: asked });
 
   // ---- a stale tab after a deploy (0080) ---------------------------------
   console.log('desktop: an open tab moves to a new build');

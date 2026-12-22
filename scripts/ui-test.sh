@@ -146,6 +146,9 @@ OPENROUTER_URL=http://127.0.0.1:$OR_PORT/api/v1
 EARSHOT_URL=http://127.0.0.1:$ES_PORT/earshot
 EARSHOT_KEY=uitest-key
 EOF
+# Web Push on, with a throwaway key pair (0119). The Chromium suite stands in
+# for the push service and removes its device again: nothing is ever sent.
+"$WORK/agora" vapid-keys >> "$WORK/env"
 ( set -a; . "$WORK/env"; set +a; exec "$WORK/agora" serve ) > "$WORK/agora.log" 2>&1 &
 echo $! > "$WORK/agora.pid"
 for _ in $(seq 1 100); do curl -fs "$BASE/healthz" >/dev/null 2>&1 && break; sleep 0.1; done

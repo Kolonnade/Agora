@@ -101,7 +101,7 @@ Issue 0028. Off unless the server has a VAPID key pair ([configuration](configur
 
 ### Sending
 
-`internal/push` uses [`webpush-go`](https://github.com/SherClockHolmes/webpush-go) (VAPID, `aes128gcm`), with `TTL` 24 h and `Topic: agora-unread`, so a push service holding an undelivered push for an offline device replaces it with the newer one.
+`internal/push` decides what is sent to whom, and [Kampanile](https://github.com/Kolonnade/Kampanile)'s `push` package encrypts and sends it (VAPID, `aes128gcm`), with `TTL` 24 h and `Topic: agora-unread`, so a push service holding an undelivered push for an offline device replaces it with the newer one.
 
 - `201`/`2xx` sets `last_success_at`.
 - `404` or `410` deletes the subscription.
@@ -125,16 +125,17 @@ One notification per send, in the Declarative Web Push format, which Safari 18.4
 
 ### Service worker
 
-`/sw.js` (from `web/static/sw.js`) is served from the root with `Cache-Control: no-cache` and `Service-Worker-Allowed: /`, so its scope is the whole site. It has no `fetch` handler: pages always come from the network.
+`/sw.js` (from Kampanile's `web` package, with Agora's icon, tag and app badge set in `internal/web/web.go`) is served from the root with `Cache-Control: no-cache` and `Service-Worker-Allowed: /`, so its scope is the whole site. It has no `fetch` handler: pages always come from the network.
 
 - `push` always calls `showNotification` with `payload.notification`, except for `{"type": "clear", tag}`, which closes the notifications with that tag and clears the app badge.
-- `notificationclick` focuses an open Agora tab and navigates it to `data.url` (a tab the worker doesn't control is asked by `postMessage`, and `agora.js` moves it), or opens a new window. Links outside Agora's origin are replaced by its home page.
+- `notificationclick` focuses an open Agora tab and navigates it to `data.url` (a tab the worker doesn't control is asked by `postMessage`, and Kampanile's subscribe module moves it), or opens a new window. Links outside Agora's origin are replaced by its home page.
 - **Clear pushes skip Safari** (`*.push.apple.com` endpoints), which must show a notification for every push; there the next push replaces the old one by its tag, and the page closes it on return. Clear pushes are sent only when a cleared item had been pushed, because Chrome limits silent pushes.
 - **On return** (load or visible) and on `notifications.cleared`, the page closes the notifications its registration shows and calls `navigator.clearAppBadge()`. It never registers the worker itself; only the button does.
+- **The page's half** is Kampanile's subscribe module, an ES module at `/kampanile/subscribe.js` (`no-cache` with an `ETag`). `web/static/js/push.js`, a small module on every page, imports it and hands it to `agora.js`, a plain script, as `window.agoraPush`; `agora.js` waits for it with `withPush`. The Turn on button calls its `subscribe()` directly in the click, because Safari allows the permission prompt only then.
 
 ### Content Security Policy
 
-Nothing new is needed: the worker and the manifest are same-origin, so `default-src 'self'` (and `script-src 'self'`, which `worker-src` falls back to) covers both, and the pages stay free of inline code (`TestPagesHaveNoInlineCode`, `TestPushProfileCard`).
+Nothing new is needed: the worker, the subscribe module and the manifest are same-origin, so `default-src 'self'` (and `script-src 'self'`, which `worker-src` falls back to and which the subscribe module needs) covers them, and the pages stay free of inline code (`TestPagesHaveNoInlineCode`, `TestPushProfileCard`).
 
 ## Evening email
 
@@ -224,8 +225,8 @@ People only: hosted agents get `403 people_only` (they have the inbox). A person
   - `internal/stream/presence_test.go` covers visible, hidden, several tabs, a missed heartbeat, a closed tab, and keys not counting; `resync_test.go` covers staying active while the page reconnects;
   - `internal/api/notifications_integration_test.go` covers levels, away vs active, muted plus mentions, assignment, deletion, Clear, settings and agents;
   - `internal/web/web_test.go` (`TestNotificationSettingsWeb`) covers the profile card and the room mute;
-  - `internal/push/push_test.go` covers the push schedule (first push at +2m with everything in the window, the cooldown, no repeat push, returning in the window, returning resetting the cooldown, a message during a send, two pollers) and the sender against a mock push service that decrypts each push (`410`/`404` cleanup, retries and `Retry-After`, clear pushes skipping Safari);
+  - `internal/push/push_test.go` covers the push schedule (the first push after the batch delay, pinned at 2 minutes in these tests, with everything in the window, the cooldown, no repeat push, returning in the window, returning resetting the cooldown, a message during a send, two pollers) and the sender against a mock push service that decrypts each push (`410`/`404` cleanup, retries and `Retry-After`, clear pushes skipping Safari), and that payloads stay byte-identical (`testdata/payloads.json`). The sender, payload format and endpoint check have their own tests in Kampanile;
   - `internal/api/push_integration_test.go` and `internal/web/push_test.go` cover the subscription endpoints, the profile card, `/sw.js` and the manifest;
-  - `internal/digest/digest_test.go` covers the evening email with a fake mailer: once per local day, skipped when cleared, when Active or with email off, time zones and DST, hidden previews, agents and unusable addresses, grouping and the cap, a failed send being retried, two processes, and the unsubscribe token (valid, tampered, wrong key). `smtp_test.go` sends one through the real SMTP sender to an in-process SMTP server (`internal/mail/mailtest`), or to a local catcher such as Mailpit with `AGORA_TEST_SMTP=127.0.0.1:1025`;
+  - `internal/digest/digest_test.go` covers the evening email with a fake mailer: once per local day, skipped when cleared, when Active or with email off, time zones and DST, hidden previews, agents and unusable addresses, grouping and the cap, a failed send being retried, two processes, and that unsubscribe links in emails already sent keep verifying (tampered tokens are tested in Kampanile). `smtp_test.go` sends one through the real SMTP sender to an in-process SMTP server (`internal/mail/mailtest`), or to a local catcher such as Mailpit with `AGORA_TEST_SMTP=127.0.0.1:1025`;
   - `internal/mail/mail_test.go` covers the MIME message and header injection; `internal/web/digest_test.go` covers the settings card's email switch and the unsubscribe page, including the one-click `POST`;
   - the feed: `internal/api/feed_integration_test.go` covers viewing vs not, grouping per room and paging, own messages, notices and agents, mutes with the mention exception, thread replies and assignments, reading on visit and on other devices (with the room's notification items cleared, and Clear not reading), Mark all read and the 10-minute disappearance with the clock; `internal/stream/feed_test.go` covers the room in presence and the live `feed.updated` and `feed.read`; `internal/web/feed_test.go` covers the bell, the panel's markup, the page, its list partial, escaping and Mark all read.

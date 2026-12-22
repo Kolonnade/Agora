@@ -3,12 +3,12 @@ module github.com/Kolonnade/Agora
 go 1.26.0
 
 require (
+	github.com/Kolonnade/Kampanile v0.0.0-20261222043401-2a1cab20b587
 	github.com/Kolonnade/Karyatid v0.1.0
 	github.com/Kolonnade/Klimax v0.1.0
 	github.com/Kolonnade/Krepis v0.1.0
 	github.com/Kolonnade/Poikile v0.0.0-20261120080848-c6d80696a6ba
 	github.com/Kolonnade/Portiko v0.0.0-20261123045132-97d6f86abfa3
-	github.com/SherClockHolmes/webpush-go v1.4.0
 	github.com/aws/aws-sdk-go-v2 v1.48.0
 	github.com/aws/aws-sdk-go-v2/config v1.33.21
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.3
@@ -23,6 +23,7 @@ require (
 )
 
 require (
+	github.com/SherClockHolmes/webpush-go v1.4.0 // indirect
 	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.7.27 // indirect
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.9 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.12 // indirect

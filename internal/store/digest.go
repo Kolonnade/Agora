@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Kolonnade/Agora/internal/mail"
+	"github.com/Kolonnade/Kampanile/schedule"
 )
 
 // DigestItem is one message in an evening email.
@@ -37,31 +38,16 @@ type DigestBatch struct {
 	Items        []DigestItem // oldest first; every one is now emailed
 }
 
-// DigestLocation is the zone a person's digest uses: their IANA time zone,
-// or UTC when none is recorded (or it no longer loads).
-func DigestLocation(tz string) *time.Location {
-	if tz != "" && tz != "Local" {
-		if loc, err := time.LoadLocation(tz); err == nil {
-			return loc
-		}
-	}
-	return time.UTC
-}
-
 // DigestDue reports whether a person's evening email is due at now: their
-// local time (worked out from the IANA zone now, so DST is handled) has
-// reached hour, and no digest went out on this local date yet. It returns
-// that local date.
+// local time (worked out from the IANA zone now, so DST is handled; UTC when
+// none is recorded or it no longer loads) has reached hour, and no digest
+// went out on this local date yet. It returns that local date.
 func DigestDue(now time.Time, tz string, hour int, last *time.Time) (string, bool) {
-	local := now.In(DigestLocation(tz))
-	today := local.Format(time.DateOnly)
-	if local.Hour() < hour {
-		return today, false
+	lastDate := ""
+	if last != nil {
+		lastDate = last.Format(time.DateOnly)
 	}
-	if last != nil && last.Format(time.DateOnly) >= today {
-		return today, false
-	}
-	return today, true
+	return schedule.DueToday(now, tz, hour, lastDate)
 }
 
 // digestItemsWhere picks the items an evening email carries: uncleared, not
@@ -157,7 +143,7 @@ func (s *Store) ClaimDigest(ctx context.Context, memberID string, send func(Dige
 		if b.LocalDate, due = DigestDue(now, b.Timezone, hour, last); !due {
 			return ErrDigestSkipped
 		}
-		b.Location = DigestLocation(b.Timezone)
+		b.Location = schedule.Location(b.Timezone)
 		var active bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM presence WHERE member_id = $1 AND visible AND last_seen > $2)`,
 			memberID, now.Add(-PresenceTTL)).Scan(&active); err != nil {

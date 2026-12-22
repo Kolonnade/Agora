@@ -38,6 +38,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/shortid"
 	"github.com/Kolonnade/Agora/internal/store"
 	webroot "github.com/Kolonnade/Agora/web"
+	kampanile "github.com/Kolonnade/Kampanile/web"
 )
 
 // Config wires the UI.
@@ -239,9 +240,10 @@ func (u *UI) Register(mux *http.ServeMux) {
 		http.Redirect(w, r, "/static/favicon.svg?v="+u.staticV, http.StatusMovedPermanently)
 	})
 	// Web Push (0028): the service worker must be served from the root to
-	// control the whole site, and both are public (browsers fetch the
+	// control the whole site, and all three are public (browsers fetch the
 	// manifest without cookies).
-	mux.HandleFunc("GET /sw.js", u.serveServiceWorker)
+	mux.Handle("GET "+kampanile.ServiceWorkerPath, pushAssets)
+	mux.Handle("GET "+kampanile.ScriptPath, pushAssets)
 	mux.HandleFunc("GET /manifest.webmanifest", u.serveManifest)
 	mux.HandleFunc("GET /{$}", u.root)
 	// Artifact content (0075): the signed link in the path is the
@@ -477,19 +479,13 @@ func (u *UI) serveStatic(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, p, time.Time{}, bytes.NewReader(b))
 }
 
-// serveServiceWorker serves web/static/sw.js at /sw.js, uncached, so a
-// browser picks up a new version on its next check.
-func (u *UI) serveServiceWorker(w http.ResponseWriter, r *http.Request) {
-	b, err := fs.ReadFile(u.static, "sw.js")
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Service-Worker-Allowed", "/")
-	http.ServeContent(w, r, "sw.js", time.Time{}, bytes.NewReader(b))
-}
+// pushAssets serves Kampanile's service worker at /sw.js, with Agora's icon
+// and app badge, and the subscribe module that static/js/push.js imports.
+// Both are no-cache with an ETag, so a browser picks up a new version on its
+// next check. Browsers have subscriptions on /sw.js at scope /: never move it.
+var pushAssets = kampanile.Handler(kampanile.Options{
+	Title: "Agora", Icon: "/static/app-icon-192.png", BadgeIcon: "/static/app-icon-192.png", Tag: "agora", AppBadge: true,
+})
 
 // serveManifest is the web app manifest: installing Agora to the Home
 // Screen is what lets iOS show push notifications.

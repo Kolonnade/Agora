@@ -18,11 +18,10 @@ import (
 	"syscall"
 	"time"
 
-	webpush "github.com/SherClockHolmes/webpush-go"
-
 	"github.com/Kolonnade/Agora/internal/config"
 	"github.com/Kolonnade/Agora/internal/db"
 	"github.com/Kolonnade/Agora/internal/server"
+	"github.com/Kolonnade/Kampanile/vapid"
 )
 
 func main() {
@@ -128,15 +127,10 @@ func serve() error {
 // once per deployment and keep it: changing it invalidates every browser's
 // subscription (docs/configuration.md#web-push).
 func vapidKeys() error {
-	priv, pub, err := webpush.GenerateVAPIDKeys()
+	k, err := vapid.Generate()
 	if err != nil {
 		return err
 	}
-	if msg := config.CheckVAPID(pub, priv); msg != "" {
-		return errors.New(msg)
-	}
-	fmt.Println("VAPID_PUBLIC_KEY=" + pub)
-	fmt.Println("VAPID_PRIVATE_KEY=" + priv)
-	fmt.Println("VAPID_SUBJECT=mailto:you@example.com")
+	fmt.Print(k.Env())
 	return nil
 }

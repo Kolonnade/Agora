@@ -1,0 +1,270 @@
+[
+  {
+    "name": "mention",
+    "batch": {
+      "MemberID": "0b6f7c1e-2a44-4d1e-9a51-6c1d2f3e4a5b",
+      "HidePreviews": false,
+      "Messages": [
+        {
+          "ID": "m1",
+          "ThreadID": "",
+          "RoomSlug": "general",
+          "RoomName": "general",
+          "Sender": "Alex",
+          "Body": "@blake could you look at this?"
+        }
+      ],
+      "Subscriptions": null
+    },
+    "payload": "{\"web_push\":8030,\"notification\":{\"title\":\"Alex in #general\",\"body\":\"@blake could you look at this?\",\"navigate\":\"https://agora.example/r/general?at=m1#m-m1\",\"tag\":\"unread-0b6f7c1e-2a44-4d1e-9a51-6c1d2f3e4a5b\",\"lang\":\"en\",\"data\":{\"url\":\"https://agora.example/r/general?at=m1#m-m1\"}},\"app_badge\":1}"
+  },
+  {
+    "name": "reply in a thread",
+    "batch": {
+      "MemberID": "0b6f7c1e-2a44-4d1e-9a51-6c1d2f3e4a5b",
+      "HidePreviews": false,
+      "Messages": [
+        {
+          "ID": "r1",
+          "ThreadID": "t1",
+          "RoomSlug": "general",
+          "RoomName": "general",
+          "Sender": "Sam",
+          "Body": "in a thread"
+        }
+      ],
+      "Subscriptions": null
+    },
+    "payload": "{\"web_push\":8030,\"notification\":{\"title\":\"Sam in #general\",\"body\":\"in a thread\",\"navigate\":\"https://agora.example/r/general/t/t1?at=r1#tm-r1\",\"tag\":\"unread-0b6f7c1e-2a44-4d1e-9a51-6c1d2f3e4a5b\",\"lang\":\"en\",\"data\":{\"url\":\"https://agora.example/r/general/t/t1?at=r1#tm-r1\"}},\"app_badge\":1}"
+  },
+  {
+    "name": "hidden preview",
+    "batch": {
+      "MemberID": "0b6f7c1e-2a44-4d1e-9a51-6c1d2f3e4a5b",
+      "HidePreviews": true,
+      "Messages": [
+        {
+          "ID": "m1",
+          "ThreadID": "",
+          "RoomSlug": "general",
+          "RoomName": "general",
+          "Sender": "Alex",
+          "Body": "the secret plan"
+        }
+      ],
+      "Subscriptions": null
+    },
+    "payload": "{\"web_push\":8030,\"notification\":{\"title\":\"Alex in #general\",\"body\":\"New message\",\"navigate\":\"https://agora.example/r/general?at=m1#m-m1\",\"tag\":\"unread-0b6f7c1e-2a44-4d1e-9a51-6c1d2f3e4a5b\",\"lang\":\"en\",\"data\":{\"url\":\"https://agora.example/r/general?at=m1#m-m1\"}},\"app_badge\":1}"
+  },
+  {
+    "name": "empty body",
+    "batch": {
+      "MemberID": "0b6f7c1e-2a44-4d1e-9a51-6c1d2f3e4a5b",
+      "HidePreviews": false,
+      "Messages": [
+        {
+          "ID": "m1",
+          "ThreadID": "",
+          "RoomSlug": "general",
+          "RoomName": "general",
+          "Sender": "Alex",
+          "Body": ""
+        }
+      ],
+      "Subscriptions": null
+    },
+    "payload": "{\"web_push\":8030,\"notification\":{\"title\":\"Alex in #general\",\"navigate\":\"https://agora.example/r/general?at=m1#m-m1\",\"tag\":\"unread-0b6f7c1e-2a44-4d1e-9a51-6c1d2f3e4a5b\",\"lang\":\"en\",\"data\":{\"url\":\"https://agora.example/r/general?at=m1#m-m1\"}},\"app_badge\":1}"
+  },
+  {
+    "name": "markdown, html and control characters",
+    "batch": {
+      "MemberID": "0b6f7c1e-2a44-4d1e-9a51-6c1d2f3e4a5b",
+      "HidePreviews": false,
+      "Messages": [
+        {
+          "ID": "m1",
+          "ThreadID": "",
+          "RoomSlug": "general",
+          "RoomName": "general",
+          "Sender": "Alex",
+          "Body": "# **bold** <b>&</b>\n\n> quoted `code`\tand\u0007 more \u2028 end"
+        }
+      ],
+      "Subscriptions": null
+    },
+    "payload": "{\"web_push\":8030,\"notification\":{\"title\":\"Alex in #general\",\"body\":\"bold \\u003cb\\u003e\\u0026\\u003c/b\\u003e \\u003e quoted code and more end\",\"navigate\":\"https://agora.example/r/general?at=m1#m-m1\",\"tag\":\"unread-0b6f7c1e-2a44-4d1e-9a51-6c1d2f3e4a5b\",\"lang\":\"en\",\"data\":{\"url\":\"https://agora.example/r/general?at=m1#m-m1\"}},\"app_badge\":1}"
+  },
+  {
+    "name": "long text",
+    "batch": {
+      "MemberID": "0b6f7c1e-2a44-4d1e-9a51-6c1d2f3e4a5b",
+      "HidePreviews": false,
+      "Messages": [
+        {
+          "ID": "m1",
+          "ThreadID": "",
+          "RoomSlug": "general",
+          "RoomName": "general",
+          "Sender": "Alex",
+          "Body": "several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, several words, "
+        }
+      ],
+      "Subscriptions": null
+    },
+    "payload": "{\"web_push\":8030,\"notification\":{\"title\":\"Alex in #general\",\"body\":\"several words, several words, several words, several words, several words, several words, several words, several words…\",\"navigate\":\"https://agora.example/r/general?at=m1#m-m1\",\"tag\":\"unread-0b6f7c1e-2a44-4d1e-9a51-6c1d2f3e4a5b\",\"lang\":\"en\",\"data\":{\"url\":\"https://agora.example/r/general?at=m1#m-m1\"}},\"app_badge\":1}"
+  },
+  {
+    "name": "long text without spaces",
+    "batch": {
+      "MemberID": "0b6f7c1e-2a44-4d1e-9a51-6c1d2f3e4a5b",
+      "HidePreviews": false,
+      "Messages": [
+        {
+          "ID": "m1",
+          "ThreadID": "",
+          "RoomSlug": "general",
+          "RoomName": "general",
+          "Sender": "Alex",
+          "Body": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      ],
+      "Subscriptions": null
+    },
+    "payload": "{\"web_push\":8030,\"notification\":{\"title\":\"Alex in #general\",\"body\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…\",\"navigate\":\"https://agora.example/r/general?at=m1#m-m1\",\"tag\":\"unread-0b6f7c1e-2a44-4d1e-9a51-6c1d2f3e4a5b\",\"lang\":\"en\",\"data\":{\"url\":\"https://agora.example/r/general?at=m1#m-m1\"}},\"app_badge\":1}"
+  },
+  {
+    "name": "emoji",
+    "batch": {
+      "MemberID": "0b6f7c1e-2a44-4d1e-9a51-6c1d2f3e4a5b",
+      "HidePreviews": false,
+      "Messages": [
+        {
+          "ID": "m1",
+          "ThreadID": "",
+          "RoomSlug": "general",
+          "RoomName": "general",
+          "Sender": "Alex 🎉",
+          "Body": "👩‍👩‍👧‍👦 naïve café 한국어 🇰🇷"
+        }
+      ],
+      "Subscriptions": null
+    },
+    "payload": "{\"web_push\":8030,\"notification\":{\"title\":\"Alex 🎉 in #general\",\"body\":\"👩‍👩‍👧‍👦 naïve café 한국어 🇰🇷\",\"navigate\":\"https://agora.example/r/general?at=m1#m-m1\",\"tag\":\"unread-0b6f7c1e-2a44-4d1e-9a51-6c1d2f3e4a5b\",\"lang\":\"en\",\"data\":{\"url\":\"https://agora.example/r/general?at=m1#m-m1\"}},\"app_badge\":1}"
+  },
+  {
+    "name": "long emoji",
+    "batch": {
+      "MemberID": "0b6f7c1e-2a44-4d1e-9a51-6c1d2f3e4a5b",
+      "HidePreviews": false,
+      "Messages": [
+        {
+          "ID": "m1",
+          "ThreadID": "",
+          "RoomSlug": "general",
+          "RoomName": "general",
+          "Sender": "Alex",
+          "Body": "👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷"
+        }
+      ],
+      "Subscriptions": null
+    },
+    "payload": "{\"web_push\":8030,\"notification\":{\"title\":\"Alex in #general\",\"body\":\"👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷👩‍🚀🇫🇷…\",\"navigate\":\"https://agora.example/r/general?at=m1#m-m1\",\"tag\":\"unread-0b6f7c1e-2a44-4d1e-9a51-6c1d2f3e4a5b\",\"lang\":\"en\",\"data\":{\"url\":\"https://agora.example/r/general?at=m1#m-m1\"}},\"app_badge\":1}"
+  },
+  {
+    "name": "a room name to escape",
+    "batch": {
+      "MemberID": "0b6f7c1e-2a44-4d1e-9a51-6c1d2f3e4a5b",
+      "HidePreviews": false,
+      "Messages": [
+        {
+          "ID": "m1",
+          "ThreadID": "",
+          "RoomSlug": "a b/ü",
+          "RoomName": "a b/ü",
+          "Sender": "Alex",
+          "Body": "hi"
+        }
+      ],
+      "Subscriptions": null
+    },
+    "payload": "{\"web_push\":8030,\"notification\":{\"title\":\"Alex in #a b/ü\",\"body\":\"hi\",\"navigate\":\"https://agora.example/r/a%20b%2F%C3%BC?at=m1#m-m1\",\"tag\":\"unread-0b6f7c1e-2a44-4d1e-9a51-6c1d2f3e4a5b\",\"lang\":\"en\",\"data\":{\"url\":\"https://agora.example/r/a%20b%2F%C3%BC?at=m1#m-m1\"}},\"app_badge\":1}"
+  },
+  {
+    "name": "two messages, one room",
+    "batch": {
+      "MemberID": "0b6f7c1e-2a44-4d1e-9a51-6c1d2f3e4a5b",
+      "HidePreviews": false,
+      "Messages": [
+        {
+          "ID": "m1",
+          "ThreadID": "",
+          "RoomSlug": "general",
+          "RoomName": "general",
+          "Sender": "Alex",
+          "Body": "a"
+        },
+        {
+          "ID": "m2",
+          "ThreadID": "",
+          "RoomSlug": "general",
+          "RoomName": "general",
+          "Sender": "Sam",
+          "Body": "b"
+        }
+      ],
+      "Subscriptions": null
+    },
+    "payload": "{\"web_push\":8030,\"notification\":{\"title\":\"2 new messages\",\"body\":\"Alex and Sam in #general\",\"navigate\":\"https://agora.example/r/general\",\"tag\":\"unread-0b6f7c1e-2a44-4d1e-9a51-6c1d2f3e4a5b\",\"lang\":\"en\",\"data\":{\"url\":\"https://agora.example/r/general\"}},\"app_badge\":2}"
+  },
+  {
+    "name": "badge count, many people and rooms",
+    "batch": {
+      "MemberID": "0b6f7c1e-2a44-4d1e-9a51-6c1d2f3e4a5b",
+      "HidePreviews": false,
+      "Messages": [
+        {
+          "ID": "m1",
+          "ThreadID": "",
+          "RoomSlug": "a",
+          "RoomName": "a",
+          "Sender": "Alex",
+          "Body": "a"
+        },
+        {
+          "ID": "m2",
+          "ThreadID": "",
+          "RoomSlug": "b",
+          "RoomName": "b",
+          "Sender": "Sam",
+          "Body": "b"
+        },
+        {
+          "ID": "m3",
+          "ThreadID": "",
+          "RoomSlug": "c",
+          "RoomName": "c",
+          "Sender": "Kim",
+          "Body": "c"
+        },
+        {
+          "ID": "m4",
+          "ThreadID": "t",
+          "RoomSlug": "d",
+          "RoomName": "d",
+          "Sender": "Lee",
+          "Body": "d"
+        },
+        {
+          "ID": "m5",
+          "ThreadID": "",
+          "RoomSlug": "a",
+          "RoomName": "a",
+          "Sender": "Alex",
+          "Body": "e"
+        }
+      ],
+      "Subscriptions": null
+    },
+    "payload": "{\"web_push\":8030,\"notification\":{\"title\":\"5 new messages\",\"body\":\"Alex, Sam and 2 others in #a, #b and 2 more\",\"navigate\":\"https://agora.example/\",\"tag\":\"unread-0b6f7c1e-2a44-4d1e-9a51-6c1d2f3e4a5b\",\"lang\":\"en\",\"data\":{\"url\":\"https://agora.example/\"}},\"app_badge\":5}"
+  }
+]

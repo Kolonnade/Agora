@@ -90,6 +90,7 @@ func TestDocs(t *testing.T) {
 func TestDocsPagesHaveNoInlineCode(t *testing.T) {
 	e := newEnv(t)
 	bad := regexp.MustCompile(`(?i)<script>|<script [^>]*>[^<]|\son[a-z]+=|\sstyle=|javascript:`)
+	ownScript := regexp.MustCompile(`<script src="/static/js/(agora|push)\.js\?v=[0-9a-f]+" (defer|type="module")></script>`)
 	pages := []string{"/docs", "/docs?q=kolo"}
 	for _, p := range docsite.Pages {
 		pages = append(pages, "/docs/"+p.Slug)
@@ -99,8 +100,8 @@ func TestDocsPagesHaveNoInlineCode(t *testing.T) {
 		if m := bad.FindString(body); m != "" {
 			t.Errorf("%s contains %q", p, m)
 		}
-		if n := strings.Count(body, "<script"); n != 1 {
-			t.Errorf("%s has %d scripts, want agora.js only", p, n)
+		if n, own := strings.Count(body, "<script"), len(ownScript.FindAllString(body, -1)); n != 2 || own != 2 {
+			t.Errorf("%s has %d scripts, %d of them ours; want agora.js and push.js only", p, n, own)
 		}
 		if check := iconBtnTag.FindAllString(body, -1); len(check) > 0 {
 			for _, tag := range check {

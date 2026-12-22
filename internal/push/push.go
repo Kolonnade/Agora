@@ -1,26 +1,21 @@
-// Package push sends Web Push notifications (issue 0028,
-// docs/notifications.md#web-push): the poller that claims due pushes, the
-// payload, and the sender with its retries and dead-subscription cleanup.
+// Package push sends Agora's Web Push notifications (issue 0028,
+// docs/notifications.md#web-push): the poller that claims due pushes, what
+// a notification says and links to, and the cleanup of dead subscriptions.
+// Kampanile's push package encrypts and sends them, with its retries.
 package push
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
 	"log/slog"
-	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
-
-	webpush "github.com/SherClockHolmes/webpush-go"
 
 	"github.com/Kolonnade/Agora/internal/store"
+	kampanile "github.com/Kolonnade/Kampanile/push"
+	"github.com/Kolonnade/Kampanile/vapid"
 )
 
 // Defaults.
@@ -28,9 +23,7 @@ const (
 	DefaultPollEvery = 20 * time.Second
 	// PreviewRunes is about how long a message preview is.
 	PreviewRunes = 120
-	// Attempts is how many times one push is tried on 429 and 5xx.
-	Attempts = 4
-	// TTL is how long a push service keeps an undelivered push.
+	// TTL is how long a push service keeps an undelivered push, in seconds.
 	TTL = 24 * 60 * 60
 	// Topic lets a push service replace an undelivered push with a newer
 	// one for the same device.
@@ -43,12 +36,10 @@ type Service struct {
 	Log     *slog.Logger
 	BaseURL string // public origin, for the notification's link
 
-	VAPIDPublicKey  string
-	VAPIDPrivateKey string
-	Subject         string // mailto: or https: contact for push services
+	Keys vapid.Keys
 
-	// HTTPClient sends the requests; nil is a client with a 15 s timeout.
-	HTTPClient webpush.HTTPClient
+	// HTTPClient sends the requests; nil is Kampanile's client.
+	HTTPClient kampanile.HTTPClient
 	// Sleep waits between retries; nil is a context-aware time.Sleep.
 	// Tests replace it.
 	Sleep func(ctx context.Context, d time.Duration)
@@ -113,96 +104,36 @@ func (s *Service) Cleared(ctx context.Context, memberID string) {
 		s.log().Error("push: subscriptions", "member", memberID, "err", err)
 		return
 	}
-	body, _ := json.Marshal(map[string]string{"type": "clear", "tag": Tag(memberID)})
+	body := kampanile.ClearPayload(Tag(memberID))
 	for _, sub := range subs {
-		if sub.Apple() {
+		if subscription(sub).Apple() {
 			continue
 		}
 		s.Send(ctx, sub, body)
 	}
 }
 
-// Result is what happened to one push.
-type Result int
-
-const (
-	Delivered Result = iota // the push service took it
-	Gone                    // 404/410: the subscription was deleted
-	Failed                  // anything else, after retries
-)
-
-// Send sends one encrypted push to one subscription. 404 and 410 delete the
-// subscription; 429 and 5xx are retried with backoff (honoring
-// Retry-After); success records last_success_at.
-func (s *Service) Send(ctx context.Context, sub store.PushSubscription, body []byte) Result {
-	backoff := s.Backoff
-	if backoff <= 0 {
-		backoff = time.Second
-	}
-	host := hostOf(sub.Endpoint)
-	for attempt := 1; ; attempt++ {
-		resp, err := webpush.SendNotificationWithContext(ctx, body, &webpush.Subscription{
-			Endpoint: sub.Endpoint, Keys: webpush.Keys{P256dh: sub.P256dh, Auth: sub.Auth},
-		}, &webpush.Options{
-			HTTPClient:      s.client(),
-			Subscriber:      strings.TrimPrefix(s.Subject, "mailto:"), // the library adds mailto: itself
-			VAPIDPublicKey:  s.VAPIDPublicKey,
-			VAPIDPrivateKey: s.VAPIDPrivateKey,
-			TTL:             TTL,
-			Topic:           Topic,
-			Urgency:         webpush.UrgencyNormal,
-		})
-		status := 0
-		var retryAfter time.Duration
-		if resp != nil {
-			status = resp.StatusCode
-			retryAfter = parseRetryAfter(resp.Header.Get("Retry-After"))
-			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-			resp.Body.Close()
+// Send sends one encrypted push to one subscription. Success records
+// last_success_at; Gone (404 or 410) deletes the subscription.
+func (s *Service) Send(ctx context.Context, sub store.PushSubscription, body []byte) kampanile.Result {
+	sender := kampanile.Sender{Keys: s.Keys, Topic: Topic, TTL: TTL, HTTPClient: s.HTTPClient,
+		Sleep: s.Sleep, Backoff: s.Backoff, Log: s.log().With("member", sub.MemberID)}
+	r := sender.Send(ctx, subscription(sub), body)
+	switch r {
+	case kampanile.Delivered:
+		if err := s.Store.PushDelivered(ctx, sub.Endpoint); err != nil {
+			s.log().Error("push: record delivery", "err", err)
 		}
-		switch {
-		case err == nil && status >= 200 && status < 300:
-			if err := s.Store.PushDelivered(ctx, sub.Endpoint); err != nil {
-				s.log().Error("push: record delivery", "err", err)
-			}
-			return Delivered
-		case err == nil && (status == http.StatusNotFound || status == http.StatusGone):
-			if err := s.Store.DropPushEndpoint(ctx, sub.Endpoint); err != nil {
-				s.log().Error("push: drop subscription", "err", err)
-			}
-			s.log().Info("push: subscription gone, removed", "member", sub.MemberID, "service", host, "status", status)
-			return Gone
-		case (err != nil || status == http.StatusTooManyRequests || status >= 500) && attempt < Attempts && ctx.Err() == nil:
-			wait := backoff << (attempt - 1)
-			if retryAfter > wait && retryAfter <= time.Minute {
-				wait = retryAfter
-			}
-			s.sleep(ctx, wait)
-		default:
-			s.log().Warn("push: not delivered", "member", sub.MemberID, "service", host, "status", status, "err", err, "attempts", attempt)
-			return Failed
+	case kampanile.Gone:
+		if err := s.Store.DropPushEndpoint(ctx, sub.Endpoint); err != nil {
+			s.log().Error("push: drop subscription", "err", err)
 		}
 	}
+	return r
 }
 
-func (s *Service) client() webpush.HTTPClient {
-	if s.HTTPClient != nil {
-		return s.HTTPClient
-	}
-	return &http.Client{Timeout: 15 * time.Second}
-}
-
-func (s *Service) sleep(ctx context.Context, d time.Duration) {
-	if s.Sleep != nil {
-		s.Sleep(ctx, d)
-		return
-	}
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-	case <-t.C:
-	}
+func subscription(s store.PushSubscription) kampanile.Subscription {
+	return kampanile.Subscription{Endpoint: s.Endpoint, P256dh: s.P256dh, Auth: s.Auth}
 }
 
 func (s *Service) log() *slog.Logger {
@@ -212,57 +143,12 @@ func (s *Service) log() *slog.Logger {
 	return slog.Default()
 }
 
-func parseRetryAfter(v string) time.Duration {
-	if v == "" {
-		return 0
-	}
-	if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 0 {
-		return time.Duration(n) * time.Second
-	}
-	if t, err := http.ParseTime(v); err == nil {
-		return time.Until(t)
-	}
-	return 0
-}
-
-func hostOf(u string) string {
-	p, err := url.Parse(u)
-	if err != nil {
-		return ""
-	}
-	return p.Host
-}
-
 // Tag is the notification tag for a person: each push replaces the last.
-func Tag(memberID string) string { return "unread-" + memberID }
-
-// Payload is a Declarative Web Push message (Safari 18.4+ shows it without
-// running the service worker). Other browsers hand the same JSON to
-// /sw.js, which shows payload.notification itself.
-type Payload struct {
-	WebPush      int          `json:"web_push"` // 8030 marks it declarative
-	Notification Notification `json:"notification"`
-	AppBadge     int          `json:"app_badge,omitempty"`
-}
-
-// Notification is the notification to show.
-type Notification struct {
-	Title    string           `json:"title"`
-	Body     string           `json:"body,omitempty"`
-	Navigate string           `json:"navigate"` // absolute URL; data.url for the service worker
-	Tag      string           `json:"tag"`
-	Lang     string           `json:"lang,omitempty"`
-	Data     NotificationData `json:"data"`
-}
-
-// NotificationData travels with the notification to notificationclick.
-type NotificationData struct {
-	URL string `json:"url"`
-}
+func Tag(memberID string) string { return kampanile.Tag("unread", memberID) }
 
 // BuildPayload writes one notification for a batch: who and where, and a
 // preview unless the person hides them.
-func BuildPayload(b store.PushBatch, baseURL string) Payload {
+func BuildPayload(b store.PushBatch, baseURL string) kampanile.Payload {
 	msgs := b.Messages
 	var title, body, path string
 	if len(msgs) == 1 {
@@ -271,7 +157,7 @@ func BuildPayload(b store.PushBatch, baseURL string) Payload {
 		if b.HidePreviews {
 			body = "New message"
 		} else {
-			body = Preview(m.Body, PreviewRunes)
+			body = kampanile.Preview(m.Body, PreviewRunes)
 		}
 		path = MessagePath(m)
 	} else {
@@ -296,14 +182,9 @@ func BuildPayload(b store.PushBatch, baseURL string) Payload {
 		}
 	}
 	link := strings.TrimSuffix(baseURL, "/") + path
-	return Payload{
-		WebPush: 8030,
-		Notification: Notification{
-			Title: title, Body: body, Navigate: link, Tag: Tag(b.MemberID), Lang: "en",
-			Data: NotificationData{URL: link},
-		},
-		AppBadge: len(msgs),
-	}
+	return kampanile.BuildPayload(kampanile.Message{
+		Title: title, Body: body, URL: link, Tag: Tag(b.MemberID), Lang: "en", Badge: len(msgs),
+	})
 }
 
 // MessagePath links to a message in its room, or in its thread.
@@ -334,64 +215,4 @@ func listRooms(rooms []string) string {
 		return strings.Join(rooms, ", ")
 	}
 	return rooms[0] + ", " + rooms[1] + " and " + strconv.Itoa(len(rooms)-2) + " more"
-}
-
-// Preview flattens a message to one line of about n characters: Markdown
-// markers and runs of white space are dropped, control characters removed.
-func Preview(s string, n int) string {
-	var b strings.Builder
-	space := false
-	for _, r := range s {
-		switch {
-		case unicode.IsSpace(r):
-			space = b.Len() > 0
-			continue
-		case unicode.IsControl(r), r == '*', r == '`', r == '#' && !space && b.Len() == 0, r == '>' && b.Len() == 0:
-			continue
-		}
-		if space {
-			b.WriteByte(' ')
-			space = false
-		}
-		b.WriteRune(r)
-	}
-	out := strings.TrimSpace(b.String())
-	if utf8.RuneCountInString(out) <= n {
-		return out
-	}
-	runes := []rune(out)
-	cut := string(runes[:n])
-	if i := strings.LastIndexByte(cut, ' '); i > n/2 {
-		cut = cut[:i]
-	}
-	return strings.TrimRight(cut, " ,.;:") + "…"
-}
-
-// ErrBadSubscription: the endpoint or keys of a subscription are unusable.
-var ErrBadSubscription = errors.New("push: bad subscription")
-
-// DefaultHosts are the push services a subscription may point at: Google
-// (Chrome and Chromium browsers: fcm.googleapis.com, and hosts such as
-// jmt17.google.com), Mozilla, Apple and Microsoft (Edge). Pushes are POSTs
-// from the server, so an arbitrary URL is not accepted.
-var DefaultHosts = []string{"googleapis.com", "google.com", "push.services.mozilla.com", "push.apple.com", "notify.windows.com"}
-
-// CheckEndpoint accepts an https URL on one of hosts (a host or a suffix of
-// it), on the default port.
-func CheckEndpoint(endpoint string, hosts []string) error {
-	if len(endpoint) > 2048 {
-		return fmt.Errorf("%w: endpoint too long", ErrBadSubscription)
-	}
-	u, err := url.Parse(endpoint)
-	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || u.Hostname() == "" {
-		return fmt.Errorf("%w: endpoint must be an https URL of a push service", ErrBadSubscription)
-	}
-	h := strings.ToLower(u.Hostname())
-	for _, ok := range hosts {
-		ok = strings.ToLower(ok)
-		if h == ok || strings.HasSuffix(h, "."+ok) {
-			return nil
-		}
-	}
-	return fmt.Errorf("%w: %s is not a known push service", ErrBadSubscription, h)
 }

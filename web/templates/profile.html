@@ -153,7 +153,7 @@
             <legend class="label">Browser push</legend>
             <input type="hidden" name="push_form" value="1">
             <label class="choice"><input type="checkbox" name="push_enabled" value="1"{{if .Notify.PushEnabled}} checked{{end}}>
-              <span class="choice-body"><span class="choice-title">Send push notifications</span><span class="choice-desc">To the devices listed under Push notifications: one notification a couple of minutes after the first message while you're away, then at most one an hour.</span></span></label>
+              <span class="choice-body"><span class="choice-title">Send push notifications</span><span class="choice-desc">To the devices listed under Push notifications: one notification about 30 seconds after the first message while you're away, then at most one an hour.</span></span></label>
           </fieldset>
           {{end}}          <fieldset class="field">
             <legend class="label">Evening email</legend>

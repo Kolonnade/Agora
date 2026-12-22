@@ -15,13 +15,12 @@ import (
 	"testing"
 	"time"
 
-	webpush "github.com/SherClockHolmes/webpush-go"
-
 	"github.com/Kolonnade/Agora/internal/api"
 	"github.com/Kolonnade/Agora/internal/authz"
 	"github.com/Kolonnade/Agora/internal/keys"
 	"github.com/Kolonnade/Agora/internal/store"
 	"github.com/Kolonnade/Agora/internal/stream"
+	"github.com/Kolonnade/Kampanile/vapid"
 )
 
 // TestPreviewServer serves the UI with seeded data for looking at it in a
@@ -55,12 +54,12 @@ func TestPreviewServer(t *testing.T) {
 	// VAPID key. Nothing is ever sent: the preview runs no push poller.
 	pushKey := ""
 	if os.Getenv("WEB_PREVIEW_PUSH") != "" {
-		_, pub, err := webpush.GenerateVAPIDKeys()
+		k, err := vapid.Generate()
 		if err != nil {
 			t.Fatal(err)
 		}
-		pushKey = pub
-		e.ui.cfg.PushKey = pub
+		pushKey = k.PublicKey
+		e.ui.cfg.PushKey = pushKey
 	}
 	a := api.New(api.Config{Store: e.st, Assets: e.ui.cfg.API.Config().Assets, Log: e.ui.log, BaseURL: base,
 		Sessions: e.ui.cfg.API.Config().Sessions, Wait: hub.Wait, PushKey: pushKey})

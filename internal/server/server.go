@@ -214,8 +214,7 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 	var onCleared func(string)
 	if c.Push.On() {
 		st.PushKick = make(chan struct{}, 1)
-		s.Push = &push.Service{Store: st, Log: log, BaseURL: c.BaseURL, Kick: st.PushKick,
-			VAPIDPublicKey: c.Push.PublicKey, VAPIDPrivateKey: c.Push.PrivateKey, Subject: c.Push.Subject}
+		s.Push = &push.Service{Store: st, Log: log, BaseURL: c.BaseURL, Kick: st.PushKick, Keys: c.Push.Keys}
 		onCleared = func(memberID string) {
 			go func() {
 				ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)

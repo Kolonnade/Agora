@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Kolonnade/Agora/internal/push"
 	"github.com/Kolonnade/Agora/internal/store"
+	"github.com/Kolonnade/Kampanile/push"
 )
 
 // pushOn refuses the push routes when the server has no VAPID keys.

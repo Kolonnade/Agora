@@ -438,37 +438,29 @@ func TestDigestTwoProcessesSendOnce(t *testing.T) {
 	}
 }
 
-func TestUnsubscribeToken(t *testing.T) {
-	key := digest.UnsubscribeKey([]byte("k1"))
-	id := store.NewUUID()
-	tok := digest.Token(key, id)
-	if got, ok := digest.Verify(key, tok); !ok || got != id {
-		t.Fatalf("valid token: %q %v", got, ok)
-	}
-	other := digest.Token(key, store.NewUUID())
-	for name, bad := range map[string]string{
-		"other key":          digest.Token(digest.UnsubscribeKey([]byte("k2")), id),
-		"tampered id":        tok[:len("e1.")] + other[len("e1."):strings.LastIndex(other, ".")] + tok[strings.LastIndex(tok, "."):],
-		"tampered mac":       tok[:len(tok)-2] + flip(tok[len(tok)-2:]),
-		"truncated":          tok[:len(tok)-5],
-		"no mac":             tok[:strings.LastIndex(tok, ".")],
-		"wrong version":      "e2" + tok[2:],
-		"empty":              "",
-		"garbage":            "e1.!!!.???",
-		"mac from other one": tok[:strings.LastIndex(tok, ".")] + other[strings.LastIndex(other, "."):],
+// Emails already sent carry these links: the tokens are what Agora made
+// before it used Kampanile (0119), and must verify and stay byte-identical.
+func TestUnsubscribeTokensUnchanged(t *testing.T) {
+	key := digest.UnsubscribeKey([]byte("fixture cookie key, 32 bytes....."))
+	for id, tok := range map[string]string{
+		"0b6f7c1e-2a44-4d1e-9a51-6c1d2f3e4a5b": "e1.MGI2ZjdjMWUtMmE0NC00ZDFlLTlhNTEtNmMxZDJmM2U0YTVi.e6jQi4l9Wc6PMi4ecjVhR-sTOes",
+		"ffffffff-ffff-4fff-bfff-ffffffffffff": "e1.ZmZmZmZmZmYtZmZmZi00ZmZmLWJmZmYtZmZmZmZmZmZmZmZm.jWP1sLHX2Lehn2qag_ZJpfMFMU0",
 	} {
-		if got, ok := digest.Verify(key, bad); ok {
-			t.Errorf("%s: accepted, member %q", name, got)
+		if got, ok := digest.Verify(key, tok); !ok || got != id {
+			t.Errorf("%s: verified as %q, %v", id, got, ok)
+		}
+		if got := digest.Token(key, id); got != tok {
+			t.Errorf("%s: now %s, was %s", id, got, tok)
+		}
+		if _, ok := digest.Verify(digest.UnsubscribeKey([]byte("another key")), tok); ok {
+			t.Errorf("%s: verified with another key", id)
 		}
 	}
-	if _, ok := digest.Verify(nil, tok); ok {
-		t.Error("no key accepted a token")
+	// The one-click headers of every evening email.
+	s := &digest.Service{BaseURL: "https://agora.example/", Key: key}
+	h := s.Message(store.DigestBatch{MemberID: "0b6f7c1e-2a44-4d1e-9a51-6c1d2f3e4a5b", Location: time.UTC}, time.Now()).Header
+	link := "https://agora.example/unsubscribe/e1.MGI2ZjdjMWUtMmE0NC00ZDFlLTlhNTEtNmMxZDJmM2U0YTVi.e6jQi4l9Wc6PMi4ecjVhR-sTOes"
+	if len(h) != 3 || h["List-Unsubscribe"] != "<"+link+">" || h["List-Unsubscribe-Post"] != "List-Unsubscribe=One-Click" || h["Auto-Submitted"] != "auto-generated" {
+		t.Errorf("headers %v", h)
 	}
-}
-
-func flip(s string) string {
-	if s[0] == 'A' {
-		return "B" + s[1:]
-	}
-	return "A" + s[1:]
 }

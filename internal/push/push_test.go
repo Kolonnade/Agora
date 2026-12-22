@@ -20,17 +20,19 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	webpush "github.com/SherClockHolmes/webpush-go"
-
 	"github.com/Kolonnade/Agora/internal/push"
 	"github.com/Kolonnade/Agora/internal/store"
 	tu "github.com/Kolonnade/Agora/internal/testutil"
+	kampanile "github.com/Kolonnade/Kampanile/push"
+	soon "github.com/Kolonnade/Kampanile/schedule"
+	"github.com/Kolonnade/Kampanile/vapid"
 )
 
 type clock struct{ ns atomic.Int64 }
@@ -203,13 +205,14 @@ func decrypt(ua *ecdh.PrivateKey, authSecret, body []byte) ([]byte, error) {
 
 func service(t *testing.T, e *tu.Env, m *mockService) (*push.Service, *[]time.Duration) {
 	t.Helper()
-	priv, pub, err := webpush.GenerateVAPIDKeys()
+	keys, err := vapid.Generate()
 	if err != nil {
 		t.Fatal(err)
 	}
+	keys.Subject = "mailto:ops@example.com"
 	var slept []time.Duration
-	return &push.Service{Store: e.Store, BaseURL: "https://agora.example", VAPIDPublicKey: pub, VAPIDPrivateKey: priv,
-		Subject: "mailto:ops@example.com", HTTPClient: m.client(), Backoff: time.Second,
+	return &push.Service{Store: e.Store, BaseURL: "https://agora.example", Keys: keys,
+		HTTPClient: m.client(), Backoff: time.Second,
 		Sleep: func(_ context.Context, d time.Duration) { slept = append(slept, d) }}, &slept
 }
 
@@ -237,9 +240,9 @@ func notDue(t *testing.T, e *tu.Env, m store.Member) {
 	}
 }
 
-func payloadOf(t *testing.T, r received) push.Payload {
+func payloadOf(t *testing.T, r received) kampanile.Payload {
 	t.Helper()
-	var p push.Payload
+	var p kampanile.Payload
 	if err := json.Unmarshal(r.Plain, &p); err != nil {
 		t.Fatalf("payload %q: %v", r.Plain, err)
 	}
@@ -472,7 +475,7 @@ func TestPushSender(t *testing.T) {
 
 	// Success: the headers a push service needs, and last_success_at.
 	ok := mock.subscribe(t, e, blake, "fcm.googleapis.com", "")
-	if r := svc.Send(ctx, ok, body); r != push.Delivered {
+	if r := svc.Send(ctx, ok, body); r != kampanile.Delivered {
 		t.Fatalf("send: %v", r)
 	}
 	req := mock.all()[0]
@@ -505,7 +508,7 @@ func TestPushSender(t *testing.T) {
 		}
 		return http.StatusCreated, nil
 	}
-	if r := svc.Send(ctx, ok, body); r != push.Delivered {
+	if r := svc.Send(ctx, ok, body); r != kampanile.Delivered {
 		t.Fatalf("send after retries: %v", r)
 	}
 	if n := len(mock.all()) - start; n != 4 {
@@ -515,14 +518,14 @@ func TestPushSender(t *testing.T) {
 		t.Fatalf("backoff %v, want %v", *slept, want)
 	}
 
-	// A service that keeps failing: given up after push.Attempts, kept.
+	// A service that keeps failing: given up after kampanile.Attempts, kept.
 	start = len(mock.all())
 	mock.reply = func(int, *http.Request) (int, http.Header) { return http.StatusBadGateway, nil }
-	if r := svc.Send(ctx, ok, body); r != push.Failed {
+	if r := svc.Send(ctx, ok, body); r != kampanile.Failed {
 		t.Fatalf("send to a failing service: %v", r)
 	}
-	if n := len(mock.all()) - start; n != push.Attempts {
-		t.Fatalf("%d attempts, want %d", n, push.Attempts)
+	if n := len(mock.all()) - start; n != kampanile.Attempts {
+		t.Fatalf("%d attempts, want %d", n, kampanile.Attempts)
 	}
 	if len(subs()) != 1 {
 		t.Fatal("a failing service's subscription was deleted")
@@ -533,7 +536,7 @@ func TestPushSender(t *testing.T) {
 		dead := mock.subscribe(t, e, blake, "updates.push.services.mozilla.com", "")
 		start = len(mock.all())
 		mock.reply = func(int, *http.Request) (int, http.Header) { return status, nil }
-		if r := svc.Send(ctx, dead, body); r != push.Gone {
+		if r := svc.Send(ctx, dead, body); r != kampanile.Gone {
 			t.Fatalf("%d: %v", status, r)
 		}
 		if n := len(mock.all()) - start; n != 1 {
@@ -649,31 +652,63 @@ func TestBuildPayload(t *testing.T) {
 	if p.Notification.Body != "New message" {
 		t.Fatalf("hidden preview: %+v", p.Notification)
 	}
-	if got := push.Preview("**bold**\n\n> quoted `code`\tand\u0007 more", 120); got != "bold > quoted code and more" {
-		t.Fatalf("preview %q", got)
+}
+
+// The payloads in testdata/payloads.json are the bytes Agora sent before it
+// used Kampanile (0119). Service workers already installed read them, so
+// they don't change by accident.
+func TestPayloadsUnchanged(t *testing.T) {
+	b, err := os.ReadFile("testdata/payloads.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Name    string
+		Batch   store.PushBatch
+		Payload string
+	}
+	if err := json.Unmarshal(b, &cases); err != nil || len(cases) == 0 {
+		t.Fatalf("%d cases: %v", len(cases), err)
+	}
+	for _, c := range cases {
+		got, err := json.Marshal(push.BuildPayload(c.Batch, "https://agora.example/"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != c.Payload {
+			t.Errorf("%s:\n got %s\nwant %s", c.Name, got, c.Payload)
+		}
+	}
+	if got := string(kampanile.ClearPayload(push.Tag("u1"))); got != `{"tag":"unread-u1","type":"clear"}` {
+		t.Errorf("clear: %s", got)
 	}
 }
 
-func TestCheckEndpoint(t *testing.T) {
-	for _, ok := range []string{"https://fcm.googleapis.com/fcm/send/abc", "https://jmt17.google.com/fcm/send/abc", "https://web.push.apple.com/QF", "https://updates.push.services.mozilla.com/wpush/v2/x", "https://wns2-bl2p.notify.windows.com/w/?token=x"} {
-		if err := push.CheckEndpoint(ok, push.DefaultHosts); err != nil {
-			t.Errorf("%s: %v", ok, err)
+// schedulePush decides in SQL; Kampanile's schedule.Soon is the same rule.
+func TestPushDueMatchesSoon(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	ctx := context.Background()
+	clk := withClock(e)
+	mock := newMock(t)
+	alex, blake := e.Member("alex"), e.Member("blake")
+	rm := e.Room(alex, "Studio", blake)
+	mock.subscribe(t, e, blake, "fcm.googleapis.com", "")
+	delay, cooldown := 30*time.Second, time.Hour
+	e.Store.PushDelay, e.Store.PushCooldown = delay, cooldown
+	for _, ago := range []time.Duration{0, time.Second, 59*time.Minute + 45*time.Second, time.Hour - time.Second, time.Hour, time.Hour + time.Second, 30 * time.Hour} {
+		now := clk.now()
+		var last time.Time // 0: never pushed
+		var arg any
+		if ago != 0 {
+			last = now.Add(-ago)
+			arg = last
 		}
-	}
-	for _, bad := range []string{"http://fcm.googleapis.com/x", "https://evil.example/x", "https://fcm.googleapis.com.evil.example/x", "https://127.0.0.1/x", "https://notgoogle.com/x",
-		"https://fcm.googleapis.com:8443/x", "https://user@fcm.googleapis.com/x", "not a url", "https://evilgoogleapis.com/x"} {
-		if err := push.CheckEndpoint(bad, push.DefaultHosts); err == nil {
-			t.Errorf("%s accepted", bad)
+		if _, err := e.Store.Pool.Exec(ctx, `INSERT INTO member_notification_state (member_id, last_push_at) VALUES ($1, $2)
+			ON CONFLICT (member_id) DO UPDATE SET push_due_at = NULL, last_push_at = EXCLUDED.last_push_at`, blake.ID, arg); err != nil {
+			t.Fatal(err)
 		}
-	}
-	if got := store.DeviceName("Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Mobile/15E148 Safari/604.1"); got != "Safari on iPhone" {
-		t.Errorf("iPhone: %q", got)
-	}
-	if got := store.DeviceName("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0"); got != "Firefox on Windows" {
-		t.Errorf("Firefox: %q", got)
-	}
-	if got := store.DeviceName("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"); got != "Chrome on Android" {
-		t.Errorf("Android: %q", got)
+		e.As(alex).Post(rm.Slug, "@blake hello")
+		dueAt(t, e, blake, soon.Soon(now, last, delay, cooldown, soon.Quiet{}))
 	}
 }
 

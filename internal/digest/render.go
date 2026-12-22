@@ -9,8 +9,9 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/Kolonnade/Agora/internal/push"
 	"github.com/Kolonnade/Agora/internal/store"
+	"github.com/Kolonnade/Kampanile/push"
+	"github.com/Kolonnade/Kampanile/schedule"
 )
 
 // MaxItems is about how many messages one email lists; the rest are
@@ -90,7 +91,7 @@ func plural(n int, one, many string) string {
 func Build(b store.DigestBatch, base, unsub string, now time.Time) Content {
 	loc := b.Location
 	if loc == nil {
-		loc = store.DigestLocation(b.Timezone)
+		loc = schedule.Location(b.Timezone)
 	}
 	v := view{Title: Subject(b), Settings: base + "/settings/profile#p-notify", Unsub: unsub,
 		Zone: loc.String(), Hidden: b.HidePreviews, OpenURL: base + "/", OpenLabel: "Open Agora"}

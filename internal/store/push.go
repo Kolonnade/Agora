@@ -8,11 +8,12 @@ package store
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/Kolonnade/Kampanile/push"
 )
 
 // Push timing defaults (PUSH_BATCH_DELAY, PUSH_COOLDOWN).
@@ -41,6 +42,10 @@ func (s *Store) pushCooldown() time.Duration {
 // already due stays as it is (it will carry the new item). Otherwise it is
 // due after the batch delay, or when the cooldown since the last push ends.
 // Only people with push on and at least one subscription are scheduled.
+//
+// This is the rule of Kampanile's schedule.Soon, in SQL: one statement
+// decides for everyone at once and can't race another message or a claim
+// (TestPushDueMatchesSoon checks that they agree).
 func (s *Store) schedulePush(ctx context.Context, tx pgx.Tx, memberIDs []string) error {
 	if len(memberIDs) == 0 {
 		return nil
@@ -90,21 +95,6 @@ type PushSubscription struct {
 	LastSuccessAt *time.Time `json:"last_success_at,omitempty"`
 }
 
-// Apple reports whether the subscription is Safari's (Apple's push
-// service), which shows a notification for every push and so must never be
-// sent a silent "clear" push.
-func (p PushSubscription) Apple() bool {
-	return strings.Contains(hostOfURL(p.Endpoint), "push.apple.com")
-}
-
-func hostOfURL(u string) string {
-	u = strings.TrimPrefix(strings.TrimPrefix(u, "https://"), "http://")
-	if i := strings.IndexAny(u, "/?#"); i >= 0 {
-		u = u[:i]
-	}
-	return strings.ToLower(u)
-}
-
 // ErrTooMany: a person has as many push subscriptions as allowed.
 var ErrTooMany = errors.New("store: too many push subscriptions")
 
@@ -133,7 +123,7 @@ func (s *Store) AddPushSubscription(ctx context.Context, memberID string, p Push
 				user_agent = EXCLUDED.user_agent, created_at = EXCLUDED.created_at, last_success_at = NULL
 			RETURNING id, created_at`, memberID, p.Endpoint, p.P256dh, p.Auth, ua, s.now()).Scan(&p.ID, &p.CreatedAt)
 	})
-	p.MemberID, p.UserAgent, p.Device = memberID, ua, DeviceName(ua)
+	p.MemberID, p.UserAgent, p.Device = memberID, ua, push.DeviceName(ua)
 	return p, err
 }
 
@@ -150,7 +140,7 @@ func (s *Store) PushSubscriptions(ctx context.Context, memberID string) ([]PushS
 func scanPushSub(r pgx.CollectableRow) (PushSubscription, error) {
 	var p PushSubscription
 	err := r.Scan(&p.ID, &p.MemberID, &p.Endpoint, &p.P256dh, &p.Auth, &p.UserAgent, &p.CreatedAt, &p.LastSuccessAt)
-	p.Device = DeviceName(p.UserAgent)
+	p.Device = push.DeviceName(p.UserAgent)
 	return p, err
 }
 
@@ -309,49 +299,4 @@ func (s *Store) ClaimDuePushes(ctx context.Context, limit int) ([]PushBatch, err
 		return nil, err
 	}
 	return out, nil
-}
-
-// DeviceName names a browser from its User-Agent for the settings page:
-// "Chrome on Mac", "Safari on iPhone". Unknown parts read "Browser" and
-// "Unknown device".
-func DeviceName(ua string) string {
-	browser := "Browser"
-	switch {
-	case strings.Contains(ua, "Edg/") || strings.Contains(ua, "EdgA/") || strings.Contains(ua, "EdgiOS/"):
-		browser = "Edge"
-	case strings.Contains(ua, "Firefox/") || strings.Contains(ua, "FxiOS/"):
-		browser = "Firefox"
-	case strings.Contains(ua, "OPR/"):
-		browser = "Opera"
-	case strings.Contains(ua, "SamsungBrowser/"):
-		browser = "Samsung Internet"
-	case strings.Contains(ua, "Chrome/") || strings.Contains(ua, "CriOS/") || strings.Contains(ua, "Chromium/"):
-		browser = "Chrome"
-	case strings.Contains(ua, "Safari/") || strings.Contains(ua, "AppleWebKit/"):
-		browser = "Safari"
-	}
-	device := ""
-	switch {
-	case strings.Contains(ua, "iPhone"):
-		device = "iPhone"
-	case strings.Contains(ua, "iPad"):
-		device = "iPad"
-	case strings.Contains(ua, "Android"):
-		device = "Android"
-	case strings.Contains(ua, "Macintosh") || strings.Contains(ua, "Mac OS X"):
-		device = "Mac"
-	case strings.Contains(ua, "Windows"):
-		device = "Windows"
-	case strings.Contains(ua, "CrOS"):
-		device = "ChromeOS"
-	case strings.Contains(ua, "Linux"):
-		device = "Linux"
-	}
-	if device == "" {
-		if browser == "Browser" {
-			return "Unknown device"
-		}
-		return browser
-	}
-	return browser + " on " + device
 }
