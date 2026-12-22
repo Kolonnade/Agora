@@ -65,6 +65,8 @@ type Config struct {
 	InviteOnly bool
 	// SignUp is set when this Agora sends no email.
 	SignUp SignUp
+	// SetupCommand is how to run agora setup-link here (0208).
+	SetupCommand string
 	// PushKey is the VAPID public key when Web Push is on (0028).
 	PushKey string
 	// EmailOn says the server sends the evening email (0029: SMTP is set);
@@ -589,7 +591,10 @@ func viewerLocation(r *http.Request) *time.Location {
 
 // landingData says whether new accounts need an invite, whether this Agora
 // sends no email, and whether it still has no accounts.
-type landingData struct{ InviteOnly, NoMail, Empty bool }
+type landingData struct {
+	InviteOnly, NoMail, Empty bool
+	SetupCommand              string
+}
 
 // root is the landing page for visitors and the way into the app for members.
 func (u *UI) root(w http.ResponseWriter, r *http.Request) {
@@ -600,7 +605,7 @@ func (u *UI) root(w http.ResponseWriter, r *http.Request) {
 		signedIn = true
 	}
 	if !signedIn {
-		d := landingData{InviteOnly: u.cfg.InviteOnly, NoMail: u.cfg.SignUp != nil}
+		d := landingData{InviteOnly: u.cfg.InviteOnly, NoMail: u.cfg.SignUp != nil, SetupCommand: u.cfg.SetupCommand}
 		if d.NoMail {
 			has, err := u.st.HasMembers(r.Context())
 			if err != nil {

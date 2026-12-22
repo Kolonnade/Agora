@@ -258,3 +258,16 @@ func TestClaimApprovalOnce(t *testing.T) {
 		t.Fatalf("%d people used a link for one", n)
 	}
 }
+
+func TestSetupCommand(t *testing.T) {
+	for _, tc := range [][4]string{
+		{"/opt/agora/current/agora", "", "linux", "sudo /opt/agora/current/agora setup-link"},
+		{"/Users/ada/agora-server/current/agora", "/Users/ada", "darwin", "~/agora-server/current/agora setup-link"},
+		{"/usr/local/bin/agora", "/Users/ada", "darwin", "/usr/local/bin/agora setup-link"},
+		{"agora", "/home/ada", "linux", "agora setup-link"},
+	} {
+		if got := setupCommand(tc[0], tc[1], tc[2]); got != tc[3] {
+			t.Errorf("%v: %q", tc[:3], got)
+		}
+	}
+}

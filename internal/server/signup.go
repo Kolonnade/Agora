@@ -3,7 +3,9 @@ package server
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/Kolonnade/Portiko/provider"
 	"github.com/Kolonnade/Portiko/rp/session"
@@ -26,6 +28,23 @@ func (s *Server) waitingForAdmin(ctx context.Context) (bool, error) {
 	}
 	has, err := s.Store.HasMembers(ctx)
 	return !has, err
+}
+
+// setupCommand is agora setup-link as it has to be typed for the program that
+// was started as arg0 (0208): with its path, because it is rarely on the PATH,
+// and with sudo on Linux, where only root can read the settings. A home folder
+// becomes ~, so the front page doesn't show whose it is.
+func setupCommand(arg0, home, goos string) string {
+	if !filepath.IsAbs(arg0) || filepath.Base(arg0) != "agora" {
+		return "agora setup-link"
+	}
+	if home != "" && strings.HasPrefix(arg0, home+"/") {
+		return "~" + strings.TrimPrefix(arg0, home) + " setup-link"
+	}
+	if goos == "linux" {
+		return "sudo " + arg0 + " setup-link"
+	}
+	return arg0 + " setup-link"
 }
 
 func (s *Server) inviteSettings() api.InviteSettings {

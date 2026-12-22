@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -299,13 +300,15 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 		log.Info("update check on: asks once a day, sending this version; UPDATE_CHECK=off stops it", "url", updates.DefaultURL)
 	}
 
+	home, _ := os.UserHomeDir()
+	setupCmd := setupCommand(os.Args[0], home, runtime.GOOS)
 	var links web.SignUp
 	if c.NoMail() {
 		links = s.IdP
 		if has, err := st.HasMembers(ctx); err != nil {
 			return nil, err
 		} else if !has {
-			log.Warn("no accounts yet: run `agora setup-link` on this computer for the link that creates the first one, the admin")
+			log.Warn("no accounts yet: run this command on this computer for the link that creates the first one, the admin", "command", setupCmd)
 		}
 	}
 	if waiting, err := s.waitingForAdmin(ctx); err != nil {
@@ -313,7 +316,7 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 	} else if waiting && c.InviteOnly() {
 		log.Warn("no accounts yet: only the addresses in ADMIN_EMAILS can create the first one", "addresses", len(c.Invites.AdminEmails))
 	}
-	ui, err := web.New(web.Config{SignUp: links, Store: st, API: s.API, RP: rpc, BaseURL: c.BaseURL, Log: log, Version: Version, Insecure: c.Insecure,
+	ui, err := web.New(web.Config{SignUp: links, SetupCommand: setupCmd, Store: st, API: s.API, RP: rpc, BaseURL: c.BaseURL, Log: log, Version: Version, Insecure: c.Insecure,
 		AllowSharedAgents: c.AllowSharedAgents, DownloadsDir: c.DownloadsDir, RunQueueTTL: c.RunQueueTTL, ArchiveKeep: c.RoomArchiveKeep,
 		Invites: s.inviteSettings(), InviteOnly: c.InviteOnly(), PushKey: c.Push.PublicKey,
 		EmailOn: s.Digest != nil, DigestKey: digestKey, Voice: transcriber != nil, Update: s.Updates.Available})
