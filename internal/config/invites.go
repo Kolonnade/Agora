@@ -52,6 +52,11 @@ func loadInvites(c *Config) []string {
 				errs = append(errs, "ADMIN_EMAILS: "+e+" is not an email address")
 				continue
 			}
+			// Left over from an example: nobody could create the first account.
+			if _, d, _ := strings.Cut(e, "@"); !c.Insecure && c.Embedded != nil && !c.NoMail() && (d == "example.com" || d == "example.net" || d == "example.org") {
+				errs = append(errs, "ADMIN_EMAILS is still the example "+e+": put your own email address there. Only the addresses in it can create the first account")
+				continue
+			}
 			i.AdminEmails = append(i.AdminEmails, e)
 		}
 	}

@@ -75,6 +75,7 @@ func TestEmbeddedConfigRefusals(t *testing.T) {
 		{map[string]string{"PORTIKO_ISSUER": "https://accounts.example.com", "PORTIKO_CLIENT_ID": "agora", "SIGNUP": "invite"}, "SIGNUP applies only with PORTIKO_EMBEDDED=1"},
 		{map[string]string{"PORTIKO_EMBEDDED": "1", "SIGNUP": "maybe"}, "SIGNUP must be invite or open"},
 		{map[string]string{"PORTIKO_EMBEDDED": "1", "ADMIN_EMAILS": "nobody"}, "is not an email address"},
+		{map[string]string{"PORTIKO_EMBEDDED": "1", "PORTIKO_SMTP_HOST": "smtp.example.com", "ADMIN_EMAILS": "you@example.com"}, "ADMIN_EMAILS is still the example"},
 		{map[string]string{"PORTIKO_EMBEDDED": "1", "INVITES_PER_MEMBER": "-1"}, "INVITES_PER_MEMBER must be"},
 	} {
 		baseEnv(t, tc.env)

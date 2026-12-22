@@ -298,8 +298,8 @@ func TestInviteOnlySignup(t *testing.T) {
 func TestAdminEmails(t *testing.T) {
 	base, _, codes := embedded(t, map[string]string{"ADMIN_EMAILS": "Boss@Example.test"})
 	stranger := newBrowser(t, base)
-	if s, _ := stranger.startRegistration(stranger.authRequest(), "first@example.test"); s != http.StatusForbidden {
-		t.Fatalf("a stranger on an empty instance: %d, want 403", s)
+	if s, out := stranger.startRegistration(stranger.authRequest(), "first@example.test"); s != http.StatusForbidden || !strings.Contains(out, "check ADMIN_EMAILS") || strings.Contains(out, "boss@") {
+		t.Fatalf("a stranger on an empty instance: %d %s, want 403 naming the setting", s, out)
 	}
 	boss := newBrowser(t, base)
 	rid := boss.authRequest()
@@ -309,5 +309,9 @@ func TestAdminEmails(t *testing.T) {
 	boss.finishRegistration(codes, rid, "boss@example.test")
 	if m := boss.me(); m["is_admin"] != true {
 		t.Fatalf("%v", m)
+	}
+	// Once there is someone to ask, a stranger is told to.
+	if s, out := stranger.startRegistration(stranger.authRequest(), "first@example.test"); s != http.StatusForbidden || !strings.Contains(out, NeedInvite) {
+		t.Fatalf("a stranger later: %d %s", s, out)
 	}
 }

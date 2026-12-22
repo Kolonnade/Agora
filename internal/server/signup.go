@@ -15,6 +15,19 @@ import (
 // NeedInvite is what someone without an invite is told (docs/invites.md).
 const NeedInvite = "Ask a member of this Agora for an invite link."
 
+// NeedAdmin is what someone is told while there is nobody to ask (0206).
+const NeedAdmin = "This Agora has no accounts yet, and this address can’t create the first one. If you run it, check ADMIN_EMAILS in its settings."
+
+// waitingForAdmin reports whether nobody has an account yet and ADMIN_EMAILS
+// says who may create the first.
+func (s *Server) waitingForAdmin(ctx context.Context) (bool, error) {
+	if s.Cfg.NoMail() || len(s.Cfg.Invites.AdminEmails) == 0 {
+		return false, nil
+	}
+	has, err := s.Store.HasMembers(ctx)
+	return !has, err
+}
+
 func (s *Server) inviteSettings() api.InviteSettings {
 	return api.InviteSettings{MembersCanInvite: s.Cfg.Invites.MembersCanInvite, PerMember: s.Cfg.Invites.PerMember}
 }
@@ -32,6 +45,12 @@ func (s *Server) registrationPolicy() provider.RegistrationPolicy {
 		}
 		if ok, err = s.Store.SignupApproved(ctx, email); err != nil || ok {
 			return ok, "", err
+		}
+		if waiting, err := s.waitingForAdmin(ctx); err != nil {
+			return false, "", err
+		} else if waiting {
+			s.Log.Warn("sign-up refused: only an address in ADMIN_EMAILS can create the first account; if that was you, correct the setting and restart")
+			return false, NeedAdmin, nil
 		}
 		s.Log.Info("sign-up refused: no invite")
 		return false, NeedInvite, nil

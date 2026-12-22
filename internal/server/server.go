@@ -308,6 +308,11 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 			log.Warn("no accounts yet: run `agora setup-link` on this computer for the link that creates the first one, the admin")
 		}
 	}
+	if waiting, err := s.waitingForAdmin(ctx); err != nil {
+		return nil, err
+	} else if waiting && c.InviteOnly() {
+		log.Warn("no accounts yet: only the addresses in ADMIN_EMAILS can create the first one", "addresses", len(c.Invites.AdminEmails))
+	}
 	ui, err := web.New(web.Config{SignUp: links, Store: st, API: s.API, RP: rpc, BaseURL: c.BaseURL, Log: log, Version: Version, Insecure: c.Insecure,
 		AllowSharedAgents: c.AllowSharedAgents, DownloadsDir: c.DownloadsDir, RunQueueTTL: c.RunQueueTTL, ArchiveKeep: c.RoomArchiveKeep,
 		Invites: s.inviteSettings(), InviteOnly: c.InviteOnly(), PushKey: c.Push.PublicKey,
