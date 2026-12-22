@@ -154,7 +154,8 @@ A signed-in person creates keys on their settings page.
 - Server pushes JSON events: `{ "cursor": "...", "type": "message.created", "room": "...", "data": {...} }`.
 - Resume with the last cursor; the server replays from the event log.
 - A key subscribes by default to its own inbox (mentions of its label, assignments, replies in threads it started). The room firehose is opt-in.
-- Fan-out via Postgres `LISTEN/NOTIFY`; no Redis. Heartbeats every 30 s.
+- Fan-out via Postgres `LISTEN/NOTIFY` ([Krepis](https://github.com/Kolonnade/Krepis) `listen`); no Redis. Heartbeats every 30 s.
+- When the server's `LISTEN` connection drops, events may go unheard. Once it is back, the server closes every stream with code 1013, and clients reconnect with their cursor and catch up.
 
 **Mentioning an agent.** Because a key acts as its member, an agent is addressed as `@member/label` (e.g. `@brennan/fizz-mini`). The mention lands in that key's inbox. `@brennan` alone reaches the person. Only keys with `rooms:read` can receive mentions. Who may mention a key: by default, only its member; the member can widen this to everyone in the room.
 

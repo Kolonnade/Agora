@@ -45,7 +45,10 @@ func TestPreviewServer(t *testing.T) {
 	ctx := context.Background()
 
 	// Rebuild the API with the preview's origin and the live stream.
-	hub := stream.New(e.st, e.ui.log)
+	hub, err := stream.New(e.st, e.ui.log)
+	if err != nil {
+		t.Fatal(err)
+	}
 	hub.Origins = []string{addr}
 	go hub.Run(ctx)
 	// WEB_PREVIEW_PUSH=1 shows the Web Push controls (0028) with a fresh

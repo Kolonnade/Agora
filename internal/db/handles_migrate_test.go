@@ -13,9 +13,9 @@ import (
 func TestMemberHandlesMigration(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	d, err := testdb.Create(ctx, "db_migrate")
+	d, err := testdb.Config.Create(ctx, "db_migrate")
 	if err != nil {
-		t.Skipf("Postgres unavailable at %s (%v); set AGORA_TEST_DATABASE_URL", testdb.AdminURL(), err)
+		t.Skipf("Postgres unavailable (%v); set AGORA_TEST_DATABASE_URL", err)
 	}
 	t.Cleanup(func() { _ = d.Drop(context.Background()) })
 	pool, err := Open(ctx, d.URL)

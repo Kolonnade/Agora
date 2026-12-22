@@ -6,145 +6,104 @@ package stream
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/Kolonnade/Krepis/listen"
+	"github.com/Kolonnade/Krepis/wake"
 
 	"github.com/Kolonnade/Agora/internal/authz"
 	"github.com/Kolonnade/Agora/internal/store"
-	"github.com/Kolonnade/Agora/internal/wake"
 )
 
-// Hub fans events out to subscribers.
+// Hub serves the event log to WebSocket connections. Its listen.Hub hears
+// Postgres: call Run to start listening.
 type Hub struct {
-	st   *store.Store
-	pool *pgxpool.Pool
-	log  *slog.Logger
+	*listen.Hub[store.Event]
 
-	mu   sync.Mutex
-	subs map[chan store.Event]struct{}
+	st  *store.Store
+	log *slog.Logger
 
 	// Recheck reports whether a principal is still allowed (key not revoked,
 	// member not disabled). Connections are rechecked every RecheckEvery
 	// (default a minute).
 	Recheck      func(ctx context.Context, p *authz.Principal) bool
 	RecheckEvery time.Duration
+	// PresenceGrace is how long a page still counts as present after the
+	// hub disconnected it (default 10 s): agora.js is back within about two
+	// seconds (0198).
+	PresenceGrace time.Duration
 	// Origins allowed for browser WebSocket connections.
 	Origins []string
 	// Build is the running server's version, sent in every hello so an open
 	// tab that reconnects after a deploy learns it is stale (0080).
 	Build string
-	// Claims, when set, is woken with an owner's id whenever Postgres
-	// announces claimable work for that owner on store.ClaimsNotify
-	// (0118), so runner claims wait instead of polling.
+	// Claims is woken with an owner's id whenever Postgres announces
+	// claimable work for that owner on store.ClaimsNotify (0118), so runner
+	// claims wait instead of polling.
 	Claims *wake.Waker
 }
 
 // New returns a hub. Call Run to start listening.
-func New(st *store.Store, log *slog.Logger) *Hub {
-	return &Hub{st: st, pool: st.Pool, log: log, subs: map[chan store.Event]struct{}{}}
-}
-
-// Run listens for new events until ctx ends, reconnecting on failure.
-func (h *Hub) Run(ctx context.Context) {
-	for ctx.Err() == nil {
-		if err := h.listen(ctx); err != nil && ctx.Err() == nil {
-			h.log.Warn("stream listen", "err", err)
-			select {
-			case <-ctx.Done():
-			case <-time.After(2 * time.Second):
-			}
-		}
-	}
-}
-
-func (h *Hub) listen(ctx context.Context) error {
-	conn, err := h.pool.Acquire(ctx)
-	if err != nil {
-		return err
-	}
-	defer conn.Release()
-	if _, err := conn.Exec(ctx, "LISTEN "+store.Notify); err != nil {
-		return err
-	}
-	if h.Claims != nil {
-		if _, err := conn.Exec(ctx, "LISTEN "+store.ClaimsNotify); err != nil {
-			return err
-		}
+func New(st *store.Store, log *slog.Logger) (*Hub, error) {
+	h := &Hub{st: st, log: log, Claims: wake.New()}
+	var err error
+	h.Hub, err = listen.New(listen.Config[store.Event]{
+		Pool:    st.Pool,
+		Channel: store.Notify,
+		Decode:  h.load,
+		On:      map[string]func(string){store.ClaimsNotify: h.Claims.Wake},
 		// Announcements may have been missed while not listening: every
-		// waiting claim looks again.
-		h.Claims.WakeAll()
+		// waiting claim looks again, and every connection is closed, so its
+		// client reconnects with its cursor and the replay fills the gap
+		// (0198).
+		OnListen:       h.Claims.WakeAll,
+		ResyncOnListen: true,
+		Log:            log,
+	})
+	if err != nil {
+		return nil, err
 	}
-	// Anything committed while we were not listening is caught by each
-	// subscriber's own replay, so only new ids matter here.
-	for {
-		n, err := conn.Conn().WaitForNotification(ctx)
-		if err != nil {
-			return err
-		}
-		if n.Channel == store.ClaimsNotify {
-			if h.Claims != nil {
-				h.Claims.Wake(n.Payload)
-			}
-			continue
-		}
-		id, err := strconv.ParseInt(n.Payload, 10, 64)
-		if err != nil {
-			continue
-		}
-		ev, err := h.st.EventByID(ctx, id)
-		if err != nil {
-			continue
-		}
-		// Hydrate live "status" upserts once per broadcast from
-		// room_status_entries so step text is never stored in events (0101).
-		if ev.Type == "status" {
-			var d store.StatusEventData
-			if json.Unmarshal(ev.Data, &d) == nil && d.Action == "upsert" && d.ID != "" {
-				e, err := h.st.StatusEntryByID(ctx, d.ID)
-				if err != nil {
-					continue // entry was already removed or pruned
-				}
-				ev.StatusEntry = &e
-			}
-		}
-		h.broadcast(ev)
-	}
+	return h, nil
 }
 
-func (h *Hub) broadcast(ev store.Event) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for ch := range h.subs {
-		select {
-		case ch <- ev:
-		default:
-			// A subscriber this far behind resyncs from the log; close it.
-			delete(h.subs, ch)
-			close(ch)
+// load turns a notification, an event's id, into the event.
+func (h *Hub) load(ctx context.Context, payload string) (store.Event, error) {
+	id, err := strconv.ParseInt(payload, 10, 64)
+	if err != nil {
+		return store.Event{}, errors.New("the payload is not an event id")
+	}
+	ev, err := h.st.EventByID(ctx, id)
+	if err != nil {
+		return ev, skipGone(err)
+	}
+	// Hydrate live "status" upserts once per broadcast from
+	// room_status_entries so step text is never stored in events (0101).
+	if ev.Type == "status" {
+		var d store.StatusEventData
+		if json.Unmarshal(ev.Data, &d) == nil && d.Action == "upsert" && d.ID != "" {
+			e, err := h.st.StatusEntryByID(ctx, d.ID)
+			if err != nil {
+				return ev, skipGone(err) // removed or pruned since
+			}
+			ev.StatusEntry = &e
 		}
 	}
+	return ev, nil
 }
 
-// Subscribe returns a channel of new events; call the returned func to stop.
-func (h *Hub) Subscribe() (<-chan store.Event, func()) {
-	ch := make(chan store.Event, 256)
-	h.mu.Lock()
-	h.subs[ch] = struct{}{}
-	h.mu.Unlock()
-	return ch, func() {
-		h.mu.Lock()
-		if _, ok := h.subs[ch]; ok {
-			delete(h.subs, ch)
-			close(ch)
-		}
-		h.mu.Unlock()
+// skipGone makes the hub pass over a row that no longer exists without
+// logging it.
+func skipGone(err error) error {
+	if errors.Is(err, store.ErrNotFound) {
+		return listen.ErrSkip
 	}
+	return err
 }
 
 // filter decides which events one connection sees.
@@ -314,17 +273,34 @@ func (h *Hub) Handler() http.Handler {
 		ctx, cancel := context.WithCancel(base)
 		defer cancel()
 		connID := store.NewUUID()
+		resync := false
 		defer func() {
-			if err := h.st.PresenceGone(base, connID); err != nil {
-				h.log.Warn("presence gone", "err", err)
+			gone := func() {
+				if err := h.st.PresenceGone(base, connID); err != nil {
+					h.log.Warn("presence gone", "err", err)
+				}
 			}
+			if resync {
+				// The page didn't leave, the hub cut it off. Until it is
+				// back, its person isn't away: a message in between must
+				// not notify them.
+				grace := h.PresenceGrace
+				if grace <= 0 {
+					grace = 10 * time.Second
+				}
+				time.AfterFunc(grace, gone)
+				return
+			}
+			gone()
 		}()
 		go h.readPresence(ctx, cancel, c, p.MemberID, connID)
-		h.serve(ctx, c, f, since)
+		resync = h.serve(ctx, c, f, since)
 	})
 }
 
-func (h *Hub) serve(ctx context.Context, c *websocket.Conn, f *filter, since int64) {
+// serve sends events until the connection ends. It reports whether the hub
+// ended it, for a client that is expected back at once.
+func (h *Hub) serve(ctx context.Context, c *websocket.Conn, f *filter, since int64) (resync bool) {
 	live, stop := h.Subscribe()
 	defer stop()
 
@@ -337,14 +313,14 @@ func (h *Hub) serve(ctx context.Context, c *websocket.Conn, f *filter, since int
 
 	head, err := h.st.LatestEventID(ctx)
 	if err != nil {
-		return
+		return false
 	}
 	last := since
 	if since <= 0 {
 		last = head
 	}
 	if !send(map[string]any{"type": "hello", "cursor": last, "member": f.p.Handle, "key": f.p.KeyLabel, "build": h.Build}) {
-		return
+		return false
 	}
 	// Replay anything after the client's cursor. Live events that arrive
 	// meanwhile wait in the subscription buffer and are deduped below.
@@ -354,14 +330,14 @@ func (h *Hub) serve(ctx context.Context, c *websocket.Conn, f *filter, since int
 	for since > 0 {
 		page, err := h.st.EventsAfter(ctx, last, 500)
 		if err != nil {
-			return
+			return false
 		}
 		for _, ev := range page {
 			last, replayedTo = ev.ID, ev.ID
 			replayed[ev.ID] = true
 			if f.allow(ctx, ev) {
 				if out, ok := f.prepare(ctx, ev); ok && !send(out) {
-					return
+					return false
 				}
 			}
 		}
@@ -381,11 +357,12 @@ func (h *Hub) serve(ctx context.Context, c *websocket.Conn, f *filter, since int
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			return false
 		case ev, ok := <-live:
 			if !ok {
+				// The client was too slow, or listening was interrupted.
 				_ = c.Close(websocket.StatusTryAgainLater, "fell behind; reconnect with ?since=")
-				return
+				return true
 			}
 			// Transactions can commit out of id order, so a lower id may
 			// arrive after a higher one: dedupe by id rather than skipping
@@ -405,17 +382,17 @@ func (h *Hub) serve(ctx context.Context, c *websocket.Conn, f *filter, since int
 			}
 			if f.allow(ctx, ev) {
 				if out, ok := f.prepare(ctx, ev); ok && !send(out) {
-					return
+					return false
 				}
 			}
 		case <-ping.C:
 			if !send(map[string]any{"type": "ping", "cursor": last}) {
-				return
+				return false
 			}
 		case <-recheck.C:
 			if h.Recheck != nil && !h.Recheck(ctx, f.p) {
 				_ = c.Close(websocket.StatusPolicyViolation, "credentials no longer valid")
-				return
+				return false
 			}
 		}
 	}
@@ -465,7 +442,8 @@ func (h *Hub) readPresence(ctx context.Context, cancel context.CancelFunc, c *we
 	}
 }
 
-// Wait blocks until an inbox event for p arrives or ctx ends. It backs the
+// Wait blocks until ctx ends, or returns true when it is time to look in p's
+// inbox: an event for it arrived, or one may have been missed. It backs the
 // long-poll form of GET /api/v1/inbox?wait=.
 func (h *Hub) Wait(ctx context.Context, p *authz.Principal) bool {
 	live, stop := h.Subscribe()
@@ -477,7 +455,7 @@ func (h *Hub) Wait(ctx context.Context, p *authz.Principal) bool {
 			return false
 		case ev, ok := <-live:
 			if !ok {
-				return false
+				return true
 			}
 			if ev.MemberID != "" && f.allow(ctx, ev) {
 				return true

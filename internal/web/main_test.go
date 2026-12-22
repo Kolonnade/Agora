@@ -6,6 +6,8 @@ import (
 	"os"
 	"testing"
 
+	krepisdb "github.com/Kolonnade/Krepis/testdb"
+
 	"github.com/Kolonnade/Agora/internal/testdb"
 )
 
@@ -15,10 +17,10 @@ var webDSN, webDBErr = "", error(nil)
 
 func TestMain(m *testing.M) {
 	webDSN = os.Getenv("WEB_TEST_DATABASE_URL")
-	var d *testdb.DB
+	var d *krepisdb.DB
 	if webDSN == "" {
 		var err error
-		if d, err = testdb.Create(context.Background(), "web"); err != nil {
+		if d, err = testdb.Config.Create(context.Background(), "web"); err != nil {
 			webDBErr = err
 		} else {
 			webDSN = d.URL

@@ -19,7 +19,7 @@ How Agora tells you about messages that arrive while you are away: the in-app [n
 ## Presence
 
 - **What the page sends:** every signed-in page has `data-notify="1"`. On a live page (room, tasks, pins, settings, team), `web/static/js/agora.js` sends `{"type":"presence","visible":bool}` over the existing WebSocket (`/api/v1/stream`): on connect (after `hello`), on every `visibilitychange`, and every 30 s as a heartbeat.
-- **Where it's stored:** the stream's read side (`stream.Hub.readPresence`) writes one row per socket into `presence (conn_id, member_id, visible, last_seen)`. The row is deleted when the socket closes.
+- **Where it's stored:** the stream's read side (`stream.Hub.readPresence`) writes one row per socket into `presence (conn_id, member_id, visible, last_seen)`. The row is deleted when the socket closes. When the server itself cut the page off to make it catch up (its `LISTEN` connection dropped, or the page fell behind), the row stays for 10 more seconds, so a person whose page is reconnecting doesn't count as away.
 - **Who reads it:** every server process reads the same table, so several replicas agree.
 - **Active** means any row for the person that is visible and seen within `store.PresenceTTL` (90 s). A socket whose heartbeats stop, for example because its process died, stops counting after 90 s even though its row remains. `PrunePresence` deletes rows older than 15 minutes whenever a socket connects.
 - **What doesn't count:** API-key and agent sockets never report presence; their read side is discarded as before. Settings pages without a live socket (profile, keys and so on) don't report presence, so a person who only has one of those open counts as away.
@@ -221,7 +221,7 @@ People only: hosted agents get `403 people_only` (they have the inbox). A person
 - Notification items are created inside the message transaction, so a message is never notified twice and a rolled-back post leaves no items.
 - A person active on only a non-live page (profile and the like) counts as away. Adding the socket to those pages would change that.
 - Tests use an injectable clock (`store.Store.Clock`):
-  - `internal/stream/presence_test.go` covers visible, hidden, several tabs, a missed heartbeat, a closed tab, and keys not counting;
+  - `internal/stream/presence_test.go` covers visible, hidden, several tabs, a missed heartbeat, a closed tab, and keys not counting; `resync_test.go` covers staying active while the page reconnects;
   - `internal/api/notifications_integration_test.go` covers levels, away vs active, muted plus mentions, assignment, deletion, Clear, settings and agents;
   - `internal/web/web_test.go` (`TestNotificationSettingsWeb`) covers the profile card and the room mute;
   - `internal/push/push_test.go` covers the push schedule (first push at +2m with everything in the window, the cooldown, no repeat push, returning in the window, returning resetting the cooldown, a message during a send, two pollers) and the sender against a mock push service that decrypts each push (`410`/`404` cleanup, retries and `Retry-After`, clear pushes skipping Safari);

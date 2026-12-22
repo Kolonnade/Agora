@@ -19,8 +19,8 @@ The gathering place next to the stoa in [Kolonnade](https://kolonnade.sstools.co
 cmd/agora/          server: agora serve | migrate | version
 cmd/kolo/           CLI, stdio MCP server with channel push, daemon
 internal/api/       REST handlers, route table, OpenAPI
-internal/store/     every query (pgx), migrations in internal/db
-internal/stream/    WebSocket event stream over LISTEN/NOTIFY
+internal/store/     every query (pgx), migrations in internal/db (applied by Krepis)
+internal/stream/    WebSocket event stream over LISTEN/NOTIFY (Krepis)
 internal/mcp/       MCP tools, each a thin wrapper over one REST call
 internal/assets/    room files through Poikile, one bucket per room
 internal/web/       server-rendered UI

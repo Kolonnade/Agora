@@ -6,14 +6,15 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
-	"sort"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/Kolonnade/Krepis/migrations"
 )
 
 //go:embed migrations/*.sql
-var migrations embed.FS
+var embedded embed.FS
 
 // DefaultMaxConns is the pool size when the database URL sets none.
 const DefaultMaxConns = 16
@@ -49,58 +50,13 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 }
 
 // migrate applies migrations in order, stopping before the first whose
-// name is stop or later ("" applies them all).
-func migrate(ctx context.Context, pool *pgxpool.Pool, stop string) error {
-	conn, err := pool.Acquire(ctx)
+// name is before or later ("" applies them all).
+func migrate(ctx context.Context, pool *pgxpool.Pool, before string) error {
+	files, err := fs.Sub(embedded, "migrations")
 	if err != nil {
 		return err
 	}
-	defer conn.Release()
-	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(7461726)`); err != nil {
-		return err
-	}
-	defer conn.Exec(context.Background(), `SELECT pg_advisory_unlock(7461726)`)
-
-	if _, err := conn.Exec(ctx, `CREATE TABLE IF NOT EXISTS agora_migrations (
-		name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
-		return err
-	}
-	names, err := fs.Glob(migrations, "migrations/*.sql")
-	if err != nil {
-		return err
-	}
-	sort.Strings(names)
-	for _, path := range names {
-		name := strings.TrimPrefix(path, "migrations/")
-		if stop != "" && name >= stop {
-			break
-		}
-		var done bool
-		if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agora_migrations WHERE name = $1)`, name).Scan(&done); err != nil {
-			return err
-		}
-		if done {
-			continue
-		}
-		sql, err := migrations.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		tx, err := conn.Begin(ctx)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, string(sql)); err != nil {
-			_ = tx.Rollback(ctx)
-			return fmt.Errorf("db: migration %s: %w", name, err)
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO agora_migrations (name) VALUES ($1)`, name); err != nil {
-			_ = tx.Rollback(ctx)
-			return err
-		}
-		if err := tx.Commit(ctx); err != nil {
-			return err
-		}
-	}
-	return nil
+	// Never change the table or the lock key: every deployed version uses
+	// them, and an old and a new server may start together (0198).
+	return migrations.Apply(ctx, pool, files, "agora_migrations", &migrations.Options{LockKey: 7461726, Before: before})
 }

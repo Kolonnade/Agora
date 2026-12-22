@@ -5,7 +5,7 @@
 //
 // Postgres defaults to postgres:///agora_test?host=/tmp; override with
 // AGORA_TEST_DATABASE_URL (URL form). Each test binary run gets its own
-// database, agora_test_<binary>_<pid>_<unix>_<random> (see package testdb),
+// database, agora_test_<binary>_<pid>_<unix>_<random> (see Krepis's testdb package),
 // so packages and overlapping runs can go in parallel. A package that uses
 // it must have a TestMain that calls Main, which drops the database when the
 // run ends. Tests within a binary share it and each NewEnv truncates every
@@ -31,6 +31,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	krepisdb "github.com/Kolonnade/Krepis/testdb"
 	"github.com/Kolonnade/Poikile/bucket"
 	"github.com/Kolonnade/Poikile/process/image"
 	pstore "github.com/Kolonnade/Poikile/store"
@@ -47,7 +48,6 @@ import (
 	"github.com/Kolonnade/Agora/internal/stream"
 	"github.com/Kolonnade/Agora/internal/system1"
 	"github.com/Kolonnade/Agora/internal/testdb"
-	"github.com/Kolonnade/Agora/internal/wake"
 )
 
 // SessionHeader carries a member id, standing in for a signed-in browser.
@@ -58,7 +58,7 @@ const BucketPrefix = "agora-test-"
 
 var (
 	dbOnce sync.Once
-	testDB *testdb.DB
+	testDB *krepisdb.DB
 	dbErr  error
 	inMain bool
 )
@@ -84,7 +84,7 @@ func setupDB() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	bin := strings.TrimSuffix(filepath.Base(os.Args[0]), ".test")
-	d, err := testdb.Create(ctx, bin)
+	d, err := testdb.Config.Create(ctx, bin)
 	if err != nil {
 		dbErr = err
 		return
@@ -108,7 +108,7 @@ func Pool(t testing.TB) *pgxpool.Pool {
 	}
 	dbOnce.Do(setupDB)
 	if dbErr != nil {
-		t.Skipf("Postgres unavailable at %s (%v); set AGORA_TEST_DATABASE_URL", testdb.AdminURL(), dbErr)
+		t.Skipf("Postgres unavailable (%v); set AGORA_TEST_DATABASE_URL", dbErr)
 	}
 	ctx := context.Background()
 	cfg, err := pgxpool.ParseConfig(testDB.URL)
@@ -242,13 +242,17 @@ func NewEnv(t testing.TB, o Options) *Env {
 	if testing.Verbose() {
 		log = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	}
-	e.Hub = stream.New(e.Store, log)
+	hub, err := stream.New(e.Store, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Hub = hub
 	e.Hub.Origins = []string{strings.TrimPrefix(e.URL, "http://")}
 	e.Hub.Recheck = o.Recheck
 	e.Hub.RecheckEvery = o.RecheckEvery
-	e.Hub.Claims = wake.New()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
+	listening := e.Hub.Claims.Chan("testutil") // every claim is woken when listening starts
 	go e.Hub.Run(ctx)
 
 	e.API = api.New(api.Config{
@@ -283,9 +287,13 @@ func NewEnv(t testing.TB, o Options) *Env {
 	mux.HandleFunc(api.ArtifactContentPrefix, e.API.ArtifactContent)
 	mux.HandleFunc("/a/{id}/c/", e.API.ArtifactContent)
 	h = mux
-	// The hub's LISTEN connection must be up before events are emitted, or
-	// live delivery in the first moments of a test is lost.
-	e.waitListening()
+	// The hub must be listening before events are emitted, or live delivery
+	// in the first moments of a test is lost and its connections are closed.
+	select {
+	case <-listening:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stream hub never started listening")
+	}
 	return e
 }
 
@@ -295,20 +303,6 @@ func closedIfEmpty(u string) string {
 		return "http://127.0.0.1:1/api/v1"
 	}
 	return u
-}
-
-func (e *Env) waitListening() {
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		var n int
-		_ = e.Pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND query LIKE 'LISTEN %'`).Scan(&n)
-		if n > 0 {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	e.T.Fatal("stream hub never started listening")
 }
 
 // session mirrors server.sessionPrincipal: the member named by the test
