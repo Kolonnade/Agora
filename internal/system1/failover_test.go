@@ -55,6 +55,23 @@ func TestSplitList(t *testing.T) {
 	}
 }
 
+// A server without a key must not get its neighbor's.
+func TestKeysStayWithTheirServer(t *testing.T) {
+	urls := []string{"http://a", "http://b", "http://c"}
+	for in, want := range map[string][3]string{
+		"":       {},
+		"k":      {"k", "k", "k"},
+		"k1,,k3": {"k1", "", "k3"},
+		", k2 ,": {"", "k2", ""},
+		"k1,k2":  {"k1", "k2", ""},
+	} {
+		f := NewFailover(urls, SplitKeys(in), 1)
+		if got := [3]string{f[0].Key, f[1].Key, f[2].Key}; got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestKeyNotSentInClearToPublicAddress(t *testing.T) {
 	// 192.0.2.1 (TEST-NET-1) is neither tailnet nor private: the dial is
 	// refused before anything, the key included, is sent.

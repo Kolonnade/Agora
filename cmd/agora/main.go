@@ -2,6 +2,7 @@
 //
 //	agora serve     run the server (migrates first)
 //	agora setup-link  print a link that creates the first account, or recovers one
+//	agora laya      list, add or remove Laya decision servers
 //	agora migrate   apply database migrations and exit
 //	agora vapid-keys  print a new VAPID key pair for Web Push
 //	agora version   print the version
@@ -38,12 +39,14 @@ func main() {
 		err = migrate()
 	case "setup-link":
 		err = setupLink(os.Args[2:], os.Stdout)
+	case "laya":
+		err = laya(os.Args[2:])
 	case "vapid-keys":
 		err = vapidKeys()
 	case "version", "-v", "--version":
 		fmt.Println("agora", server.Version)
 	default:
-		fmt.Fprintln(os.Stderr, "usage: agora [serve|setup-link|migrate|vapid-keys|version]")
+		fmt.Fprintln(os.Stderr, "usage: agora [serve|setup-link|laya|migrate|vapid-keys|version]")
 		os.Exit(2)
 	}
 	if err != nil {

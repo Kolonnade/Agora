@@ -171,7 +171,7 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 	s.Hub = hub
 
 	if c.System1URL != "" {
-		cl := system1.NewFailover(system1.SplitList(c.System1URL), system1.SplitList(c.System1Key), c.System1InFlight)
+		cl := system1.NewFailover(system1.SplitList(c.System1URL), system1.SplitKeys(c.System1Key), c.System1InFlight)
 		for _, one := range cl {
 			one.Timeout = c.System1Timeout
 		}
@@ -198,7 +198,7 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 	// routing's clients into their back-off.
 	var selectContext func(context.Context, store.Message, []store.Message, bool) ([]bool, error)
 	if c.System1URL != "" && c.System1Context {
-		cl := system1.NewFailover(system1.SplitList(c.System1URL), system1.SplitList(c.System1Key), 2)
+		cl := system1.NewFailover(system1.SplitList(c.System1URL), system1.SplitKeys(c.System1Key), 2)
 		for _, one := range cl {
 			one.Timeout = c.System1CtxLimit
 		}
@@ -242,7 +242,7 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 
 	var transcriber api.Transcriber
 	if c.EarshotURL != "" {
-		transcriber = earshot.New(system1.SplitList(c.EarshotURL), system1.SplitList(c.EarshotKey))
+		transcriber = earshot.New(system1.SplitList(c.EarshotURL), system1.SplitKeys(c.EarshotKey))
 		log.Info("voice messages on", "earshot", len(system1.SplitList(c.EarshotURL)))
 	}
 	s.API = api.New(api.Config{

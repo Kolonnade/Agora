@@ -553,6 +553,16 @@ Still wrong:
 - In mixed rooms, short replies that only make sense in their conversation ("Oct 13–17 works better", "yes, StickerShop. they were fast", "60 to 80 RSVPs") share no words with the trigger and score low: Laya sees each message alone, without its neighbours.
 - Laya keeps some unrelated messages that sound like decisions or questions ("should we record the talks?", P 0.73); with the last 5 always kept, about 4 in 5 messages sent are not strictly needed, though still far fewer than in the plain window.
 
+## Adding a Laya server
+
+On the computer that runs Agora (on a Mac, `~/agora-server/current/agora` without `sudo`):
+
+```sh
+sudo /opt/agora/current/agora laya add http://192.168.1.20:8000
+```
+
+It asks the server a question, asks you for its key if it needs one, saves both in the settings file and restarts Agora. If the server doesn't answer, nothing is changed. `agora laya` lists the servers and tests each one; `agora laya remove ADDRESS` stops using one. Agora asks the first server that is up, so add the fastest first. The command edits `SYSTEM1_URL` and `SYSTEM1_KEY`, which can also be set by hand ([configuration.md](configuration.md)).
+
 ## Running laya-server
 
 Laya needs about 1 GB with the Metal engine (macOS on Apple Silicon) and about 1.7 GB with the native one. Production's host has `MemoryMax=700M`, so Agora never embeds it. It talks to a laya-server over HTTP, which can run on another machine, behind a proxy that checks `SYSTEM1_KEY`, since laya-server itself has no authentication. Build it from [laya-go](https://github.com/brennanMKE/laya-go) (Go 1.27.1 or newer):

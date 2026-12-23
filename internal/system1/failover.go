@@ -41,16 +41,33 @@ func (f Failover) Ask(ctx context.Context, batch map[string]Prompt) (Answers, er
 func NewFailover(urls, keys []string, inflight int) Failover {
 	var f Failover
 	for i, u := range urls {
-		key := ""
-		switch {
-		case len(keys) == 1:
-			key = keys[0]
-		case i < len(keys):
-			key = keys[i]
-		}
-		f = append(f, NewClient(strings.TrimSpace(u), strings.TrimSpace(key), inflight))
+		f = append(f, NewClient(strings.TrimSpace(u), KeyFor(keys, i), inflight))
 	}
 	return f
+}
+
+// KeyFor is the key of server i: the only key, or the one in its position.
+func KeyFor(keys []string, i int) string {
+	switch {
+	case len(keys) == 1:
+		return keys[0]
+	case i < len(keys):
+		return keys[i]
+	}
+	return ""
+}
+
+// SplitKeys splits a comma-separated list of keys. Unlike SplitList it keeps
+// empty entries, so every key stays with its server.
+func SplitKeys(s string) []string {
+	if strings.TrimSpace(s) == "" {
+		return nil
+	}
+	out := strings.Split(s, ",")
+	for i := range out {
+		out[i] = strings.TrimSpace(out[i])
+	}
+	return out
 }
 
 // SplitList splits a comma-separated setting, dropping empty items.

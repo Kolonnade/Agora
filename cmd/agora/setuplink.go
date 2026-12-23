@@ -113,6 +113,21 @@ func setupErr(err error) error {
 
 // loadServerEnv puts the settings file's variables in the environment.
 func loadServerEnv(path string) error {
+	_, content, err := readServerEnv(path)
+	if err != nil {
+		return err
+	}
+	for k, v := range parseEnv(content) {
+		if err := os.Setenv(k, v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// readServerEnv finds and reads the settings file: path, or where the
+// self-hosting guide puts it.
+func readServerEnv(path string) (string, string, error) {
 	paths := []string{path}
 	if path == "" {
 		paths = []string{"/etc/agora/agora.env"}
@@ -126,18 +141,13 @@ func loadServerEnv(path string) error {
 		case errors.Is(err, os.ErrNotExist) && path == "":
 			continue
 		case errors.Is(err, os.ErrPermission):
-			return fmt.Errorf("can't read %s: run this with sudo", p)
+			return "", "", fmt.Errorf("can't read %s: run this with sudo", p)
 		case err != nil:
-			return err
+			return "", "", err
 		}
-		for k, v := range parseEnv(string(b)) {
-			if err := os.Setenv(k, v); err != nil {
-				return err
-			}
-		}
-		return nil
+		return p, string(b), nil
 	}
-	return errors.New("no settings found: run this with sudo on the computer that runs Agora, or name its settings file with -env")
+	return "", "", errors.New("no settings found: run this with sudo on the computer that runs Agora, or name its settings file with -env")
 }
 
 // parseEnv reads KEY=VALUE lines as systemd's EnvironmentFile and a shell both
@@ -187,4 +197,13 @@ func runAs(u *user.User, who string, out io.Writer) error {
 		os.Exit(exit.ExitCode()) // it has said why
 	}
 	return err
+}
+
+// keepOwner gives f the owner of the file it replaces.
+func keepOwner(f *os.File, fi os.FileInfo) error {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok || (int(st.Uid) == os.Geteuid() && int(st.Gid) == os.Getegid()) {
+		return nil
+	}
+	return f.Chown(int(st.Uid), int(st.Gid))
 }
