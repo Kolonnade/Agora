@@ -59,6 +59,11 @@ var (
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = a.stdin, a.stdout, a.stderr
 		return cmd.Run()
 	}
+	// keychainLocked reports whether the login Keychain can't be used, as over
+	// SSH, where macOS keeps it locked although its owner is logged in.
+	keychainLocked = func(ctx context.Context) bool {
+		return exec.CommandContext(ctx, "/usr/bin/security", "show-keychain-info").Run() != nil
+	}
 	canAsk = func(a *app) bool {
 		f, ok := a.stdin.(*os.File)
 		return ok && isTerminal(f)
@@ -187,6 +192,22 @@ func cmdConnect(a *app, args []string) error {
 		a.printf("Found: %s\n", strings.Join(names, ", "))
 	}
 
+	// Before the approval, which makes a key that has to be saved here.
+	st, err := a.openStore()
+	if err != nil {
+		return err
+	}
+	if st.Keys.Kind() == "keychain" && keychainLocked(a.ctx) {
+		a.printf("This Mac's Keychain is locked, as it is over SSH. kolo keeps this computer's key in it.\n")
+		if canAsk(a) {
+			a.printf("Type your password for this Mac to unlock it. Only macOS sees it.\n")
+			_ = runInstaller(a, "/usr/bin/security", "unlock-keychain")
+		}
+		if keychainLocked(a.ctx) {
+			return errors.New("the Keychain is still locked. Run  security unlock-keychain  and then the install command again, or run the install command in Terminal on the Mac itself")
+		}
+	}
+
 	res, err := deviceApproval(a, base, map[string]any{"name": *name, "hostname": host, "runtimes": rts}, !*noOpen,
 		"Approve this computer at", "Connect this computer", "run the install command again")
 	if err != nil {
@@ -195,10 +216,6 @@ func cmdConnect(a *app, args []string) error {
 	a.printf("Approved by %s.\n", res.who())
 
 	// Save the profile: URL, key, and where agents work.
-	st, err := a.openStore()
-	if err != nil {
-		return err
-	}
 	file, err := st.Load()
 	if err != nil {
 		return err

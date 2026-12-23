@@ -241,7 +241,10 @@ packages() {
             quietly brew install "${need[@]}"
         fi
         PGBIN="$(brew --prefix)/opt/postgresql@16/bin"
-        "$PGBIN/pg_isready" -q -h /tmp || { quietly brew services start postgresql@16; sleep 3; }
+        if ! "$PGBIN/pg_isready" -q -h /tmp; then
+            quietly brew services start postgresql@16
+            for _ in $(seq 30); do "$PGBIN/pg_isready" -q -h /tmp && break; sleep 1; done
+        fi
     fi
 }
 

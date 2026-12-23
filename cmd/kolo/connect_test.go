@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/Kolonnade/Klimax/secrets"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -250,5 +251,52 @@ func TestSandboxCommand(t *testing.T) {
 			}
 			rest = rest[i+len(w):]
 		}
+	}
+}
+
+type keychainKeys struct{ *secrets.File }
+
+func (keychainKeys) Kind() string { return "keychain" }
+
+// Over SSH macOS keeps the Keychain locked (0214): connect has it unlocked
+// before it asks for an approval, whose key it otherwise couldn't save.
+func TestConnectLockedKeychain(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		tty, unlocks  bool
+		asks, connect bool
+	}{
+		{name: "unlocked", tty: true, unlocks: true, asks: true, connect: true},
+		{name: "wrong password", tty: true, asks: true},
+		{name: "no terminal"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			stubConnect(t, []string{"claude"})
+			oldRun, oldAsk, oldLocked := runInstaller, canAsk, keychainLocked
+			t.Cleanup(func() { runInstaller, canAsk, keychainLocked = oldRun, oldAsk, oldLocked })
+			locked, asked := true, false
+			keychainLocked = func(context.Context) bool { return locked }
+			canAsk = func(*app) bool { return c.tty }
+			runInstaller = func(_ *app, name string, args ...string) error {
+				asked = true
+				if name != "/usr/bin/security" || len(args) != 1 || args[0] != "unlock-keychain" {
+					t.Errorf("ran %s %q", name, args)
+				}
+				locked = !c.unlocks
+				return nil
+			}
+			f := newFakeConnect(t, 0, http.StatusOK, map[string]any{"status": "approved", "key": connectKey, "label": "runner-mac",
+				"member": map[string]any{"handle": "ada", "name": "Ada"}, "agents": []string{}})
+			ta := newTestApp(t)
+			t.Setenv("HOME", t.TempDir())
+			ta.store.Keys = keychainKeys{ta.store.Keys.(*secrets.File)}
+			code := ta.do("connect", f.URL, "--no-open", "--no-workspace")
+			if asked != c.asks || (code == 0) != c.connect || (f.start != nil) != c.connect {
+				t.Errorf("exit %d, asked %v, started %v\n%s\n%s", code, asked, f.start, ta.out, ta.errb)
+			}
+			if !c.connect && !strings.Contains(ta.errb.String(), "security unlock-keychain") {
+				t.Errorf("no advice: %s", ta.errb)
+			}
+		})
 	}
 }
