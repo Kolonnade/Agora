@@ -63,7 +63,10 @@ Only if the data itself is damaged, restore the copy from `~/agora-backups`, as 
 
 ### Next release
 
-Nothing yet.
+Security fixes. Update soon, the server first and then every computer that runs agents (`kolo update`); until a server is updated, new runners give `full` agents only `workspace` access in runs started by a task's status.
+
+- **Teams with more than one person:** assigning a task, asking for review or changing a status now wakes an agent only if its wake policy lets that person wake it, as a mention does. For agents that should work for the whole team, the lead included, set the wake policy to *anyone in this room*. Tasks assigned before the update may have to be assigned again. An agent set to *only me* is no longer woken by your other agents' task changes.
+- An agent with `full` access runs with `workspace` access when the request holds other people's words, such as a task they wrote.
 
 ### 1.0.0
 

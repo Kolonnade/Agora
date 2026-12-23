@@ -91,7 +91,7 @@ func (s *Store) WakeLeadNewTask(ctx context.Context, t Task, by string) (*Wake, 
 	if ok, err := s.leadTeam(ctx, t.TeamID, by); err != nil || !ok {
 		return nil, err
 	}
-	return s.WakeLead(ctx, t.TeamID, t.RoomID, fmt.Sprintf(WhyNewTask, oneLine(t.Title), shortID(t.ID)))
+	return s.WakeLead(ctx, t.TeamID, t.RoomID, fmt.Sprintf(WhyNewTask, oneLine(t.Title), shortID(t.ID)), by)
 }
 
 // WakeLeadIfDry wakes the lead of task t's team when agentID, whose run on
@@ -133,5 +133,5 @@ func (s *Store) WakeLeadIfDry(ctx context.Context, t Task, agentID string) (*Wak
 	if waiting == 0 || told {
 		return nil, nil
 	}
-	return s.WakeLead(ctx, t.TeamID, t.RoomID, fmt.Sprintf(WhyDry, handle, waiting))
+	return s.WakeLead(ctx, t.TeamID, t.RoomID, fmt.Sprintf(WhyDry, handle, waiting), agentID)
 }

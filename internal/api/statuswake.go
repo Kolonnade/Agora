@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Kolonnade/Agora/internal/authz"
 	"github.com/Kolonnade/Agora/internal/store"
 )
 
@@ -20,25 +21,66 @@ const WakeLabel = "task status"
 
 // statusChanged wakes whom task cur's change from prev's status is for.
 // by is the member who made it ("" for the server's own rules). It never
-// fails the change.
-func (a *API) statusChanged(ctx context.Context, prev, cur store.Task, by string) {
+// fails the change. It returns the handles of agents the change is for
+// whose wake policy doesn't let by wake them (0220).
+func (a *API) statusChanged(ctx context.Context, prev, cur store.Task, by string) (refused []string) {
 	if prev.Status == cur.Status {
-		return
+		return nil
 	}
 	ws, err := a.st.WakeOnStatus(ctx, cur, prev.Status, by)
 	if err != nil {
 		a.log.Warn("status wake", "task", cur.ID, "status", cur.Status, "err", err)
 	}
-	if len(ws) > 0 {
-		a.log.Info("status wake", "task", cur.ID, "from", prev.Status, "to", cur.Status, "woken", fmt.Sprint(ws))
+	var woken []store.Wake
+	for _, w := range ws {
+		if w.Refused {
+			refused = append(refused, w.Handle)
+		} else {
+			woken = append(woken, w)
+		}
 	}
+	if len(woken) > 0 {
+		a.log.Info("status wake", "task", cur.ID, "from", prev.Status, "to", cur.Status, "woken", fmt.Sprint(woken))
+	}
+	return refused
+}
+
+// assignRefused is the handle of the hosted agent task t is assigned to
+// when its wake policy doesn't let the caller wake it, so the assignment
+// didn't (none otherwise).
+func (a *API) assignRefused(ctx context.Context, p *authz.Principal, t store.Task) []string {
+	if t.Assignee == nil {
+		return nil
+	}
+	id, err := a.st.TaskAssigneeID(ctx, t.ID)
+	if err != nil || id == "" {
+		return nil
+	}
+	ok, handle, err := a.st.MayWake(ctx, t.RoomID, id, p.MemberID)
+	if err != nil {
+		a.log.Warn("assignment wake", "task", t.ID, "err", err)
+	}
+	if ok || err != nil {
+		return nil
+	}
+	return []string{handle}
+}
+
+// notWoken says in an API answer that agents were not woken, since their
+// wake policy doesn't let the change's makers wake them.
+func notWoken(handles []string) string {
+	return "@" + strings.Join(handles, ", @") + " not woken: an agent's wake policy says who may wake it, and it doesn't allow this change to. " +
+		"Its owner can act on the task themselves, or let anyone in this room wake it"
 }
 
 // wakeTrigger is the request of a run a rule woke (no trigger message):
 // its wake text, or for the lead the team's queue as it is now, from the
-// team's owner whom the server acts for. It is not stored.
+// member whose change woke it (0220): never from the owner, unless the
+// owner made the change and the request has nobody else's words. Otherwise
+// it is from Agora, with no id or handle, which every runner takes for
+// someone other than the owner. It is not stored.
 func (a *API) wakeTrigger(ctx context.Context, c *store.ClaimedRun) (store.Message, bool) {
-	teamID, ownerID, ok, err := a.st.RunTeam(ctx, c.Run.ID)
+	teamID, _, ok, err := a.st.RunTeam(ctx, c.Run.ID)
 	if err != nil || !ok {
 		if err != nil {
 			a.log.Warn("wake trigger", "run", c.Run.ID, "err", err)
@@ -60,8 +102,14 @@ func (a *API) wakeTrigger(ctx context.Context, c *store.ClaimedRun) (store.Messa
 	}
 	m := store.Message{RoomID: c.Run.RoomID, Room: c.Run.Room, Seq: seq, ThreadID: c.Run.ThreadID,
 		Via: &store.Via{Label: WakeLabel}, Body: body, Mentions: []string{}, CreatedAt: time.Now()}
-	if o, err := a.st.MemberByID(ctx, ownerID); err == nil {
-		m.Author = store.Author{ID: o.ID, Handle: o.Handle, Name: o.Name, Kind: "person"}
+	m.Author = store.Author{Name: "Agora", Kind: "server"}
+	by, err := a.st.RunWake(ctx, c.Run.ID)
+	if err != nil {
+		a.log.Warn("wake trigger", "run", c.Run.ID, "err", err)
+	} else if by != "" {
+		if o, err := a.st.MemberByID(ctx, by); err == nil {
+			m.Author = store.Author{ID: o.ID, Handle: o.Handle, Name: o.Name, Kind: o.Kind}
+		}
 	}
 	return m, true
 }

@@ -357,7 +357,7 @@ func (s *Store) PipelineHandoff(ctx context.Context, h Handoff, lim Limits) (*Me
 	var msg *Message
 	err = s.tx(ctx, func(tx pgx.Tx) error {
 		if h.To != nil {
-			if _, err := tx.Exec(ctx, `UPDATE tasks SET assignee_member_id = $2, assignee_key_id = NULL, updated_at = now() WHERE id = $1`,
+			if _, err := tx.Exec(ctx, `UPDATE tasks SET assignee_member_id = $2, assignee_key_id = NULL, assigned_by = NULL, updated_at = now() WHERE id = $1`,
 				h.Task.ID, h.To.ID); err != nil {
 				return err
 			}

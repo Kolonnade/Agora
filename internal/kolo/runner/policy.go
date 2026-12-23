@@ -25,10 +25,14 @@ type Policy struct {
 // FromOwner reports whether the run was asked for by the agent's owner, or
 // by one of the owner's own agents. For an agent whose mention policy is
 // owner_only (0107) the owner's agents don't count: only the owner. A run
-// with an unknown requester counts as someone else's.
+// with an unknown requester counts as someone else's, and so does a run a
+// task rule woke on a server that doesn't say whose change woke it: it
+// names the team's owner whoever that was (0220).
 func (r *Run) FromOwner() bool {
 	a, o := r.Trigger.Author, r.Agent.Owner
 	switch {
+	case !r.ActorKnown && r.Trigger.Via != nil && r.Trigger.Via.Label == ruleWakeLabel:
+		return false
 	case a.ID != "" && o.ID != "":
 		if r.Agent.MentionPolicy == PolicyOwnerOnly {
 			return a.ID == o.ID
@@ -39,6 +43,10 @@ func (r *Run) FromOwner() bool {
 	}
 	return false
 }
+
+// ruleWakeLabel is the via label of the request of a run a task rule woke
+// (api.WakeLabel).
+const ruleWakeLabel = "task status"
 
 // PolicyOwnerOnly is the mention policy under which only the agent's owner
 // wakes it, never another agent (0107).

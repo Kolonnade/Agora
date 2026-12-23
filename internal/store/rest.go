@@ -26,6 +26,7 @@ const (
 	RestPaused  = "paused"  // the team's instruction pauses new work
 	RestWoken   = "woken"   // its owner was woken once more
 	RestBlocked = "blocked" // woken once already: set blocked
+	RestRefused = "refused" // its owner's wake policy doesn't let whoever put the task here wake it (0220)
 )
 
 // StoppedPrefix starts the status note of a task the rule set blocked.
@@ -68,9 +69,21 @@ func (s *Store) ApplyRestRule(ctx context.Context, taskID string) (RestResult, e
 		res.Outcome = RestPaused
 		return res, err
 	}
+	if wakes < 0 {
+		// Refused already, and nothing asked again since.
+		res.Outcome = RestRefused
+		return res, nil
+	}
 	if wakes == 0 {
-		w, err := s.wakeAgent(ctx, t, *owner, ReasonContinue, restText(t))
+		w, err := s.wakeAgent(ctx, t, *owner, ReasonContinue, restText)
 		if err != nil {
+			return res, err
+		}
+		if w != nil && w.Refused {
+			// Not looked at again until the status, assignee or reviewer
+			// is set again.
+			res.Outcome = RestRefused
+			_, err := s.Pool.Exec(ctx, `UPDATE tasks SET rest_wakes = -1 WHERE id = $1`, taskID)
 			return res, err
 		}
 		if _, err := s.Pool.Exec(ctx, `UPDATE tasks SET rest_wakes = rest_wakes + 1 WHERE id = $1`, taskID); err != nil {
@@ -128,10 +141,11 @@ func orWord(s, d string) string {
 // WakeContinue wakes agentID once more on task t with text (reason
 // continue): the run that ended asked to go on (next: continue) or failed
 // and is retried. It counts as progress, not as the rule's one re-wake.
-func (s *Store) WakeContinue(ctx context.Context, t Task, agentID, text string) (*Wake, error) {
+// text is given the task as wakeAgent does.
+func (s *Store) WakeContinue(ctx context.Context, t Task, agentID string, text func(Task) string) (*Wake, error) {
 	w, err := s.wakeAgent(ctx, t, agentID, ReasonContinue, text)
-	if err != nil {
-		return nil, err
+	if err != nil || (w != nil && w.Refused) {
+		return w, err
 	}
 	_, err = s.Pool.Exec(ctx, `UPDATE tasks SET rest_wakes = 0 WHERE id = $1`, t.ID)
 	return w, err
@@ -145,7 +159,7 @@ func (s *Store) WakeContinue(ctx context.Context, t Task, agentID, text string) 
 func (s *Store) RestSweep(ctx context.Context) ([]RestResult, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT t.id::text FROM tasks t JOIN teams tm ON tm.id = t.team_id JOIN rooms r ON r.id = t.room_id
 		WHERE NOT tm.pipeline AND r.status = 'active' AND r.retired_at IS NULL
-		  AND t.updated_at > now() - $1::interval AND t.updated_at < now() - interval '1 minute'
+		  AND t.updated_at > now() - $1::interval AND t.updated_at < now() - interval '1 minute' AND t.rest_wakes >= 0
 		  AND `+ownerSQL+` IS NOT NULL AND `+hostedAgentSQL(ownerSQL)+` AND NOT `+onTaskSQL(ownerSQL)+`
 		  AND NOT EXISTS (SELECT 1 FROM agent_runs fx WHERE fx.task_id = t.id AND fx.finished_at > now() - interval '1 minute')
 		ORDER BY t.updated_at LIMIT 100`, DispatchWindow)

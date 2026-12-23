@@ -311,8 +311,8 @@ func (s *Store) CreateTask(ctx context.Context, n NewTask, lim Limits) (Task, Me
 			return err
 		}
 		var id string
-		err = tx.QueryRow(ctx, `INSERT INTO tasks (team_id, room_id, message_id, title, body, assignee_member_id, assignee_key_id, created_by, due_at, issue, requires, reviewers)
-			VALUES ($9, $1, $2, $3, $4, NULLIF($5,'')::uuid, NULLIF($6,'')::uuid, $7, $8, NULLIF($10, ''), COALESCE($11::text[], '{}'), COALESCE($12::uuid[], '{}')) RETURNING id`,
+		err = tx.QueryRow(ctx, `INSERT INTO tasks (team_id, room_id, message_id, title, body, assignee_member_id, assignee_key_id, created_by, due_at, issue, requires, reviewers, assigned_by, text_by)
+			VALUES ($9, $1, $2, $3, $4, NULLIF($5,'')::uuid, NULLIF($6,'')::uuid, $7, $8, NULLIF($10, ''), COALESCE($11::text[], '{}'), COALESCE($12::uuid[], '{}'), CASE WHEN $5 <> '' OR $6 <> '' THEN $7::uuid END, $7) RETURNING id`,
 			n.RoomID, msg.ID, n.Title, n.Body, a.member, a.key, n.AuthorID, n.DueAt, n.TeamID, n.Issue, n.Requires, n.Reviewers).Scan(&id)
 		if isUnique(err) {
 			return ErrIssueTaken
@@ -392,14 +392,17 @@ func (s *Store) AssignTask(ctx context.Context, id string, in TaskAssign, lim Li
 	changed := false
 	err = s.tx(ctx, func(tx pgx.Tx) error {
 		var curMember, curKey string
-		if err := tx.QueryRow(ctx, `SELECT COALESCE(assignee_member_id::text, ''), COALESCE(assignee_key_id::text, '') FROM tasks WHERE id = $1 FOR UPDATE`,
-			cur.ID).Scan(&curMember, &curKey); err != nil {
+		var refused bool
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(assignee_member_id::text, ''), COALESCE(assignee_key_id::text, ''), rest_wakes < 0 FROM tasks WHERE id = $1 FOR UPDATE`,
+			cur.ID).Scan(&curMember, &curKey, &refused); err != nil {
 			return notFound(err)
 		}
-		if curMember != a.member || curKey != a.key {
+		// Assigning it again, after a wake its policy refused, asks again (0220).
+		if curMember != a.member || curKey != a.key || (refused && a.agent) {
 			changed = true
-			if _, err := tx.Exec(ctx, `UPDATE tasks SET assignee_member_id = NULLIF($2,'')::uuid, assignee_key_id = NULLIF($3,'')::uuid, rest_wakes = 0, updated_at = now() WHERE id = $1`,
-				cur.ID, a.member, a.key); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE tasks SET assignee_member_id = NULLIF($2,'')::uuid, assignee_key_id = NULLIF($3,'')::uuid, rest_wakes = 0, updated_at = now(),
+					assigned_by = CASE WHEN $2 <> '' OR $3 <> '' THEN $4::uuid END, text_by = CASE WHEN $2 <> '' OR $3 <> '' THEN $4::uuid ELSE text_by END WHERE id = $1`,
+				cur.ID, a.member, a.key, in.By.AuthorID); err != nil {
 				return err
 			}
 			if notice != nil {
@@ -434,7 +437,7 @@ func (s *Store) ClaimTask(ctx context.Context, id, memberID, keyID string) (Task
 		var roomID string
 		// The status changes, so the resting rule's count starts over (0154).
 		err := tx.QueryRow(ctx, `UPDATE tasks SET status = 'claimed', claimed_member_id = $2, claimed_key_id = NULLIF($3,'')::uuid, claimed_at = now(), updated_at = now(),
-				rest_wakes = 0
+				rest_wakes = 0, status_by = $2
 			WHERE id = $1 AND status = 'open' RETURNING room_id`, id, memberID, keyID).Scan(&roomID)
 		if err == pgx.ErrNoRows {
 			var exists bool
@@ -465,6 +468,9 @@ type TaskUpdate struct {
 	// by NoteBy.
 	StatusNote *string
 	NoteBy     string
+	// By is the member who makes the change ("" for the server's own
+	// rules): whether it wakes the agent it is for depends on them (0220).
+	By string
 	// Why is the reason given with the change in a note, used when a task
 	// goes blocked without a status note (0139).
 	Why string
@@ -515,7 +521,11 @@ func (s *Store) UpdateTask(ctx context.Context, id string, u TaskUpdate) (Task, 
 					WHEN $2 = 'blocked' AND status <> 'blocked' THEN
 						EXISTS (SELECT 1 FROM tasks bw WHERE bw.id = ANY(COALESCE($12::uuid[], tasks.waits_on)) AND bw.status NOT IN ('done', 'cancelled'))
 					ELSE blocked_waiting END,
-				rest_wakes = CASE WHEN $2::text IS NOT NULL AND $2 <> status THEN 0 ELSE rest_wakes END,
+				rest_wakes = CASE WHEN $2::text IS NOT NULL AND $2 <> status THEN 0
+					WHEN $10::text IS NOT NULL AND (rest_wakes < 0 OR NULLIF($10, '')::uuid IS DISTINCT FROM reviewer_member_id) THEN 0 ELSE rest_wakes END,
+				reviewer_by = CASE WHEN $10::text IS NULL THEN reviewer_by ELSE NULLIF($13, '')::uuid END,
+				status_by = CASE WHEN $2::text IS NOT NULL AND $2 <> status THEN NULLIF($13, '')::uuid ELSE status_by END,
+				text_by = CASE WHEN $3::text IS NULL AND $4::text IS NULL THEN text_by ELSE NULLIF($13, '')::uuid END,
 				claimed_member_id = CASE WHEN $2 = 'open' THEN NULL ELSE claimed_member_id END,
 				claimed_key_id = CASE WHEN $2 = 'open' THEN NULL ELSE claimed_key_id END,
 				claimed_at = CASE WHEN $2 = 'open' THEN NULL WHEN $2 = 'claimed' THEN COALESCE(claimed_at, now()) ELSE claimed_at END,
@@ -526,7 +536,7 @@ func (s *Store) UpdateTask(ctx context.Context, id string, u TaskUpdate) (Task, 
 				run_end_at = CASE WHEN $2::text IS NOT NULL AND $2 <> status THEN NULL ELSE run_end_at END,
 				updated_at = now()
 			WHERE id = $1 RETURNING room_id`, id, u.Status, u.Title, u.Body, u.StatusNote, u.NoteBy, u.Issue, u.MergeCommit, requiresArg(u.Requires),
-			u.Reviewer, requiresArg(u.Reviewers), requiresArg(u.WaitsOn)).Scan(&roomID)
+			u.Reviewer, requiresArg(u.Reviewers), requiresArg(u.WaitsOn), u.By).Scan(&roomID)
 		if isUnique(err) {
 			return ErrIssueTaken
 		}

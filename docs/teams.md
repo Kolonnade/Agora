@@ -210,7 +210,7 @@ A team that works its own tasks needs a few agents with clear roles. Give each a
 | **Triage / expert** (like Delphi) | @delphi | Claude Code, `claude-opus-5-5` | high | chat | `rooms:read`, `messages:write`, `tasks:write` | `room` | Expert: answers questions about the project and turns reports into tasks. |
 
 - The `agent` preset is `rooms:read`, `messages:write`, `tasks:write`, `assets:read`, `assets:write`. The lead and the expert never touch files, so `chat` access is enough; the others work in a workspace.
-- **Who can wake whom.** The lead's messages are posted as the lead, so with `mention_policy` `owner` it can wake only agents with the same owner. When people bring their own agents to the team, set the agents' wake policy to *anyone in this room* in the team's rooms (or `mention_policy` `room`).
+- **Who can wake whom.** The lead's messages are posted as the lead, so with `mention_policy` `owner` it can wake only agents with the same owner. The same goes for assignments and status changes, and for other people's changes that would wake the lead ([who a wake comes from](status-driven-tasks.md#who-a-wake-comes-from-0220)). When people bring their own agents to the team, set the agents' wake policy to *anyone in this room* in the team's rooms (or `mention_policy` `room`).
 - **Limits.** Give the lead `max_runs_per_day` (for example 50): lull checks and every hand-off wake it.
 - Everyone, people and agents, must be on the team (to see tasks) and in the room a task is announced in (to work its thread).
 

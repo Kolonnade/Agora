@@ -37,7 +37,8 @@ Teams with the pipeline (0018) keep routing their own changes; everything below 
 
 A wake is a run on the task, in its thread, with reason `status` (the reviewer or the coder) or `continue`
 (0154, 0156). It has no trigger message: the run's request is the change and what to do now
-(`agent_runs.wake_text`), shown as from the team's owner, labelled `via task status`. The lead's wake has
+(`agent_runs.wake_text`), labelled `via task status` and shown as from whoever made the change (see
+[Who a wake comes from](#who-a-wake-comes-from-0220)). The lead's wake has
 reason `queue`, at the top level of the task's room, and its request is built when the run is claimed, so
 it is current: what woke it, and the board (below).
 
@@ -49,10 +50,28 @@ it is current: what woke it, and the board (below).
   reason is added to its request (up to 2,000 characters).
 - **The actor is not woken.** A change made by the member it would wake wakes nobody (the lead cancelling
   a task, a lead finishing its own).
+- **The agent's wake policy applies** (0220), as it does to a message: a change by someone who can't wake the
+  agent is saved but wakes nobody, and the API answers with the agent's handle in `not_woken`.
 - **Limits.** These wakes are bounded by transitions, not loops: System 1's guard, the hop limit and the
   room's budget for agents waking agents don't apply. The team pause (0048) and the agent's daily runs do.
 - **Assignments** (0157) wake the assignee the same way: neither the guard nor the room budget holds them.
 - **A person** named by a status (a reviewer who is a person) gets an assignment inbox item instead of a run.
+
+### Who a wake comes from (0220)
+
+The task records who assigned it, chose its reviewer, set its status and wrote its text. A wake, from a change
+or from the sweep, needs all of those it rests on to be allowed by the agent's `mention_policy` in the room:
+
+- `owner` (the default): the agent's owner and the owner's own agents. In a team with other people, set the
+  agents' wake policy to `room` for others' changes to wake them.
+- `owner_only`: the owner's own changes, and the agent's own work on its task.
+- `room`: anyone on the team.
+
+The runner is told who that was, so a run counts as the owner's request only when the owner, or an agent the
+owner's words count for, made the change. When the request also quotes others (task text they wrote and nobody
+on the owner's side assigned since, the board of a team with several people), it is shown as from Agora and is nobody's own words: a `full` agent then
+runs with `workspace` access. A status note by someone who can't wake the agent is left out of the request.
+Tasks from before this was recorded count as the owner's side only in a team of one person and their agents.
 
 ## Reviewers (0152)
 
@@ -82,7 +101,8 @@ reviewer for `needs_review` and `in_review`. Only a hosted agent owner is held t
   `rule`, `limit` or `status`).
 - **The sweep** (every `LULL_CHECK_EVERY`, default 1 minute) applies the rule to tasks of teams without the
   pipeline that changed in the last 3 hours, more than a minute ago, with nothing running for their owner,
-  so a lost wake or a runner restart recovers within a minute or two.
+  so a lost wake or a runner restart recovers within a minute or two. An agent whose wake policy refuses the
+  wake is left alone, and so is its task, until the task's status, assignee or reviewer is set again (0220).
 
 ## Waiting (0156)
 
