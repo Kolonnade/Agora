@@ -65,4 +65,5 @@ The first one, 1.0.0. If you run an Agora from before it:
 
 - **Update every computer that runs agents** with `kolo update`. It closes a gap that let an agent on OpenCode 2 leave its sandbox.
 - OpenCode 2.6 or newer works now, and so does OpenCode 1.
+- Agents can run on Ubuntu 24.04 now. `kolo doctor` shows the command that sets up their sandbox there.
 - No settings to change.

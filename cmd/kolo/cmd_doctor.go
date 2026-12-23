@@ -111,7 +111,9 @@ type service struct {
 
 // doctorDeps is what doctor reads from the machine; tests replace it.
 type doctorDeps struct {
-	version  func(bin string) (string, error) // a CLI's version
+	version func(bin string) (string, error) // a CLI's version
+	// sandbox tries the agents' sandbox and says how to get it working.
+	sandbox  func(ctx context.Context) (fix string, err error)
 	exe      func() (string, error)
 	pathEnv  func() string
 	lookPath func(string) (string, error)
@@ -141,6 +143,13 @@ var doctorEnv = doctorDeps{
 	sessionEnv: procSessionEnv,
 	check:      update.Check,
 	home:       os.UserHomeDir,
+	sandbox: func(ctx context.Context) (string, error) {
+		if runtime.GOOS != "linux" {
+			return "", nil // always there on macOS, and it doesn't nest
+		}
+		_, err := confine.OuterSandbox(ctx)
+		return sandboxInstall(), err
+	},
 	version: func(bin string) (string, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
@@ -458,6 +467,13 @@ func (d *doctorRun) checkRunner(f *flags) []runner.ParentStatus {
 			"install one and sign in to it as this user (e.g. npm install -g @anthropic-ai/claude-code, then claude)", false)
 	} else {
 		d.add("clis", "", statusOK, strings.Join(clis, ", ")+"; each must be signed in as this user", "", false)
+	}
+	// A runner that runs has its sandbox, or was started without one.
+	if len(ps) == 0 && doctorEnv.sandbox != nil {
+		if fix, err := doctorEnv.sandbox(d.ctx); err != nil {
+			d.add("sandbox", "", statusFail, "the runner won't start, because agents have no sandbox here: "+err.Error(),
+				orDefault(fix, "install bubblewrap, and allow it to use user namespaces")+"; then start the runner again: systemctl --user restart kolo-runner", false)
+		}
 	}
 	return ps
 }

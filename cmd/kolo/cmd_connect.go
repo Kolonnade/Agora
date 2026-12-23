@@ -30,7 +30,7 @@ connect links this computer to Agora in one step. It shows a code and opens
 URL/connect in your browser; approve it there (you can create a starter agent
 for each CLI found here). First it offers to install what is missing: OpenCode,
 when there is no Claude Code, Codex or OpenCode, and on Linux bubblewrap, the
-agents' sandbox. It runs nothing you don't agree to. Then connect:
+agents' sandbox, with the rule Ubuntu needs for it. It runs nothing you don't agree to. Then connect:
 
   - saves a runner key for the profile (default "agora"; in the Keychain on
     macOS) and makes it the default profile,
@@ -160,9 +160,9 @@ func cmdConnect(a *app, args []string) error {
 		return true
 	}
 	if _, err := outerSandbox(a.ctx); err != nil {
-		if cmd := bubblewrapInstall(); cmd == nil {
+		if cmd := sandboxInstall(); cmd == "" {
 			a.printf("Agents can't run here yet: %v\n", err)
-		} else if install("Agents run in a sandbox that keeps them out of your files. It needs bubblewrap, which isn't installed. To install it:", strings.Join(cmd, " "), cmd[0], cmd[1:]...) {
+		} else if install("Agents run in a sandbox that keeps them out of your files. This computer needs bubblewrap for it, and permission for it to work. To set that up:", cmd, "sh", "-c", cmd) {
 			if _, err := outerSandbox(a.ctx); err != nil {
 				a.printf("Agents can't run here yet: %v\n", err)
 			}
@@ -272,30 +272,57 @@ func cmdConnect(a *app, args []string) error {
 // openCodeInstall is OpenCode's own installer.
 const openCodeInstall = "curl -fsSL https://opencode.ai/install | bash"
 
-// bubblewrapInstall is the command that installs bubblewrap here, or nil when
-// it is installed already, or there is no known way to.
-func bubblewrapInstall() []string {
+// sandboxInstall is the command that gets the agents' sandbox working here,
+// for a shell and with sudo where needed, or "" when there is no known way.
+// It installs bubblewrap, and on Ubuntu 24.04, whose AppArmor stops it, turns
+// on Ubuntu's own rule that lets bubblewrap, and nothing else, make sandboxes.
+func sandboxInstall() string {
 	if runtime.GOOS != "linux" {
-		return nil
+		return ""
 	}
-	if _, err := exec.LookPath("bwrap"); err == nil {
-		return nil
+	_, err := exec.LookPath("bwrap")
+	_, aptErr := exec.LookPath("apt-get")
+	return sandboxCommand(err == nil, aptErr == nil && bwrapBlocked(), os.Getuid() == 0, func(name string) bool {
+		_, err := exec.LookPath(name)
+		return err == nil
+	})
+}
+
+// bwrapBlocked reports whether AppArmor stops bubblewrap here: it restricts
+// user namespaces, and no rule for bubblewrap is loaded from its folder.
+func bwrapBlocked() bool {
+	b, err := os.ReadFile("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+	if err != nil || strings.TrimSpace(string(b)) != "1" {
+		return false
 	}
-	for _, c := range [][]string{
-		{"apt-get", "install", "-y", "bubblewrap"},
-		{"dnf", "install", "-y", "bubblewrap"},
-		{"pacman", "-S", "--noconfirm", "bubblewrap"},
-		{"zypper", "--non-interactive", "install", "bubblewrap"},
-		{"apk", "add", "bubblewrap"},
-	} {
-		if _, err := exec.LookPath(c[0]); err == nil {
-			if os.Getuid() != 0 {
-				c = append([]string{"sudo"}, c...)
-			}
-			return c
+	_, err = os.Stat("/etc/apparmor.d/" + bwrapRule)
+	return err != nil
+}
+
+const bwrapRule = "bwrap-userns-restrict"
+
+func sandboxCommand(installed, blocked, root bool, has func(string) bool) string {
+	sudo := "sudo "
+	if root {
+		sudo = ""
+	}
+	// A new computer is often busy with its automatic updates: wait for them.
+	const apt = "apt-get -o DPkg::Lock::Timeout=600 install -y bubblewrap"
+	if blocked {
+		return sudo + apt + " apparmor-profiles" +
+			" && " + sudo + "install -m 0644 /usr/share/apparmor/extra-profiles/" + bwrapRule + " /etc/apparmor.d/" +
+			" && " + sudo + "apparmor_parser -r /etc/apparmor.d/" + bwrapRule
+	}
+	if installed {
+		return ""
+	}
+	for _, c := range []string{apt, "dnf install -y bubblewrap", "pacman -S --noconfirm bubblewrap",
+		"zypper --non-interactive install bubblewrap", "apk add bubblewrap"} {
+		if name, _, _ := strings.Cut(c, " "); has(name) {
+			return sudo + c
 		}
 	}
-	return nil
+	return ""
 }
 
 // deviceApproval runs the browser sign-in (POST /api/v1/connect with req,

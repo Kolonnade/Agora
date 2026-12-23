@@ -643,3 +643,21 @@ func TestDoctorBelfry(t *testing.T) {
 		t.Errorf("--belfry off: %+v", fs)
 	}
 }
+
+// No runner, because the agents' sandbox doesn't work (0214): doctor says how
+// to get it working. A runner that runs needs no such check.
+func TestDoctorSandbox(t *testing.T) {
+	x := newDoctorFixture(t)
+	doctorEnv.sandbox = func(context.Context) (string, error) {
+		return "sudo apt-get install bubblewrap", errors.New("bwrap does not work here")
+	}
+	if _, fs := x.run(t); find(fs, "sandbox", statusFail) != nil {
+		t.Errorf("a sandbox finding with a runner running: %+v", fs)
+	}
+	doctorEnv.parents = func() ([]runner.ParentStatus, error) { return nil, nil }
+	code, fs := x.run(t)
+	f := find(fs, "sandbox", statusFail)
+	if code != 1 || f == nil || !strings.Contains(f.Message, "bwrap does not work here") || !strings.HasPrefix(f.Fix, "sudo apt-get install bubblewrap; ") {
+		t.Errorf("exit %d, sandbox finding %+v", code, f)
+	}
+}

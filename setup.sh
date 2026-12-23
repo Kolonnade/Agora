@@ -73,6 +73,21 @@ quietly() {
     die "this didn't work: $*"
 }
 
+# apt_get waits while the system's automatic updates use the package lists,
+# as they do in a new computer's first minutes.
+apt_get() {
+    local n=0
+    until as_root env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 "$@" >"$LOG" 2>&1 </dev/null; do
+        if ((n++ < 60)) && grep -q 'Could not get lock' "$LOG"; then
+            ((n > 1)) || say "Waiting for the system's automatic updates to finish..."
+            sleep 10
+            continue
+        fi
+        tail -n 40 "$LOG" >&2
+        die "this didn't work: apt-get $*"
+    done
+}
+
 # ---- this computer -----------------------------------------------------------
 
 SUDO=""
@@ -216,8 +231,8 @@ packages() {
         done
         ((${#need[@]})) || return 0
         step "Installing ${need[*]}"
-        quietly as_root apt-get update -q
-        quietly as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -q "${need[@]}"
+        apt_get update -q
+        apt_get install -y -q "${need[@]}"
     else
         local need=()
         for p in git go postgresql@16; do brew list --versions $p >/dev/null 2>&1 || need+=("$p"); done
@@ -397,7 +412,7 @@ https() {
                     arch=$(dpkg --print-architecture) deb=$(mktemp -d)/photon.deb
                     curl -fsSL -o "$deb" "https://github.com/brennanMKE/PhotonHTTP/releases/download/$PHOTON_VERSION/photon_${PHOTON_VERSION}_$arch.deb"
                     chmod a+rx "$(dirname "$deb")"
-                    quietly as_root apt-get install -y -q "$deb"
+                    apt_get install -y -q "$deb"
                 fi
                 conf=/etc/photon/http-config.json
             else

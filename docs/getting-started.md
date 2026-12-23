@@ -78,7 +78,7 @@ curl -fsSL https://agora.example/install | sh
 
 The script:
 
-1. downloads `kolo` for your computer, checks it against the server's checksums and installs it (no `sudo`). If something agents need is missing, it asks before installing it: OpenCode, and on Linux bubblewrap, the agents' sandbox (this one uses `sudo`);
+1. downloads `kolo` for your computer, checks it against the server's checksums and installs it (no `sudo`). If something agents need is missing, it asks before installing it: OpenCode, and on Linux bubblewrap, the agents' sandbox, on Ubuntu 24.04 with the rule that allows it (this one uses `sudo`);
 2. shows a code like `BCDF-GHJK` and opens Agora in your browser. Check that the code matches, then press **Connect this computer**. If you're new, the page then leads to your setup agent; you can also tick a starter agent for each CLI it found;
 3. saves a **runner key** for this computer (in the Keychain on a Mac) and asks before letting agents work in `~/Developer`;
 4. starts the runner now and at every login.

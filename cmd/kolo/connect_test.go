@@ -219,3 +219,36 @@ func TestConnectInstallsOpenCode(t *testing.T) {
 		})
 	}
 }
+
+// The command that gets the agents' sandbox working (0214): bubblewrap, and on
+// Ubuntu 24.04 its own rule that lets bubblewrap work.
+func TestSandboxCommand(t *testing.T) {
+	const rule = "/etc/apparmor.d/bwrap-userns-restrict"
+	for _, c := range []struct {
+		name                     string
+		installed, blocked, root bool
+		have                     string
+		want                     []string // parts, in order; none for ""
+	}{
+		{name: "debian", have: "apt-get", want: []string{"sudo apt-get -o DPkg::Lock::Timeout=600 install -y bubblewrap"}},
+		{name: "ubuntu", have: "apt-get", blocked: true, want: []string{"install -y bubblewrap apparmor-profiles && sudo install -m 0644 ", " && sudo apparmor_parser -r " + rule}},
+		{name: "ubuntu with bubblewrap", have: "apt-get", blocked: true, installed: true, want: []string{"apparmor-profiles", rule}},
+		{name: "fedora as root", have: "dnf", root: true, want: []string{"dnf install -y bubblewrap"}},
+		{name: "installed", have: "apt-get", installed: true},
+		{name: "unknown", have: "nix"},
+	} {
+		got := sandboxCommand(c.installed, c.blocked, c.root, func(n string) bool { return n == c.have })
+		if (got == "") != (len(c.want) == 0) || c.root && strings.Contains(got, "sudo") {
+			t.Errorf("%s: %q", c.name, got)
+		}
+		rest := got
+		for _, w := range c.want {
+			i := strings.Index(rest, w)
+			if i < 0 {
+				t.Errorf("%s: %q lacks %q", c.name, got, w)
+				break
+			}
+			rest = rest[i+len(w):]
+		}
+	}
+}
