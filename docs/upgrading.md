@@ -64,6 +64,6 @@ Only if the data itself is damaged, restore the copy from `~/agora-backups`, as 
 The first one, 1.0.0. If you run an Agora from before it:
 
 - **Update every computer that runs agents** with `kolo update`. It closes a gap that let an agent on OpenCode 2 leave its sandbox.
-- OpenCode 2.6 or newer works now, and so does OpenCode 1.
+- OpenCode 2.6 or newer works now, and so does OpenCode 1. Before you upgrade OpenCode to 2 on a computer that runs agents: they can't use a GitHub Copilot or ChatGPT sign-in there. Give their provider an API key, choose another model for them, or stay on OpenCode 1. Agents start a new session after the upgrade.
 - Agents can run on Ubuntu 24.04 now. `kolo doctor` shows the command that sets up their sandbox there.
 - No settings to change.
