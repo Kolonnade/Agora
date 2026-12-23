@@ -83,7 +83,7 @@ func cmdTool(a *app, args []string) error {
 			return json.NewEncoder(a.stdout).Encode(rows)
 		}
 		for _, t := range res.Tools {
-			fmt.Fprintf(a.stdout, "%-28s %s\n", t.Name, firstSentence(t.Description))
+			a.printf("%-28s %s\n", t.Name, firstSentence(t.Description))
 		}
 		return nil
 	}
@@ -94,7 +94,7 @@ func cmdTool(a *app, args []string) error {
 	}
 	if *describe {
 		b, _ := json.MarshalIndent(t.InputSchema, "", "  ")
-		fmt.Fprintf(a.stdout, "%s\n\n%s\n\nparameters:\n%s\n", t.Name, t.Description, b)
+		a.printf("%s\n\n%s\n\nparameters:\n%s\n", t.Name, t.Description, b)
 		return nil
 	}
 	raw := []byte(*argStr)
@@ -122,7 +122,11 @@ func cmdTool(a *app, args []string) error {
 	}
 	for _, ct := range out.Content {
 		if tc, ok := ct.(*sdk.TextContent); ok {
-			fmt.Fprintln(a.stdout, tc.Text)
+			if json.Valid([]byte(tc.Text)) {
+				a.writeJSON([]byte(tc.Text))
+			} else {
+				a.printf("%s\n", tc.Text)
+			}
 		}
 	}
 	if out.IsError {

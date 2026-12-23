@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"time"
 )
 
@@ -31,7 +30,7 @@ func (a *app) nextStep() {
 		if url == "" {
 			url = "https://<your Agora>"
 		}
-		fmt.Fprintf(a.stderr, "\nNext step: this computer doesn't run your agents yet. Connect it to Agora:\n  curl -fsSL %s/install | sh\n(or, with kolo already installed: kolo connect %s)\n", url, url)
+		a.errf("\nNext step: this computer doesn't run your agents yet. Connect it to Agora:\n  curl -fsSL %s/install | sh\n(or, with kolo already installed: kolo connect %s)\n", url, url)
 	}
 	r, err := st.Resolve(a.profile)
 	if err != nil {
@@ -63,6 +62,6 @@ func (a *app) nextStep() {
 	case o.Stage == "connect_computer" || (!runner && o.Runners == 0):
 		connect(r.URL)
 	case o.Next != "":
-		fmt.Fprintf(a.stderr, "\nNext step: %s\n", o.Next)
+		a.errf("\nNext step: %s\n", o.Next)
 	}
 }

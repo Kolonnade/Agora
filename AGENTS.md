@@ -72,6 +72,7 @@ People host their own Agora and update it with `setup.sh`, often through an AI a
 
 - **A change that asks something of them** (a new or renamed setting, a new package, a step before or after) adds its line under "Next release" in `docs/upgrading.md`, in the same commit. Prefer a change that asks nothing.
 - **Every release gets its own entry there,** also when there is nothing to do, and its notes link to it.
+- **After a change to `setup.sh`'s database steps for macOS,** run `scripts/setup-mac-test.sh`. It uses a home folder and PostgreSQL servers of its own.
 - **Before a release,** run `setup.sh` on an empty Debian and Ubuntu and as an update from the release before, and check the list of free models in `internal/api/onboarding.go`.
 - Keep the by-hand steps on the website the same as what `setup.sh` does.
 - `setup.sh` installs the newest `v*` tag without a `-` in it, so pushing such a tag gives it to everyone who installs or updates. The website's `agora/versions.json` then tells running Agoras about it: change it last.

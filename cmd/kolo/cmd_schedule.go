@@ -767,7 +767,7 @@ func scheduleFire(a *app, args []string) error {
 	id := pos[0]
 	at := time.Now()
 	logf := func(format string, args ...any) {
-		fmt.Fprintf(a.stderr, "%s schedule %s: %s\n", time.Now().Format(time.RFC3339), id, fmt.Sprintf(format, args...))
+		a.errf("%s schedule %s: %s\n", time.Now().Format(time.RFC3339), id, fmt.Sprintf(format, args...))
 	}
 	c, _, err := a.client(f)
 	if err != nil {

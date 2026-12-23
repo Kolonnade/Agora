@@ -669,7 +669,7 @@ func doDisconnect(a *app, p *disconnectPlan, limit time.Duration) error {
 	var errs []string
 	fail := func(what string, err error) {
 		errs = append(errs, what+": "+err.Error())
-		fmt.Fprintf(a.stderr, "kolo: %s: %v\n", what, err)
+		a.errf("kolo: %s: %v\n", what, err)
 	}
 	// 1. Let the runs finish (or stop them), leaving the runner idle.
 	if len(p.parents) > 0 {
@@ -789,7 +789,7 @@ func drainRunners(a *app, p *disconnectPlan, limit time.Duration) {
 	for _, pa := range p.parents {
 		if pa.Stoppable {
 			if err := signalPid(pa.Pid, syscall.SIGUSR2); err != nil {
-				fmt.Fprintf(a.stderr, "kolo: asking runner %d to stop: %v\n", pa.Pid, err)
+				a.errf("kolo: asking runner %d to stop: %v\n", pa.Pid, err)
 			}
 		}
 	}
@@ -832,7 +832,7 @@ func drainRunners(a *app, p *disconnectPlan, limit time.Duration) {
 		}
 		waitFor(a, 10*time.Second, func() bool { return livePids(p)[pid].Stopping })
 		if err := signalPid(pid, syscall.SIGUSR2); err != nil {
-			fmt.Fprintf(a.stderr, "kolo: stopping runner %d's runs: %v\n", pid, err)
+			a.errf("kolo: stopping runner %d's runs: %v\n", pid, err)
 		}
 	}
 	waitFor(a, disconnectStopWait, func() bool {

@@ -119,7 +119,7 @@ func downloadArchive(a *app, c *client.Client, x roomArchive, dest string, force
 	}
 	defer resp.Body.Close()
 	if dest == "-" {
-		return io.Copy(a.stdout, resp.Body)
+		return a.copyOut(resp.Body)
 	}
 	flag := os.O_WRONLY | os.O_CREATE | os.O_EXCL
 	if force {

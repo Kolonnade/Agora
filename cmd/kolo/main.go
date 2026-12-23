@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
-	"fmt"
 	"io"
 	"os"
 	"os/signal"
@@ -94,7 +93,7 @@ func (a *app) run(args []string) int {
 	}
 	a.profile = profile
 	if len(args) == 0 {
-		fmt.Fprint(a.stderr, usageText)
+		a.errf("%s", usageText)
 		a.nextStep()
 		return exitUsage
 	}
@@ -109,22 +108,22 @@ func (a *app) run(args []string) int {
 		}
 	}
 	if !ok {
-		fmt.Fprintf(a.stderr, "kolo: unknown command %q\n\n%s", cmd, usageText)
+		a.errf("kolo: unknown command %q\n\n%s", cmd, usageText)
 		return exitUsage
 	}
 	a.rememberShellPath()
 	if err := c.run(a, rest); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			fmt.Fprint(a.stdout, c.help)
+			a.printf("%s", c.help)
 			return exitOK
 		}
 		var ue usageError
 		if errors.As(err, &ue) {
-			fmt.Fprintf(a.stderr, "kolo %s: %s\n\n%s", cmd, ue.msg, c.help)
+			a.errf("kolo %s: %s\n\n%s", cmd, ue.msg, c.help)
 			return exitUsage
 		}
 		if errors.Is(err, errTimeout) {
-			fmt.Fprintln(a.stderr, "kolo: timed out")
+			a.errf("kolo: timed out\n")
 			return exitTimeout
 		}
 		return a.fail(err)
@@ -135,13 +134,13 @@ func (a *app) run(args []string) int {
 func (a *app) fail(err error) int {
 	var ue usageError
 	if errors.As(err, &ue) {
-		fmt.Fprintf(a.stderr, "kolo: %s\n", ue.msg)
+		a.errf("kolo: %s\n", ue.msg)
 		return exitUsage
 	}
 	if errors.Is(err, context.Canceled) {
 		return 130
 	}
-	fmt.Fprintf(a.stderr, "kolo: %v\n", err)
+	a.errf("kolo: %v\n", err)
 	return exitErr
 }
 
@@ -187,16 +186,14 @@ func (a *app) client(f *flags) (*client.Client, *config.Resolved, error) {
 func (a *app) printJSON(raw json.RawMessage) error {
 	var v any
 	if err := json.Unmarshal(raw, &v); err != nil {
-		_, err = a.stdout.Write(append(raw, '\n'))
-		return err
+		a.printf("%s\n", raw) // not JSON after all
+		return nil
 	}
 	enc := json.NewEncoder(a.stdout)
 	enc.SetIndent("", "  ")
 	enc.SetEscapeHTML(false)
 	return enc.Encode(v)
 }
-
-func (a *app) printf(format string, args ...any) { fmt.Fprintf(a.stdout, format, args...) }
 
 type command struct {
 	run  func(a *app, args []string) error
@@ -277,6 +274,7 @@ Rooms and messages
   room set <room> --repo REMOTE    link a room to a git repository (--branch, --no-repo)
   git status <room> [--refresh]    where each member's checkout of the room's repository stands
   session list|actions|run|request people's live Claude Code sessions and their named actions
+  session allow|revoke [DIR]      approve a checkout's .agora/actions.json for your own sessions
   read <room>                      read messages (--thread id, --since seq)
   post <room> <body | ->           post a message (--thread id, --attach file ...)
   search <query>                   full-text search (--room)

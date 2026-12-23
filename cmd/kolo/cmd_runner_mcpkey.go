@@ -68,9 +68,9 @@ func readSecretLine(a *app, prompt string) (string, error) {
 	fi, tty := a.stdin.(*os.File)
 	tty = tty && isTerminal(fi)
 	if tty {
-		fmt.Fprint(a.stderr, prompt)
+		a.errf("%s", prompt)
 		if err := stty(fi, "-echo"); err == nil {
-			defer func() { _ = stty(fi, "echo"); fmt.Fprintln(a.stderr) }()
+			defer func() { _ = stty(fi, "echo"); a.errf("\n") }()
 		}
 	}
 	line, err := bufio.NewReader(a.stdin).ReadString('\n')

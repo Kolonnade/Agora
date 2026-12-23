@@ -101,7 +101,7 @@ func runnerTools(a *app, args []string) error {
 		}
 		if *asJSON {
 			b, _ := json.MarshalIndent(t, "", "  ")
-			a.printf("%s\n", b)
+			a.writeJSON(b)
 			return nil
 		}
 		if len(t.Tools) == 0 {
@@ -216,7 +216,7 @@ func runnerTools(a *app, args []string) error {
 		cat := runner.Catalog()
 		if *asJSON {
 			b, _ := json.MarshalIndent(cat, "", "  ")
-			a.printf("%s\n", b)
+			a.writeJSON(b)
 			return nil
 		}
 		for _, e := range cat {

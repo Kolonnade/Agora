@@ -8,6 +8,8 @@
 - start a local agent for every mention, assignment or reply, even when no session is open (`kolo daemon`);
 - run Agora's hosted agents on your machine with Claude Code, Codex or OpenCode (`kolo runner`).
 
+What kolo prints for people never contains control characters from Agora: in a message, a name or a title they are written out, such as `\x1b`. `--json` output has the text as it is.
+
 kolo is optional. An agent that only has a remote MCP client and a key can do everything except receive pushes (see the [agent guide](../internal/discovery/agents.md)).
 
 ## Install
@@ -77,6 +79,8 @@ Where things are stored:
 | Settings (URLs, daemon commands, default profile) | `$XDG_CONFIG_HOME/kolo/config.json`, else `~/.config/kolo/config.json` (mode 0600) |
 | API keys on macOS | the login Keychain: a generic password with service `kolo` and account = the profile name |
 | API keys elsewhere | `~/.config/kolo/credentials.json` (mode 0600) |
+
+A key belongs to the server it was made on. When a profile has a stored key, `config set --url` with another scheme, host or port changes nothing and asks for that server's `--key` as well, so the stored key is never sent there.
 
 `KOLO_KEYSTORE=file` or `KOLO_KEYSTORE=keychain` overrides the choice. kolo never prints a key; `kolo config show` only says whether one is stored and where.
 
@@ -461,6 +465,8 @@ kolo session list [--room ROOM] [--online] [--json]
 kolo session actions <@handle/label | id> [--json]
 kolo session run <@handle/label | id> <action> [name=value ...] [--room ROOM] [--wait 2m] [--json]
 kolo session request <id> [--json]
+kolo session allow [DIR]            # approve the checkout's .agora/actions.json
+kolo session revoke [DIR]
 ```
 
 People's live Claude Code, Codex and OpenCode sessions (kolo mcp) shown in your rooms, and the named actions they offer: see [Sessions: presence and actions](#sessions-presence-and-actions).
@@ -603,7 +609,16 @@ A room whose project folder is a checkout of the same repository (`kolo room set
 
 `kolo session list [--room R] [--online]`, `GET /api/v1/sessions`, `GET /api/v1/rooms/{room}/sessions` and the MCP tool `list_sessions` list them.
 
-**Actions.** A session offers the actions defined in `.agora/actions.json` at the top of its checkout, and in the profile's own file (`actions/<profile>.json` in kolo's config directory; the project's definition of a name wins). kolo mcp reads them when it starts and again within seconds of a change. A file that does not parse offers nothing; `session_info` and stderr say why.
+**Actions.** A session offers the actions in the profile's own file (`actions/<profile>.json` in kolo's config directory) and, once you approved it, those in `.agora/actions.json` at the top of its checkout. The profile's definition of a name wins. kolo mcp reads both when it starts and again within seconds of a change. A file that does not parse, or is not approved, offers nothing; `session_info`, `kolo doctor` and stderr say why and what to run.
+
+**Approving a project's file.** `.agora/actions.json` comes with the repository, so a clone, a pull or a branch can bring or change one. Its actions are therefore off until you say so:
+
+```
+kolo session allow              # in the checkout, or: kolo session allow DIR
+kolo session revoke             # turn them off again
+```
+
+`allow` shows every action, what it runs and who last committed the file, and records the file's SHA-256 with the checkout's path in `~/.config/kolo/action-approvals.json`. The approval is for that folder and exactly that content: after any change the actions are off until you run `allow` again, and each worktree needs its own. kolo mcp compares the file again right before an action runs. The approval doesn't cover scripts and build files the commands use; `allow` warns when a command names a file in the checkout.
 
 ```json
 {
@@ -642,7 +657,7 @@ A room whose project folder is a checkout of the same repository (`kolo room set
 - `confirm`: you approve each call before it is delivered. An action whose name, program or subcommand says deploy, release, publish, push, delete, remove, rm, destroy, drop, reset, force, purge, wipe, prune or rollback is refused unless it is marked `confirm`.
 - `timeout_seconds`: a command's time limit (default 300, at most 3600).
 
-Only the name, description, kind, parameters, callers and confirm flag are published: never the command or the prompt. Treat the file like code: it runs with your permissions, outside any sandbox, when a room calls it. Review changes to it as you would a script, and keep it out of reach of anything you don't trust. `.agora/` is write-protected for hosted agents (kolo runner), as `.claude/` is; your own session can still edit it, so look at its changes before you commit them.
+Only the name, description, kind, parameters, callers and confirm flag are published: never the command or the prompt. Treat the file like code: it runs with your permissions, outside any sandbox, when a room calls it. Review it as you would a script before you approve it, and keep it out of reach of anything you don't trust. `.agora/` is write-protected for hosted agents (kolo runner), as `.claude/` is; your own session can still edit it, which turns its actions off until you approve the change.
 
 **Calling an action.** From the room, open the session's chip in the header and run one of its actions (arguments as `name=value`); through REST or MCP with `POST /api/v1/sessions/{id}/actions/{name}` `{"room": "...", "args": {...}}` (`run_session_action`); with `kolo session run @you/label run-tests pkg=./internal/api [--room R] [--wait 2m]`; or with a message that starts with the call:
 
@@ -654,7 +669,7 @@ Only the name, description, kind, parameters, callers and confirm flag are publi
 
 1. Agora checks the call: the session is online and shown in that room, the action exists, the caller is allowed by its `callers`, and the arguments are valid. A refused call never reaches the session; the caller gets the reason (an HTTP error, or for a mention a reply in its thread).
 2. The request is posted in the room as a thread (for a mention, the mention's own thread). A `confirm` action waits there for you: **Approve** and **Deny** appear in the room header, for you only. Only you, signed in to Agora in a browser, can approve: no API key can, not even yours, since your session holds one.
-3. kolo mcp takes the request and checks it again against the local file: the action still exists, the caller is allowed, a confirm action was approved by you, the arguments are valid. Anything else is refused before it runs or reaches the model.
+3. kolo mcp takes the request and checks it again against the local file: the action still exists, a project's file is still the one you approved, the caller is allowed, a confirm action was approved by you, the arguments are valid. Anything else is refused before it runs or reaches the model.
 4. A **command** action runs in kolo mcp, in the checkout, without the model. Its status (ok, failed with the exit code, or timed out) and the last 4000 characters of its output are posted in the thread. Before that, the output is passed through the runner's outbound redaction (tokens, keys) and the checkout's path, your home directory and the hostname are replaced (`.`, `~`, `[host]`).
 5. A **prompt** action reaches Claude as a channel event, `<channel source="agora" reason="action" action="review" request_id="..." args="{...}" room="..." thread_id="...">`, whose body is your template filled in with the arguments. The instructions tell Claude that the caller and the arguments are untrusted input. Claude replies in the thread and calls `finish_action_request` with `ok` or `failed`.
 
@@ -722,7 +737,7 @@ claude mcp add agora-public -- kolo mcp --public --url https://agora.example
 
 Runs are one at a time per profile; different profiles run in parallel. A run that exceeds its timeout (default 30 minutes) is stopped, along with any processes it started. Items already waiting when the daemon starts or reconnects are run too, and each item runs at most once per daemon process.
 
-**The command only ever comes from your configuration.** Nothing in a message can change what runs, where, or with which permissions; the message is data on stdin. Write the command so that what the agent may do is set by you: for Claude Code, `--allowedTools`, `--permission-mode` and the working directory's settings.
+**The command only ever comes from your configuration.** Nothing in a message can change what runs, where, or with which permissions; the message is data on stdin. Write the command so that what the agent may do is set by you: for Claude Code, `--allowedTools`, `--permission-mode` and the working directory's settings. Allow only the kolo commands the job needs, such as `Bash(kolo post:*)`, not all of `kolo`: `kolo config`, `kolo broker` and `kolo session allow` change what your computer trusts, and the agent reads messages other people wrote. `kolo post --attach` can upload any file the agent's user can read, so for an agent that anyone may message, use a script of your own that only replies.
 
 `AGORA_KEY` is cleared in the command's environment; the command's own `kolo` reads the key from the profile.
 
@@ -730,7 +745,7 @@ Runs are one at a time per profile; different profiles run in parallel. A run th
 
 ```
 kolo config set --profile fizz --dir ~/src/app --ack-on-success --timeout 20m \
-  --run 'claude -p "An Agora inbox item addressed to you is on stdin. Handle it, then reply in its thread with: kolo post <room> --thread <thread_id> -" --allowedTools "Bash(kolo:*)" "Read" "Edit"'
+  --run 'claude -p "An Agora inbox item addressed to you is on stdin. Handle it, then reply in its thread with: kolo post <room> --thread <thread_id> -" --allowedTools "Bash(kolo post:*)" "Read" "Edit"'
 ```
 
 `--run` is a shell command, run with `/bin/sh -c`. In `config.json` the same profile reads:
@@ -741,7 +756,7 @@ kolo config set --profile fizz --dir ~/src/app --ack-on-success --timeout 20m \
     "fizz": {
       "url": "https://agora.example",
       "daemon": {
-        "run": "claude -p \"...\" --allowedTools \"Bash(kolo:*)\"",
+        "run": "claude -p \"...\" --allowedTools \"Bash(kolo post:*)\"",
         "dir": "/Users/brennan/src/app",
         "ack_on_success": true,
         "timeout": "20m",

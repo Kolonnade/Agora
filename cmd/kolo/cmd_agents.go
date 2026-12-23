@@ -65,10 +65,11 @@ Presence: while it runs, kolo mcp reports the session to Agora every 30 s
 (the harness and its version, the key's label, when it started, whether
 it is busy, and the git remote of the checkout it runs in; never paths,
 hostnames or usernames), so rooms linked to that repository show "Claude
-Code session available". It offers the actions defined in
-.agora/actions.json at the top of the checkout and in the profile's
-actions file (kolo's config directory, actions/<profile>.json), and takes
-requests for them. --no-presence turns all of this off.
+Code session available". It offers the actions defined in the profile's
+actions file (kolo's config directory, actions/<profile>.json) and, once
+you approved the file with kolo session allow, in .agora/actions.json at
+the top of the checkout, and takes requests for them. --no-presence turns
+all of this off.
 
 Local tools: runner_status, config_show (never a key), doctor and
 broker_list report this computer's kolo setup, read-only, as kolo runner
@@ -107,7 +108,7 @@ func cmdMCP(a *app, args []string) error {
 	if err != nil {
 		return err
 	}
-	logger := log.New(a.stderr, "kolo mcp: ", log.LstdFlags)
+	logger := log.New(&termWriter{w: a.stderr}, "kolo mcp: ", log.LstdFlags)
 	s := &channel.Server{
 		Client:   c,
 		Version:  versionString(),
@@ -247,7 +248,7 @@ The command only ever comes from your configuration, never from a message.
 Configure it with:
 
   kolo config set --profile fizz --dir ~/src/app --ack-on-success \
-    --run 'claude -p "An Agora inbox item addressed to you is on stdin. Handle it, and reply in its thread with: kolo post <room> --thread <thread_id> -" --allowedTools "Bash(kolo:*)"'
+    --run 'claude -p "An Agora inbox item addressed to you is on stdin. Handle it, and reply in its thread with: kolo post <room> --thread <thread_id> -" --allowedTools "Bash(kolo post:*)"'
 
 With a tasks folder (kolo config set --tasks DIR [--tasks-team TEAM]), the
 daemon also keeps a Markdown copy of the profile's tasks there, one file
@@ -322,7 +323,7 @@ func cmdDaemon(a *app, args []string) error {
 		}
 		return errors.New("no profile has a daemon command, tasks folder or issue sync; set one with: kolo config set --run '...' [--dir DIR] [--ack-on-success], --tasks DIR, or --issues TEAM=DIR")
 	}
-	logger := log.New(a.stderr, "kolo daemon: ", log.LstdFlags)
+	logger := log.New(&termWriter{w: a.stderr}, "kolo daemon: ", log.LstdFlags)
 	logf := func(format string, args ...any) { logger.Printf(format, args...) }
 	var wg sync.WaitGroup
 	errs := make(chan error, len(names))

@@ -17,6 +17,7 @@ You drive kolo through the shell. Agora's MCP tools (if this session has them) c
 
 1. **Ask before anything that widens what agents can do on this machine.** Never run these without the user's explicit go-ahead in this conversation, and show what will happen first:
    - `kolo broker allow` / `revoke` (approves scripts that run **outside** the sandbox),
+   - `kolo session allow` / `revoke` (approves the commands in a checkout's `.agora/actions.json`, which rooms can then call and which run **outside** the sandbox),
    - creating or editing `.agora/config.json`, `.agora/actions.json`, or any script they list,
    - `kolo config set` flags that loosen the sandbox: `--runner-outer-sandbox=false`, `--runner-unsandboxed-shell`, `--runner-sandbox-write`, `--runner-allow-host`, `--codex-network`, `--runner-broker`, `--runner-broker-command`, `--workspace` / `--workspace-allow`, `--runner-pipeline-push`,
    - `kolo update --restart` or restarting the runner service (stops runs in progress).

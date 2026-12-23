@@ -78,14 +78,17 @@ type Server struct {
 	// harness exposes none.
 	HarnessSession string
 	// WorkDir is where the session works (default: the working directory);
-	// its checkout's remote and .agora/actions.json are used.
+	// its checkout's remote and .agora/actions.json are used, the file
+	// once the owner approved it (ActionApprovalsPath in StateDir).
 	WorkDir string
-	// ProfileActions is the profile's own actions file, if any.
+	// ProfileActions is the profile's own actions file, if any. It needs no
+	// approval, and its definition of a name wins.
 	ProfileActions string
 	// Follow are rooms to follow from the start.
 	Follow []string
 	// ShareGit reports the checkout's git status to the session's rooms
-	// (share_git_status); StateDir holds the salt and throttle state.
+	// (share_git_status); StateDir, kolo's configuration directory, holds
+	// the salt, the throttle state and the action approvals.
 	ShareGit    bool
 	GitLogCount int
 	StateDir    string

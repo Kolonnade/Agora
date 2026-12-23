@@ -118,17 +118,6 @@ func inviteNames(in []string) ([]string, error) {
 	return out, nil
 }
 
-// printable replaces control characters, which could break a table or drive
-// the terminal.
-func printable(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r < ' ' || (r >= 0x7f && r < 0xa0) {
-			return ' '
-		}
-		return r
-	}, s)
-}
-
 func cmdInvite(a *app, args []string) error {
 	f := newFlags("invite")
 	room := f.String("room", "", "a room you own that they also join")
@@ -194,7 +183,7 @@ func cmdInvite(a *app, args []string) error {
 		a.printf("Each link lets one person create an account, until %s. Send each person their own.\n\n", list[0].ExpiresAt.Local().Format("2 January 2006, 15:04"))
 		tw := tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
 		for _, m := range list {
-			fmt.Fprintf(tw, "%s\t%s\n", m.Name, m.URL)
+			fmt.Fprintf(tw, "%s\t%s\n", printable(m.Name), printable(m.URL))
 		}
 		if err := tw.Flush(); err != nil {
 			return err
@@ -269,7 +258,7 @@ func cmdInvites(a *app, args []string) error {
 		if len(id) > 8 {
 			id = id[:8]
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", id, printable(i.Note), i.Room, i.state(now), i.ExpiresAt.Local().Format("2006-01-02 15:04"))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", printable(id), printable(i.Note), printable(i.Room), i.state(now), i.ExpiresAt.Local().Format("2006-01-02 15:04"))
 	}
 	return tw.Flush()
 }

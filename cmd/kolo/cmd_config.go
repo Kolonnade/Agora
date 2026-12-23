@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -34,6 +35,24 @@ func parseWorkspaceFor(kv, home string) (string, string, error) {
 	return h, dir, nil
 }
 
+// sameServer reports whether two server URLs have the same scheme, host
+// and port, so a key for one may go to the other.
+func sameServer(a, b string) bool {
+	origin := func(s string) string {
+		u, err := url.Parse(s)
+		if err != nil || u.Host == "" {
+			return ""
+		}
+		port := u.Port()
+		if port == "" {
+			port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
+		}
+		return u.Scheme + "://" + strings.ToLower(u.Hostname()) + ":" + port
+	}
+	oa := origin(a)
+	return oa != "" && oa == origin(b)
+}
+
 const helpConfig = `usage:
   kolo config set [--profile name] [--url URL] [--key KEY | --key -] [--default]
                   [--run CMD] [--dir DIR] [--ack-on-success[=false]] [--timeout 30m] [--no-daemon]
@@ -52,7 +71,8 @@ set stores a profile. --key - reads the key from stdin (keeps it out of your
 shell history). The key goes to the macOS Keychain (service "kolo", account
 = profile) on macOS and to a 0600 file under ~/.config/kolo elsewhere
 (KOLO_KEYSTORE=file|keychain overrides). After storing, set checks the key
-with GET /api/v1/me unless --no-verify.
+with GET /api/v1/me unless --no-verify. A profile's key belongs to its
+server: --url with another scheme, host or port needs that server's --key.
 
 --run, --dir, --ack-on-success and --timeout configure kolo daemon for the
 profile: --run is a shell command run (via /bin/sh -c) for each inbox item,
@@ -135,7 +155,7 @@ func (a *app) profileName(f *flags, file *config.File) string {
 
 func configSet(a *app, args []string) error {
 	f := newFlags("config set")
-	url := f.String("url", "", "server URL")
+	serverURL := f.String("url", "", "server URL")
 	key := f.String("key", "", "API key, or - to read it from stdin")
 	makeDefault := f.Bool("default", false, "make this the default profile")
 	run := f.String("run", "", "daemon command")
@@ -206,19 +226,20 @@ func configSet(a *app, args []string) error {
 	if p == nil {
 		p = &config.Profile{}
 	}
+	var oldURL string
 	if set["url"] {
-		u, err := config.NormalizeURL(*url)
+		u, err := config.NormalizeURL(*serverURL)
 		if err != nil {
 			return err
 		}
-		p.URL = u
+		oldURL, p.URL = p.URL, u
 	}
 	var newKey string
 	if set["key"] {
 		newKey = strings.TrimSpace(*key)
 		if newKey == "-" {
 			if fi, ok := a.stdin.(*os.File); ok && isTerminal(fi) {
-				fmt.Fprint(a.stderr, "Paste the API key and press Return: ")
+				a.errf("%s", "Paste the API key and press Return: ")
 			}
 			line, err := bufio.NewReader(a.stdin).ReadString('\n')
 			if err != nil && line == "" {
@@ -228,6 +249,21 @@ func configSet(a *app, args []string) error {
 		}
 		if err := config.ValidKey(newKey); err != nil {
 			return err
+		}
+	}
+	if set["url"] && newKey == "" && !sameServer(oldURL, p.URL) {
+		// The check below, and every command after it, would send the
+		// stored key to the new server (0231).
+		k, err := st.Keys.Get(name)
+		if err != nil && !errors.Is(err, secrets.ErrNotFound) {
+			return fmt.Errorf("the URL is another server and the stored key can't be read (%w): give the new server's key too, with --key -", err)
+		}
+		if k != "" {
+			was := "no server on record"
+			if oldURL != "" {
+				was = oldURL
+			}
+			return usagef("profile %q has a key for another server (%s); it is not sent to %s. Give that server's key too: --url %s --key -", name, was, p.URL, p.URL)
 		}
 	}
 	if *noDaemon {
@@ -434,7 +470,7 @@ func configSet(a *app, args []string) error {
 	defer cancel()
 	me, _, err := client.New(r.URL, r.Key).Whoami(ctx)
 	if err != nil {
-		fmt.Fprintf(a.stderr, "kolo: warning: could not verify the key: %v\n", err)
+		a.errf("kolo: warning: could not verify the key: %v\n", err)
 		return nil
 	}
 	describeMe(a, me)

@@ -42,7 +42,7 @@ func runnerParent(a *app, f *flags, o *runnerOpts) error {
 		os.Remove(path + ".lock")
 		unlock()
 	}()
-	logger := log.New(a.stderr, "kolo runner: ", log.LstdFlags)
+	logger := log.New(&termWriter{w: a.stderr}, "kolo runner: ", log.LstdFlags)
 	argv := a.argv
 	if argv == nil {
 		argv = os.Args[1:]
