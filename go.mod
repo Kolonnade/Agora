@@ -3,12 +3,12 @@ module github.com/Kolonnade/Agora
 go 1.26.0
 
 require (
-	github.com/Kolonnade/Kampanile v0.0.0-20261222043401-2a1cab20b587
-	github.com/Kolonnade/Karyatid v0.1.1-0.20261223083915-6ee79bab8f38
+	github.com/Kolonnade/Kampanile v0.0.0-20261223220129-625226360979
+	github.com/Kolonnade/Karyatid v0.1.1-0.20261223221450-ad6fc8697dd0
 	github.com/Kolonnade/Klimax v0.1.0
-	github.com/Kolonnade/Krepis v0.1.0
-	github.com/Kolonnade/Poikile v0.0.0-20261120080848-c6d80696a6ba
-	github.com/Kolonnade/Portiko v0.0.0-20261222225433-d5d4ae5a8ac3
+	github.com/Kolonnade/Krepis v0.1.1-0.20261223220142-5a46b8cbdb10
+	github.com/Kolonnade/Poikile v0.2.1-0.20261223220128-d7da1b15e963
+	github.com/Kolonnade/Portiko v0.0.0-20261223221909-f6f5fdbf2bc9
 	github.com/aws/aws-sdk-go-v2 v1.48.0
 	github.com/aws/aws-sdk-go-v2/config v1.33.21
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.3
@@ -43,7 +43,7 @@ require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.3 // indirect
 	github.com/go-chi/chi/v5 v5.3.2 // indirect
-	github.com/go-jose/go-jose/v4 v4.1.5 // indirect
+	github.com/go-jose/go-jose/v4 v4.1.6 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-viper/mapstructure/v2 v2.5.0 // indirect
