@@ -595,9 +595,6 @@ func TestDoctorFullAccessWarnings(t *testing.T) {
 // TestDoctorBelfry (0196): with live runtimes on, doctor says when Belfry
 // isn't running; with them off, or --belfry off, it doesn't look.
 func TestDoctorBelfry(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("Belfry is a Mac app")
-	}
 	x := newDoctorFixture(t)
 	flags := map[string][]string{"pipeline": {"true"}}
 	doctorEnv.parents = func() ([]runner.ParentStatus, error) {
@@ -617,6 +614,12 @@ func TestDoctorBelfry(t *testing.T) {
 		t.Errorf("live runtimes off: no belfry finding wanted: %+v", fs)
 	}
 	flags["live-runtimes"] = []string{"true"}
+	if runtime.GOOS != "darwin" { // no warning unless a socket is named (0210)
+		if _, fs := x.run(t); find(fs, "belfry", statusWarn) != nil {
+			t.Errorf("a Linux computer without Belfry was warned: %+v", fs)
+		}
+		flags["belfry-socket"] = []string{"/tmp/none.sock"}
+	}
 	_, fs := x.run(t)
 	if w := find(fs, "belfry", statusWarn); w == nil || !strings.Contains(w.Message, "Belfry not running") || !strings.Contains(w.Message, "runner's children") {
 		t.Errorf("Belfry down: %+v", fs)

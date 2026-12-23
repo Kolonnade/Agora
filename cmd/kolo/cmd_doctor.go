@@ -451,7 +451,7 @@ func (d *doctorRun) checkRunner(f *flags) []runner.ParentStatus {
 }
 
 // checkBelfry warns when the runner has live runtimes on, with Belfry
-// terminals (--belfry auto, the default, on a Mac), and Belfry isn't
+// terminals (--belfry auto, the default), and Belfry isn't
 // running (0196): its live processes then run as the runner's children,
 // without watch links, until Belfry is back.
 func (d *doctorRun) checkBelfry(subj string, flags map[string][]string) {
@@ -461,12 +461,15 @@ func (d *doctorRun) checkBelfry(subj string, flags map[string][]string) {
 		}
 		return ""
 	}
-	if on("live-runtimes") != "true" || on("belfry") == "off" || runtime.GOOS != "darwin" {
+	if on("live-runtimes") != "true" || on("belfry") == "off" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(d.ctx, doctorEnv.timeout)
 	defer cancel()
 	if err := doctorEnv.belfry(ctx, on("belfry-socket")); err != nil {
+		if runtime.GOOS != "darwin" && on("belfry-socket") == "" {
+			return // most Linux computers have no Belfry
+		}
 		d.add("belfry", subj, statusWarn, "Belfry not running ("+err.Error()+"): live runtimes run as the runner's children, without Belfry terminals or watch links",
 			"open Belfry; the next live process uses it again", false)
 		return

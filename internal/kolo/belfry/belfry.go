@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -90,6 +91,12 @@ func Candidates() []string {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return out
+	}
+	if runtime.GOOS != "darwin" {
+		dir := filepath.Join(home, ".local", "share", "belfry", "instances")
+		return append(out,
+			filepath.Join(dir, "prod", "data", "run", "belfry.sock"),
+			filepath.Join(dir, "beta", "data", "run", "belfry.sock"))
 	}
 	sup := filepath.Join(home, "Library", "Application Support")
 	out = append(out,
