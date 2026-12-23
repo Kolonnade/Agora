@@ -279,6 +279,35 @@ func TestMCPSetupCodexAndOpenCode(t *testing.T) {
 	if !slices.Equal(kinds, []string{"opencode:work"}) {
 		t.Fatalf("registrations %+v", regs)
 	}
+
+	// OpenCode 2 keeps its servers in mcp.servers (0216): Agora is found
+	// there, and changed there, not registered a second time.
+	const old = `{"mcp":{"timeout":5,"servers":{"other":{"type":"local","command":["x"]},"agora":{"type":"local","command":["kolo","mcp","--profile","old"]}}}}`
+	if err := os.WriteFile(cfg, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	regs = findMCPRegistrations(home, home, "")
+	if len(regs) != 2 || regs[0].Name != "agora" || regs[1].Name != "other" {
+		t.Fatalf("OpenCode 2's registrations %+v", regs)
+	}
+	if ok, prof := regs[0].Kolo(); !ok || prof != "old" {
+		t.Errorf("OpenCode 2's registration %+v", regs[0])
+	}
+	if err := writeOpenCodeMCP(cfg, []string{"kolo", "mcp", "--profile", "work"}); err != nil {
+		t.Fatal(err)
+	}
+	var doc2 struct {
+		MCP struct {
+			Agora   any
+			Timeout int
+			Servers map[string]struct{ Command []string }
+		}
+	}
+	b, _ = os.ReadFile(cfg)
+	if err := json.Unmarshal(b, &doc2); err != nil || doc2.MCP.Agora != nil || doc2.MCP.Timeout != 5 || len(doc2.MCP.Servers) != 2 ||
+		!slices.Contains(doc2.MCP.Servers["agora"].Command, "work") {
+		t.Errorf("%v in %s", err, b)
+	}
 }
 
 // A server from before kolo mcp setup hands out a runner key: it is not

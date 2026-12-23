@@ -377,7 +377,13 @@ func writeOpenCodeMCP(path string, command []string) error {
 	if servers == nil {
 		servers = map[string]any{}
 	}
-	servers["agora"] = map[string]any{"type": "local", "command": command, "enabled": true}
+	if v2 := openCodeServers(servers); v2["agora"] != nil {
+		// OpenCode 2's own place, where its mcp add puts it.
+		v2["agora"] = map[string]any{"type": "local", "command": command}
+		delete(servers, "agora")
+	} else { // 1.x's place, which 2.x reads too
+		servers["agora"] = map[string]any{"type": "local", "command": command, "enabled": true}
+	}
 	doc["mcp"] = servers
 	b, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
@@ -387,6 +393,16 @@ func writeOpenCodeMCP(path string, command []string) error {
 		return err
 	}
 	return os.WriteFile(path, append(b, '\n'), 0o644)
+}
+
+// openCodeServers is mcp.servers, where OpenCode 2 keeps its MCP servers
+// (nil without it). In 1.x's form it could be a server named "servers".
+func openCodeServers(mcp map[string]any) map[string]any {
+	v2, _ := mcp["servers"].(map[string]any)
+	if _, isServer := v2["type"].(string); isServer {
+		return nil
+	}
+	return v2
 }
 
 func mustJSON(v any) string {
@@ -500,9 +516,6 @@ func findMCPRegistrations(home, wd, top string) []mcpRegistration {
 			add("codex", "user", path, codexServers(string(b)))
 		}
 	}
-	type ocServer struct {
-		Command []any `json:"command"`
-	}
 	for _, x := range []struct{ scope, path string }{
 		{"user", filepath.Join(home, ".config", "opencode", "opencode.json")},
 		{"project", filepath.Join(top, "opencode.json")},
@@ -511,13 +524,20 @@ func findMCPRegistrations(home, wd, top string) []mcpRegistration {
 			continue
 		}
 		var oc struct {
-			MCP map[string]ocServer `json:"mcp"`
+			MCP map[string]any `json:"mcp"`
 		}
 		if readJSON(x.path, &oc) {
 			ss := map[string]mcpEntry{}
-			for n, s := range oc.MCP {
-				ss[n] = mcpEntry{Command: s.Command}
+			read := func(servers map[string]any) {
+				for n, s := range servers {
+					if s, ok := s.(map[string]any); ok && s["type"] != nil {
+						command, _ := s["command"].([]any)
+						ss[n] = mcpEntry{Command: command}
+					}
+				}
 			}
+			read(oc.MCP)
+			read(openCodeServers(oc.MCP)) // OpenCode 2
 			add("opencode", x.scope, x.path, ss)
 		}
 	}
