@@ -72,6 +72,7 @@ type mockService struct {
 	reply func(n int, r *http.Request) (int, http.Header)
 	// during runs once, inside a request, after the push was claimed.
 	during func()
+	stuck  bool // TestPushStuckDevice's first request came
 }
 
 func newMock(t *testing.T) *mockService {
@@ -756,5 +757,48 @@ func TestPushTwoPollers(t *testing.T) {
 		if n != 1 {
 			t.Fatalf("%s pushed %d times", ep, n)
 		}
+	}
+}
+
+// A device that never answers holds up its owner's pushes and nobody else's.
+func TestPushStuckDevice(t *testing.T) {
+	ctx := context.Background()
+	e := tu.NewEnv(t, tu.Options{})
+	clk := withClock(e)
+	mock := newMock(t)
+	svc, _ := service(t, e, mock)
+	alex := e.Member("alex")
+	people := []store.Member{e.Member("blake"), e.Member("casey"), e.Member("dana")}
+	rm := e.Room(alex, "Studio", people...)
+	for _, p := range people {
+		mock.subscribe(t, e, p, "fcm.googleapis.com", "")
+		e.As(alex).Post(rm.Slug, "@"+p.Handle+" ping")
+	}
+	release, answered := make(chan struct{}), make(chan struct{}, len(people))
+	mock.reply = func(n int, _ *http.Request) (int, http.Header) {
+		mock.mu.Lock()
+		first := !mock.stuck
+		mock.stuck = true
+		mock.mu.Unlock()
+		if first {
+			<-release
+		} else {
+			answered <- struct{}{}
+		}
+		return http.StatusCreated, http.Header{}
+	}
+	clk.add(2 * time.Minute)
+	done := make(chan int, 1)
+	go func() { done <- svc.RunOnce(ctx) }()
+	for range len(people) - 1 {
+		select {
+		case <-answered:
+		case <-time.After(10 * time.Second):
+			t.Error("the others wait for the stuck device")
+		}
+	}
+	close(release)
+	if n := <-done; n != len(people) {
+		t.Errorf("%d people, want %d", n, len(people))
 	}
 }

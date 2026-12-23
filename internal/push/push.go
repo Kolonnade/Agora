@@ -9,8 +9,10 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/store"
@@ -77,20 +79,40 @@ func (s *Service) RunOnce(ctx context.Context) int {
 			s.log().Error("push: claim due", "err", err)
 			return sent
 		}
+		// Several people at a time, each with a limit: one person's device
+		// that never answers must not hold up everybody's notifications.
+		var wg sync.WaitGroup
+		slots := make(chan struct{}, kampanile.Workers)
 		for _, b := range batches {
 			p := BuildPayload(b, s.BaseURL)
 			body, err := json.Marshal(p)
 			if err != nil {
 				continue
 			}
-			for _, sub := range b.Subscriptions {
-				s.Send(ctx, sub, body)
-			}
+			slots <- struct{}{}
+			wg.Go(func() {
+				defer func() { <-slots }()
+				s.sendAll(ctx, b.Subscriptions, body)
+			})
 			sent++
 		}
+		wg.Wait()
 		if len(batches) < 50 {
 			return sent
 		}
+	}
+}
+
+// sendAll sends body to one person's devices, within PersonTimeout.
+func (s *Service) sendAll(ctx context.Context, subs []store.PushSubscription, body []byte) {
+	ctx, cancel := context.WithTimeout(ctx, kampanile.PersonTimeout)
+	defer cancel()
+	for _, sub := range subs {
+		if ctx.Err() != nil {
+			s.log().Warn("push: out of time for this person's other devices", "member", sub.MemberID)
+			return
+		}
+		s.Send(ctx, sub, body)
 	}
 }
 
@@ -105,12 +127,8 @@ func (s *Service) Cleared(ctx context.Context, memberID string) {
 		return
 	}
 	body := kampanile.ClearPayload(Tag(memberID))
-	for _, sub := range subs {
-		if subscription(sub).Apple() {
-			continue
-		}
-		s.Send(ctx, sub, body)
-	}
+	subs = slices.DeleteFunc(subs, func(sub store.PushSubscription) bool { return subscription(sub).Apple() })
+	s.sendAll(ctx, subs, body)
 }
 
 // Send sends one encrypted push to one subscription. Success records
