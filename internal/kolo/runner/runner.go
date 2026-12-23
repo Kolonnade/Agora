@@ -2611,6 +2611,11 @@ func (r *Runner) jail(rt string, ws *Workspace, stateDir, codexHome string) *con
 		Shared: true, Deny: ws.Deny, Allow: ws.Allow, Environ: r.environ()}).Jail()
 	j.RO = append(j.RO, r.SandboxRead...)
 	j.RW = append(j.RW, r.SandboxWrite...)
+	if r.GrantsPath != "" {
+		// kolo's configuration folder, wherever XDG_CONFIG_HOME puts it:
+		// keys, grants and approvals.
+		j.Hide = append(j.Hide, filepath.Dir(r.GrantsPath))
+	}
 	return j
 }
 

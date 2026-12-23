@@ -289,9 +289,13 @@ func restartAgora(path string, out io.Writer) error {
 		c = exec.Command("systemctl", "restart", "agora")
 		check = exec.Command("systemctl", "is-active", "--quiet", "agora")
 	case runtime.GOOS == "darwin":
-		job := "gui/" + strconv.Itoa(os.Getuid()) + "/com.example.agora"
-		if exec.Command("launchctl", "print", job).Run() == nil {
-			c = exec.Command("launchctl", "kickstart", "-k", job)
+		// setup.sh's service, or the one of the older guide.
+		for _, label := range []string{"dev.kolonnade.agora", "com.example.agora"} {
+			job := "gui/" + strconv.Itoa(os.Getuid()) + "/" + label
+			if exec.Command("launchctl", "print", job).Run() == nil {
+				c = exec.Command("launchctl", "kickstart", "-k", job)
+				break
+			}
 		}
 	}
 	if c == nil {
