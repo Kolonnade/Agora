@@ -64,6 +64,8 @@ Only if the data itself is damaged, restore the copy from `~/agora-backups`, as 
 ### Next release
 
 - **Approve your projects' session actions.** If you use `kolo mcp` in a checkout with `.agora/actions.json`, its actions are off after `kolo update` until you read the file and run `kolo session allow` in that checkout, once for each checkout and again after each change. `kolo doctor` lists the files that wait for this. Actions in your profile's own file keep working, and now win over a project's action of the same name.
+- **Narrow your `kolo daemon` command.** The old example allowed the agent it starts every kolo command: `--allowedTools "Bash(kolo:*)"`. If you copied it, save the command again with `kolo config set --run` and `Bash(kolo post:*)` instead.
+- `kolo config set --url` with another server now asks for that server's key as well. Scripts that move a profile to another server need `--key`.
 
 ### 1.0.0
 

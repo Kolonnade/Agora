@@ -624,7 +624,7 @@ func (d *doctorRun) checkProfiles(f *flags, parents []runner.ParentStatus) {
 			continue
 		}
 		if r.URL == "" {
-			d.add("profile", n, statusFail, "no server URL", "kolo config set --profile "+n+" --url <server URL>", false)
+			d.add("profile", n, statusFail, "no server URL", "kolo config set --profile "+n+" --url <server URL> --key -", false)
 			continue
 		}
 		if r.Key == "" {
@@ -653,7 +653,7 @@ func (d *doctorRun) checkProfiles(f *flags, parents []runner.ParentStatus) {
 				d.add("key", n, statusFail, "the server refuses the key (revoked, expired or mistyped): "+err.Error(),
 					"make a new key on "+r.URL+" (Settings → Keys), then kolo config set --profile "+n+" --key -", false)
 			} else {
-				d.add("server", n, statusFail, r.URL+" is not reachable: "+err.Error(), "check the URL (kolo config show) and the network; kolo config set --profile "+n+" --url <server URL>", false)
+				d.add("server", n, statusFail, r.URL+" is not reachable: "+err.Error(), "check the URL (kolo config show) and the network; kolo config set --profile "+n+" --url <server URL> --key -", false)
 			}
 			continue
 		}

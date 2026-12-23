@@ -248,7 +248,7 @@ The command only ever comes from your configuration, never from a message.
 Configure it with:
 
   kolo config set --profile fizz --dir ~/src/app --ack-on-success \
-    --run 'claude -p "An Agora inbox item addressed to you is on stdin. Handle it, and reply in its thread with: kolo post <room> --thread <thread_id> -" --allowedTools "Bash(kolo:*)"'
+    --run 'claude -p "An Agora inbox item addressed to you is on stdin. Handle it, and reply in its thread with: kolo post <room> --thread <thread_id> -" --allowedTools "Bash(kolo post:*)"'
 
 With a tasks folder (kolo config set --tasks DIR [--tasks-team TEAM]), the
 daemon also keeps a Markdown copy of the profile's tasks there, one file
