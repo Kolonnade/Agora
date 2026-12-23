@@ -195,7 +195,7 @@ type Runner struct {
 	OpenRouterURL string
 	OpenCodeAuth  string
 	// OpenCodePlugins lets OpenCode runs load the owner's OpenCode plugins
-	// (--opencode-plugins); without it they start with OPENCODE_PURE (0186).
+	// (--opencode-plugins); without it they load none (0186).
 	OpenCodePlugins bool
 	ImageTimeout    time.Duration
 	ImageMaxBytes   int64
@@ -1628,6 +1628,19 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		}
 		resumed, freshWhy = false, FreshLeadWake
 	}
+	ocMajor := sess.OpenCode
+	if rt == cli.OpenCode {
+		if v, err := runtime.OpenCodeVersion(bin, r.Environ); err == nil { // else the run says why
+			ocMajor = openCodeMajor(v)
+		}
+	}
+	if resumed && sess.OpenCode != ocMajor {
+		// OpenCode 2 would answer in an empty session with the old one's id,
+		// and the prompt holds only what is new since then (0215).
+		r.logf("run %s: OpenCode's major version changed since the last session; starting a new one", short(run.ID))
+		_ = r.state.Forget(agentKey, roomKey)
+		resumed, freshWhy = false, FreshOpenCode
+	}
 	if resumed && sess.Fingerprint != fp {
 		r.logf("run %s: instructions, rules or requester changed since the last session; starting a new one", short(run.ID))
 		_ = r.state.Forget(agentKey, roomKey)
@@ -1921,7 +1934,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	// for whoever looks at the folder before the next run.
 	r.syncTasks(ctx, run, work)
 	if res.SessionID != "" {
-		next := Session{Runtime: rt, SessionID: res.SessionID, LastSeq: maxSeq, Fingerprint: fp, Profile: run.Agent.ActiveProfileID, Turns: 1,
+		next := Session{Runtime: rt, OpenCode: ocMajor, SessionID: res.SessionID, LastSeq: maxSeq, Fingerprint: fp, Profile: run.Agent.ActiveProfileID, Turns: 1,
 			Chars: len(prompt.System) + len(prompt.User) + len(res.Text)}
 		if resumed {
 			next.Turns, next.Chars, next.Seen = sess.Turns+1, sess.Chars+len(prompt.User)+len(res.Text), sess.Seen
@@ -2768,6 +2781,16 @@ func addSeen(seen []string, run *Run) []string {
 // (or from servers without them) carry none and are kept.
 func profileSwitched(s Session, run *Run) bool {
 	return s.Profile != "" && run.Agent.ActiveProfileID != "" && s.Profile != run.Agent.ActiveProfileID
+}
+
+// openCodeMajor is OpenCode version v as Session.OpenCode has it: the major
+// version from 2 on, else 0.
+func openCodeMajor(v string) int {
+	major, _, _ := strings.Cut(v, ".")
+	if n, _ := strconv.Atoi(major); n > 1 {
+		return n
+	}
+	return 0
 }
 
 // sessionFingerprint hashes what a session's behaviour depends on:

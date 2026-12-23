@@ -16,6 +16,9 @@ import (
 type Session struct {
 	Runtime   string `json:"runtime"`
 	SessionID string `json:"session_id"`
+	// OpenCode is the major version of the OpenCode that made the session,
+	// from 2 on (0215). 0: 1.x, or another runtime.
+	OpenCode int `json:"opencode,omitempty"`
 	// LastSeq is the newest message seq the session has seen.
 	LastSeq   int64     `json:"last_seq,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`

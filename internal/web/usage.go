@@ -85,6 +85,7 @@ var freshText = map[string]string{
 	"no_session": "no saved session", "instructions_changed": "instructions or rules changed", "profile_switched": "profile switched",
 	"session_full": "the saved session was full", "resume_failed": "resuming failed",
 	"untrusted_new_task": "a new task, and the queue's session held third-party content",
+	"opencode_upgraded":  "OpenCode was upgraded, and the new version doesn't have the old one's sessions",
 	"lead_wake":          "a lead's wake: always fresh, with the team's board",
 }
 

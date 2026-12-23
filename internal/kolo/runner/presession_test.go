@@ -64,3 +64,59 @@ func TestSessionsFromBefore0201Resume(t *testing.T) {
 		}
 	}
 }
+
+// OpenCode 2 doesn't have the sessions of 1.x, and answers in an empty one
+// without a word (0215): after an upgrade the next run starts a new session,
+// so its prompt has the conversation again, and the run after that resumes.
+func TestOpenCodeUpgradeStartsNewSession(t *testing.T) {
+	for _, live := range []bool{false, true} {
+		s := newSetup(t, "opencode", `echo '{"type":"text","sessionID":"sess-2","part":{"messageID":"m","text":"ok"}}'`)
+		exe := s.r.Detector.Bins["opencode"]
+		b, err := os.ReadFile(exe)
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(exe, []byte(strings.Replace(strings.Replace(string(b), "echo 1.0.0", "echo opencode v2.6.7", 1), "models) exit;;", "models|auth) exit;;", 1)), 0o755)
+		task := func() *Run {
+			run := sampleRun()
+			run.Agent.Runtime, run.Agent.Access = "opencode", "workspace"
+			run.Agent.Owner = Person{ID: "u1", Handle: "alex"}
+			run.Trigger.Author = client.Author{ID: "u1", Handle: "alex"}
+			if live {
+				liveTask(run)
+			}
+			return run
+		}
+		hosts := &specHosts{}
+		if live {
+			s.r.LiveRuntimes, s.r.Live = true, hosts
+		}
+		UseState(s.r, filepath.Join(s.dir, "state.json"))
+		run := task()
+		if err := s.r.state.Put("ag1", run.sessionScope(), Session{Runtime: "opencode", SessionID: "sess-1", LastSeq: 12, Seen: []string{"m-root", "m-2"}, Turns: 1, Fingerprint: sessionFingerprint(run)}); err != nil {
+			t.Fatal(err)
+		}
+		_, err = s.r.Execute(context.Background(), run)
+		if live {
+			if id := hosts.first(t).ResumeID; id != "" {
+				t.Errorf("live: resumes %q (%v)", id, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if args, _ := os.ReadFile(s.argsF); strings.Contains(string(args), "sess-1") {
+			t.Errorf("the 1.x session went to OpenCode 2: %.300q", args)
+		}
+		if u := run.usage; u == nil || !u.Fresh || u.FreshReason != FreshOpenCode {
+			t.Errorf("usage %+v", u)
+		}
+		if _, err := s.r.Execute(context.Background(), task()); err != nil {
+			t.Fatal(err)
+		}
+		if args, _ := os.ReadFile(s.argsF); !strings.Contains(string(args), "-s\nsess-2\n") {
+			t.Errorf("the 2.x session isn't resumed: %.300q", args)
+		}
+	}
+}

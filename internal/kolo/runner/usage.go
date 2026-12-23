@@ -20,6 +20,9 @@ const (
 	// FreshLeadWake: a lead's queue wake, which always starts fresh with
 	// the board (0177).
 	FreshLeadWake = "lead_wake"
+	// FreshOpenCode: the session is another major version's of OpenCode,
+	// which this one doesn't have (0215).
+	FreshOpenCode = "opencode_upgraded"
 )
 
 // PromptParts sizes the parts of the prompt kolo built for a run, in
