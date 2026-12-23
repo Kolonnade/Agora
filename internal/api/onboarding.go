@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/Kolonnade/Agora/internal/authz"
@@ -198,7 +199,8 @@ func (a *API) createSetupAgent(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, "setup_agent_exists", "you already have a setup agent, @"+*o.SetupAgent)
 		return
 	}
-	rt, model, effort := a.setupRuntime(ctx, p.MemberID, in.Runtime)
+	ch := SetupChoiceFor(ctx, a.st, p.MemberID, in.Runtime)
+	rt, model, effort := ch.Runtime, ch.Model, ch.Effort
 	if in.Runtime != "" {
 		if _, ok := runtimeByID(in.Runtime); !ok {
 			bad(w, "runtime is claude, codex or opencode")
@@ -288,38 +290,97 @@ func setupHandles(owner string) []string {
 	return valid
 }
 
-// setupRuntime picks the setup agent's runtime: the one asked for, else
-// the first of claude, codex and opencode the person's runners report
-// (online ones first), else claude.
-func (a *API) setupRuntime(ctx context.Context, person, want string) (rt, model, effort string) {
-	pick := func(id string) (string, string, string) {
+// FreeModel is a free OpenCode model that works without any sign-in.
+type FreeModel struct {
+	ID, Name string
+	// Keeps: its provider may keep what it is sent for a while. None of
+	// them trains on it.
+	Keeps bool
+}
+
+// freeModels are the free OpenCode models the setup agent may use, most
+// preferred first (0212). Only ones whose terms say they don't train on
+// people's data belong here: https://opencode.ai/docs/zen. They come and go,
+// so check the list at each release.
+var freeModels = []FreeModel{
+	{ID: "opencode/deepseek-v4.1-flash-free", Name: "DeepSeek V4.1 Flash"},
+	{ID: "opencode/hy4-flash-free", Name: "Hy4 Flash"},
+	{ID: "opencode/muse-ember-1.1-free", Name: "Muse Ember 1.1", Keeps: true},
+	{ID: "opencode/subq-savant-1.4-free", Name: "SubQ Savant 1.4", Keeps: true},
+}
+
+// SetupChoice is what a person's setup agent runs on.
+type SetupChoice struct {
+	Runtime, Model, Effort string
+	// Found: one of their runners reported the runtime.
+	Found bool
+	// Free is set when Model is a free model chosen for them.
+	Free *FreeModel
+	// Trains: OpenCode has no provider set up and none of freeModels, so
+	// its own default runs, which may train on what people write.
+	Trains bool
+}
+
+// SetupChoiceFor picks the setup agent's runtime and model: the runtime
+// asked for, else the first of claude, codex and opencode the person's
+// runners report (online ones first), else claude. On OpenCode without a
+// provider of the person's own it is a free model (0212).
+func SetupChoiceFor(ctx context.Context, st *store.Store, person, want string) SetupChoice {
+	runners, err := st.Runners(ctx, person)
+	if err != nil {
+		runners = nil
+	}
+	for _, online := range []bool{true, false} {
 		for _, d := range setupAgentDefaults {
-			if d.Runtime == id {
-				return d.Runtime, d.Model, d.Effort
+			if want != "" && d.Runtime != want {
+				continue
 			}
-		}
-		return id, "", ""
-	}
-	if want != "" {
-		return pick(want)
-	}
-	runners, err := a.st.Runners(ctx, person)
-	if err == nil {
-		for _, online := range []bool{true, false} {
-			for _, d := range setupAgentDefaults {
-				for _, u := range runners {
-					if u.Online != online {
-						continue
-					}
-					var rep map[string]json.RawMessage
-					if json.Unmarshal(u.Runtimes, &rep) == nil {
-						if _, ok := rep[d.Runtime]; ok {
-							return pick(d.Runtime)
+			for _, u := range runners {
+				if u.Online != online {
+					continue
+				}
+				var rep map[string]struct {
+					Models []string `json:"models"`
+				}
+				if json.Unmarshal(u.Runtimes, &rep) != nil {
+					continue
+				}
+				r, ok := rep[d.Runtime]
+				if !ok {
+					continue
+				}
+				c := SetupChoice{Runtime: d.Runtime, Model: d.Model, Effort: d.Effort, Found: true}
+				if d.Runtime == "opencode" && onlyFreeModels(r.Models) {
+					c.Trains = true
+					for _, f := range freeModels {
+						if slices.Contains(r.Models, f.ID) {
+							c.Model, c.Free, c.Trains = f.ID, &f, false
+							break
 						}
 					}
 				}
+				return c
 			}
 		}
 	}
-	return pick("claude")
+	if want == "" {
+		want = "claude"
+	}
+	for _, d := range setupAgentDefaults {
+		if d.Runtime == want {
+			return SetupChoice{Runtime: d.Runtime, Model: d.Model, Effort: d.Effort}
+		}
+	}
+	return SetupChoice{Runtime: want}
+}
+
+// onlyFreeModels reports whether an OpenCode's models are only those it
+// offers without a sign-in: its owner has set up no provider.
+func onlyFreeModels(models []string) bool {
+	for _, m := range models {
+		if m != "opencode/big-pickle" && !(strings.HasPrefix(m, "opencode/") && strings.HasSuffix(m, "-free")) {
+			return false
+		}
+	}
+	return len(models) > 0
 }

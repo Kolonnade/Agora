@@ -69,6 +69,8 @@ type setupAgentData struct {
 	Runners  int
 	Scopes   []string
 	Error    string
+	Choice   api.SetupChoice
+	App      string // the choice's app, by name
 }
 
 // setupAgentPage explains the setup agent and makes it with one button.
@@ -85,6 +87,9 @@ func (u *UI) renderSetupAgent(w http.ResponseWriter, r *http.Request, v *viewer,
 	d := setupAgentData{Install: api.InstallCommand(u.cfg.BaseURL), Runners: o.Runners, Scopes: api.SetupAgentScopes(), Error: errMsg}
 	if o.SetupAgent != nil {
 		d.Existing = *o.SetupAgent
+	} else {
+		d.Choice = api.SetupChoiceFor(r.Context(), u.st, v.M.ID, "")
+		d.App = api.RuntimeName(d.Choice.Runtime)
 	}
 	if o.StarterRoom != nil {
 		d.Starter = *o.StarterRoom

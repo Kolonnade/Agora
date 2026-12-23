@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/Kolonnade/Agora/internal/store"
 )
 
 // A new person's guided start (0106): finishing Welcome makes the starter
@@ -73,5 +75,29 @@ func TestStarterRoomOnWelcome(t *testing.T) {
 	}
 	if id2, _ := e.st.StarterRoomOf(ctx, nia.ID); id2 != id {
 		t.Fatalf("starter room changed %q → %q", id, id2)
+	}
+}
+
+// The setup agent page names what it will run on (0212).
+func TestSetupAgentPageModel(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	k, err := e.st.CreateKey(ctx, store.NewKey{MemberID: e.alex.ID, Label: "pi", Hash: []byte("h-pi-0123456789abcdef0123456789"), Hint: "agora_p", Scopes: []string{"agents:run"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ runtimes, want, not string }{
+		{`{"opencode":{"models":["opencode/big-pickle","opencode/deepseek-v4.1-flash-free"]}}`, "<strong>DeepSeek V4.1 Flash</strong>", "may keep it"},
+		{`{"opencode":{"models":["opencode/muse-ember-1.1-free"]}}`, "but may keep it for a while", "may be used to improve"},
+		{`{"opencode":{"models":["opencode/big-pickle"]}}`, "may be used to improve that model", "train on"},
+		{`{"opencode":{"models":["openrouter/a/b"]}}`, "with OpenCode and its default model", "free model"},
+		{`{"claude":{"models":["sonnet"]},"opencode":{"models":["opencode/big-pickle"]}}`, "with Claude Code (Sonnet)", "OpenCode"},
+	} {
+		if err := e.st.RunnerHeartbeat(ctx, k.ID, e.alex.ID, "pi", "pi.lan", "kolo v1", []byte(c.runtimes)); err != nil {
+			t.Fatal(err)
+		}
+		if b := expect(t, e.get("/agents/new/setup", e.alex), 200, c.want); strings.Contains(b, c.not) {
+			t.Errorf("%s: the page says %q", c.runtimes, c.not)
+		}
 	}
 }

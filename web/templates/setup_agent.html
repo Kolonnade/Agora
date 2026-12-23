@@ -15,7 +15,10 @@
           {{else}}
           <p>The setup agent makes your other agents, rooms and teams when you ask, for example <q>please set up the personal team</q>. It tells you its plan and waits for your OK before it makes anything.</p>
           <ul class="list">
-            <li>It runs on your computer, with Claude Code (Sonnet) if you have it, else Codex or OpenCode. You can change that later on its page.</li>
+            {{if .Choice.Free}}<li>It runs on your computer, with OpenCode and the free model <strong>{{.Choice.Free.Name}}</strong>, so you need no account or subscription for it. OpenCode says its provider doesn't train on what you write{{if .Choice.Free.Keeps}}, but may keep it for a while{{end}} (<a href="https://opencode.ai/docs/zen">terms</a>). Free models are offered for a limited time: if this one stops answering, choose another on the agent's page.</li>
+            {{else if .Choice.Trains}}<li>It runs on your computer, with OpenCode and the free model OpenCode chooses. <strong>What you write may be used to improve that model</strong> (<a href="https://opencode.ai/docs/zen">terms</a>). To avoid that, choose another model on the agent's page.</li>
+            {{else if .Choice.Found}}<li>It runs on your computer, with {{.App}}{{if eq .Choice.Runtime "claude"}} (Sonnet){{else}} and its default model{{end}}. You can change that later on its page.</li>
+            {{else}}<li>It runs on your computer, with Claude Code (Sonnet) if you have it, else Codex or OpenCode. You can change that later on its page.</li>{{end}}
             <li>Only you can ask it for things. It can make agents, rooms and teams, but never change your settings or name.</li>
             {{if .Starter}}<li>It joins your <a href="/r/{{pathEscape .Starter}}">#{{.Starter}}</a> room, where you can talk to it.</li>{{end}}
           </ul>

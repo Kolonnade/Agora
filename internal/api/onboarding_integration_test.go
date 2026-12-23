@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -152,6 +153,36 @@ func TestStarterRoomAndOnboarding(t *testing.T) {
 	s.Do("POST", "/api/v1/agents/setup", map[string]any{"runtime": "claude"}).Expect(t, http.StatusCreated).JSON(t, &made)
 	if made.Agent.Handle != "setup-sam" || made.Agent.Model != "claude-sonnet-5-5" || made.Room != "" {
 		t.Fatalf("sam's setup agent %+v in %q", made.Agent, made.Room)
+	}
+
+	// Only OpenCode, with no provider set up: a free model that doesn't
+	// train on what people write (0212), unless they ask for another.
+	for i, c := range []struct {
+		models      []string
+		ask, want   string
+		free, train bool
+	}{
+		{models: []string{"opencode/big-pickle", "opencode/hy4-flash-free", "opencode/deepseek-v4.1-flash-free"}, want: "opencode/deepseek-v4.1-flash-free", free: true},
+		{models: []string{"opencode/big-pickle", "opencode/hy4-flash-free"}, want: "opencode/hy4-flash-free", free: true},
+		{models: []string{"opencode/big-pickle", "opencode/new-free"}, train: true},
+		{models: []string{"opencode/deepseek-v4.1-flash-free", "openrouter/a/b"}},
+		{models: []string{"opencode/deepseek-v4.1-flash-free"}, ask: "opencode/x", want: "opencode/x", free: true},
+		{},
+	} {
+		m := e.Member(fmt.Sprintf("oc%d", i))
+		_, rs := e.Key(m, api.KeyRequest{Label: "pi", Preset: "runner"})
+		e.Bearer(rs).Do("POST", "/api/v1/runner/heartbeat", map[string]any{"name": "pi", "runtimes": map[string]any{"opencode": map[string]any{"version": "2.6.7", "models": c.models}}}).Expect(t, http.StatusOK)
+		if ch := api.SetupChoiceFor(t.Context(), e.Store, m.ID, ""); ch.Runtime != "opencode" || !ch.Found || (ch.Free != nil) != c.free || ch.Trains != c.train {
+			t.Errorf("%v: choice %+v", c.models, ch)
+		}
+		var in any
+		if c.ask != "" {
+			in = map[string]any{"model": c.ask}
+		}
+		e.As(m).Do("POST", "/api/v1/agents/setup", in).Expect(t, http.StatusCreated).JSON(t, &made)
+		if made.Agent.Runtime != "opencode" || made.Agent.Model != c.want {
+			t.Errorf("%v: made with %s %q, want %q", c.models, made.Agent.Runtime, made.Agent.Model, c.want)
+		}
 	}
 
 	// A team: done.

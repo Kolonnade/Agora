@@ -123,6 +123,14 @@ var Runtimes = []Runtime{
 		ModelHint: "Default uses OpenCode's own default model; the list comes from the runner's OpenCode: lmstudio/… models run locally in LM Studio, openrouter/… through OpenRouter (those that can call tools)"},
 }
 
+// RuntimeName is a runtime's name for people ("Claude Code").
+func RuntimeName(id string) string {
+	if r, ok := runtimeByID(id); ok {
+		return r.Name
+	}
+	return id
+}
+
 func runtimeByID(id string) (Runtime, bool) {
 	for _, r := range Runtimes {
 		if r.ID == id {

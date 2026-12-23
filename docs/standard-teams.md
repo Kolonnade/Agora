@@ -40,6 +40,7 @@ Cheaper models than the coding team: everyday questions don't need the biggest m
 - **Why these defaults:** Sonnet is plenty for planning and costs much less than Opus; Haiku is quick and cheap for lookups and lists; Codex's built-in image generation runs on the ChatGPT account you already have.
 - **No Codex on the computer:** make the image maker on Claude Code (`claude-haiku-5-5`, low) with an OpenRouter Gemini image model as its `image_model` (`list_models` with `output: "image"`), which needs an OpenRouter key on the runner. With neither, leave the image maker out and say so.
 - **Only Codex or only OpenCode:** use that app for profile 1 of every agent, with the same tiers (middle for the lead, small for the helper).
+- **Only OpenCode, with no provider set up in it** (every OpenCode model in `list_models` starts with `opencode/` and is free): use your own model, the setup agent's, for every agent. Don't pick another free model yourself: some of them train on what people write. Leave the image maker out and say so.
 - The lead's `max_runs_per_day`: 50 (every hand-off wakes it).
 - Names of the room and team: **Personal** (or what the owner asks for).
 
