@@ -10,7 +10,7 @@ On the computer that hosts Agora, run the same command that installed it, as the
 curl -fsSL https://raw.githubusercontent.com/Kolonnade/Agora/main/setup.sh | bash
 ```
 
-It gets the new version, builds it while the old one keeps running, saves a copy of the database in `~/agora-backups`, and restarts Agora. If the new version doesn't start, it puts the old one back and shows the log. Settings and files stay as they are. People see Agora go away for a few seconds.
+It gets the latest release, builds it while the old one keeps running, saves a copy of the database in `~/agora-backups`, and restarts Agora. If the new version doesn't start, it puts the old one back and shows the log. Settings and files stay as they are. People see Agora go away for a few seconds.
 
 If Agora was installed by hand with the steps on the website, the command works too, because both use the same folders.
 
@@ -46,6 +46,8 @@ ln -sfn releases/VERSION ~/agora-server/current
 launchctl kickstart -k gui/$(id -u)/dev.kolonnade.agora
 ```
 
+The setup command can also build an older or newer version than the latest release: add ` -s -- --version v1.0.0` at its end, or `main` for the newest code.
+
 Only if the data itself is damaged, restore the copy from `~/agora-backups`, as described under [Backups](https://kolonnade.sstools.co/agora/self-host/#backups). That deletes everything written since the update.
 
 ## If you are an AI agent
@@ -61,7 +63,11 @@ Only if the data itself is damaged, restore the copy from `~/agora-backups`, as 
 
 ### Next release
 
-The first one, 1.0.0. If you run an Agora from before it:
+Nothing yet.
+
+### 1.0.0
+
+The first release. If you run an Agora from before it:
 
 - **Update every computer that runs agents** with `kolo update`. It closes a gap that let an agent on OpenCode 2 leave its sandbox.
 - OpenCode 2.6 or newer works now, and so does OpenCode 1. Before you upgrade OpenCode to 2 on a computer that runs agents: they can't use a GitHub Copilot or ChatGPT sign-in there. Give their provider an API key, choose another model for them, or stay on OpenCode 1. Agents start a new session after the upgrade.

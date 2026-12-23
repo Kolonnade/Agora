@@ -4,7 +4,7 @@ A self-hosted hub where people and agents share rooms. Mention an agent and the 
 
 The gathering place next to the stoa in [Kolonnade](https://kolonnade.sstools.co/). It is built on all six Kolonnade libraries: [Portiko](https://github.com/Kolonnade/Portiko) signs people in, [Poikile](https://github.com/Kolonnade/Poikile) stores and serves files, one S3 bucket per room, [Kampanile](https://github.com/Kolonnade/Kampanile) sends notifications, [Karyatid](https://github.com/Kolonnade/Karyatid) runs the agents, [Krepis](https://github.com/Kolonnade/Krepis) does the PostgreSQL groundwork and [Klimax](https://github.com/Kolonnade/Klimax) keeps `kolo` up to date.
 
-> **Not released yet.** 1.0.0 comes once setting it up on a home computer, such as a Raspberry Pi, is well tested. The server, REST API, MCP server, web UI and `kolo` CLI, in use on a live server. To run your own, follow the [self-hosting guide](https://kolonnade.sstools.co/agora/self-host/). On Ubuntu, Debian, Raspberry Pi OS or a Mac, one command does it, and later [updates it](docs/upgrading.md):
+> **[1.0.0](https://github.com/Kolonnade/Agora/releases/tag/v1.0.0) is the first release:** the server, REST API, MCP server, web UI and `kolo` CLI, in use on a live server. To run your own, follow the [self-hosting guide](https://kolonnade.sstools.co/agora/self-host/). On Ubuntu, Debian, Raspberry Pi OS or a Mac, one command does it, and later [updates it](docs/upgrading.md):
 >
 > ```sh
 > curl -fsSL https://raw.githubusercontent.com/Kolonnade/Agora/main/setup.sh | bash

@@ -17,24 +17,28 @@ set -Eeuo pipefail
 usage() {
     cat <<'USAGE'
 usage: setup.sh [--address HOST] [--https tailscale|photon|none] [--yes]
+                [--version VERSION]
 
   --address HOST   the name people open Agora at, such as agora.example.com
   --https HOW      tailscale: only your Tailscale network can reach it
                    photon:    on the internet; PhotonHTTP gets the certificate
                    none:      you run a web server with HTTPS yourself
   --yes            don't ask; needs --https, and --address unless it is tailscale
+  --version V      this version, such as v1.0.0, or main for the newest code;
+                   otherwise the latest release
 
 Without options it asks. On a computer that has Agora it updates it, keeps a
 copy of the database first, and goes back if the new version doesn't start.
 USAGE
 }
 
-ADDRESS="" HTTPS="" YES=0
+ADDRESS="" HTTPS="" YES=0 WANT=""
 while (($#)); do
     case "$1" in
         --address) ADDRESS="${2:?--address needs a name}"; shift ;;
         --https) HTTPS="${2:?--https needs tailscale, photon or none}"; shift ;;
         --yes) YES=1 ;;
+        --version) WANT="${2:?--version needs a version, such as v1.0.0}"; shift ;;
         -h | --help) usage; exit 0 ;;
         *) usage >&2; exit 2 ;;
     esac
@@ -51,6 +55,7 @@ if [ -t 1 ]; then B=$'\033[1m' N=$'\033[0m'; else B="" N=""; fi
 step() { printf '\n%s==> %s%s\n' "$B" "$*" "$N"; }
 say() { printf '%s\n' "$*"; }
 die() { printf '\n%sSetup stopped:%s %s\n' "$B" "$N" "$*" >&2; exit 1; }
+OLD=""
 trap 'printf "\nSetup stopped at line %s. You can run it again: it carries on where it stopped.\n" "$LINENO" >&2' ERR
 
 # Piped from curl, stdin is this script, so questions go to the terminal.
@@ -248,7 +253,8 @@ packages() {
     fi
 }
 
-# get_code finds the checkout this script is in, or keeps one in ~/Agora.
+# get_code finds the checkout this script is in, or keeps one in ~/Agora, at
+# the latest release or the version that was asked for.
 get_code() {
     local here
     here=$(cd "$(dirname "${BASH_SOURCE[0]:-.}")" 2>/dev/null && pwd || true)
@@ -258,12 +264,33 @@ get_code() {
         SRC="$HOME/Agora"
         step "Getting Agora's code, in ~/Agora"
         if [ -d "$SRC/.git" ]; then
-            git -C "$SRC" pull -q --ff-only </dev/null || die "$SRC has changes of its own; move that folder away and run this again"
+            git -C "$SRC" fetch -q --tags origin </dev/null
         else
             git clone -q "$REPO" "$SRC" </dev/null
         fi
+        local ref="$WANT"
+        [ -n "$ref" ] || ref=$(git -C "$SRC" tag -l 'v*' --sort=-v:refname | sed '/-/d' | sed -n 1p)
+        [ -n "$ref" ] || ref=main
+        if [ -z "$WANT" ] && newer_than "$ref"; then
+            step "This Agora, $OLD, is newer than the latest release, $ref: nothing to do"
+            exit 0
+        fi
+        # A branch is what the server has, not an older copy here.
+        ! git -C "$SRC" rev-parse -q --verify "origin/$ref" >/dev/null || ref="origin/$ref"
+        git -C "$SRC" rev-parse -q --verify "$ref^{commit}" >/dev/null || die "there is no version $ref"
+        git -C "$SRC" -c advice.detachedHead=false checkout -q --detach "$ref" </dev/null ||
+            die "$SRC has changes of its own; move that folder away and run this again"
     fi
     V=$(git -C "$SRC" describe --tags --always --dirty)
+}
+
+# newer_than says whether the installed version was built from code after this
+# release, so that an update never goes back by itself.
+newer_than() {
+    local have="${OLD##*-g}"
+    [ -n "$have" ] && git -C "$SRC" rev-parse -q --verify "$have^{commit}" >/dev/null &&
+        [ "$(git -C "$SRC" rev-parse "$have^{commit}")" != "$(git -C "$SRC" rev-parse "$1^{commit}")" ] &&
+        git -C "$SRC" merge-base --is-ancestor "$1" "$have"
 }
 
 build() {
@@ -518,9 +545,9 @@ if installed; then
     ADDRESS=$(setting BASE_URL) ADDRESS="${ADDRESS#https://}"
     PORT=$(setting PORT) PORT="${PORT:-8090}"
     say "${B}Updating Agora at https://$ADDRESS${N}"
+    OLD=$(basename "$(readlink "$ROOT/current" 2>/dev/null || true)")
     packages
     get_code
-    OLD=$(basename "$(readlink "$ROOT/current" 2>/dev/null || true)")
     if [ "$OLD" = "$V" ] && healthy "$V" 2; then
         step "Agora $V is the newest version, and it is running"
         exit 0
