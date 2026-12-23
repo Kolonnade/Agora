@@ -170,6 +170,13 @@ func TestArtifactAssetCopy(t *testing.T) {
 	a.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": "blake"}).Expect(t, http.StatusOK)
 	createArtifact(t, b, "Mine", textFile("index.html", "x"), assetFile("x.png", as.ID))
 
+	// A key that may not read files cannot copy one either (0228).
+	_, wk := e.Key(alex, api.KeyRequest{Label: "no-files", Scopes: []string{"rooms:read", "artifacts:read", "artifacts:write"}})
+	if r := e.Bearer(wk).Do("POST", "/api/v1/artifacts", map[string]any{"title": "x", "files": []any{textFile("index.html", "x"), assetFile("x.png", as.ID)}}).
+		Expect(t, http.StatusForbidden); r.ErrCode() != "missing_scope" {
+		t.Errorf("copy without assets:read: %s", r.Body)
+	}
+
 	// A key limited to other rooms cannot use artifacts at all.
 	other := e.Room(alex, "Other")
 	_, rk := e.Key(alex, api.KeyRequest{Label: "room", Scopes: []string{"artifacts:read", "artifacts:write"}, RoomIDs: []string{other.ID}})
