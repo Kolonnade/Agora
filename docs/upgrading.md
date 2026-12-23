@@ -56,13 +56,22 @@ Only if the data itself is damaged, restore the copy from `~/agora-backups`, as 
 2. Read the entries below for every release after that one, oldest first. Tell the person what changes, and ask before you do anything an entry asks for.
 3. Ask whether they have a recent backup of the files and settings too. The update saves only the database.
 4. Run the update. If `sudo` asks for a password, have the person run the command themselves.
-5. If it fails, read the log and explain it. The old version is running again, so there's no hurry. Never run `dropdb`, delete a release or restore a backup without the person's clear approval.
+5. If it fails, read the log and explain it. The old version is running again, so there's no hurry. Never run `dropdb`, delete a release or a database folder, or restore a backup without the person's clear approval.
 6. Do the checks above, and remind them of `kolo update` on every computer that runs agents.
 
 ## Releases
 
 ### Next release
 
+- **On a Mac that hosts Agora, run the setup command soon.** The update moves Agora's database out of Homebrew's PostgreSQL, which every program on the Mac can reach without a password, into one of its own in `~/agora-server/db`. Agora stops for a moment, longer with a big database. If the move fails, Agora stays where it was, and setup says why. The old database is kept under another name, and setup shows where; delete it when you've used Agora for a few days.
+- **Then change your own backup command on that Mac.** The database is in a new place, and the old command stops working:
+
+  ```sh
+  $(brew --prefix)/opt/postgresql@16/bin/pg_dump -h ~/agora-server/db/run -Fc agora > ~/agora-backup/agora.dump
+  ```
+
+  To restore, give `dropdb`, `createdb` and `pg_restore` the same `-h ~/agora-server/db/run`.
+- If setup says that Homebrew's PostgreSQL still runs because it holds other databases, any agent on that Mac may be able to use those. Stop it if you don't need it, or have it ask for a password.
 - **Approve your projects' session actions.** If you use `kolo mcp` in a checkout with `.agora/actions.json`, its actions are off after `kolo update` until you read the file and run `kolo session allow` in that checkout, once for each checkout and again after each change. `kolo doctor` lists the files that wait for this. Actions in your profile's own file keep working, and now win over a project's action of the same name.
 - **Narrow your `kolo daemon` command.** The old example allowed the agent it starts every kolo command: `--allowedTools "Bash(kolo:*)"`. If you copied it, save the command again with `kolo config set --run` and `Bash(kolo post:*)` instead.
 - `kolo config set --url` with another server now asks for that server's key as well. Scripts that move a profile to another server need `--key`.

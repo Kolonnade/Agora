@@ -226,6 +226,266 @@ photon_ours() {
     if [ "$OS" = mac ]; then grep -qs "127.0.0.1:" "$HOME/photon/http-config.json"; else as_root grep -qs '"upstream": "http://127.0.0.1:' /etc/photon/http-config.json; fi
 }
 
+# ---- the database on a Mac -----------------------------------------------------
+
+# On a Mac, Agora has a PostgreSQL of its own in ~/agora-server/db, which only
+# this user can reach, through a socket in a private folder. Homebrew's shared
+# one lets in every program on the Mac, as its administrator and without a
+# password, and so also the agents that kolo runner confines. The first
+# setups used that one; an update moves their database.
+
+if [ "$OS" = mac ]; then
+    # The commands below name their server; none of these may change it.
+    unset PGHOST PGHOSTADDR PGPORT PGUSER PGDATABASE PGPASSWORD PGSERVICE PGOPTIONS
+    DB="$HOME/agora-server/db" DBRUN="$HOME/agora-server/db/run" DBLABEL="$LABEL.db"
+    OWN_URL="postgres:///agora?host=$DBRUN&port=5432"
+    SHARED_URL="postgres:///agora?host=/tmp"
+fi
+NOTE="" # what to repeat at the end
+
+own_sql() { "$PGBIN/psql" -X -h "$DBRUN" -p 5432 -d "$1" -v ON_ERROR_STOP=1 -Atc "$2" </dev/null; }
+shared_sql() { "$PGBIN/psql" -X -h /tmp -p 5432 -d "$1" -v ON_ERROR_STOP=1 -Atc "$2" </dev/null; }
+uses_own() { [ "$(setting DATABASE_URL)" = "$OWN_URL" ]; }
+uses_shared() { [ "$(setting DATABASE_URL)" = "$SHARED_URL" ]; }
+own_ready() { "$PGBIN/pg_isready" -q -h "$DBRUN" -p 5432 -d postgres; }
+
+# try is quietly for a step whose failure isn't the end.
+try() {
+    "$@" >"$LOG" 2>&1 </dev/null && return 0
+    tail -n 20 "$LOG" >&2
+    return 1
+}
+
+mac_stop() { launchctl bootout "gui/$(id -u)/$1" 2>/dev/null || true; }
+
+# own_server makes Agora's own PostgreSQL if there is none yet, and starts it.
+own_server() {
+    local new
+    case "$DBRUN" in *[!A-Za-z0-9/._-]*) say "PostgreSQL can't have its socket in $DBRUN, because of the characters in that name."; return 1 ;; esac
+    # macOS allows a socket's path 103 characters.
+    ((${#DBRUN} + 14 <= 103)) || { say "PostgreSQL can't have its socket in $DBRUN: that name is too long."; return 1; }
+    mkdir -p "$DBRUN" || return 1
+    chmod 700 "$DB" "$DBRUN" || return 1
+    if [ ! -d "$DB/data" ]; then
+        # Made beside its place, then moved there whole: its presence means it
+        # is ready to use.
+        new=$(mktemp -d "$DB/new.XXXXXX") || return 1
+        try "$PGBIN/initdb" -D "$new" -U "$(id -un)" -A peer -E UTF8 --locale=en_US.UTF-8 || return 1
+        cat >"$new/pg_hba.conf" <<'HBA' || return 1
+# Only through the socket, and only as the Mac user who asks.
+local all all peer
+HBA
+        cat >>"$new/postgresql.conf" <<CONF || return 1
+
+# Agora's setup: no network, and a socket in a private folder.
+listen_addresses = ''
+port = 5432
+unix_socket_directories = '$DBRUN'
+unix_socket_permissions = 0700
+CONF
+        mv "$new" "$DB/data" || return 1
+    fi
+    cat >"$DB/run.sh" <<RUN || return 1
+#!/bin/sh
+# Agora's own PostgreSQL. launchd runs this.
+export LC_ALL=en_US.UTF-8
+data="\$HOME/agora-server/db/data"
+# After a power cut, another program can have the number PostgreSQL had, and
+# PostgreSQL would think it still runs.
+pid=\$(head -n 1 "\$data/postmaster.pid" 2>/dev/null)
+if [ -n "\$pid" ]; then
+    case "\$(ps -o comm= -p "\$pid")" in
+        *postgres*) ;;
+        *) mv -f "\$data/postmaster.pid" "\$data/postmaster.pid.old" ;;
+    esac
+fi
+"$PGBIN/postgres" -D "\$data" &
+pid=\$!
+# launchd stops it with TERM, on which PostgreSQL waits for everyone to hang
+# up. On INT it doesn't.
+trap 'kill -INT "\$pid"' TERM INT
+wait "\$pid"
+code=\$?
+while kill -0 "\$pid" 2>/dev/null; do
+    wait "\$pid"
+    code=\$?
+done
+exit "\$code"
+RUN
+    chmod 700 "$DB/run.sh" || return 1
+    mac_service "$DBLABEL" "$DB/postgres.log" "$DB/run.sh" || return 1
+    for _ in $(seq 60); do own_ready && return 0; sleep 1; done
+    tail -n 20 "$DB/postgres.log" >&2
+    return 1
+}
+
+own_database() { # makes Agora's own PostgreSQL and the empty database in it
+    local got
+    own_ready || own_server || return 1
+    got=$(own_sql postgres "SELECT 1 FROM pg_database WHERE datname='agora'") || return 1
+    [ -n "$got" ] || try "$PGBIN/createdb" -h "$DBRUN" -p 5432 agora
+}
+
+set_database() { # set_database url: changes that one line of the settings
+    (
+        umask 077
+        DB_LINE="DATABASE_URL='$1'" awk '/^DATABASE_URL=/ { if (!n++) print ENVIRON["DB_LINE"]; next } { print }' "$ENVFILE" >"$ENVFILE.new"
+    ) || return 1
+    grep -q '^DATABASE_URL=' "$ENVFILE.new" || return 1
+    mv "$ENVFILE.new" "$ENVFILE"
+}
+
+# contents describes a database: every table with its number of rows and a sum
+# over what is in them, the sequences, and how many indexes, constraints,
+# triggers and functions there are.
+contents() { # contents folder-of-the-socket
+    PGOPTIONS="-c timezone=UTC -c datestyle=ISO -c intervalstyle=postgres -c extra_float_digits=1 -c bytea_output=hex" \
+        "$PGBIN/psql" -X -q -h "$1" -p 5432 -d agora -v ON_ERROR_STOP=1 -At <<'SQL'
+SELECT format('SELECT %L, count(*), sum(hashtextextended(t::text, 0)::numeric) FROM %I.%I t', schemaname || '.' || tablename, schemaname, tablename)
+  FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema') ORDER BY (schemaname || '.' || tablename) COLLATE "C" \gexec
+SELECT 'sequence', schemaname, sequencename, last_value FROM pg_sequences ORDER BY schemaname COLLATE "C", sequencename COLLATE "C";
+SELECT 'indexes', count(*) FROM pg_indexes WHERE schemaname NOT IN ('pg_catalog', 'information_schema');
+SELECT 'constraints', count(*) FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace WHERE n.nspname NOT IN ('pg_catalog', 'information_schema');
+SELECT 'triggers', count(*) FROM pg_trigger WHERE NOT tgisinternal;
+SELECT 'functions', count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname NOT IN ('pg_catalog', 'information_schema');
+SQL
+}
+
+# stop_agora stops the service and waits until nothing uses the shared
+# database any more, so that the copy misses nothing.
+stop_agora() {
+    local n
+    mac_stop "$LABEL"
+    for _ in $(seq 30); do
+        n=$(shared_sql postgres "SELECT count(*) FROM pg_stat_activity WHERE datname='agora'") || return 1
+        if [ "$n" = 0 ] && ! port_used "$PORT"; then return 0; fi
+        sleep 1
+    done
+    say "Something still uses Agora's database, or its port $PORT, after its service stopped."
+    return 1
+}
+
+# move_database moves Agora's database from Homebrew's PostgreSQL to its own.
+# Until the copy is checked and Agora runs on it, it changes nothing that
+# move_back doesn't undo. MOVING says how far it is.
+MOVING=""
+move_database() {
+    local tables size free before after dir dump
+    [ -z "$(setting PORTIKO_DATABASE_URL)" ] || { say "PORTIKO_DATABASE_URL is set, so the databases here are your own arrangement."; return 1; }
+    tables=$(shared_sql postgres "SELECT 1 FROM pg_database WHERE datname='agora'") || return 1
+    if [ -n "$tables" ]; then
+        tables=$(shared_sql agora "SELECT count(*) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')") || return 1
+    fi
+    if [ "${tables:-0}" = 0 ]; then
+        # Nothing to move, as after a setup that didn't finish.
+        own_database || return 1
+        set_database "$OWN_URL" || return 1
+        [ -z "$OLD" ] || start
+        return 0
+    fi
+
+    size=$(shared_sql agora "SELECT pg_database_size('agora') / 1024") || return 1
+    free=$(df -Pk "$HOME" | awk 'NR==2 {print $4}')
+    ((free > size * 3)) || { say "It needs $((size * 3 / 1024)) MB free, for the copies."; return 1; }
+    if [ -e "$DB" ]; then
+        # From an earlier try, or older than what Agora uses now. Kept.
+        mac_stop "$DBLABEL"
+        for _ in $(seq 30); do own_ready || break; sleep 1; done
+        mv "$DB" "$DB.before-$(date +%Y%m%d-%H%M%S)" || return 1
+    fi
+    MOVING=server
+    own_server || return 1
+
+    MOVING=stopped
+    stop_agora || return 1
+    dir="$HOME/agora-backups"
+    mkdir -p "$dir" || return 1
+    chmod 700 "$dir" || return 1
+    dump="$dir/before-own-database-$(date +%Y%m%d-%H%M%S).dump"
+    (umask 077 && "$PGBIN/pg_dump" -h /tmp -p 5432 -Fc agora </dev/null >"$dump") || return 1
+    try "$PGBIN/pg_restore" -h "$DBRUN" -p 5432 -d postgres --create --exit-on-error --no-owner --no-acl "$dump" || return 1
+    before=$(contents /tmp) || return 1
+    after=$(contents "$DBRUN") || return 1
+    if [ -z "$before" ] || [ "$before" != "$after" ]; then say "The copy isn't the same as the original."; return 1; fi
+    own_sql agora "ANALYZE" >/dev/null || return 1
+
+    MOVING=switched
+    set_database "$OWN_URL" || return 1
+    if [ -n "$OLD" ]; then
+        start || return 1
+        healthy "" 60 || { show_log >&2; return 1; }
+    fi
+    MOVING=""
+    retire_shared "$dump"
+}
+
+# move_back undoes an unfinished move: Agora runs on the shared database again.
+move_back() {
+    local was="$MOVING"
+    [ -n "$was" ] || return 0
+    MOVING=""
+    if [ "$was" = switched ]; then
+        mac_stop "$LABEL"
+        set_database "$SHARED_URL" || say "Put this line back in $ENVFILE: DATABASE_URL='$SHARED_URL'"
+    fi
+    mac_stop "$DBLABEL"
+    # Out of launchd's sight, so it doesn't start at the next login.
+    mv "$AGENTS/$DBLABEL.plist" "$DB/" 2>/dev/null || true
+    if [ "$was" != server ] && [ -n "$OLD" ]; then
+        start || true
+        healthy "" 60 || say "Agora doesn't answer. Its log is $ROOT/agora.log"
+    fi
+}
+
+# retire_shared keeps the old database under another name, so that nothing
+# uses it by mistake, and stops Homebrew's PostgreSQL if it was only there for
+# Agora.
+retire_shared() {
+    local name others
+    name="agora_moved_$(date +%Y%m%d_%H%M%S)"
+    shared_sql postgres "ALTER DATABASE agora RENAME TO $name" >/dev/null 2>&1 || name=agora
+    others=$(shared_sql postgres "SELECT (SELECT count(*) FROM pg_database WHERE NOT datistemplate AND datname NOT IN ('postgres', '$name')) + (SELECT count(*) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema'))") || others=1
+    NOTE="Agora's database is now in $DB,
+in a PostgreSQL of its own that only you can reach. The old one is kept in
+Homebrew's PostgreSQL, named $name, and a copy of it is
+$1."
+    if [ "$others" = 0 ] && try brew services stop postgresql@16 && ! "$PGBIN/pg_isready" -q -h /tmp -p 5432; then
+        NOTE="$NOTE
+Homebrew's PostgreSQL held nothing else, so it is stopped now. To start it:
+  brew services start postgresql@16"
+    else
+        NOTE="$NOTE
+Homebrew's PostgreSQL still runs, for the other databases in it. It may let in
+every program on this Mac, agents too, as its administrator and without a
+password. If you don't need it:
+  brew services stop postgresql@16"
+    fi
+    NOTE="$NOTE
+If you back up the database with a command of your own, change it to:
+  $PGBIN/pg_dump -h $DBRUN -Fc agora"
+}
+
+# mac_database gets the database of an installed Agora ready, wherever it is.
+mac_database() {
+    if uses_own; then
+        own_ready || own_server || die "Agora's PostgreSQL doesn't start. Its log is $DB/postgres.log"
+    elif uses_shared; then
+        step "Giving Agora a PostgreSQL of its own (Agora stops for a moment)"
+        trap move_back EXIT
+        if move_database; then
+            say "${NOTE:-Agora uses it now.}"
+        else
+            move_back
+            NOTE="Agora still uses Homebrew's PostgreSQL, because moving its database didn't
+work; the reason is above. That PostgreSQL may let in every program on this
+Mac, agents too, without a password. Run this setup again to try again."
+            say "$NOTE"
+        fi
+        trap - EXIT
+    fi
+}
+note() { [ -z "$NOTE" ] || printf '\n%s\n' "$NOTE"; }
+
 # ---- the steps ---------------------------------------------------------------
 
 packages() {
@@ -246,7 +506,8 @@ packages() {
             quietly brew install "${need[@]}"
         fi
         PGBIN="$(brew --prefix)/opt/postgresql@16/bin"
-        if ! "$PGBIN/pg_isready" -q -h /tmp; then
+        # Homebrew's own PostgreSQL is needed only where Agora still uses it.
+        if installed && ! uses_own && ! "$PGBIN/pg_isready" -q -h /tmp; then
             quietly brew services start postgresql@16
             for _ in $(seq 30); do "$PGBIN/pg_isready" -q -h /tmp && break; sleep 1; done
         fi
@@ -272,7 +533,8 @@ get_code() {
         [ -n "$ref" ] || ref=$(git -C "$SRC" tag -l 'v*' --sort=-v:refname | sed '/-/d' | sed -n 1p)
         [ -n "$ref" ] || ref=main
         if [ -z "$WANT" ] && newer_than "$ref"; then
-            step "This Agora, $OLD, is newer than the latest release, $ref: nothing to do"
+            step "This Agora, $OLD, is newer than the latest release, $ref: nothing to update"
+            note
             exit 0
         fi
         # A branch is what the server has, not an older copy here.
@@ -340,8 +602,8 @@ database() {
             as_postgres psql -Atc "SELECT 1 FROM pg_roles WHERE rolname='agora'" </dev/null | grep 1 >/dev/null || as_postgres createuser agora </dev/null
             as_postgres psql -Atc "SELECT 1 FROM pg_database WHERE datname='agora'" </dev/null | grep 1 >/dev/null || as_postgres createdb --owner agora agora </dev/null
         )
-    else
-        "$PGBIN/psql" -h /tmp -d postgres -Atc "SELECT 1 FROM pg_database WHERE datname='agora'" </dev/null | grep 1 >/dev/null || "$PGBIN/createdb" -h /tmp agora </dev/null
+    elif ! installed || uses_own; then
+        own_database || die "Agora's PostgreSQL doesn't work. Its log is $DB/postgres.log"
     fi
 }
 
@@ -349,7 +611,7 @@ settings() {
     PORT=8090
     while port_used "$PORT"; do PORT=$((PORT + 1)); done
     local db="postgres://agora@/agora?host=/var/run/postgresql&sslmode=disable" tmp
-    [ "$OS" = linux ] || db="postgres:///agora?host=/tmp"
+    [ "$OS" = linux ] || db="$OWN_URL"
     tmp=$(mktemp)
     cat >"$tmp" <<ENV
 BASE_URL=https://$ADDRESS
@@ -422,7 +684,9 @@ dump_database() {
     DUMP="$dir/before-$V-$(date +%Y%m%d-%H%M%S).dump"
     (
         umask 077
-        if [ "$OS" = linux ]; then cd / && as_postgres pg_dump -Fc agora </dev/null >"$DUMP"; else "$PGBIN/pg_dump" -h /tmp -Fc agora </dev/null >"$DUMP"; fi
+        if [ "$OS" = linux ]; then cd / && as_postgres pg_dump -Fc agora </dev/null >"$DUMP"
+        elif uses_own; then "$PGBIN/pg_dump" -h "$DBRUN" -p 5432 -Fc agora </dev/null >"$DUMP"
+        else "$PGBIN/pg_dump" -Fc -d "$(setting DATABASE_URL)" </dev/null >"$DUMP"; fi
     )
 }
 
@@ -547,9 +811,11 @@ if installed; then
     say "${B}Updating Agora at https://$ADDRESS${N}"
     OLD=$(basename "$(readlink "$ROOT/current" 2>/dev/null || true)")
     packages
+    [ "$OS" = linux ] || mac_database
     get_code
     if [ "$OLD" = "$V" ] && healthy "$V" 2; then
         step "Agora $V is the newest version, and it is running"
+        note
         exit 0
     fi
     build
@@ -577,6 +843,7 @@ if installed; then
         step "Agora $V is running (before: $OLD)"
         say "Everyone who runs agents then updates their computer with:  kolo update"
         say "What changed, and how to go back: $UPGRADING"
+        note
         exit 0
     fi
     [ -n "$HTTPS" ] || case "$ADDRESS" in *.ts.net | *.ts.net:*) HTTPS=tailscale ;; *) HTTPS=photon; port_used 443 && ! photon_ours && HTTPS=none ;; esac
