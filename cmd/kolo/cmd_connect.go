@@ -135,7 +135,7 @@ func cmdConnect(a *app, args []string) error {
 		if *yes {
 			return true
 		}
-		fmt.Fprintf(a.stdout, "%s [Y/n] ", q)
+		a.printf("%s [Y/n] ", q)
 		line, err := in.ReadString('\n')
 		if err != nil && line == "" {
 			a.printf("\n")
@@ -158,7 +158,7 @@ func cmdConnect(a *app, args []string) error {
 			return false
 		}
 		if err := runInstaller(a, name, args...); err != nil {
-			fmt.Fprintf(a.stderr, "kolo: that didn't work: %v\n", err)
+			a.errf("kolo: that didn't work: %v\n", err)
 			a.printf("You can install it later with:  %s\n", show)
 			return false
 		}
@@ -268,7 +268,7 @@ func cmdConnect(a *app, args []string) error {
 	if *noService {
 		a.printf("Start the runner with:  kolo --profile %s runner\n", profile)
 	} else if where, err := installService(a, profile); err != nil {
-		fmt.Fprintf(a.stderr, "kolo: could not start the runner service: %v\n", err)
+		a.errf("kolo: could not start the runner service: %v\n", err)
 		a.printf("Start it by hand with:  kolo --profile %s runner\n", profile)
 	} else {
 		a.printf("The runner is running, and starts at every login (%s).\n", where)

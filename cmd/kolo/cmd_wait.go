@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
@@ -47,7 +46,7 @@ func cmdWait(a *app, args []string) error {
 		return err
 	}
 	raw, err := waitItem(a.ctx, c, d, *newOnly, func(format string, args ...any) {
-		fmt.Fprintf(a.stderr, "kolo: "+format+"\n", args...)
+		a.errf("kolo: "+format+"\n", args...)
 	})
 	if err != nil {
 		return err
@@ -56,8 +55,8 @@ func cmdWait(a *app, args []string) error {
 	if err != nil {
 		return err
 	}
-	_, err = a.stdout.Write(append(compact, '\n'))
-	return err
+	a.writeJSON(compact)
+	return nil
 }
 
 func compactJSON(raw []byte) ([]byte, error) {

@@ -688,7 +688,7 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 	if link != nil {
 		prefix = fmt.Sprintf("kolo runner [%d]: ", os.Getpid())
 	}
-	logger := log.New(a.stderr, prefix, log.LstdFlags)
+	logger := log.New(&termWriter{w: a.stderr}, prefix, log.LstdFlags)
 	home, _ := os.UserHomeDir()
 	ws, wsMap, deny, allow := "", map[string]string{}, []string{}, []string{}
 	cnet := *o.codexNet

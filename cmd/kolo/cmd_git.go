@@ -192,7 +192,7 @@ func (a *app) relayGit(c *client.Client, res *config.Resolved, room string, forc
 	}
 	if _, err := c.JSON(ctx, "POST", "/api/v1/rooms/"+client.Esc(rm.Room.Slug)+"/git",
 		map[string]any{"checkout": checkout, "source": "cli", "summary": s}, nil); err != nil {
-		fmt.Fprintf(a.stderr, "kolo: git status not shared with #%s: %v\n", rm.Room.Slug, err)
+		a.errf("kolo: git status not shared with #%s: %v\n", rm.Room.Slug, err)
 		return
 	}
 	th.Mark(key, s.Hash(), time.Now())
@@ -280,7 +280,7 @@ func cmdGit(a *app, args []string) error {
 			return err
 		}
 		if before.Requested != nil && *before.Requested > 0 {
-			fmt.Fprintf(a.stderr, "asked %d runner(s) for fresh reports\n", *before.Requested)
+			a.errf("asked %d runner(s) for fresh reports\n", *before.Requested)
 			deadline := time.Now().Add(*wait)
 			latest := newest(before)
 			for time.Now().Before(deadline) {

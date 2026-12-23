@@ -239,7 +239,7 @@ func configSet(a *app, args []string) error {
 		newKey = strings.TrimSpace(*key)
 		if newKey == "-" {
 			if fi, ok := a.stdin.(*os.File); ok && isTerminal(fi) {
-				fmt.Fprint(a.stderr, "Paste the API key and press Return: ")
+				a.errf("%s", "Paste the API key and press Return: ")
 			}
 			line, err := bufio.NewReader(a.stdin).ReadString('\n')
 			if err != nil && line == "" {
@@ -470,7 +470,7 @@ func configSet(a *app, args []string) error {
 	defer cancel()
 	me, _, err := client.New(r.URL, r.Key).Whoami(ctx)
 	if err != nil {
-		fmt.Fprintf(a.stderr, "kolo: warning: could not verify the key: %v\n", err)
+		a.errf("kolo: warning: could not verify the key: %v\n", err)
 		return nil
 	}
 	describeMe(a, me)

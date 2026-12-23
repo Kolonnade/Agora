@@ -108,7 +108,7 @@ func cmdMCP(a *app, args []string) error {
 	if err != nil {
 		return err
 	}
-	logger := log.New(a.stderr, "kolo mcp: ", log.LstdFlags)
+	logger := log.New(&termWriter{w: a.stderr}, "kolo mcp: ", log.LstdFlags)
 	s := &channel.Server{
 		Client:   c,
 		Version:  versionString(),
@@ -323,7 +323,7 @@ func cmdDaemon(a *app, args []string) error {
 		}
 		return errors.New("no profile has a daemon command, tasks folder or issue sync; set one with: kolo config set --run '...' [--dir DIR] [--ack-on-success], --tasks DIR, or --issues TEAM=DIR")
 	}
-	logger := log.New(a.stderr, "kolo daemon: ", log.LstdFlags)
+	logger := log.New(&termWriter{w: a.stderr}, "kolo daemon: ", log.LstdFlags)
 	logf := func(format string, args ...any) { logger.Printf(format, args...) }
 	var wg sync.WaitGroup
 	errs := make(chan error, len(names))

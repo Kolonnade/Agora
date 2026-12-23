@@ -146,24 +146,24 @@ func cmdHelp(a *app, args []string) error {
 	if len(pos) > 0 {
 		for _, iv := range invocations {
 			if iv.help != "" && len(pos) > 1 && slices.Equal(iv.args, pos) {
-				fmt.Fprint(a.stdout, iv.help)
+				a.printf("%s", iv.help)
 				return nil
 			}
 		}
 		if c, ok := commands[pos[0]]; ok {
-			fmt.Fprint(a.stdout, c.help)
+			a.printf("%s", c.help)
 			return nil
 		}
 		return usagef("no command %q", pos[0])
 	}
-	fmt.Fprint(a.stdout, usageText)
+	a.printf("%s", usageText)
 	if *all {
 		for _, n := range topicNames() {
-			fmt.Fprintf(a.stdout, "\n\n==== kolo %s ====\n\n%s", n, commands[n].help)
+			a.printf("\n\n==== kolo %s ====\n\n%s", n, commands[n].help)
 		}
 		for _, iv := range invocations {
 			if iv.help != "" {
-				fmt.Fprintf(a.stdout, "\n\n==== kolo %s ====\n\n%s", iv.name(), iv.help)
+				a.printf("\n\n==== kolo %s ====\n\n%s", iv.name(), iv.help)
 			}
 		}
 	}

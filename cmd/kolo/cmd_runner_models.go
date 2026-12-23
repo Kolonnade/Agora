@@ -35,7 +35,7 @@ func runnerModels(a *app, args []string) error {
 		return usagef("unexpected argument %q", pos[0])
 	}
 	d := &detect.Detector{Only: []string{cli.OpenCode}, CacheDir: orDefaultDir(*dir),
-		Logf: func(format string, args ...any) { fmt.Fprintf(a.stderr, "kolo: "+format+"\n", args...) }}
+		Logf: func(format string, args ...any) { a.errf("kolo: "+format+"\n", args...) }}
 	if d.Bin(cli.OpenCode) == "" {
 		return fmt.Errorf("opencode is not installed on this computer (or not on PATH or in ~/.opencode/bin)")
 	}

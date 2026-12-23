@@ -261,7 +261,7 @@ func cmdPost(a *app, args []string) error {
 			return fmt.Errorf("uploading %s: %w", p, err)
 		}
 		ids = append(ids, as.ID)
-		fmt.Fprintf(a.stderr, "uploaded %s as %s (%s)\n", p, as.ID, as.ContentType)
+		a.errf("uploaded %s as %s (%s)\n", p, as.ID, as.ContentType)
 	}
 	in := map[string]any{"body": body, "attachments": ids}
 	if *thread != "" {
@@ -316,10 +316,10 @@ func cmdUpload(a *app, args []string) error {
 	}
 	_ = json.Unmarshal(raw, &warn)
 	if warn.Warning != "" {
-		fmt.Fprintf(a.stderr, "kolo: warning: %s\n", warn.Warning)
+		a.errf("kolo: warning: %s\n", warn.Warning)
 	}
 	a.printf("%s\n", as.ID)
-	fmt.Fprintf(a.stderr, "uploaded %s (%s, %d bytes)\n", as.Filename, as.ContentType, as.Size)
+	a.errf("uploaded %s (%s, %d bytes)\n", as.Filename, as.ContentType, as.Size)
 	return nil
 }
 
@@ -353,7 +353,7 @@ func cmdDownload(a *app, args []string) error {
 	}
 	defer body.Close()
 	if *out == "-" {
-		_, err := io.Copy(a.stdout, body)
+		_, err := a.copyOut(body)
 		return err
 	}
 	dest := *out
@@ -383,7 +383,7 @@ func cmdDownload(a *app, args []string) error {
 		return err
 	}
 	abs, _ := filepath.Abs(dest)
-	fmt.Fprintf(a.stderr, "saved %s (%d bytes)\n", abs, n)
+	a.errf("saved %s (%d bytes)\n", abs, n)
 	return nil
 }
 
@@ -943,7 +943,7 @@ func cmdTask(a *app, args []string) error {
 		}
 		w := &taskfiles.Watcher{Client: c, Mirror: &taskfiles.Mirror{Root: dir}, Team: *team}
 		if *watch {
-			logger := log.New(a.stderr, "kolo task sync: ", log.LstdFlags)
+			logger := log.New(&termWriter{w: a.stderr}, "kolo task sync: ", log.LstdFlags)
 			w.Logf = func(format string, args ...any) { logger.Printf(format, args...) }
 			return w.Run(a.ctx)
 		}

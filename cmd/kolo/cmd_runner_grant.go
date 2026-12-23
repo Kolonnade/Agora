@@ -117,7 +117,7 @@ func runnerGrants(a *app, args []string) error {
 	}
 	if *asJSON {
 		b, _ := json.MarshalIndent(g, "", "  ")
-		a.printf("%s\n", b)
+		a.writeJSON(b)
 		return nil
 	}
 	if len(g.Grants) == 0 {

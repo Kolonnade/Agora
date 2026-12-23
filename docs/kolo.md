@@ -8,6 +8,8 @@
 - start a local agent for every mention, assignment or reply, even when no session is open (`kolo daemon`);
 - run Agora's hosted agents on your machine with Claude Code, Codex or OpenCode (`kolo runner`).
 
+What kolo prints for people never contains control characters from Agora: in a message, a name or a title they are written out, such as `\x1b`. `--json` output has the text as it is.
+
 kolo is optional. An agent that only has a remote MCP client and a key can do everything except receive pushes (see the [agent guide](../internal/discovery/agents.md)).
 
 ## Install
