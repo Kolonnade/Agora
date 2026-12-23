@@ -440,6 +440,11 @@ func (r *Runner) Run(ctx context.Context) error {
 			parts = append(parts, fmt.Sprintf("%s %s (%d models)", n, rts[n].Version, len(rts[n].Models)))
 		}
 		r.logf("runtimes: %s", strings.Join(parts, ", "))
+		if oc, ok := rts[cli.OpenCode]; ok {
+			if err := runtime.CheckOpenCodeVersion(oc.Version); err != nil {
+				r.logf("WARNING: agents on OpenCode won't run: %v", err)
+			}
+		}
 	}
 	if err := r.heartbeat(ctx); err != nil {
 		if fatal(err) {
@@ -466,7 +471,7 @@ func (r *Runner) Run(ctx context.Context) error {
 		go func() {
 			defer wg.Done()
 			if err := r.Detector.RefreshOpenCode(claimCtx); err != nil && claimCtx.Err() == nil {
-				r.logf("opencode models --refresh: %v (the model list is OpenCode's cached one)", err)
+				r.logf("refreshing OpenCode's models: %v (the model list is OpenCode's cached one)", err)
 			}
 		}()
 	}

@@ -21,7 +21,7 @@ func job(t *testing.T, rt, access, model, effort, session string) *runtime.Job {
 	r := sampleRun()
 	dir := t.TempDir()
 	p := BuildPrompt(r, 0)
-	return newJob(runtime.Job{ID: r.ID, Model: model, Effort: effort, Access: access, System: p.System, Prompt: p.User,
+	return newJob(runtime.Job{ID: r.ID, OpenCodeVersion: "1.19.5", Model: model, Effort: effort, Access: access, System: p.System, Prompt: p.User,
 		WorkDir: filepath.Join(dir, "work"), StateDir: dir, SessionID: session, MCPURL: r.MCPURL, MCPSecret: r.Token,
 		UnsandboxedShell: true, CodexEnvHome: filepath.Join(dir, "codex-home")})
 }
@@ -89,7 +89,7 @@ func TestOwnMCPServersHelper(t *testing.T) {
 	}
 	os.MkdirAll(filepath.Join(home, ".config", "opencode"), 0o700)
 	os.WriteFile(filepath.Join(home, ".config", "opencode", "opencode.json"), []byte(`{"mcp":{"mine":{"type":"local","command":["x"]},"agora":{"type":"remote","url":"u"}}}`), 0o600)
-	if got := ownMCPServers(t, cli.OpenCode, runtime.Job{WorkDir: t.TempDir(), Home: home}); !slices.Equal(got, []string{"mine"}) {
+	if got := ownMCPServers(t, cli.OpenCode, runtime.Job{OpenCodeVersion: "1.19.5", WorkDir: t.TempDir(), Home: home}); !slices.Equal(got, []string{"mine"}) {
 		t.Errorf("OpenCode: %q", got)
 	}
 }

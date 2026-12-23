@@ -176,7 +176,7 @@ func TestRunnerQueueUntrustedNewTask(t *testing.T) {
 func TestCompactionFlags(t *testing.T) {
 	dir := t.TempDir()
 	for _, compact := range []int64{0, 120000, 50000, -1} {
-		j := newJob(runtime.Job{ID: "run-1", Access: AccessWorkspace, Outer: true, WorkDir: dir, StateDir: filepath.Join(dir, "state"), CodexEnvHome: filepath.Join(dir, "codex"),
+		j := newJob(runtime.Job{ID: "run-1", OpenCodeVersion: "1.19.5", Access: AccessWorkspace, Outer: true, WorkDir: dir, StateDir: filepath.Join(dir, "state"), CodexEnvHome: filepath.Join(dir, "codex"),
 			System: "s", Prompt: "u", MCPURL: "http://127.0.0.1:1/mcp", Compact: compact})
 		inv, err := runtime.Build(cli.Claude, "/bin/cli", j)
 		if err != nil {

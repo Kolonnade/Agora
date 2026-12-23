@@ -17,7 +17,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Kolonnade/Karyatid/cli"
 	"github.com/Kolonnade/Karyatid/redact"
+	"github.com/Kolonnade/Karyatid/runtime"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -83,7 +85,8 @@ var errNoOpenRouterKey = errors.New("no OpenRouter key")
 //  2. OpenCode's stored OpenRouter credential: the "openrouter" entry of
 //     its auth.json (OpenCodeAuth, else $XDG_DATA_HOME/opencode/auth.json,
 //     else ~/.local/share/opencode/auth.json), {"type": "api", "key": ...},
-//     as `opencode auth login` writes it.
+//     as `opencode auth login` writes it. OpenCode 2's database comes
+//     first (openCodeStoredKey).
 //
 // source names where it came from (never the key). The file is read each
 // call, so a new login works without a restart.
@@ -94,6 +97,9 @@ func (r *Runner) openRouterKey() (key, source string, err error) {
 	}
 	if v := strings.TrimSpace(envValue(env, "OPENROUTER_API_KEY")); v != "" {
 		return v, "OPENROUTER_API_KEY", nil
+	}
+	if key, path := r.openCodeStoredKey(env); key != "" {
+		return key, "OpenCode's OpenRouter login (" + path + ")", nil
 	}
 	path := r.openCodeAuthPath(env)
 	if path == "" {
@@ -118,6 +124,27 @@ func (r *Runner) openRouterKey() (key, source string, err error) {
 		return strings.TrimSpace(e.Key), "OpenCode's OpenRouter login (" + path + ")", nil
 	}
 	return "", "", errNoOpenRouterKey
+}
+
+// openCodeStoredKey is the OpenRouter key OpenCode 2 has saved, and where: it
+// keeps sign-ins in its database, and leaves an auth.json from 1.x as it was.
+func (r *Runner) openCodeStoredKey(env []string) (key, from string) {
+	if r.OpenCodeAuth != "" || r.Detector == nil {
+		return "", ""
+	}
+	oc, ok := r.Detector.Get(context.Background())[cli.OpenCode]
+	if !ok || strings.HasPrefix(oc.Version, "1.") {
+		return "", ""
+	}
+	home := r.Home
+	if home == "" {
+		home = r.homeDir()
+	}
+	key, err := runtime.OpenCodeAPIKey(r.Detector.Bin(cli.OpenCode), home, env, "openrouter")
+	if err != nil {
+		r.logf("%v", err)
+	}
+	return strings.TrimSpace(key), "its database"
 }
 
 // openCodeAuthPath is where OpenCode keeps its credentials.

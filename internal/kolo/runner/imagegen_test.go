@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/Kolonnade/Karyatid/detect"
 	"image"
 	"image/color"
 	"image/png"
@@ -502,6 +503,19 @@ func TestOpenRouterKeyResolution(t *testing.T) {
 	r.OpenCodeAuth = other
 	if k, _, _ := r.openRouterKey(); k != "sk-or-v1-fromflag" {
 		t.Errorf("OpenCodeAuth: %q", k)
+	}
+	// OpenCode 2 keeps keys in its database; auth.json is what 1.x left.
+	oc := filepath.Join(t.TempDir(), "opencode")
+	if err := os.WriteFile(oc, []byte(`#!/bin/sh
+case "$*" in --version) echo "opencode v2.6.7" ;; "models --standalone") ;;
+"auth export --standalone") echo '[{"integrationID":"openrouter","active":true,"value":{"type":"key","key":"sk-or-v1-fromdb"}}]' ;; *) exit 1 ;; esac
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r4 := &Runner{Home: home, Environ: []string{"HOME=" + home, "PATH=/usr/bin:/bin"},
+		Detector: &detect.Detector{Only: []string{cli.OpenCode}, Home: home, Bins: map[string]string{cli.OpenCode: oc}}}
+	if k, src, err := r4.openRouterKey(); err != nil || k != "sk-or-v1-fromdb" || !strings.Contains(src, "its database") {
+		t.Errorf("OpenCode 2: %q %q %v", k, src, err)
 	}
 	// No key: an OAuth entry, no entry, broken JSON, a missing file, an
 	// empty variable.

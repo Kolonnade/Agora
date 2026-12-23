@@ -25,6 +25,8 @@ import (
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
 	"github.com/Kolonnade/Karyatid/cli"
 	"github.com/Kolonnade/Karyatid/confine"
+	"github.com/Kolonnade/Karyatid/detect"
+	agentrt "github.com/Kolonnade/Karyatid/runtime"
 	"github.com/Kolonnade/Klimax/update"
 )
 
@@ -109,6 +111,7 @@ type service struct {
 
 // doctorDeps is what doctor reads from the machine; tests replace it.
 type doctorDeps struct {
+	version  func(bin string) (string, error) // a CLI's version
 	exe      func() (string, error)
 	pathEnv  func() string
 	lookPath func(string) (string, error)
@@ -138,6 +141,12 @@ var doctorEnv = doctorDeps{
 	sessionEnv: procSessionEnv,
 	check:      update.Check,
 	home:       os.UserHomeDir,
+	version: func(bin string) (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, bin, "--version").Output()
+		return detect.ParseVersion(string(out)), err
+	},
 	belfry: func(ctx context.Context, socket string) error {
 		cands := belfry.Candidates()
 		if socket != "" {
@@ -439,6 +448,9 @@ func (d *doctorRun) checkRunner(f *flags) []runner.ParentStatus {
 	for _, c := range cli.AllRuntimes {
 		if p, err := doctorEnv.lookPath(c); err == nil {
 			clis = append(clis, c+" ("+p+")")
+			if c == cli.OpenCode {
+				d.checkOpenCode(p)
+			}
 		}
 	}
 	if len(clis) == 0 {
@@ -448,6 +460,18 @@ func (d *doctorRun) checkRunner(f *flags) []runner.ParentStatus {
 		d.add("clis", "", statusOK, strings.Join(clis, ", ")+"; each must be signed in as this user", "", false)
 	}
 	return ps
+}
+
+// checkOpenCode fails when the installed OpenCode is a version agents can't
+// run on.
+func (d *doctorRun) checkOpenCode(bin string) {
+	v, err := doctorEnv.version(bin)
+	if err == nil {
+		err = agentrt.CheckOpenCodeVersion(v)
+	}
+	if err != nil {
+		d.add("clis", "opencode", statusFail, err.Error()+": agents on OpenCode can't run here", "opencode upgrade, then kolo runner reload", false)
+	}
 }
 
 // checkBelfry warns when the runner has live runtimes on, with Belfry

@@ -236,6 +236,7 @@ func TestBuildWithWorkspace(t *testing.T) {
 
 	// OpenCode: only the scratch directory outside the workspace; denied globs.
 	j = shared(t, cli.OpenCode, AccessWorkspace, true)
+	j.OpenCodeVersion = "1.19.5"
 	inv, _ = agentrt.Build(cli.OpenCode, "/bin/cli", j)
 	var cfg struct {
 		Permission map[string]json.RawMessage `json:"permission"`

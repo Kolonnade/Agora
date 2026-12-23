@@ -132,6 +132,7 @@ func newDoctorFixture(t *testing.T) *doctorFixture {
 		exe:      func() (string, error) { return exe, nil },
 		pathEnv:  func() string { return pathDir },
 		lookPath: func(n string) (string, error) { return "/opt/bin/" + n, nil },
+		version:  func(string) (string, error) { return "2.6.7", nil },
 		services: func(string) []service {
 			return []service{{Name: "dev.kolonnade.kolo.runner", File: "/x.plist", Installed: true, Loaded: true, Running: true, Exe: exe}}
 		},
@@ -276,6 +277,13 @@ func TestDoctorFindings(t *testing.T) {
 	}
 	if w := find(fs, "runner", statusWarn); w == nil || !strings.Contains(w.Message, "--concurrency") {
 		t.Errorf("stale settings %+v", w)
+	}
+
+	// An OpenCode agents can't run on.
+	doctorEnv.version = func(string) (string, error) { return "3.0.0", nil }
+	_, fs = x.run(t)
+	if w := find(fs, "clis", statusFail); w == nil || !strings.Contains(w.Message, "OpenCode 3.0.0 isn't supported") {
+		t.Errorf("unsupported OpenCode: %+v", w)
 	}
 
 	// A revoked key fails with how to replace it; text output marks the
