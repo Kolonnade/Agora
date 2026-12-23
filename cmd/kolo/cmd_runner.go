@@ -1020,6 +1020,10 @@ func printRunnerService(a *app, launchd bool, args []string) error {
 		out = strings.Replace(out, "    <string>daemon</string>\n", b.String(), 1)
 		out = strings.ReplaceAll(out, daemon.LaunchdLabel, daemon.LaunchdLabel+".runner")
 		out = strings.ReplaceAll(out, "kolo-daemon.log", "kolo-runner.log")
+		// An empty folder every Mac has: from the home folder, a CLI that
+		// looks around where it starts raises macOS's dialogs about the
+		// Desktop and Documents.
+		out = strings.Replace(out, "<key>WorkingDirectory</key>\n  <string>"+html.EscapeString(home)+"</string>", "<key>WorkingDirectory</key>\n  <string>/var/empty</string>", 1)
 		a.printf("%s", out)
 		return nil
 	}

@@ -54,7 +54,7 @@ func TestArtifactFromDiskAgainstAgora(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lm.Close()
-	cs, err := connectLocal(t, lm.URL, key)
+	cs, err := connectLocal(t, lm.URL, lm.secret)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestArtifactFromDiskAgainstAgora(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lm2.Close()
-	cs2, err := connectLocal(t, lm2.URL, key)
+	cs2, err := connectLocal(t, lm2.URL, lm2.secret)
 	if err != nil {
 		t.Fatal(err)
 	}

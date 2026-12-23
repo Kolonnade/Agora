@@ -124,11 +124,16 @@ type doctorDeps struct {
 	check      func(ctx context.Context, src *update.Source) (*update.Status, error)
 	home       func() (string, error)
 	// belfry finds this Mac's Belfry (socket "" for the usual places).
-	belfry  func(ctx context.Context, socket string) error
+	belfry func(ctx context.Context, socket string) error
+	// pgTrust: the local PostgreSQL is a way out of the sandbox.
+	pgTrust func() bool
 	timeout time.Duration
 }
 
 var doctorEnv = doctorDeps{
+	pgTrust: func() bool {
+		return runner.PostgresTrustsAnyone("", 300*time.Millisecond, os.Getenv("USER"), "postgres")
+	},
 	exe:      update.Executable,
 	pathEnv:  func() string { return os.Getenv("PATH") },
 	lookPath: exec.LookPath,
@@ -260,6 +265,9 @@ func runDoctor(a *app, f *flags, checkouts []string) []finding {
 	d.file = file
 	d.checkBinaries()
 	parents := d.checkRunner(f)
+	if doctorEnv.pgTrust != nil && doctorEnv.pgTrust() {
+		d.add("sandbox", "PostgreSQL", statusWarn, runner.PostgresTrustWarning, runner.PostgresTrustFix, true)
+	}
 	d.checkProfiles(f, parents)
 	d.checkRepos(f, checkouts)
 	d.checkSkill(f)

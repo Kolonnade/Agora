@@ -455,7 +455,7 @@ echo '{"type":"result","is_error":false,"result":"Here is the chart.","session_i
 		t.Errorf("args:\n%s", args)
 	}
 	env, _ := os.ReadFile(s.argsF + ".env")
-	if !strings.Contains(string(env), "AGORA_RUN_TOKEN="+run.Token) || strings.Contains(string(env), "ShouldNotLeak") {
+	if !strings.Contains(string(env), "AGORA_RUN_TOKEN=kolo_live_") || strings.Contains(string(env), run.Token) || strings.Contains(string(env), "ShouldNotLeak") {
 		t.Errorf("env:\n%s", env)
 	}
 	st, _ := LoadState(filepath.Join(s.dir, "state.json"))

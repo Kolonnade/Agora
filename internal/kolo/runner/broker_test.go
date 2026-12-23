@@ -521,7 +521,7 @@ func TestLocalMCPBroker(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lm.Close()
-	cs, err := connectLocal(t, lm.URL, s.run.Token)
+	cs, err := connectLocal(t, lm.URL, lm.secret)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -547,7 +547,7 @@ func TestLocalMCPBroker(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lm2.Close()
-	cs2, err := connectLocal(t, lm2.URL, s.run.Token)
+	cs2, err := connectLocal(t, lm2.URL, lm2.secret)
 	if err != nil {
 		t.Fatal(err)
 	}

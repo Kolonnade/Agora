@@ -154,6 +154,8 @@ type Run struct {
 	fetched     map[string]string // trigger attachment id → local path, or why it was not downloaded
 	noFetch     bool              // fetch_file cannot save files (no local MCP)
 	toolProfile string            // the Agora tool profile its MCP serves (0117)
+	bearer      string            // what the CLI gets for its MCP server: kolo's own secret, or the run token without a local one
+	ports       []int             // the run ports of what kolo serves for this run alone
 	// untrusted is set once the run has read a connected MCP server's
 	// results (0138): from then on its network and outward tools narrow.
 	untrusted   int32           // atomic

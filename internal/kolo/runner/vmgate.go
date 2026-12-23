@@ -198,7 +198,7 @@ func (r *Runner) newVMGate(bin, name string) (*vmGate, error) {
 		os.RemoveAll(g.bin)
 		return nil, err
 	}
-	g.ln, err = net.Listen("tcp", "127.0.0.1:0")
+	g.ln, err = confine.ListenRun()
 	if err != nil {
 		os.RemoveAll(g.bin)
 		return nil, err

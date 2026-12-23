@@ -87,7 +87,7 @@ func TestConnectedMCPServer(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(lm.Close)
-		cs, err := connectLocal(t, lm.URL, run.Token)
+		cs, err := connectLocal(t, lm.URL, lm.secret)
 		if err != nil {
 			t.Fatal(err)
 		}

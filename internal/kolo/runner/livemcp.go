@@ -9,12 +9,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/Kolonnade/Karyatid/confine"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -31,6 +31,7 @@ import (
 type liveMCP struct {
 	URL    string
 	secret string
+	port   int
 	srv    *http.Server
 
 	mu   sync.Mutex
@@ -60,11 +61,11 @@ func liveSecret() string {
 
 // startLiveMCP listens on 127.0.0.1 for one live process.
 func startLiveMCP() (*liveMCP, error) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := confine.ListenRun()
 	if err != nil {
 		return nil, err
 	}
-	m := &liveMCP{secret: liveSecret()}
+	m := &liveMCP{secret: liveSecret(), port: confine.Port(ln)}
 	m.URL = "http://" + ln.Addr().String() + "/mcp"
 	m.srv = &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(m.serve)}
 	go func() { _ = m.srv.Serve(ln) }()

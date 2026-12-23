@@ -174,7 +174,7 @@ func TestReportProgressThroughLocalMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lm.Close()
-	cs, err := connectLocal(t, lm.URL, run.Token)
+	cs, err := connectLocal(t, lm.URL, lm.secret)
 	if err != nil {
 		t.Fatal(err)
 	}

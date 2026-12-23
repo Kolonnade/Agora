@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Kolonnade/Karyatid/confine"
 	"github.com/Kolonnade/Karyatid/runtime"
 
 	"github.com/Kolonnade/Karyatid/guard"
@@ -934,6 +935,13 @@ func (r *Runner) openLive(ctx context.Context, a *liveArgs, key string, prompt P
 		vm = g
 		env = setEnv(env, g.Env(envValue(env, "PATH")))
 	}
+	sb := r.sandbox(run, rt, a.ws, stateDir, a.codexHome, "")
+	if sb != nil {
+		sb.Ports = append(sb.Ports, m.port)
+		if vm != nil {
+			sb.Ports = append(sb.Ports, confine.Port(vm.ln))
+		}
+	}
 	scope := strings.SplitN(a.roomKey, ":", 2)[0]
 	role := run.queueRole()
 	desc := liveDescription(run, role)
@@ -942,7 +950,7 @@ func (r *Runner) openLive(ctx context.Context, a *liveArgs, key string, prompt P
 		Agent: run.Agent.Handle, Room: run.roomRef(), Proc: scope, Role: role, Description: desc,
 		Runtime: rt, Bin: a.bin, Home: r.homeDir(),
 		WorkDir: a.ws.Dir, StartDir: run.startDir, Scratch: a.work, StateDir: stateDir, Deny: a.ws.Deny,
-		Sandbox: r.sandbox(run, rt, a.ws, stateDir, a.codexHome, ""), Narrowed: run.isUntrusted(),
+		Sandbox: sb, Narrowed: run.isUntrusted(),
 		Outer: r.Outer != "", UnsandboxedShell: r.Policy.UnsandboxedShell, NetHosts: r.netHosts(run, rt), CodexNetwork: r.CodexNetwork, Access: run.access(),
 		System: prompt.System, Model: run.Agent.Model, Effort: run.Agent.Effort,
 		MCPURL: m.URL, MCPSecret: m.secret, Env: env, CodexHome: a.codexHome, OpenCodePlugins: r.OpenCodePlugins,

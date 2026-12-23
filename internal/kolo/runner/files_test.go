@@ -305,7 +305,12 @@ func TestLocalMCPFetchFile(t *testing.T) {
 	if _, err := connectLocal(t, lm.URL, "agora_SomeoneElse000000"); err == nil {
 		t.Fatal("served another token")
 	}
-	cs, err := connectLocal(t, lm.URL, run.Token)
+	// The run token is no use here: a run that got hold of it, or of this
+	// server's bearer, has the one and not the other.
+	if _, err := connectLocal(t, lm.URL, run.Token); err == nil {
+		t.Error("the run token opens the local server")
+	}
+	cs, err := connectLocal(t, lm.URL, lm.secret)
 	if err != nil {
 		t.Fatal(err)
 	}

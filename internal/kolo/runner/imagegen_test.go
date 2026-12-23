@@ -137,7 +137,7 @@ func (s *imageSetup) call(t *testing.T, args map[string]any) (string, bool) {
 		t.Fatal(err)
 	}
 	defer lm.Close()
-	cs, err := connectLocal(t, lm.URL, s.run.Token)
+	cs, err := connectLocal(t, lm.URL, lm.secret)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +326,7 @@ func TestGenerateImageNoImageModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lm.Close()
-	cs, err := connectLocal(t, lm.URL, s.run.Token)
+	cs, err := connectLocal(t, lm.URL, lm.secret)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +347,7 @@ func TestGenerateImageNoImageModel(t *testing.T) {
 	s.run.Agent.ImageModel = "openrouter/google/gemini-3.1-flash-image-preview"
 	lm2, _ := s.r.serveMCP(context.Background(), s.run, nil)
 	defer lm2.Close()
-	cs2, _ := connectLocal(t, lm2.URL, s.run.Token)
+	cs2, _ := connectLocal(t, lm2.URL, lm2.secret)
 	defer cs2.Close()
 	tools, _ = cs2.ListTools(context.Background(), nil)
 	var desc string

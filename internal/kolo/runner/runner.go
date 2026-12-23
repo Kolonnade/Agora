@@ -1720,6 +1720,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	// from here (a different name inside a network, a proxy in front), and a
 	// run must not be able to send its token somewhere else.
 	mcpURL := r.Client.BaseURL + "/mcp"
+	run.bearer, run.ports = run.Token, nil
 	// A coder's queue run or a reviewer's run with --live-runtimes is a
 	// turn of its live process (0173): its tools are bound to the
 	// process's own endpoint for the turn instead.
@@ -1740,6 +1741,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	} else {
 		defer lm.Close()
 		mcpURL = lm.URL
+		run.bearer, run.ports = lm.secret, append(run.ports, lm.port)
 		r.logf("run %s: Agora tools: %s profile", short(run.ID), run.toolProfile)
 	}
 	r.noteURL(run)
@@ -1755,6 +1757,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 			r.logf("run %s: Tart VM gateway: %v (tart is unavailable this run)", short(run.ID), err)
 		} else if gate != nil {
 			defer gate.Close()
+			run.ports = append(run.ports, confine.Port(gate.ln))
 			env = setEnv(env, gate.Env(envValue(env, "PATH")))
 		}
 	}
@@ -1831,7 +1834,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		job := newJob(runtime.Job{ID: run.ID, Model: run.Agent.Model, Effort: run.Agent.Effort, Access: run.access(),
 			System: prompt.System, Prompt: prompt.User,
 			WorkDir: ws.Dir, StartDir: run.startDir, Scratch: work, StateDir: stateDir,
-			MCPURL: mcpURL, MCPSecret: run.Token, CodexHome: codexHome, CodexEnvHome: codexEnvHome,
+			MCPURL: mcpURL, MCPSecret: run.bearer, CodexHome: codexHome, CodexEnvHome: codexEnvHome,
 			Deny: ws.Deny, Outer: r.Outer != "", UnsandboxedShell: r.Policy.UnsandboxedShell, CodexNetwork: r.CodexNetwork, NetHosts: r.netHosts(run, rt),
 			Home: r.homeDir(), Env: env, OpenCodePlugins: r.OpenCodePlugins})
 		if run.compacts() {
@@ -2074,7 +2077,7 @@ func (r *Runner) runCLI(ctx context.Context, inv *runtime.Invocation, env []stri
 	cmd.Dir = inv.Dir
 	cmd.Env = append(slices.Clone(env), inv.Env...)
 	cmd.Env = append(cmd.Env,
-		TokenEnv+"="+run.Token,
+		TokenEnv+"="+run.bearer,
 		"AGORA_RUN_ID="+run.ID,
 		"AGORA_ROOM="+run.roomRef(),
 		"NO_COLOR=1",
@@ -2492,6 +2495,7 @@ func (r *Runner) confine(run *Run, rt string, inv *runtime.Invocation, ws *Works
 		return inv, func() {}, nil
 	}
 	sb.Narrow = run.isUntrusted
+	sb.Ports = append(sb.Ports, run.ports...)
 	sb.Logf = func(f string, a ...any) { r.logf("run %s: "+f, append([]any{short(run.ID)}, a...)...) }
 	cmd, cleanup, err := sb.Confine(&inv.Command)
 	if err != nil {
@@ -2620,6 +2624,9 @@ func (r *Runner) describeSandbox() {
 		r.logf("outer sandbox: bubblewrap: your home folder is hidden from agents except their workspace, scratch and CLI state (no network filtering on Linux)")
 	default:
 		r.logf("WARNING: no outer sandbox (--outer-sandbox=false): agents are confined only by their CLI's own sandbox, and Codex can read your home folder")
+	}
+	if r.Outer != "" && PostgresTrustsAnyone("", 300*time.Millisecond, envValue(r.environ(), "USER"), "postgres") {
+		r.logf("WARNING: %s: %s", PostgresTrustWarning, PostgresTrustFix)
 	}
 	r.CheckGrants()
 	dirs := map[string]bool{}

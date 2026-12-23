@@ -199,7 +199,7 @@ cat "`+s.dir+`"/.runs/*/mcp.json "$CODEX_HOME"/*-run-*.config.toml > "`+conf+`" 
 			if strings.Contains(args, run.Token) {
 				t.Errorf("%s: the run token is an argument", where)
 			}
-			if !strings.Contains(env, "AGORA_RUN_TOKEN="+run.Token+"\n") {
+			if !strings.Contains(env, "AGORA_RUN_TOKEN=kolo_live_") || strings.Contains(env, run.Token) {
 				t.Errorf("%s: no run token in the environment", where)
 			}
 			has := func(what, text string, want ...string) {
@@ -211,7 +211,7 @@ cat "`+s.dir+`"/.runs/*/mcp.json "$CODEX_HOME"/*-run-*.config.toml > "`+conf+`" 
 			}
 			switch rt {
 			case cli.Claude:
-				has("MCP config", conf, `{"mcpServers":{"agora":{`, `"Bearer `+run.Token+`"`)
+				has("MCP config", conf, `{"mcpServers":{"agora":{`, `"Bearer kolo_live_`)
 				if access != AccessFull {
 					has("command", args, "Skill,Agent,mcp__agora\n", "--restricted\n")
 				}

@@ -33,7 +33,7 @@ kolo config set --profile runner --runner-broker \
 kolo runner reload
 ```
 
-With `--broker` on, every run's local MCP server (the one kolo serves on `127.0.0.1` with the run token) has two more tools:
+With `--broker` on, every run's local MCP server (the one kolo serves on `127.0.0.1` for that run alone) has two more tools:
 
 - **`list_authorized`** lists the commands this agent may run in this run, with each argument's pattern, and any repositories whose scripts are switched off because they changed.
 - **`run_authorized {command, args}`** runs one command and returns `exit_code`, `stdout`, `stderr` (redacted, 64 KB each at most), `duration_ms`, `timed_out` and `truncated`.
@@ -131,7 +131,7 @@ For a refused call it also records the arguments the agent asked for (redacted a
 
 The design choices, and why:
 
-- **In-process or a separate broker process?** In-process in `kolo runner`. The runner already holds the credentials that matter (it runs as you, with your home folder), already serves the run's MCP on `127.0.0.1` behind the run token, and already decides who woke a run. A separate `kolo broker` running as another OS user would be stronger isolation, but it's a setup burden every owner would pay. The design keeps that door open: the broker's state is its own files, and its interface is two MCP tools.
+- **In-process or a separate broker process?** In-process in `kolo runner`. The runner already holds the credentials that matter (it runs as you, with your home folder), already serves the run's MCP on `127.0.0.1`, and already decides who woke a run. A separate `kolo broker` running as another OS user would be stronger isolation, but it's a setup burden every owner would pay. The design keeps that door open: the broker's state is its own files, and its interface is two MCP tools.
 - **Transport:** the run's existing local MCP server, not a new socket. It is outside the sandbox and answers only the run's token. Seatbelt already allows `localhost`, and bwrap shares the network namespace, so the sandbox profiles need no change.
 - **Fixed templates or subcommand prefixes?** Fixed templates only, with whole-argument placeholders checked against patterns, and values that never start with `-`. That is what stops `--endpoint-url`, `--profile`, `--output` and `file://` inputs without a per-CLI flag parser. A command that needs a flag gets it fixed in its template.
 - **Credentials:** per command, from the runner's own `~/.aws` and environment (`env` names a profile; `pass_env` passes keys). The runner doesn't assume a role for each agent (`sts assume-role`): an owner who wants that configures a narrow profile and names it in `env`.

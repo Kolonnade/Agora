@@ -5,7 +5,6 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
-	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -15,6 +14,7 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/mcp"
+	"github.com/Kolonnade/Karyatid/confine"
 )
 
 // localMCP serves Agora's MCP tools to one run's CLI on 127.0.0.1 (0041):
@@ -25,6 +25,8 @@ import (
 // among them, cannot use it.
 type localMCP struct {
 	URL      string
+	secret   string // the bearer it asks for: the run token never enters the sandbox
+	port     int
 	srv      *http.Server
 	upstream []*sdk.ClientSession // connected MCP servers (0136)
 }
@@ -54,7 +56,7 @@ func (r *Runner) serveMCP(ctx context.Context, run *Run, files *runFiles) (*loca
 	if err != nil {
 		return nil, err
 	}
-	lm, err := startLocalMCP(srv, run.Token)
+	lm, err := startLocalMCP(srv)
 	if err != nil {
 		for _, cs := range upstream {
 			_ = cs.Close()
@@ -130,15 +132,15 @@ func (r *Runner) toolProfile(run *Run) mcp.Profile {
 }
 
 // startLocalMCP serves srv at http://127.0.0.1:<port>/mcp for requests
-// with Authorization: Bearer <token>.
-func startLocalMCP(srv *sdk.Server, token string) (*localMCP, error) {
-	if token == "" {
-		return nil, errors.New("the run has no token")
-	}
+// with a bearer of its own. The CLI gets that one and not the run token: the
+// tools check what a run may do (its profile, untrusted content), and with
+// the token a run could go around them to the server's API.
+func startLocalMCP(srv *sdk.Server) (*localMCP, error) {
+	secret := liveSecret()
 	h := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv },
 		&sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
-	want := []byte("Bearer " + token)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	want := []byte("Bearer " + secret)
+	ln, err := confine.ListenRun()
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +157,7 @@ func startLocalMCP(srv *sdk.Server, token string) (*localMCP, error) {
 		h.ServeHTTP(w, req)
 	})}
 	go func() { _ = hs.Serve(ln) }()
-	return &localMCP{URL: "http://" + ln.Addr().String() + "/mcp", srv: hs}, nil
+	return &localMCP{URL: "http://" + ln.Addr().String() + "/mcp", secret: secret, port: confine.Port(ln), srv: hs}, nil
 }
 
 type fetchFileIn struct {
