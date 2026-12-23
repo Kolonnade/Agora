@@ -409,6 +409,12 @@ func (s *Server) recheck(ctx context.Context, p *authz.Principal) bool {
 	if err != nil || m.Status != "active" {
 		return false
 	}
+	if m.OwnerID != "" {
+		// An agent stops with its owner, as for every request (0227).
+		if o, err := s.Store.MemberByID(ctx, m.OwnerID); err != nil || o.Status != "active" {
+			return false
+		}
+	}
 	if !p.IsKey() {
 		return true
 	}

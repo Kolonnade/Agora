@@ -383,8 +383,8 @@ func (s *Store) AddTeamMember(ctx context.Context, teamID, memberID string) erro
 	return notFound(err)
 }
 
-// RemoveTeamMember removes a member. The owner cannot be removed. A lead
-// that leaves the team is no longer its lead.
+// RemoveTeamMember removes a member, and a person's own agents with them
+// (0223). The owner cannot be removed. A lead that leaves the team is no longer its lead.
 func (s *Store) RemoveTeamMember(ctx context.Context, teamID, memberID string) error {
 	return s.tx(ctx, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `DELETE FROM team_members WHERE team_id = $1 AND member_id = $2 AND role <> 'owner'`, teamID, memberID)
@@ -394,7 +394,12 @@ func (s *Store) RemoveTeamMember(ctx context.Context, teamID, memberID string) e
 		if tag.RowsAffected() == 0 {
 			return ErrNotFound
 		}
-		_, err = tx.Exec(ctx, `UPDATE teams SET pm_id = NULL, lull_state = '', lull_woke_at = NULL WHERE id = $1 AND pm_id = $2`, teamID, memberID)
+		if _, err := tx.Exec(ctx, `DELETE FROM team_members WHERE team_id = $1 AND role <> 'owner'
+			AND member_id IN (SELECT id FROM members WHERE owner_id = $2)`, teamID, memberID); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE teams SET pm_id = NULL, lull_state = '', lull_woke_at = NULL
+			WHERE id = $1 AND (pm_id = $2 OR pm_id IN (SELECT id FROM members WHERE owner_id = $2))`, teamID, memberID)
 		return err
 	})
 }

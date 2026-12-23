@@ -112,12 +112,17 @@ func avatarVisible(p *authz.Principal, m store.Member) bool {
 }
 
 // copyAsset fills f with a room file's original bytes: a ready file in a
-// room the caller is in (and its key allows), as a download would check.
+// room the caller is in (and its key allows), as a download would check:
+// with assets:read too (0228).
 func (a *API) copyAsset(w http.ResponseWriter, r *http.Request, f *newArtifactFile) bool {
 	ctx := r.Context()
 	p := principal(r)
 	missing := func() bool {
 		writeErr(w, http.StatusNotFound, "not_found", fmt.Sprintf("%s: asset: no file %q in your rooms", f.Path, f.asset))
+		return false
+	}
+	if !p.Has(authz.AssetsRead) {
+		missingScope(w, authz.AssetsRead)
 		return false
 	}
 	if !store.IsUUID(f.asset) {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -67,10 +68,22 @@ func (q SearchQuery) Empty() bool {
 		!q.HasFile && q.After == nil && q.Before == nil
 }
 
+// A search's text is bounded: each word is matched and ranked on its own,
+// so a very long one costs the database seconds (0222).
+const (
+	MaxSearchText  = 500
+	MaxSearchWords = 32
+)
+
+func notWordRune(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }
+
 // ParseSearch splits a query string into words and operators. Unknown
 // operators ("http://…", "note:") stay words.
 func ParseSearch(s string) (SearchQuery, error) {
 	var q SearchQuery
+	if utf8.RuneCountInString(s) > MaxSearchText {
+		return q, ErrBadSearch{fmt.Sprintf("a search is at most %d characters", MaxSearchText)}
+	}
 	var words []string
 	for _, tok := range searchTokens(s) {
 		if strings.HasPrefix(tok, `"`) {
@@ -119,6 +132,9 @@ func ParseSearch(s string) (SearchQuery, error) {
 		}
 	}
 	q.Text = strings.Join(words, " ")
+	if n := len(strings.FieldsFunc(q.Text, notWordRune)); n > MaxSearchWords {
+		return q, ErrBadSearch{fmt.Sprintf("a search is at most %d words", MaxSearchWords)}
+	}
 	return q, nil
 }
 
@@ -242,7 +258,7 @@ func TSQuery(text string) string {
 		if strings.HasPrefix(tok, "-") && len(tok) > 1 {
 			neg, tok = true, tok[1:]
 		}
-		words := strings.FieldsFunc(tok, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+		words := strings.FieldsFunc(tok, notWordRune)
 		if len(words) == 0 {
 			continue
 		}
@@ -292,7 +308,7 @@ func tsQueryExpr(text string, arg func(any) string) string {
 		if strings.HasPrefix(tok, "-") && len(tok) > 1 {
 			neg, tok = true, tok[1:]
 		}
-		words := strings.FieldsFunc(tok, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+		words := strings.FieldsFunc(tok, notWordRune)
 		if len(words) == 0 {
 			continue
 		}

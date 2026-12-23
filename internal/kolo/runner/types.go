@@ -80,15 +80,18 @@ type Room struct {
 
 // Run is a claimed run (POST /api/v1/runner/claim).
 type Run struct {
-	ID           string           `json:"id"`
-	Attempt      int              `json:"attempt"`
-	LeaseSeconds int              `json:"lease_seconds"`
-	Agent        Agent            `json:"agent"`
-	Room         Room             `json:"room"`
-	Trigger      client.Message   `json:"trigger"`
-	Reason       string           `json:"reason"`
-	ThreadID     *string          `json:"thread_id"`
-	Context      []client.Message `json:"context"`
+	ID           string         `json:"id"`
+	Attempt      int            `json:"attempt"`
+	LeaseSeconds int            `json:"lease_seconds"`
+	Agent        Agent          `json:"agent"`
+	Room         Room           `json:"room"`
+	Trigger      client.Message `json:"trigger"`
+	// ActorKnown: a run a task rule woke names whose change it was as its
+	// trigger's author (0220; false from older servers).
+	ActorKnown bool             `json:"actor_known"`
+	Reason     string           `json:"reason"`
+	ThreadID   *string          `json:"thread_id"`
+	Context    []client.Message `json:"context"`
 	// Selection says how Context was chosen and where messages were left
 	// out (nil from servers older than issue 0015).
 	Selection *Selection `json:"context_selection"`

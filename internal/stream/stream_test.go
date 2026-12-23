@@ -338,6 +338,14 @@ func TestStreamAgentRunReachesItsOwner(t *testing.T) {
 	b.Do("POST", "/api/v1/agents", map[string]any{"handle": "elliot", "runtime": "claude", "mention_policy": "room"}).Expect(t, http.StatusCreated)
 	b.Do("POST", "/api/v1/rooms/"+ops.Slug+"/members", map[string]string{"member": "elliot"}).Expect(t, http.StatusOK)
 	e.As(mina).Do("DELETE", "/api/v1/rooms/"+ops.Slug+"/members/brennan", nil).Expect(t, http.StatusNoContent)
+	// It left with its owner (0223); a shared agent can be there without.
+	elliot, err := e.Store.AgentByRef(t.Context(), "elliot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Store.AddRoomMember(t.Context(), ops.ID, elliot.ID); err != nil {
+		t.Fatal(err)
+	}
 
 	sb, _ := dial(t, e, b, "")
 	sj, _ := dial(t, e, e.As(jonas), "")

@@ -2,9 +2,12 @@ package mcp_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -267,3 +270,54 @@ func TestEveryToolClassified(t *testing.T) {
 		t.Errorf("tools in neither readOnlyTools nor writeTools (internal/mcp/annotations.go): %q", missing)
 	}
 }
+
+// A JSON-RPC batch would be many calls for one of the address's requests,
+// so it is refused, and so is a request over the size limit (0222).
+func TestPublicMCPNoBatch(t *testing.T) {
+	var calls atomic.Int64
+	srv := httptest.NewServer(mcp.NewPublic(countingAPI{&calls}, "test").Handler())
+	defer srv.Close()
+	post := func(body string) int {
+		t.Helper()
+		req, _ := http.NewRequest("POST", srv.URL, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	call := `{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"search_public","arguments":{"query":"hello"}}}`
+	var many []string
+	for i := range 20 {
+		many = append(many, fmt.Sprintf(call, i+1))
+	}
+	for _, b := range []string{"[" + strings.Join(many, ",") + "]", " \n[" + many[0] + "]"} {
+		if st := post(b); st != http.StatusBadRequest {
+			t.Errorf("a batch answered %d, want 400", st)
+		}
+	}
+	if st := post(`{"jsonrpc":"2.0","id":1,"method":"` + strings.Repeat("x", mcp.MaxPublicBody) + `"}`); st != http.StatusRequestEntityTooLarge {
+		t.Errorf("an oversized request answered %d, want 413", st)
+	}
+	if n := calls.Load(); n != 0 {
+		t.Errorf("refused requests made %d API calls", n)
+	}
+	if st := post(many[0]); st != http.StatusOK || calls.Load() != 1 {
+		t.Errorf("one message: %d with %d API calls", st, calls.Load())
+	}
+}
+
+// countingAPI is a public API that only counts its calls.
+type countingAPI struct{ calls *atomic.Int64 }
+
+func (a countingAPI) PublicHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		a.calls.Add(1)
+		_, _ = w.Write([]byte("{}"))
+	})
+}
+func (countingAPI) ClientAddr(*http.Request) string { return "test" }
+func (countingAPI) AllowPublic(string) bool         { return true }

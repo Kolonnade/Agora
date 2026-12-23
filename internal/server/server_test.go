@@ -215,6 +215,17 @@ func TestRecheckClosesStream(t *testing.T) {
 		}
 	}
 	revoked, kept, sess := dial(e.Bearer(secret)), dial(e.Bearer(other)), dial(e.As(alex))
+	// A hosted agent's key belongs to the agent, not to its owner.
+	var made struct {
+		Agent store.Agent `json:"agent"`
+	}
+	e.As(alex).Do("POST", "/api/v1/agents", map[string]any{"handle": "helper", "runtime": "claude"}).Expect(t, http.StatusCreated).JSON(t, &made)
+	am, err := e.Store.MemberByID(context.Background(), made.Agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, agentSecret := e.AgentKey(am, "run")
+	agent := dial(e.Bearer(agentSecret))
 	e.As(alex).Do("DELETE", "/api/v1/keys/"+keyID, nil).Expect(t, http.StatusNoContent)
 	if err := closed(revoked, 3*time.Second); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
 		t.Fatalf("revoked key stream: %v", err)
@@ -228,5 +239,9 @@ func TestRecheckClosesStream(t *testing.T) {
 	e.As(admin).Do("POST", "/api/v1/admin/members/"+alex.ID+"/status", map[string]string{"status": "disabled"}).Expect(t, http.StatusNoContent)
 	if err := closed(sess, 3*time.Second); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
 		t.Fatalf("disabled member stream: %v", err)
+	}
+	// And their agents' streams (0227).
+	if err := closed(agent, 3*time.Second); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+		t.Fatalf("the disabled member's agent's stream: %v", err)
 	}
 }

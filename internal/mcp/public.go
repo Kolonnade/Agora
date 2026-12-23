@@ -1,8 +1,12 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -226,6 +230,9 @@ type PublicAPI interface {
 	AllowPublic(addr string) bool
 }
 
+// MaxPublicBody bounds a request to /mcp/public.
+const MaxPublicBody = 64 << 10
+
 // PublicServer serves the public MCP at /mcp/public.
 type PublicServer struct {
 	api     PublicAPI
@@ -240,7 +247,9 @@ func NewPublic(api PublicAPI, version string) *PublicServer {
 
 // Handler serves /mcp/public: no credentials (any sent are ignored), the
 // same tools for everyone, every request counted against its client
-// address's public rate limit.
+// address's public rate limit. A request is one call: a JSON-RPC batch
+// would be many for one of the address's requests, so it is refused
+// (0222).
 func (s *PublicServer) Handler() http.Handler {
 	h := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return s.srv }, &sdk.StreamableHTTPOptions{
 		Stateless:    true,
@@ -248,6 +257,7 @@ func (s *PublicServer) Handler() http.Handler {
 		// As /mcp: Agora sits behind a reverse proxy. No cookie or key is
 		// ever honored here, so there is nothing for DNS rebinding to reach.
 		DisableLocalhostProtection: true,
+		MaxRequestBodyBytes:        MaxPublicBody,
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.api.AllowPublic(s.api.ClientAddr(r)) {
@@ -256,6 +266,23 @@ func (s *PublicServer) Handler() http.Handler {
 			return
 		}
 		r.Header.Del("Authorization")
+		if r.Method == http.MethodPost {
+			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxPublicBody))
+			if err != nil {
+				var tooBig *http.MaxBytesError
+				if errors.As(err, &tooBig) {
+					http.Error(w, fmt.Sprintf("a request is at most %d bytes", tooBig.Limit), http.StatusRequestEntityTooLarge)
+					return
+				}
+				http.Error(w, "could not read the request", http.StatusBadRequest)
+				return
+			}
+			if bytes.HasPrefix(bytes.TrimLeft(body, " \t\r\n"), []byte("[")) {
+				http.Error(w, "JSON-RPC batches are not supported here: send one message per request", http.StatusBadRequest)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
 		h.ServeHTTP(w, r)
 	})
 }

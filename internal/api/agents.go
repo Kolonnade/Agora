@@ -1491,7 +1491,7 @@ func (a *API) writeClaim(w http.ResponseWriter, r *http.Request, c *store.Claime
 	writeJSON(w, http.StatusOK, map[string]any{"run": map[string]any{
 		"kind": "agent", "repo": repo,
 		"id": c.Run.ID, "attempt": c.Attempt, "lease_seconds": int(store.LeaseFor.Seconds()),
-		"agent": ag, "room": room, "trigger": trigger, "reason": c.Run.Reason, "thread_id": threadID,
+		"agent": ag, "room": room, "trigger": trigger, "actor_known": true, "reason": c.Run.Reason, "thread_id": threadID,
 		"task_id": taskID, "task": task, "pipeline": pl,
 		"context": sel.Messages, "context_selection": sel.Info, "pins": pins, "tasks": sel.Tasks,
 		"team_instruction":      a.runTeamInstruction(ctx, c.Run.RoomID, task),

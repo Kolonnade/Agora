@@ -595,10 +595,13 @@ func (a *API) createTask(w http.ResponseWriter, r *http.Request) {
 	// New unassigned work wakes the team's lead to plan it (0177).
 	if w, err := a.st.WakeLeadNewTask(r.Context(), t, p.MemberID); err != nil {
 		a.log.Warn("lead wake: new task", "task", t.ID, "err", err)
-	} else if w != nil {
+	} else if w != nil && !w.Refused {
 		a.log.Info("lead wake: new task", "task", t.ID, "lead", w.Handle)
 	}
 	res := map[string]any{"task": t, "message": msg}
+	if refused := a.assignRefused(r.Context(), p, t); len(refused) > 0 {
+		res["not_woken"] = notWoken(refused)
+	}
 	if paused != nil && t.Assignee != nil {
 		if held := a.holdAssign(r.Context(), p, t, paused); held != "" {
 			res["held"] = held
@@ -796,6 +799,7 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 	}
 	p := principal(r)
 	held := ""
+	var refused []string // agents the change is for that it may not wake (0220)
 	nextOK := in.Next != nil && a.recordNext(r.Context(), p.KeyID, t, *in.Next)
 	if in.Assignee != nil {
 		// Only someone who may post in the task's room wakes a hosted
@@ -821,11 +825,14 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 		if wake && paused != nil && changed {
 			held = a.holdAssign(r.Context(), p, out, paused)
 		}
+		if wake && changed {
+			refused = append(refused, a.assignRefused(r.Context(), p, out)...)
+		}
 	}
 	if in.Status != nil || in.Title != nil || in.Body != nil || in.StatusNote != nil || in.Issue != nil || in.Requires != nil || rv.Reviewer != nil || rv.Reviewers != nil || rv.WaitsOn != nil {
 		var err error
 		if out, err = a.st.UpdateTask(r.Context(), t.ID, store.TaskUpdate{Status: in.Status, Title: in.Title, Body: in.Body,
-			StatusNote: in.StatusNote, NoteBy: p.MemberID, Issue: in.Issue, Why: strings.TrimSpace(in.Note), Requires: in.Requires,
+			StatusNote: in.StatusNote, NoteBy: p.MemberID, By: p.MemberID, Issue: in.Issue, Why: strings.TrimSpace(in.Note), Requires: in.Requires,
 			Reviewer: rv.Reviewer, Reviewers: rv.Reviewers, WaitsOn: rv.WaitsOn}); err != nil {
 			if err == store.ErrIssueTaken {
 				writeErr(w, http.StatusConflict, "issue_taken", "team "+t.Team+" already has a task for issue "+*in.Issue)
@@ -869,7 +876,7 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 		a.routeTask(r.Context(), before, out, "", "")
 		// Without the pipeline, the change wakes the one member it is for
 		// (0153).
-		a.statusChanged(r.Context(), before, out, p.MemberID)
+		refused = append(refused, a.statusChanged(r.Context(), before, out, p.MemberID)...)
 		if cur, err := a.st.Task(r.Context(), t.ID); err == nil {
 			out = cur
 		}
@@ -877,6 +884,9 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 	res := map[string]any{"task": out}
 	if held != "" {
 		res["held"] = held
+	}
+	if len(refused) > 0 {
+		res["not_woken"] = notWoken(refused)
 	}
 	if nextOK {
 		res["next"] = *in.Next

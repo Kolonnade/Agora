@@ -419,6 +419,10 @@ func inertText(s string) string {
 	return strings.ReplaceAll(strings.Join(strings.Fields(s), " "), "@", "@⁠")
 }
 
+// wakeRefusedWhy is recorded when the agent's wake policy kept a rule from
+// waking it (0220).
+const wakeRefusedWhy = "not woken: its wake policy doesn't let whoever put the task here wake it"
+
 // ruleRunEnd is a run end on a task of a team without the pipeline
 // (0153, 0154): fixed rules only, no model, nothing posted.
 //
@@ -461,6 +465,8 @@ func (a *API) ruleRunEnd(ctx context.Context, run store.Run, t store.Task, f sto
 			decide(system1.NextBlocked, "the task was left "+t.Status+" again: set blocked", system1.ByRule)
 		case store.RestPaused:
 			decide(system1.EndLeave, "new work is paused by the team instruction", system1.ByRule)
+		case store.RestRefused:
+			decide(system1.EndLeave, wakeRefusedWhy, system1.ByRule)
 		case store.RestPending:
 			decide(system1.EndNone, "a run on the task is queued for its owner ("+t.Status+")", system1.ByStatus)
 		default:
@@ -480,7 +486,7 @@ func (a *API) ruleRunEnd(ctx context.Context, run store.Run, t store.Task, f sto
 	// whatever the coder still has.
 	if w, err := a.st.WakeLeadIfDry(ctx, t, run.AgentID); err != nil {
 		a.log.Warn("lead wake: queue dry", "run", run.ID, "err", err)
-	} else if w != nil {
+	} else if w != nil && !w.Refused {
 		a.log.Info("lead wake: queue dry", "run", run.ID, "agent", run.AgentHandle, "lead", w.Handle)
 	}
 }
@@ -527,9 +533,16 @@ func (a *API) workerStep(ctx context.Context, run store.Run, t store.Task, f sto
 		if paused {
 			return
 		}
-		if _, err := a.st.WakeContinue(ctx, t, run.AgentID, "**Your previous run on this task failed** ("+firstLine(run.Error, 200)+"). "+
-			"Go on from where it stopped: read the task's status note and the end of its thread."); err != nil {
+		w, err := a.st.WakeContinue(ctx, t, run.AgentID, func(store.Task) string {
+			return "**Your previous run on this task failed** (" + firstLine(run.Error, 200) + "). " +
+				"Go on from where it stopped: read the task's status note and the end of its thread."
+		})
+		if err != nil {
 			a.log.Warn("run end: retry", "task", t.ID, "err", err)
+			return
+		}
+		if w != nil && w.Refused {
+			decide(system1.EndLeave, wakeRefusedWhy, system1.ByRule)
 			return
 		}
 		decide(system1.NextContinue, "the run failed: retried once", system1.ByRule)
@@ -542,12 +555,19 @@ func (a *API) workerStep(ctx context.Context, run store.Run, t store.Task, f sto
 		if paused {
 			return
 		}
-		text := "**Continue your task** (run " + fmt.Sprint(f.Continues+1) + " of up to " + fmt.Sprint(f.MaxContinues) + " in a row)."
-		if n := strings.TrimSpace(t.StatusNote); n != "" {
-			text += " Last status note: " + n
-		}
-		if _, err := a.st.WakeContinue(ctx, t, run.AgentID, text); err != nil {
+		w, err := a.st.WakeContinue(ctx, t, run.AgentID, func(t store.Task) string {
+			text := "**Continue your task** (run " + fmt.Sprint(f.Continues+1) + " of up to " + fmt.Sprint(f.MaxContinues) + " in a row)."
+			if n := strings.TrimSpace(t.StatusNote); n != "" {
+				text += " Last status note: " + n
+			}
+			return text
+		})
+		if err != nil {
 			a.log.Warn("run end: continue", "task", t.ID, "err", err)
+			return
+		}
+		if w != nil && w.Refused {
+			decide(system1.EndLeave, wakeRefusedWhy, system1.ByRule)
 			return
 		}
 		by := system1.ByAgent
@@ -561,7 +581,7 @@ func (a *API) workerStep(ctx context.Context, run store.Run, t store.Task, f sto
 			note = t.StatusNote
 		}
 		st := "blocked"
-		cur, err := a.st.UpdateTask(ctx, t.ID, store.TaskUpdate{Status: &st, StatusNote: &note, NoteBy: run.AgentID})
+		cur, err := a.st.UpdateTask(ctx, t.ID, store.TaskUpdate{Status: &st, StatusNote: &note, NoteBy: run.AgentID, By: run.AgentID})
 		if err != nil {
 			a.log.Warn("run end: blocked", "task", t.ID, "err", err)
 			return

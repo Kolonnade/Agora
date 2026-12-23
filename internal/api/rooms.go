@@ -463,6 +463,9 @@ func (a *API) addMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.audit(r, "room.member.add", rm.ID, m.Handle)
+	if principal(r).IsKey() {
+		m.Email = "" // as in every list of members (0226)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"member": m})
 }
 
@@ -485,7 +488,7 @@ func (a *API) removeMember(w http.ResponseWriter, r *http.Request) {
 	if !(m.Kind == "agent" && m.OwnerID == principal(r).Person()) && !ownerOnly(w, rm) {
 		return
 	}
-	if err := a.st.RemoveRoomMember(r.Context(), rm.ID, m.ID); err != nil {
+	if err := a.st.ExpelRoomMember(r.Context(), rm.ID, m.ID); err != nil {
 		a.fail(w, r, err)
 		return
 	}
@@ -525,6 +528,38 @@ func (a *API) createInvite(w http.ResponseWriter, r *http.Request) {
 	}
 	a.audit(r, "room.invite", rm.ID, inv.ID)
 	writeJSON(w, http.StatusCreated, map[string]any{"invite": inv, "url": strings.TrimSuffix(a.cfg.BaseURL, "/") + "/invite/" + token})
+}
+
+// listInvites serves GET /api/v1/rooms/{room}/invites: the room's invite
+// links that still work (0224). A link's URL is shown only when it is made.
+func (a *API) listInvites(w http.ResponseWriter, r *http.Request) {
+	rm, ok := a.room(w, r)
+	if !ok || !ownerOnly(w, rm) {
+		return
+	}
+	is, err := a.st.RoomInvites(r.Context(), rm.ID)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	if is == nil {
+		is = []store.Invite{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"invites": is})
+}
+
+// revokeInvite serves DELETE /api/v1/rooms/{room}/invites/{id} (0224).
+func (a *API) revokeInvite(w http.ResponseWriter, r *http.Request) {
+	rm, ok := a.room(w, r)
+	if !ok || !ownerOnly(w, rm) {
+		return
+	}
+	if err := a.st.RevokeInvite(r.Context(), rm.ID, r.PathValue("id")); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	a.audit(r, "room.invite.revoke", rm.ID, r.PathValue("id"))
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // InviteHash is the stored form of an invite token.

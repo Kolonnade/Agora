@@ -30,12 +30,14 @@ func (s *Store) Inbox(ctx context.Context, memberID, keyID string, after int64, 
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	// A room pending deletion is hidden, except for its owner's reminder.
+	// A room pending deletion is hidden, except for its owner's reminder,
+	// and so is a room the member is no longer in (0225).
 	rows, err := s.Pool.Query(ctx, `SELECT i.id, i.reason, i.room_id, r.slug, i.message_id, i.task_id, i.created_at,
 			CASE WHEN i.reason = 'deletion' THEN r.delete_at END, i.archive_id
 		FROM inbox i JOIN rooms r ON r.id = i.room_id
 		WHERE i.member_id = $1 AND i.key_id IS NOT DISTINCT FROM NULLIF($2,'')::uuid AND i.acked_at IS NULL AND i.id > $3
 		  AND (r.status = 'active' OR (i.reason IN ('deletion', 'archive') AND r.status = 'pending_delete'))
+		  AND EXISTS (SELECT 1 FROM room_members rm WHERE rm.room_id = i.room_id AND rm.member_id = i.member_id)
 		ORDER BY i.id LIMIT $4`, memberID, keyID, after, limit)
 	if err != nil {
 		return nil, err

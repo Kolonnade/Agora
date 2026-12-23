@@ -261,12 +261,14 @@ func (s *Store) ClaimDuePushes(ctx context.Context, limit int) ([]PushBatch, err
 				continue
 			}
 			// Items of a room pending deletion (0032) stay unpushed while
-			// it is hidden.
+			// it is hidden, and so do those of a room the person is no
+			// longer in (0225).
 			msgRows, err := tx.Query(ctx, `WITH due AS (
 					UPDATE notification_items i SET pushed_at = $2
 					FROM rooms r
 					WHERE i.member_id = $1 AND i.cleared_at IS NULL AND i.pushed_at IS NULL
 					  AND r.id = i.room_id AND r.status = 'active'
+					  AND EXISTS (SELECT 1 FROM room_members rm WHERE rm.room_id = i.room_id AND rm.member_id = i.member_id)
 					RETURNING i.id, i.message_id)
 				SELECT m.id::text, COALESCE(m.thread_id::text, ''), r.slug, r.name,
 					COALESCE(NULLIF(a.name, ''), a.handle), m.body

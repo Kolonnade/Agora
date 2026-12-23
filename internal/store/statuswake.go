@@ -88,6 +88,9 @@ func queueRunSQL(x string) string {
 // Wake is a member woken by a rule.
 type Wake struct {
 	AgentID, Handle, Reason, TaskID, RunID string
+	// Refused: the agent was not woken, because its wake policy doesn't
+	// let the member who made the change wake it (0220).
+	Refused bool
 }
 
 func (w Wake) String() string { return w.Handle + " " + w.Reason }
@@ -96,8 +99,8 @@ func (w Wake) String() string { return w.Handle + " " + w.Reason }
 // text. A run of it already queued for the same thing (the same task; for
 // the lead's queue, the same team) is the wake: nothing is added, and
 // the empty id says so. A run past the agent's daily limit is recorded
-// failed, as insertTaskRun does.
-func insertWakeRun(ctx context.Context, tx pgx.Tx, agentID, roomID, threadID, reason, taskID, text string) (string, error) {
+// failed, as insertTaskRun does. au is who it comes from (authorizeWake).
+func insertWakeRun(ctx context.Context, tx pgx.Tx, agentID, roomID, threadID, reason, taskID, text string, au wakeAuth) (string, error) {
 	var dup bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_runs x WHERE x.agent_id = $1 AND x.status = 'queued' AND
 		CASE WHEN $3 = '' THEN x.reason = 'queue' AND x.room_id IN (SELECT r2.id FROM rooms r1 JOIN rooms r2 ON r2.team_id = r1.team_id WHERE r1.id = $2)
@@ -108,11 +111,13 @@ func insertWakeRun(ctx context.Context, tx pgx.Tx, agentID, roomID, threadID, re
 		if taskID == "" && text != "" {
 			// The lead's queued wake is the wake: it says what else
 			// happened too, up to a few lines (0177).
-			if _, err := tx.Exec(ctx, `UPDATE agent_runs x SET wake_text = x.wake_text || E'\n' || $3
+			// It is then from the one of them who isn't the owner.
+			if _, err := tx.Exec(ctx, `UPDATE agent_runs x SET wake_text = x.wake_text || E'\n' || $3, wake_mixed = x.wake_mixed OR $6,
+				wake_by = CASE WHEN x.wake_by = (SELECT owner_id FROM members WHERE id = $1) THEN NULLIF($5, '')::uuid ELSE x.wake_by END
 				WHERE x.agent_id = $1 AND x.status = 'queued' AND x.reason = 'queue' AND length(x.wake_text) < $4
 				  AND position($3 IN x.wake_text) = 0
 				  AND x.room_id IN (SELECT r2.id FROM rooms r1 JOIN rooms r2 ON r2.team_id = r1.team_id WHERE r1.id = $2)`,
-				agentID, roomID, text, maxLeadWhy); err != nil {
+				agentID, roomID, text, maxLeadWhy, au.By, au.Mixed); err != nil {
 				return "", err
 			}
 		}
@@ -131,9 +136,9 @@ func insertWakeRun(ctx context.Context, tx pgx.Tx, agentID, roomID, threadID, re
 		status, errText = "failed", LimitError(handle, limit)
 	}
 	var id string
-	err = tx.QueryRow(ctx, `INSERT INTO agent_runs (agent_id, room_id, thread_id, reason, status, error, finished_at, task_id, wake_text)
-		VALUES ($1, $2, NULLIF($3,'')::uuid, $4, $5, $6, CASE WHEN $5 = 'failed' THEN now() END, NULLIF($7,'')::uuid, $8) RETURNING id`,
-		agentID, roomID, threadID, reason, status, errText, taskID, text).Scan(&id)
+	err = tx.QueryRow(ctx, `INSERT INTO agent_runs (agent_id, room_id, thread_id, reason, status, error, finished_at, task_id, wake_text, wake_by, wake_mixed)
+		VALUES ($1, $2, NULLIF($3,'')::uuid, $4, $5, $6, CASE WHEN $5 = 'failed' THEN now() END, NULLIF($7,'')::uuid, $8, NULLIF($9,'')::uuid, $10) RETURNING id`,
+		agentID, roomID, threadID, reason, status, errText, taskID, text, au.By, au.Mixed).Scan(&id)
 	if err != nil {
 		return "", err
 	}
@@ -147,9 +152,12 @@ func (s *Store) teamPaused(ctx context.Context, teamID string) (bool, error) {
 }
 
 // wakeAgent wakes agentID on task t (in its thread) with text, if it is a
-// hosted agent in the task's room. A person gets an assignment inbox item
-// on the task's announcement instead.
-func (s *Store) wakeAgent(ctx context.Context, t Task, agentID, reason, text string) (*Wake, error) {
+// hosted agent in the task's room and its wake policy lets the members
+// whose changes ask for it wake it (taskDirectors, 0220). text is given
+// the task, without its status note when that is from someone who may not.
+// quoted are the writers of anything else text quotes. A person gets an
+// assignment inbox item on the task's announcement instead.
+func (s *Store) wakeAgent(ctx context.Context, t Task, agentID, reason string, text func(Task) string, quoted ...string) (*Wake, error) {
 	var w *Wake
 	err := s.tx(ctx, func(tx pgx.Tx) error {
 		var handle string
@@ -169,11 +177,27 @@ func (s *Store) wakeAgent(ctx context.Context, t Task, agentID, reason, text str
 		if !hosted {
 			return nil
 		}
+		ds, writer, noteBy, err := taskDirectors(ctx, tx, t.ID, agentID)
+		if err != nil {
+			return err
+		}
+		au, err := authorizeWake(ctx, tx, wakeAsk{AgentID: agentID, RoomID: t.RoomID, TeamID: t.TeamID, Directors: ds,
+			Voices: append([]string{writer}, quoted...), Note: strings.TrimSpace(t.StatusNote) != "", NoteBy: noteBy})
+		if err != nil {
+			return err
+		}
+		if !au.Allowed {
+			w = &Wake{AgentID: agentID, Handle: handle, Reason: reason, TaskID: t.ID, Refused: true}
+			return nil
+		}
+		if au.DropNote {
+			t.StatusNote = ""
+		}
 		root := t.MessageID
 		if err := tx.QueryRow(ctx, `SELECT COALESCE(thread_id, id)::text FROM messages WHERE id = $1`, t.MessageID).Scan(&root); err != nil {
 			return err
 		}
-		id, err := insertWakeRun(ctx, tx, agentID, t.RoomID, root, reason, t.ID, text)
+		id, err := insertWakeRun(ctx, tx, agentID, t.RoomID, root, reason, t.ID, text(t), au)
 		if err != nil || id == "" {
 			return err
 		}
@@ -183,7 +207,9 @@ func (s *Store) wakeAgent(ctx context.Context, t Task, agentID, reason, text str
 	if err != nil {
 		return nil, err
 	}
-	if w != nil {
+	if w != nil && w.Refused {
+		s.log().Info("status wake refused by the agent's wake policy", "task", t.ID, "agent", w.Handle, "reason", reason, "status", t.Status)
+	} else if w != nil {
 		s.log().Info("status wake", "task", t.ID, "agent", w.Handle, "reason", reason, "status", t.Status)
 	}
 	return w, nil
@@ -193,7 +219,8 @@ func (s *Store) wakeAgent(ctx context.Context, t Task, agentID, reason, text str
 // its status is for, unless by (the member who made the change) is that
 // member. A task done also wakes the coders of tasks that were waiting on
 // it alone (0156). It does nothing for a pipeline team or while the
-// team's instruction pauses new work.
+// team's instruction pauses new work. An agent whose wake policy doesn't
+// let by wake it is returned as Refused.
 func (s *Store) WakeOnStatus(ctx context.Context, t Task, from, by string) ([]Wake, error) {
 	if from == t.Status {
 		return nil, nil
@@ -212,6 +239,11 @@ func (s *Store) WakeOnStatus(ctx context.Context, t Task, from, by string) ([]Wa
 	if paused, err := s.teamPaused(ctx, t.TeamID); err != nil || paused {
 		return nil, err
 	}
+	// A task the server's own rules blocked is its coder's doing.
+	actor := by
+	if actor == "" {
+		actor = assignee
+	}
 	var out []Wake
 	add := func(w *Wake, err error) error {
 		if w != nil {
@@ -222,7 +254,7 @@ func (s *Store) WakeOnStatus(ctx context.Context, t Task, from, by string) ([]Wa
 	switch t.Status {
 	case "needs_review":
 		if reviewer != "" && reviewer != by {
-			err = add(s.wakeAgent(ctx, t, reviewer, ReasonStatus, statusText(t, from)))
+			err = add(s.wakeAgent(ctx, t, reviewer, ReasonStatus, func(t Task) string { return statusText(t, from) }))
 		}
 	case "approved", "changes_requested":
 		// A task that waits on an earlier task of its coder (0176) rests
@@ -234,16 +266,16 @@ func (s *Store) WakeOnStatus(ctx context.Context, t Task, from, by string) ([]Wa
 			return nil, err
 		}
 		if assignee != "" && assignee != by && !waiting {
-			err = add(s.wakeAgent(ctx, t, assignee, ReasonStatus, statusText(t, from)))
+			err = add(s.wakeAgent(ctx, t, assignee, ReasonStatus, func(t Task) string { return statusText(t, from) }))
 		}
 		// Changes asked a second time on the same task (0177): the lead
 		// looks, as well as the coder fixing them.
 		if err == nil && t.Status == "changes_requested" && lead != "" && lead != by && t.ReviewRounds >= 2 {
-			err = add(s.WakeLead(ctx, t.TeamID, t.RoomID, fmt.Sprintf(WhyChangesAgain, oneLine(t.Title), shortID(t.ID), t.ReviewRounds)))
+			err = add(s.WakeLead(ctx, t.TeamID, t.RoomID, fmt.Sprintf(WhyChangesAgain, oneLine(t.Title), shortID(t.ID), t.ReviewRounds), by))
 		}
 	case "blocked":
 		if lead != "" && lead != by {
-			err = add(s.WakeLead(ctx, t.TeamID, t.RoomID, fmt.Sprintf(WhyBlocked, oneLine(t.Title), shortID(t.ID))))
+			err = add(s.WakeLead(ctx, t.TeamID, t.RoomID, fmt.Sprintf(WhyBlocked, oneLine(t.Title), shortID(t.ID)), actor))
 		}
 	case "done", "cancelled":
 		// Not woken for a task finished (0177): coders work their own
@@ -251,7 +283,7 @@ func (s *Store) WakeOnStatus(ctx context.Context, t Task, from, by string) ([]Wa
 		if lead != "" && lead != by {
 			var open bool
 			if open, err = s.teamHasUnfinished(ctx, t.TeamID); err == nil && !open {
-				err = add(s.WakeLead(ctx, t.TeamID, t.RoomID, WhyFinished))
+				err = add(s.WakeLead(ctx, t.TeamID, t.RoomID, WhyFinished, by))
 			}
 		}
 		if err == nil && t.Status == "done" {
@@ -289,8 +321,9 @@ func statusText(t Task, from string) string {
 // WakeLead wakes team teamID's lead with the queue (its run's request is
 // built when it is claimed, so it is current), in room roomID at the top
 // level: one queued wake at a time, so several changes close together
-// make one. why says what changed.
-func (s *Store) WakeLead(ctx context.Context, teamID, roomID, why string) (*Wake, error) {
+// make one. why says what changed, and by who made the change: the lead's
+// wake policy must let them wake it (0220).
+func (s *Store) WakeLead(ctx context.Context, teamID, roomID, why, by string) (*Wake, error) {
 	var w *Wake
 	err := s.tx(ctx, func(tx pgx.Tx) error {
 		var lead, handle string
@@ -304,7 +337,16 @@ func (s *Store) WakeLead(ctx context.Context, teamID, roomID, why string) (*Wake
 		if err != nil {
 			return err
 		}
-		id, err := insertWakeRun(ctx, tx, lead, roomID, "", ReasonQueue, "", why)
+		au, err := authorizeWake(ctx, tx, wakeAsk{AgentID: lead, RoomID: roomID, TeamID: teamID, Directors: []string{by}, Board: true})
+		if err != nil {
+			return err
+		}
+		if !au.Allowed {
+			w = &Wake{AgentID: lead, Handle: handle, Reason: ReasonQueue, Refused: true}
+			s.log().Info("lead wake refused by its wake policy", "team", teamID, "lead", handle)
+			return nil
+		}
+		id, err := insertWakeRun(ctx, tx, lead, roomID, "", ReasonQueue, "", why, au)
 		if err != nil || id == "" {
 			return err
 		}
@@ -337,6 +379,11 @@ func (s *Store) wakeWaiting(ctx context.Context, t Task, by string) ([]Wake, err
 	if err != nil {
 		return nil, err
 	}
+	// The requests quote t's title.
+	titled, err := s.taskWriter(ctx, t.ID)
+	if err != nil {
+		return nil, err
+	}
 	var out []Wake
 	for _, x := range ws {
 		if x.owner == by {
@@ -350,7 +397,7 @@ func (s *Store) wakeWaiting(ctx context.Context, t Task, by string) ([]Wake, err
 		if k.Status == "approved" {
 			text = fmt.Sprintf("Task %q (%s), which this task builds on, is done. This task is approved: merge it following the project's workflow and set it done.", oneLine(t.Title), shortID(t.ID))
 		}
-		w, err := s.wakeAgent(ctx, k, x.owner, ReasonContinue, text)
+		w, err := s.wakeAgent(ctx, k, x.owner, ReasonContinue, func(Task) string { return text }, titled)
 		if err != nil {
 			return out, err
 		}
@@ -391,6 +438,10 @@ func (s *Store) unblockWaiting(ctx context.Context, t Task, by string) ([]Wake, 
 		return nil, err
 	}
 	done := fmt.Sprintf("%q (%s)", oneLine(t.Title), shortID(t.ID))
+	titled, err := s.taskWriter(ctx, t.ID)
+	if err != nil {
+		return nil, err
+	}
 	var out []Wake
 	for _, b := range bs {
 		if b.onWait && b.waiting {
@@ -400,7 +451,7 @@ func (s *Store) unblockWaiting(ctx context.Context, t Task, by string) ([]Wake, 
 		if err != nil {
 			continue
 		}
-		var text string
+		var text func(Task) string
 		if b.onWait {
 			status := "open"
 			if b.claimed {
@@ -411,18 +462,22 @@ func (s *Store) unblockWaiting(ctx context.Context, t Task, by string) ([]Wake, 
 				return out, err
 			}
 			s.log().Info("unblocked", "task", k.ID, "status", status, "done", t.ID)
-			text = fmt.Sprintf("Task %s, which this task waits on, is done. This task was blocked on it and is %s again: go on with it.", done, status)
-		} else {
-			text = fmt.Sprintf("Task %s, which this task waits on, is done. This task stays blocked for its own reason", done)
-			if n := strings.TrimSpace(k.StatusNote); n != "" {
-				text += fmt.Sprintf(" (status note: %s)", oneLine(n))
+			text = func(Task) string {
+				return fmt.Sprintf("Task %s, which this task waits on, is done. This task was blocked on it and is %s again: go on with it.", done, status)
 			}
-			text += ". If that is resolved now, set it back to claimed (update_task) and go on with it; if not, leave it blocked."
+		} else {
+			text = func(k Task) string {
+				s := fmt.Sprintf("Task %s, which this task waits on, is done. This task stays blocked for its own reason", done)
+				if n := strings.TrimSpace(k.StatusNote); n != "" {
+					s += fmt.Sprintf(" (status note: %s)", oneLine(n))
+				}
+				return s + ". If that is resolved now, set it back to claimed (update_task) and go on with it; if not, leave it blocked."
+			}
 		}
 		if b.owner == "" || b.owner == by {
 			continue
 		}
-		w, err := s.wakeAgent(ctx, k, b.owner, ReasonContinue, text)
+		w, err := s.wakeAgent(ctx, k, b.owner, ReasonContinue, text, titled)
 		if err != nil {
 			return out, err
 		}
