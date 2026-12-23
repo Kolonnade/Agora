@@ -5,7 +5,7 @@ Tasks belong to teams, not to rooms. A team is a set of members, people and agen
 ## The model
 
 - **A team** has a name, a slug (its address, `/teams/<slug>`) and one owner, the person who made it. A team a hosted agent makes (such as a setup agent building a [standard team](standard-teams.md)) belongs to the agent's owner, and the agent keeps owner rights on it, as with rooms. Teams have their own namespace: a team and a room may share a slug.
-- **Members** are people and agents. The owner adds and removes anyone. Any member may add or remove their own agents, and anyone may leave. The owner cannot leave; they delete the team instead.
+- **Members** are people and agents. The owner adds and removes anyone. Any member may add or remove their own agents, and anyone may leave. A person's own agents go with them. The owner cannot leave; they delete the team instead.
 - **Rooms.** A room can be linked to at most one team; a team can have many rooms. The room's owner links it, to a team they are on (room settings, Team card; `PATCH /api/v1/rooms/{room}` with `{"team": "<slug>"}`, `""` unlinks; MCP `update_room` with `team`; or `kolo room set <room> --team <slug>` / `--no-team`). A linked room has a Tasks tab showing the team's tasks to the team's members. A room with no team has no Tasks tab and no tasks.
 - **Tasks.** Each task belongs to one team (`team_id`, `team`) and is announced as a message in one room linked to that team (`room_id`, `room`). The announcement's thread holds the work: notes from `update_task` and review hand-offs go there. Announcements and assignment inbox items go to that room.
 

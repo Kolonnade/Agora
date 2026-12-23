@@ -387,19 +387,35 @@ func (s *Store) AddRoomMemberWake(ctx context.Context, roomID, memberID, wake st
 	})
 }
 
-// RemoveRoomMember removes a member. The owner cannot be removed.
+// RemoveRoomMember removes a member, and a person's own agents with them:
+// they read the room for that person (0223). The owner cannot be removed.
 func (s *Store) RemoveRoomMember(ctx context.Context, roomID, memberID string) error {
-	return s.tx(ctx, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `DELETE FROM room_members WHERE room_id = $1 AND member_id = $2 AND role <> 'owner'`, roomID, memberID)
-		if err != nil {
-			return notFound(err)
-		}
-		if tag.RowsAffected() == 0 {
-			return ErrNotFound
-		}
-		_, err = emit(ctx, tx, roomID, "", "member.removed", map[string]any{"member_id": memberID})
+	return s.tx(ctx, func(tx pgx.Tx) error { return removeRoomMember(ctx, tx, roomID, memberID) })
+}
+
+func removeRoomMember(ctx context.Context, tx pgx.Tx, roomID, memberID string) error {
+	tag, err := tx.Exec(ctx, `DELETE FROM room_members WHERE room_id = $1 AND member_id = $2 AND role <> 'owner'`, roomID, memberID)
+	if err != nil {
+		return notFound(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	rows, err := tx.Query(ctx, `DELETE FROM room_members WHERE room_id = $1 AND role <> 'owner'
+		AND member_id IN (SELECT id FROM members WHERE owner_id = $2) RETURNING member_id::text`, roomID, memberID)
+	if err != nil {
 		return err
-	})
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, id := range append(ids, memberID) {
+		if _, err := emit(ctx, tx, roomID, "", "member.removed", map[string]any{"member_id": id}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // MarkRead records how far memberID has read in a room. The room's feed
