@@ -382,6 +382,9 @@ func (a *API) addTeamMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.audit(r, "team.member.add", "", t.Slug+" "+m.Handle)
+	if principal(r).IsKey() {
+		m.Email = "" // as in every list of members (0226)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"member": m})
 }
 

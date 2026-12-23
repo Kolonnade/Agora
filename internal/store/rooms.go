@@ -382,6 +382,8 @@ func (s *Store) AddRoomMemberWake(ctx context.Context, roomID, memberID, wake st
 		if err != nil {
 			return err
 		}
+		// Everyone in the room reads this, keys and agents too (0226).
+		m.Email = ""
 		_, err = emit(ctx, tx, roomID, "", "member.added", map[string]any{"member": m})
 		return err
 	})
