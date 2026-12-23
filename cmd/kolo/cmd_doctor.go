@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"net/http"
 	"os"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/gitstatus"
 	"github.com/Kolonnade/Agora/internal/kolo/belfry"
+	"github.com/Kolonnade/Agora/internal/kolo/channel"
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/kolo/config"
 	"github.com/Kolonnade/Agora/internal/kolo/daemon"
@@ -55,6 +57,9 @@ It checks:
     and its approval (kolo broker list: approved, changed or missing); and
     whether a linked repository's checkout is on its default branch, clean
     and without stashes (agents work in worktrees and leave it alone, 0116);
+  - .agora/actions.json there and in the current folder: whether you
+    approved it as it is (kolo session allow), as sessions offer its
+    actions only then;
   - the pipeline: your teams with it on, their coder and reviewer duties,
     and which of your runners take pipeline jobs (each task stays on the
     runner that holds its worktree, 0055);
@@ -70,7 +75,7 @@ It checks:
 
 Each finding is ok, warn or fail, with one line saying why and the fix.
 Fixes marked "ask the owner first" widen what agents may do on this
-computer (kolo broker allow, flags that loosen the sandbox or take
+computer (kolo broker allow, kolo session allow, flags that loosen the sandbox or take
 pipeline jobs): an agent must not run them without the owner's go-ahead.
 --json prints {findings: [{check, subject, status, message, fix,
 needs_approval}], summary: {ok, warn, fail}}. Exit status: 0 when every
@@ -987,6 +992,11 @@ func (d *doctorRun) checkRepos(f *flags, given []string) {
 		}
 		repos = append(repos, repo{dir: abs, pipeline: true})
 	}
+	dirs := []string{"."}
+	for _, r := range repos {
+		dirs = append(dirs, r.dir)
+	}
+	d.checkActions(dirs)
 	approvals, _ := brokerApprovalsPath(d.a)
 	states, _ := approvalStates(approvals)
 	for _, r := range repos {
@@ -1024,6 +1034,45 @@ func (d *doctorRun) checkRepos(f *flags, given []string) {
 		default:
 			d.add("approval", subj, statusOK, "approved "+states[idx].ApprovedAt.Local().Format("2006-01-02 15:04")+" and unchanged (try it: kolo pipeline check "+root+")", "", false)
 		}
+	}
+}
+
+// checkActions: actions files that sessions in these folders don't offer,
+// because the owner hasn't approved them as they are (0230).
+func (d *doctorRun) checkActions(dirs []string) {
+	st, err := d.a.openStore()
+	if err != nil {
+		return
+	}
+	ap, err := channel.LoadActionApprovals(channel.ActionApprovalsPath(st.Dir))
+	if err != nil {
+		d.add("actions", "", statusFail, "the approvals of actions files can't be read, so no project's actions are offered: "+err.Error(), "", false)
+		return
+	}
+	seen := map[string]bool{}
+	for _, dir := range dirs {
+		root, err := channel.ActionsRoot(dir)
+		if err != nil || seen[root] {
+			continue
+		}
+		seen[root] = true
+		pa, err := channel.ReadProjectActions(root)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			d.add("actions", root, statusWarn, channel.ActionsFile+" is not valid, so sessions here don't offer its actions: "+err.Error(), "fix "+filepath.Join(root, channel.ActionsFile)+" (ask the owner first)", true)
+			continue
+		}
+		if ap.Check(root, pa.SHA256) == nil {
+			d.add("actions", root, statusOK, channel.ActionsFile+" is approved and unchanged", "", false)
+			continue
+		}
+		msg := " is not approved, so sessions here don't offer its actions"
+		if _, ok := ap.Checkouts[root]; ok {
+			msg = " changed since it was approved, so sessions here don't offer its actions"
+		}
+		d.add("actions", root, statusWarn, channel.ActionsFile+msg, "read it with the owner, then: "+channel.AllowCommand(root), true)
 	}
 }
 

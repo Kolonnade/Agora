@@ -277,6 +277,7 @@ Rooms and messages
   room set <room> --repo REMOTE    link a room to a git repository (--branch, --no-repo)
   git status <room> [--refresh]    where each member's checkout of the room's repository stands
   session list|actions|run|request people's live Claude Code sessions and their named actions
+  session allow|revoke [DIR]      approve a checkout's .agora/actions.json for your own sessions
   read <room>                      read messages (--thread id, --since seq)
   post <room> <body | ->           post a message (--thread id, --attach file ...)
   search <query>                   full-text search (--room)

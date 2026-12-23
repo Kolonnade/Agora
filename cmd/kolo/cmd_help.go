@@ -50,6 +50,7 @@ func init() {
 		inv(true, "room", "archive"),
 		inv(true, "git", "status"),
 		inv(true, "session", "list"), inv(true, "session", "actions"), inv(false, "session", "run"), inv(true, "session", "request"),
+		inv(false, "session", "allow"), inv(false, "session", "revoke"),
 		inv(true, "read"), inv(false, "post"), inv(true, "search"),
 		inv(true, "pin", "list"), inv(false, "pin", "add"), inv(false, "pin", "edit"), inv(false, "pin", "remove"),
 		inv(false, "upload"), inv(false, "download"),

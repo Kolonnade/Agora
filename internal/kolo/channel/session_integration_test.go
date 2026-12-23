@@ -105,8 +105,11 @@ func TestSessionEndToEnd(t *testing.T) {
 		{"name": "deploy", "description": "Deploy", "callers": []string{"blake"}, "confirm": true, "command": []string{"printf", "deployed\n"}},
 	})
 
+	state := t.TempDir()
+	approveActions(t, state, repo)
+
 	const harnessSession = "5f1c2d3e-aaaa-4bbb-8ccc-0123456789ab"
-	s := &Server{Client: client.New(e.URL, secret), Version: "test", Push: true, Presence: true, WorkDir: repo, StateDir: t.TempDir(),
+	s := &Server{Client: client.New(e.URL, secret), Version: "test", Push: true, Presence: true, WorkDir: repo, StateDir: state,
 		HarnessSession: harnessSession,
 		HeartbeatEvery: 150 * time.Millisecond, PollEvery: 150 * time.Millisecond, FollowEvery: 150 * time.Millisecond, Logf: t.Logf}
 	p, cancel, done := startLive(t, s)

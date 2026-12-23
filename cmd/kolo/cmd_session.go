@@ -1,10 +1,16 @@
 package main
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/Kolonnade/Agora/internal/kolo/channel"
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/sessionaction"
 )
@@ -13,11 +19,13 @@ const helpSession = `usage: kolo session list [--room ROOM] [--online] [--json]
        kolo session actions <session> [--json]
        kolo session run <session> <action> [name=value ...] [--room ROOM] [--wait 60s] [--json]
        kolo session request <id> [--json]
+       kolo session allow [DIR]
+       kolo session revoke [DIR]
 
 Interactive sessions are people's own Claude Code, Codex or OpenCode
 sessions running kolo mcp. A session is shown in the rooms linked to the
-git repository it works in, and offers named actions its owner defined in
-.agora/actions.json. <session> is its @handle/label or its id.
+git repository it works in, and offers named actions its owner defined or
+approved. <session> is its @handle/label or its id.
 
 list shows the sessions you can see: yours, and those in rooms you are
 in. actions shows what a session offers: each action's parameters, who
@@ -33,7 +41,107 @@ approves it in the web). In a room, the same call is a message:
   @offwhite/mini run-tests pkg=./internal/api
 
 request shows one request's status, reason and output.
+
+allow approves the actions file of the checkout at DIR (default: the one
+you are in): kolo mcp sessions working there then offer the actions in its
+.agora/actions.json. Read what allow shows first: a command action runs as
+you, outside any sandbox. The approval is for the file exactly as it is,
+in that folder. After any change its actions are off until you run allow
+again; each worktree needs its own approval. Approvals are kept in
+~/.config/kolo/action-approvals.json. Actions in your profile's own file
+(~/.config/kolo/actions/<profile>.json) need none, and win over the
+project's of the same name. revoke forgets an approval. An agent operating
+kolo for you should show you the file and ask before it runs allow.
 `
+
+// sessionApproval is kolo session allow and revoke (0230).
+func sessionApproval(a *app, sub string, args []string) error {
+	pos, err := newFlags("session " + sub).parse(args)
+	if err != nil {
+		return err
+	}
+	dir := "."
+	if len(pos) > 1 {
+		return usagef("unexpected argument %q", pos[1])
+	} else if len(pos) == 1 {
+		dir = pos[0]
+	}
+	st, err := a.openStore()
+	if err != nil {
+		return err
+	}
+	path := channel.ActionApprovalsPath(st.Dir)
+	ap, err := channel.LoadActionApprovals(path)
+	if err != nil {
+		return err
+	}
+	root, err := channel.ActionsRoot(dir)
+	if sub == "revoke" {
+		if err != nil { // the folder is gone; its approval may not be
+			if root, err = filepath.Abs(dir); err != nil {
+				return err
+			}
+		}
+		if _, ok := ap.Checkouts[root]; !ok {
+			return usagef("%s is not approved", root)
+		}
+		delete(ap.Checkouts, root)
+		if err := channel.SaveActionApprovals(path, ap); err != nil {
+			return err
+		}
+		a.printf("revoked %s: sessions there no longer offer the actions in its %s\n", root, channel.ActionsFile)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	pa, err := channel.ReadProjectActions(root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("no %s in %s", channel.ActionsFile, root)
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", filepath.Join(root, channel.ActionsFile), err)
+	}
+	a.printf("%s\n  %s  sha256 %s%s\n", root, channel.ActionsFile, pa.SHA256[:16], gitNote(a.ctx, root, channel.ActionsFile))
+	for _, x := range pa.Actions {
+		confirm := ""
+		if x.Confirm {
+			confirm = ", you approve each call"
+		}
+		a.printf("  %s  (%s%s; %s)\n", x.Name, x.Kind(), confirm, x.Callers.Describe())
+		if x.Kind() == sessionaction.KindPrompt {
+			a.printf("    prompt: %q\n", x.Prompt)
+			continue
+		}
+		a.printf("    runs: %q\n", x.Command)
+		for _, el := range x.Command {
+			if inCheckout(root, el) {
+				a.printf("    warning: %q is a file in this checkout. The approval doesn't cover what is in it: whoever can change it decides what this action does\n", el)
+			}
+		}
+	}
+	ap.Checkouts[root] = channel.ActionApproval{SHA256: pa.SHA256, ApprovedAt: time.Now().UTC().Truncate(time.Second)}
+	if err := channel.SaveActionApprovals(path, ap); err != nil {
+		return err
+	}
+	a.printf("approved: kolo mcp sessions in this checkout offer these actions until the file changes\n")
+	return nil
+}
+
+// inCheckout reports whether a command's element names a file in the
+// checkout, where the command runs.
+func inCheckout(root, el string) bool {
+	p := el
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(root, p)
+	}
+	rel, err := filepath.Rel(root, p)
+	if err != nil || !filepath.IsLocal(rel) {
+		return false
+	}
+	fi, err := os.Stat(p)
+	return err == nil && fi.Mode().IsRegular()
+}
 
 type sessionView struct {
 	ID             string    `json:"id"`
@@ -74,9 +182,12 @@ func sessionPath(ref string) string {
 
 func cmdSession(a *app, args []string) error {
 	if len(args) == 0 {
-		return usagef("session needs list, actions, run or request")
+		return usagef("session needs list, actions, run, request, allow or revoke")
 	}
 	sub, args := args[0], args[1:]
+	if sub == "allow" || sub == "revoke" {
+		return sessionApproval(a, sub, args)
+	}
 	f := newFlags("session " + sub)
 	asJSON := f.Bool("json", false, "print the JSON answer")
 	var room *string
@@ -91,7 +202,7 @@ func cmdSession(a *app, args []string) error {
 		wait = f.Duration("wait", 0, "wait this long for the result")
 	case "actions", "request":
 	default:
-		return usagef("session needs list, actions, run or request, not %q", sub)
+		return usagef("session needs list, actions, run, request, allow or revoke, not %q", sub)
 	}
 	pos, err := f.parse(args)
 	if err != nil {

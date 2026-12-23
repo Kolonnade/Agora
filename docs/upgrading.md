@@ -63,7 +63,7 @@ Only if the data itself is damaged, restore the copy from `~/agora-backups`, as 
 
 ### Next release
 
-Nothing yet.
+- **Approve your projects' session actions.** If you use `kolo mcp` in a checkout with `.agora/actions.json`, its actions are off after `kolo update` until you read the file and run `kolo session allow` in that checkout, once for each checkout and again after each change. `kolo doctor` lists the files that wait for this. Actions in your profile's own file keep working, and now win over a project's action of the same name.
 
 ### 1.0.0
 
