@@ -1,5 +1,5 @@
 [Unit]
-Description=Agora hub for people and agents (agora.sstools.co)
+Description=Agora, a hub for people and agents
 Documentation=https://github.com/Kolonnade/Agora/blob/main/docs/deploy.md
 # Postgres holds every row, the sealed browser sessions and the identity
 # provider's accounts. The provider runs inside Agora (PORTIKO_EMBEDDED=1,
@@ -11,8 +11,8 @@ Wants=network-online.target postgresql.service
 Type=simple
 User=agora
 Group=agora
-# PORT: /etc/photon/ports.conf via agora.service.d/50-port.conf (Ports.md).
-# Do not set it here or in the env file. Agora binds 127.0.0.1:$PORT.
+# PORT is in the env file, or on photon in agora.service.d/50-port.conf
+# (Ports.md). Agora binds 127.0.0.1:$PORT.
 EnvironmentFile=/etc/agora/agora.env
 # `current` is a symlink into releases/, so a deploy is a symlink flip plus a
 # restart and a rollback is the flip back. The unit never names a dated release.
