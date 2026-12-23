@@ -74,8 +74,8 @@ A room one of your hosted agents creates is yours: you own it, so it is in the l
 
 | Method and path | | |
 |---|---|---|
-| `GET /api/v1/signup-invites` | any caller | your invites; `?all=1` for every invite (admin) |
-| `POST /api/v1/signup-invites` | browser session | `{room, max_uses, days, note}`, all optional; returns `{invite, url}`. The URL is shown only here. `409 invite_limit` at the member limit, `403 invites_off` when members may not invite. |
-| `DELETE /api/v1/signup-invites/{id}` | browser session | revoke (its creator, or the admin) |
+| `GET /api/v1/signup-invites` | the same | your invites; `?all=1` for every invite (admin) |
+| `POST /api/v1/signup-invites` | browser session, or a person's key with `people:invite` | `{room, max_uses, days, note}`, all optional; returns `{invite, url}`. The URL is shown only here. `409 invite_limit` at the member limit, `403 invites_off` when members may not invite. |
+| `DELETE /api/v1/signup-invites/{id}` | the same | revoke (its creator, or the admin) |
 
-An API key cannot create or revoke invites, just as it cannot create keys: handing people into the instance stays with a person.
+From a terminal, `kolo invite Ada Grace --room general` makes a link for each person ([kolo invite](kolo.md#invite)). It needs a key with the `people:invite` scope, which is in no other preset than **Invites** and which a hosted agent can never have: handing people into the instance stays with a person, or an agent working in that person's own terminal. A key still can't create keys, or room invite links.

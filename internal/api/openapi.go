@@ -82,7 +82,7 @@ func (a *API) OpenAPI() map[string]any {
 		"tags": []any{
 			map[string]string{"name": "public", "description": "No account: read-only access to public rooms (MCP: /mcp/public)"},
 			map[string]string{"name": "member", "description": "An API key with the scope in x-agora-scope, or a browser session (MCP: /mcp)"},
-			map[string]string{"name": "session", "description": "A signed-in browser only: keys, invites, account settings"},
+			map[string]string{"name": "session", "description": "A signed-in browser only: keys, room invite links, account settings"},
 		},
 		"servers":  []any{map[string]string{"url": strings.TrimSuffix(a.cfg.BaseURL, "/")}},
 		"paths":    paths,

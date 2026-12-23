@@ -53,6 +53,10 @@ func (a *API) listSignupInvites(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) createSignupInvite(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
+	if p.IsAgent() { // no agent can hold the scope; this is the second lock
+		writeErr(w, http.StatusForbidden, "people_only", "only people can invite people to this Agora")
+		return
+	}
 	var in struct {
 		Room    string `json:"room"`
 		MaxUses int    `json:"max_uses"`
@@ -107,6 +111,9 @@ func (a *API) createSignupInvite(w http.ResponseWriter, r *http.Request) {
 	roomID := ""
 	if in.Room != "" {
 		rm, err := a.st.RoomFor(ctx, in.Room, p.MemberID)
+		if err == nil && !p.AllowsRoom(rm.ID) {
+			err = store.ErrNotFound
+		}
 		if err != nil {
 			a.fail(w, r, err)
 			return
@@ -133,6 +140,10 @@ func (a *API) createSignupInvite(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) revokeSignupInvite(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
+	if p.IsAgent() { // no agent can hold the scope; this is the second lock
+		writeErr(w, http.StatusForbidden, "people_only", "only people can invite people to this Agora")
+		return
+	}
 	id := r.PathValue("id")
 	if err := a.st.RevokeSignupInvite(r.Context(), id, p.MemberID, p.IsAdmin); err != nil {
 		a.fail(w, r, err)

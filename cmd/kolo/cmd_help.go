@@ -43,6 +43,7 @@ func init() {
 		inv(false, "connect"), {args: []string{"disconnect"}, help: helpRunnerDisconnect},
 		inv(true, "whoami"), inv(true, "me"), inv(false, "me", "set"),
 		inv(true, "prefs"), inv(false, "prefs", "set"),
+		inv(false, "invite"), inv(true, "invites"), inv(false, "invites", "revoke"),
 		inv(true, "rooms"),
 		inv(false, "room", "set"), inv(false, "room", "retire"), inv(false, "room", "unretire"),
 		inv(false, "room", "delete"), inv(false, "room", "restore"), inv(true, "room", "pending"),

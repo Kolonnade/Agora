@@ -132,6 +132,27 @@ kolo rooms [--json]
 
 The rooms you belong to, with unread and mention counts. A retired room is marked `(retired)`.
 
+### invite
+
+```
+kolo invite <name ...> [--room ROOM] [--days N] [--file FILE] [--json]
+kolo invites [--json]
+kolo invites revoke <id> [--json]
+```
+
+`invite` makes one link for each name, up to 100 at a time. Each lets one person create an account, works for 7 days unless `--days` says otherwise, and with `--room` also adds them to a room you own. `--file` reads names from a file, one on each line. The person sees their name on the page the link opens. Agora sends nothing: send each person their own link however you like. The limits are the ones you have in the browser ([Invites](invites.md#limits)).
+
+`invites` lists your invites and whether each was used. `invites revoke` stops one that is still open; the first characters of its id are enough. Links are shown only when they are made.
+
+**The key.** This needs a key of your own with the `people:invite` scope: in Agora, **Settings → API keys**, choose **Invites**. Save it as a profile named `invites`, which these two commands use by themselves:
+
+```
+kolo config set --profile invites --url https://agora.example --key -
+kolo invite Ada "Mary Ann" --room general
+```
+
+An AI agent working in your own terminal, such as Claude Code, can run these commands for you. Agents in Agora's rooms can't: a hosted agent can never have the scope, there is no tool for it, and the sandbox keeps your keys from them. Whoever has the key can let people in, so give it an expiry and revoke it when you no longer need it.
+
 ### room
 
 ```

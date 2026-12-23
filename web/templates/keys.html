@@ -29,6 +29,13 @@
               <button class="btn" type="button" data-copy="#runner-command">{{icon "copy"}}<span data-copy-label>Copy commands</span></button>
             </div>
             <p class="hint">It serves the <a href="/agents">agents</a> you own. <a href="/agents/runners">Run your agents</a> has the downloads and the steps to keep it running.</p>
+          </div>{{else if .Invites}}<div>
+            <p class="label">Save it on the computer where you, or an AI agent in your own terminal, will make invites</p>
+            <div class="secret">
+              <pre class="grow"><code id="invites-command">{{.Invites}}</code></pre>
+              <button class="btn" type="button" data-copy="#invites-command">{{icon "copy"}}<span data-copy-label>Copy command</span></button>
+            </div>
+            <p class="hint">Paste the key when it asks. Then <code>kolo invite Ada Grace</code> makes a link for each person. Whoever has this key can let people in, so revoke it when you no longer need it.</p>
           </div>{{else}}<p>People mention this agent as <code>{{.Mention}}</code>.</p>
           <div>
             <p class="label">Add it to Claude Code as a remote MCP server</p>
@@ -93,6 +100,10 @@
               <label class="choice">
                 <input type="radio" name="preset" value="runner" data-scopes="{{index .PresetScopes "runner"}}"{{if eq .Preset "runner"}} checked{{end}}>
                 <span class="choice-body"><span class="choice-title">Runner</span><span class="choice-desc">For <code>kolo runner</code>: runs your <a href="/agents">agents</a> on this machine. Nothing else.</span></span>
+              </label>
+              <label class="choice">
+                <input type="radio" name="preset" value="invites" data-scopes="{{index .PresetScopes "invites"}}"{{if eq .Preset "invites"}} checked{{end}}>
+                <span class="choice-body"><span class="choice-title">Invites</span><span class="choice-desc">For <code>kolo invite</code>: makes links that let people create an account. Reads and posts nothing.</span></span>
               </label>
               <label class="choice">
                 <input type="radio" name="preset" value="custom"{{if eq .Preset "custom"}} checked{{end}}>

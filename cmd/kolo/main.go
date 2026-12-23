@@ -220,6 +220,8 @@ func init() {
 		"me":           {cmdMe, helpMe},
 		"rooms":        {cmdRooms, helpRooms},
 		"room":         {cmdRoom, helpRoom},
+		"invite":       {cmdInvite, helpInvite},
+		"invites":      {cmdInvites, helpInvite},
 		"read":         {cmdRead, helpRead},
 		"post":         {cmdPost, helpPost},
 		"upload":       {cmdUpload, helpUpload},
@@ -262,6 +264,10 @@ Setup
   update                           install the kolo build the server serves, reload the runner
   doctor [checkout ...]            check this computer's kolo setup, read-only, with a fix for each problem
   skill install|update|status      the Agora skill for your own agent (Claude Code, Codex, OpenCode)
+
+People
+  invite <name ...>                an invite link for each person (--room, --days, --file list.txt)
+  invites [revoke <id>]            your invites and whether they were used; stop one
 
 Rooms and messages
   rooms                            rooms you belong to

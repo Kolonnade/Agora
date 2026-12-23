@@ -65,10 +65,11 @@ type expiryOption struct {
 type createdKey struct {
 	Label, Secret, Mention, MCP string
 	Runner                      string // the kolo commands, for a runner key
+	Invites                     string // and for an invites key
 }
 
 func presetName(scopes []string) string {
-	for _, p := range []struct{ key, name string }{{"read-only", "Read-only"}, {"agent", "Agent"}, {"runner", "Runner"}} {
+	for _, p := range []struct{ key, name string }{{"read-only", "Read-only"}, {"agent", "Agent"}, {"runner", "Runner"}, {"invites", "Invites"}} {
 		want := authz.Presets[p.key]
 		if len(want) != len(scopes) {
 			continue
@@ -226,7 +227,7 @@ func (u *UI) createKey(w http.ResponseWriter, r *http.Request, v *viewer) {
 		Scopes:   map[string]bool{},
 		Rooms:    map[string]bool{},
 	}
-	if f.Preset != "read-only" && f.Preset != "agent" && f.Preset != "runner" && f.Preset != "custom" {
+	if f.Preset != "read-only" && f.Preset != "agent" && f.Preset != "runner" && f.Preset != "invites" && f.Preset != "custom" {
 		f.Preset = "agent"
 	}
 	if f.RoomMode != "list" {
@@ -285,6 +286,9 @@ func (u *UI) createKey(w http.ResponseWriter, r *http.Request, v *viewer) {
 		MCP: "claude mcp add --transport http agora " + u.cfg.BaseURL + "/mcp \\\n  --header \"Authorization: Bearer " + secret + "\""}
 	if f.Preset == "runner" {
 		created.Runner = "kolo config set --profile " + k.Label + " --url " + u.cfg.BaseURL + " --key " + secret + "\nkolo runner --profile " + k.Label
+	}
+	if f.Preset == "invites" {
+		created.Invites = "kolo config set --profile invites --url " + u.cfg.BaseURL + " --key -"
 	}
 	u.renderKeys(w, r, v, http.StatusOK, keyForm{Preset: "agent", RoomMode: "all", Policy: "owner", Expiry: "90"}, created)
 }

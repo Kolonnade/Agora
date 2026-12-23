@@ -48,10 +48,15 @@ const (
 	// token, artifacts its owner owns, never anyone else's. Never in a
 	// preset or the default agent scopes: the owner grants it.
 	ArtifactsShare Scope = "artifacts:share"
+	// PeopleInvite makes, lists and revokes the member's sign-up invites,
+	// within the member's own limits (0211). Only a person's key can hold
+	// it, never a hosted agent: a message in a room must not be able to let
+	// someone in. No MCP tool uses it.
+	PeopleInvite Scope = "people:invite"
 )
 
 // AllScopes lists every scope, in the order the UI shows them.
-var AllScopes = []Scope{RoomsRead, RoomsCreate, RoomsManage, RoomsDelete, MessagesWrite, TasksWrite, TeamsManage, TeamsInstruct, AssetsRead, AssetsWrite, ArtifactsRead, ArtifactsWrite, ArtifactsShare, AgentsManage, AgentsAvatar, AgentsRun, PrefsWrite}
+var AllScopes = []Scope{RoomsRead, RoomsCreate, RoomsManage, RoomsDelete, MessagesWrite, TasksWrite, TeamsManage, TeamsInstruct, AssetsRead, AssetsWrite, ArtifactsRead, ArtifactsWrite, ArtifactsShare, AgentsManage, AgentsAvatar, AgentsRun, PrefsWrite, PeopleInvite}
 
 // ScopeInfo describes a scope for people choosing them.
 var ScopeInfo = map[Scope]string{
@@ -74,6 +79,7 @@ var ScopeInfo = map[Scope]string{
 	AgentsAvatar: "Set and remove the avatars of the agents the member owns (for a hosted agent: itself and its owner's other agents). Nothing else: no other agent settings, never another owner's agents, and never a person's avatar",
 	AgentsRun:    "Run the member's agents: claim their work and post as them (for kolo runner)",
 	PrefsWrite:   "Read and change the member's display and input preferences, such as the send key; a hosted agent changes its owner's, only when its owner asked in that run. Never keys, scopes, sign-in or rooms",
+	PeopleInvite: "Create, list and revoke the member's invite links, each of which lets someone create an account here. For kolo invite; hosted agents can never have it",
 }
 
 // Presets are named scope sets offered when creating a key.
@@ -81,6 +87,7 @@ var Presets = map[string][]Scope{
 	"read-only": {RoomsRead, AssetsRead},
 	"agent":     {RoomsRead, MessagesWrite, TasksWrite, AssetsRead, AssetsWrite},
 	"runner":    {AgentsRun},
+	"invites":   {PeopleInvite},
 }
 
 // DefaultAgentScopes are what a new hosted agent's run tokens may do. They
@@ -110,8 +117,10 @@ func Grants[S ~string](held []S, s Scope) bool {
 }
 
 // ValidAgentScope reports whether a hosted agent may hold s. Agents never run
-// other agents.
-func ValidAgentScope(s string) bool { return ValidScope(s) && Scope(s) != AgentsRun }
+// other agents, and never invite people.
+func ValidAgentScope(s string) bool {
+	return ValidScope(s) && Scope(s) != AgentsRun && Scope(s) != PeopleInvite
+}
 
 // ValidScope reports whether s names a scope.
 func ValidScope(s string) bool { return slices.Contains(AllScopes, Scope(s)) }

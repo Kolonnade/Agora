@@ -45,7 +45,7 @@ func (a *API) CreateKey(r *http.Request, p *authz.Principal, in KeyRequest) (sto
 			scopes = append(scopes, string(s))
 		}
 	} else if in.Preset != "" && in.Preset != "custom" {
-		return store.APIKey{}, "", http.StatusBadRequest, "preset must be read-only, agent, runner or custom"
+		return store.APIKey{}, "", http.StatusBadRequest, "preset must be read-only, agent, runner, invites or custom"
 	} else {
 		seen := map[string]bool{}
 		for _, s := range in.Scopes {
