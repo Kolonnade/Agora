@@ -393,6 +393,27 @@ func (s *Store) RemoveRoomMember(ctx context.Context, roomID, memberID string) e
 	return s.tx(ctx, func(tx pgx.Tx) error { return removeRoomMember(ctx, tx, roomID, memberID) })
 }
 
+// ExpelRoomMember is RemoveRoomMember by the room's owner. When it is a
+// person, the room's open invite links stop working, so that a link they
+// still have doesn't let them back in, and open sign-up invites no longer
+// add anyone to the room (0224).
+func (s *Store) ExpelRoomMember(ctx context.Context, roomID, memberID string) error {
+	return s.tx(ctx, func(tx pgx.Tx) error {
+		if err := removeRoomMember(ctx, tx, roomID, memberID); err != nil {
+			return err
+		}
+		var person bool
+		if err := tx.QueryRow(ctx, `SELECT kind = 'person' FROM members WHERE id = $1`, memberID).Scan(&person); err != nil || !person {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE invites SET revoked_at = now() WHERE room_id = $1 AND revoked_at IS NULL`, roomID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE signup_invites SET room_id = NULL WHERE room_id = $1`, roomID)
+		return err
+	})
+}
+
 func removeRoomMember(ctx context.Context, tx pgx.Tx, roomID, memberID string) error {
 	tag, err := tx.Exec(ctx, `DELETE FROM room_members WHERE room_id = $1 AND member_id = $2 AND role <> 'owner'`, roomID, memberID)
 	if err != nil {
@@ -452,6 +473,32 @@ func (s *Store) CreateInvite(ctx context.Context, roomID, by string, hash []byte
 		VALUES ($1, $2, $3, now() + $4::interval, $5) RETURNING id, room_id, expires_at, max_uses, uses`,
 		roomID, hash, by, ttl.String(), maxUses).Scan(&i.ID, &i.RoomID, &i.ExpiresAt, &i.MaxUses, &i.Uses)
 	return i, err
+}
+
+// RoomInvites lists a room's invite links that still work, newest first.
+func (s *Store) RoomInvites(ctx context.Context, roomID string) ([]Invite, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT id, room_id, expires_at, max_uses, uses FROM invites
+		WHERE room_id = $1 AND revoked_at IS NULL AND expires_at > now() AND uses < max_uses ORDER BY created_at DESC, id`, roomID)
+	if err != nil {
+		return nil, notFound(err)
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Invite, error) {
+		var i Invite
+		err := r.Scan(&i.ID, &i.RoomID, &i.ExpiresAt, &i.MaxUses, &i.Uses)
+		return i, err
+	})
+}
+
+// RevokeInvite stops one of a room's invite links from working.
+func (s *Store) RevokeInvite(ctx context.Context, roomID, id string) error {
+	tag, err := s.Pool.Exec(ctx, `UPDATE invites SET revoked_at = COALESCE(revoked_at, now()) WHERE room_id = $1 AND id::text = $2`, roomID, id)
+	if err != nil {
+		return notFound(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // InviteRoom returns the room an unused, unexpired invite leads to.

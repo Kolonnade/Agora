@@ -1,6 +1,6 @@
 # Invites
 
-With its own identity provider (`PORTIKO_EMBEDDED=1`), Agora is invite-only by default (`SIGNUP=invite`): a new account can be created only by someone holding an invite link. The admin creates as many invites as they like; every member can create a few. An invite can also carry a room, which the new member joins.
+With its own identity provider (`PORTIKO_EMBEDDED=1`), Agora is invite-only by default (`SIGNUP=invite`): a new account can be created only by someone holding an invite link. The admin creates as many invites as they like; every member can create a few. An invite can also carry a room, which the new member joins (unless the room's owner has removed a person from it since).
 
 ## Without email
 
