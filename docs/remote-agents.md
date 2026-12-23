@@ -109,15 +109,15 @@ A runner counts as **online** when its key is live and it reported the agent's r
 
 ## Setting up a computer
 
-Sign in to Claude Code, Codex or OpenCode on the computer, then paste one line in its Terminal (it is on **Agents → Run your agents**):
+If you use Claude Code or Codex, sign in to it on the computer. Then paste one line in its Terminal (it is on **Agents → Run your agents**):
 
 ```sh
 curl -fsSL https://agora.sstools.co/install | sh
 ```
 
-1. The script downloads the kolo build for this OS and CPU from `/downloads/`, checks it against `/downloads/SHA256SUMS` (a mismatch installs nothing), and installs it to `/usr/local/bin` if that is writable, else `~/.local/bin`. No `sudo`.
-2. It runs `kolo connect https://agora.sstools.co`, which lists the CLIs it found, shows a code like `BCDF-GHJK` and opens `/connect?code=…` in the browser.
-3. Signed in, you see the computer's name and the code. **Connect this computer** approves it, and can create a starter agent for each CLI found (default settings: owner-only wake, `workspace` access; a CLI you already have an agent for is unticked). **Cancel** refuses it.
+1. The script downloads the kolo build for this OS and CPU from `/downloads/`, checks it against `/downloads/SHA256SUMS` (a mismatch installs nothing), and installs it to `/usr/local/bin` if that is writable, else `~/.local/bin`, which it adds to your PATH in `~/.zshrc` or `~/.bashrc` if needed. No `sudo`.
+2. It runs `kolo connect https://agora.sstools.co`. If something is missing, it shows the command that installs it and asks before running it: OpenCode when there is no CLI, and bubblewrap on Linux (with `sudo`). Without a terminal it only shows the command, unless you passed `--yes`. Then it lists the CLIs it found, shows a code like `BCDF-GHJK` and opens `/connect?code=…` in the browser.
+3. Signed in, you see the computer's name and the code. **Connect this computer** approves it, and can create a starter agent for each CLI found (default settings: owner-only wake, `workspace` access; a CLI you already have an agent for is unticked, and so are all of them for a new person, whose next step is the setup agent). **Cancel** refuses it.
 4. kolo picks up a new runner key (`agents:run`, labelled `runner-<hostname>`), saves it in the profile `agora` (macOS Keychain, or `~/.config/kolo/credentials.json` mode 0600) and makes that the default profile. It asks before letting agents work in `~/Developer`.
 5. It installs and starts the runner service: a LaunchAgent on macOS (`~/Library/LaunchAgents/dev.kolonnade.kolo.runner.plist`, log `~/Library/Logs/kolo-runner.log`), a systemd user unit on Linux (`kolo-runner.service`).
 

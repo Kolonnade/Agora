@@ -90,6 +90,15 @@ func (u *UI) renderSetupAgent(w http.ResponseWriter, r *http.Request, v *viewer,
 	} else {
 		d.Choice = api.SetupChoiceFor(r.Context(), u.st, v.M.ID, "")
 		d.App = api.RuntimeName(d.Choice.Runtime)
+		if !d.Choice.Found {
+			// Its app and model depend on what the computer has: wait for
+			// the first report, which comes seconds after connecting (0213).
+			wait := "10"
+			if o.Runners > 0 {
+				wait = "3"
+			}
+			w.Header().Set("Refresh", wait+"; url=/agents/new/setup")
+		}
 	}
 	if o.StarterRoom != nil {
 		d.Starter = *o.StarterRoom

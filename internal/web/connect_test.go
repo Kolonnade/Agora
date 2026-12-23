@@ -240,10 +240,11 @@ func runInstall(t *testing.T, script string) {
 	defer srv.Close()
 	script = strings.ReplaceAll(script, testBase, srv.URL)
 	home := t.TempDir()
+	shell := "SHELL="
 	run := func() (string, error) {
 		cmd := exec.Command("sh", "-s", "--", "--no-service")
 		cmd.Stdin = strings.NewReader(script)
-		cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+		cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin", shell}
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
@@ -253,6 +254,16 @@ func runInstall(t *testing.T, script string) {
 	}
 	if fi, err := os.Stat(filepath.Join(home, ".local", "bin", "kolo")); err != nil || fi.Mode().Perm()&0o111 == 0 {
 		t.Fatalf("installed kolo: %v", err)
+	}
+	// It puts kolo on the PATH of the shell in use, once (0213).
+	shell = "SHELL=/bin/bash"
+	for range 2 {
+		if out, err := run(); err != nil || !strings.Contains(out, "in "+home+"/.bashrc. Open a new terminal") {
+			t.Fatalf("install with bash: %v\n%s", err, out)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(home, ".bashrc")); strings.Count(string(b), `export PATH="`+home+`/.local/bin:$PATH"`) != 1 {
+		t.Fatalf(".bashrc:\n%s", b)
 	}
 	// Tampered after the sums were taken: refuse.
 	os.Remove(filepath.Join(home, ".local", "bin", "kolo"))

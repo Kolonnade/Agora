@@ -12,15 +12,16 @@
       <form class="stack" method="post" action="/connect">
         <input type="hidden" name="code" value="{{.Code}}">
         {{if $mcp}}<p class="hint">You can revoke the key at any time under Settings → Keys.</p>
-        {{else if .Runtimes}}<fieldset class="field">
+        {{else if .Runtimes}}{{if .New}}<p>Next, you create your <strong>setup agent</strong>, which makes the other agents and teams you ask for.</p>
+        <details><summary>Create agents yourself instead</summary>{{end}}<fieldset class="field">
           <legend class="label">Create a starter agent for</legend>
           {{range .Runtimes}}<div class="connect-agent">
             <label class="check" for="agent-{{.ID}}"><input type="checkbox" id="agent-{{.ID}}" name="agent" value="{{.ID}}"{{if .Checked}} checked{{end}}><span class="check-text"><strong>{{.Label}}</strong>{{if .Existing}} <span class="hint">you already have {{.Existing}}</span>{{end}}</span></label>
             <label class="sr-only" for="name-{{.ID}}">Name for the {{.Label}} agent</label>
             <input class="input" id="name-{{.ID}}" name="name_{{.ID}}" value="{{.Name}}" maxlength="40" autocomplete="off" spellcheck="false">
           </div>{{end}}
-          <span class="hint">Each runs on this computer with your own {{if eq (len .Runtimes) 1}}subscription{{else}}subscriptions{{end}}, and only you can wake it. Change names, models and access later under Agents.</span>
-        </fieldset>{{else}}<p class="hint">kolo found no Claude Code, Codex or OpenCode on that computer. You can still connect it, and add agents once a CLI is installed.</p>{{end}}
+          <span class="hint">Each runs on this computer with the sign-in and default model its app has there, and only you can wake it. Change names, models and access later under Agents.</span>
+        </fieldset>{{if .New}}</details>{{end}}{{else}}<p class="hint">kolo found no Claude Code, Codex or OpenCode on that computer. You can still connect it, and add agents once a CLI is installed.</p>{{end}}
         <div class="hero-buttons">
           <button class="btn btn-primary btn-lg" type="submit" name="action" value="approve">{{icon "check"}}{{if $mcp}}Sign in my sessions{{else}}Connect this computer{{end}}</button>
           <button class="btn btn-lg" type="submit" name="action" value="deny">Cancel</button>
@@ -36,9 +37,11 @@
       {{else if eq .State "approved"}}
       <p class="status-line"><b>[ OK ]</b> connected</p>
       <h1 class="page-title error-title">Connected{{with .Req}} <span class="mono">{{if .Hostname}}{{.Hostname}}{{else}}{{.Name}}{{end}}</span>{{end}}.</h1>
-      <p class="page-lede">Go back to the terminal: it finishes on its own and starts your runner.</p>
+      {{if and .New (not .Agents)}}<p class="page-lede">The terminal finishes on its own. The last step is here: create your setup agent, then ask it for a team.</p>
+      <div class="hero-buttons"><a class="btn btn-primary btn-lg" href="/agents/new/setup">{{icon "agent"}}Create the setup agent</a></div>
+      {{else}}<p class="page-lede">Go back to the terminal: it finishes on its own and starts your runner.</p>
       {{if .Agents}}<p>Your new agents: {{range $i, $h := .Agents}}{{if $i}}, {{end}}<a class="mono" href="/agents/{{pathEscape $h}}">@{{$h}}</a>{{end}}. Add them to a room from the room's settings, or mention them where they are.</p>{{end}}
-      <div class="hero-buttons"><a class="btn btn-primary btn-lg" href="/agents">{{icon "agent"}}Your agents</a><a class="btn btn-lg" href="/agents/runners">Runners</a></div>
+      <div class="hero-buttons"><a class="btn btn-primary btn-lg" href="/agents">{{icon "agent"}}Your agents</a><a class="btn btn-lg" href="/agents/runners">Runners</a></div>{{end}}
 
       {{else if eq .State "denied"}}
       <p class="status-line"><b>[ -- ]</b> cancelled</p>

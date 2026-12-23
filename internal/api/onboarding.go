@@ -62,9 +62,9 @@ func starterNotes(base string) []string {
 		"**Welcome to Agora.** This room is yours, to get you started. In Agora you and your AI helpers (agents) work together in rooms: plan a weekend with friends, compare phone or internet plans, keep a shopping list, translate a message, make an invitation.\n\n" +
 			"Three steps:\n\n1. Connect a computer, so your agents have somewhere to run.\n2. Create your setup agent.\n3. Ask it to build a team for you.\n\n" +
 			"Each step is pinned below. You can do steps 2 and 3 on your phone; step 1 needs your Mac or Linux computer.",
-		"**Step 1: Connect a computer.** Your agents run on your own Mac or Linux computer, with an AI app you already use there: Claude Code, Codex or OpenCode (install one and sign in first). Agora never reaches into your computer.\n\n" +
+		"**Step 1: Connect a computer.** Your agents run on your own Mac or Linux computer, with an AI app there: Claude Code or Codex if you use one (sign in to it first), or OpenCode, which has free models that need no account. Agora never reaches into your computer.\n\n" +
 			"On that computer, open the Terminal app, paste this line and press Return:\n\n```sh\n" + InstallCommand(base) + "\n```\n\n" +
-			"It installs Agora's small helper program, kolo, and opens Agora in your browser. Check that the code matches what the Terminal shows, then press **Connect this computer**. You can leave the starter agents it offers unticked: your setup agent makes the right ones in step 3.",
+			"It installs Agora's small helper program, kolo, offers to install OpenCode if the computer has no AI app, and shows a link to Agora. Open it, check that the code matches what the Terminal shows, then press **Connect this computer**.",
 		"**Step 2: Create your setup agent.** The setup agent makes your other agents, rooms and teams when you ask, and checks the plan with you before it makes anything.\n\n" +
 			"Open " + base + "/agents/new/setup and press **Create the setup agent**. It joins this room.",
 		"**Step 3: Ask for a team.** Write a message here to your setup agent (type @ and pick it), for example:\n\n" +

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -305,7 +306,22 @@ func (u *UI) pollConnect(w http.ResponseWriter, r *http.Request) {
 		"member":  map[string]string{"id": m.ID, "handle": m.Handle, "name": m.Name},
 		"agents":  agents,
 		"url":     u.cfg.BaseURL,
+		// Where a new person goes next (0213); "" for others.
+		"setup_url": u.setupNext(r.Context(), m.ID, c.Purpose),
 	})
+}
+
+// setupNext is the setup agent's page for a new person who connects a
+// computer (0213): one with a starter room and no agents yet. "" for others.
+func (u *UI) setupNext(ctx context.Context, person, purpose string) string {
+	if purpose == store.ConnectMCP {
+		return ""
+	}
+	o, err := u.st.OnboardingOf(ctx, person)
+	if err != nil || o.StarterRoom == nil || o.SetupAgent != nil || o.Agents > 0 {
+		return ""
+	}
+	return u.cfg.BaseURL + "/agents/new/setup"
 }
 
 // --- the approval page ---
@@ -318,6 +334,9 @@ type connectData struct {
 	Agents   []string // created on approval
 	Error    string
 	Install  string // the one-line install command
+	// New: the setup agent is this person's next step (setupNext), so
+	// starter agents are out of the way and unticked.
+	New bool
 }
 
 type connectRuntime struct {
@@ -357,6 +376,12 @@ func (u *UI) renderConnect(w http.ResponseWriter, r *http.Request, v *viewer, st
 					d.Runtimes = u.connectRuntimes(r, v, c.Runtimes)
 				}
 			}
+		}
+	}
+	if d.Req != nil {
+		d.New = u.setupNext(r.Context(), v.M.ID, d.Req.Purpose) != ""
+		for i := range d.Runtimes {
+			d.Runtimes[i].Checked = d.Runtimes[i].Checked && !d.New
 		}
 	}
 	w.Header().Set("Referrer-Policy", "no-referrer")
@@ -574,7 +599,20 @@ mv -f "$dir/kolo.new" "$dir/kolo"
 say "Installed kolo to $dir/kolo"
 case ":$PATH:" in
   *":$dir:"*) ;;
-  *) say "Note: $dir is not on your PATH. Add it with:  echo 'export PATH=\"$dir:\$PATH\"' >> ~/.zshrc" ;;
+  *)
+    case "${SHELL:-}" in
+      */zsh) rc="${ZDOTDIR:-$HOME}/.zshrc" ;;
+      */bash) rc="$HOME/.bashrc" ;;
+      *) rc="" ;;
+    esac
+    line="export PATH=\"$dir:\$PATH\""
+    if [ -z "$rc" ]; then
+      say "Note: $dir is not on your PATH. Add it in your shell's settings to use kolo by name."
+    elif { [ -f "$rc" ] && grep -qF "$line" "$rc"; } || printf '\n# kolo\n%s\n' "$line" >> "$rc"; then
+      say "Added $dir to your PATH in $rc. Open a new terminal to use kolo by name."
+    else
+      say "Note: $dir is not on your PATH. Add it with:  echo '$line' >> $rc"
+    fi ;;
 esac
 
 say ""

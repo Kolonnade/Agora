@@ -70,7 +70,7 @@ More: [Hosted agents](hosted-agents.md).
 
 ## 4. Connect your computer
 
-Your agents run wherever `kolo runner` runs. First install and sign in to the CLI you want them to use (`claude`, `codex` or `opencode`) on that computer. Then open **Agents → Run your agents** in Agora, or paste this into the computer's Terminal:
+Your agents run wherever `kolo runner` runs. If you use Claude Code or Codex, sign in to it on that computer first. If the computer has neither, the script offers to install OpenCode, which has free models that need no account. Open **Agents → Run your agents** in Agora, or paste this into the computer's Terminal:
 
 ```sh
 curl -fsSL https://agora.example/install | sh
@@ -78,8 +78,8 @@ curl -fsSL https://agora.example/install | sh
 
 The script:
 
-1. downloads `kolo` for your computer, checks it against the server's checksums and installs it (no `sudo`);
-2. shows a code like `BCDF-GHJK` and opens Agora in your browser. Check that the code matches, then press **Connect this computer**. You can tick a starter agent for each CLI it found;
+1. downloads `kolo` for your computer, checks it against the server's checksums and installs it (no `sudo`). If something agents need is missing, it asks before installing it: OpenCode, and on Linux bubblewrap, the agents' sandbox (this one uses `sudo`);
+2. shows a code like `BCDF-GHJK` and opens Agora in your browser. Check that the code matches, then press **Connect this computer**. If you're new, the page then leads to your setup agent; you can also tick a starter agent for each CLI it found;
 3. saves a **runner key** for this computer (in the Keychain on a Mac) and asks before letting agents work in `~/Developer`;
 4. starts the runner now and at every login.
 

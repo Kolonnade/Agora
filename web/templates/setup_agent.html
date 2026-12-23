@@ -17,15 +17,17 @@
           <ul class="list">
             {{if .Choice.Free}}<li>It runs on your computer, with OpenCode and the free model <strong>{{.Choice.Free.Name}}</strong>, so you need no account or subscription for it. OpenCode says its provider doesn't train on what you write{{if .Choice.Free.Keeps}}, but may keep it for a while{{end}} (<a href="https://opencode.ai/docs/zen">terms</a>). Free models are offered for a limited time: if this one stops answering, choose another on the agent's page.</li>
             {{else if .Choice.Trains}}<li>It runs on your computer, with OpenCode and the free model OpenCode chooses. <strong>What you write may be used to improve that model</strong> (<a href="https://opencode.ai/docs/zen">terms</a>). To avoid that, choose another model on the agent's page.</li>
-            {{else if .Choice.Found}}<li>It runs on your computer, with {{.App}}{{if eq .Choice.Runtime "claude"}} (Sonnet){{else}} and its default model{{end}}. You can change that later on its page.</li>
-            {{else}}<li>It runs on your computer, with Claude Code (Sonnet) if you have it, else Codex or OpenCode. You can change that later on its page.</li>{{end}}
+            {{else if .Choice.Found}}<li>It runs on your computer, with {{.App}}{{if eq .Choice.Runtime "claude"}} (Sonnet){{else}} and its default model{{end}}. You can change that later on its page.</li>{{end}}
             <li>Only you can ask it for things. It can make agents, rooms and teams, but never change your settings or name.</li>
             {{if .Starter}}<li>It joins your <a href="/r/{{pathEscape .Starter}}">#{{.Starter}}</a> room, where you can talk to it.</li>{{end}}
           </ul>
-          <form method="post" action="/agents/new/setup">
+          {{if .Choice.Found}}<form method="post" action="/agents/new/setup">
             <button class="btn btn-primary" type="submit">{{icon "agent"}}Create the setup agent</button>
           </form>
-          {{if not .Runners}}<p class="hint">It can only answer once a computer is connected: on your Mac or Linux computer, paste <code>{{.Install}}</code> into the Terminal (<a href="/agents/runners">more</a>).</p>{{end}}
+          {{else if .Runners}}<p role="status"><strong>Waiting for your computer</strong> to say which AI app it has. This takes a few seconds, and the page goes on by itself. If it doesn't, the computer may have none: install Claude Code, Codex or OpenCode there, then run <code>kolo runner reload</code>.</p>
+          {{else}}<p><strong>First connect a computer</strong>, where it can run. On your Mac or Linux computer, paste this into the Terminal:</p>
+          <div class="secret"><pre class="grow"><code id="sa-install">{{.Install}}</code></pre><button class="btn" type="button" data-copy="#sa-install">{{icon "copy"}}<span data-copy-label>Copy</span></button></div>
+          <p class="hint">This page goes on by itself once it is connected. <a href="/agents/runners">More about connecting</a></p>{{end}}
           {{end}}
           <p class="hint">What it builds: <a href="/docs/standard-teams">Standard teams</a>.</p>
         </div>

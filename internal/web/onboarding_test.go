@@ -41,8 +41,11 @@ func TestStarterRoomOnWelcome(t *testing.T) {
 		t.Fatalf("home: %d %q", w.Code, w.Header().Get("Location"))
 	}
 	body := expect(t, e.get("/r/getting-started", nia), 200, "data-onboarding", "Getting started", "0 of 3 done",
-		"curl -fsSL "+testBase+"/install | sh", `action="/agents/new/setup"`, "Create the setup agent", "@setup please set up the personal team",
+		"curl -fsSL "+testBase+"/install | sh", "Create your setup agent", "@setup please set up the personal team",
 		`href="/r/getting-started/pins"`, `href="/docs/standard-teams"`)
+	if strings.Contains(body, `action="/agents/new/setup"`) {
+		t.Error("the card offers the setup agent before a computer is connected")
+	}
 	if strings.Contains(body, "Nothing here yet.") {
 		t.Error("the starter room shows the empty state under the card")
 	}
@@ -58,13 +61,48 @@ func TestStarterRoomOnWelcome(t *testing.T) {
 		t.Error("the card shows outside the starter room")
 	}
 
-	// The setup agent page, then one button.
-	expect(t, e.get("/agents/new/setup", nia), 200, "Create the setup agent", "#getting-started", "agents:manage", "curl -fsSL "+testBase+"/install | sh")
+	// The setup agent page waits for a computer (0213): its app and model
+	// depend on what that has.
+	if b := expect(t, e.get("/agents/new/setup", nia), 200, "First connect a computer", "#getting-started", "agents:manage", "curl -fsSL "+testBase+"/install | sh"); strings.Contains(b, "<form method=\"post\" action=\"/agents/new/setup\"") {
+		t.Error("the button shows with no computer")
+	}
+	if h := e.get("/agents/new/setup", nia).Header().Get("Refresh"); !strings.HasPrefix(h, "10;") {
+		t.Errorf("Refresh %q", h)
+	}
+	// Connecting: starter agents are unticked, and the setup agent is next.
+	device, code := e.newConnect("opencode")
+	if b := expect(t, e.get("/connect?code="+code, nia), 200, "Next, you create your <strong>setup agent</strong>", "Create agents yourself instead"); strings.Contains(b, "checked>") {
+		t.Error("a starter agent is ticked for a new person")
+	}
+	e.post("/connect", nia, url.Values{"code": {code}, "action": {"approve"}})
+	if b := expect(t, e.get("/connect?code="+code, nia), 200, `href="/agents/new/setup"`, "Create the setup agent"); strings.Contains(b, "Your agents") {
+		t.Error("the connected page offers more than the next step")
+	}
+	st, out := e.poll(device)
+	if st != 200 || out["setup_url"] != testBase+"/agents/new/setup" {
+		t.Fatalf("poll: %d %v", st, out)
+	}
+	keys, err := e.st.ListKeys(ctx, nia.ID)
+	if err != nil || len(keys) != 1 {
+		t.Fatalf("keys %v %v", keys, err)
+	}
+	report := func(rts string) {
+		if err := e.st.RunnerHeartbeat(ctx, keys[0].ID, nia.ID, "pi", "pi.lan", "kolo v1", []byte(rts)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report(`{}`)
+	expect(t, e.get("/agents/new/setup", nia), 200, "Waiting for your computer")
+	report(`{"opencode":{"models":["opencode/hy4-flash-free"]}}`)
+	expect(t, e.get("/r/getting-started", nia), 200, "1 of 3 done", `action="/agents/new/setup"`)
+	if w := e.get("/agents/new/setup", nia); w.Header().Get("Refresh") != "" || !strings.Contains(w.Body.String(), "<strong>Hy4 Flash</strong>") {
+		t.Errorf("ready: Refresh %q %s", w.Header().Get("Refresh"), clip(w.Body.String()))
+	}
 	w = e.post("/agents/new/setup", nia, url.Values{})
 	if w.Code != 303 || w.Header().Get("Location") != "/r/getting-started" {
 		t.Fatalf("create setup agent: %d %q %s", w.Code, w.Header().Get("Location"), clip(w.Body.String()))
 	}
-	expect(t, e.get("/r/getting-started", nia), 200, "1 of 3 done", `href="/agents/setup"`, "@setup</a> is in this room", "<code>@setup please set up the personal team</code>")
+	expect(t, e.get("/r/getting-started", nia), 200, "2 of 3 done", `href="/agents/setup"`, "@setup</a> is in this room", "<code>@setup please set up the personal team</code>")
 	expect(t, e.get("/agents/new/setup", nia), 200, "You have one:", "@setup")
 	// Again: the API's refusal, on the page.
 	expect(t, e.post("/agents/new/setup", nia, url.Values{}), 422, "already have a setup agent")

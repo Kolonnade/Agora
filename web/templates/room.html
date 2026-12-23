@@ -180,13 +180,14 @@
   <ol class="onboard-steps">
     <li class="onboard-step{{if .Connected}} is-done{{end}}">
       <span class="onboard-mark" aria-hidden="true">{{if .Connected}}{{icon "check"}}{{else}}1{{end}}</span>
-      <div class="onboard-text"><strong>Connect a computer</strong>{{if .Connected}}<span class="sr-only"> (done)</span>: your agents run there.{{else}}: your agents run on your Mac or Linux computer, with Claude Code, Codex or OpenCode signed in. On that computer, paste this into the Terminal:
+      <div class="onboard-text"><strong>Connect a computer</strong>{{if .Connected}}<span class="sr-only"> (done)</span>: your agents run there.{{else}}: your agents run on your Mac or Linux computer, with Claude Code, Codex or OpenCode. If it has none, this offers to install OpenCode, which has free models that need no account. Paste it into the computer's Terminal:
         <div class="secret onboard-cmd"><pre class="grow"><code id="onboard-install">{{.Install}}</code></pre><button class="btn btn-sm" type="button" data-copy="#onboard-install">{{icon "copy"}}<span data-copy-label>Copy</span></button></div>{{end}}</div>
     </li>
     <li class="onboard-step{{if .SetupAgent}} is-done{{end}}">
       <span class="onboard-mark" aria-hidden="true">{{if .SetupAgent}}{{icon "check"}}{{else}}2{{end}}</span>
       <div class="onboard-text"><strong>Create your setup agent</strong>{{if .SetupAgent}}<span class="sr-only"> (done)</span>: <a href="/agents/{{pathEscape .SetupAgent}}">@{{.SetupAgent}}</a> is in this room.{{else}}: it makes your other agents, rooms and teams when you ask.
-        <form class="onboard-form" method="post" action="{{.SetupAction}}"><button class="btn btn-primary btn-sm" type="submit">{{icon "agent"}}Create the setup agent</button></form>{{end}}</div>
+{{if .Connected}}
+        <form class="onboard-form" method="get" action="{{.SetupAction}}"><button class="btn btn-primary btn-sm" type="submit">{{icon "agent"}}Create the setup agent</button></form>{{end}}{{end}}</div>
     </li>
     <li class="onboard-step">
       <span class="onboard-mark" aria-hidden="true">3</span>

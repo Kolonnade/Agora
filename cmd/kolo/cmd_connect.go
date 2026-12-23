@@ -28,7 +28,9 @@ const helpConnect = `usage: kolo connect URL [--profile agora] [--name NAME]
 
 connect links this computer to Agora in one step. It shows a code and opens
 URL/connect in your browser; approve it there (you can create a starter agent
-for each CLI found here). Then connect:
+for each CLI found here). First it offers to install what is missing: OpenCode,
+when there is no Claude Code, Codex or OpenCode, and on Linux bubblewrap, the
+agents' sandbox. It runs nothing you don't agree to. Then connect:
 
   - saves a runner key for the profile (default "agora"; in the Keychain on
     macOS) and makes it the default profile,
@@ -48,9 +50,19 @@ from Agora to this computer's key store.
 
 // Seams for tests.
 var (
-	openBrowser       = defaultOpenBrowser
-	installService    = installRunnerService
-	detectRuntimes    = func(ctx context.Context) []string { return detect.Names((&detect.Detector{}).Get(ctx)) }
+	openBrowser    = defaultOpenBrowser
+	installService = installRunnerService
+	detectRuntimes = func(ctx context.Context) []string { return detect.Names((&detect.Detector{}).Get(ctx)) }
+	outerSandbox   = confine.OuterSandbox
+	runInstaller   = func(a *app, name string, args ...string) error {
+		cmd := exec.CommandContext(a.ctx, name, args...)
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = a.stdin, a.stdout, a.stderr
+		return cmd.Run()
+	}
+	canAsk = func(a *app) bool {
+		f, ok := a.stdin.(*os.File)
+		return ok && isTerminal(f)
+	}
 	minConnectPoll    = time.Second
 	connectHTTPClient = &http.Client{Timeout: 30 * time.Second}
 )
@@ -75,7 +87,9 @@ type connectResult struct {
 		Name   string `json:"name"`
 	} `json:"member"`
 	Agents []string `json:"agents"`
-	Error  struct {
+	// SetupURL is where a new person creates their setup agent next.
+	SetupURL string `json:"setup_url"`
+	Error    struct {
 		Message string `json:"message"`
 	} `json:"error"`
 }
@@ -131,9 +145,40 @@ func cmdConnect(a *app, args []string) error {
 		*name, _, _ = strings.Cut(host, ".")
 	}
 	a.printf("Connecting this computer (%s) to %s\n", orDefault(host, *name), base)
+	// install offers to run a command that installs something agents need.
+	// Without a terminal to ask on it only says what to run, unless --yes.
+	install := func(q, show, name string, args ...string) bool {
+		if !*yes && !canAsk(a) || !ask(q+"\n  "+show+"\nRun it now?") {
+			a.printf("You can install it later with:  %s\n", show)
+			return false
+		}
+		if err := runInstaller(a, name, args...); err != nil {
+			fmt.Fprintf(a.stderr, "kolo: that didn't work: %v\n", err)
+			a.printf("You can install it later with:  %s\n", show)
+			return false
+		}
+		return true
+	}
+	if _, err := outerSandbox(a.ctx); err != nil {
+		if cmd := bubblewrapInstall(); cmd == nil {
+			a.printf("Agents can't run here yet: %v\n", err)
+		} else if install("Agents run in a sandbox that keeps them out of your files. It needs bubblewrap, which isn't installed. To install it:", strings.Join(cmd, " "), cmd[0], cmd[1:]...) {
+			if _, err := outerSandbox(a.ctx); err != nil {
+				a.printf("Agents can't run here yet: %v\n", err)
+			}
+		} else {
+			a.printf("Agents can't run here until then.\n")
+		}
+	}
 	rts := detectRuntimes(a.ctx)
 	if len(rts) == 0 {
-		a.printf("No Claude Code, Codex or OpenCode found here yet. You can connect now and add agents once one is installed and signed in.\n")
+		a.printf("No Claude Code, Codex or OpenCode found here yet.\n")
+		if install("Agents need one of them. OpenCode has free models that need no account. To install it:", openCodeInstall, "sh", "-c", openCodeInstall) {
+			rts = detectRuntimes(a.ctx)
+		}
+	}
+	if len(rts) == 0 {
+		a.printf("You can connect now, and run kolo runner reload once you have installed one.\n")
 	} else {
 		var names []string
 		for _, rt := range rts {
@@ -212,11 +257,44 @@ func cmdConnect(a *app, args []string) error {
 		a.printf("The runner is running, and starts at every login (%s).\n", where)
 	}
 
+	if res.SetupURL != "" && len(res.Agents) == 0 {
+		a.printf("\nConnected. Next, create your setup agent, which makes your other agents and teams:\n  %s\n", res.SetupURL)
+		return nil
+	}
 	a.printf("\nConnected.")
 	if len(res.Agents) > 0 {
 		a.printf(" Your agents: @%s.", strings.Join(res.Agents, " @"))
 	}
 	a.printf(" Add them to a room from the web: %s/agents\n", base)
+	return nil
+}
+
+// openCodeInstall is OpenCode's own installer.
+const openCodeInstall = "curl -fsSL https://opencode.ai/install | bash"
+
+// bubblewrapInstall is the command that installs bubblewrap here, or nil when
+// it is installed already, or there is no known way to.
+func bubblewrapInstall() []string {
+	if runtime.GOOS != "linux" {
+		return nil
+	}
+	if _, err := exec.LookPath("bwrap"); err == nil {
+		return nil
+	}
+	for _, c := range [][]string{
+		{"apt-get", "install", "-y", "bubblewrap"},
+		{"dnf", "install", "-y", "bubblewrap"},
+		{"pacman", "-S", "--noconfirm", "bubblewrap"},
+		{"zypper", "--non-interactive", "install", "bubblewrap"},
+		{"apk", "add", "bubblewrap"},
+	} {
+		if _, err := exec.LookPath(c[0]); err == nil {
+			if os.Getuid() != 0 {
+				c = append([]string{"sudo"}, c...)
+			}
+			return c
+		}
+	}
 	return nil
 }
 

@@ -120,7 +120,7 @@ var Runtimes = []Runtime{
 		ModelHint: "Default uses Codex's own default model; the list comes from the runner's Codex"},
 	{ID: "opencode", Name: "OpenCode",
 		Efforts:   []string{"minimal", "low", "medium", "high", "max"},
-		ModelHint: "Default uses OpenCode's own default model; the list comes from the runner's OpenCode: lmstudio/… models run locally in LM Studio, openrouter/… through OpenRouter (those that can call tools)"},
+		ModelHint: "Default uses OpenCode's own default model, which without a sign-in is a free one that may train on what you write; the list comes from the runner's OpenCode: lmstudio/… models run locally in LM Studio, openrouter/… through OpenRouter (those that can call tools)"},
 }
 
 // RuntimeName is a runtime's name for people ("Claude Code").

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -73,6 +74,9 @@ func stubConnect(t *testing.T, rts []string) (opened *string, installed *string)
 	openBrowser = func(u string) error { o = u; return nil }
 	installService = func(a *app, profile string) (string, error) { i = profile; return "test service", nil }
 	detectRuntimes = func(context.Context) []string { return rts }
+	oldSandbox := outerSandbox
+	outerSandbox = func(context.Context) (string, error) { return "test", nil }
+	t.Cleanup(func() { outerSandbox = oldSandbox })
 	minConnectPoll = 5 * time.Millisecond
 	t.Cleanup(func() {
 		openBrowser, installService, detectRuntimes, minConnectPoll = oldOpen, oldInstall, oldDetect, oldPoll
@@ -165,5 +169,53 @@ func TestConnectNoServiceNoWorkspace(t *testing.T) {
 	}
 	if code := ta.do("connect"); code != exitUsage {
 		t.Errorf("no URL: %d", code)
+	}
+}
+
+// A computer with no AI app (0213): connect offers to install OpenCode, and a
+// new person is sent on to the setup agent's page.
+func TestConnectInstallsOpenCode(t *testing.T) {
+	for _, c := range []struct {
+		name, stdin  string
+		tty, fail    bool
+		ran          bool
+		want, wantNo string
+	}{
+		{name: "yes", stdin: "\n", tty: true, ran: true, want: "Found: OpenCode", wantNo: "install it later"},
+		{name: "no", stdin: "n\n", tty: true, want: "You can install it later with:  curl -fsSL https://opencode.ai/install | bash", wantNo: "Found:"},
+		{name: "fails", stdin: "y\n", tty: true, fail: true, ran: true, want: "You can install it later", wantNo: "Found:"},
+		{name: "no terminal", want: "You can install it later", wantNo: "Run it now?"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			stubConnect(t, nil)
+			oldRun, oldAsk := runInstaller, canAsk
+			t.Cleanup(func() { runInstaller, canAsk = oldRun, oldAsk })
+			ran := false
+			canAsk = func(*app) bool { return c.tty }
+			runInstaller = func(_ *app, name string, args ...string) error {
+				ran = true
+				if name != "sh" || args[1] != openCodeInstall {
+					t.Errorf("ran %s %q", name, args)
+				}
+				if c.fail {
+					return errors.New("exit status 1")
+				}
+				detectRuntimes = func(context.Context) []string { return []string{"opencode"} }
+				return nil
+			}
+			f := newFakeConnect(t, 0, http.StatusOK, map[string]any{"status": "approved", "key": connectKey, "label": "runner-pi",
+				"member": map[string]any{"handle": "ada", "name": "Ada"}, "agents": []string{}, "setup_url": "http://agora.test/agents/new/setup"})
+			ta := newTestApp(t)
+			t.Setenv("HOME", t.TempDir())
+			ta.stdin = strings.NewReader(c.stdin)
+			if code := ta.do("connect", f.URL, "--no-open"); code != 0 {
+				t.Fatalf("connect: %d\n%s\n%s", code, ta.out, ta.errb)
+			}
+			out := ta.out.String()
+			if ran != c.ran || !strings.Contains(out, c.want) || strings.Contains(out, c.wantNo) ||
+				!strings.Contains(out, "Next, create your setup agent") || !strings.Contains(out, "http://agora.test/agents/new/setup") {
+				t.Errorf("ran %v:\n%s\n%s", ran, out, ta.errb)
+			}
+		})
 	}
 }
