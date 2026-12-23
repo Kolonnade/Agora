@@ -222,12 +222,12 @@ makes images, chosen on its page) gets a generate_image tool. The runner
 itself calls OpenRouter with this computer's OpenRouter key and saves the
 images in the run's outbox; the key never reaches the agent, Agora or the
 log. The key is OPENROUTER_API_KEY in the runner's environment, else
-OpenCode's OpenRouter login (opencode auth login; --opencode-auth names its
-auth.json). Without either, generate_image tells the agent to ask you.
+OpenCode's OpenRouter login (opencode auth login; --opencode-auth names an
+auth.json to read instead). Without either, generate_image tells the agent to ask you.
 
 OpenCode agents get Agora's MCP server only: the MCP servers in your own
 OpenCode configs (global, project, OPENCODE_CONFIG) are turned off for
-their runs, and your OpenCode plugins are not loaded (OPENCODE_PURE) unless
+their runs, and your OpenCode plugins are not loaded unless
 you pass --opencode-plugins. Your config files are read, never changed.
 
 Pipeline (off by default, 0018). --pipeline makes this runner do the build,
@@ -407,7 +407,7 @@ func newRunnerFlags() (*flags, *runnerOpts) {
 	o.pipelinePush = f.Bool("pipeline-push", false, "after a pipeline merge, push the main branch to origin, and each built task branch (off: merges stay local)")
 	o.verifyTimeout = f.String("verify-timeout", "", "stop a pipeline verify script after this long when it names no timeout (default 15m)")
 	o.openCodeAuth = f.String("opencode-auth", "", "OpenCode's credentials file, read for its OpenRouter key when OPENROUTER_API_KEY isn't set, for agents' generate_image (default $XDG_DATA_HOME/opencode/auth.json, else ~/.local/share/opencode/auth.json)")
-	o.openCodePlugins = f.Bool("opencode-plugins", false, "let OpenCode agents load your OpenCode plugins (off: runs start with OPENCODE_PURE; your OpenCode MCP servers are always off)")
+	o.openCodePlugins = f.Bool("opencode-plugins", false, "let OpenCode agents load your OpenCode plugins (off by default; your OpenCode MCP servers are always off)")
 	o.launchd = f.Bool("print-launchd", false, "print a launchd LaunchAgent plist")
 	o.systemd = f.Bool("print-systemd", false, "print a systemd user unit")
 	return f, o

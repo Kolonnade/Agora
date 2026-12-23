@@ -453,14 +453,14 @@ func subagentTool(rt string) string {
 	case cli.Claude:
 		return "the Agent tool"
 	case cli.OpenCode:
-		return "the task tool (the general subagent)"
+		return "the subagent tool (the general subagent; OpenCode 1 calls it the task tool)"
 	}
 	return ""
 }
 
 // subagentNote tells a task run how to split a task's issues across
 // subagents, in the terms of its runtime (0164): Claude Code's Agent tool,
-// OpenCode's task tool, and none for Codex.
+// OpenCode's subagent tool (task in 1.x), and none for Codex.
 func subagentNote(rt, access string) string {
 	tool := subagentTool(rt)
 	if tool == "" {

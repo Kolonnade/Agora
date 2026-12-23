@@ -13,21 +13,20 @@ const helpRunnerModels = `usage: kolo runner models [--refresh] [--dir DIR] [--j
 
 Lists the OpenCode models the runner reports to Agora, read on this
 computer as the runner reads them: every provider's from opencode models,
-and for OpenRouter only the active models that can call tools, from
-opencode models openrouter --verbose, with their context, output limit and
-price per million tokens. It also saves the list in the runner's folder
+and for OpenRouter only the active models that can call tools, with their
+context, output limit and price per million tokens. It also saves the list in the runner's folder
 (default ~/.local/share/agora-runner), which the runner reports when
 OpenCode can't list its models.
 
---refresh first runs opencode models --refresh, which fetches OpenCode's
-catalog from models.dev (the runner does that once when it starts). The
+--refresh first has OpenCode 1 fetch its catalog from models.dev (the runner
+does that once when it starts). OpenCode 2 keeps it up to date itself. The
 running runner picks up the new list within 10 minutes, or at once after
 kolo runner reload.
 `
 
 func runnerModels(a *app, args []string) error {
 	f := newFlags("runner models")
-	refresh := f.Bool("refresh", false, "run opencode models --refresh first (network)")
+	refresh := f.Bool("refresh", false, "have OpenCode 1 fetch its catalog first (network)")
 	dir := f.String("dir", "", "runner directory (default ~/.local/share/agora-runner)")
 	asJSON := f.Bool("json", false, "print JSON")
 	if pos, err := f.parse(args); err != nil {
@@ -42,7 +41,7 @@ func runnerModels(a *app, args []string) error {
 	}
 	if *refresh {
 		if err := d.RefreshOpenCode(a.ctx); err != nil {
-			return fmt.Errorf("opencode models --refresh: %v", err)
+			return fmt.Errorf("refreshing OpenCode's models: %v", err)
 		}
 	}
 	info, ok := d.Get(a.ctx)[cli.OpenCode]

@@ -263,7 +263,7 @@ func TestBuildPromptQueue(t *testing.T) {
 	}
 	// Claude Code and OpenCode plan the queue and run independent ready
 	// tasks as parallel subagents (0192).
-	for rt, tool := range map[string]string{cli.Claude: "the Agent tool", cli.OpenCode: "the task tool"} {
+	for rt, tool := range map[string]string{cli.Claude: "the Agent tool", cli.OpenCode: "the subagent tool"} {
 		q := queueRun("r", "task-a", RoleCoder)
 		q.Agent.Runtime = rt
 		u := BuildPrompt(q, 0).User

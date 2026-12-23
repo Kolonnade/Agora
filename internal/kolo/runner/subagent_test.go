@@ -293,7 +293,7 @@ func TestBuildPromptSubagents(t *testing.T) {
 			"its own git worktree and branch", "merge their branches into this task's worktree in issue order", "you keep the per-issue status note",
 			"wait for their results before you end the turn", "share your sandbox and access"}, []string{"task tool", "has none here"}},
 		{cli.Claude, AccessChat, []string{"with the Agent tool", "at most 3 at a time", "no shell", "touch different files"}, []string{"git worktree"}},
-		{cli.OpenCode, AccessWorkspace, []string{"with the task tool (the general subagent)", "at most 3 at a time", "its own git worktree"}, []string{"Agent tool"}},
+		{cli.OpenCode, AccessWorkspace, []string{"with the subagent tool (the general subagent; OpenCode 1 calls it the task tool)", "at most 3 at a time", "its own git worktree"}, []string{"Agent tool"}},
 		{cli.Codex, AccessWorkspace, []string{"this runtime has none here", "work the task's issues in order", "the lead giving separate tasks to separate coders"},
 			[]string{"Agent tool", "task tool", "at most 3"}},
 	}
