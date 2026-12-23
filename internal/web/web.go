@@ -674,8 +674,13 @@ func (u *UI) sameOrigin(r *http.Request) bool {
 }
 
 // localNext returns a safe local path from a form's next field, or def.
+// Browsers read "\" as "/" and drop tabs and line breaks, so "/\t/host" is
+// another site: every control character is refused.
 func localNext(s, def string) string {
-	if s == "" || !strings.HasPrefix(s, "/") || strings.HasPrefix(s, "//") || strings.ContainsAny(s, "\\\r\n") {
+	if !strings.HasPrefix(s, "/") || strings.HasPrefix(s, "//") || strings.ContainsFunc(s, func(c rune) bool { return c == '\\' || c < 0x20 || c == 0x7f }) {
+		return def
+	}
+	if u, err := url.Parse(s); err != nil || u.Scheme != "" || u.Host != "" || u.User != nil {
 		return def
 	}
 	return s

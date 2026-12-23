@@ -44,6 +44,7 @@ type mdRenderer struct {
 	me     string
 	agents map[string]bool
 	rooms  map[string]bool // slugs of the reader's rooms
+	padded int             // empty cells added to short table rows so far
 }
 
 var (
@@ -546,13 +547,22 @@ func isWordByte(c byte) bool {
 func isMentionPrefix(c byte) bool { return isWordByte(c) || c == '.' || c == '@' || c == '/' }
 
 // isTableStart: lines[i] is a header row (it has a |) and lines[i+1] is a
-// delimiter row with the same number of cells.
+// delimiter row with the same number of cells, at most maxTableCols.
 func isTableStart(lines []string, i int) bool {
 	if i+1 >= len(lines) || !strings.Contains(lines[i], "|") || !reTableSep.MatchString(lines[i+1]) {
 		return false
 	}
-	return len(tableCells(lines[i])) == len(tableCells(lines[i+1]))
+	n := len(tableCells(lines[i]))
+	return n <= maxTableCols && n == len(tableCells(lines[i+1]))
 }
+
+// A short row is padded to the header's width, so without limits a small
+// message could render to hundreds of megabytes. A wider table is shown as
+// text; a table's rows after maxPaddedCells empty cells aren't padded.
+const (
+	maxTableCols   = 100
+	maxPaddedCells = 5000
+)
 
 // tableCells splits a table row on | outside code spans; \| is a literal |.
 func tableCells(line string) []string {
@@ -594,7 +604,8 @@ func tableCells(line string) []string {
 
 // table renders a table starting at lines[i] and returns the index after it.
 // Body rows run until a blank line or a line without a |; short rows are
-// padded and long ones cut to the header's width.
+// padded (up to maxPaddedCells in a message) and long ones cut to the
+// header's width.
 func (md *mdRenderer) table(b *strings.Builder, lines []string, i int) int {
 	head := tableCells(lines[i])
 	var align []string
@@ -631,6 +642,8 @@ func (md *mdRenderer) table(b *strings.Builder, lines []string, i int) int {
 			v := ""
 			if k < len(row) {
 				v = row[k]
+			} else if md.padded++; md.padded > maxPaddedCells {
+				break
 			}
 			cell("td", v, k)
 		}

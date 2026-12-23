@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -84,22 +83,6 @@ func hashDevice(code string) []byte {
 	return h[:]
 }
 
-// clientIP is the caller's address: Apache's X-Forwarded-For when the
-// request came through the local proxy, else the peer.
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			parts := strings.Split(xff, ",")
-			return strings.TrimSpace(parts[len(parts)-1])
-		}
-	}
-	return host
-}
-
 func connectJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
@@ -169,7 +152,7 @@ func (u *UI) createConnect(w http.ResponseWriter, r *http.Request) {
 		connectErr(w, http.StatusBadRequest, "error", "bad_request", "purpose is runner or mcp")
 		return
 	}
-	ip := clientIP(r)
+	ip := u.cfg.API.ClientAddr(r)
 	if n, err := u.st.RecentConnectRequests(r.Context(), ip, connectWindow); err != nil {
 		connectErr(w, http.StatusInternalServerError, "error", "internal", "internal error")
 		return

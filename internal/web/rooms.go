@@ -148,6 +148,7 @@ type taskForm struct {
 	FromText                                   string
 	Error                                      string
 	Field                                      string // the field the error is about
+	prefilled                                  bool   // Title came from a thread, not from the person
 }
 
 func validTaskStatus(s string) bool {
@@ -235,7 +236,7 @@ func (u *UI) tasksPage(w http.ResponseWriter, r *http.Request, v *viewer) {
 			if len([]rune(first)) > 120 {
 				first = string([]rune(first)[:120]) + "…"
 			}
-			form.Title = first
+			form.Title, form.prefilled = first, true
 			form.FromText = "The task is posted in this message's thread, so its results are replies there."
 		}
 	}
@@ -251,6 +252,10 @@ func (u *UI) renderTasks(w http.ResponseWriter, r *http.Request, v *viewer, stat
 	}
 	if form.ThreadID != "" {
 		if m, err := u.st.MessageByID(ctx, form.ThreadID); err != nil || m.RoomID != rc.Room.ID {
+			// Nor its first line, which only this room's messages may prefill.
+			if form.prefilled {
+				form.Title = ""
+			}
 			form.ThreadID, form.FromText = "", ""
 		}
 	}
