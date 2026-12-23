@@ -27,6 +27,7 @@ import (
 	"github.com/Kolonnade/Poikile/process/image"
 	pstore "github.com/Kolonnade/Poikile/store"
 
+	"github.com/Kolonnade/Agora/internal/imagework"
 	"github.com/Kolonnade/Agora/internal/store"
 )
 
@@ -194,7 +195,7 @@ func (s *Service) Store(ctx context.Context, bkt string, a store.Asset, body io.
 		if _, err := f.Seek(0, io.SeekStart); err != nil {
 			return r, err
 		}
-		res, err := image.Process(f, s.Images)
+		res, err := imagework.Process(f, s.Images)
 		if err != nil {
 			// Undecodable image: keep it as a plain file rather than refuse
 			// the upload. It is still never served inline.

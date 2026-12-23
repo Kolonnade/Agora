@@ -20,7 +20,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Kolonnade/Poikile/bucket"
-	"github.com/Kolonnade/Poikile/process/image"
 	pstore "github.com/Kolonnade/Poikile/store"
 	"github.com/Kolonnade/Poikile/store/fs"
 	s3store "github.com/Kolonnade/Poikile/store/s3"
@@ -37,6 +36,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/discovery"
 	"github.com/Kolonnade/Agora/internal/earshot"
 	"github.com/Kolonnade/Agora/internal/idp"
+	"github.com/Kolonnade/Agora/internal/imagework"
 	"github.com/Kolonnade/Agora/internal/mail"
 	"github.com/Kolonnade/Agora/internal/mcp"
 	"github.com/Kolonnade/Agora/internal/push"
@@ -120,7 +120,7 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 	}
 	tmpl := bucket.Baseline(c.BaseURL)
 	tmpl.LogBucket = c.LogBucket
-	as := &assets.Service{Provider: prov, Template: tmpl, Prefix: c.BucketPrefix, Images: image.DefaultConfig(), TempDir: os.TempDir()}
+	as := &assets.Service{Provider: prov, Template: tmpl, Prefix: c.BucketPrefix, Images: imagework.Variants(), TempDir: os.TempDir()}
 
 	sessions, err := pgstore.New(pgstore.Config{Pool: pool, Key: c.SessionKey})
 	if err != nil {

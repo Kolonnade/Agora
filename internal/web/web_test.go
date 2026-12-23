@@ -22,13 +22,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Kolonnade/Poikile/bucket"
-	"github.com/Kolonnade/Poikile/process/image"
 	"github.com/Kolonnade/Poikile/store/memory"
 
 	"github.com/Kolonnade/Agora/internal/api"
 	"github.com/Kolonnade/Agora/internal/assets"
 	"github.com/Kolonnade/Agora/internal/authz"
 	"github.com/Kolonnade/Agora/internal/db"
+	"github.com/Kolonnade/Agora/internal/imagework"
 	"github.com/Kolonnade/Agora/internal/store"
 	webroot "github.com/Kolonnade/Agora/web"
 )
@@ -94,7 +94,7 @@ func newEnvWith(t *testing.T, o envOpts) *env {
 	// The in-memory store: Poikile's fs store cannot hold an object at "id"
 	// and its image variants at "id/thumb" side by side.
 	prov := memory.New()
-	as := &assets.Service{Provider: prov, Template: bucket.Baseline(testBase), Prefix: "agora-test-", Images: image.DefaultConfig(), TempDir: t.TempDir()}
+	as := &assets.Service{Provider: prov, Template: bucket.Baseline(testBase), Prefix: "agora-test-", Images: imagework.Variants(), TempDir: t.TempDir()}
 	var logw io.Writer = io.Discard
 	if os.Getenv("WEB_PREVIEW") != "" {
 		logw = os.Stderr

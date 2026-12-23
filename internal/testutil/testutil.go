@@ -33,7 +33,6 @@ import (
 
 	krepisdb "github.com/Kolonnade/Krepis/testdb"
 	"github.com/Kolonnade/Poikile/bucket"
-	"github.com/Kolonnade/Poikile/process/image"
 	pstore "github.com/Kolonnade/Poikile/store"
 	"github.com/Kolonnade/Poikile/store/memory"
 	s3store "github.com/Kolonnade/Poikile/store/s3"
@@ -43,6 +42,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/authz"
 	"github.com/Kolonnade/Agora/internal/db"
 	"github.com/Kolonnade/Agora/internal/gitstatus"
+	"github.com/Kolonnade/Agora/internal/imagework"
 	"github.com/Kolonnade/Agora/internal/mcp"
 	"github.com/Kolonnade/Agora/internal/store"
 	"github.com/Kolonnade/Agora/internal/stream"
@@ -237,7 +237,7 @@ func NewEnv(t testing.TB, o Options) *Env {
 	e.URL = e.Server.URL
 
 	e.Assets = &assets.Service{Provider: e.Provider, Template: bucket.Baseline(e.URL), Prefix: BucketPrefix,
-		Images: image.DefaultConfig(), TempDir: t.TempDir()}
+		Images: imagework.Variants(), TempDir: t.TempDir()}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	if testing.Verbose() {
 		log = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))

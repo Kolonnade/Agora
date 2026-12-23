@@ -10,6 +10,7 @@ import (
 	"image/png"
 	"net/http"
 
+	"github.com/Kolonnade/Agora/internal/imagework"
 	pimage "github.com/Kolonnade/Poikile/process/image"
 	"golang.org/x/image/draw"
 )
@@ -40,7 +41,7 @@ func Make(b []byte) ([]byte, error) {
 	// Poikile decodes, applies the EXIF orientation (phone photos are often
 	// stored sideways with a rotate tag), and flattens; it re-encodes at a
 	// size comfortably above ours, which we then crop and scale.
-	res, err := pimage.Process(bytes.NewReader(b), pimage.Config{
+	res, err := imagework.Process(bytes.NewReader(b), pimage.Config{
 		Variants: []pimage.Variant{{Name: "avatar", LongEdge: 4 * Size, Quality: 95, Served: true}},
 		MaxBytes: MaxBytes, MaxPixels: maxPixels,
 	})
