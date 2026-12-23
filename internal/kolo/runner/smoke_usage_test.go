@@ -170,7 +170,7 @@ func TestSmokeOpenCodeOwnConfigOff(t *testing.T) {
 	if model == "" {
 		model = "opencode/deepseek-v4.1-flash-free"
 	}
-	owner := ownMCPServers(t, cli.OpenCode, agentrt.Job{Home: r.Home, Env: r.Environ, WorkDir: r.Workspace})
+	owner := ownMCPServers(t, cli.OpenCode, agentrt.Job{OpenCodeVersion: "1.19.5", Home: r.Home, Env: r.Environ, WorkDir: r.Workspace})
 	t.Logf("the owner's OpenCode MCP servers: %q", owner)
 	_, text := smokeExecute(t, r, cli.OpenCode, model, "smoke-oc-tools", 1,
 		"List the exact names of every tool you have, one per line, including every MCP tool, with nothing else. Then on a last line write MCP SERVERS: followed by the MCP server names your MCP tools come from.")
