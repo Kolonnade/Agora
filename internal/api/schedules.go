@@ -18,30 +18,36 @@ import (
 // its owner started with a message of their own (0137); each change is
 // posted in that thread and put in the owner's inbox.
 
-// scheduleWriter checks that the caller may add, change or remove ag's
-// schedules. For an agent changing its own, it returns the owner's
-// request (the run and thread) the change answers.
-func (a *API) scheduleWriter(w http.ResponseWriter, r *http.Request, ag store.Agent) (*store.OwnerRequest, bool) {
+// scheduleWriter checks that the caller may add, change, run or remove
+// ag's schedules. A schedule's prompt runs as its owner's request, so an
+// agent may only do that when the owner asked for it: in a run they
+// started with a message of their own, and for another agent of theirs
+// with agents:manage too (0221). It then returns that request (the run and
+// thread) the change answers. less says the change only takes away (a
+// pause, a removal), which agents:manage alone allows.
+func (a *API) scheduleWriter(w http.ResponseWriter, r *http.Request, ag store.Agent, less bool) (*store.OwnerRequest, bool) {
 	p := principal(r)
-	if p.IsAgent() && p.MemberID == ag.ID && !p.Has(authz.AgentsManage) {
-		req, err := a.st.OwnerRequestedRun(r.Context(), p.KeyID, p.OwnerID)
-		if err != nil {
-			if !errors.Is(err, store.ErrNotFound) {
-				a.fail(w, r, err)
-				return nil, false
-			}
-			a.audit(r, "agent.schedule.refused", "", "@"+p.Handle+": not asked by the owner")
-			writeErr(w, http.StatusForbidden, "not_from_owner",
-				"an agent adds, changes or removes its own schedules only in a run its owner started with a message of their own; ask your owner to request it themselves")
-			return nil, false
-		}
-		return &req, true
-	}
-	if !p.Has(authz.AgentsManage) {
+	if !p.Has(authz.AgentsManage) && !(p.IsAgent() && p.MemberID == ag.ID) {
 		writeErr(w, http.StatusForbidden, "insufficient_scope", "this needs scope agents:manage (a hosted agent may change its own schedules when its owner asks)")
 		return nil, false
 	}
-	return nil, true
+	if !p.IsAgent() {
+		return nil, true
+	}
+	req, err := a.st.OwnerRequestedRun(r.Context(), p.KeyID, p.OwnerID)
+	switch {
+	case err == nil:
+		return &req, true
+	case !errors.Is(err, store.ErrNotFound):
+		a.fail(w, r, err)
+		return nil, false
+	case less && p.Has(authz.AgentsManage):
+		return nil, true
+	}
+	a.audit(r, "agent.schedule.refused", "", "@"+ag.Handle+": @"+p.Handle+" was not asked by the owner")
+	writeErr(w, http.StatusForbidden, "not_from_owner",
+		"an agent adds, changes, runs or removes schedules only in a run its owner started with a message of their own; ask your owner to request it themselves")
+	return nil, false
 }
 
 // scheduleNotice tells the owner, in the thread they asked in, what their
@@ -92,6 +98,12 @@ type scheduleInput struct {
 	// reading a connected server's content. Only a person (the owner)
 	// clears it; an agent's false is ignored.
 	Restricted *bool `json:"restricted"`
+}
+
+// onlyPauses: the change does nothing but pause the schedule.
+func (in scheduleInput) onlyPauses() bool {
+	return in.Enabled != nil && !*in.Enabled && in.Room == nil && in.Name == nil && in.Prompt == nil && in.Times == nil &&
+		in.Days == nil && in.TZ == nil && in.Restricted == nil
 }
 
 func (in scheduleInput) store(p *authz.Principal) store.ScheduleInput {
@@ -160,7 +172,7 @@ func (a *API) createSchedule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	req, ok := a.scheduleWriter(w, r, ag)
+	req, ok := a.scheduleWriter(w, r, ag, false)
 	if !ok {
 		return
 	}
@@ -233,12 +245,12 @@ func (a *API) updateSchedule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	req, ok := a.scheduleWriter(w, r, ag)
-	if !ok {
-		return
-	}
 	var in scheduleInput
 	if !decode(w, r, &in) {
+		return
+	}
+	req, ok := a.scheduleWriter(w, r, ag, in.onlyPauses())
+	if !ok {
 		return
 	}
 	if in.Room != nil {
@@ -273,7 +285,7 @@ func (a *API) deleteSchedule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	req, ok := a.scheduleWriter(w, r, ag)
+	req, ok := a.scheduleWriter(w, r, ag, true)
 	if !ok {
 		return
 	}
@@ -296,6 +308,9 @@ func (a *API) deleteSchedule(w http.ResponseWriter, r *http.Request) {
 func (a *API) runScheduleNow(w http.ResponseWriter, r *http.Request) {
 	sc, ag, ok := a.managedSchedule(w, r)
 	if !ok {
+		return
+	}
+	if _, ok := a.scheduleWriter(w, r, ag, false); !ok {
 		return
 	}
 	runID, err := a.st.RunScheduleNow(r.Context(), sc.ID, time.Now())

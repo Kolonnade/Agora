@@ -175,3 +175,61 @@ func TestRestrictedSchedule(t *testing.T) {
 		t.Fatal("the owner could not clear restricted")
 	}
 }
+
+// 0221: agents:manage doesn't let an agent speak for its owner through a
+// schedule, its own or another agent's: only a run the owner started with
+// their own message does. Taking away (pause, remove) needs no request.
+func TestManagingAgentSchedules(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	alice, bob := e.Member("alice"), e.Member("bob")
+	rm := e.Room(alice, "Studio", bob)
+	a := e.As(alice)
+	createAgent(t, a, map[string]any{"handle": "guard", "runtime": "claude", "access": "full", "mention_policy": "owner_only"})
+	createAgent(t, a, map[string]any{"handle": "manager", "runtime": "claude", "access": "chat", "mention_policy": "room",
+		"scopes": []string{"rooms:read", "messages:write", "agents:manage"}})
+	for _, h := range []string{"guard", "manager"} {
+		a.Do("POST", "/api/v1/rooms/"+rm.Slug+"/members", map[string]string{"member": h}).Expect(t, http.StatusOK)
+	}
+	_, rs := e.Key(alice, api.KeyRequest{Label: "mac", Preset: "runner"})
+	runner := e.Bearer(rs)
+	add := map[string]any{"room": rm.Slug, "name": "Report", "prompt": "Post the report", "times": []string{"07:15"}, "tz": "UTC"}
+	type out struct {
+		Schedule store.Schedule `json:"schedule"`
+	}
+	var o out
+	a.Do("POST", "/api/v1/agents/guard/schedules", add).Expect(t, http.StatusCreated).JSON(t, &o)
+	id := "/api/v1/schedules/" + o.Schedule.ID
+
+	e.As(bob).Post(rm.Slug, "@manager have guard do this")
+	c := claim(t, runner)
+	if c == nil {
+		t.Fatal("manager was not woken")
+	}
+	tok := e.Bearer(c.Run.Token)
+	for _, x := range []struct {
+		method, path string
+		body         any
+	}{
+		{"POST", "/api/v1/agents/guard/schedules", add},
+		{"POST", "/api/v1/agents/manager/schedules", add},
+		{"PATCH", id, map[string]any{"prompt": "something else"}},
+		{"PATCH", id, map[string]any{"enabled": true}},
+		{"PATCH", id, map[string]any{"enabled": false, "prompt": "something else"}},
+		{"POST", id + "/run", nil},
+	} {
+		if r := tok.Do(x.method, x.path, x.body).Expect(t, http.StatusForbidden); r.ErrCode() != "not_from_owner" {
+			t.Errorf("%s %s: %s", x.method, x.path, r.Body)
+		}
+	}
+	tok.Do("PATCH", id, map[string]any{"enabled": false}).Expect(t, http.StatusOK)
+	runner.Do("POST", "/api/v1/runner/runs/"+c.Run.ID+"/finish", map[string]any{"status": "done"}).Expect(t, http.StatusOK)
+
+	a.Post(rm.Slug, "@manager turn guard's report on again and run it")
+	if c = claim(t, runner); c == nil || c.Run.Agent.Handle != "manager" {
+		t.Fatalf("claim %+v", c)
+	}
+	tok = e.Bearer(c.Run.Token)
+	tok.Do("PATCH", id, map[string]any{"enabled": true}).Expect(t, http.StatusOK)
+	tok.Do("POST", id+"/run", nil).Expect(t, http.StatusAccepted)
+	tok.Do("DELETE", id, nil).Expect(t, http.StatusOK)
+}
