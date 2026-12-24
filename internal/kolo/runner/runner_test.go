@@ -529,28 +529,27 @@ func TestRunnerCancelled(t *testing.T) {
 	s.f.mu.Lock()
 	s.f.runs = append(s.f.runs, sampleRun())
 	s.f.mu.Unlock()
+	// The runner says when the run has stopped. The CLI's own files can't
+	// tell: on a busy computer the run is cancelled before the CLI starts.
+	stopped := make(chan struct{})
+	var once sync.Once
+	logf := s.r.Logf
+	s.r.Logf = func(format string, args ...any) {
+		logf(format, args...)
+		if strings.HasSuffix(format, "(cancelled)") {
+			once.Do(func() { close(stopped) })
+		}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	start := time.Now()
 	go func() { done <- s.r.Run(ctx) }()
-	// Wait for the CLI to start and be killed. Fast stop (0101) can stop it
-	// before it writes its args, so a cancelled finish also ends the wait.
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := os.Stat(s.argsF); err == nil {
-			break
-		}
-		if len(s.f.finished) > 0 {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	time.Sleep(500 * time.Millisecond)
-	cancel()
-	<-done
-	if time.Since(start) > 8*time.Second {
+	select {
+	case <-stopped:
+	case <-time.After(20 * time.Second): // the CLI would run for 30
 		t.Error("the CLI was not killed")
 	}
+	cancel()
+	<-done
 	if p := s.f.posts(); len(p) != 0 {
 		t.Errorf("posted %v", p)
 	}
