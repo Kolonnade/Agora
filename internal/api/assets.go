@@ -15,6 +15,7 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/assets"
 	"github.com/Kolonnade/Agora/internal/store"
+	"github.com/Kolonnade/Poikile/process/clean"
 )
 
 func (a *API) listAssets(w http.ResponseWriter, r *http.Request) {
@@ -218,12 +219,17 @@ func (a *API) download(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	a.sendAsset(w, r, as, rm.Bucket, "private, max-age=3600", "same-origin")
+	a.sendAsset(w, r, as, rm.Bucket, "private, max-age=3600", "same-origin", false)
 }
 
 // sendAsset writes a file (or its ?variant) with the headers that keep it
 // from running as a page: only real raster images are inline.
-func (a *API) sendAsset(w http.ResponseWriter, r *http.Request, as store.Asset, bucket, cacheControl, corp string) {
+//
+// public: anyone may download it. A photo, video or recording then comes
+// without the data that says where and with what it was made (0242). A photo
+// that can't be cleaned, such as HEIC, comes in its display size, or not at
+// all.
+func (a *API) sendAsset(w http.ResponseWriter, r *http.Request, as store.Asset, bucket, cacheControl, corp string, public bool) {
 	variant := r.PathValue("variant")
 	if variant != "" {
 		found := false
@@ -254,7 +260,10 @@ func (a *API) sendAsset(w http.ResponseWriter, r *http.Request, as store.Asset, 
 	h.Set("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self'; style-src 'unsafe-inline'")
 	h.Set("Cross-Origin-Resource-Policy", corp)
 	h.Set("ETag", `"`+as.SHA256+variant+`"`)
-	if info.Size > 0 {
+	public = public && variant == "" // the variants have no such data
+	if public {
+		h.Set("ETag", `"`+as.SHA256+`-clean"`)
+	} else if info.Size > 0 {
 		h.Set("Content-Length", strconv.FormatInt(info.Size, 10))
 	}
 	disp := "attachment"
@@ -272,7 +281,17 @@ func (a *API) sendAsset(w http.ResponseWriter, r *http.Request, as store.Asset, 
 		// small, so read the file and let ServeContent answer ranges,
 		// HEAD and If-None-Match.
 		limit := max(a.cfg.MaxFileBytes, 25<<20)
-		b, err := io.ReadAll(io.LimitReader(body, limit+1))
+		var b []byte
+		if public {
+			var out bytes.Buffer
+			if err := clean.Copy(&out, io.LimitReader(body, limit)); err != nil {
+				notFound(w)
+				return
+			}
+			b = out.Bytes()
+		} else {
+			b, err = io.ReadAll(io.LimitReader(body, limit+1))
+		}
 		if err == nil && int64(len(b)) <= limit {
 			h.Del("Content-Length")
 			http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(b))
@@ -286,7 +305,42 @@ func (a *API) sendAsset(w http.ResponseWriter, r *http.Request, as store.Asset, 
 	if r.Method == http.MethodHead {
 		return
 	}
-	_, _ = io.Copy(w, body)
+	if !public {
+		_, _ = io.Copy(w, body)
+		return
+	}
+	cw := &countingWriter{w: w}
+	err = clean.Copy(cw, body)
+	switch {
+	case err == nil:
+	case cw.n > 0:
+		// Too late for another answer: end the connection, so that nobody
+		// takes the part for the whole.
+		panic(http.ErrAbortHandler)
+	default:
+		for _, k := range []string{"Content-Type", "Content-Disposition", "ETag", "Cache-Control"} {
+			h.Del(k)
+		}
+		for _, v := range as.Variants {
+			if v.Name == "display" {
+				r.SetPathValue("variant", v.Name)
+				a.sendAsset(w, r, as, bucket, cacheControl, corp, true)
+				return
+			}
+		}
+		writeErr(w, http.StatusNotFound, "not_public", "this photo may name the place it was taken, and Agora can't remove that from it; ask in the room for a JPEG")
+	}
+}
+
+type countingWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *countingWriter) Write(b []byte) (int, error) {
+	n, err := c.w.Write(b)
+	c.n += int64(n)
+	return n, err
 }
 
 func (a *API) deleteAsset(w http.ResponseWriter, r *http.Request) {

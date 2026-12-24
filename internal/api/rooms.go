@@ -369,6 +369,14 @@ func (a *API) updateRoom(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"room": rm})
 }
 
+// seesEmail reports whether the caller sees member's email address in a room
+// or team where the caller has role: its owner, an admin and the member do
+// (0243), signed in and not through a key (0226).
+func seesEmail(r *http.Request, role, member string) bool {
+	p := principal(r)
+	return !p.IsKey() && (role == "owner" || p.IsAdmin || p.MemberID == member)
+}
+
 func (a *API) listMembers(w http.ResponseWriter, r *http.Request) {
 	rm, ok := a.room(w, r)
 	if !ok {
@@ -379,8 +387,8 @@ func (a *API) listMembers(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, err)
 		return
 	}
-	if principal(r).IsKey() {
-		for i := range ms {
+	for i := range ms {
+		if !seesEmail(r, rm.Role, ms[i].ID) {
 			ms[i].Email = ""
 		}
 	}

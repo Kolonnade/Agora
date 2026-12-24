@@ -107,6 +107,22 @@ func TestOpeningAnInviteDoesNotJoin(t *testing.T) {
 	if joins != 1 {
 		t.Errorf("%d joins in the activity log, want 1", joins)
 	}
+	// It was for one person: nobody else gets in (0247).
+	other, err := e.st.UpsertMember(t.Context(), "sub-other", "other@example.org", "Other", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := e.post(join, other, url.Values{}); w.Code == http.StatusSeeOther {
+		t.Error("a used-up invite let another member in")
+	}
+	if _, err := e.st.RoomFor(t.Context(), slug, other.ID); err == nil {
+		t.Error("another member is in the room")
+	}
+	// The members' addresses are for the owner (0243).
+	if s := expect(t, e.get("/r/"+slug+"/settings", e.mina), 200); strings.Contains(s, e.alex.Email) || !strings.Contains(s, e.mina.Email) {
+		t.Error("a member sees another's address, or not their own")
+	}
+	expect(t, e.get("/r/"+slug+"/settings", e.alex), 200, e.mina.Email)
 }
 
 // A sandboxed page, such as an artifact, sends "Origin: null". Its Referer

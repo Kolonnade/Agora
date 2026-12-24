@@ -2027,9 +2027,10 @@
       return v && typeof v.text === 'string' ? v.text : '';
     } catch (e) { return ''; }
   }
+  var signedOut = false; // signing out: nothing is saved any more
   function draftSet(key, value) {
     var ls = store();
-    if (!ls) { return; }
+    if (!ls || signedOut) { return; }
     try {
       if (value.replace(/\s+/g, '')) {
         ls.setItem(key, JSON.stringify({ text: value, at: Date.now() }));
@@ -4126,6 +4127,34 @@
   function closeShownNotifications() {
     withPush(function (push) { push.closeShown(); });
   }
+
+  // Signing out leaves nothing of the person's in this browser (0251): their
+  // unsent drafts go, and notifications are turned off, here and on the
+  // server. It never holds up signing out for more than two seconds.
+  each($$('form[action="/auth/logout"]'), function (form) {
+    on(form, 'submit', function (e) {
+      if (signedOut) { return; }
+      signedOut = true;
+      var ls = store();
+      try {
+        for (var i = ls ? ls.length - 1 : -1; i >= 0; i--) {
+          var k = ls.key(i);
+          if (k && k.indexOf(draftPrefix) === 0) { ls.removeItem(k); }
+        }
+      } catch (err) {}
+      if (!window.agoraPush || !window.agoraPush.support().ok) { return; }
+      e.preventDefault();
+      var left = false;
+      function leave() { if (!left) { left = true; form.submit(); } }
+      setTimeout(leave, 2000);
+      try {
+        window.agoraPush.unsubscribe().then(function (endpoint) {
+          if (!endpoint) { leave(); return; }
+          api('DELETE', '/api/v1/push/subscriptions?endpoint=' + enc(endpoint), null, leave);
+        })['catch'](leave);
+      } catch (err) { leave(); }
+    });
+  });
 
   // The Push notifications card on the profile page: turn notifications on
   // or off for this browser. Permission is asked only from the button.

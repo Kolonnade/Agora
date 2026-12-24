@@ -163,34 +163,28 @@ func (u *UI) joinSignedIn(w http.ResponseWriter, r *http.Request, v *viewer) {
 }
 
 // acceptJoin adds someone who already has an account to the invite's room,
-// without using the invite.
+// which uses the invite once (0247).
 func (u *UI) acceptJoin(w http.ResponseWriter, r *http.Request, v *viewer) {
-	inv, ok := u.liveSignupInvite(r.Context(), r.PathValue("code"))
-	if !ok {
-		u.invalidInvite(w, r)
-		return
-	}
-	if inv.RoomID == "" {
+	hash := api.SignupHash(r.PathValue("code"))
+	inv, err := u.st.SignupInviteByHash(r.Context(), hash)
+	if err == nil && inv.RoomID == "" {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	member, err := u.st.IsRoomMember(r.Context(), inv.RoomID, v.M.ID)
-	if err != nil {
+	id, slug, joined, err := u.st.AcceptSignupInvite(r.Context(), hash, v.M.ID)
+	switch {
+	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrRetired):
+		// Used up, perhaps by this person's first press of the button.
+		u.invalidInvite(w, r)
+		return
+	case err != nil:
 		u.serverError(w, r, err)
 		return
 	}
-	if !member {
-		switch err := u.st.AddRoomMember(r.Context(), inv.RoomID, v.M.ID); {
-		case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrRetired):
-			u.invalidInvite(w, r)
-			return
-		case err != nil:
-			u.serverError(w, r, err)
-			return
-		}
-		u.st.Audit(r.Context(), v.M.ID, "", "", "room.join", inv.RoomID, inv.Room)
+	if joined {
+		u.st.Audit(r.Context(), v.M.ID, "", "", "room.join", id, slug)
 	}
-	http.Redirect(w, r, "/r/"+url.PathEscape(inv.Room), http.StatusSeeOther)
+	http.Redirect(w, r, "/r/"+url.PathEscape(slug), http.StatusSeeOther)
 }
 
 // roomInviteSignup is a room invite link opened without a session: the room

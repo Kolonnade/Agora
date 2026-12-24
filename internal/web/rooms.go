@@ -649,6 +649,9 @@ func (u *UI) renderSettings(w http.ResponseWriter, r *http.Request, v *viewer, s
 		if row.Name == "" {
 			row.Name = "@" + m.Handle
 		}
+		if !row.You && !rc.View.IsOwner && !v.M.IsAdmin {
+			row.Email = "" // for the room's owner and admins (0243)
+		}
 		if row.Agent {
 			d.HasAgentMembers = true
 			row.Email = ""

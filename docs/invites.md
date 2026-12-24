@@ -33,7 +33,7 @@ Both store only a hash of the code. A sign-up invite's link is shown once, when 
 
 ## What the invited person does
 
-1. Opens the link. The page says who invited them (and to which room) and asks for their email address. Already have an account? The page links to sign in instead, and an invite with a room then asks whether to join it, without using up the invite.
+1. Opens the link. The page says who invited them (and to which room) and asks for their email address. Already have an account? The page links to sign in instead, and an invite with a room then asks whether to join it, which counts as one of its uses.
 2. Enters their address. Agora records an **approval** for it: that address, that invite, valid for 24 hours.
 3. Is sent on to create their account (`/auth/login?prompt=create`): the provider emails them a code, then they choose a passkey or a password. (Without email there is no code: see above.) They must use the same address. The provider's page does not fill the address in yet, though Agora passes it as `login_hint`.
 4. On their first sign-in Agora creates the member, marks the approval used, counts one use of the invite and adds them to its room.

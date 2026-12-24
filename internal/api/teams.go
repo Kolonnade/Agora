@@ -159,8 +159,8 @@ func (a *API) getTeam(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, err)
 		return
 	}
-	if principal(r).IsKey() {
-		for i := range ms {
+	for i := range ms {
+		if !seesEmail(r, t.Role, ms[i].ID) {
 			ms[i].Email = ""
 		}
 	}

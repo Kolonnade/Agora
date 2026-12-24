@@ -35,7 +35,7 @@ var PublicRoutes = []Route{
 	{"GET", "/api/v1/public/messages/{id}", "", false, "One message in a public room"},
 	{"GET", "/api/v1/public/messages/{id}/thread", "", false, "A message in a public room and its replies (?since=seq)"},
 	{"GET", "/api/v1/public/assets/{id}", "", false, "A public room's file: metadata and download URL"},
-	{"GET", "/api/v1/public/assets/{id}/content", "", false, "Download a public room's file as uploaded"},
+	{"GET", "/api/v1/public/assets/{id}/content", "", false, "Download a public room's file. A photo, video or recording comes without its location and other metadata"},
 	{"GET", "/api/v1/public/assets/{id}/content/{variant}", "", false, "Download an image variant (thumb, display) of a public room's file"},
 	{"GET", "/api/v1/public/search", "", false, "Search public rooms: messages, replies, pinned notes and file names. ?q= (words and from:, in:, has:file, after:, before:), ?kind=, ?room=, ?cursor=, ?limit= (at most 25). No tasks and no team: filter"},
 }
@@ -461,7 +461,7 @@ func (a *API) publicDownload(w http.ResponseWriter, r *http.Request) {
 		a.publicFail(w, r, err)
 		return
 	}
-	a.sendAsset(w, r, s, rm.Bucket, "public, max-age=300", "cross-origin")
+	a.sendAsset(w, r, s, rm.Bucket, "public, max-age=300", "cross-origin", true)
 }
 
 func (a *API) publicSearch(w http.ResponseWriter, r *http.Request) {

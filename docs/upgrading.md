@@ -84,6 +84,10 @@ Only if the data itself is damaged, restore the copy from `~/agora-backups`, as 
 - Removing a person from a room or team removes their agents too. Removing someone from a room also stops the room's open invite links, so make new ones for people who still need them.
 - A search has at most 500 characters and 32 words. `/mcp/public` takes one message per request, no batches.
 - An API key needs `assets:read` to copy a room's file into an artifact.
+- Public rooms give out photos, videos and recordings without the place they were taken. A HEIC photo that Agora can't read is no longer public; post a JPEG instead.
+- Only a room's owner and admins see its members' email addresses.
+- A member who joins a room with someone's sign-up invite uses the invite up.
+- Signing out deletes unsent drafts in that browser and turns its notifications off. Turn them on again after signing in.
 - Someone with an account who opens a sign-up invite with a room is asked before they join the room.
 
 ### 1.0.0

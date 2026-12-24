@@ -45,6 +45,13 @@ const link = (...args) => execFileSync(AGORA, ['setup-link', '-env', ENV, ...arg
 const api = (method, path, body) => ev(`fetch(${JSON.stringify(path)}, { method: ${JSON.stringify(method)}, headers: { 'Content-Type': 'application/json' }, body: ${body ? JSON.stringify(JSON.stringify(body)) : 'undefined'} }).then(r => r.json())`);
 const passkeys = async () => (await send('WebAuthn.getCredentials', { authenticatorId: auth })).result.credentials.length;
 
+// welcome fills in the page a new person sees once; a name is required.
+const welcome = async () => {
+  await type('form[action="/welcome"] input[name=name]', 'Test Person');
+  await press('form[action="/welcome"] button[type=submit]');
+  check(await waitFor(`location.pathname !== '/welcome'`), 'the welcome page takes a name', await where());
+};
+
 const main = async () => {
   let targets;
   for (let i = 0; i < 50 && !targets; i++) { try { targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json(); } catch { await sleep(100); } }
@@ -73,8 +80,7 @@ const main = async () => {
   await press('#approvedPasskey');
   check(await waitFor(`location.pathname === '/welcome'`), 'the passkey signs in to Agora', await where());
   check(await passkeys() === 1, 'one passkey was made');
-  await press('form[action="/welcome"] button[type=submit]');
-  await waitFor(`location.pathname !== '/welcome'`);
+  await welcome();
   const me = await api('GET', '/api/v1/me');
   check(me?.is_admin === true || me?.member?.is_admin === true, 'the first account is the admin', me);
 
@@ -100,8 +106,7 @@ const main = async () => {
   check(await waitFor(visible('#approvedPasskey')), 'back from the password step', await where());
   await press('#approvedPasskey');
   check(await waitFor(`location.pathname === '/welcome'`), 'they are in', await where());
-  await press('form[action="/welcome"] button[type=submit]');
-  await waitFor(`location.pathname !== '/welcome'`);
+  await welcome();
 
   console.log('a lost device');
   await person();
@@ -113,6 +118,29 @@ const main = async () => {
   check(await waitFor(`location.origin === ${JSON.stringify(BASE)} && !location.pathname.startsWith('/id')`), 'and signs in', await where());
   const back = await api('GET', '/api/v1/me');
   check((back?.handle ?? back?.member?.handle) === 'bo', 'as the same member', back);
+
+  // Signing out leaves nothing in the browser (0251). The browser's push
+  // subscription is stood in for.
+  console.log('signing out');
+  await go(BASE + '/settings/profile');
+  check(await waitFor(`location.pathname === '/settings/profile' && document.readyState === 'complete' && !!window.agoraPush && !!document.querySelector('form[action="/auth/logout"] button')`), 'the sign-out button is there', await where());
+  await ev(`(() => {
+    localStorage.setItem('agora.draft.me.room.', JSON.stringify({ text: 'unsent', at: Date.now() }));
+    const note = s => localStorage.setItem('ui.did', (localStorage.getItem('ui.did') || '') + s + ' ');
+    window.agoraPush = { support: () => ({ ok: true }), closeShown: () => {}, unsubscribe: async () => { note('unsubscribed'); return 'https://push.example/x'; } };
+    const f = window.fetch;
+    window.fetch = (u, o) => { if (o && o.method === 'DELETE') note(String(u)); return f(u, o); };
+    const send = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function (m, u) { if (m === 'DELETE') note(String(u)); return send.apply(this, arguments); };
+    return true;
+  })()`);
+  await ev(`document.querySelector('form[action="/auth/logout"] button').click()`);
+  check(await waitFor(`!document.querySelector('form[action="/auth/logout"]')`), 'signing out works', await where());
+  const gone = await api('GET', '/api/v1/me');
+  check(!!gone?.error, 'and ends the session', gone);
+  check(await ev(`!Object.keys(localStorage).some(k => k.startsWith('agora.draft.'))`), 'no draft stays behind');
+  const did = await ev(`localStorage.getItem('ui.did')`);
+  check(/^unsubscribed .*push\/subscriptions\?endpoint=https%3A%2F%2Fpush\.example%2Fx/.test(did || ''), 'notifications are off, here and on the server', did);
 
   check(errors.length === 0, 'no page errors', errors);
   console.log(failures ? `nomail: ${failures} FAILED` : 'nomail: all checks passed');

@@ -229,7 +229,7 @@
             <summary class="btn">Make public…</summary>
             <form class="confirm-body" method="post" action="/r/{{pathEscape $room.Slug}}/public">
               <input type="hidden" name="public" value="1">
-              <p>Make {{$room.Name}} readable by anyone? Everything already posted here becomes public too. You can make it private again, but copies others made stay.</p>
+              <p>Make {{$room.Name}} readable by anyone? Everything already posted here becomes public too. You can make it private again, but copies others made stay. Photos and videos are given out without the place they were taken; other files, such as PDFs, as they are.</p>
               <button class="btn btn-sm btn-danger-solid" type="submit">Make public</button>
             </form>
           </details>{{end}}{{end}}

@@ -217,6 +217,31 @@ func (s *Store) FinishApproval(ctx context.Context, a Approval, memberID string)
 	return slug, s.AddRoomMember(ctx, roomID, memberID)
 }
 
+// AcceptSignupInvite adds memberID, who already has an account, to the
+// invite's room, and uses the invite once, as AcceptInvite does (0247). It
+// returns the room's id and slug, and whether they are new there.
+func (s *Store) AcceptSignupInvite(ctx context.Context, hash []byte, memberID string) (roomID, slug string, joined bool, err error) {
+	err = s.tx(ctx, func(tx pgx.Tx) error {
+		var id string
+		if err := tx.QueryRow(ctx, `SELECT i.id, r.id, r.slug FROM signup_invites i JOIN rooms r ON r.id = i.room_id AND r.status = 'active' AND r.retired_at IS NULL
+			WHERE i.token_hash = $1 AND i.revoked_at IS NULL AND i.expires_at > now() AND i.uses < i.max_uses FOR UPDATE OF i`, hash).Scan(&id, &roomID, &slug); err == pgx.ErrNoRows {
+			// Already in the room: let them through.
+			return notFound(tx.QueryRow(ctx, `SELECT r.id, r.slug FROM signup_invites i JOIN rooms r ON r.id = i.room_id AND r.status = 'active'
+				JOIN room_members rm ON rm.room_id = r.id AND rm.member_id = $2 WHERE i.token_hash = $1`, hash, memberID).Scan(&roomID, &slug))
+		} else if err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE signup_invites SET uses = uses + 1 WHERE id = $1
+			AND NOT EXISTS (SELECT 1 FROM room_members WHERE room_id = $2 AND member_id = $3)`, id, roomID, memberID)
+		joined = err == nil && tag.RowsAffected() > 0
+		return err
+	})
+	if err == nil && joined {
+		err = s.AddRoomMember(ctx, roomID, memberID)
+	}
+	return roomID, slug, joined, err
+}
+
 // RoomInviteID returns the id of the usable room invite with this hash.
 func (s *Store) RoomInviteID(ctx context.Context, hash []byte) (string, error) {
 	var id string
