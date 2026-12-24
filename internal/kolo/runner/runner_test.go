@@ -48,7 +48,11 @@ type fake struct {
 	reqs      []req
 	runs      []*Run
 	cancelRun bool // heartbeat answers 409
-	finished  chan map[string]any
+	// serving is the runner runOne started last ("" for none). A claim that
+	// a stopped one left on its way gets no run: it would be lost, where
+	// Agora queues it again when its lease ends.
+	serving  string
+	finished chan map[string]any
 	// unavailable is how many "finish" and "post" calls answer 503 first,
 	// as a restarting server behind a proxy does.
 	unavailable map[string]int
@@ -233,6 +237,11 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 200, map[string]any{"run": g})
 			return
 		}
+		if from := r.Header.Get(testRunnerHeader); from != "" && from != f.serving {
+			f.mu.Unlock()
+			w.WriteHeader(204)
+			return
+		}
 		f.claims++
 		f.claimBodies = append(f.claimBodies, body)
 		var run *Run
@@ -400,12 +409,34 @@ func testLogf(t *testing.T) func(string, ...any) {
 	}
 }
 
+const testRunnerHeader = "X-Test-Runner"
+
+// asRunner marks requests as coming from one of a test's runners.
+type asRunner struct {
+	name string
+	next http.RoundTripper
+}
+
+func (a asRunner) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Set(testRunnerHeader, a.name)
+	return a.next.RoundTrip(req)
+}
+
 // runOne queues run, serves until it finishes, and returns the finish body.
 func (s *setup) runOne(t *testing.T, run *Run) map[string]any {
 	t.Helper()
+	c, h := *s.r.Client, *s.r.Client.HTTP
+	if a, ok := h.Transport.(asRunner); ok {
+		h.Transport = a.next
+	}
 	s.f.mu.Lock()
 	s.f.runs = append(s.f.runs, run)
+	s.f.serving = fmt.Sprintf("%s after %d requests", run.ID, len(s.f.reqs))
+	h.Transport = asRunner{s.f.serving, h.Transport}
 	s.f.mu.Unlock()
+	c.HTTP = &h
+	s.r.Client = &c
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- s.r.Run(ctx) }()
