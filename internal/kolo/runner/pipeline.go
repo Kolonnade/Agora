@@ -448,10 +448,7 @@ func (r *Runner) runJob(ctx context.Context, run *Run) {
 	default:
 		res = JobResult{Status: "error", Output: "this kolo does not know job kind " + j.Kind}
 	}
-	res.Output = tailBytes(redactText(res.Output), maxJobOutput)
-	if len(res.Diff) > maxJobDiff {
-		res.Diff = res.Diff[:maxJobDiff] + "\n… (diff cut here)"
-	}
+	res.clean()
 	r.logf("%s: %s after %s", tag, res.Status, time.Since(start).Round(time.Second))
 	err := retry(context.WithoutCancel(ctx), func() error {
 		fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -461,6 +458,16 @@ func (r *Runner) runJob(ctx context.Context, run *Run) {
 	})
 	if err != nil {
 		r.logf("%s: reporting: %v", tag, err)
+	}
+}
+
+// clean makes a result ready to send: secrets out of the output and the
+// diff, which goes into the task's thread (0259), before each is cut.
+func (res *JobResult) clean() {
+	res.Output = tailBytes(redactText(res.Output), maxJobOutput)
+	res.Diff = redactText(res.Diff)
+	if len(res.Diff) > maxJobDiff {
+		res.Diff = res.Diff[:maxJobDiff] + "\n… (diff cut here)"
 	}
 }
 
