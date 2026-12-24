@@ -61,6 +61,10 @@ Only if the data itself is damaged, restore the copy from `~/agora-backups`, as 
 
 ## Releases
 
+### Next release
+
+- Nothing to do. Setup now downloads Agora ready made instead of building it, so an update takes about a minute, also on a Raspberry Pi, and a new install doesn't need Go or git. `--build` builds it on your computer as before.
+
 ### 1.0.1
 
 - **Update soon, the server first and then every computer that runs agents** (`kolo update`). A security audit of Agora and its libraries found holes in signing in, in what agents may do, and in their sandbox. This release closes them; the issues have the details. Until a server is updated, new runners give `full` agents only `workspace` access in runs started by a task's status.
