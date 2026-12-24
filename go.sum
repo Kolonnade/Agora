@@ -1,13 +1,13 @@
 github.com/Kolonnade/Kampanile v0.0.0-20261223220129-625226360979 h1:mtz+6Q4WERPmdbxoa//6fXDpXs2/x5vRqrgC5Rc/+20=
 github.com/Kolonnade/Kampanile v0.0.0-20261223220129-625226360979/go.mod h1:2/cv6qGrPPRux3Lc/a3mRldlbvRRsj3oyWCLkfSgzhI=
-github.com/Kolonnade/Karyatid v0.1.1-0.20261223221450-ad6fc8697dd0 h1:vx96T/Pd/sczdmjUcWgYl+XZfYsYnb+lvYUUFg5bkVc=
-github.com/Kolonnade/Karyatid v0.1.1-0.20261223221450-ad6fc8697dd0/go.mod h1:mJeTvxcDS2uKuz3I+cxcI2CJLCeOfM3YWUUKxpRpRWk=
+github.com/Kolonnade/Karyatid v0.1.1-0.20261224001155-ed2e55e6bbc6 h1:oFMo//A6aWJZg6AE10pBfanTeq+DGThx/nofxIVGjcM=
+github.com/Kolonnade/Karyatid v0.1.1-0.20261224001155-ed2e55e6bbc6/go.mod h1:mJeTvxcDS2uKuz3I+cxcI2CJLCeOfM3YWUUKxpRpRWk=
 github.com/Kolonnade/Klimax v0.1.0 h1:O7zt/7VJd3NDoRrD84aDc3f8c320Mw4sdhLRkMFchDg=
 github.com/Kolonnade/Klimax v0.1.0/go.mod h1:66Jqy9Js9wmo27iSFdbifAlAHnwwPCs9ElNwk4K7CcM=
 github.com/Kolonnade/Krepis v0.1.1-0.20261223220142-5a46b8cbdb10 h1:ZdtU1HqaMn+u6FX0h8dTgxq8lMd+kQmuPuWn0HLURII=
 github.com/Kolonnade/Krepis v0.1.1-0.20261223220142-5a46b8cbdb10/go.mod h1:zGCv6XnFNk4iCiQOCivUTWMlepsIgi+ObZWjMGvZzus=
-github.com/Kolonnade/Poikile v0.2.1-0.20261223220128-d7da1b15e963 h1:/ihVgp3QaeLXkrUjXqNBnd7DzRwiR8oivBXyNjcq1L8=
-github.com/Kolonnade/Poikile v0.2.1-0.20261223220128-d7da1b15e963/go.mod h1:+PQ/QuzRw5LT80cYnDbPdH8zpjZpUXcSM5tfRuW7LWE=
+github.com/Kolonnade/Poikile v0.2.1-0.20261224001440-01886648980f h1:xzaI83lnpEy0qeKhxzYtPjpWRW83zJgTrkWxM1NfcLw=
+github.com/Kolonnade/Poikile v0.2.1-0.20261224001440-01886648980f/go.mod h1:+PQ/QuzRw5LT80cYnDbPdH8zpjZpUXcSM5tfRuW7LWE=
 github.com/Kolonnade/Portiko v0.0.0-20261223221909-f6f5fdbf2bc9 h1:ynvjSPjk4a0bh16UZy5qHRXnYgKNH093+3x0oohTF/E=
 github.com/Kolonnade/Portiko v0.0.0-20261223221909-f6f5fdbf2bc9/go.mod h1:G5bb1mP6Wiw7vs1SX1hSdb6FdmiYNenuD38vV8MdK9M=
 github.com/SherClockHolmes/webpush-go v1.4.0 h1:ocnzNKWN23T9nvHi6IfyrQjkIc0oJWv1B1pULsf9i3s=
