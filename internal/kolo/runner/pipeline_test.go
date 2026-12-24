@@ -118,3 +118,17 @@ func TestBuildPromptPipeline(t *testing.T) {
 		t.Errorf("pipeline text without a pipeline:\n%s", p.User)
 	}
 }
+
+// A build's diff goes into the task's thread, like its output: secrets the
+// coder committed stay out of both (0259).
+func TestJobResultRedacted(t *testing.T) {
+	key := "AKIA" + "Q7ZK2MW9XT4VB8NL" // made up
+	res := JobResult{Output: "key " + key, Diff: "+aws = " + key + "\n" + strings.Repeat("+x\n", maxJobDiff)}
+	res.clean()
+	if strings.Contains(res.Output+res.Diff, key) || !strings.Contains(res.Diff, "+aws = [redacted]") {
+		t.Errorf("%s\n%.80s", res.Output, res.Diff)
+	}
+	if !strings.HasSuffix(res.Diff, "(diff cut here)") {
+		t.Error("not cut")
+	}
+}

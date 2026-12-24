@@ -89,6 +89,8 @@ Only if the data itself is damaged, restore the copy from `~/agora-backups`, as 
 - A member who joins a room with someone's sign-up invite uses the invite up.
 - Signing out deletes unsent drafts in that browser and turns its notifications off. Turn them on again after signing in.
 - Someone with an account who opens a sign-up invite with a room is asked before they join the room.
+- If a runner finds a repository by searching the agent's workspace and it is a submodule or was made with `--separate-git-dir`, name it: `kolo config set --repo-path REMOTE=DIR`. Other checkouts, and worktrees of them, need nothing.
+- An agent's reply no longer carries a text file over 16 MB that has a password or key in its first 16 MB; the reply says so. Smaller files still go out with the secret replaced.
 
 ### 1.0.0
 

@@ -37,18 +37,28 @@ type uploadFileIn struct {
 }
 
 // uploadRoots are the folders a run's agent works in: the only places
-// upload_file reads from.
+// upload_file reads from. A folder inside the workspace or the scratch
+// folder is not listed by itself: the agent can replace it with a link, and
+// the link's target must not become a root (0256).
 func uploadRoots(run *Run) []string {
 	var roots []string
 	add := func(d string) {
 		if d == "" {
 			return
 		}
-		if real, err := filepath.EvalSymlinks(d); err == nil {
-			d = real
+		real, err := filepath.EvalSymlinks(d)
+		if err != nil {
+			real = d
 		}
-		if !slices.Contains(roots, d) {
-			roots = append(roots, d)
+		for _, r := range roots {
+			if within(d, r) {
+				return
+			}
+		}
+		for _, x := range []string{d, real} {
+			if !slices.Contains(roots, x) {
+				roots = append(roots, x)
+			}
 		}
 	}
 	if ws := run.ws; ws != nil {
@@ -56,49 +66,66 @@ func uploadRoots(run *Run) []string {
 		add(ws.Scratch)
 		add(ws.Outbox)
 	}
-	for _, d := range []string{run.startDir, run.projectDir, run.worktree, run.repoDir, run.filesDir} {
+	for _, d := range []string{run.projectDir, run.repoDir, run.worktree, run.startDir, run.filesDir} {
 		add(d)
 	}
 	return roots
 }
 
-// resolveUpload is p as a real path inside one of roots and not denied.
-func resolveUpload(p, start string, roots []string, deny confine.Globs) (string, error) {
+// openUpload opens p, a file that is really inside one of roots and not
+// denied, and returns its size. The path is checked before and after it is
+// opened through the root's handle: the agent may change it meanwhile, and
+// what is sent must be what was checked.
+func openUpload(p, start string, roots []string, deny confine.Globs) (*os.File, int64, error) {
 	p = strings.TrimSpace(p)
 	if p == "" {
-		return "", errors.New("path is required")
+		return nil, 0, errors.New("path is required")
 	}
 	if !filepath.IsAbs(p) {
 		if start == "" {
-			return "", errors.New("give the file's absolute path")
+			return nil, 0, errors.New("give the file's absolute path")
 		}
 		p = filepath.Join(start, p)
 	}
 	real, err := filepath.EvalSymlinks(p)
 	if err != nil {
-		return "", fmt.Errorf("cannot read %s: %w", p, err)
+		return nil, 0, fmt.Errorf("cannot read %s: %w", p, err)
 	}
-	inside := false
-	for _, r := range roots {
-		if within(real, r) {
-			inside = true
-			break
-		}
-	}
-	if !inside {
-		return "", fmt.Errorf("%s is outside your working folders (%s); copy it into your outbox first if your owner wants it shared", p, strings.Join(roots, ", "))
+	i := slices.IndexFunc(roots, func(r string) bool { return within(real, r) })
+	if i < 0 {
+		return nil, 0, fmt.Errorf("%s is outside your working folders (%s); copy it into your outbox first if your owner wants it shared", p, strings.Join(roots, ", "))
 	}
 	if deny.Match(real) || deny.Match(p) {
-		return "", fmt.Errorf("%s is on the workspace's deny list (secrets such as .env and keys are never uploaded)", p)
+		return nil, 0, fmt.Errorf("%s is on the workspace's deny list (secrets such as .env and keys are never uploaded)", p)
 	}
-	st, err := os.Stat(real)
+	rel, err := filepath.Rel(roots[i], real)
 	if err != nil {
-		return "", err
+		return nil, 0, err
 	}
-	if !st.Mode().IsRegular() {
-		return "", fmt.Errorf("%s is not a regular file", p)
+	root, err := os.OpenRoot(roots[i])
+	if err != nil {
+		return nil, 0, err
 	}
-	return real, nil
+	defer root.Close()
+	f, size, err := openRegular(root, rel)
+	if err != nil {
+		return nil, 0, fmt.Errorf("cannot read %s: %w", p, err)
+	}
+	if again, err := filepath.EvalSymlinks(real); err != nil || again != real || !isFile(f, real) {
+		f.Close()
+		return nil, 0, fmt.Errorf("%s changed while it was read; try again", p)
+	}
+	return f, size, nil
+}
+
+// isFile reports whether the open file f is the one at path.
+func isFile(f *os.File, path string) bool {
+	a, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	b, err := os.Lstat(path)
+	return err == nil && os.SameFile(a, b)
 }
 
 // uploader uploads a file from the run's working folders to a room (the
@@ -119,10 +146,11 @@ func runUploader(c *client.Client, run *Run) uploader {
 				start = ws.Dir
 			}
 		}
-		p, err := resolveUpload(path, start, uploadRoots(run), deny)
+		f, size, err := openUpload(path, start, uploadRoots(run), deny)
 		if err != nil {
 			return nil, nil, err
 		}
+		defer f.Close()
 		room = strings.TrimSpace(room)
 		if room == "" {
 			room = orStr(run.Room.Slug, run.Room.ID)
@@ -130,7 +158,7 @@ func runUploader(c *client.Client, run *Run) uploader {
 		if room == "" {
 			return nil, nil, errors.New("room is required")
 		}
-		return c.Upload(ctx, room, p, strings.TrimSpace(filename), strings.TrimSpace(contentType))
+		return c.UploadFrom(ctx, room, f, size, orStr(strings.TrimSpace(filename), filepath.Base(f.Name())), strings.TrimSpace(contentType))
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -133,7 +134,16 @@ func (r *Runner) CheckoutFor(handle, remote string) string {
 	if ok && time.Since(f.at) < 5*time.Minute {
 		return f.dir
 	}
-	found := gitstatus.Find([]string{ws}, remote, 3, time.Second)
+	// The runner fetches in the checkout and makes worktrees of it, with its
+	// config. One that names another folder as its repository may be made by
+	// an agent (0257): it counts only when the owner names it.
+	found := slices.DeleteFunc(gitstatus.Find([]string{ws}, remote, 3, time.Second), func(d string) bool {
+		if gitstatus.PlainCheckout(d) {
+			return false
+		}
+		r.noteOnce("not plain "+d, "git status: ignoring %s: its repository is in another folder (to use it: --repo-path %s=DIR)", d, remote)
+		return true
+	})
 	dir := ""
 	if len(found) > 0 {
 		dir = found[0]

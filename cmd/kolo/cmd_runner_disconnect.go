@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Kolonnade/Agora/internal/gitstatus"
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/kolo/config"
 	"github.com/Kolonnade/Agora/internal/kolo/daemon"
@@ -92,10 +94,12 @@ var (
 	// disconnectStopWait is how long runners have to exit once stopped.
 	disconnectStopWait = 3 * time.Minute
 	// gitDirty reports whether the git checkout at dir has uncommitted
-	// changes.
+	// changes. An agent worked in it, so none of its own commands run (0257).
 	gitDirty = func(dir string) bool {
-		out, err := exec.Command("git", "-C", dir, "status", "--porcelain").Output()
-		return err == nil && len(strings.TrimSpace(string(out))) > 0
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		dirty, err := gitstatus.Dirty(ctx, dir, "")
+		return err == nil && dirty
 	}
 )
 
