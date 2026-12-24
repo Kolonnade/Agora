@@ -40,7 +40,7 @@ type Options struct {
 // gitArgs come before every command: config that could run programs or
 // write files is turned off, whatever the repository's own config says.
 var gitArgs = []string{
-	"-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "color.ui=false",
+	"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.untrackedCache=false", "-c", "color.ui=false",
 	"-c", "core.quotePath=false", "-c", "log.showSignature=false", "-c", "diff.external=",
 	"--no-pager", "--no-optional-locks",
 }
@@ -48,10 +48,11 @@ var gitArgs = []string{
 // git runs one read-only git command in dir with a fixed argument list.
 // Nothing from a message or the server reaches args except a branch name
 // checked by ValidBranch, always behind a refs/ prefix.
-func git(ctx context.Context, bin, dir string, args ...string) ([]byte, error) {
+// env comes from Guard.
+func git(ctx context.Context, bin, dir string, env []string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, bin, append(append([]string{}, gitArgs...), args...)...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_PAGER=cat", "PAGER=cat", "LC_ALL=C", "GIT_ASKPASS=", "SSH_ASKPASS=")
+	cmd.Env = append(append([]string{}, env...), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_PAGER=cat", "PAGER=cat", "LC_ALL=C", "GIT_ASKPASS=", "SSH_ASKPASS=")
 	cmd.WaitDelay = 500 * time.Millisecond
 	var out capped
 	cmd.Stdout = &out
@@ -97,7 +98,11 @@ func Collect(ctx context.Context, dir string, o Options) Summary {
 		u.Clamp()
 		return u
 	}
-	out, err := git(ctx, o.Git, dir, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal", "--ignore-submodules=all")
+	env, err := Guard(ctx, o.Git, dir, os.Environ())
+	if err != nil {
+		return fail(err)
+	}
+	out, err := git(ctx, o.Git, dir, env, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal", "--ignore-submodules=all")
 	if err != nil {
 		return fail(err)
 	}
@@ -105,22 +110,22 @@ func Collect(ctx context.Context, dir string, o Options) Summary {
 	if !s.Detached && s.Head != "" {
 		if o.DefaultBranch != "" && ValidBranch(o.DefaultBranch) {
 			s.DefaultBranch = o.DefaultBranch
-			if out, err := git(ctx, o.Git, dir, "rev-list", "--left-right", "--count", "refs/remotes/origin/"+o.DefaultBranch+"...HEAD", "--"); err == nil {
+			if out, err := git(ctx, o.Git, dir, env, "rev-list", "--left-right", "--count", "refs/remotes/origin/"+o.DefaultBranch+"...HEAD", "--"); err == nil {
 				s.BehindDefault, s.AheadOfDefault = parseLeftRight(out)
 			}
 		}
 	}
 	if s.Head != "" {
-		out, err = git(ctx, o.Git, dir, "log", "-n", strconv.Itoa(o.Commits), "--format=%H%x1f%s%x1f%an%x1f%aI%x1e", "HEAD", "--")
+		out, err = git(ctx, o.Git, dir, env, "log", "-n", strconv.Itoa(o.Commits), "--format=%H%x1f%s%x1f%an%x1f%aI%x1e", "HEAD", "--")
 		if err != nil {
 			return fail(err)
 		}
 		s.Commits = parseLog(out)
 	}
-	if out, err := git(ctx, o.Git, dir, "stash", "list", "--format=%H"); err == nil {
+	if out, err := git(ctx, o.Git, dir, env, "stash", "list", "--format=%H"); err == nil {
 		s.Stashes = len(strings.Fields(string(out)))
 	}
-	if out, err := git(ctx, o.Git, dir, "worktree", "list", "--porcelain", "-z"); err == nil {
+	if out, err := git(ctx, o.Git, dir, env, "worktree", "list", "--porcelain", "-z"); err == nil {
 		s.Worktrees = parseWorktrees(out)
 	}
 	if ctx.Err() != nil {

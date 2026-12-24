@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -144,7 +145,15 @@ func (r *Runner) WorktreePath(remote, taskID string) string {
 // git runs git with fixed, hardened settings: no hooks, no fsmonitor, no
 // signing prompts, no terminal prompts. identity adds a committer (and
 // author) when the repository has none configured.
+//
+// It trusts the repository's own config: dir must be the owner's checkout or
+// a worktree the runner made and no agent has touched. For an agent's
+// worktree, pass linkedEnv to gitEnv.
 func (r *Runner) gitRun(ctx context.Context, dir string, args ...string) (string, error) {
+	return r.gitEnv(ctx, dir, nil, args...)
+}
+
+func (r *Runner) gitEnv(ctx context.Context, dir string, env []string, args ...string) (string, error) {
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	full := append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "commit.gpgsign=false",
@@ -152,6 +161,7 @@ func (r *Runner) gitRun(ctx context.Context, dir string, args ...string) (string
 	cmd := exec.CommandContext(cctx, "git", full...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_EDITOR=true", "GIT_SEQUENCE_EDITOR=true", "LC_ALL=C")
+	cmd.Env = append(cmd.Env, env...)
 	if ident := r.identity(ctx, dir); ident != nil {
 		cmd.Env = append(cmd.Env, ident...)
 	}
@@ -174,6 +184,54 @@ func (r *Runner) identity(ctx context.Context, dir string) []string {
 	}
 	return []string{"GIT_AUTHOR_NAME=Agora pipeline", "GIT_AUTHOR_EMAIL=pipeline@agora.invalid",
 		"GIT_COMMITTER_NAME=Agora pipeline", "GIT_COMMITTER_EMAIL=pipeline@agora.invalid"}
+}
+
+// linkedEnv names, for git, the repository of wt, a linked worktree of
+// checkout that an agent can write in (0257). Git otherwise reads which
+// repository it is in, and so its config with the commands it runs, from
+// wt's .git file. An error means wt is not checkout's worktree (any more).
+func (r *Runner) linkedEnv(ctx context.Context, checkout, wt string) ([]string, error) {
+	not := fmt.Errorf("%s is not a worktree of %s", wt, checkout)
+	if fi, err := os.Lstat(wt); err != nil || !fi.IsDir() {
+		return nil, not
+	}
+	common, err := r.gitRun(ctx, checkout, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return nil, err
+	}
+	if common, err = filepath.EvalSymlinks(common); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(wt)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	f, _, err := openRegular(root, ".git")
+	if err != nil {
+		return nil, not
+	}
+	b, err := io.ReadAll(io.LimitReader(f, 4096))
+	f.Close()
+	gd, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir: ")
+	if err != nil || !ok {
+		return nil, not
+	}
+	if !filepath.IsAbs(gd) {
+		gd = filepath.Join(wt, gd)
+	}
+	if gd, err = filepath.EvalSymlinks(gd); err != nil || filepath.Dir(gd) != filepath.Join(common, "worktrees") {
+		return nil, not
+	}
+	// With extensions.worktreeConfig git reads this file too, which the
+	// agent can write; git worktree add copies the checkout's own.
+	if b, err := os.ReadFile(filepath.Join(gd, "config.worktree")); !errors.Is(err, os.ErrNotExist) {
+		own, _ := os.ReadFile(filepath.Join(common, "config.worktree"))
+		if err != nil || !bytes.Equal(b, own) {
+			return nil, fmt.Errorf("%s has git settings of its own", wt)
+		}
+	}
+	return []string{"GIT_DIR=" + gd, "GIT_COMMON_DIR=" + common, "GIT_WORK_TREE=" + wt}, nil
 }
 
 // taskWorktree makes (or finds) the task's worktree for a coder run and
@@ -463,13 +521,13 @@ func (r *Runner) fetchTask(ctx context.Context, checkout, wt string, j *TaskJob)
 }
 
 // scratchTree checks commit out in a throwaway linked worktree of the
-// checkout, for building; remove deletes it.
-func (r *Runner) scratchTree(ctx context.Context, checkout string, j *TaskJob, commit string) (dir string, remove func(), err error) {
+// checkout, for building ("build") or merging ("merge"); remove deletes it.
+func (r *Runner) scratchTree(ctx context.Context, checkout string, j *TaskJob, kind, commit string) (dir string, remove func(), err error) {
 	base := filepath.Join(r.Dir, "worktrees", repoID(j.Repo.Remote))
 	if err := os.MkdirAll(base, 0o700); err != nil {
 		return "", nil, err
 	}
-	dir = filepath.Join(base, ".build-"+safeName(short(j.Task.ID), "task"))
+	dir = filepath.Join(base, "."+kind+"-"+safeName(short(j.Task.ID), "task"))
 	_, _ = r.gitRun(ctx, checkout, "worktree", "remove", "--force", dir)
 	_ = os.RemoveAll(dir)
 	_, _ = r.gitRun(ctx, checkout, "worktree", "prune")
@@ -504,7 +562,7 @@ func (r *Runner) buildJob(ctx context.Context, j *TaskJob) JobResult {
 	if n == "0" {
 		return JobResult{Status: "failed", Output: "Nothing to build: branch " + j.Branch + " has no commits beyond " + base + ". Commit your work in the task worktree first."}
 	}
-	dir, remove, err := r.scratchTree(ctx, checkout, j, sha)
+	dir, remove, err := r.scratchTree(ctx, checkout, j, "build", sha)
 	if err != nil {
 		return jobErr("checking out the task branch: %v", err)
 	}
@@ -545,7 +603,7 @@ func (r *Runner) mergeJob(ctx context.Context, j *TaskJob) JobResult {
 	if err != nil {
 		return jobErr("reading %s: %v", base, err)
 	}
-	dir, remove, err := r.scratchTree(ctx, checkout, j, sha)
+	dir, remove, err := r.scratchTree(ctx, checkout, j, "build", sha)
 	if err != nil {
 		return jobErr("checking out the task branch: %v", err)
 	}
@@ -577,7 +635,14 @@ func (r *Runner) mergeJob(ctx context.Context, j *TaskJob) JobResult {
 	}
 	code := head
 	if j.Task.Issue != "" {
-		if h, err := r.resolveIssue(ctx, dir, j, code); err != nil {
+		// In a tree of its own: the build above ran the coder's code in dir,
+		// which can have changed what git reads there (0257).
+		clean, removeClean, err := r.scratchTree(ctx, checkout, j, "merge", code)
+		if err != nil {
+			return jobErr("checking out the rebased branch: %v", err)
+		}
+		defer removeClean()
+		if h, err := r.resolveIssue(ctx, clean, j, code); err != nil {
 			return jobErr("marking issue %s resolved: %v", j.Task.Issue, err)
 		} else if h != "" {
 			head = h
@@ -605,10 +670,15 @@ func (r *Runner) mergeJob(ctx context.Context, j *TaskJob) JobResult {
 // top of the rebased work, as the Issues skill's two-commit workflow does,
 // and returns the new head ("" when the repository has no such issue).
 func (r *Runner) resolveIssue(ctx context.Context, dir string, j *TaskJob, code string) (string, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
 	rel := ""
 	for _, n := range []string{j.Task.Issue, fmt.Sprintf("%04s", j.Task.Issue)} {
 		p := filepath.Join("issues", strings.ReplaceAll(n, " ", "0")+".md")
-		if fi, err := os.Lstat(filepath.Join(dir, p)); err == nil && fi.Mode().IsRegular() {
+		if fi, err := root.Lstat(p); err == nil && fi.Mode().IsRegular() {
 			rel = p
 			break
 		}
@@ -616,7 +686,7 @@ func (r *Runner) resolveIssue(ctx context.Context, dir string, j *TaskJob, code 
 	if rel == "" {
 		return "", nil
 	}
-	b, err := os.ReadFile(filepath.Join(dir, rel))
+	b, err := root.ReadFile(rel)
 	if err != nil {
 		return "", err
 	}
@@ -628,7 +698,7 @@ func (r *Runner) resolveIssue(ctx context.Context, dir string, j *TaskJob, code 
 	if err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(filepath.Join(dir, rel), nb, 0o644); err != nil {
+	if err := root.WriteFile(rel, nb, 0o644); err != nil {
 		return "", err
 	}
 	if _, err := r.gitRun(ctx, dir, "add", "--", rel); err != nil {
@@ -845,12 +915,16 @@ func (r *Runner) chatWorktree(ctx context.Context, run *Run, checkout, work stri
 	r.worktreeMu.Lock()
 	defer r.worktreeMu.Unlock()
 	exists := false
-	if fi, err := os.Lstat(filepath.Join(wt, ".git")); err == nil && !fi.IsDir() {
+	var env []string
+	if _, err := os.Lstat(filepath.Join(wt, ".git")); err == nil {
 		exists = true
-		if _, err := r.gitRun(ctx, wt, "symbolic-ref", "-q", "HEAD"); err == nil {
+		if env, err = r.linkedEnv(ctx, checkout, wt); err != nil {
+			return "", err
+		}
+		if _, err := r.gitEnv(ctx, wt, env, "symbolic-ref", "-q", "HEAD"); err == nil {
 			return wt, nil // on the agent's branch
 		}
-		if st, err := r.gitRun(ctx, wt, "status", "--porcelain"); err != nil || st != "" {
+		if st, err := r.gitEnv(ctx, wt, env, "status", "--porcelain", "--ignore-submodules=all"); err != nil || st != "" {
 			return wt, nil // work in progress
 		}
 	}
@@ -872,7 +946,7 @@ func (r *Runner) chatWorktree(ctx context.Context, run *Run, checkout, work stri
 		}
 	}
 	if exists {
-		if _, err := r.gitRun(ctx, wt, "checkout", "--quiet", "--detach", base); err != nil {
+		if _, err := r.gitEnv(ctx, wt, env, "checkout", "--quiet", "--no-recurse-submodules", "--detach", base); err != nil {
 			r.logf("run %s: moving %s to %s: %v", short(run.ID), wt, base, err)
 		}
 		return wt, nil

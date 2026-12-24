@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Kolonnade/Agora/internal/gitstatus"
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
 )
 
@@ -160,13 +161,12 @@ func brokerAllow(a *app, dir string) error {
 func gitNote(ctx context.Context, root, rel string) string {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "git", "-C", root, "log", "-1", "--format=%h %an, %ar", "--", rel).Output()
+	out, err := exec.CommandContext(ctx, "git", "-C", root, "-c", "log.showSignature=false", "--no-pager", "log", "-1", "--format=%h %an, %ar", "--", rel).Output()
 	note := ""
 	if err == nil && len(strings.TrimSpace(string(out))) > 0 {
 		note = "  (last commit " + strings.TrimSpace(string(out)) + ")"
 	}
-	st, err := exec.CommandContext(ctx, "git", "-C", root, "status", "--porcelain", "--", rel).Output()
-	if err == nil && len(strings.TrimSpace(string(st))) > 0 {
+	if dirty, err := gitstatus.Dirty(ctx, root, rel); err == nil && dirty {
 		note += "  NOT COMMITTED"
 	}
 	return note
