@@ -68,7 +68,8 @@ func TestSeatbeltProfile(t *testing.T) {
 		`(deny file-read* file-write* (regex #"^/[uU][sS][eE][rR][sS]/`,
 		`(allow file-read* (literal "/Users/b/Library/Keychains/login.keychain-db"))`,
 		"(deny network-outbound)",
-		`(allow network-outbound (remote ip "localhost:*"))`,
+		`(allow network-outbound (remote tcp "localhost:*"))`,
+		`(allow network-outbound (remote udp "localhost:*"))`,
 	}
 	last := -1
 	for _, s := range order {
