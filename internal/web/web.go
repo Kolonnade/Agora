@@ -660,7 +660,7 @@ func (u *UI) sameOriginOnly(h viewerHandler) viewerHandler {
 
 func (u *UI) sameOrigin(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
-	if origin == "" || origin == "null" {
+	if origin == "" { // "null" is a sandboxed page, such as an artifact: refused (0248)
 		if ref := r.Header.Get("Referer"); ref != "" {
 			if p, err := url.Parse(ref); err == nil {
 				origin = p.Scheme + "://" + p.Host
@@ -827,6 +827,19 @@ func (u *UI) notFound(w http.ResponseWriter, r *http.Request) {
 		Lede:  "Check the address. If someone sent you this link to a room, ask them to invite you to it."})
 }
 
+// logPath is the request's path for the log, without the code or token of an
+// invite, setup, recovery or unsubscribe link: whoever has one can use it
+// (0250).
+func logPath(r *http.Request) string {
+	p := r.URL.Path
+	for _, name := range []string{"code", "token"} {
+		if v := r.PathValue(name); v != "" {
+			p = strings.ReplaceAll(p, v, "{"+name+"}")
+		}
+	}
+	return p
+}
+
 func (u *UI) serverError(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, context.Canceled) {
 		return
@@ -835,7 +848,7 @@ func (u *UI) serverError(w http.ResponseWriter, r *http.Request, err error) {
 		u.notFound(w, r)
 		return
 	}
-	u.log.Error("web", "method", r.Method, "path", r.URL.Path, "err", err)
+	u.log.Error("web", "method", r.Method, "path", logPath(r), "err", err)
 	u.renderError(w, r, http.StatusInternalServerError, errPage{Status: "[FAIL] 500 internal error",
 		Title: "Agora could not show this page.", Lede: "The error was logged. Reload to try again; if it keeps happening, tell the person who runs this hub."})
 }

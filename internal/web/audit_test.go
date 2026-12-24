@@ -1,6 +1,8 @@
 package web
 
 import (
+	"bytes"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -57,5 +59,103 @@ func TestTaskFromMessageOfAnotherRoom(t *testing.T) {
 	e.post("/r/"+mine+"/team", e.mina, url.Values{"action": {"create"}})
 	if w := e.get("/r/"+mine+"/tasks?from="+mid, e.mina); strings.Contains(w.Body.String(), "launch code") {
 		t.Error("the page shows a message of a room the person is not in")
+	}
+}
+
+// Opening a sign-up invite with an account changes nothing: the person joins
+// the invite's room only by pressing the button, from Agora's own page (0246).
+func TestOpeningAnInviteDoesNotJoin(t *testing.T) {
+	e := newEnv(t)
+	slug := e.createRoom(e.alex, "studio")
+	page := expect(t, e.post("/settings/invites", e.alex, url.Values{"room": {slug}, "max_uses": {"1"}, "days": {"2"}}), 200)
+	_, code, ok := strings.Cut(page, testBase+"/join/")
+	if !ok {
+		t.Fatalf("no invite link: %s", clip(page))
+	}
+	join := "/join/" + code[:strings.IndexAny(code, `"<& `)]
+	inRoom := func() bool {
+		_, err := e.st.RoomFor(t.Context(), slug, e.mina.ID)
+		return err == nil
+	}
+
+	expect(t, e.get(join, e.mina), 200, `action="`+join+`"`, "Join room")
+	if inRoom() {
+		t.Fatal("opening the link joined the room")
+	}
+	expect(t, e.req(http.MethodPost, join, e.mina, url.Values{}, "https://elsewhere.example"), http.StatusForbidden)
+	if inRoom() {
+		t.Fatal("another site's form joined the room")
+	}
+	for range 2 { // a second press is harmless, and is not a second join
+		if w := e.post(join, e.mina, url.Values{}); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/r/"+slug {
+			t.Fatalf("join: %d %q", w.Code, w.Header().Get("Location"))
+		}
+	}
+	if !inRoom() {
+		t.Fatal("pressing the button did not join the room")
+	}
+	es, err := e.st.AuditFor(t.Context(), e.mina.ID, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joins := 0
+	for _, a := range es {
+		if a.Action == "room.join" {
+			joins++
+		}
+	}
+	if joins != 1 {
+		t.Errorf("%d joins in the activity log, want 1", joins)
+	}
+}
+
+// A sandboxed page, such as an artifact, sends "Origin: null". Its Referer
+// doesn't make it Agora's own page (0248).
+func TestNullOriginIsRefused(t *testing.T) {
+	e := newEnv(t)
+	slug := e.createRoom(e.alex, "studio")
+	post := func(origin, referer string) int {
+		r := httptest.NewRequest(http.MethodPost, testBase+"/r/"+slug+"/messages", strings.NewReader("body=hello"))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("X-Test-Member", e.alex.ID)
+		r.Header.Set("Referer", referer)
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		w := httptest.NewRecorder()
+		e.h.ServeHTTP(w, r)
+		return w.Code
+	}
+	if c := post("null", testBase+"/a/x/c/y/index.html"); c != http.StatusForbidden {
+		t.Errorf("Origin null with Agora's Referer: %d, want 403", c)
+	}
+	if c := post("", testBase+"/r/"+slug); c != http.StatusSeeOther {
+		t.Errorf("no Origin, Agora's Referer: %d, want 303", c)
+	}
+}
+
+// An error on an invite page is logged without the invite's code: whoever
+// reads the log could use it (0250).
+func TestLogHasNoInviteCode(t *testing.T) {
+	e := newEnv(t)
+	page := expect(t, e.post("/settings/invites", e.alex, url.Values{"max_uses": {"1"}, "days": {"2"}}), 200)
+	_, code, ok := strings.Cut(page, testBase+"/join/")
+	if !ok {
+		t.Fatalf("no invite link: %s", clip(page))
+	}
+	code = code[:strings.IndexAny(code, `"<& `)]
+	var log bytes.Buffer
+	e.ui.log = slog.New(slog.NewTextHandler(&log, nil))
+	if _, err := e.st.Pool.Exec(t.Context(), `ALTER TABLE signup_approvals RENAME TO gone`); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodPost, testBase+"/join/"+code, strings.NewReader("email=ada%40example.org"))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("Origin", testBase)
+	w := httptest.NewRecorder()
+	e.h.ServeHTTP(w, r)
+	expect(t, w, http.StatusInternalServerError)
+	if strings.Contains(log.String(), code) || !strings.Contains(log.String(), "path=/join/{code}") {
+		t.Errorf("the log has the invite's code: %s", log.String())
 	}
 }

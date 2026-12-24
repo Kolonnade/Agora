@@ -284,11 +284,15 @@ func TestInviteOnlySignup(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || !strings.Contains(page, base+"/join/") {
 		t.Fatalf("creating an invite in the page: %d %.400s", resp.StatusCode, page)
 	}
-	// A member who opens an invite with a room joins the room.
+	// A member who opens an invite with a room is asked, and then joins the room.
 	inv = owner.json("POST", "/api/v1/signup-invites", map[string]any{"room": "hack"}, http.StatusCreated)
 	owner.json("POST", "/api/v1/rooms", map[string]string{"name": "Other"}, http.StatusCreated)
 	inv2 := owner.json("POST", "/api/v1/signup-invites", map[string]any{"room": "other"}, http.StatusCreated)
-	if resp, _ := bo.do("GET", strings.TrimPrefix(inv2["url"].(string), base), nil); !strings.HasSuffix(resp.Request.URL.Path, "/r/other") || !inRoom(bo, "other") {
+	join = strings.TrimPrefix(inv2["url"].(string), base)
+	if resp, out := bo.do("GET", join, nil); resp.StatusCode != http.StatusOK || !strings.Contains(string(out), "Join room") || inRoom(bo, "other") {
+		t.Fatalf("opening an invite while signed in: %d %.300s", resp.StatusCode, out)
+	}
+	if resp, _ := bo.form(join, url.Values{}); !strings.HasSuffix(resp.Request.URL.Path, "/r/other") || !inRoom(bo, "other") {
 		t.Fatalf("signed-in join landed on %s", resp.Request.URL)
 	}
 }

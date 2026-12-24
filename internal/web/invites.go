@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/mail"
 	"net/url"
@@ -22,7 +23,7 @@ const approvalTTL = 24 * time.Hour
 // registerInvites mounts the sign-up invite pages (docs/invites.md).
 func (u *UI) registerInvites(mux *http.ServeMux) {
 	mux.Handle("GET /join/{code}", u.maybeSignedIn(u.joinSignedIn, u.joinPage))
-	mux.HandleFunc("POST /join/{code}", u.joinApprove)
+	mux.Handle("POST /join/{code}", u.maybeSignedIn(u.sameOriginOnly(u.acceptJoin), u.joinApprove))
 	mux.HandleFunc("GET /setup/{code}", u.setupPage)
 	mux.HandleFunc("POST /setup/{code}", u.setupApprove)
 	mux.Handle("GET /invite/{token}", u.maybeSignedIn(u.invitePage, u.roomInviteSignup))
@@ -143,9 +144,27 @@ func (u *UI) joinApprove(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// joinSignedIn is an invite opened by someone who already has an account:
-// it adds them to the invite's room, if it has one, without using the invite.
+// joinSignedIn is an invite opened by someone who already has an account: it
+// asks whether to join the invite's room, if it has one. Opening the link
+// changes nothing, because a link can be opened by accident or by another
+// site (0246).
 func (u *UI) joinSignedIn(w http.ResponseWriter, r *http.Request, v *viewer) {
+	code := r.PathValue("code")
+	inv, ok := u.liveSignupInvite(r.Context(), code)
+	if !ok {
+		u.invalidInvite(w, r)
+		return
+	}
+	if inv.RoomID == "" {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	u.renderInvite(w, r, v, "/join/"+url.PathEscape(code), inv.RoomID, inv.RoomName)
+}
+
+// acceptJoin adds someone who already has an account to the invite's room,
+// without using the invite.
+func (u *UI) acceptJoin(w http.ResponseWriter, r *http.Request, v *viewer) {
 	inv, ok := u.liveSignupInvite(r.Context(), r.PathValue("code"))
 	if !ok {
 		u.invalidInvite(w, r)
@@ -155,9 +174,21 @@ func (u *UI) joinSignedIn(w http.ResponseWriter, r *http.Request, v *viewer) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	if err := u.st.AddRoomMember(r.Context(), inv.RoomID, v.M.ID); err != nil && err != store.ErrNotFound && err != store.ErrRetired {
+	member, err := u.st.IsRoomMember(r.Context(), inv.RoomID, v.M.ID)
+	if err != nil {
 		u.serverError(w, r, err)
 		return
+	}
+	if !member {
+		switch err := u.st.AddRoomMember(r.Context(), inv.RoomID, v.M.ID); {
+		case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrRetired):
+			u.invalidInvite(w, r)
+			return
+		case err != nil:
+			u.serverError(w, r, err)
+			return
+		}
+		u.st.Audit(r.Context(), v.M.ID, "", "", "room.join", inv.RoomID, inv.Room)
 	}
 	http.Redirect(w, r, "/r/"+url.PathEscape(inv.Room), http.StatusSeeOther)
 }
