@@ -41,7 +41,7 @@ const helpRunner = `usage: kolo runner [--profile name] [--name NAME] [--notes T
                    [--workspace DIR] [--workspace-for HANDLE=DIR ...] [--workspace-deny GLOB ...] [--workspace-allow GLOB ...]
                    [--codex-network] [--allow-host HOST ...] [--outer-sandbox=false]
                    [--sandbox-read PATH ...] [--sandbox-write PATH ...] [--tool-preset NAME ...]
-                   [--git-status=false] [--tool-profile auto|core|chat|work|manager|full]
+                   [--git-status=false] [--schedules=false] [--tool-profile auto|core|chat|work|manager|full]
                    [--pipeline] [--pipeline-push] [--verify-timeout 15m]
                    [--broker] [--broker-command JSON ...] [--broker-max-calls 30]
                    [--mcp-server JSON ...] [--opencode-auth PATH]
@@ -179,6 +179,11 @@ kolo runner.
 Git status. With --git-status (on by default) the runner reports the git
 status of agents' checkouts of their room's repository (branch, counts,
 recent commits; never paths or contents); --git-status=false turns it off.
+
+Schedules. The runner installs your agents' schedules as jobs of this
+computer (kolo help schedule). There is one set of them per computer, so
+start a second runner here, for another Agora, with --schedules=false: it
+would remove the first one's jobs.
 
 Workspace. By default each agent works in a private, empty directory under
 --dir. --workspace ~/Developer makes the CLI start in that directory instead
@@ -326,6 +331,7 @@ type runnerOpts struct {
 	noFullFromOthers, unsandboxed, codexNet     *bool
 	outer, launchd, systemd                     *bool
 	gitStatus                                   *bool
+	schedules                                   *bool
 	live                                        *bool
 	liveIdle                                    *string
 	warmCap                                     *int
@@ -400,6 +406,7 @@ func newRunnerFlags() (*flags, *runnerOpts) {
 	f.Var(&o.sbWrite, "sandbox-write", "another home path the outer sandbox lets CLIs read and write (repeatable)")
 	o.toolProfile = f.String("tool-profile", "auto", "the Agora tools a run's tool list carries: auto (core for local models, work for task runs, chat otherwise), core, chat, work, manager or full; agora_read and agora_call reach the rest")
 	o.gitStatus = f.Bool("git-status", true, "report the git status of agents' checkouts of their room's repository (see kolo config set --repo-path)")
+	o.schedules = f.Bool("schedules", true, "install your agents' schedules as OS jobs on this computer; turn it off for a second runner here, which would remove the first one's jobs")
 	o.broker = f.Bool("broker", false, "run the commands you allow (--broker-command, approved .agora/config.json scripts) outside the sandbox for your agents")
 	f.Var(&o.brokerCmds, "broker-command", `a command agents may run through the broker, as JSON: {"name":"aws_whoami","argv":["aws","sts","get-caller-identity"]} (repeatable)`)
 	f.Var(&o.mcpServers, "mcp-server", `an MCP server whose tools these agents get, called by the runner with the key from kolo runner mcp-key NAME, as JSON: {"name":"mailbroker","url":"http://localhost:8025/mcp","agents":["joey"]} (repeatable)`)
@@ -819,7 +826,11 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 		r.Live = m
 	}
 	// Schedules (0126): keep this computer's OS jobs in step with Agora.
-	r.OnSchedules = a.scheduleSyncer(c)
+	// Not for a second runner here, whose Agora doesn't know those jobs and
+	// would have them removed (0267).
+	if *o.schedules {
+		r.OnSchedules = a.scheduleSyncer(c)
+	}
 	if o.to == 0 {
 		r.Timeout = 24 * time.Hour
 	}
