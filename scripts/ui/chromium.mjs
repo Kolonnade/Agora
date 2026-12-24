@@ -674,6 +674,22 @@ try {
   await press('details[data-share] > summary');
   check(await waitFor(shareOpen, 3000), 'Share opens its panel, with a field to add people', null);
   await shot('desktop-artifact-share');
+  // It floats in the middle of the window over a dimmed page (0269).
+  const floats = await ev(`(() => { const p = document.querySelector('.share-panel'), b = p.getBoundingClientRect(), s = document.querySelector('details[data-share] > summary');
+    const under = [[8, 8], [8, innerHeight - 8], [innerWidth - 8, innerHeight - 8], [120, innerHeight / 2]].map(([x, y]) => document.elementFromPoint(x, y) === s);
+    return { x: b.left + b.width / 2 - innerWidth / 2, y: b.top + b.height / 2 - innerHeight / 2, top: b.top, left: b.left, bottom: innerHeight - b.bottom, radius: parseFloat(getComputedStyle(p).borderTopLeftRadius), under, dim: getComputedStyle(s, '::before').backgroundColor }; })()`);
+  check(floats && Math.abs(floats.x) < 1 && Math.abs(floats.y) < 1 && Math.min(floats.top, floats.left, floats.bottom) >= 31 && floats.radius >= 12 && floats.under.every(Boolean) && !/, 0\)$|transparent/.test(floats.dim),
+    'the sheet is centered with a margin and rounded corners, and the whole page behind it, sidebar included, is dimmed', floats);
+  check(await waitFor(`document.activeElement === document.querySelector('.share-panel')`, 2000), 'opening it moves the focus in', null);
+  const tab = async shift => { for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers: shift ? 8 : 0 }); };
+  await tab(true);
+  const tabLast = await ev(`document.querySelector('.share-foot').contains(document.activeElement)`);
+  await tab(false);
+  check(tabLast && await ev(`document.activeElement.matches('.share-copy')`), 'Tab stays in the sheet, both ways', tabLast);
+  await press('[data-share-close]');
+  check(await waitFor(`!document.querySelector('details[data-share][open]')`, 2000), 'its close button closes it', null);
+  await press('details[data-share] > summary');
+  await waitFor(shareOpen, 3000);
   // A real click on the artifact itself, outside the panel, closes it
   // (0095): the click lands where the frame is, which used to swallow it.
   const outside = await ev(`(() => { const f = document.querySelector('[data-artifact-frame]').getBoundingClientRect(); return { x: f.left + 40, y: f.bottom - 40 }; })()`);

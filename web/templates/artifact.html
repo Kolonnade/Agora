@@ -29,12 +29,12 @@
       {{if .Anon}}<a class="btn btn-sm btn-ghost" href="{{.Link}}" data-copy-link data-artifact-copy title="Copy link">{{icon "link"}}<span>Share</span></a>
       {{else}}<details class="viewer-pop" id="share" data-share{{if .ShareOpen}} open{{end}}>
         <summary class="btn btn-sm btn-ghost" aria-label="Share">{{icon "link"}}<span class="hide-phone">Share</span></summary>
-        <div class="pop-panel share-panel" role="group" aria-labelledby="share-title">
+        <div class="pop-panel share-panel" role="dialog" aria-modal="true" aria-labelledby="share-title" tabindex="-1">
           <div class="share-head">
             <h2 class="share-title" id="share-title" title="{{.A.Title}}">Share “{{.A.Title}}”</h2>
             <a class="btn btn-sm share-copy" href="{{.Link}}" data-copy-link data-artifact-copy title="Copy link">{{icon "link"}}<span class="copy-label">Copy link</span></a>
             <span class="sr-only" role="status" data-copy-status></span>
-            <a class="icon-btn only-phone" href="/a/{{.ID}}" aria-label="Close" title="Close" data-share-close>{{icon "x"}}</a>
+            <a class="icon-btn" href="/a/{{.ID}}" aria-label="Close" title="Close" data-share-close>{{icon "x"}}</a>
           </div>
           <div class="share-body">
           {{with .Share}}

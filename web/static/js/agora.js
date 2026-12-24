@@ -254,7 +254,28 @@
       });
     });
   }
-  // The share sheet's close button on a phone; without script it is a link
+  // The share sheet floats over a dimmed page (0269): opening it moves the
+  // focus in, and Tab stays in it until it closes.
+  var share = $('details[data-share]');
+  var sharePanel = share && $('.share-panel', share);
+  if (sharePanel) {
+    on(share, 'toggle', function () {
+      if (share.open && !sharePanel.contains(d.activeElement)) { sharePanel.focus(); }
+    });
+    on(d, 'keydown', function (e) {
+      if (!share.open || (e.key !== 'Tab' && e.keyCode !== 9)) { return; }
+      var stops = [];
+      each($$('a[href], button, input, select, summary', sharePanel), function (x) {
+        if (!x.disabled && x.getClientRects().length) { stops.push(x); }
+      });
+      if (!stops.length) { return; }
+      var first = stops[0], last = stops[stops.length - 1], at = d.activeElement;
+      var inside = at !== sharePanel && sharePanel.contains(at);
+      if (e.shiftKey && (!inside || at === first)) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && (!inside || at === last)) { e.preventDefault(); first.focus(); }
+    });
+  }
+  // The share sheet's close button; without script it is a link
   // to the page with the sheet closed.
   on(d, 'click', function (e) {
     var x = closest(e.target, '[data-share-close]');

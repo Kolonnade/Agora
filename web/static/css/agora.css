@@ -2161,14 +2161,18 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .menu-panel { width: min(360px, calc(100vw - 32px)); }
 .pop-title { margin: 0 0 var(--space-3); font-size: var(--fs-md); overflow-wrap: anywhere; }
 .pop-label { margin: var(--space-4) 0 var(--space-2); color: var(--text-muted); font-size: var(--fs-sm); font-weight: 600; }
-/* The share sheet (0264): a fixed head and foot, and one scroller, the list
-   of who has access. The padding is on the parts, so the list spans the
-   sheet and its scrollbar sits at the edge, never over a button. */
-.share-panel { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
-.share-head, .share-top, .share-foot { flex: none; padding: var(--space-3) var(--space-4); }
+/* The share sheet (0264, 0269): it floats in the middle of the window over a
+   dimmed page. A fixed head and foot, and one scroller, the list of who has
+   access. The padding is on the parts, so the list spans the sheet and its
+   scrollbar sits at the edge, never over a button. */
+.viewer-pop[data-share][open] > summary::before { background: var(--scrim); }
+.pop-panel.share-panel { position: fixed; top: 50%; right: auto; left: 50%; display: flex; flex-direction: column; width: 520px; max-width: calc(100% - 64px); max-height: calc(100% - 64px); padding: 0; overflow: hidden; transform: translate(-50%, -50%); border-radius: 14px; box-shadow: 0 16px 48px rgba(0, 0, 0, .35); }
+.share-panel:focus { outline: none; }
+.share-head, .share-top, .share-foot { flex: none; padding: var(--space-4) 24px; }
 .share-head { display: flex; align-items: center; border-bottom: var(--border-w) solid var(--border); }
-.share-title { flex: 1 1 0; min-width: 0; margin: 0; overflow: hidden; font-size: var(--fs-md); text-overflow: ellipsis; white-space: nowrap; }
+.share-title { flex: 1 1 0; min-width: 0; margin: 0; overflow: hidden; font-size: var(--fs-lg); text-overflow: ellipsis; white-space: nowrap; }
 .share-head > .btn, .share-head > .icon-btn { flex: none; margin-left: var(--space-2); }
+.share-head > .icon-btn { margin-right: calc(var(--space-2) * -1); }
 /* "Copied" takes the label's place, so nothing hangs out of the sheet. */
 .share-copy { min-width: 124px; justify-content: center; }
 .share-copy.is-copied > * { visibility: hidden; }
@@ -2188,7 +2192,7 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .share-more summary { padding: var(--space-1) 0; color: var(--text-muted); font-size: var(--fs-sm); font-weight: 600; cursor: pointer; }
 .share-more summary:hover { color: var(--text); }
 .share-more .share-add { padding: var(--space-1) 0 var(--space-2); }
-.share-list { flex: 0 1 auto; min-height: 0; margin: 0; padding: 0 var(--space-4) var(--space-2); overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; list-style: none; }
+.share-list { flex: 0 1 auto; min-height: 0; margin: 0; padding: 0 24px var(--space-2); overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; list-style: none; }
 .share-list > li { display: flex; align-items: center; min-height: 48px; padding: var(--space-1) 0; border-top: var(--border-w) solid var(--border); }
 .share-list > li:first-child { border-top: 0; }
 .share-list form { flex: none; margin: 0 -6px 0 var(--space-1); }
@@ -2206,6 +2210,7 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .share-setting > .check { padding: var(--space-1) 0; }
 /* Too short for a list that scrolls by itself: everything below the head does. */
 @media (max-height: 600px) {
+  .pop-panel.share-panel { max-height: calc(100% - 32px); }
   .share-body { display: block; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
   .share-list { overflow: visible; }
 }
@@ -2231,11 +2236,12 @@ a.menu-item:hover { background: var(--bg-subtle); color: var(--text); }
   .viewer-pop { position: static; }
   .pop-panel { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 52px); right: 8px; left: 8px; width: auto; }
   /* Share is a sheet from the bottom, like the room picker. */
-  .pop-panel.share-panel { top: auto; right: 0; bottom: 0; left: 0; padding-bottom: env(safe-area-inset-bottom, 0px); border-width: 0; border-radius: 14px 14px 0 0; }
-  .viewer-pop[data-share][open] > summary::before { background: rgba(0, 0, 0, .35); }
+  .pop-panel.share-panel { top: auto; right: 0; bottom: 0; left: 0; width: auto; max-width: none; max-height: calc(100% - env(safe-area-inset-top, 0px) - 56px); transform: none; padding-bottom: env(safe-area-inset-bottom, 0px); border-width: 0; border-radius: 14px 14px 0 0; }
+  .share-head, .share-top, .share-foot { padding: var(--space-3) var(--space-4); }
+  .share-top { padding-bottom: 0; }
+  .share-list { padding-right: var(--space-4); padding-left: var(--space-4); }
   .share-head .btn, .share-add .btn, .share-setting .btn, .share-general .btn { min-height: var(--tap); }
   .share-head .icon-btn, .share-remove { width: var(--tap); height: var(--tap); }
-  .share-head > .icon-btn { margin-right: calc(var(--space-2) * -1); }
   .share-add { flex-wrap: wrap; }
   .share-add .input { flex: 1 1 100%; margin-bottom: var(--space-2); }
   .share-add .input, .share-add .select { min-height: var(--tap); }
