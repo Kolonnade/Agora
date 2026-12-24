@@ -254,6 +254,11 @@ func (c *Client) Ask(ctx context.Context, batch map[string]Prompt) (Answers, err
 	c.Stats.Asked.Add(1)
 	got, err := c.post(ctx, need)
 	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			// The caller left, for example a client that hung up. That says
+			// nothing about the server, so others go on asking it (0249).
+			return nil, err
+		}
 		if errors.Is(err, context.DeadlineExceeded) {
 			c.Stats.Timeout.Add(1)
 		} else {

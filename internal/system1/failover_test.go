@@ -94,3 +94,29 @@ func TestKeyNotSentInClearToPublicAddress(t *testing.T) {
 		t.Error("public address allowed")
 	}
 }
+
+// A caller that gives up must not turn System 1 off for everyone else (0249).
+func TestCanceledCallerDoesNotMarkTheServerDown(t *testing.T) {
+	asked, release := make(chan struct{}, 1), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked <- struct{}{}
+		<-release
+	}))
+	defer srv.Close()
+	defer close(release)
+	c := NewClient(srv.URL, "", 1)
+	batch := map[string]Prompt{"p": {State: "s", Questions: map[string]Question{"q": {Type: "noul", Instructions: "?"}}}}
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { <-asked; cancel() }()
+	if _, err := c.Ask(ctx, batch); err == nil {
+		t.Fatal("a canceled ask succeeded")
+	}
+	if !c.Up() {
+		t.Error("a canceled caller marked the server down")
+	}
+	// A server that doesn't answer in time is still down.
+	c.Timeout = 50 * time.Millisecond
+	if _, err := c.Ask(context.Background(), batch); err == nil || c.Up() {
+		t.Errorf("after a timeout: err %v, up %v", err, c.Up())
+	}
+}
