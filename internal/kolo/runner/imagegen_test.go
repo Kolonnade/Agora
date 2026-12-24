@@ -639,3 +639,26 @@ echo '{"type":"result","is_error":false,"result":"Here is the flyer.","session_i
 		t.Errorf("tool result: %s", res)
 	}
 }
+
+// One run makes only so many images, over all its calls (0260).
+func TestGenerateImagePerRun(t *testing.T) {
+	s := newImageSetup(t, imagesAnswer("", 0.01, testPNG(t, 8, 8)), false)
+	s.r.ImagesPerRun = 3
+	if out, isErr := s.call(t, map[string]any{"prompt": "x", "count": 2}); isErr {
+		t.Fatal(out)
+	}
+	// One is left: it is made, and the answer says why there is no second.
+	if out, isErr := s.call(t, map[string]any{"prompt": "x", "count": 2}); isErr || !strings.Contains(out, "--images-per-run") {
+		t.Errorf("the last one: %s", out)
+	}
+	if out, isErr := s.call(t, map[string]any{"prompt": "x"}); !isErr || !strings.Contains(out, "asked for 3 images") {
+		t.Errorf("over the limit: %s", out)
+	}
+	if n := s.or.count(); n != 3 {
+		t.Errorf("%d requests to OpenRouter, want 3", n)
+	}
+	s.r.ImagesPerRun = -1
+	if out, isErr := s.call(t, map[string]any{"prompt": "x"}); isErr {
+		t.Errorf("without a limit: %s", out)
+	}
+}

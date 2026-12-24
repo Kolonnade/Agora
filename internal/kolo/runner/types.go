@@ -81,6 +81,9 @@ type Room struct {
 
 // Run is a claimed run (POST /api/v1/runner/claim).
 type Run struct {
+	// imageCalls counts generate_image's requests to OpenRouter (Runner.mu).
+	imageCalls int
+
 	ID           string         `json:"id"`
 	Attempt      int            `json:"attempt"`
 	LeaseSeconds int            `json:"lease_seconds"`

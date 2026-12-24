@@ -18,7 +18,7 @@ export LC_ALL=en_US.UTF-8
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 REAL=${PG_BIN:-/opt/homebrew/opt/postgresql@16/bin}
 [ -x "$REAL/initdb" ] || { echo "SKIP: no PostgreSQL 16 in $REAL (set PG_BIN)"; exit 0; }
-BASE=${1:-$(mktemp -d "${TMPDIR:-/tmp}/agst.XXXX")}
+BASE=${1:-$(mktemp -d /tmp/agst.XXXX)}
 mkdir -p "$BASE"
 BASE=$(cd "$BASE" && pwd -P)
 [ -z "$(ls -A "$BASE")" ] || { echo "$BASE isn't empty" >&2; exit 2; }

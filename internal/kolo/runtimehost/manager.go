@@ -17,8 +17,17 @@ import (
 
 	"github.com/Kolonnade/Agora/internal/kolo/belfry"
 	"github.com/Kolonnade/Agora/internal/kolo/runner"
+	"github.com/Kolonnade/Karyatid/confine"
 	"github.com/Kolonnade/Karyatid/runtime"
 )
+
+// hostEnv is a host's own environment: what a CLI may have, not the runner's
+// key or any other secret of its environment (0261). On macOS an agent can
+// read the environment of its user's other processes, and a host lives on.
+// The CLI's environment comes with the spec.
+func (m *Manager) hostEnv(spec runner.LiveSpec) []string {
+	return append(runner.CleanEnv(os.Environ(), confine.EnvOptions{Runtime: spec.Runtime}), m.Env...)
+}
 
 // Manager starts runtime hosts for the runner (runner.LiveHosts). Each
 // host is `kolo runtime-host --socket <Dir>/<key>-<n>.sock`, a child of
@@ -233,7 +242,7 @@ func (m *Manager) Open(ctx context.Context, spec runner.LiveSpec) (runner.LiveHo
 		}
 		cmd := exec.Command(exe, append(append([]string(nil), args...), "--socket", sock)...)
 		cmd.Stdout, cmd.Stderr = view, view
-		cmd.Env = append(os.Environ(), m.Env...)
+		cmd.Env = m.hostEnv(spec)
 		if err := cmd.Start(); err != nil {
 			cleanup()
 			return nil, fmt.Errorf("starting kolo runtime-host: %w", err)

@@ -224,6 +224,7 @@ images in the run's outbox; the key never reaches the agent, Agora or the
 log. The key is OPENROUTER_API_KEY in the runner's environment, else
 OpenCode's OpenRouter login (opencode auth login; --opencode-auth names an
 auth.json to read instead). Without either, generate_image tells the agent to ask you.
+One run gets at most --images-per-run images.
 
 OpenCode agents get Agora's MCP server only: the MCP servers in your own
 OpenCode configs (global, project, OPENCODE_CONFIG) are turned off for
@@ -338,6 +339,7 @@ type runnerOpts struct {
 	pipeline, pipelinePush                      *bool
 	verifyTimeout                               *string
 	openCodeAuth                                *string
+	imagesPerRun                                *int
 	openCodePlugins                             *bool
 	brokerCmds, toolPresets                     list
 	mcpServers                                  list
@@ -406,6 +408,7 @@ func newRunnerFlags() (*flags, *runnerOpts) {
 	o.pipeline = f.Bool("pipeline", false, "build, test and merge your agents' pipeline tasks (task worktrees, the repository's approved verify script; see docs/teams.md)")
 	o.pipelinePush = f.Bool("pipeline-push", false, "after a pipeline merge, push the main branch to origin, and each built task branch (off: merges stay local)")
 	o.verifyTimeout = f.String("verify-timeout", "", "stop a pipeline verify script after this long when it names no timeout (default 15m)")
+	o.imagesPerRun = f.Int("images-per-run", runner.DefaultImagesPerRun, "most images an agent asks OpenRouter for in one run, with generate_image (0: no limit)")
 	o.openCodeAuth = f.String("opencode-auth", "", "OpenCode's credentials file, read for its OpenRouter key when OPENROUTER_API_KEY isn't set, for agents' generate_image (default $XDG_DATA_HOME/opencode/auth.json, else ~/.local/share/opencode/auth.json)")
 	o.openCodePlugins = f.Bool("opencode-plugins", false, "let OpenCode agents load your OpenCode plugins (off by default; your OpenCode MCP servers are always off)")
 	o.launchd = f.Bool("print-launchd", false, "print a launchd LaunchAgent plist")
@@ -790,6 +793,7 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 		GrantsPath:      grantsPath(),
 		ToolsPath:       toolsPath(),
 		Home:            home,
+		ImagesPerRun:    imagesPerRun(*o.imagesPerRun),
 		OpenCodeAuth:    confine.ExpandHome(strings.TrimSpace(*o.openCodeAuth), home),
 		OpenCodePlugins: *o.openCodePlugins,
 		Logf:            func(format string, args ...any) { logger.Printf(format, args...) },
@@ -1091,4 +1095,13 @@ func grantsPath() string {
 		return ""
 	}
 	return runner.GrantsPath(dir)
+}
+
+// imagesPerRun is --images-per-run as the runner takes it, where 0 is its
+// default and below 0 no limit.
+func imagesPerRun(n int) int {
+	if n <= 0 {
+		return -1
+	}
+	return n
 }

@@ -44,7 +44,7 @@ const (
 func (m *Manager) createRequest(spec runner.LiveSpec, exe string, args []string, sock string) belfry.CreateRequest {
 	argv := append(append([]string{exe}, args...), "--socket", sock)
 	env := map[string]string{}
-	for _, kv := range append(os.Environ(), m.Env...) {
+	for _, kv := range m.hostEnv(spec) {
 		k, v, ok := strings.Cut(kv, "=")
 		if !ok || k == "" {
 			continue

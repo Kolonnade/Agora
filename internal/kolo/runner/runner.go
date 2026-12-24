@@ -202,7 +202,10 @@ type Runner struct {
 	OpenCodePlugins bool
 	ImageTimeout    time.Duration
 	ImageMaxBytes   int64
-	ImageHTTP       *http.Client
+	// ImagesPerRun is how many images one run may ask for (0:
+	// DefaultImagesPerRun; below 0: no limit).
+	ImagesPerRun int
+	ImageHTTP    *http.Client
 
 	// Drain, once closed, makes Run stop claiming, let the runs in progress
 	// finish, and return nil: the old worker's part in `kolo runner

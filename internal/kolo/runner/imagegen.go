@@ -35,6 +35,9 @@ const (
 	DefaultOpenRouterURL = "https://openrouter.ai/api/v1"
 	DefaultImageTimeout  = 3 * time.Minute
 	DefaultImageMaxBytes = 32 << 20
+	// DefaultImagesPerRun is how many images one run may ask OpenRouter for
+	// (0260).
+	DefaultImagesPerRun = 20
 	// MaxImages is the most images one call makes.
 	MaxImages = 4
 	// maxAuthFile bounds OpenCode's credentials file.
@@ -197,6 +200,23 @@ type imageUsage struct {
 	TotalTokens      int64 `json:"total_tokens"`
 }
 
+// takeImage counts one request to OpenRouter against the run's limit, and
+// reports the limit and whether there was one left. Requests that fail count
+// too: they can cost as well.
+func (r *Runner) takeImage(run *Run) (limit int, ok bool) {
+	limit = r.ImagesPerRun
+	if limit == 0 {
+		limit = DefaultImagesPerRun
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if limit > 0 && run.imageCalls >= limit {
+		return limit, false
+	}
+	run.imageCalls++
+	return limit, true
+}
+
 // generateImage makes the images and saves them. Every error it returns
 // is safe to show: the key is redacted from it.
 func (r *Runner) generateImage(ctx context.Context, run *Run, in generateImageIn) (res *imageResult, err error) {
@@ -270,6 +290,14 @@ func (r *Runner) generateImage(ctx context.Context, run *Run, in generateImageIn
 	// One request usually gives one image: ask again for more, at most
 	// count times.
 	for call := 0; call < count && len(imgs) < count; call++ {
+		if n, ok := r.takeImage(run); !ok {
+			msg := fmt.Sprintf("This run has asked for %d images, the most this runner allows in one run. Use the ones you have, or tell your owner: they can raise it with kolo runner --images-per-run.", n)
+			if len(imgs) == 0 {
+				return nil, imageErr("%s", msg)
+			}
+			texts = append(texts, "("+msg+")")
+			break
+		}
 		resp, err := r.openRouterImages(cctx, key, orModel, prompt, imgCfg, limit)
 		if err != nil {
 			if len(imgs) > 0 {

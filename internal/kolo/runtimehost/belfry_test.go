@@ -398,3 +398,28 @@ func TestBelfryMovedSocket(t *testing.T) {
 		t.Error("a Belfry that appeared after startup was not used")
 	}
 }
+
+// A host's environment has no key of the runner's (0261), started directly or
+// in Belfry.
+func TestHostEnvHasNoKeys(t *testing.T) {
+	secrets := []string{"AGORA_KEY", "OPENROUTER_API_KEY", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY"}
+	for _, k := range secrets {
+		t.Setenv(k, "made-up")
+	}
+	m := &Manager{Env: []string{"FOR_TEST=1"}}
+	env := m.createRequest(belfrySpec(t), "/x/kolo", nil, "/x/s").Environment
+	for _, kv := range m.hostEnv(belfrySpec(t)) {
+		k, v, _ := strings.Cut(kv, "=")
+		if env[k] != v {
+			t.Errorf("%s differs in Belfry", k)
+		}
+	}
+	for _, k := range secrets {
+		if _, ok := env[k]; ok {
+			t.Errorf("the host gets %s", k)
+		}
+	}
+	if env["PATH"] == "" || env["HOME"] == "" || env["FOR_TEST"] != "1" {
+		t.Errorf("missing: %v", env)
+	}
+}
