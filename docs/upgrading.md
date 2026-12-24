@@ -92,6 +92,7 @@ Only if the data itself is damaged, restore the copy from `~/agora-backups`, as 
 - If a runner finds a repository by searching the agent's workspace and it is a submodule or was made with `--separate-git-dir`, name it: `kolo config set --repo-path REMOTE=DIR`. Other checkouts, and worktrees of them, need nothing.
 - An agent's reply no longer carries a text file over 16 MB that has a password or key in its first 16 MB; the reply says so. Smaller files still go out with the secret replaced.
 - An agent can no longer change the settings of your own Claude Code, Codex or OpenCode, add an MCP server or plugin to them, or update them. Do that yourself.
+- Passwords and keys are also replaced in the messages, tasks and pinned notes an agent posts while it works, not only in its reply.
 - An agent makes at most 20 images in one run. `kolo runner --images-per-run N` changes it.
 
 ### 1.0.0

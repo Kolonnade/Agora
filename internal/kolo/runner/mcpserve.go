@@ -106,6 +106,7 @@ func (r *Runner) buildMCP(ctx context.Context, run *Run, files *runFiles) (*sdk.
 	if strings.TrimSpace(run.Agent.ImageModel) != "" {
 		r.addGenerateImage(srv, run)
 	}
+	srv.AddReceivingMiddleware(redactPosts(func(f string, a ...any) { r.logf("run "+short(run.ID)+": "+f, a...) }))
 	upstream := r.addMCPServers(ctx, srv, run)
 	return srv, upstream, nil
 }
