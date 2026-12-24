@@ -106,3 +106,28 @@ func TestOpeningAnInviteDoesNotJoin(t *testing.T) {
 		t.Errorf("%d joins in the activity log, want 1", joins)
 	}
 }
+
+// A sandboxed page, such as an artifact, sends "Origin: null". Its Referer
+// doesn't make it Agora's own page (0248).
+func TestNullOriginIsRefused(t *testing.T) {
+	e := newEnv(t)
+	slug := e.createRoom(e.alex, "studio")
+	post := func(origin, referer string) int {
+		r := httptest.NewRequest(http.MethodPost, testBase+"/r/"+slug+"/messages", strings.NewReader("body=hello"))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("X-Test-Member", e.alex.ID)
+		r.Header.Set("Referer", referer)
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		w := httptest.NewRecorder()
+		e.h.ServeHTTP(w, r)
+		return w.Code
+	}
+	if c := post("null", testBase+"/a/x/c/y/index.html"); c != http.StatusForbidden {
+		t.Errorf("Origin null with Agora's Referer: %d, want 403", c)
+	}
+	if c := post("", testBase+"/r/"+slug); c != http.StatusSeeOther {
+		t.Errorf("no Origin, Agora's Referer: %d, want 303", c)
+	}
+}

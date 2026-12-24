@@ -660,7 +660,7 @@ func (u *UI) sameOriginOnly(h viewerHandler) viewerHandler {
 
 func (u *UI) sameOrigin(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
-	if origin == "" || origin == "null" {
+	if origin == "" { // "null" is a sandboxed page, such as an artifact: refused (0248)
 		if ref := r.Header.Get("Referer"); ref != "" {
 			if p, err := url.Parse(ref); err == nil {
 				origin = p.Scheme + "://" + p.Host
