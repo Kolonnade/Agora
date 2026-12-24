@@ -7,7 +7,7 @@
 #
 # Without arguments: linux/arm64, linux/amd64, darwin/arm64 and darwin/amd64.
 # Each package, build/packages/<version>/agora-<os>-<arch>.tar.gz, holds the
-# server, kolo for every computer that runs agents, and VERSION. SHA256SUMS is
+# server and its Linux service, kolo for every computer that runs agents, and VERSION. SHA256SUMS is
 # beside them.
 #
 # For a release, attach all of these files to the GitHub release: setup.sh
@@ -42,11 +42,12 @@ for t in "${targets[@]}"; do
     mkdir "$dir"
     GOOS=${t%/*} GOARCH=${t#*/} go build -trimpath -ldflags "$flags" -o "$dir/agora" ./cmd/agora
     cp -R "$work/kolo" "$dir/kolo"
+    cp deploy/agora.service "$dir/"
     printf '%s\n' "$V" > "$dir/VERSION"
     # No macOS metadata, which Linux's tar complains about.
     extra=()
     ! tar --version | grep bsdtar >/dev/null || extra=(--no-xattrs --no-mac-metadata)
-    COPYFILE_DISABLE=1 tar ${extra[@]+"${extra[@]}"} -czf "$out/$name.tar.gz" -C "$dir" VERSION agora kolo
+    COPYFILE_DISABLE=1 tar ${extra[@]+"${extra[@]}"} -czf "$out/$name.tar.gz" -C "$dir" VERSION agora agora.service kolo
 done
 cd "$out"
 if command -v sha256sum >/dev/null; then sha256sum -- *.tar.gz > SHA256SUMS; else shasum -a 256 -- *.tar.gz > SHA256SUMS; fi

@@ -66,7 +66,7 @@ step() { printf '\n%s==> %s%s\n' "$B" "$*" "$N"; }
 say() { printf '%s\n' "$*"; }
 die() { printf '\n%sSetup stopped:%s %s\n' "$B" "$N" "$*" >&2; exit 1; }
 OLD="" V="" OUT="" WORK=""
-cleanup() { [ -z "$WORK" ] || rm -rf "$WORK"; }
+cleanup() { rm -rf "${LOG:-}" ${WORK:+"$WORK"}; }
 trap cleanup EXIT
 trap 'printf "\nSetup stopped at line %s. You can run it again: it carries on where it stopped.\n" "$LINENO" >&2' ERR
 
@@ -589,7 +589,7 @@ unpack() {
     V=$(cat "$OUT/VERSION" 2>/dev/null || true)
     # It becomes the name of a folder.
     case "$V" in "" | .* | *[!A-Za-z0-9.+_-]*) die "$1 isn't a package of Agora" ;; esac
-    [ -f "$OUT/agora" ] && [ -d "$OUT/kolo" ] || die "$1 isn't a package of Agora"
+    [ -f "$OUT/agora" ] && [ -f "$OUT/agora.service" ] && [ -d "$OUT/kolo" ] || die "$1 isn't a package of Agora"
     [ "$("$OUT/agora" version 2>/dev/null)" = "agora $V" ] || die "this package isn't for this computer ($(uname -sm))"
     rm "$OUT/VERSION"
 }
@@ -651,6 +651,7 @@ build() {
         say "  kolo for $t"
         quietly env GOOS=${t%/*} GOARCH=${t#*/} go build -trimpath -ldflags "$flags" -o "$out/kolo/kolo-${t%/*}-${t#*/}" ./cmd/kolo
     done
+    cp deploy/agora.service "$out/"
     cd /
 }
 
@@ -742,7 +743,8 @@ mac_service() { # mac_service label log program args...
 
 start() {
     if [ "$OS" = linux ]; then
-        as_root cp "$SRC/deploy/agora.service" /etc/systemd/system/agora.service
+        # A release from before 0265 has no service file; it runs with the one here.
+        [ ! -f "$ROOT/current/agora.service" ] || as_root cp "$ROOT/current/agora.service" /etc/systemd/system/agora.service
         as_root systemctl daemon-reload
         as_root systemctl enable -q agora
         as_root systemctl restart agora
@@ -903,7 +905,10 @@ if installed; then
         exit 0
     fi
     ((!BUILD)) || build
-    [ -n "$OUT" ] || die "Agora $V stopped running meanwhile; run this again"
+    [ -n "$OUT" ] || {
+        show_log >&2
+        die "Agora $V is installed but isn't running; its log is above. To put a release in its place, run this with --version and that release"
+    }
     put_release
     if [ -n "$OLD" ]; then
         step "Saving a copy of the database"
