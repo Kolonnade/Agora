@@ -1078,7 +1078,7 @@ func (u *UI) deleteRoom(w http.ResponseWriter, r *http.Request, v *viewer) {
 
 type inviteData struct {
 	Room   string
-	Token  string
+	Action string // where the join form posts
 	Member bool
 }
 
@@ -1091,9 +1091,16 @@ func (u *UI) invitePage(w http.ResponseWriter, r *http.Request, v *viewer) {
 			Lede:  "Ask the person who sent it for a new link."})
 		return
 	}
+	u.renderInvite(w, r, v, "/invite/"+url.PathEscape(tok), roomID, name)
+}
+
+// renderInvite asks someone with an account whether to join a room; the form
+// posts to action.
+func (u *UI) renderInvite(w http.ResponseWriter, r *http.Request, v *viewer, action, roomID, name string) {
 	member, _ := u.st.IsRoomMember(r.Context(), roomID, v.M.ID)
+	w.Header().Set("Cache-Control", "no-store")
 	u.render(w, r, http.StatusOK, "invite", &page{Title: "Join " + name + " · Agora", Frame: "site", Narrow: true, Me: &v.M,
-		Data: inviteData{Room: name, Token: tok, Member: member}})
+		Data: inviteData{Room: name, Action: action, Member: member}})
 }
 
 func (u *UI) acceptInvite(w http.ResponseWriter, r *http.Request, v *viewer) {

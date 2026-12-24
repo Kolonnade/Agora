@@ -59,3 +59,50 @@ func TestTaskFromMessageOfAnotherRoom(t *testing.T) {
 		t.Error("the page shows a message of a room the person is not in")
 	}
 }
+
+// Opening a sign-up invite with an account changes nothing: the person joins
+// the invite's room only by pressing the button, from Agora's own page (0246).
+func TestOpeningAnInviteDoesNotJoin(t *testing.T) {
+	e := newEnv(t)
+	slug := e.createRoom(e.alex, "studio")
+	page := expect(t, e.post("/settings/invites", e.alex, url.Values{"room": {slug}, "max_uses": {"1"}, "days": {"2"}}), 200)
+	_, code, ok := strings.Cut(page, testBase+"/join/")
+	if !ok {
+		t.Fatalf("no invite link: %s", clip(page))
+	}
+	join := "/join/" + code[:strings.IndexAny(code, `"<& `)]
+	inRoom := func() bool {
+		_, err := e.st.RoomFor(t.Context(), slug, e.mina.ID)
+		return err == nil
+	}
+
+	expect(t, e.get(join, e.mina), 200, `action="`+join+`"`, "Join room")
+	if inRoom() {
+		t.Fatal("opening the link joined the room")
+	}
+	expect(t, e.req(http.MethodPost, join, e.mina, url.Values{}, "https://elsewhere.example"), http.StatusForbidden)
+	if inRoom() {
+		t.Fatal("another site's form joined the room")
+	}
+	for range 2 { // a second press is harmless, and is not a second join
+		if w := e.post(join, e.mina, url.Values{}); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/r/"+slug {
+			t.Fatalf("join: %d %q", w.Code, w.Header().Get("Location"))
+		}
+	}
+	if !inRoom() {
+		t.Fatal("pressing the button did not join the room")
+	}
+	es, err := e.st.AuditFor(t.Context(), e.mina.ID, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joins := 0
+	for _, a := range es {
+		if a.Action == "room.join" {
+			joins++
+		}
+	}
+	if joins != 1 {
+		t.Errorf("%d joins in the activity log, want 1", joins)
+	}
+}
