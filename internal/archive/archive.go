@@ -304,7 +304,22 @@ func clean(m store.Message) store.Message {
 		v.KeyID = ""
 		m.Via = &v
 	}
+	if m.Task != nil {
+		t := cleanTask(*m.Task)
+		m.Task = &t
+	}
 	return m
+}
+
+// cleanTask drops the id of the runner that holds the task's worktree,
+// which is the id of its API key (0252). Its name stays.
+func cleanTask(t store.Task) store.Task {
+	if t.PipelineRunner != nil {
+		pr := *t.PipelineRunner
+		pr.ID = ""
+		t.PipelineRunner = &pr
+	}
+	return t
 }
 
 func (w *writer) messagesJSONL(ctx context.Context) error {
@@ -437,6 +452,10 @@ func (w *writer) tasksFiles(ctx context.Context) error {
 		return err
 	}
 	w.tasks = len(list)
+	for i := range list {
+		list[i] = cleanTask(list[i])
+	}
+
 	if err := w.json("tasks.json", list); err != nil {
 		return err
 	}

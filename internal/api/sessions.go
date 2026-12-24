@@ -477,6 +477,9 @@ func (a *API) sessionRequests(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, err)
 		return
 	}
+	if p.KeyID != sess.KeyID {
+		qs = slices.DeleteFunc(qs, func(q store.SessionRequest) bool { return !p.AllowsRoom(q.RoomID) })
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"requests": qs})
 }
 
@@ -489,7 +492,9 @@ func (a *API) request(w http.ResponseWriter, r *http.Request) (store.SessionRequ
 		notFound(w)
 		return q, false
 	}
-	if q.OwnerID == p.MemberID || q.Caller.ID == p.MemberID {
+	// A key limited to some rooms sees the requests of those only (0252),
+	// but a session's own key all of its session's.
+	if (q.OwnerID == p.MemberID || q.Caller.ID == p.MemberID) && (p.AllowsRoom(q.RoomID) || p.KeyID == q.KeyID) {
 		return q, true
 	}
 	if _, ok := a.roomByID(w, r, q.RoomID); !ok {

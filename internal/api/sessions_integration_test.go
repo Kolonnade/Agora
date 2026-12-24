@@ -257,6 +257,18 @@ func TestSessionActionRequests(t *testing.T) {
 		t.Fatalf("denied %+v", q.Request)
 	}
 
+	// A key limited to another room sees none of these requests (0252): not
+	// its member's calls, and not those of its member's session.
+	other := e.Room(blake, "Elsewhere", brennan)
+	for _, m := range []store.Member{blake, brennan} {
+		_, k := e.Key(m, api.KeyRequest{Label: "narrow", Preset: "agent", RoomIDs: []string{other.ID}})
+		e.Bearer(k).Do("GET", "/api/v1/session-requests/"+q.Request.ID, nil).Expect(t, http.StatusNotFound)
+		if r := e.Bearer(k).Do("GET", "/api/v1/sessions/"+sid+"/requests", nil); strings.Contains(string(r.Body), q.Request.ID) {
+			t.Errorf("a key limited to another room lists the request: %s", r.Body)
+		}
+	}
+	mini.Do("GET", "/api/v1/session-requests/"+q.Request.ID, nil).Expect(t, http.StatusOK)
+
 	// Requests that wait too long time out.
 	bl.Do("POST", "/api/v1/sessions/"+sid+"/actions/run-tests", map[string]any{}).Expect(t, http.StatusAccepted).JSON(t, &q)
 	if _, err := e.Pool.Exec(context.Background(), `UPDATE session_requests SET created_at = now() - interval '1 hour' WHERE id = $1`, q.Request.ID); err != nil {
