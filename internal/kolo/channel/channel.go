@@ -32,6 +32,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -182,7 +183,7 @@ func (s *Server) Run(ctx context.Context, t sdk.Transport) error {
 	defer cancel()
 	if s.live != nil && push {
 		s.live.notify = func(p Params) {
-			if err := ct.notify(pctx, Method, p); err != nil && pctx.Err() == nil {
+			if err := ct.notify(pctx, Method, p.plain()); err != nil && pctx.Err() == nil {
 				s.logf("kolo mcp: sending channel notification: %v", err)
 			}
 		}
@@ -259,6 +260,16 @@ type Params struct {
 	Meta    map[string]string `json:"meta,omitempty"`
 }
 
+// plain is p as it is sent: no text in it can end the tag the CLI puts the
+// event in, or start another, and each attribute is one line (0258).
+func (p Params) plain() Params {
+	m := make(map[string]string, len(p.Meta))
+	for k, v := range p.Meta {
+		m[k] = client.PlainTags(strings.Join(strings.FieldsFunc(v, unicode.IsControl), " "))
+	}
+	return Params{Content: client.PlainTags(p.Content), Meta: m}
+}
+
 func (s *Server) pushLoop(ctx context.Context, ct *captureTransport) {
 	// Wait for notifications/initialized; a client that never sends it still
 	// gets events after a grace period.
@@ -269,7 +280,7 @@ func (s *Server) pushLoop(ctx context.Context, ct *captureTransport) {
 	case <-time.After(15 * time.Second):
 	}
 	send := func(p Params) {
-		if err := ct.notify(ctx, Method, p); err != nil && ctx.Err() == nil {
+		if err := ct.notify(ctx, Method, p.plain()); err != nil && ctx.Err() == nil {
 			s.logf("kolo mcp: sending channel notification: %v", err)
 		}
 	}

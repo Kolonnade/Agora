@@ -525,7 +525,7 @@ func writeTask(u *strings.Builder, r *Run) {
 		u.WriteString("Status note: none yet.\n")
 	}
 	if b := strings.TrimSpace(t.Body); b != "" {
-		u.WriteString("\n" + truncate(b, maxBody) + "\n")
+		u.WriteString("\n" + quoted(truncate(b, maxBody)) + "\n")
 	}
 	u.WriteString("\n")
 	notes := fmt.Sprintf(taskNotes, t.ID)
@@ -643,7 +643,7 @@ func writeTeamInstruction(u *strings.Builder, in *TeamInstruction) {
 		text = string([]rune(text)[:maxInstruction]) + "…"
 	}
 	// The fence can't be closed from inside.
-	text = instructionFenceRE.ReplaceAllString(text, "[team-instruction]")
+	text = quoted(text)
 	who := orStr(in.SetBy, "someone")
 	fmt.Fprintf(u, "## Team instruction for team %s (set by %s", in.Team, who)
 	if in.SetAtLocal != "" {
@@ -672,7 +672,21 @@ func writeTeamInstruction(u *strings.Builder, in *TeamInstruction) {
 	fmt.Fprintf(u, "\n<team-instruction from=%q>\n%s\n</team-instruction>\n\n", who, text)
 }
 
-var instructionFenceRE = regexp.MustCompile(`(?i)</?\s*team-instruction[^>]*>`)
+var (
+	instructionFenceRE = regexp.MustCompile(`(?i)</?\s*team-instruction[^>]*>`)
+	headingRE          = regexp.MustCompile(`(?m)^([ \t]{0,3})(#{2,6})([ \t]|$)`)
+)
+
+// quoted is text a member wrote, as a prompt shows it (0258). The prompt's
+// parts and the author of each message are headings ("## Your task",
+// "### Name (@handle)"), so a heading in the text is escaped (\##): a
+// message can't end early and go on as another part or person. The same for
+// the team instruction's fence and the tags a CLI puts its own notes in.
+func quoted(s string) string {
+	s = strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
+	s = instructionFenceRE.ReplaceAllString(s, "[team-instruction]")
+	return client.PlainTags(headingRE.ReplaceAllString(s, `$1\$2$3`))
+}
 
 // writePipeline tells an agent its part in the team's pipeline (0018).
 func writePipeline(u *strings.Builder, r *Run) {
@@ -837,6 +851,7 @@ func pinText(p Pin) string {
 	if len(body) > maxPinChars {
 		body = truncate(body, maxPinChars) + " (cut; list_pins or the message has the rest)"
 	}
+	body = quoted(body)
 	// Indent continuation lines so the note stays one list item.
 	body = strings.ReplaceAll(body, "\n", "\n  ")
 	if strings.Contains(body, "\n") {
@@ -1031,7 +1046,7 @@ func writeMessageFiles(b *strings.Builder, m client.Message, local map[string]st
 		body = body[:cut] + "\n…(truncated)"
 	}
 	if body != "" {
-		b.WriteString(body)
+		b.WriteString(quoted(body))
 		b.WriteString("\n")
 	}
 	if len(m.Attachments) > 0 {
