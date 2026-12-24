@@ -171,6 +171,7 @@ type Run struct {
 	wtStart     string          // how a moved task's worktree was made here, for the coder ("" when not moved)
 	live        *guard.Liveness // when the run last showed progress (0064)
 	budget      time.Duration   // the time the agent is told it has (0064)
+	pgClosed    bool            // kept away from the local PostgreSQL server (0241)
 	envNote     string          // the "Your environment" section (0067; "" for none)
 	usage       *usage.Usage    // what the run used, sent with its finish (0097)
 	steps       *stepSender     // live step batching and fast stop (0101)

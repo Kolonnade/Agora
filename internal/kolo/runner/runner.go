@@ -53,6 +53,9 @@ type Runner struct {
 	// config set --runner-notes; at most MaxNotes characters), reported
 	// to Agora and given to every run (0067).
 	Notes string
+	// PostgresOpen reports whether the local PostgreSQL server asks for no
+	// password (pgtrust.go); nil asks the server.
+	PostgresOpen func() bool
 	// EnvProbe works out what the computer has (environment.go); nil
 	// probes the real one. It runs once per worker.
 	EnvProbe *EnvProbe
@@ -1603,6 +1606,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		}
 	}
 	run.tasksDir = r.syncTasks(ctx, run, work)
+	run.pgClosed = r.postgresClosedTo(run)
 	run.envNote = r.environmentNote(ctx, run, rt)
 
 	agentKey := orStr(run.Agent.ID, run.Agent.Handle)
@@ -2533,6 +2537,9 @@ func (r *Runner) runJail(run *Run, rt string, ws *Workspace, stateDir, codexHome
 	r.presetJail(run, j, ws.Scratch)
 	r.capabilityJail(run, j)
 	r.brokerJail(j, ws)
+	if run.pgClosed {
+		closePostgres(j)
+	}
 	j.Checkouts = r.ownerCheckouts(run, ws)
 	if run.worktree != "" {
 		// The worktree shares the checkout's objects (alternates).
@@ -2630,8 +2637,8 @@ func (r *Runner) describeSandbox() {
 	default:
 		r.logf("WARNING: no outer sandbox (--outer-sandbox=false): agents are confined only by their CLI's own sandbox, and Codex can read your home folder")
 	}
-	if r.Outer != "" && PostgresTrustsAnyone("", 300*time.Millisecond, envValue(r.environ(), "USER"), "postgres") {
-		r.logf("WARNING: %s: %s", PostgresTrustWarning, PostgresTrustFix)
+	if r.Outer != "" && r.postgresOpen() {
+		r.logf("WARNING: %s: %s. %s", PostgresTrustWarning, PostgresTrustFix, PostgresClosedNote)
 	}
 	r.CheckGrants()
 	dirs := map[string]bool{}

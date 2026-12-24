@@ -1123,14 +1123,18 @@ Verified on macOS 27 with Claude Code 2.1.329, Codex 0.167.2 and OpenCode 1.19.5
 
 ### Local databases
 
-Agents reach a PostgreSQL server on this computer, so they can run tests. A PostgreSQL **superuser** can have the server run commands, and the server runs outside the sandbox. Homebrew's PostgreSQL lets every local program in as its superuser, without a password (`trust` in `pg_hba.conf`). Then the sandbox doesn't confine agents on that computer.
+Agents reach a PostgreSQL server on this computer, so they can run tests. A PostgreSQL **superuser** can have the server run commands, and the server runs outside the sandbox. Homebrew's PostgreSQL lets every local program in as its superuser, without a password (`trust` in `pg_hba.conf`).
 
-The runner logs a warning at its start when it finds this, and `kolo doctor` shows it. It can't close the port: Seatbelt ignores a rule for port 5432 alone. To fix it:
+On a Mac, kolo closes such a server to agents, on port 5432 and through its socket in `/tmp`. The runner logs a warning at its start, `kolo doctor` shows it, and an agent that needs a database says so. On Linux kolo can only warn. A server on another port is not checked.
+
+To let agents use the server again:
 
 1. Give your own role a password: `psql postgres -c '\password'`. Put it in `~/.pgpass`, which agents can't read.
 2. Make a role for the agents' tests that may create databases and nothing more: `createuser --createdb --pwprompt agents`.
 3. In `pg_hba.conf` (`psql postgres -c 'show hba_file'`), replace `trust` with `scram-sha-256` on every line, and restart PostgreSQL.
 4. Give the agents that role's URL, for example `--agent-env AGORA_TEST_DATABASE_URL=postgres://agents:…@localhost:5432/agora_test`. This password is not a secret from agents.
+
+From the next run on, agents reach it. To open a server without a password to an agent anyway, which takes away its sandbox, grant the tool: `kolo runner tools add postgres`, then `kolo runner grant postgres --agent NAME`.
 
 ### Tools: Tart, Xcode and other local systems (0140, 0150, 0151)
 

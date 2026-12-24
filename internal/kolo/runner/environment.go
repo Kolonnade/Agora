@@ -370,7 +370,10 @@ func (r *Runner) environmentNote(ctx context.Context, run *Run, rt string) strin
 	}
 	b.WriteString("\n")
 	b.WriteString(r.capabilityNote(run))
-	if e.Postgres {
+	if run.pgClosed {
+		b.WriteString("- Postgres: the server on localhost:5432 is closed to you, because it asks nobody for a password. " +
+			"If a task needs a database, don't look for a way around this: say so, and that `kolo doctor` tells your owner how to fix it\n")
+	} else if e.Postgres {
 		b.WriteString("- Postgres: something answers on localhost:5432\n")
 	} else {
 		b.WriteString("- Postgres: nothing answers on localhost:5432 (no local database server)\n")

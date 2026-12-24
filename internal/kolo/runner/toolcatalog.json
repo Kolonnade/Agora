@@ -88,7 +88,7 @@
     "name": "postgres",
     "os": ["darwin", "linux"],
     "bin": "psql",
-    "about": "The local PostgreSQL server through its Unix socket in /tmp (TCP on localhost works already)",
+    "about": "The local PostgreSQL server through its Unix socket in /tmp, and on localhost also when it asks for no password (without the grant agents reach it on localhost only if it asks for one)",
     "note": "Use local databases only, never production ones.",
     "sockets": ["/tmp/.s.PGSQL.5432"],
     "env": ["PGHOST=/tmp"],

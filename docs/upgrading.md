@@ -64,7 +64,7 @@ Only if the data itself is damaged, restore the copy from `~/agora-backups`, as 
 ### Next release
 
 - **Update soon, the server first and then every computer that runs agents** (`kolo update`). A security audit of Agora and its libraries found holes in signing in, in what agents may do, and in their sandbox. This release closes them; the issues have the details. Until a server is updated, new runners give `full` agents only `workspace` access in runs started by a task's status.
-- **If you use a local PostgreSQL for tests on a Mac that runs agents,** run `kolo doctor`. Homebrew's lets agents out of their sandbox until it asks for a password; [Local databases](kolo.md#local-databases) says how to change that.
+- **If agents on a Mac use a local PostgreSQL for tests,** run `kolo doctor` after the update. Homebrew's lets in every program without a password, and through it an agent could leave its sandbox, so kolo now closes it to agents. [Local databases](kolo.md#local-databases) says how to give it a password and let them back in.
 - People who are signing in during the update start again. The passkey prompt may offer all of a person's passkeys for this Agora.
 - **On a Mac that hosts Agora, run the setup command soon.** The update moves Agora's database out of Homebrew's PostgreSQL, which every program on the Mac can reach without a password, into one of its own in `~/agora-server/db`. Agora stops for a moment, longer with a big database. If the move fails, Agora stays where it was, and setup says why. The old database is kept under another name, and setup shows where; delete it when you've used Agora for a few days.
 - **Then change your own backup command on that Mac.** The database is in a new place, and the old command stops working:

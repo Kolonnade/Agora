@@ -757,6 +757,9 @@ func (r *Runner) verify(ctx context.Context, checkout, dir string) (string, bool
 			RW: append(append([]string{dir, scratch}, trw...), r.SandboxWrite...), SessionSockets: confine.SessionSocketPaths(r.environ())})
 		j.Deny = confine.DenyPatterns(dir, r.Home, append(append([]string{}, confine.DefaultWorkspaceDeny()...), r.WorkspaceDeny...))
 		if r.Outer == "seatbelt" {
+			if r.postgresOpen() && !r.grantedAnyone(postgresTool) {
+				closePostgres(j)
+			}
 			p := &confine.Proxy{Allow: r.AllowHosts, Logf: r.logf}
 			if err := p.Start(); err != nil {
 				return "", false, err

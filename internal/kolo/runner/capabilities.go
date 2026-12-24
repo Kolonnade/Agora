@@ -203,6 +203,16 @@ func (r *Runner) capabilitiesFor(run *Run) []string {
 	return slices.Compact(out)
 }
 
+// grantedAnyone reports whether the owner grants tool to any agent here, for
+// what runs without one: the pipeline's builds.
+func (r *Runner) grantedAnyone(tool string) bool {
+	if r.GrantsPath == "" {
+		return false
+	}
+	g, err := LoadGrants(r.GrantsPath)
+	return err == nil && slices.ContainsFunc(g.Grants, func(x Grant) bool { return x.Capability == tool })
+}
+
 // capabilityJail opens the sandbox for the run's capabilities.
 func (r *Runner) capabilityJail(run *Run, j *confine.Jail) {
 	defs := r.capabilityDefs()

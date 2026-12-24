@@ -53,8 +53,10 @@ type liveProc struct {
 	loose   string // looseFingerprint: what a delivery before the run's set-up can check
 	profile string
 	sysHash string
-	host    LiveHost
-	mcp     *liveMCP
+	// pgClosed: its sandbox keeps it from the local PostgreSQL server.
+	pgClosed bool
+	host     LiveHost
+	mcp      *liveMCP
 	// vm is the process's Tart gateway (0187), nil without the grant: its
 	// address is in the CLI's environment for the process's life, and each
 	// turn binds it to that turn's run, as mcp. ws is the workspace the
@@ -732,6 +734,9 @@ func (r *Runner) executeLive(ctx context.Context, a *liveArgs) (runtime.Result, 
 			// The gateway's address is in the CLI's environment, fixed
 			// when the process started (0187).
 			why = "its Tart grant changed"
+		case p.pgClosed != run.pgClosed:
+			// The sandbox is fixed when the process starts (0241).
+			why = "the local PostgreSQL server was opened or closed to it"
 		}
 		if why != "" {
 			p.stop(why, time.Minute)
@@ -974,7 +979,7 @@ func (r *Runner) openLive(ctx context.Context, a *liveArgs, key string, prompt P
 		return nil, fmt.Errorf("%sstarting the live %s runtime: %w", CouldNotStart, rt, err)
 	}
 	p := &liveProc{pool: r.live, key: key, agentID: run.Agent.ID, room: orStr(run.Room.ID, run.Room.Slug), rt: rt, fp: a.fp, loose: looseFingerprint(run),
-		profile: run.Agent.ActiveProfileID, sysHash: sysHash, host: host, mcp: m, vm: vm, ws: a.ws, stateDir: stateDir, started: time.Now(),
+		profile: run.Agent.ActiveProfileID, sysHash: sysHash, pgClosed: run.pgClosed, host: host, mcp: m, vm: vm, ws: a.ws, stateDir: stateDir, started: time.Now(),
 		open: map[string]*liveTurnState{}, lastUsed: time.Now(), exited: make(chan struct{}), scope: scope, opening: true}
 	if lt, ok := host.(LiveTerminal); ok && lt.TerminalID() != "" {
 		p.term, p.baseDesc = lt, desc
