@@ -284,6 +284,7 @@ func TestThemeContrast(t *testing.T) {
 			check("--danger-text", "--danger-hover", 4.5)
 			check("--border-strong", "--bg-panel", 3)
 			check("--border-strong", "--bg-page", 3)
+			check("--border-strong", "--bg-sidebar", 3) // scrollbars (0264)
 			t.Logf("%-14s lowest text contrast %.2f:1 (%s)", name, lowest, lowestWhat)
 		}
 	}

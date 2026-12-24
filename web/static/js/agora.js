@@ -254,11 +254,22 @@
       });
     });
   }
-  // General access saves as soon as a choice is made.
+  // The share sheet's close button on a phone; without script it is a link
+  // to the page with the sheet closed.
+  on(d, 'click', function (e) {
+    var x = closest(e.target, '[data-share-close]');
+    var p = x && closest(x, 'details');
+    if (!p) { return; }
+    e.preventDefault();
+    p.open = false;
+    var s = $('summary', p);
+    if (s) { s.focus(); }
+  });
+  // These forms save as soon as a choice is made.
   each($$('form[data-autosubmit]'), function (form) {
     var b = $('[data-autosubmit-button]', form);
     if (b) { b.hidden = true; }
-    each($$('input[type="radio"]', form), function (r) {
+    each($$('input[type="radio"], input[type="checkbox"]', form), function (r) {
       on(r, 'change', function () { form.submit(); });
     });
   });
@@ -1309,9 +1320,12 @@
       a.setAttribute('data-copied', ok ? 'Copied' : 'Could not copy');
       a.setAttribute('title', ok ? 'Link copied' : 'Could not copy the link');
       a.classList.add('is-copied');
+      var said = a.parentNode && $('[data-copy-status]', a.parentNode);
+      if (said) { said.textContent = ok ? 'Link copied' : 'Could not copy the link'; }
       window.setTimeout(function () {
         a.classList.remove('is-copied');
         a.setAttribute('title', title);
+        if (said) { said.textContent = ''; }
       }, 1600);
     });
   });

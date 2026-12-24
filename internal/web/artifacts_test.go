@@ -151,7 +151,7 @@ func TestArtifactSharingPages(t *testing.T) {
 	e.addMember(studio, e.alex, e.mina)
 	id := e.newArtifact(e.alex, "Board", "", map[string]any{"room": studio})
 	page := "/a/" + shortid.Of(id)
-	body := expect(t, e.get(page, e.alex), 200, `id="access"`, "#"+studio, "everyone in the room", `name="member"`, "Editors can share it too", "General access",
+	body := expect(t, e.get(page, e.alex), 200, `id="access"`, "#"+studio, "everyone in the room", `name="member"`, "Editors can share it too", "General access", `name="share-with"`, "data-share-close",
 		"Only people with access", "Anyone with the link", `value="0" checked`)
 	if grantRow.FindStringSubmatch(body) == nil {
 		t.Fatal("no grant row")

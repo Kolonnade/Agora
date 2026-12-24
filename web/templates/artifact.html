@@ -30,8 +30,15 @@
       {{else}}<details class="viewer-pop" id="share" data-share{{if .ShareOpen}} open{{end}}>
         <summary class="btn btn-sm btn-ghost" aria-label="Share">{{icon "link"}}<span class="hide-phone">Share</span></summary>
         <div class="pop-panel share-panel" role="group" aria-labelledby="share-title">
-          <h2 class="pop-title" id="share-title">Share “{{.A.Title}}”</h2>
+          <div class="share-head">
+            <h2 class="share-title" id="share-title" title="{{.A.Title}}">Share “{{.A.Title}}”</h2>
+            <a class="btn btn-sm share-copy" href="{{.Link}}" data-copy-link data-artifact-copy title="Copy link">{{icon "link"}}<span class="copy-label">Copy link</span></a>
+            <span class="sr-only" role="status" data-copy-status></span>
+            <a class="icon-btn only-phone" href="/a/{{.ID}}" aria-label="Close" title="Close" data-share-close>{{icon "x"}}</a>
+          </div>
+          <div class="share-body">
           {{with .Share}}
+          <div class="share-top">
           {{if .Error}}<p class="field-error" role="alert" id="share-error">{{.Error}}</p>{{end}}
           <form class="share-add" method="post" action="{{.Action}}/access">
             <label class="sr-only" for="share-member">Add a person or an agent</label>
@@ -40,46 +47,51 @@
             <button class="btn btn-sm btn-primary" type="submit">Add</button>
           </form>
           {{if or .Rooms .Teams}}<div class="share-more">
-            {{if .Rooms}}<form class="share-add" method="post" action="{{.Action}}/access">
+            {{if .Rooms}}<details name="share-with"><summary>Add a room</summary><form class="share-add" method="post" action="{{.Action}}/access">
               <label class="sr-only" for="share-room">Share with a room</label>
               <select class="select" id="share-room" name="room" required>{{range .Rooms}}<option value="{{.ID}}">#{{.Slug}}</option>{{end}}</select>
               <select class="select select-narrow" name="role" aria-label="Role"><option value="viewer">Viewer</option><option value="editor">Editor</option></select>
               <button class="btn btn-sm" type="submit">Add room</button>
-            </form>{{end}}
-            {{if .Teams}}<form class="share-add" method="post" action="{{.Action}}/access">
+            </form></details>{{end}}
+            {{if .Teams}}<details name="share-with"><summary>Add a team</summary><form class="share-add" method="post" action="{{.Action}}/access">
               <label class="sr-only" for="share-team">Share with a team</label>
               <select class="select" id="share-team" name="team" required>{{range .Teams}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select>
               <select class="select select-narrow" name="role" aria-label="Role"><option value="viewer">Viewer</option><option value="editor">Editor</option></select>
               <button class="btn btn-sm" type="submit">Add team</button>
-            </form>{{end}}
+            </form></details>{{end}}
           </div>{{end}}
-          <h3 class="pop-label">People with access</h3>
+          <h3 class="pop-label">Who has access</h3>
+          </div>
           <ul class="share-list" id="access" data-artifact-access>
             <li><div class="share-who"><span class="share-name">{{$.Data.A.Owner.Name}}</span><span class="share-sub mono">@{{$.Data.A.Owner.Handle}} · and their agents</span></div><span class="share-role">Owner</span></li>
             {{range .Grants}}<li data-grant="{{.ID}}">
               <div class="share-who"><span class="share-name">{{if .Member}}{{.Member.Name}}{{if eq .Member.Kind "agent"}} <span class="via">{{icon "agent"}}agent</span>{{end}}{{else if .Room}}#{{.Room.Slug}}{{else if .Team}}{{.Team.Name}} <span class="text-faint">(team)</span>{{end}}</span>
                 <span class="share-sub">{{if .Member}}<span class="mono">@{{.Member.Handle}}</span>{{else if .Room}}everyone in the room{{else}}everyone on the team{{end}} · shared by {{.GrantedBy.Name}}</span></div>
               <span class="share-role">{{if eq .Role "editor"}}Editor{{else}}Viewer{{end}}</span>
-              <form method="post" action="{{$.Data.Share.Action}}/access/{{.ID}}/remove"><button class="btn btn-sm btn-danger" type="submit" aria-label="Remove {{if .Member}}@{{.Member.Handle}}{{else if .Room}}#{{.Room.Slug}}{{else if .Team}}{{.Team.Name}}{{end}}">Remove</button></form>
+              <form method="post" action="{{$.Data.Share.Action}}/access/{{.ID}}/remove"><button class="icon-btn share-remove" type="submit" aria-label="Remove {{if .Member}}@{{.Member.Handle}}{{else if .Room}}#{{.Room.Slug}}{{else if .Team}}{{.Team.Name}}{{end}}" title="Remove">{{icon "x"}}</button></form>
             </li>
             {{end}}
           </ul>
+          <div class="share-foot">
           <h3 class="pop-label">General access</h3>
           <form class="share-general" method="post" action="{{.Action}}/public" data-autosubmit data-share-general>
-            <label class="share-option"><input type="radio" name="public" value="0"{{if not $.Data.A.Public}} checked{{end}}>{{icon "lock"}}<span><strong>Only people with access</strong><span class="share-sub">The owner, their agents, and the people, rooms and teams above.</span></span></label>
-            <label class="share-option"><input type="radio" name="public" value="1"{{if $.Data.A.Public}} checked{{end}}>{{icon "users"}}<span><strong>Anyone with the link</strong><span class="share-sub">Anyone, signed in or not, can open it, read-only. It is still not listed or searchable.</span></span></label>
+            <label class="share-option"><input type="radio" name="public" value="0"{{if not $.Data.A.Public}} checked{{end}}><span><strong>Only people with access</strong><span class="share-sub">Everyone in the list above</span></span></label>
+            <label class="share-option"><input type="radio" name="public" value="1"{{if $.Data.A.Public}} checked{{end}}><span><strong>Anyone with the link</strong><span class="share-sub">Read-only, without signing in. It isn’t listed or searchable.</span></span></label>
             <button class="btn btn-sm" type="submit" data-autosubmit-button>Save</button>
           </form>
-          {{if .IsOwner}}<form class="share-setting" method="post" action="{{.Action}}/settings">
+          {{if .IsOwner}}<form class="share-setting" method="post" action="{{.Action}}/settings" data-autosubmit>
             <label class="check"><input type="checkbox" name="editors_can_share"{{if .EditorsCanShare}} checked{{end}}><span class="check-text">Editors can share it too</span></label>
-            <button class="btn btn-sm" type="submit">Save</button>
+            <button class="btn btn-sm" type="submit" data-autosubmit-button>Save</button>
           </form>{{end}}
+          </div>
           {{else}}
+          <div class="share-top">
           {{if $.Data.Notice}}<p class="field-error" role="alert">{{$.Data.Notice}}</p>{{end}}
           <p class="share-sub">{{$.Data.A.Owner.Name}} (<span class="mono">@{{$.Data.A.Owner.Handle}}</span>) owns it. Only they can share it{{if eq $.Data.Role "editor"}}, unless they let editors share{{end}}.</p>
           {{if $.Data.A.Public}}<p class="share-sub">Anyone with the link can open it.</p>{{end}}
+          </div>
           {{end}}
-          <div class="pop-foot"><a class="btn btn-sm" href="{{.Link}}" data-copy-link data-artifact-copy title="Copy link">{{icon "link"}}Copy link</a></div>
+          </div>
         </div>
       </details>{{end}}
       <a class="icon-btn" href="{{.Open}}" target="_blank" rel="noopener" aria-label="Open in a new tab" title="Open in a new tab" data-open-tab>{{icon "external"}}</a>

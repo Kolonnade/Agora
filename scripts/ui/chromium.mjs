@@ -60,7 +60,7 @@ const W = 390, H = 844, KEYBOARD = 336; // iPhone 15-sized window and keyboard
 const port = 9300 + Math.floor(Math.random() * 600);
 const profile = mkdtempSync(join(tmpdir(), 'agora-ui-'));
 // The fake microphone (a tone) lets the voice message test record (0120).
-const chrome = spawn(CHROME, ['--headless', '--disable-gpu', `--remote-debugging-port=${port}`,
+const chrome = spawn(CHROME, ['--headless', '--disable-gpu', '--disable-features=OverlayScrollbar', `--remote-debugging-port=${port}`,
   '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream',
   `--user-data-dir=${profile}`, '--window-size=1280,800', 'about:blank'], { stdio: 'ignore' });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -700,10 +700,42 @@ try {
   // Share with the room.
   await ev(`(() => { const s = document.querySelector('#share-room');
     s.value = [...s.options].find(o => o.textContent === ${JSON.stringify('#' + SHARE.slug)}).value; return true; })()`);
+  await press('.share-more details:has(#share-room) > summary');
   await press('form:has(#share-room) button[type=submit]');
   check(await waitFor(`location.pathname === ${JSON.stringify(artPath)} && [...document.querySelectorAll('#access [data-grant]')].some(li => li.textContent.includes(${JSON.stringify('#' + SHARE.slug)}))`, 10000),
     `the Share panel lists #${SHARE.slug}`, await ev(`(document.querySelector('#access') || {}).textContent`));
   await shot('desktop-artifact-access');
+  // The sheet's layout (0264), with scrollbars that take space.
+  await send('Emulation.setScrollbarsHidden', { hidden: false });
+  const shareLayout = `(() => { const p = document.querySelector('.share-panel'), l = p.querySelector('.share-list'), pb = p.getBoundingClientRect();
+    const scrolls = [p, ...p.querySelectorAll('*')].filter(e => !e.matches('.sr-only') && /auto|scroll/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1).map(e => e.className);
+    const edge = e => l.contains(e) ? l.getBoundingClientRect().left + l.clientLeft + l.clientWidth : pb.right;
+    const cut = [...p.querySelectorAll('a, button, select, input, summary, .share-role')].filter(e => { const b = e.getBoundingClientRect(); return b.width > 0 && b.right > edge(e) + 0.5; }).map(e => e.outerHTML.slice(0, 80));
+    const seen = s => { const b = p.querySelector(s).getBoundingClientRect(); return b.top >= pb.top - 0.5 && b.bottom <= Math.min(pb.bottom, innerHeight) + 0.5; };
+    return { scrolls, cut, sideways: p.scrollWidth > p.clientWidth || l.scrollWidth > l.clientWidth, head: seen('.share-head'), foot: seen('.share-foot'), bar: l.offsetWidth - l.clientWidth, inside: pb.bottom <= innerHeight }; })()`;
+  let sh = await ev(shareLayout);
+  check(sh.scrolls.length === 0 && !sh.cut.length && !sh.sideways && sh.head && sh.foot, 'a short Share sheet has nothing to scroll and nothing cut off', sh);
+  await press('details[data-share] [data-artifact-copy]');
+  await waitFor(`document.querySelector('.share-copy.is-copied')`, 2000);
+  sh = await ev(shareLayout);
+  check(await ev(`!!document.querySelector('.share-copy.is-copied')`) && sh.scrolls.length === 0, '"Copied" adds no scrollbar', sh);
+  await shot('desktop-artifact-copied');
+  await ev(`(() => { const l = document.querySelector('.share-list'), li = l.querySelector('[data-grant]'); for (let i = 0; i < 40; i++) { const c = li.cloneNode(true); c.querySelector('.share-name').textContent = 'A rather long name for somebody or something ' + i; l.appendChild(c); } document.querySelector('#share-title').textContent = 'Share “' + 'A very long title '.repeat(12) + '”'; return true; })()`);
+  sh = await ev(shareLayout);
+  check(sh.bar > 2, 'the browser shows scrollbars that take space (or the next check proves nothing)', sh);
+  check(sh.scrolls.length === 1 && sh.scrolls[0] === 'share-list' && !sh.cut.length && !sh.sideways && sh.head && sh.foot && sh.inside, 'with 40 entries only the list scrolls; the head and foot stay, and nothing is cut off', sh);
+  await shot('desktop-artifact-share-long');
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+  await sleep(500); // the colors fade
+  await shot('desktop-artifact-share-dark');
+  await send('Emulation.setEmulatedMedia', { features: [] });
+  await sleep(500);
+  await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 480, deviceScaleFactor: 1, mobile: false });
+  sh = await ev(shareLayout);
+  check(sh.scrolls.length === 1 && sh.scrolls[0] === 'share-body' && sh.head && sh.inside && !sh.cut.length, 'in a short window everything below the head scrolls', sh);
+  await shot('desktop-artifact-share-short');
+  await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await send('Emulation.setScrollbarsHidden', { hidden: true });
   // Escape closes the panel.
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
@@ -1699,9 +1731,13 @@ try {
   check(Array.isArray(offBar) && offBar.length === 0, 'phone: every bar control is on screen', offBar);
   await shot('phone-artifact');
   await press('details[data-share] > summary');
-  check(await waitFor(`(() => { const p = document.querySelector('details[data-share][open] .pop-panel'); if (!p) return false; const b = p.getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth && b.width > innerWidth - 40; })()`, 3000),
-    'phone: the Share panel fits the screen', null);
+  check(await waitFor(`(() => { const p = document.querySelector('details[data-share][open] .pop-panel'); if (!p) return false; const b = p.getBoundingClientRect(); return b.left >= 0 && b.right <= innerWidth && b.width > innerWidth - 40 && Math.abs(b.bottom - innerHeight) < 1 && b.top > 48; })()`, 3000),
+    'phone: Share is a sheet from the bottom that fits the screen', null);
+  const smallTargets = await ev(`[...document.querySelectorAll('.share-panel a, .share-panel button, .share-panel summary, .share-panel label.share-option, .share-panel label.check')].filter(e => { const b = e.getBoundingClientRect(); return b.width > 0 && b.height < 43.5; }).map(e => e.className + ' ' + e.textContent.trim() + ' ' + e.getBoundingClientRect().height)`);
+  check(Array.isArray(smallTargets) && smallTargets.length === 0, 'phone: everything to press in the sheet is at least 44px tall', smallTargets);
   await shot('phone-artifact-share');
+  await press('[data-share-close]');
+  check(await waitFor(`!document.querySelector('details[data-share][open]')`, 2000), 'phone: the sheet closes with its button', null);
   check(await ev(`fetch('/api/v1/artifacts/${artId}', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ public: true }) }).then(r => r.status)`) === 200, 'phone: made public again through the API', null);
   try {
     await send('Network.clearBrowserCookies');

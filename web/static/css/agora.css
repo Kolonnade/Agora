@@ -659,7 +659,12 @@
 /* ── 3. Base ───────────────────────────────────────────────────────────── */
 *, *::before, *::after { box-sizing: border-box; }
 
-html { height: 100%; -webkit-text-size-adjust: 100%; }
+/* Scrollbars that always show (a macOS setting, or a mouse) take the theme's
+   colors, and are thin in panels and lists (0264). Only the standard
+   properties: styling ::-webkit-scrollbar would bring back bars that take
+   space for people whose scrollbars float over the page. */
+html { height: 100%; -webkit-text-size-adjust: 100%; scrollbar-color: var(--border-strong) transparent; }
+.sidebar-scroll, .pop-panel, .share-list, .share-body, .jump-list, .suggest, .mention-list, .members-peek-list, .feed-panel-body, .status-steps, .agent-work { scrollbar-width: thin; }
 
 body {
   margin: 0;
@@ -2156,27 +2161,54 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .menu-panel { width: min(360px, calc(100vw - 32px)); }
 .pop-title { margin: 0 0 var(--space-3); font-size: var(--fs-md); overflow-wrap: anywhere; }
 .pop-label { margin: var(--space-4) 0 var(--space-2); color: var(--text-muted); font-size: var(--fs-sm); font-weight: 600; }
-.pop-foot { display: flex; justify-content: flex-end; margin-top: var(--space-4); padding-top: var(--space-3); border-top: var(--border-w) solid var(--border); }
-.share-add { display: flex; gap: var(--space-2); align-items: center; }
+/* The share sheet (0264): a fixed head and foot, and one scroller, the list
+   of who has access. The padding is on the parts, so the list spans the
+   sheet and its scrollbar sits at the edge, never over a button. */
+.share-panel { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.share-head, .share-top, .share-foot { flex: none; padding: var(--space-3) var(--space-4); }
+.share-head { display: flex; align-items: center; border-bottom: var(--border-w) solid var(--border); }
+.share-title { flex: 1 1 0; min-width: 0; margin: 0; overflow: hidden; font-size: var(--fs-md); text-overflow: ellipsis; white-space: nowrap; }
+.share-head > .btn, .share-head > .icon-btn { flex: none; margin-left: var(--space-2); }
+/* "Copied" takes the label's place, so nothing hangs out of the sheet. */
+.share-copy { min-width: 124px; justify-content: center; }
+.share-copy.is-copied > * { visibility: hidden; }
+.share-copy.is-copied::after { top: 0; right: 0; bottom: 0; left: 0; display: flex; align-items: center; justify-content: center; padding: 0; background: none; color: inherit; }
+.share-body { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.share-top { padding-bottom: 0; }
+.share-top:last-child { padding-bottom: var(--space-4); }
+.share-top .pop-label { margin-bottom: var(--space-1); }
+.share-add { display: flex; align-items: center; margin: 0; }
+.share-add > * + .select, .share-add > .btn { margin-left: var(--space-2); }
+.share-add > .sr-only + .select { margin-left: 0; }
 .share-add .input, .share-add .select:not(.select-narrow) { flex: 1 1 0; min-width: 0; }
 .share-add .select-narrow { flex: none; width: auto; }
-.share-more { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-2); }
-.share-list { margin: 0; padding: 0; list-style: none; }
-.share-list > li { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) 0; border-top: var(--border-w) solid var(--border); }
+.share-more { display: flex; flex-wrap: wrap; margin-top: var(--space-2); }
+.share-more > details { flex: none; margin-right: var(--space-4); }
+.share-more > details[open] { flex: 1 1 100%; margin-right: 0; }
+.share-more summary { padding: var(--space-1) 0; color: var(--text-muted); font-size: var(--fs-sm); font-weight: 600; cursor: pointer; }
+.share-more summary:hover { color: var(--text); }
+.share-more .share-add { padding: var(--space-1) 0 var(--space-2); }
+.share-list { flex: 0 1 auto; min-height: 0; margin: 0; padding: 0 var(--space-4) var(--space-2); overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; list-style: none; }
+.share-list > li { display: flex; align-items: center; min-height: 48px; padding: var(--space-1) 0; border-top: var(--border-w) solid var(--border); }
 .share-list > li:first-child { border-top: 0; }
-.share-list form { margin: 0; }
+.share-list form { flex: none; margin: 0 -6px 0 var(--space-1); }
 .share-who { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; }
 .share-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .share-sub { display: block; color: var(--text-muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
-.share-role { flex: none; color: var(--text-muted); font-size: var(--fs-sm); }
-.share-general { display: flex; flex-direction: column; gap: var(--space-1); }
-.share-option { display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-2); border-radius: var(--radius); cursor: pointer; }
-.share-option:hover { background: var(--bg-subtle); }
-.share-option > input { flex: none; margin-top: 3px; accent-color: var(--accent); }
-.share-option > .icon { margin-top: 2px; color: var(--text-muted); }
-.share-option:has(> input:checked) { background: var(--bg-subtle); }
-.share-general > .btn { align-self: flex-start; }
-.share-setting { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-top: var(--space-2); }
+.share-role { flex: none; margin-left: var(--space-2); color: var(--text-muted); font-size: var(--fs-sm); }
+.share-remove:hover { color: var(--danger); }
+.share-foot { border-top: var(--border-w) solid var(--border); }
+.share-foot .pop-label { margin-top: 0; }
+.share-general { margin: 0; }
+.share-option { display: flex; align-items: flex-start; padding: var(--space-1) 0; cursor: pointer; }
+.share-option > input { flex: none; width: 16px; height: 16px; margin: 2px var(--space-2) 0 0; accent-color: var(--accent); }
+.share-setting { display: flex; align-items: center; justify-content: space-between; margin: var(--space-2) 0 0; }
+.share-setting > .check { padding: var(--space-1) 0; }
+/* Too short for a list that scrolls by itself: everything below the head does. */
+@media (max-height: 600px) {
+  .share-body { display: block; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+  .share-list { overflow: visible; }
+}
 .menu-list { margin: 0; padding: 0; list-style: none; }
 .menu-item { display: block; padding: var(--space-2); border-radius: var(--radius); color: var(--text); text-decoration: none; }
 a.menu-item:hover { background: var(--bg-subtle); color: var(--text); }
@@ -2198,8 +2230,19 @@ a.menu-item:hover { background: var(--bg-subtle); color: var(--text); }
   /* The panels take the width of the screen, under the bar. */
   .viewer-pop { position: static; }
   .pop-panel { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 52px); right: 8px; left: 8px; width: auto; }
+  /* Share is a sheet from the bottom, like the room picker. */
+  .pop-panel.share-panel { top: auto; right: 0; bottom: 0; left: 0; padding-bottom: env(safe-area-inset-bottom, 0px); border-width: 0; border-radius: 14px 14px 0 0; }
+  .viewer-pop[data-share][open] > summary::before { background: rgba(0, 0, 0, .35); }
+  .share-head .btn, .share-add .btn, .share-setting .btn, .share-general .btn { min-height: var(--tap); }
+  .share-head .icon-btn, .share-remove { width: var(--tap); height: var(--tap); }
+  .share-head > .icon-btn { margin-right: calc(var(--space-2) * -1); }
   .share-add { flex-wrap: wrap; }
-  .share-add .input { flex: 1 1 100%; }
+  .share-add .input { flex: 1 1 100%; margin-bottom: var(--space-2); }
+  .share-add .input, .share-add .select { min-height: var(--tap); }
+  .share-add .input ~ .select-narrow { flex: 1 1 0; max-width: none; margin-left: 0; }
+  .share-more summary { padding: 14px 0; }
+  .share-option, .share-setting > .check { display: flex; align-items: center; min-height: var(--tap); }
+  .share-option > input, .share-setting input { margin-top: 0; }
 }
 
 /* Cards under a message for the artifacts it links to (0078), like a file
