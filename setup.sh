@@ -5,7 +5,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/Kolonnade/Agora/main/setup.sh | bash
 #
-# It gets the code, builds it, makes the database, the settings and a service
+# It downloads the latest release, makes the database, the settings and a service
 # that starts by itself, turns on HTTPS, and ends with the link that creates
 # the first account. It works on Ubuntu, Debian, Raspberry Pi OS and macOS, and
 # can be run again after a problem: it carries on where it stopped.
@@ -17,7 +17,7 @@ set -Eeuo pipefail
 usage() {
     cat <<'USAGE'
 usage: setup.sh [--address HOST] [--https tailscale|photon|none] [--yes]
-                [--version VERSION]
+                [--version VERSION] [--build] [--package FILE]
 
   --address HOST   the name people open Agora at, such as agora.example.com
   --https HOW      tailscale: only your Tailscale network can reach it
@@ -26,19 +26,25 @@ usage: setup.sh [--address HOST] [--https tailscale|photon|none] [--yes]
   --yes            don't ask; needs --https, and --address unless it is tailscale
   --version V      this version, such as v1.0.0, or main for the newest code;
                    otherwise the latest release
+  --build          build it here from the code, instead of downloading it ready
+                   made; takes minutes, and installs Go
+  --package FILE   install this package, made with scripts/package.sh on
+                   another computer
 
 Without options it asks. On a computer that has Agora it updates it, keeps a
 copy of the database first, and goes back if the new version doesn't start.
 USAGE
 }
 
-ADDRESS="" HTTPS="" YES=0 WANT=""
+ADDRESS="" HTTPS="" YES=0 WANT="" BUILD=0 PACKAGE=""
 while (($#)); do
     case "$1" in
         --address) ADDRESS="${2:?--address needs a name}"; shift ;;
         --https) HTTPS="${2:?--https needs tailscale, photon or none}"; shift ;;
         --yes) YES=1 ;;
         --version) WANT="${2:?--version needs a version, such as v1.0.0}"; shift ;;
+        --build) BUILD=1 ;;
+        --package) PACKAGE="${2:?--package needs a file}"; shift ;;
         -h | --help) usage; exit 0 ;;
         *) usage >&2; exit 2 ;;
     esac
@@ -46,7 +52,11 @@ while (($#)); do
 done
 case "$HTTPS" in "" | tailscale | photon | none) ;; *) usage >&2; exit 2 ;; esac
 
+[ -z "$PACKAGE" ] || [ -f "$PACKAGE" ] || { echo "there is no file $PACKAGE" >&2; exit 2; }
+[ -z "$PACKAGE" ] || [ "$BUILD$WANT" = 0 ] || { echo "--package goes without --build and --version" >&2; exit 2; }
+
 REPO=https://github.com/Kolonnade/Agora.git
+RELEASES="${AGORA_RELEASES:-https://github.com/Kolonnade/Agora/releases}" # elsewhere for a test
 GUIDE=https://kolonnade.sstools.co/agora/self-host/
 UPGRADING=https://github.com/Kolonnade/Agora/blob/main/docs/upgrading.md
 PHOTON_VERSION=0.1.0
@@ -55,7 +65,9 @@ if [ -t 1 ]; then B=$'\033[1m' N=$'\033[0m'; else B="" N=""; fi
 step() { printf '\n%s==> %s%s\n' "$B" "$*" "$N"; }
 say() { printf '%s\n' "$*"; }
 die() { printf '\n%sSetup stopped:%s %s\n' "$B" "$N" "$*" >&2; exit 1; }
-OLD=""
+OLD="" V="" OUT="" WORK=""
+cleanup() { rm -rf "${LOG:-}" ${WORK:+"$WORK"}; }
+trap cleanup EXIT
 trap 'printf "\nSetup stopped at line %s. You can run it again: it carries on where it stopped.\n" "$LINENO" >&2' ERR
 
 # Piped from curl, stdin is this script, so questions go to the terminal.
@@ -481,17 +493,24 @@ work; the reason is above. That PostgreSQL may let in every program on this
 Mac, agents too, without a password. Run this setup again to try again."
             say "$NOTE"
         fi
-        trap - EXIT
+        trap cleanup EXIT
     fi
 }
 note() { [ -z "$NOTE" ] || printf '\n%s\n' "$NOTE"; }
 
 # ---- the steps ---------------------------------------------------------------
 
+# tools_of adds what building needs to these packages, when Agora is built here.
+tools_of() {
+    echo "$@"
+    ((BUILD)) || return 0
+    if [ "$OS" = linux ]; then echo git golang-go; else echo git go; fi
+}
+
 packages() {
     if [ "$OS" = linux ]; then
         local need=()
-        for p in git golang-go postgresql curl openssl; do
+        for p in $(tools_of postgresql curl openssl); do
             dpkg-query -W -f '${Status}' $p 2>/dev/null | grep 'ok installed' >/dev/null || need+=("$p")
         done
         ((${#need[@]})) || return 0
@@ -500,7 +519,7 @@ packages() {
         apt_get install -y -q "${need[@]}"
     else
         local need=()
-        for p in git go postgresql@16; do brew list --versions $p >/dev/null 2>&1 || need+=("$p"); done
+        for p in $(tools_of postgresql@16); do brew list --versions $p >/dev/null 2>&1 || need+=("$p"); done
         if ((${#need[@]})); then
             step "Installing ${need[*]}"
             quietly brew install "${need[@]}"
@@ -514,14 +533,77 @@ packages() {
     fi
 }
 
+# own_checkout says whether this script runs from a checkout, and sets SRC.
+own_checkout() {
+    local here
+    here=$(cd "$(dirname "${BASH_SOURCE[0]:-.}")" 2>/dev/null && pwd || true)
+    [ -f "${BASH_SOURCE[0]:-}" ] && [ -f "$here/cmd/agora/main.go" ] && SRC="$here"
+}
+
+# find_release decides what to install, before anything is installed: a
+# package that was given, a release's ready-made one, or else code to build.
+find_release() {
+    if [ -n "$PACKAGE" ]; then
+        unpack "$PACKAGE"
+        return
+    fi
+    ! own_checkout || BUILD=1
+    case "$WANT" in "" | v[0-9]*) ;; *) BUILD=1 ;; esac
+    ((!BUILD)) || return 0
+    local arch file sums sum
+    case "$(uname -m)" in aarch64 | arm64) arch=arm64 ;; x86_64 | amd64) arch=amd64 ;; *) BUILD=1; return 0 ;; esac
+    # A 32-bit system can run on a 64-bit processor.
+    [ "$(getconf LONG_BIT)" = 64 ] || { BUILD=1; return 0; }
+    V="$WANT"
+    if [ -z "$V" ]; then
+        V=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$RELEASES/latest" || true)
+        V="${V##*/}"
+    fi
+    case "$V" in v[0-9]*) ;; *) BUILD=1; return 0 ;; esac
+    if [ -z "$WANT" ] && [ "$OLD" != "$V" ] && later "$OLD" "$V"; then
+        say "This Agora, $OLD, is newer than the latest release, $V: nothing to update"
+        V="$OLD"
+        return 0
+    fi
+    if [ "$OLD" = "$V" ] && healthy "$V" 2; then return 0; fi
+    file="agora-$(uname -s | tr A-Z a-z)-$arch.tar.gz"
+    WORK=$(mktemp -d)
+    if ! sums=$(curl -fsSL "$RELEASES/download/$V/SHA256SUMS" 2>/dev/null) || ! sum=$(printf '%s\n' "$sums" | awk -v f="$file" '$2 == f {print $1}') || [ -z "$sum" ]; then
+        say "There is no ready-made package of Agora $V for this computer, so it is built here."
+        BUILD=1
+        return 0
+    fi
+    step "Downloading Agora $V"
+    curl -fL --retry 3 --progress-bar -o "$WORK/$file" "$RELEASES/download/$V/$file" || die "the download failed; run this again"
+    [ "$(sha256 "$WORK/$file")" = "$sum" ] || die "the download doesn't match its checksum, so it isn't installed. Run this again"
+    unpack "$WORK/$file"
+}
+sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | awk '{print $1}'; }
+
+# unpack puts a package in a folder of its own and reads its version.
+unpack() {
+    [ -n "$WORK" ] || WORK=$(mktemp -d)
+    OUT="$WORK/out"
+    mkdir "$OUT"
+    tar -xzf "$1" -C "$OUT" || die "$1 isn't a package of Agora"
+    V=$(cat "$OUT/VERSION" 2>/dev/null || true)
+    # It becomes the name of a folder.
+    case "$V" in "" | .* | *[!A-Za-z0-9.+_-]*) die "$1 isn't a package of Agora" ;; esac
+    [ -f "$OUT/agora" ] && [ -f "$OUT/agora.service" ] && [ -d "$OUT/kolo" ] || die "$1 isn't a package of Agora"
+    [ "$("$OUT/agora" version 2>/dev/null)" = "agora $V" ] || die "this package isn't for this computer ($(uname -sm))"
+    rm "$OUT/VERSION"
+}
+
+# later says whether version $1, such as v1.0.1-3-gabc1234, comes after $2.
+later() {
+    case "$1" in v[0-9]*) ;; *) return 1 ;; esac
+    [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]
+}
+
 # get_code finds the checkout this script is in, or keeps one in ~/Agora, at
 # the latest release or the version that was asked for.
 get_code() {
-    local here
-    here=$(cd "$(dirname "${BASH_SOURCE[0]:-.}")" 2>/dev/null && pwd || true)
-    if [ -f "${BASH_SOURCE[0]:-}" ] && [ -f "$here/cmd/agora/main.go" ]; then
-        SRC="$here"
-    else
+    if ! own_checkout; then
         SRC="$HOME/Agora"
         step "Getting Agora's code, in ~/Agora"
         if [ -d "$SRC/.git" ]; then
@@ -558,6 +640,7 @@ newer_than() {
 build() {
     step "Building Agora $V (a few minutes the first time)"
     local flags="-X github.com/Kolonnade/Agora/internal/server.Version=$V" out="$SRC/build/out" t
+    OUT="$out"
     rm -rf "$out"
     cd "$SRC"
     export CGO_ENABLED=0 GOWORK=off
@@ -568,6 +651,7 @@ build() {
         say "  kolo for $t"
         quietly env GOOS=${t%/*} GOARCH=${t#*/} go build -trimpath -ldflags "$flags" -o "$out/kolo/kolo-${t%/*}-${t#*/}" ./cmd/kolo
     done
+    [ "$OS" != linux ] || cp deploy/agora.service "$out/"
     cd /
 }
 
@@ -578,12 +662,12 @@ put_release() {
     as_root rm -rf "$dir.new"
     if [ "$OS" = linux ]; then
         as_root install -d -m 0755 "$ROOT" "$ROOT/releases" "$dir.new"
-        as_root cp -r "$SRC/build/out/." "$dir.new/"
+        as_root cp -r "$OUT/." "$dir.new/"
         as_root chown -R root:root "$dir.new"
         as_root chmod -R a+rX "$dir.new"
     else
         mkdir -p "$dir.new" "$FILES"
-        cp -R "$SRC/build/out/." "$dir.new/"
+        cp -R "$OUT/." "$dir.new/"
     fi
     as_root rm -rf "$dir"
     as_root mv "$dir.new" "$dir"
@@ -659,7 +743,8 @@ mac_service() { # mac_service label log program args...
 
 start() {
     if [ "$OS" = linux ]; then
-        as_root cp "$SRC/deploy/agora.service" /etc/systemd/system/agora.service
+        # A release from before 0265 has no service file; it runs with the one here.
+        [ ! -f "$ROOT/current/agora.service" ] || as_root cp "$ROOT/current/agora.service" /etc/systemd/system/agora.service
         as_root systemctl daemon-reload
         as_root systemctl enable -q agora
         as_root systemctl restart agora
@@ -810,15 +895,20 @@ if installed; then
     PORT=$(setting PORT) PORT="${PORT:-8090}"
     say "${B}Updating Agora at https://$ADDRESS${N}"
     OLD=$(basename "$(readlink "$ROOT/current" 2>/dev/null || true)")
+    find_release
     packages
     [ "$OS" = linux ] || mac_database
-    get_code
+    ((!BUILD)) || get_code
     if [ "$OLD" = "$V" ] && healthy "$V" 2; then
         step "Agora $V is the newest version, and it is running"
         note
         exit 0
     fi
-    build
+    ((!BUILD)) || build
+    [ -n "$OUT" ] || {
+        show_log >&2
+        die "Agora $V is installed but isn't running; its log is above. To put a release in its place, run this with --version and that release"
+    }
     put_release
     if [ -n "$OLD" ]; then
         step "Saving a copy of the database"
@@ -853,10 +943,10 @@ if installed; then
 fi
 
 say "${B}Setting up Agora on this computer${N}"
-say "It installs PostgreSQL and Go, builds Agora, and runs it as a service. It takes"
-say "about 5 minutes on a Raspberry Pi 5, and about 2 GB of disk."
+say "It installs PostgreSQL, downloads Agora, and runs it as a service. It takes a"
+say "minute or two, and about 1 GB of disk."
 say ""
-[ "$(df -Pk "$HOME" | awk 'NR==2 {print $4}')" -gt 3000000 ] || die "there is less than 3 GB free here"
+[ "$(df -Pk "$HOME" | awk 'NR==2 {print $4}')" -gt 1500000 ] || die "there is less than 1.5 GB free here"
 choose_address
 say ""
 say "Agora's address will be ${B}https://$ADDRESS${N}"
@@ -865,9 +955,12 @@ case "$REPLY" in [Nn]*) exit 0 ;; esac
 if [ -n "$SUDO" ]; then
     if ((TTY)); then sudo true </dev/tty; else sudo -n true 2>/dev/null; fi || die "this needs sudo, and it asks for a password; run it in a terminal"
 fi
+find_release
 packages
-get_code
-build
+if ((BUILD)); then
+    get_code
+    build
+fi
 put_release
 step "Making the database and settings"
 database

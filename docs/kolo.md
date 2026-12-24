@@ -889,6 +889,7 @@ On Linux, `--print-systemd` prints a systemd user unit, `kolo-runner.service`. `
 | `--broker` | off | Run the commands you allow outside the sandbox for your own agents (MCP tools `list_authorized`, `run_authorized`). See [broker.md](broker.md). |
 | `--broker-command JSON` | | A command the broker may run, e.g. `{"name":"aws_whoami","argv":["aws","sts","get-caller-identity"]}` (repeatable) |
 | `--broker-max-calls` | 30 | Most broker calls in one run |
+| `--schedules` | on | Install your agents' schedules as jobs of this computer (0126). Start a second runner on the same computer, for another Agora, with `--schedules=false`: it would remove the first one's jobs (0267). |
 | `--live-runtimes` | off | Keep a coder's queue session and a reviewer's review session in a long-lived CLI process per agent and room, with each run a turn of it (see [Live runtimes](#live-runtimes-0173-0181-0179-0180-0187)). Off: every run starts its CLI and lets it exit, as before. |
 | `--live-idle` | 15m | With `--live-runtimes`: stop a live process after this long without a turn (its session is resumed by the next run) |
 | `--warm-cap` | 12 | With `--live-runtimes`: most live processes kept at once; past it the least recently used idle one is stopped |
