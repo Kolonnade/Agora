@@ -651,7 +651,7 @@ build() {
         say "  kolo for $t"
         quietly env GOOS=${t%/*} GOARCH=${t#*/} go build -trimpath -ldflags "$flags" -o "$out/kolo/kolo-${t%/*}-${t#*/}" ./cmd/kolo
     done
-    cp deploy/agora.service "$out/"
+    [ "$OS" != linux ] || cp deploy/agora.service "$out/"
     cd /
 }
 

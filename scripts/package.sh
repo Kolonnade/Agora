@@ -7,8 +7,8 @@
 #
 # Without arguments: linux/arm64, linux/amd64, darwin/arm64 and darwin/amd64.
 # Each package, build/packages/<version>/agora-<os>-<arch>.tar.gz, holds the
-# server and its Linux service, kolo for every computer that runs agents, and VERSION. SHA256SUMS is
-# beside them.
+# server and its Linux service, kolo for every computer that runs agents, and
+# VERSION. SHA256SUMS is beside them.
 #
 # For a release, attach all of these files to the GitHub release: setup.sh
 # downloads them. To put unreleased code on another computer, copy the package

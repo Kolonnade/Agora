@@ -74,6 +74,7 @@ X
 #!/bin/bash
 psql() { "$T/brew/opt/postgresql@16/bin/psql" -X "$@"; }
 case "$1" in
+    version) echo "agora $(cat "$T/version")" ;;
     setup-link)
         set -a; . "$HOME/agora-server/agora.env"; set +a
         psql -d "$DATABASE_URL" -Atc 'SELECT 1' >/dev/null && echo "  https://agora.example.com/setup/x"
@@ -240,6 +241,18 @@ stayed() { # the state after a move that failed
 run() { RC=0; { setup "$@" || RC=$?; } 2>/dev/null; }
 
 # ---- the cases -----------------------------------------------------------------
+
+new_case p "a new install from a package"
+mkdir -p "$T/pack/kolo"
+cp "$T/agora" "$T/pack/agora"
+echo unit >"$T/pack/agora.service"
+echo v2.0.0 >"$T/pack/VERSION"
+tar -czf "$T/agora.tar.gz" -C "$T/pack" .
+rm "$T/bin/go" "$T/bin/git"
+RC=0; setup --yes --https none --address agora.example.com --package "$T/agora.tar.gz" || RC=$?
+check "setup succeeded, without Go and git" is "$RC" 0
+check "Agora runs, version v2.0.0" is "$(cat "$T/healthy")" v2.0.0
+check_not "neither was installed" grep -E 'install.*(go|git)' "$T/brew.log"
 
 new_case a "A new install"
 run --yes --https none --address agora.example.com
