@@ -153,7 +153,7 @@ EOF
 "$WORK/agora" vapid-keys >> "$WORK/env"
 ( set -a; . "$WORK/env"; set +a; exec "$WORK/agora" serve ) > "$WORK/agora.log" 2>&1 &
 echo $! > "$WORK/agora.pid"
-for _ in $(seq 1 100); do curl -fs "$BASE/healthz" >/dev/null 2>&1 && break; sleep 0.1; done
+for _ in $(seq 1 600); do curl -fs "$BASE/healthz" >/dev/null 2>&1 && break; sleep 0.1; done
 curl -fs "$BASE/healthz" >/dev/null || { tail -20 "$WORK/agora.log" >&2; fail "Agora did not start"; }
 
 say "Seeding a mock account and rooms"
@@ -193,7 +193,8 @@ STORAGE_DIR=$WORK/storage-nm
 EOF
 ( set -a; . "$WORK/env-nm"; set +a; exec "$WORK/agora" serve ) > "$WORK/agora-nm.log" 2>&1 &
 NM_PID=$!
-for _ in $(seq 1 100); do curl -fs "http://localhost:$NM_PORT/healthz" >/dev/null 2>&1 && break; sleep 0.1; done
+for _ in $(seq 1 600); do curl -fs "http://localhost:$NM_PORT/healthz" >/dev/null 2>&1 && break; sleep 0.1; done
+curl -fs "http://localhost:$NM_PORT/healthz" >/dev/null || { tail -20 "$WORK/agora-nm.log" >&2; fail "Agora without email did not start"; }
 if env -u DATABASE_URL node "$ROOT/scripts/ui/nomail.mjs" "$CHROME_BIN" "http://localhost:$NM_PORT" "$WORK/agora" "$WORK/env-nm" "$OUT/nomail"; then
     RESULTS+=("without email passed")
 else
