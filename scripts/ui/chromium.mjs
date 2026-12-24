@@ -60,7 +60,7 @@ const W = 390, H = 844, KEYBOARD = 336; // iPhone 15-sized window and keyboard
 const port = 9300 + Math.floor(Math.random() * 600);
 const profile = mkdtempSync(join(tmpdir(), 'agora-ui-'));
 // The fake microphone (a tone) lets the voice message test record (0120).
-const chrome = spawn(CHROME, ['--headless', '--disable-gpu', '--disable-features=OverlayScrollbar', `--remote-debugging-port=${port}`,
+const chrome = spawn(CHROME, ['--headless', '--use-mock-keychain', '--password-store=basic', '--disable-gpu', '--disable-features=OverlayScrollbar', `--remote-debugging-port=${port}`,
   '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream',
   `--user-data-dir=${profile}`, '--window-size=1280,800', 'about:blank'], { stdio: 'ignore' });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
