@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -344,10 +345,11 @@ echo '{"type":"result","is_error":false,"result":"it is `+fakeKey+` .","session_
 	if seen < 3 || !steps {
 		t.Errorf("%d redacted requests, the step was sent: %v", seen, steps)
 	}
-	f := filepath.Join(t.TempDir(), "notes.txt")
-	os.WriteFile(f, []byte("key "+fakeKey+"\n"), 0o600)
-	up, kinds, err := redactFile(f, t.TempDir(), "r")
-	if b, _ := os.ReadFile(up); err != nil || !slices.Equal(kinds, []string{"Agora key"}) || strings.Contains(string(b), fakeKey) {
+	up, _, kinds, err := redactedBody(strings.NewReader("key "+fakeKey+"\n"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := io.ReadAll(up); err != nil || !slices.Equal(kinds, []string{"Agora key"}) || strings.Contains(string(b), fakeKey) {
 		t.Errorf("file: %v %v %s", kinds, err, b)
 	}
 	if got := (&brokerRun{}).redact("x " + fakeKey); strings.Contains(got, fakeKey) {

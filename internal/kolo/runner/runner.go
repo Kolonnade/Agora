@@ -1486,9 +1486,18 @@ func short(id string) string {
 // Output is what a run produced.
 type Output struct {
 	Text  string
-	Files []string // files to attach
-	// Outbox files are moved to outbox/sent after upload.
-	Outbox map[string]bool
+	Files []outFile // files to attach
+
+	dirs []*os.Root // the folders Files are in, open until close
+}
+
+// close closes the folders of the output's files.
+func (o *Output) close() {
+	if o != nil {
+		for _, d := range o.dirs {
+			d.Close()
+		}
+	}
 }
 
 var unsafeRE = strings.NewReplacer("/", "_", "\\", "_", "..", "_", "\x00", "")
@@ -1561,11 +1570,17 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		work = filepath.Join(w, filepath.Base(work))
 	}
 	outbox := filepath.Join(work, "outbox")
-	if err := os.MkdirAll(outbox, 0o700); err != nil {
+	if err := os.MkdirAll(work, 0o700); err != nil {
 		return nil, err
 	}
-	for _, d := range []string{filepath.Dir(work), work, outbox} {
+	for _, d := range []string{filepath.Dir(work), work} {
 		_ = os.Chmod(d, 0o700)
+	}
+	if ob, err := openOutbox(outbox); err != nil {
+		return nil, fmt.Errorf("the outbox: %w", err)
+	} else {
+		_ = ob.Chmod(".", 0o700)
+		ob.Close()
 	}
 	stateDir := filepath.Join(r.Dir, ".runs", safeName(run.ID, "run"))
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
@@ -1701,7 +1716,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		run.kept, run.taskFiles = files.Existing(), true
 	}
 	defer files.Close()
-	run.filesDir = files.Dir
+	run.filesDir, run.filesRoot = files.Dir, files.root
 	run.fetched = files.Prefetch(ctx, run.Trigger.Attachments, func(f string, a ...any) {
 		r.logf("run %s: "+f, append([]any{short(run.ID)}, a...)...)
 	})
@@ -1951,24 +1966,27 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 			r.logf("run %s: saving session: %v", short(run.ID), err)
 		}
 	}
-	out := &Output{Text: res.Text, Outbox: map[string]bool{}}
-	for _, f := range outboxFiles(outbox) {
-		out.Files = append(out.Files, f)
-		out.Outbox[f] = true
+	out := &Output{Text: res.Text}
+	if ob, err := openOutbox(outbox); err != nil {
+		r.logf("run %s: the outbox: %v", short(run.ID), err)
+	} else {
+		out.dirs = append(out.dirs, ob)
+		for _, n := range listFiles(ob, time.Time{}) {
+			out.Files = append(out.Files, outFile{dir: ob, name: n, outbox: true})
+		}
 	}
 	// Codex keeps its own copy of every generated image. Attach those only
 	// when the agent did not curate an outbox, and never the same bytes twice.
 	if rt == cli.Codex && res.SessionID != "" && len(out.Files) == 0 {
-		seen := map[[32]byte]bool{}
-		// The mirror's generated_images links to the user's, or is the
-		// mirror's own when the user's CODEX_HOME has none.
-		for _, f := range newFiles(filepath.Join(codexEnvHome, "generated_images", safeName(res.SessionID, "x")), start) {
-			b, err := os.ReadFile(f)
-			if err != nil {
-				continue
-			}
-			h := sha256.Sum256(b)
-			if !seen[h] {
+		if d, err := codexImages(codexhome.Mirror{Real: codexHome, Dir: codexEnvHome}, safeName(res.SessionID, "x")); err == nil {
+			out.dirs = append(out.dirs, d)
+			seen := map[[32]byte]bool{}
+			for _, n := range listFiles(d, start) {
+				f := outFile{dir: d, name: n}
+				h, err := f.hash()
+				if err != nil || seen[h] {
+					continue
+				}
 				seen[h] = true
 				out.Files = append(out.Files, f)
 			}
@@ -2006,45 +2024,6 @@ func lastLines(s string, n int) string {
 }
 
 const maxAttachments = 20
-
-// outboxFiles lists the regular, non-hidden files at the top of the outbox.
-func outboxFiles(dir string) []string {
-	ents, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
-	var out []string
-	for _, e := range ents {
-		if strings.HasPrefix(e.Name(), ".") || !e.Type().IsRegular() {
-			continue
-		}
-		if fi, err := e.Info(); err != nil || fi.Size() == 0 {
-			continue
-		}
-		out = append(out, filepath.Join(dir, e.Name()))
-	}
-	return out
-}
-
-// newFiles lists regular files in dir changed since t.
-func newFiles(dir string, since time.Time) []string {
-	ents, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
-	var out []string
-	for _, e := range ents {
-		if !e.Type().IsRegular() || strings.HasPrefix(e.Name(), ".") {
-			continue
-		}
-		fi, err := e.Info()
-		if err != nil || fi.Size() == 0 || fi.ModTime().Before(since.Add(-time.Second)) {
-			continue
-		}
-		out = append(out, filepath.Join(dir, e.Name()))
-	}
-	return out
-}
 
 // tail keeps the last n bytes written.
 type tail struct {
@@ -2175,6 +2154,7 @@ func (t touchWriter) Write(p []byte) (int, error) {
 func (r *Runner) deliver(ctx context.Context, run *Run, tag string, out *Output, runErr error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
+	defer out.close()
 	rc := client.New(r.Client.BaseURL, run.Token)
 	rc.HTTP = r.Client.HTTP
 	room := run.roomRef()
@@ -2249,18 +2229,18 @@ func (r *Runner) deliver(ctx context.Context, run *Run, tag string, out *Output,
 		r.logf("%s: redacted %s from the reply", tag, strings.Join(kinds, ", "))
 	}
 	var ids []string
-	var uploaded []string
+	var uploaded []outFile
 	var notes []string
-	var blocked []string
+	var blocked []outFile
 	n := 0
 	var denied confine.Globs
 	if run.ws != nil {
 		denied = basenamePatterns(run.ws.Deny)
 	}
 	for _, f := range out.Files {
-		if BlockedFile(f) || denied.Match("/"+filepath.Base(f)) {
-			r.logf("%s: not uploading %s: the name looks like a secrets file", tag, filepath.Base(f))
-			notes = append(notes, fmt.Sprintf("(not attached: %s looks like a secrets file)", filepath.Base(f)))
+		if BlockedFile(f.name) || denied.Match("/"+f.name) {
+			r.logf("%s: not uploading %s: the name looks like a secrets file", tag, f.name)
+			notes = append(notes, fmt.Sprintf("(not attached: %s looks like a secrets file)", f.name))
 			blocked = append(blocked, f)
 			continue
 		}
@@ -2269,22 +2249,13 @@ func (r *Runner) deliver(ctx context.Context, run *Run, tag string, out *Output,
 			break
 		}
 		n++
-		src, kinds, err := redactFile(f, r.Dir, run.ID)
-		if err != nil {
-			r.logf("%s: checking %s: %v", tag, filepath.Base(f), err)
-			notes = append(notes, fmt.Sprintf("(could not attach %s)", filepath.Base(f)))
-			continue
-		}
-		if len(kinds) > 0 {
-			r.logf("%s: redacted %s from %s before uploading", tag, strings.Join(kinds, ", "), filepath.Base(f))
-		}
-		as, _, err := rc.Upload(ctx, room, src, filepath.Base(f), "")
-		if src != f {
-			os.RemoveAll(filepath.Dir(src))
+		as, kinds, err := uploadOut(ctx, rc, room, f)
+		if len(kinds) > 0 && err == nil {
+			r.logf("%s: redacted %s from %s before uploading", tag, strings.Join(kinds, ", "), f.name)
 		}
 		if err != nil {
-			r.logf("%s: uploading %s: %v", tag, filepath.Base(f), err)
-			notes = append(notes, fmt.Sprintf("(could not attach %s: %s)", filepath.Base(f), truncate(err.Error(), 200)))
+			r.logf("%s: uploading %s: %v", tag, f.name, err)
+			notes = append(notes, fmt.Sprintf("(could not attach %s: %s)", f.name, truncate(err.Error(), 200)))
 			continue
 		}
 		ids = append(ids, as.ID)
@@ -2313,8 +2284,9 @@ func (r *Runner) deliver(ctx context.Context, run *Run, tag string, out *Output,
 		fail(fmt.Errorf("posting the reply: %w", err))
 		return
 	}
-	moveSent(uploaded, out.Outbox)
-	moveAside(blocked, out.Outbox, "blocked")
+	// Uploaded files go to outbox/sent, so they are not attached again.
+	moveAside(uploaded, "sent")
+	moveAside(blocked, "blocked")
 	r.logf("%s: replied (%d attachments)", tag, len(ids))
 	finish("done", "", id)
 }
@@ -2362,59 +2334,6 @@ func (r *Runner) postedDuring(ctx context.Context, rc *client.Client, run *Run) 
 		}
 	}
 	return last.ID
-}
-
-// moveSent moves uploaded outbox files into outbox/sent, so they are not
-// attached again.
-func moveSent(files []string, outbox map[string]bool) { moveAside(files, outbox, "sent") }
-
-// moveAside moves outbox files into outbox/<sub>.
-func moveAside(files []string, outbox map[string]bool, sub string) {
-	for _, f := range files {
-		if !outbox[f] {
-			continue
-		}
-		sent := filepath.Join(filepath.Dir(f), sub)
-		if os.MkdirAll(sent, 0o700) != nil {
-			continue
-		}
-		dst := filepath.Join(sent, filepath.Base(f))
-		if _, err := os.Stat(dst); err == nil {
-			ext := filepath.Ext(f)
-			dst = filepath.Join(sent, strings.TrimSuffix(filepath.Base(f), ext)+"-"+time.Now().UTC().Format("20060102-150405")+ext)
-		}
-		_ = os.Rename(f, dst)
-	}
-}
-
-// maxRedactSize bounds the files scanned for secrets; larger text files are
-// scanned up to this size and refused if a secret shows up.
-const maxRedactSize = 16 << 20
-
-// redactFile scans a text file for secrets. It returns the path to upload:
-// f itself when it is clean or not text, else a redacted copy under the
-// runner's directory (the caller removes it).
-func redactFile(f, dir, runID string) (string, []string, error) {
-	b, err := os.ReadFile(f)
-	if err != nil {
-		return "", nil, err
-	}
-	if len(b) > maxRedactSize || !looksText(b) {
-		return f, nil, nil
-	}
-	clean, kinds := Redact(string(b))
-	if len(kinds) == 0 {
-		return f, nil, nil
-	}
-	tmpDir := filepath.Join(dir, ".runs", safeName(runID, "run")+"-redacted")
-	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
-		return "", nil, err
-	}
-	out := filepath.Join(tmpDir, filepath.Base(f))
-	if err := os.WriteFile(out, []byte(clean), 0o600); err != nil {
-		return "", nil, err
-	}
-	return out, kinds, nil
 }
 
 // looksText reports whether b starts as UTF-8 text without NUL bytes.

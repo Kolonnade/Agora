@@ -42,10 +42,10 @@ const vmShellDirName = ".kolo-shell"
 var vmZshFiles = []string{".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout"}
 
 // writeVMShell writes the wrappers for the gateway folder bin into
-// bin/.kolo-shell and returns that folder.
-func writeVMShell(bin string) (string, error) {
+// bin/.kolo-shell and returns that folder. root is bin, opened.
+func writeVMShell(root *os.Root, bin string) (string, error) {
 	dir := filepath.Join(bin, vmShellDirName)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := root.MkdirAll(vmShellDirName, 0o700); err != nil {
 		return "", err
 	}
 	q := shQuote(bin)
@@ -71,7 +71,7 @@ func writeVMShell(bin string) (string, error) {
 		fmt.Fprintf(&b, "_kolo_gate=%s\n", q)
 		b.WriteString("path=(\"$_kolo_gate\" ${path:#${(b)_kolo_gate}})\n")
 		b.WriteString("export PATH\n")
-		if err := os.WriteFile(filepath.Join(dir, f), []byte(b.String()), 0o600); err != nil {
+		if err := root.WriteFile(filepath.Join(vmShellDirName, f), []byte(b.String()), 0o600); err != nil {
 			return "", err
 		}
 	}
@@ -83,7 +83,7 @@ func writeVMShell(bin string) (string, error) {
 		"_kolo_p=\"${_kolo_p#:}\"; _kolo_p=\"${_kolo_p%:}\"\n" +
 		"PATH=\"$_kolo_gate${_kolo_p:+:$_kolo_p}\"; export PATH\n" +
 		"unset _kolo_p _kolo_gate\n"
-	if err := os.WriteFile(filepath.Join(dir, "bash_env"), []byte(bash), 0o600); err != nil {
+	if err := root.WriteFile(filepath.Join(vmShellDirName, "bash_env"), []byte(bash), 0o600); err != nil {
 		return "", err
 	}
 	return dir, nil

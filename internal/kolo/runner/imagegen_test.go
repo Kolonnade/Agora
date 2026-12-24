@@ -125,7 +125,12 @@ func newImageSetup(t *testing.T, answer func(w http.ResponseWriter, n int), noKe
 	s.run = sampleRun()
 	s.run.Agent.ImageModel = "openrouter/google/gemini-3.1-flash-image-preview"
 	s.run.ws = &Workspace{Dir: s.outbox, Scratch: s.outbox, Outbox: s.outbox}
-	s.run.filesDir = s.files
+	root, err := os.OpenRoot(s.files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { root.Close() })
+	s.run.filesDir, s.run.filesRoot = s.files, root
 	return s
 }
 
@@ -294,7 +299,12 @@ func TestGenerateImageToRoom(t *testing.T) {
 	if isErr {
 		t.Fatal(out)
 	}
-	if got := outboxFiles(s.outbox); len(got) != 0 {
+	ob, err := openOutbox(s.outbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ob.Close()
+	if got := listFiles(ob, time.Time{}); len(got) != 0 {
 		t.Errorf("attachable %v", got)
 	}
 	if _, err := os.Stat(filepath.Join(s.outbox, "sent", "solo.png")); err != nil {

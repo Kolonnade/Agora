@@ -372,13 +372,20 @@ func (c *Client) Upload(ctx context.Context, room, path, filename, contentType s
 	if !st.Mode().IsRegular() {
 		return nil, nil, fmt.Errorf("%s is not a regular file", path)
 	}
-	if st.Size() == 0 {
-		return nil, nil, fmt.Errorf("%s is empty; Agora does not store empty files", path)
-	}
 	if filename == "" {
 		filename = filepath.Base(path)
 	}
+	return c.UploadFrom(ctx, room, f, st.Size(), filename, contentType)
+}
+
+// UploadFrom is Upload for an open file (or bytes) of the given size, for a
+// caller that checked it and must send exactly what it checked.
+func (c *Client) UploadFrom(ctx context.Context, room string, f io.ReadSeeker, size int64, filename, contentType string) (*Asset, json.RawMessage, error) {
+	if size == 0 {
+		return nil, nil, fmt.Errorf("%s is empty; Agora does not store empty files", filename)
+	}
 	if contentType == "" {
+		var err error
 		contentType, err = DetectFile(f, filename)
 		if err != nil {
 			return nil, nil, err
@@ -390,7 +397,7 @@ func (c *Client) Upload(ctx context.Context, room, path, filename, contentType s
 		Asset Asset `json:"asset"`
 	}
 	if _, err := c.JSON(ctx, "POST", "/api/v1/rooms/"+Esc(room)+"/assets", map[string]any{
-		"filename": filename, "content_type": contentType, "size": st.Size(),
+		"filename": filename, "content_type": contentType, "size": size,
 	}, &started); err != nil {
 		return nil, nil, err
 	}
@@ -400,7 +407,7 @@ func (c *Client) Upload(ctx context.Context, room, path, filename, contentType s
 	if started.Asset.ContentType != "" {
 		contentType = started.Asset.ContentType
 	}
-	resp, err := c.Request(ctx, "PUT", "/api/v1/assets/"+Esc(started.Asset.ID)+"/content", f, st.Size(), http.Header{"Content-Type": {contentType}})
+	resp, err := c.Request(ctx, "PUT", "/api/v1/assets/"+Esc(started.Asset.ID)+"/content", f, size, http.Header{"Content-Type": {contentType}})
 	if err != nil {
 		return nil, nil, err
 	}

@@ -5,6 +5,7 @@
 package runner
 
 import (
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -151,6 +152,7 @@ type Run struct {
 	tasksDir    string            // where the room's team's tasks are mirrored ("" for none)
 	seen        map[string]bool   // messages the resumed CLI session already has (nil: use lastSeq)
 	filesDir    string            // the run's files folder ("" for none)
+	filesRoot   *os.Root          // filesDir, opened when it was made (0256)
 	kept        []KeptFile        // what a task's folder held when the run started (0053)
 	taskFiles   bool              // filesDir is the task's folder, kept between its runs (0053)
 	taskFolder  string            // the task's folder (task-<id8>), checked once the run is finished (0053)

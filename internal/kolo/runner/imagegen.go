@@ -236,11 +236,8 @@ func (r *Runner) generateImage(ctx context.Context, run *Run, in generateImageIn
 	if run.ws != nil {
 		outbox = run.ws.Outbox
 	}
-	dir := outbox
-	if room != "" && run.filesDir != "" {
-		dir = run.filesDir
-	}
-	if dir == "" {
+	inFiles := room != "" && run.filesDir != "" && run.filesRoot != nil
+	if outbox == "" && !inFiles {
 		return nil, imageErr("this run has no outbox to save images in")
 	}
 	key, source, kerr := r.openRouterKey()
@@ -336,42 +333,53 @@ func (r *Runner) generateImage(ctx context.Context, run *Run, in generateImageIn
 	res = &imageResult{Model: model, CostUSD: cost, Usage: usage, Text: text, Images: []GeneratedImage{}}
 	rc := r.runClient(run)
 	base := imageName(in.Name)
+	var ob *os.Root
+	if outbox != "" {
+		if ob, err = openOutbox(outbox); err != nil {
+			return nil, imageErr("opening your outbox: %v", err)
+		}
+		defer ob.Close()
+	}
 	for i, im := range imgs {
 		name := base
 		if len(imgs) > 1 {
 			name += "-" + strconv.Itoa(i+1)
 		}
-		path, err := saveNew(dir, name, imageExt(im.ct), im.data)
+		root, dir := run.filesRoot, run.filesDir
+		if !inFiles {
+			root, dir = ob, outbox
+		}
+		file, err := saveNew(root, name, imageExt(im.ct), im.data)
 		if err != nil {
 			return nil, imageErr("saving the image: %v", err)
 		}
-		g := GeneratedImage{Path: path, File: filepath.Base(path), ContentType: im.ct, Bytes: int64(len(im.data))}
+		g := GeneratedImage{Path: filepath.Join(dir, file), File: file, ContentType: im.ct, Bytes: int64(len(im.data))}
 		if room != "" {
-			as, _, uerr := rc.Upload(ctx, room, path, g.File, im.ct)
+			as, _, uerr := rc.UploadFrom(ctx, room, bytes.NewReader(im.data), g.Bytes, g.File, im.ct)
 			if uerr != nil || as == nil {
 				if uerr == nil {
 					uerr = errors.New("no asset returned")
 				}
 				g.UploadError = truncate(redactKey(uerr.Error(), key), 300)
 				// Attach it to the reply instead.
-				if outbox != "" && outbox != dir {
-					if p, err := saveNew(outbox, name, imageExt(im.ct), im.data); err == nil {
-						os.Remove(path)
-						g.Path, g.File = p, filepath.Base(p)
+				if inFiles && ob != nil {
+					if n, err := saveNew(ob, name, imageExt(im.ct), im.data); err == nil {
+						_ = root.Remove(file)
+						g.Path, g.File = filepath.Join(outbox, n), n
 					}
 				}
 			} else {
 				g.AssetID = as.ID
-				if dir == outbox {
+				if !inFiles {
 					// No files folder in this run: move the uploaded copy
 					// aside (as the runner does after attaching), so it
 					// isn't attached to the reply as well.
-					sent := filepath.Join(outbox, "sent")
-					if os.MkdirAll(sent, 0o700) == nil {
-						if p, err := saveNew(sent, name, imageExt(im.ct), im.data); err == nil {
-							os.Remove(path)
-							g.Path, g.File = p, filepath.Base(p)
+					if sent, err := realDir(ob, "sent"); err == nil {
+						if n, err := saveNew(sent, name, imageExt(im.ct), im.data); err == nil {
+							_ = root.Remove(file)
+							g.Path, g.File = filepath.Join(outbox, "sent", n), n
 						}
+						sent.Close()
 					}
 				}
 			}
@@ -599,16 +607,15 @@ func imageName(s string) string {
 	return s
 }
 
-// saveNew writes data to dir/name+ext, or name-2+ext and so on: it never
-// replaces a file.
-func saveNew(dir, name, ext string, data []byte) (string, error) {
+// saveNew writes data to a new file name+ext in dir, or name-v2+ext and so
+// on, and returns its name: it never replaces a file.
+func saveNew(dir *os.Root, name, ext string, data []byte) (string, error) {
 	for i := 1; i < 1000; i++ {
-		n := name
+		n := name + ext
 		if i > 1 {
-			n += "-v" + strconv.Itoa(i)
+			n = name + "-v" + strconv.Itoa(i) + ext
 		}
-		p := filepath.Join(dir, n+ext)
-		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		f, err := dir.OpenFile(n, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if errors.Is(err, os.ErrExist) {
 			continue
 		}
@@ -617,10 +624,10 @@ func saveNew(dir, name, ext string, data []byte) (string, error) {
 		}
 		if _, err := f.Write(data); err != nil {
 			f.Close()
-			os.Remove(p)
+			_ = dir.Remove(n)
 			return "", err
 		}
-		return p, f.Close()
+		return n, f.Close()
 	}
 	return "", errors.New("too many files with that name")
 }

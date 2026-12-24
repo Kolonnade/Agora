@@ -15,12 +15,16 @@ package taskfiles
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -230,50 +234,58 @@ func (c Changes) String() string {
 
 // Path is where a task's file goes.
 func (m *Mirror) Path(t Task) string {
-	return filepath.Join(m.Root, TeamDir(t), FileName(t))
+	return filepath.Join(m.Root, relPath(t))
 }
 
-func (m *Mirror) ensureRoot() error {
+// relPath is Path under Root.
+func relPath(t Task) string { return filepath.Join(TeamDir(t), FileName(t)) }
+
+// open makes Root and opens it. Every file is then reached through the
+// handle, so a link put there meanwhile never leads out of it. With Strict
+// the folder itself is opened through its parent's handle too.
+func (m *Mirror) open() (*os.Root, error) {
 	if m.Root == "" {
-		return errors.New("taskfiles: no folder")
+		return nil, errors.New("taskfiles: no folder")
 	}
-	if m.Strict {
-		if fi, err := os.Lstat(m.Root); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-			if err := os.Remove(m.Root); err != nil {
-				return err
-			}
+	if !m.Strict {
+		if err := os.MkdirAll(m.Root, 0o755); err != nil {
+			return nil, err
 		}
+		return os.OpenRoot(m.Root)
 	}
-	if err := os.MkdirAll(m.Root, 0o755); err != nil {
-		return err
+	parent, name := filepath.Split(filepath.Clean(m.Root))
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return nil, err
 	}
-	fi, err := os.Stat(m.Root)
+	p, err := os.OpenRoot(parent)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if !fi.IsDir() {
-		return fmt.Errorf("taskfiles: %s is not a folder", m.Root)
-	}
-	return nil
+	defer p.Close()
+	return ensureDir(p, name)
 }
 
-// ensureDir makes dir (directly inside Root) a real directory, replacing a
-// symlink found there.
-func ensureDir(dir string) error {
-	fi, err := os.Lstat(dir)
-	switch {
-	case err == nil && fi.Mode()&os.ModeSymlink != 0:
-		if err := os.Remove(dir); err != nil {
-			return err
+// ensureDir makes name in root a real directory, replacing a symlink found
+// there, and opens it.
+func ensureDir(root *os.Root, name string) (*os.Root, error) {
+	fi, err := root.Lstat(name)
+	if err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		if err := root.Remove(name); err != nil {
+			return nil, err
 		}
-	case err == nil && fi.IsDir():
-		return nil
-	case err == nil:
-		return fmt.Errorf("taskfiles: %s is not a folder", dir)
-	case !errors.Is(err, os.ErrNotExist):
-		return err
+		err = os.ErrNotExist
 	}
-	return os.Mkdir(dir, 0o755)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		if err := root.Mkdir(name, 0o755); err != nil {
+			return nil, err
+		}
+	case err != nil:
+		return nil, err
+	case !fi.IsDir():
+		return nil, fmt.Errorf("taskfiles: %s is not a folder", filepath.Join(root.Name(), name))
+	}
+	return root.OpenRoot(name)
 }
 
 // Put writes a task's file unless it already has that content. It reports
@@ -282,51 +294,75 @@ func (m *Mirror) Put(t Task) (bool, error) {
 	if !idRE.MatchString(t.ID) {
 		return false, fmt.Errorf("taskfiles: bad task id %q", t.ID)
 	}
-	if err := m.ensureRoot(); err != nil {
+	root, err := m.open()
+	if err != nil {
 		return false, err
 	}
-	dir := filepath.Join(m.Root, TeamDir(t))
-	if err := ensureDir(dir); err != nil {
+	defer root.Close()
+	return put(root, t)
+}
+
+func put(root *os.Root, t Task) (bool, error) {
+	if !idRE.MatchString(t.ID) {
+		return false, fmt.Errorf("taskfiles: bad task id %q", t.ID)
+	}
+	dir, err := ensureDir(root, TeamDir(t))
+	if err != nil {
 		return false, err
 	}
-	path := filepath.Join(dir, FileName(t))
+	defer dir.Close()
+	name := FileName(t)
 	want := Render(t)
-	if fi, err := os.Lstat(path); err == nil && fi.Mode().IsRegular() {
-		if have, err := os.ReadFile(path); err == nil && bytes.Equal(have, want) {
+	if fi, err := dir.Lstat(name); err == nil && fi.Mode().IsRegular() {
+		if have, err := readFile(dir, name); err == nil && bytes.Equal(have, want) {
 			return false, nil
 		}
 	}
 	// Write a new file and rename it into place: a reader never sees half a
 	// file, and a symlink at path is replaced, not followed.
-	tmp, err := os.CreateTemp(dir, ".task-*.tmp")
+	var rnd [8]byte
+	_, _ = rand.Read(rnd[:])
+	tmp := ".task-" + hex.EncodeToString(rnd[:]) + ".tmp"
+	f, err := dir.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return false, err
 	}
-	_, werr := tmp.Write(want)
-	cerr := tmp.Close()
-	if err := errors.Join(werr, cerr, os.Chmod(tmp.Name(), 0o644)); err != nil {
-		os.Remove(tmp.Name())
-		return false, err
+	_, werr := f.Write(want)
+	merr := f.Chmod(0o644)
+	cerr := f.Close()
+	err = errors.Join(werr, merr, cerr)
+	if err == nil {
+		err = dir.Rename(tmp, name)
 	}
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		os.Remove(tmp.Name())
+	if err != nil {
+		_ = dir.Remove(tmp)
 		return false, err
 	}
 	return true, nil
 }
 
-// entry is a mirrored file found on disk.
+// readFile reads a regular file in dir without following a link to it.
+func readFile(dir *os.Root, name string) ([]byte, error) {
+	f, err := dir.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return nil, errors.Join(err, errors.New("taskfiles: not a regular file"))
+	}
+	return io.ReadAll(f)
+}
+
+// entry is a mirrored file found on disk: its path under Root.
 type entry struct {
 	path, id string
 }
 
 // scan lists the mirrored files under Root: <team>/<name>.md files whose
 // Task row names a task and that end with Marker.
-func (m *Mirror) scan() ([]entry, error) {
-	teams, err := os.ReadDir(m.Root)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
+func scan(root *os.Root) ([]entry, error) {
+	teams, err := readDir(root, ".")
 	if err != nil {
 		return nil, err
 	}
@@ -335,8 +371,7 @@ func (m *Mirror) scan() ([]entry, error) {
 		if !d.IsDir() || strings.HasPrefix(d.Name(), ".") {
 			continue // symlinks report !IsDir and are skipped
 		}
-		dir := filepath.Join(m.Root, d.Name())
-		files, err := os.ReadDir(dir)
+		files, err := readDir(root, d.Name())
 		if err != nil {
 			return nil, err
 		}
@@ -344,8 +379,8 @@ func (m *Mirror) scan() ([]entry, error) {
 			if !f.Type().IsRegular() || !strings.HasSuffix(f.Name(), ".md") {
 				continue
 			}
-			p := filepath.Join(dir, f.Name())
-			b, err := os.ReadFile(p)
+			p := filepath.Join(d.Name(), f.Name())
+			b, err := readFile(root, p)
 			if err != nil {
 				continue
 			}
@@ -359,46 +394,66 @@ func (m *Mirror) scan() ([]entry, error) {
 	return out, nil
 }
 
+func readDir(root *os.Root, name string) ([]os.DirEntry, error) {
+	d, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer d.Close()
+	return d.ReadDir(-1)
+}
+
+// removeWhere deletes the mirrored files drop picks, and the team folders
+// that leaves empty. It returns how many went.
+func removeWhere(root *os.Root, drop func(entry) bool) (int, error) {
+	es, err := scan(root)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	var errs []error
+	for _, e := range es {
+		if !drop(e) {
+			continue
+		}
+		if err := root.Remove(e.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+			continue
+		}
+		n++
+		dir := filepath.Dir(e.path)
+		if left, err := readDir(root, dir); err == nil && len(left) == 0 {
+			_ = root.Remove(dir)
+		}
+	}
+	return n, errors.Join(errs...)
+}
+
 // Remove deletes the files of the task with this id. It reports whether
 // any was removed.
 func (m *Mirror) Remove(id string) (bool, error) {
-	es, err := m.scan()
-	if err != nil {
-		return false, err
-	}
-	removed := false
-	for _, e := range es {
-		if e.id == strings.ToLower(id) {
-			if err := os.Remove(e.path); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return removed, err
-			}
-			removed = true
-			removeIfEmpty(filepath.Dir(e.path))
-		}
-	}
-	return removed, nil
+	return m.remove(func(e entry) bool { return e.id == strings.ToLower(id) })
 }
 
 // RemoveStale deletes the files of t found anywhere but its own path: the
 // copy left in the old team's folder when a task moved team. It reports
 // whether any was removed.
 func (m *Mirror) RemoveStale(t Task) (bool, error) {
-	es, err := m.scan()
+	keep := relPath(t)
+	return m.remove(func(e entry) bool { return e.id == strings.ToLower(t.ID) && e.path != keep })
+}
+
+func (m *Mirror) remove(drop func(entry) bool) (bool, error) {
+	if _, err := os.Lstat(m.Root); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	root, err := m.open()
 	if err != nil {
 		return false, err
 	}
-	keep, removed := m.Path(t), false
-	for _, e := range es {
-		if e.id != strings.ToLower(t.ID) || e.path == keep {
-			continue
-		}
-		if err := os.Remove(e.path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return removed, err
-		}
-		removed = true
-		removeIfEmpty(filepath.Dir(e.path))
-	}
-	return removed, nil
+	defer root.Close()
+	n, err := removeWhere(root, drop)
+	return n > 0, err
 }
 
 // Sync makes Root hold exactly these tasks: each is written (when its file
@@ -406,14 +461,16 @@ func (m *Mirror) RemoveStale(t Task) (bool, error) {
 // old file after it moved team.
 func (m *Mirror) Sync(tasks []Task) (Changes, error) {
 	var c Changes
-	if err := m.ensureRoot(); err != nil {
+	root, err := m.open()
+	if err != nil {
 		return c, err
 	}
+	defer root.Close()
 	keep := map[string]bool{}
 	var errs []error
 	for _, t := range tasks {
-		keep[m.Path(t)] = true
-		wrote, err := m.Put(t)
+		keep[relPath(t)] = true
+		wrote, err := put(root, t)
 		switch {
 		case err != nil:
 			errs = append(errs, err)
@@ -423,27 +480,7 @@ func (m *Mirror) Sync(tasks []Task) (Changes, error) {
 			c.Unchanged++
 		}
 	}
-	es, err := m.scan()
-	if err != nil {
-		return c, errors.Join(append(errs, err)...)
-	}
-	for _, e := range es {
-		if keep[e.path] {
-			continue
-		}
-		if err := os.Remove(e.path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			errs = append(errs, err)
-			continue
-		}
-		c.Removed++
-		removeIfEmpty(filepath.Dir(e.path))
-	}
-	return c, errors.Join(errs...)
-}
-
-// removeIfEmpty removes a team folder the mirror emptied.
-func removeIfEmpty(dir string) {
-	if es, err := os.ReadDir(dir); err == nil && len(es) == 0 {
-		_ = os.Remove(dir)
-	}
+	n, err := removeWhere(root, func(e entry) bool { return !keep[e.path] })
+	c.Removed = n
+	return c, errors.Join(append(errs, err)...)
 }

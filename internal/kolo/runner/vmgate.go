@@ -184,17 +184,20 @@ func (r *Runner) newVMGate(bin, name string) (*vmGate, error) {
 	if real, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = real
 	}
-	if err := os.MkdirAll(g.bin, 0o700); err != nil {
+	// The folder is in the agent's scratch folder: a new one, written
+	// through its handle, so nothing the agent left there is followed (0256).
+	dir, err := newDir(g.bin)
+	if err != nil {
 		return nil, err
 	}
+	defer dir.Close()
 	for _, t := range VMGateTools {
-		_ = os.Remove(filepath.Join(g.bin, t))
-		if err := os.Symlink(exe, filepath.Join(g.bin, t)); err != nil {
+		if err := dir.Symlink(exe, t); err != nil {
 			os.RemoveAll(g.bin)
 			return nil, err
 		}
 	}
-	if g.shell, err = writeVMShell(g.bin); err != nil {
+	if g.shell, err = writeVMShell(dir, g.bin); err != nil {
 		os.RemoveAll(g.bin)
 		return nil, err
 	}
