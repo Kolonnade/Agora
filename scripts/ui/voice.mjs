@@ -256,19 +256,21 @@ await browser('Listen: a message is read aloud', silence, async b => {
 });
 
 // The agent's answer, as its runner posts it.
-async function answer(text) {
-  const call = async (path, key, body) => { const r = await fetch(BASE + path, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key }, body: JSON.stringify(body) }); return { status: r.status, body: await r.json().catch(() => null) }; };
-  const c = await call('/api/v1/runner/claim', seed.runner_key, { wait: 5 });
+async function answer(key, text) {
+  const call = async (path, as, body) => { const r = await fetch(BASE + path, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + as }, body: JSON.stringify(body) }); return { status: r.status, body: await r.json().catch(() => null) }; };
+  const c = await call('/api/v1/runner/claim', key, { wait: 5 });
   const run = c.body?.run;
   if (!run) throw new Error('no run to answer: ' + JSON.stringify(c));
   const p = await call(`/api/v1/rooms/${AGENTS.slug}/messages`, run.token, { body: text });
-  await call(`/api/v1/runner/runs/${run.id}/finish`, seed.runner_key, { status: 'done' });
+  await call(`/api/v1/runner/runs/${run.id}/finish`, key, { status: 'done' });
   if (p.status !== 201) throw new Error('not answered: ' + JSON.stringify(p));
 }
 
 await browser('talking: the answer is read aloud, once', talk, async b => {
   const path = `/r/${AGENTS.slug}`;
   await b.go(path);
+  // A runner of its own: chromium.mjs removes the seeded one.
+  const key = (await b.api('POST', '/api/v1/keys', { label: 'runner-voice', preset: 'runner' })).body.secret;
   await b.prefs({ voice_end: 'check', voice_replies: 'on' });
   await b.go(path);
   await b.press(mic);
@@ -277,13 +279,13 @@ await browser('talking: the answer is read aloud, once', talk, async b => {
   await b.press('form.composer [data-send]');
   check(await b.waitFor(`${b.box}.value === '' && [...document.querySelectorAll('[data-main-list] li.msg')].pop().textContent.includes('${seed.agent}')`), 'the message is sent', await b.status());
   const before = (await spokenAloud()).length;
-  await answer('It is sunny today.');
+  await answer(key, 'It is sunny today.');
   check(await b.waitFor(`window.__played.some(u => /speech\\/0$/.test(u))`), 'the answer is played with nothing pressed', await b.ev('window.__played'));
   await sleep(1500);
   const parts = (await spokenAloud()).slice(before);
   check(parts.length === 1 && parts[0][1] === 'It is sunny today.', 'the answer, and only it', parts);
   await b.api('POST', `/api/v1/rooms/${AGENTS.slug}/messages`, { body: `@${seed.agent} typed` });
-  await answer('An answer to something typed.');
+  await answer(key, 'An answer to something typed.');
   await b.waitFor(`document.querySelector('[data-main-list]').textContent.includes('something typed')`);
   await sleep(800);
   check((await spokenAloud()).length === before + 1, 'an answer to a typed message is not');

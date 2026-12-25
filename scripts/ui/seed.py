@@ -100,7 +100,6 @@ def main():
         "runner": f"uibox-{run}",
         "alerts_room": alerts_room,
         "agent": agent,
-        "runner_key": runner_secret,
     }, sys.stdout)
     print()
 
