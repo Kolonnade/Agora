@@ -200,6 +200,10 @@ type Run struct {
 	watchKick           chan struct{}
 	// liveTurn: the run is a turn of a live runtime (0173).
 	liveTurn bool
+
+	// trustedPeople are the handles of people the owner trusts
+	// (Runner.Trusted, 0273), set with ownAgents.
+	trustedPeople map[string]bool
 }
 
 // Selection is how a run's context was chosen.

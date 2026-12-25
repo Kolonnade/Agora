@@ -307,6 +307,12 @@ type Runner struct {
 	urlNoted bool
 	// codexReadsNoted is set once the Codex read warning was logged.
 	codexReadsNoted bool
+
+	// Trusted are the handles of people (not agents) the owner trusts
+	// (--trust, 0273): their runs are still someone else's (no full
+	// access, no MCP servers, nothing private), but the agent is told it
+	// may do its ordinary work for them, such as making images.
+	Trusted []string
 }
 
 // DefaultDir is ~/.local/share/agora-runner.
@@ -1571,6 +1577,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	}
 	r.mu.Lock()
 	run.ownAgents = r.ownAgents
+	run.trustedPeople = trustedSet(r.Trusted)
 	r.mu.Unlock()
 	for _, n := range r.Policy.Decide(run) {
 		r.logf("run %s: %s", short(run.ID), n)
@@ -2751,7 +2758,7 @@ func sessionFingerprint(run *Run) string {
 	h := sha256.New()
 	who := "owner"
 	if !run.FromOwner() {
-		who = notOwnerNote(run)
+		who = requesterNote(run)
 	}
 	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s", run.Agent.Instructions, run.Agent.Owner.ID+"/"+run.Agent.Owner.Handle,
 		security, who, run.Agent.Model, run.Agent.Effort, run.access(), run.Agent.Runtime)

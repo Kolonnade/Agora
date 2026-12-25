@@ -106,7 +106,8 @@ up kolo for you should ask you first: --runner-outer-sandbox=false,
 --runner-unsandboxed-shell, --runner-sandbox-write, --runner-allow-host,
 --runner-tool-preset, --runner-broker, --runner-broker-command,
 --runner-pipeline, --runner-pipeline-push, --runner-pass-env,
---runner-agent-secret-env, --runner-no-full-from-others=false, and
+--runner-agent-secret-env, --runner-no-full-from-others=false,
+--runner-trust, and
 --codex-network, --workspace and --workspace-allow.
 
 --repo-path REMOTE=DIR says where this machine's checkout of a room's

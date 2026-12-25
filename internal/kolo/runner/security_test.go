@@ -377,3 +377,45 @@ func TestAgentEnv(t *testing.T) {
 		t.Errorf("joey got %q", env)
 	}
 }
+
+// A person the owner trusts (--trust, 0273) is told they may get the
+// agent's ordinary work; their run is still someone else's (no full
+// access), and an agent with a trusted handle is not trusted.
+func TestFromTrusted(t *testing.T) {
+	r := sampleRun()
+	r.Agent.Owner = Person{ID: "u-owner", Handle: "brennan", Name: "Brennan"}
+	r.Agent.Access = AccessFull
+	r.Trigger.Author = client.Author{ID: "u-kat", Handle: "katherine", Name: "Katherine"}
+	if r.FromTrusted() {
+		t.Error("nobody is trusted without --trust")
+	}
+	if p := BuildPrompt(r, 0); !strings.Contains(p.System, "This request is not from your owner") {
+		t.Error("someone else gets the not-owner note")
+	}
+	r.trustedPeople = trustedSet([]string{"@Katherine, alex"})
+	if !r.FromTrusted() || r.FromOwner() {
+		t.Fatal("katherine is trusted but not the owner")
+	}
+	p := BuildPrompt(r, 0)
+	if !strings.Contains(p.System, "This request is from someone your owner trusts") || strings.Contains(p.System, "This request is not from your owner") {
+		t.Errorf("trusted note missing:\n%s", p.System)
+	}
+	if !strings.Contains(p.User, "your owner trusts them") {
+		t.Error("user note for a trusted request")
+	}
+	if (Policy{}).Decide(r); r.access() != AccessWorkspace {
+		t.Errorf("a trusted person's run of a full-access agent: access %s, want workspace", r.access())
+	}
+	r.Trigger.Author = client.Author{ID: "ag-kat", Handle: "katherine", Kind: "agent"}
+	if r.FromTrusted() {
+		t.Error("an agent is never a trusted person")
+	}
+	r.Trigger.Author = client.Author{ID: "u-owner", Handle: "brennan"}
+	r.trustedPeople = trustedSet([]string{"brennan"})
+	if r.FromTrusted() || !r.FromOwner() {
+		t.Error("the owner is the owner, not trusted")
+	}
+	if requesterNote(&Run{}) == "" || sessionFingerprint(r) == "" {
+		t.Error("notes")
+	}
+}

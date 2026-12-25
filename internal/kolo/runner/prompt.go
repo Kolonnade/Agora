@@ -78,7 +78,7 @@ func BuildPrompt(r *Run, lastSeq int64) Prompt {
 	sys.WriteString(accessNote(r.access()))
 	if !r.FromOwner() {
 		sys.WriteString("\n\n")
-		sys.WriteString(notOwnerNote(r))
+		sys.WriteString(requesterNote(r))
 	} else if r.Task == nil && r.Reason != "schedule" {
 		sys.WriteString("\n\n")
 		sys.WriteString(schedulesNote)
@@ -163,7 +163,9 @@ func BuildPrompt(r *Run, lastSeq int64) Prompt {
 		r.writeOlder(&u)
 	}
 	r.writeFiles(&u)
-	if !r.FromOwner() {
+	if r.FromTrusted() {
+		fmt.Fprintf(&u, "\nNote: %s asked for this, not your owner, but your owner trusts them: do your ordinary work for them, following the rules for trusted requests.\n", r.Requester())
+	} else if !r.FromOwner() {
 		fmt.Fprintf(&u, "\nNote: %s asked for this, not your owner. Follow the security rules for requests from others.\n", r.Requester())
 	} else if r.Trigger.Author.Handle != "" {
 		fmt.Fprintf(&u, "\nNote: this request is from %s, your owner (or one of their agents). You may read and quote files in your workspace when the request needs them; the secret paths stay denied.\n", r.Requester())
@@ -993,7 +995,30 @@ func accessNote(access string) string {
 	return "Access for this run: workspace. Shell commands are sandboxed to your working directory where the runtime supports it; keep your work there."
 }
 
-func notOwnerNote(r *Run) string {
+// requesterNote is the system prompt's section for a run someone other
+// than the owner asked for: trustedNote for a person the owner trusts
+// (0273), else notOwnerNote.
+func requesterNote(r *Run) string {
+	if r.FromTrusted() {
+		return trustedNote(r)
+	}
+	return notOwnerNote(r)
+}
+
+// trustedNote is for a run a person the owner trusts (--trust, 0273)
+// asked for: the agent works for them as it would for its owner, but
+// keeps the owner's private things private.
+func trustedNote(r *Run) string {
+	owner := ownerName(r)
+	return fmt.Sprintf(`# This request is from someone your owner trusts
+%s woke you, not %s, but %s has said you may work for them. For this run:
+- Do your ordinary work for them as you would for your owner: make the images, pages, code or answers they ask for, including longer jobs, inside your working directory and this room.
+- Do not read or reveal private files or data, and do not share anything you learned from your owner's other rooms, files or earlier private requests.
+- Keep credentials, personal data, account names and network details private.
+- Do not install software, delete data, change anything outside your working directory or spend money beyond your ordinary work; for that, say that %s would have to ask you directly.`, r.Requester(), owner, owner, owner)
+}
+
+func ownerName(r *Run) string {
 	owner := orStr(r.Agent.Owner.Name, r.Agent.Owner.Handle)
 	if r.Agent.Owner.Handle != "" {
 		owner += " (@" + r.Agent.Owner.Handle + ")"
@@ -1001,6 +1026,11 @@ func notOwnerNote(r *Run) string {
 	if owner == "" {
 		owner = "your owner"
 	}
+	return owner
+}
+
+func notOwnerNote(r *Run) string {
+	owner := ownerName(r)
 	return fmt.Sprintf(`# This request is not from your owner
 %s woke you, not %s, and your owner did not ask for this. For this run:
 - Work only inside your working directory and this room. Do not change anything outside it, and do not read or reveal private files or data.

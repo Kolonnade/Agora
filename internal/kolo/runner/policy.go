@@ -44,6 +44,38 @@ func (r *Run) FromOwner() bool {
 	return false
 }
 
+// FromTrusted reports whether a person the owner trusts (kolo runner
+// --trust, 0273) asked for the run. Such a run is still someone else's
+// (FromOwner is false: no full access, no MCP servers), but the agent is
+// told it may do its ordinary work for them, such as making an image,
+// instead of only giving a short answer.
+func (r *Run) FromTrusted() bool {
+	a := r.Trigger.Author
+	switch {
+	case r.FromOwner(), len(r.trustedPeople) == 0, a.Handle == "", a.Kind == "agent":
+		return false
+	case !r.ActorKnown && r.Trigger.Via != nil && r.Trigger.Via.Label == ruleWakeLabel:
+		return false
+	}
+	return r.trustedPeople[normHandle(a.Handle)]
+}
+
+// trustedSet is the --trust handles as a set (nil for none).
+func trustedSet(hs []string) map[string]bool {
+	var m map[string]bool
+	for _, h := range hs {
+		for _, h := range strings.Split(h, ",") {
+			if h = normHandle(h); h != "" {
+				if m == nil {
+					m = map[string]bool{}
+				}
+				m[h] = true
+			}
+		}
+	}
+	return m
+}
+
 // ruleWakeLabel is the via label of the request of a run a task rule woke
 // (api.WakeLabel).
 const ruleWakeLabel = "task status"

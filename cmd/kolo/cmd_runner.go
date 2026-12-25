@@ -37,7 +37,7 @@ const helpRunner = `usage: kolo runner [--profile name] [--name NAME] [--notes T
                    [--file-limit 25] [--files-limit 100] [--task-files-limit 500]
                    [--env NAME ...] [--pass-env NAME ...]
                    [--agent-env HANDLE=NAME[=VALUE],... ...] [--agent-secret-env HANDLE=NAME,... ...]
-                   [--no-full-from-others=false] [--unsandboxed-shell]
+                   [--no-full-from-others=false] [--unsandboxed-shell] [--trust HANDLE ...]
                    [--workspace DIR] [--workspace-for HANDLE=DIR ...] [--workspace-deny GLOB ...] [--workspace-allow GLOB ...]
                    [--codex-network] [--allow-host HOST ...] [--outer-sandbox=false]
                    [--sandbox-read PATH ...] [--sandbox-write PATH ...] [--tool-preset NAME ...]
@@ -279,6 +279,14 @@ agents, woke it; --no-full-from-others=false keeps full access and logs a
 warning each such run. Without the outer sandbox, OpenCode (which has none
 of its own) runs workspace agents as chat unless --unsandboxed-shell.
 
+--trust HANDLE (repeatable or comma-separated; 0273) names a person you
+trust, such as family you share agents with. When they wake one of your
+agents it does its ordinary work for them (an image, a page, code, a
+longer job) instead of only a short answer. Their runs are still someone
+else's: no full access, none of your MCP servers, nothing private from
+your other rooms or files, and nothing that installs, deletes or spends
+beyond the agent's ordinary work. Agents never count as trusted people.
+
 It talks to the profile's URL only (HTTPS, through HTTPS_PROXY if set),
 long-polls for at most 25 s at a time, and when the server is unreachable
 it retries with backoff up to a minute apart, so it rides out restarts.
@@ -340,6 +348,7 @@ type runnerOpts struct {
 	rts, envs, passEnv, agentEnv, agentSecret   list
 	wsFor, wsDeny, wsAllow                      list
 	allowHosts, sbRead, sbWrite                 list
+	trust                                       list
 	broker                                      *bool
 	brokerMax                                   *int
 	pipeline, pipelinePush                      *bool
@@ -394,6 +403,7 @@ func newRunnerFlags() (*flags, *runnerOpts) {
 	f.Var(&o.agentEnv, "agent-env", "HANDLE=NAME[=VALUE][,...]: pass these environment variables to this agent's runs (repeatable)")
 	f.Var(&o.agentSecret, "agent-secret-env", "HANDLE=NAME[,NAME...]: like --agent-env, for names that look secret; values come from the runner's environment (repeatable)")
 	o.noFullFromOthers = f.Bool("no-full-from-others", true, "run full-access agents at workspace access when someone other than the owner woke them")
+	f.Var(&o.trust, "trust", "a person (handle) whose requests your agents do their ordinary work for, such as making images (repeatable or comma-separated; 0273)")
 	o.unsandboxed = f.Bool("unsandboxed-shell", false, "without the outer sandbox, let OpenCode workspace agents run shell commands")
 	o.workspace = f.String("workspace", "", "the directory agents work in, e.g. ~/Developer (default: a private directory per agent)")
 	f.Var(&o.wsFor, "workspace-for", "HANDLE=DIR: this agent's workspace (repeatable)")
@@ -793,6 +803,7 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 		WorkspaceAllow:  allow,
 		CodexNetwork:    cnet,
 		AllowHosts:      o.allowHosts,
+		Trusted:         o.trust,
 		Outer:           mech,
 		SandboxRead:     expand(o.sbRead),
 		SandboxWrite:    expand(o.sbWrite),
@@ -874,6 +885,9 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 	logger.Printf("%s as profile %q at %s", n, res.Name, res.URL)
 	if w := plainHTTPWarning(res.URL); w != "" {
 		logger.Printf("%s", w)
+	}
+	if len(o.trust) > 0 {
+		logger.Printf("trusted people (--trust): %s: your agents do their ordinary work for them, without full access, MCP servers or your private data", strings.Join(o.trust, ", "))
 	}
 	if !*o.noFullFromOthers {
 		logger.Printf("WARNING: --no-full-from-others=false: agents with full access keep it when other people or their agents wake them")

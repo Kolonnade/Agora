@@ -644,7 +644,7 @@ func (r *Runner) notLiveReason(run *Run) string {
 func looseFingerprint(run *Run) string {
 	who := "owner"
 	if !run.FromOwner() {
-		who = notOwnerNote(run)
+		who = requesterNote(run)
 	}
 	h := sha256.Sum256([]byte(strings.Join([]string{run.Agent.Instructions, run.Agent.Owner.ID + "/" + run.Agent.Owner.Handle, security, who,
 		run.Agent.Model, run.Agent.Effort, run.Agent.accessLevel(), run.Agent.Runtime, run.Agent.ActiveProfileID}, "\x00")))
@@ -663,6 +663,7 @@ func (r *Runner) liveDelivery(run *Run) bool {
 	}
 	r.mu.Lock()
 	run.ownAgents = r.ownAgents
+	run.trustedPeople = trustedSet(r.Trusted)
 	r.mu.Unlock()
 	p := r.live.get(liveKey(orStr(run.Agent.ID, run.Agent.Handle), run.sessionScope()))
 	if p == nil || !p.alive() || p.loose != looseFingerprint(run) {

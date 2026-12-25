@@ -876,6 +876,7 @@ On Linux, `--print-systemd` prints a systemd user unit, `kolo-runner.service`. `
 | `--agent-env HANDLE=NAME[=VALUE][,…]` | | Pass these variables to one agent's runs (repeatable), e.g. `deploy=AWS_PROFILE=stz,AWS_REGION=us-west-2`. A bare `NAME` passes the runner's own value. Names that look secret are refused: use `--agent-secret-env`. See [Variables for one agent](#variables-for-one-agent). |
 | `--agent-secret-env HANDLE=NAME[,…]` | | Like `--agent-env`, for names that look secret (`AWS_SECRET_ACCESS_KEY`, `*TOKEN*`, …). Values come only from the runner's environment, never the command line. |
 | `--no-full-from-others` | on | Run a full-access agent at workspace access when someone other than its owner (or the owner's own agents) woke it. `--no-full-from-others=false` keeps full access and logs a warning on each such run. |
+| `--trust HANDLE` | none | A person you trust, such as family you share agents with (repeatable or comma-separated; 0273). When they wake one of your agents it does its ordinary work for them (an image, a page, code, a longer job) instead of only a short answer. Their runs are still someone else's: no full access, none of your MCP servers, nothing private, nothing that installs, deletes or spends beyond the agent's ordinary work. Agents are never trusted people. |
 | `--unsandboxed-shell` | off | Without the outer sandbox, let workspace agents on OpenCode (which has no sandbox of its own) run shell commands. Without it they run as chat. |
 | `--workspace DIR` | private per agent | The directory agents work in, e.g. `~/Developer` (see [Workspace](#workspace)). Also `kolo config set --workspace`. |
 | `--workspace-for HANDLE=DIR` | | One agent's workspace, e.g. `elliot=~/Developer/Kolonnade` (repeatable) |
@@ -1210,6 +1211,7 @@ Agents in shared rooms can be woken by other people and by their agents, and wha
 **Access.** The runner can lower an agent's access for a run, never raise it:
 
 - A `full` agent woken by someone other than its owner runs at `workspace` (`--no-full-from-others`, on by default). With `--no-full-from-others=false` it keeps `full`, and the log shows a `WARNING` on every such run.
+- Someone other than the owner gets only a short answer: the agent is told not to run long or costly jobs (such as making an image) for them. People named with `--trust` get its ordinary work, still under the other rules here.
 - The owner's own agents count as the owner, so they can direct a `full` agent at full access. Set the agent to **Only I can wake it** (`mention_policy` `owner_only`, 0107): then Agora queues no run for anyone but its owner's own messages, and the runner treats the owner's other agents as someone else (`workspace`, with a `WARNING`) should such a run come anyway.
 - OpenCode has no sandbox, so a `workspace` OpenCode agent runs as `chat` (no shell) unless the runner was started with `--unsandboxed-shell`. The log says so on each run.
 - Claude Code runs below `full` with `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`, which keeps its provider credentials out of the shell commands it runs.
