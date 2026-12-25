@@ -164,8 +164,9 @@ final class AgoraSafariUITests: XCTestCase {
         let link = element(web().links, containing: room)
         XCTAssertTrue(link.waitForExistence(timeout: 10), "room \(room) is not in the menu")
         link.tap()
-        let mic = element(web().buttons, containing: "Record a voice message")
-        XCTAssertTrue(mic.waitForExistence(timeout: 15), "no microphone in \(room)")
+        // aria-pressed makes these toggles in XCTest's eyes, not buttons.
+        let mic = element(web().descendants(matching: .any), containing: "Record a voice message")
+        XCTAssertTrue(mic.waitForExistence(timeout: 15), "no microphone in \(room): \(web().debugDescription.suffix(3000))")
         let said = web().staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "안녕하세요"))
         let before = said.count
         mic.tap()
@@ -178,7 +179,7 @@ final class AgoraSafariUITests: XCTestCase {
             XCTFail("what was said did not become a message")
         }
         shot("12-said")
-        let listen = element(web().buttons, containing: "Read this message aloud")
+        let listen = element(web().descendants(matching: .any), containing: "Read this message aloud")
         XCTAssertTrue(listen.waitForExistence(timeout: 10), "no Listen button")
         listen.tap()
         Thread.sleep(forTimeInterval: 0.3)

@@ -1174,11 +1174,15 @@ body.app { height: 100%; overflow: hidden; overflow: clip; }
    hover or keyboard focus. .has-actions reserves room in the head line. */
 .msg-actions { position: absolute; top: 2px; right: var(--space-2); display: flex; }
 .msg-actions .icon-btn { width: 28px; height: 28px; color: var(--text-faint); }
-.msg.has-actions .msg-head { padding-right: 56px; }
+/* The name and time leave room for the buttons beside them: --action wide each. */
+.msg { --action: 28px; }
+.msg.has-actions .msg-head { padding-right: calc(4 * var(--action)); }
+.msg:has(> .msg-actions > :nth-child(5)) .msg-head { padding-right: calc(5 * var(--action)); }
+.msg:has(> .msg-actions > :nth-child(6)) .msg-head { padding-right: calc(6 * var(--action)); }
 @media (hover: hover) and (min-width: 801px) {
   .msg-actions { top: -10px; right: var(--space-4); padding: 2px; border: var(--border-w) solid var(--border); border-radius: var(--radius); background: var(--bg-panel); opacity: 0; }
   .msg:hover > .msg-actions, .msg:focus-within > .msg-actions { opacity: 1; }
-  .msg.has-actions .msg-head { padding-right: 0; }
+  .msg.has-actions .msg-head, .msg:has(> .msg-actions > :nth-child(5)) .msg-head { padding-right: 0; }
 }
 
 .attachments { display: flex; flex-wrap: wrap; margin: var(--space-1) -4px -4px; }
@@ -1454,7 +1458,7 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
   .btn-lg { min-height: var(--tap); }
   .icon-btn { width: 40px; height: 40px; }
   .icon-btn-sm, .msg-actions .icon-btn { width: 32px; height: 32px; }
-  .msg.has-actions .msg-head { padding-right: 64px; }
+  .msg { --action: 32px; }
 
   /* The sidebar becomes a full-screen sheet. It opens without JS through
      the #sidebar link target, or with JS by adding .is-open. */

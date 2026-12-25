@@ -298,6 +298,12 @@ await browser('phone: the buttons fit', talk, async b => {
   const fits = await b.ev(`(() => { const o = []; for (const a of document.querySelectorAll('.msg-actions')) { const r = a.getBoundingClientRect(); if (r.width && (r.left < 0 || r.right > innerWidth)) o.push([r.left, r.right]); } const c = document.querySelector('.composer-bar'); return { out: o, bar: c.scrollWidth - c.clientWidth, page: document.documentElement.scrollWidth, w: innerWidth, listen: [...document.querySelectorAll('[data-listen]')].filter(x => x.getBoundingClientRect().height > 0).length }; })()`);
   check(!fits.out.length && fits.bar <= 0 && fits.page <= fits.w && fits.listen > 0, 'nothing runs off the screen', fits);
   await b.shot('phone-room');
+  // Nothing in a message's head is under its buttons, agents' included.
+  await b.go(`/r/${AGENTS.slug}`);
+  const under = await b.ev(`(() => { const o = []; for (const m of document.querySelectorAll('li.msg')) { const a = m.querySelector('.msg-actions').getBoundingClientRect(); for (const e of m.querySelectorAll('.msg-head > *')) { const r = e.getBoundingClientRect(); if (r.width && r.right > a.left + 1 && r.top < a.bottom - 4 && r.bottom > a.top + 4) o.push(e.textContent); } } return { o, agents: document.querySelectorAll('li.msg [data-listen-agent]').length }; })()`);
+  check(!under.o.length && under.agents > 0, 'no name or time is under the buttons', under);
+  await b.shot('phone-agent');
+  await b.go(room);
   await b.press(mic);
   check(await b.on(), 'a tap starts listening', await b.status());
   await b.shot('phone-listening');
