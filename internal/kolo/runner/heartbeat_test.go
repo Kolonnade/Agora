@@ -248,3 +248,91 @@ func TestHeartbeatRuntimesHash(t *testing.T) {
 		}
 	}
 }
+
+// A CLI that takes long to answer --version holds up neither heartbeats nor
+// claims: the runner goes on with what it knows (0270).
+func TestSlowCLIDoesNotHoldUpHeartbeats(t *testing.T) {
+	s := newSetup(t, cli.Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"s"}'`)
+	exe := s.r.Detector.Bins[cli.Claude]
+	fast, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.r.Detector.TTL = time.Nanosecond // check again at every heartbeat and claim
+	slow := filepath.Join(s.bin, "slow")
+	checking, release := filepath.Join(s.bin, "checking"), filepath.Join(s.bin, "release")
+	body := "#!/bin/sh\n[ \"$1\" = --version ] && [ -e " + slow + " ] && { : > " + checking + "; while [ ! -e " + release + " ]; do sleep 0.05; done; }\n"
+	if err := os.WriteFile(exe+".new", append([]byte(body), fast...), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(exe+".new", exe); err != nil {
+		t.Fatal(err)
+	}
+	ready := make(chan struct{})
+	s.r.OnReady = func() { close(ready) }
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- s.r.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+	// Before the runner stops: its check must end before the folders go.
+	defer func() { _ = os.WriteFile(release, nil, 0o644) }()
+	select {
+	case <-ready:
+	case <-time.After(10 * time.Second):
+		t.Fatal("not ready")
+	}
+	if err := os.WriteFile(slow, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	until := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Stat(checking); err == nil {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal("the version check never started")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	beats := func() (n int) {
+		for _, r := range s.f.requests() {
+			if r.Path == "/api/v1/runner/heartbeat" {
+				n++
+			}
+		}
+		return n
+	}
+	// Two may have been on their way when the check began.
+	for from := beats(); beats() < from+4; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(until) {
+			t.Fatalf("%d heartbeats while the check hangs, want at least 4", beats()-from)
+		}
+	}
+	// And a run is still claimed and done.
+	s.f.mu.Lock()
+	s.f.runs = append(s.f.runs, sampleRun())
+	s.f.mu.Unlock()
+	select {
+	case fin := <-s.f.finished:
+		if fin["status"] != "done" {
+			t.Errorf("finish %v", fin)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no run was done while the version check hangs")
+	}
+}
+
+// Agora shows a runner offline after 90 seconds without a heartbeat, so the
+// tries after a failed one come sooner than usual at first (0270).
+func TestHeartbeatRetry(t *testing.T) {
+	r := &Runner{}
+	for failed, want := range map[int]time.Duration{1: 5 * time.Second, 2: 10 * time.Second, 6: 30 * time.Second, 100: 30 * time.Second} {
+		if got := r.heartbeatRetry(failed); got != want {
+			t.Errorf("after %d failed: %s, want %s", failed, got, want)
+		}
+	}
+	r.HeartbeatEvery = time.Second
+	if got := r.heartbeatRetry(3); got != time.Second {
+		t.Errorf("never later than usual: %s", got)
+	}
+}

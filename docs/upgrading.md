@@ -61,6 +61,10 @@ Only if the data itself is damaged, restore the copy from `~/agora-backups`, as 
 
 ## Releases
 
+### Next release
+
+- Nothing to do on the server. Run `kolo update` on the computers that run agents: agents on a very busy computer no longer show as offline because a check of their AI tools is slow.
+
 ### 1.0.2
 
 - **Update the computers that run agents too** (`kolo update`). An agent could reach programs on its own computer that the sandbox closes to it, through the proxy it uses for the internet. It can't any more.

@@ -331,6 +331,13 @@ func (r *Runner) every() time.Duration {
 	return 30 * time.Second
 }
 
+// heartbeatRetry is the wait before the next heartbeat after failed ones in a
+// row: Agora calls a runner offline after 90 seconds without one, so the first
+// retries come soon (0270).
+func (r *Runner) heartbeatRetry(failed int) time.Duration {
+	return min(time.Duration(failed)*5*time.Second, r.every())
+}
+
 // fatal reports whether an API error means the runner cannot work at all.
 func fatal(err error) bool {
 	return client.IsStatus(err, http.StatusUnauthorized) || client.IsStatus(err, http.StatusForbidden)
@@ -366,6 +373,8 @@ func (r *Runner) Run(ctx context.Context) error {
 	if r.Detector == nil {
 		r.Detector = &detect.Detector{}
 	}
+	// A slow CLI must not hold up heartbeats and claims (0270).
+	r.Detector.Background = true
 	if r.Environ == nil {
 		r.Environ = os.Environ()
 	}
@@ -484,18 +493,19 @@ func (r *Runner) Run(ctx context.Context) error {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		t := time.NewTicker(r.every())
-		defer t.Stop()
-		for {
-			select {
-			case <-claimCtx.Done():
-				return
-			case <-t.C:
-				if err := r.heartbeat(claimCtx); err != nil && claimCtx.Err() == nil {
-					r.logf("heartbeat: %v", err)
-				} else if err == nil {
-					r.ready()
-				}
+		failed := 0 // heartbeats in a row
+		next := time.Now().Add(r.every())
+		for sleep(claimCtx, time.Until(next)) {
+			next = time.Now().Add(r.every())
+			err := r.heartbeat(claimCtx)
+			switch {
+			case err == nil:
+				failed = 0
+				r.ready()
+			case claimCtx.Err() == nil:
+				failed++
+				r.logf("heartbeat: %v", err)
+				next = time.Now().Add(r.heartbeatRetry(failed))
 			}
 		}
 	}()
