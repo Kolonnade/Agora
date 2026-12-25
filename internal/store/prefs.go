@@ -33,10 +33,18 @@ type Prefs struct {
 	// (0120): "auto" (Earshot detects it, the default) or a code from
 	// voice.Languages. A choice made in a room's composer overrides it there.
 	VoiceLanguage string `json:"voice_language"`
+	// VoiceEnd is what happens when the person stops talking: "send",
+	// "check" or "tap" (0271). VoiceWait is how many milliseconds more they
+	// may take. VoiceReplies ("on" or "off") reads the answer to a spoken
+	// message aloud by itself (0272).
+	VoiceEnd     string `json:"voice_end"`
+	VoiceWait    string `json:"voice_wait"`
+	VoiceReplies string `json:"voice_replies"`
 }
 
 // DefaultPrefs apply until a person changes them.
-var DefaultPrefs = Prefs{SendKey: "mod", SendKeyTouch: "button", Theme: "phosphor", Appearance: "system", AgentsView: "list", VoiceLanguage: "auto"}
+var DefaultPrefs = Prefs{SendKey: "mod", SendKeyTouch: "button", Theme: "phosphor", Appearance: "system", AgentsView: "list", VoiceLanguage: "auto",
+	VoiceEnd: "send", VoiceWait: "250", VoiceReplies: "off"}
 
 // PrefValue is one value a setting may take.
 type PrefValue struct {
@@ -109,6 +117,33 @@ var PrefSettings = []PrefSetting{
 		Key: "voice_language", Description: "The language you speak in voice messages", Default: DefaultPrefs.VoiceLanguage,
 		Values: voiceLanguageValues(),
 		field:  func(p *Prefs) *string { return &p.VoiceLanguage },
+	},
+	{
+		Key: "voice_end", Description: "What happens when you stop talking in a voice message", Default: DefaultPrefs.VoiceEnd,
+		Values: []PrefValue{
+			{"send", "The message is sent"},
+			{"check", "The words wait in the message box to be checked"},
+			{"tap", "Nothing: you press the microphone again, and the recording is attached"},
+		},
+		field: func(p *Prefs) *string { return &p.VoiceEnd },
+	},
+	{
+		Key: "voice_wait", Description: "How long you may pause before a voice message ends, in milliseconds after your words are written", Default: DefaultPrefs.VoiceWait,
+		Values: []PrefValue{
+			{"250", "A quarter of a second"},
+			{"1000", "One second"},
+			{"2000", "Two seconds"},
+			{"3000", "Three seconds"},
+		},
+		field: func(p *Prefs) *string { return &p.VoiceWait },
+	},
+	{
+		Key: "voice_replies", Description: "Whether an agent's answer to a voice message is read aloud by itself", Default: DefaultPrefs.VoiceReplies,
+		Values: []PrefValue{
+			{"off", "Only when you press Listen"},
+			{"on", "Read it aloud when it arrives, in the room where you spoke"},
+		},
+		field: func(p *Prefs) *string { return &p.VoiceReplies },
 	},
 }
 
@@ -205,8 +240,8 @@ func ValidSendKey(k string, touch bool) bool {
 // Prefs returns a member's preferences, or the defaults.
 func (s *Store) Prefs(ctx context.Context, memberID string) (Prefs, error) {
 	p := DefaultPrefs
-	err := s.Pool.QueryRow(ctx, `SELECT send_key, send_key_touch, theme, appearance, agents_view, voice_language FROM member_prefs WHERE member_id = $1`, memberID).
-		Scan(&p.SendKey, &p.SendKeyTouch, &p.Theme, &p.Appearance, &p.AgentsView, &p.VoiceLanguage)
+	err := s.Pool.QueryRow(ctx, `SELECT send_key, send_key_touch, theme, appearance, agents_view, voice_language, voice_end, voice_wait, voice_replies FROM member_prefs WHERE member_id = $1`, memberID).
+		Scan(&p.SendKey, &p.SendKeyTouch, &p.Theme, &p.Appearance, &p.AgentsView, &p.VoiceLanguage, &p.VoiceEnd, &p.VoiceWait, &p.VoiceReplies)
 	if err == pgx.ErrNoRows {
 		return DefaultPrefs, nil
 	}
@@ -223,11 +258,21 @@ func (s *Store) SetPrefs(ctx context.Context, memberID string, p Prefs) (Prefs, 
 		if p.VoiceLanguage == "" {
 			p.VoiceLanguage = DefaultPrefs.VoiceLanguage
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO member_prefs (member_id, send_key, send_key_touch, theme, appearance, agents_view, voice_language) VALUES ($1, $2, $3, $4, $5, $6, $7)
+		if p.VoiceEnd == "" {
+			p.VoiceEnd = DefaultPrefs.VoiceEnd
+		}
+		if p.VoiceWait == "" {
+			p.VoiceWait = DefaultPrefs.VoiceWait
+		}
+		if p.VoiceReplies == "" {
+			p.VoiceReplies = DefaultPrefs.VoiceReplies
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO member_prefs (member_id, send_key, send_key_touch, theme, appearance, agents_view, voice_language, voice_end, voice_wait, voice_replies) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 			ON CONFLICT (member_id) DO UPDATE SET send_key = EXCLUDED.send_key, send_key_touch = EXCLUDED.send_key_touch,
 				theme = EXCLUDED.theme, appearance = EXCLUDED.appearance, agents_view = EXCLUDED.agents_view,
-				voice_language = EXCLUDED.voice_language, updated_at = now()`,
-			memberID, p.SendKey, p.SendKeyTouch, p.Theme, p.Appearance, p.AgentsView, p.VoiceLanguage)
+				voice_language = EXCLUDED.voice_language, voice_end = EXCLUDED.voice_end,
+				voice_wait = EXCLUDED.voice_wait, voice_replies = EXCLUDED.voice_replies, updated_at = now()`,
+			memberID, p.SendKey, p.SendKeyTouch, p.Theme, p.Appearance, p.AgentsView, p.VoiceLanguage, p.VoiceEnd, p.VoiceWait, p.VoiceReplies)
 		if err != nil {
 			return err
 		}

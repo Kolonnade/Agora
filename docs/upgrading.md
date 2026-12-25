@@ -64,6 +64,8 @@ Only if the data itself is damaged, restore the copy from `~/agora-backups`, as 
 ### Next release
 
 - Nothing to do on the server. Run `kolo update` on the computers that run agents: agents on a very busy computer no longer show as offline because a check of their AI tools is slow.
+- If the server has Earshot (`EARSHOT_URL`), **a voice message now sends itself when the person stops talking**, as text without the recording. Tell people who used the microphone before: under **Profile**, "When you stop talking", they can check the words first, or record a clip as before.
+- New and optional: `MOUTHPIECE_URL` and `MOUTHPIECE_KEY` let people [listen to messages](configuration.md). Agora sends the text of a message to that server when someone listens to it.
 
 ### 1.0.2
 

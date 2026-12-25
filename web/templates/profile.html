@@ -99,7 +99,36 @@
               <option value="{{.Code}}" lang="{{.Code}}"{{if eq $vl .Code}} selected{{end}}>{{if eq .Native .English}}{{.Native}}{{else}}{{.Native}} · {{.English}}{{end}}</option>{{end}}
             </select>
             <span class="hint" id="p-voice-lang-hint">The language you speak when you record a voice message. A language picked in a room's composer is kept for that room on that device.</span>
-          </div>{{end}}
+          </div>
+          <fieldset class="field">
+            <legend class="label">When you stop talking</legend>
+            <div class="choices">
+              <label class="choice"><input type="radio" name="voice_end" value="send"{{if eq .Prefs.VoiceEnd "send"}} checked{{end}}>
+                <span class="choice-body"><span class="choice-title">Send the message</span><span class="choice-desc">Only the words are sent, not the recording.</span></span></label>
+              <label class="choice"><input type="radio" name="voice_end" value="check"{{if eq .Prefs.VoiceEnd "check"}} checked{{end}}>
+                <span class="choice-body"><span class="choice-title">Let me check the words first</span><span class="choice-desc">They wait in the message box until you send them.</span></span></label>
+              <label class="choice"><input type="radio" name="voice_end" value="tap"{{if eq .Prefs.VoiceEnd "tap"}} checked{{end}}>
+                <span class="choice-body"><span class="choice-title">Nothing, until I press the microphone again</span><span class="choice-desc">The recording is attached to the message, so others can listen to it.</span></span></label>
+            </div>
+          </fieldset>
+          <div class="field">{{$vw := .Prefs.VoiceWait}}
+            <label class="label" for="p-voice-wait">Time to think</label>
+            <select class="select" id="p-voice-wait" name="voice_wait" aria-describedby="p-voice-wait-hint">
+              <option value="250"{{if eq $vw "250"}} selected{{end}}>Short</option>
+              <option value="1000"{{if eq $vw "1000"}} selected{{end}}>1 second longer</option>
+              <option value="2000"{{if eq $vw "2000"}} selected{{end}}>2 seconds longer</option>
+              <option value="3000"{{if eq $vw "3000"}} selected{{end}}>3 seconds longer</option>
+            </select>
+            <span class="hint" id="p-voice-wait-hint">Choose a longer time if your messages end while you are still thinking.</span>
+          </div>{{if .Speech}}
+          <div class="field">{{$vr := .Prefs.VoiceReplies}}
+            <label class="label" for="p-voice-replies">Answers to what you say</label>
+            <select class="select" id="p-voice-replies" name="voice_replies" aria-describedby="p-voice-replies-hint">
+              <option value="off"{{if ne $vr "on"}} selected{{end}}>Show them</option>
+              <option value="on"{{if eq $vr "on"}} selected{{end}}>Show them and read them aloud</option>
+            </select>
+            <span class="hint" id="p-voice-replies-hint">After you talk in a room, the agent's next answer there is read aloud. The voice is computer-generated. Every message also has a Listen button.</span>
+          </div>{{end}}{{end}}
           <div><button class="btn btn-primary" type="submit">Save</button></div>
         </form>
       </section>

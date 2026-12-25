@@ -126,8 +126,11 @@ for _ in $(seq 1 50); do curl -fs "http://127.0.0.1:$ES_PORT/earshot/healthz" >/
 say "Agora from the working tree on $BASE (database $DB)"
 # Real versions (not "dev"), so the stale-tab check (0080) is on; the
 # "-next" build is what scripts/ui/redeploy.sh switches to mid-test.
-( cd "$ROOT" && go build -ldflags "-X github.com/Kolonnade/Agora/internal/server.Version=ui-$RUN" -o "$WORK/agora" ./cmd/agora )
-( cd "$ROOT" && go build -ldflags "-X github.com/Kolonnade/Agora/internal/server.Version=ui-$RUN-next" -o "$WORK/agora-next" ./cmd/agora )
+# The iPhone in the VM has no microphone: only this build gives it one (0271).
+cat "$ROOT/scripts/ui/fake-mic.js" "$ROOT/web/static/js/listen.mjs" > "$WORK/listen.mjs"
+printf '{"Replace":{"%s":"%s"}}' "$ROOT/web/static/js/listen.mjs" "$WORK/listen.mjs" > "$WORK/overlay.json"
+( cd "$ROOT" && go build -overlay "$WORK/overlay.json" -ldflags "-X github.com/Kolonnade/Agora/internal/server.Version=ui-$RUN" -o "$WORK/agora" ./cmd/agora )
+( cd "$ROOT" && go build -overlay "$WORK/overlay.json" -ldflags "-X github.com/Kolonnade/Agora/internal/server.Version=ui-$RUN-next" -o "$WORK/agora-next" ./cmd/agora )
 createdb "$DB"; DB_MADE=1
 mkdir -p "$WORK/storage"
 cat > "$WORK/env" <<EOF
@@ -147,6 +150,8 @@ SIGNUP=open
 OPENROUTER_URL=http://127.0.0.1:$OR_PORT/api/v1
 EARSHOT_URL=http://127.0.0.1:$ES_PORT/earshot
 EARSHOT_KEY=uitest-key
+MOUTHPIECE_URL=http://127.0.0.1:$ES_PORT/mouthpiece
+MOUTHPIECE_KEY=uitest-key
 EOF
 # Web Push on, with a throwaway key pair (0119). The Chromium suite stands in
 # for the push service and removes its device again: nothing is ever sent.
@@ -170,6 +175,15 @@ if AGORA_REDEPLOY="$ROOT/scripts/ui/redeploy.sh $WORK $BASE" EARSHOT_STANDIN="ht
     RESULTS+=("chromium passed")
 else
     RESULTS+=("chromium FAILED"); FAILED=1
+fi
+
+# ---- talking and listening (0271, 0272) -------------------------------------
+
+say "Chromium: talking hands-free and reading aloud"
+if node "$ROOT/scripts/ui/voice.mjs" "$CHROME_BIN" "$BASE" "$WORK/seed.json" "$OUT/voice" "http://127.0.0.1:$ES_PORT/earshot"; then
+    RESULTS+=("voice passed")
+else
+    RESULTS+=("voice FAILED"); FAILED=1
 fi
 
 # ---- without email (0207) ---------------------------------------------------
@@ -281,18 +295,23 @@ for k in reversed(ios):
     say "iPhone Simulator: ${DEV#*$'\t'}"
     tart exec "$CLONE" /bin/zsh -lc "xcrun simctl boot $UDID; xcrun simctl bootstatus $UDID -b" >/dev/null
 
+    said() { curl -fs "http://127.0.0.1:$ES_PORT/earshot/_said" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))'; }
+    SAID=$(said)
     set +e
     tart exec "$CLONE" /bin/zsh -lc "cd $G/ios-safari && \
         TEST_RUNNER_AGORA_URL='$BASE' \
         TEST_RUNNER_AGORA_EMAIL='$(seedv 'd["email"]')' \
         TEST_RUNNER_AGORA_PASSWORD='$(seedv 'd["password"]')' \
         TEST_RUNNER_AGORA_ROOM='$(seedv 'd["rooms"][0]["name"]')' \
+        TEST_RUNNER_AGORA_VOICE_ROOM='$(seedv 'd["rooms"][1]["name"]')' \
         TEST_RUNNER_AGORA_SHOTS=$G/shots \
         xcodebuild -project AgoraSafari.xcodeproj -scheme AgoraSafariUITests \
             -retry-tests-on-failure -test-iterations 2 \
             -destination 'platform=iOS Simulator,id=$UDID' \
             -resultBundlePath $G/results/AgoraSafari.xcresult test > $G/results/xcodebuild.log 2>&1"
     safari_rc=$?
+    # The message heard in Safari was read by the server's voice (0272).
+    if (( safari_rc == 0 && $(said) <= SAID )); then echo "  FAIL Listen in Safari asked for no speech" >&2; safari_rc=1; fi
     set -e
     mkdir -p "$OUT/ios-safari"
     tart exec "$CLONE" /bin/zsh -lc "tar -C $G -cf - shots results" | tar -x -C "$OUT/ios-safari" || true

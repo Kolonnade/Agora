@@ -97,6 +97,9 @@ type Config struct {
 	EarshotURL     string        // EARSHOT_URL: Earshot base URLs, comma-separated, fastest first; the rest are fallbacks
 	EarshotKey     string        // EARSHOT_KEY: bearer tokens, one for all servers or one per URL in the same order
 	EarshotTimeout time.Duration // EARSHOT_TIMEOUT_MS: how long one transcription may take, failover included (default 120000)
+	// Reading messages aloud (0272): Mouthpiece text-to-speech servers. Off when MouthpieceURL is empty.
+	MouthpieceURL string // MOUTHPIECE_URL: Mouthpiece base URLs, comma-separated, fastest first; the rest are fallbacks
+	MouthpieceKey string // MOUTHPIECE_KEY: bearer tokens, one for all servers or one per URL in the same order
 
 	// Web Push (docs/notifications.md#web-push). See push.go.
 	Push Push
@@ -267,6 +270,16 @@ func Load() (*Config, error) {
 		}
 		if u, err := url.Parse(s); err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
 			errs = append(errs, "EARSHOT_URL must be http(s)://host[:port][/path], comma-separated for fallbacks")
+		}
+	}
+	c.MouthpieceURL = strings.TrimSpace(os.Getenv("MOUTHPIECE_URL"))
+	c.MouthpieceKey = os.Getenv("MOUTHPIECE_KEY")
+	for _, s := range strings.Split(c.MouthpieceURL, ",") {
+		if s = strings.TrimSpace(s); s == "" {
+			continue
+		}
+		if u, err := url.Parse(s); err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+			errs = append(errs, "MOUTHPIECE_URL must be http(s)://host[:port][/path], comma-separated for fallbacks")
 		}
 	}
 	if n, err := envInt("EARSHOT_TIMEOUT_MS", 120000); err != nil || n < 1000 {

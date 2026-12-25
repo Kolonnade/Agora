@@ -1884,6 +1884,7 @@
       insertBySeq(list, items, seq);
       each(items, function (n) {
         if (matches(n, 'li.msg') && attr(n, 'data-day')) { list.setAttribute('data-last-day', attr(n, 'data-day')); }
+        if (matches(n, 'li.msg')) { reader.arrived(n, inThread); }
       });
       if (wasBottom) {
         toBottom(list);
@@ -1909,11 +1910,148 @@
         each(nodes(html), function (n) {
           if (matches(n, '.day')) { return; }
           parent.insertBefore(n, cur);
+          if (n.nodeType === 1) { reader.paint(n); }
         });
         remove(cur);
       });
     });
   }
+
+  // ── reading aloud (0272) ───────────────────────────────────────────────
+  // Listen reads a message with the server's voice (Mouthpiece), one part of
+  // a few sentences after the other, or with the browser's own when the
+  // server can't speak. One Audio element plays everything: an iPhone lets
+  // it go on by itself once a tap has started it.
+  var reader = (function () {
+    var player = null, reading = '', turn = 0;
+    var own = window.speechSynthesis && window.SpeechSynthesisUtterance ? window.speechSynthesis : null;
+    var expects = null; // where the answer to a spoken message is awaited
+    var primed = false;
+    if (typeof window.Audio === 'function') { player = new window.Audio(); }
+
+    function paint(root) {
+      each($$('[data-listen]', root), function (b) {
+        var is = attr(b, 'data-listen') === reading;
+        b.hidden = !player;
+        b.className = 'icon-btn msg-listen' + (is ? ' is-reading' : '');
+        b.setAttribute('aria-pressed', is ? 'true' : 'false');
+        b.title = is ? 'Stop reading' : 'Listen: a computer voice reads this message';
+      });
+    }
+    function stop() {
+      turn++;
+      reading = '';
+      if (player) {
+        player.onended = player.onerror = player.onplaying = null;
+        player.pause();
+      }
+      if (own) { own.cancel(); }
+      paint();
+    }
+    // sayOwn reads what the page shows, without code, in the browser's voice.
+    function sayOwn(id) {
+      var el = $('#m-' + id + ' .msg-text') || $('#tm-' + id + ' .msg-text');
+      if (!own || !el) { stop(); return; }
+      el = el.cloneNode(true);
+      each($$('pre, .msg-edited', el), remove);
+      var words = el.textContent.replace(/\s+/g, ' ').replace(/^ | $/g, '');
+      if (!words) { stop(); return; }
+      var u = new window.SpeechSynthesisUtterance(words);
+      if (/[\uac00-\ud7a3]/.test(words)) { u.lang = 'ko-KR'; }
+      var mine = turn;
+      u.onend = u.onerror = function () { if (mine === turn) { stop(); } };
+      own.speak(u);
+    }
+    // play reads message id. alone: nobody pressed Listen, so when the
+    // browser refuses, or the server can't, it stays quiet.
+    function play(id, alone) {
+      stop();
+      if (!player) { return; }
+      var mine = turn;
+      reading = id;
+      paint();
+      var over = false;
+      function failed(e) {
+        if (over || mine !== turn) { return; }
+        over = true;
+        player.onended = player.onerror = player.onplaying = null;
+        if (alone || (e && e.name === 'NotAllowedError')) { stop(); } else { sayOwn(id); }
+      }
+      function url(n) { return '/api/v1/messages/' + enc(id) + '/speech/' + n; }
+      function part(n, src) {
+        // The next part is made while this one plays, and not before: the
+        // server makes one at a time. null is the end.
+        var next = null;
+        function more() {
+          if (next) { return next; }
+          next = window.fetch(url(n + 1), { credentials: 'same-origin' }).then(function (res) {
+            if (res.status === 204) { return null; }
+            if (!res.ok) { throw new Error('speech ' + res.status); }
+            return res.blob();
+          });
+          next['catch'](function () {}); // seen when its turn comes
+          return next;
+        }
+        player.onplaying = function () { if (mine === turn) { more(); } };
+        player.onerror = failed;
+        player.onended = function () {
+          if (src.indexOf('blob:') === 0) { window.URL.revokeObjectURL(src); }
+          more().then(function (sound) {
+            if (mine !== turn) { return; }
+            if (sound) { part(n + 1, window.URL.createObjectURL(sound)); } else { stop(); }
+          }, function () {
+            // Some of it was read; starting again in another voice would only confuse.
+            if (mine === turn) { stop(); }
+          });
+        };
+        player.src = src;
+        var p = player.play();
+        if (p && p['catch']) { p['catch'](function (e) { if (e && e.name !== 'AbortError') { failed(e); } }); }
+      }
+      part(0, url(0)); // no waiting before play(): it must count as the tap's
+    }
+    // prime starts the player with silence, in the tap that opens the
+    // microphone, so that the answer may be played later without one.
+    function prime() {
+      if (primed || !player || !window.Blob || !window.URL) { return; }
+      primed = true;
+      var n = 800, b = new window.Uint8Array(44 + n), v = new window.DataView(b.buffer);
+      var put = function (at, t) { for (var i = 0; i < t.length; i++) { b[at + i] = t.charCodeAt(i); } };
+      put(0, 'RIFF'); v.setUint32(4, 36 + n, true); put(8, 'WAVEfmt '); v.setUint32(16, 16, true);
+      v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 8000, true); v.setUint32(28, 8000, true);
+      v.setUint16(32, 1, true); v.setUint16(34, 8, true); put(36, 'data'); v.setUint32(40, n, true);
+      for (var i = 44; i < b.length; i++) { b[i] = 128; }
+      var src = window.URL.createObjectURL(new window.Blob([b], { type: 'audio/wav' }));
+      player.onended = player.onerror = function () { window.URL.revokeObjectURL(src); };
+      player.src = src;
+      var p = player.play();
+      if (p && p['catch']) { p['catch'](function () { primed = false; }); }
+    }
+    on(d, 'click', function (e) {
+      var b = closest(e.target, '[data-listen]');
+      if (!b) { return; }
+      expects = null;
+      var id = attr(b, 'data-listen');
+      if (id === reading) { stop(); } else { play(id, false); }
+    });
+    on(window, 'pagehide', stop);
+    paint();
+    return {
+      paint: paint, stop: stop, prime: prime,
+      // expect: a spoken message was sent; the next answer there is read.
+      expect: function (inThread) { expects = { inThread: inThread, until: Date.now() + 15 * 60 * 1000 }; },
+      forget: function () { expects = null; },
+      // arrived: li is a new message on the page.
+      arrived: function (li, inThread) {
+        paint(li);
+        var b = $('[data-listen-agent]', li);
+        if (!b || !expects || expects.inThread !== inThread) { return; }
+        var late = Date.now() > expects.until;
+        expects = null;
+        if (!late && !d.hidden && !reading) { play(attr(b, 'data-listen'), true); }
+      }
+    };
+  })();
 
   // ── load earlier messages ──────────────────────────────────────────────
   // A list shows its latest page; older pages load as the "Load earlier"
@@ -1957,7 +2095,7 @@
         var lastDay = '';
         each(items, function (n) {
           list.insertBefore(n, first);
-          if (matches(n, 'li.msg')) { lastDay = attr(n, 'data-day'); }
+          if (matches(n, 'li.msg')) { lastDay = attr(n, 'data-day'); reader.paint(n); }
         });
         // The page we already had may start with the same day's separator.
         if (first && matches(first, '.day') && attr(first, 'data-day') === lastDay) { remove(first); }
@@ -2431,6 +2569,7 @@
 
     var transcribing = 0; // voice messages still being turned into text (0120)
     var voiceCtl = null; // the voice controls, when the composer has them
+    var spoken = false; // the text in the box was said, not typed
     var voiceBusy = false; // recording: nothing is sent until it stops
     function pending() {
       if (transcribing > 0) { return true; }
@@ -2523,7 +2662,8 @@
     // The language is the room's choice on this device, else the person's
     // voice_language preference (form[data-voice-lang]), else Auto.
     var voice = $('[data-voice]', form);
-    if (voice && hasFetch && window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+    // Hands-free (0271), it ends when the person stops talking: see listen().
+    if (voice && hasFetch && navigator.mediaDevices && navigator.mediaDevices.getUserMedia && (window.MediaRecorder || window.AudioWorkletNode)) {
       voiceCtl = setupVoice(voice);
     }
     function setupVoice(box) {
@@ -2627,6 +2767,8 @@
       var discarded = false, hitLimit = false;
       var state = 'idle';
       var job = null; // the clip being uploaded, transcribed or checked
+      var ears = null; // talking hands-free: what window.agoraListen returned
+      var deaf = false; // no sound ever came that way here: record instead
       box.hidden = false;
       showLang(effectiveLang());
 
@@ -2646,7 +2788,7 @@
         var recording = name === 'recording', busy = name === 'uploading' || name === 'transcribing';
         btn.className = recording ? 'icon-btn is-recording' : 'icon-btn';
         btn.setAttribute('aria-pressed', recording ? 'true' : 'false');
-        btn.title = recording ? 'Stop recording' : 'Record a voice message';
+        btn.title = recording ? (ears ? 'Stop listening' : 'Stop recording') : 'Record a voice message';
         text(btnLabel, btn.title);
         btn.disabled = busy;
         chipEl.hidden = recording;
@@ -2676,7 +2818,7 @@
         status.className = 'composer-voice-status is-recording' + (ms >= warnMs ? ' is-near-limit' : '');
         status.innerHTML = '<span class="voice-dot">●</span> ';
         status.appendChild(d.createTextNode(t));
-        if (ms >= maxMs) { hitLimit = true; stop(); }
+        if (ms >= maxMs && !ears) { hitLimit = true; stop(); }
       }
       // Safari records MP4 (AAC); Chrome and Firefox record WebM (Opus).
       function pickType() {
@@ -2691,9 +2833,107 @@
         showError(msg);
         if (!d.activeElement || d.activeElement === d.body) { btn.focus(); }
       }
+      // denied says why the microphone didn't open, by the error's name.
+      function denied(n) {
+        if (n === 'NotFoundError' || n === 'OverconstrainedError' || n === 'DevicesNotFoundError') {
+          failIdle('No microphone was found.');
+        } else {
+          failIdle("Agora can't use the microphone. Allow microphone access for this site in the browser's settings, then press the microphone again.");
+        }
+      }
+      function mode() { return attr(form, 'data-voice-end') || 'send'; }
+      // listen writes down what the person says while they say it. A pause
+      // ends it, and the message is sent, unless they want to check the
+      // words first, touched the text, or some of it was lost.
+      function listen() {
+        var lang = effectiveLang(), code = lang === 'auto' ? '' : lang;
+        var check = mode() !== 'send', inserted = '', heard = '', before = ta.value;
+        var me = null;
+        // Sent by itself only if nothing else was waiting in the box.
+        if (before.replace(/\s+/g, '') || uploads.length) { check = true; }
+        function off() {
+          if (tick) { window.clearInterval(tick); tick = null; }
+          ears = null;
+          if (me.writing) { me.writing = false; transcribing--; }
+        }
+        btn.disabled = true;
+        me = {
+          writing: false,
+          touched: function () { check = true; },
+          cancel: function () {
+            me.ctl.cancel();
+            off();
+            // Takes its words out again, if they are still as they were put.
+            if (inserted && ta.value === before + inserted) { ta.value = before; grow(); if (draft) { draftSet(draft, ta.value); } }
+            setState('idle', { say: 'Discarded.' });
+            btn.focus();
+          }
+        };
+        ears = me;
+        me.ctl = window.agoraListen({
+          url: function () { return '/api/v1/rooms/' + enc(formRoom) + '/hear' + (code ? '?language=' + enc(code) : ''); },
+          automatic: true, wait: parseInt(attr(form, 'data-voice-wait'), 10) || 250,
+          onStart: function () {
+            started = Date.now();
+            setState('recording', { say: 'Listening. Stop talking when you are done.' });
+            clock();
+            tick = window.setInterval(clock, 500);
+          },
+          onStop: function () {
+            if (tick) { window.clearInterval(tick); tick = null; }
+            me.writing = true;
+            transcribing++;
+            setState('transcribing', { say: 'Transcribing.' });
+          },
+          onWords: function (words, language) {
+            var cur = ta.value;
+            var add = (cur && !/\s$/.test(cur) ? ' ' : '') + words;
+            ta.value = cur + add;
+            inserted += add;
+            heard = language;
+            grow();
+            if (draft) { draftSet(draft, ta.value); }
+          },
+          onEnd: function (e) {
+            var stopped = state === 'transcribing';
+            off();
+            var lost = 'Some of what you said was not written down. Check the text, or say it again.';
+            if (e.why === 'silent') {
+              // This browser gives no sound to pages this way.
+              deaf = true;
+              failIdle('No sound came from the microphone. Press it again to record instead.');
+            } else if (e.why === 'NotAllowedError' || /Error$/.test(e.why)) {
+              denied(e.why);
+            } else if (!inserted) {
+              if (e.why === 'no_speech' || e.why === 'cut' || e.why === 'asked') {
+                failIdle('No speech was heard. Press the microphone and speak, closer to it.');
+              } else if (e.why === 'microphone') {
+                failIdle('The microphone stopped.');
+              } else {
+                failIdle('Transcription is unavailable right now. Try again in a moment, or type.');
+              }
+            } else if (!e.complete) {
+              failIdle(lost);
+            } else if (!check && (e.why === 'pause' || e.why === 'asked')) {
+              setState('idle', { say: 'Sending.' });
+              spoken = true;
+              submit();
+            } else {
+              spoken = true;
+              setState('review', { heard: lang === 'auto' && heard ? names(heard).native : '', say: 'What you said is in the message. Check it, then send.' });
+              if (!touch && stopped) { ta.focus(); }
+            }
+          }
+        });
+      }
       function start() {
         showError('');
-        if (job) { leaveReview(); }
+        if (job || state === 'review') { leaveReview(); }
+        reader.stop(); // or the microphone hears it
+        reader.forget();
+        if (attr(form, 'data-voice-replies') === 'on') { reader.prime(); }
+        if (window.agoraListen && !deaf && (mode() !== 'tap' || !window.MediaRecorder)) { listen(); return; }
+        if (!window.MediaRecorder) { failIdle('This browser cannot record audio.'); return; }
         navigator.mediaDevices.getUserMedia({ audio: true }).then(function (s) {
           stream = s;
           chunks = [];
@@ -2715,12 +2955,7 @@
           clock();
           tick = window.setInterval(clock, 500);
         })['catch'](function (e) {
-          var n = e && e.name;
-          if (n === 'NotFoundError' || n === 'OverconstrainedError' || n === 'DevicesNotFoundError') {
-            failIdle('No microphone was found.');
-          } else {
-            failIdle("Agora can't use the microphone. Allow microphone access for this site in the browser's settings, then press the microphone again.");
-          }
+          denied(e && e.name);
         });
       }
       function release() {
@@ -2804,6 +3039,7 @@
             var cur = ta.value.replace(/\s+$/, '');
             var next = cur ? cur + '\n' + data.text : data.text;
             j.inserted = next.slice(cur.length);
+            spoken = true;
             ta.value = next;
             grow();
             if (draft) { draftSet(draft, ta.value); }
@@ -2860,25 +3096,30 @@
         if (state === 'review' || state === 'error') { setState('idle'); }
       }
       on(btn, 'click', function () {
-        if (rec) { stop(); } else if (!btn.disabled) { start(); }
+        if (ears) { if (ears.ctl) { ears.ctl.finish(); } } else if (rec) { stop(); } else if (!btn.disabled) { start(); }
       });
-      on(cancelBtn, 'click', cancel);
+      on(cancelBtn, 'click', function () { if (ears) { ears.cancel(); } else { cancel(); } });
       on(retryBtn, 'click', function () {
         if (job && job.up && job.up.state === 'ready') { transcribe(job); } else { leaveReview(); }
       });
       // Escape anywhere in the composer discards a recording (before the
       // box's own Escape, which clears the text).
       form.addEventListener('keydown', function (e) {
-        if (!rec || !(e.key === 'Escape' || e.key === 'Esc' || e.keyCode === 27)) { return; }
+        if (!(rec || ears) || !(e.key === 'Escape' || e.key === 'Esc' || e.keyCode === 27)) { return; }
         e.preventDefault();
         e.stopPropagation();
-        cancel();
+        if (ears) { ears.cancel(); } else { cancel(); }
       }, true);
       return {
         // edited: the person changed the text, so it is checked.
-        edited: function () { if (state === 'review') { job = null; setState('idle'); } },
+        edited: function () { if (ears) { ears.touched(); } if (state === 'review') { job = null; setState('idle'); } },
         removed: function (up) { if (job && job.up === up) { job = null; if (state !== 'recording') { setState('idle'); } } },
-        sent: function () { if (state === 'review' || state === 'error') { leaveReview(); } },
+        // sent: the answer to a spoken message may be read aloud (0272).
+        sent: function () {
+          if (spoken && attr(form, 'data-voice-replies') === 'on') { reader.expect(!!formThread); }
+          spoken = false;
+          if (state === 'review' || state === 'error') { leaveReview(); }
+        },
         waiting: function () { if (state === 'uploading' || state === 'transcribing') { setStatus(''); } }
       };
     }
@@ -4000,6 +4241,10 @@
           each($$('form[data-composer]'), function (f) {
             if (data.prefs.send_key) { f.setAttribute('data-send-key', data.prefs.send_key); }
             if (data.prefs.send_key_touch) { f.setAttribute('data-send-key-touch', data.prefs.send_key_touch); }
+            each(['end', 'wait', 'replies'], function (k) {
+              var v = data.prefs['voice_' + k];
+              if (v && f.hasAttribute('data-voice-' + k)) { f.setAttribute('data-voice-' + k, v); }
+            });
             if (data.prefs.voice_language && f.hasAttribute('data-voice-lang')) { f.setAttribute('data-voice-lang', data.prefs.voice_language); }
           });
           each(sendKeyWatchers, function (fn) { fn(); });

@@ -1421,6 +1421,7 @@ type profileData struct {
 	// Voice: the server has voice messages (0120), so the voice_language
 	// choice is shown, with Languages as its options.
 	Voice     bool
+	Speech    bool // messages can be read aloud (0272)
 	Languages []voice.Language
 }
 
@@ -1528,7 +1529,7 @@ func (u *UI) renderProfileWith(w http.ResponseWriter, r *http.Request, v *viewer
 	d.PushOn, d.PushKey = u.cfg.PushKey != "", u.cfg.PushKey
 	d.EmailOn = u.cfg.EmailOn
 	if u.cfg.Voice {
-		d.Voice, d.Languages = true, voice.ByEnglish()
+		d.Voice, d.Speech, d.Languages = true, u.cfg.Speech, voice.ByEnglish()
 	}
 	if ls, err := u.st.SessionsOf(r.Context(), v.M.ID); err == nil {
 		for _, l := range ls {

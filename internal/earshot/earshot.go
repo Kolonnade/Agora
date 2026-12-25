@@ -41,6 +41,10 @@ var (
 // ErrUnavailable means no server could transcribe the clip right now.
 var ErrUnavailable = errors.New("earshot: no transcription server is available")
 
+// ErrBusy is an ErrUnavailable that a second may cure: the servers are
+// transcribing for others.
+var ErrBusy = fmt.Errorf("%w: busy", ErrUnavailable)
+
 // Client is one Earshot server.
 type Client struct {
 	URL     string // base URL, e.g. http://mini.tailnet.ts.net/earshot
@@ -136,7 +140,7 @@ func (c *Client) Transcribe(ctx context.Context, audio []byte, filename, content
 		return Result{}, fmt.Errorf("%w: %s", ErrBadRequest, e.Error.Message)
 	case "busy":
 		// Busy is not down: the next clip may well find a free slot.
-		return Result{}, fmt.Errorf("%w: %s is busy", ErrUnavailable, c.URL)
+		return Result{}, fmt.Errorf("%w: %s", ErrBusy, c.URL)
 	}
 	c.markDown()
 	return Result{}, fmt.Errorf("%w: %s answered %d %s", ErrUnavailable, c.URL, resp.StatusCode, e.Error.Code)

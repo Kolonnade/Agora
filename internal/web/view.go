@@ -533,7 +533,9 @@ type msgView struct {
 	Next             string // where a pin form returns to
 	InThread         bool   // a reply, or the root shown in the thread panel: no actions
 	Panel            bool   // rendered in the thread panel (ids are tm-…)
-	NeedsHuman       string
+	// Speech: the message can be read aloud (0272).
+	Speech     bool
+	NeedsHuman string
 	// ContinueURL lets the viewer release the agents this message held
 	// (the room's owner, or the owner of a held agent).
 	ContinueURL string
@@ -780,6 +782,7 @@ func (b *msgBuilder) build(m store.Message) msgView {
 		}
 	}
 	if !m.Deleted {
+		mv.Speech = b.u.cfg.Speech && !mv.Check && strings.TrimSpace(m.Body) != ""
 		mv.HTML = MarkdownIn(m.Body, v.M.Handle, rc.Agents, rc.Rooms)
 		mv.Artifacts = b.u.artifactCards(b.ctx, v, m.Body, b.cards)
 		for _, h := range m.Mentions {

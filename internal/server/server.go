@@ -39,6 +39,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/imagework"
 	"github.com/Kolonnade/Agora/internal/mail"
 	"github.com/Kolonnade/Agora/internal/mcp"
+	"github.com/Kolonnade/Agora/internal/mouthpiece"
 	"github.com/Kolonnade/Agora/internal/push"
 	"github.com/Kolonnade/Agora/internal/store"
 	"github.com/Kolonnade/Agora/internal/stream"
@@ -245,9 +246,14 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 		transcriber = earshot.New(system1.SplitList(c.EarshotURL), system1.SplitKeys(c.EarshotKey))
 		log.Info("voice messages on", "earshot", len(system1.SplitList(c.EarshotURL)))
 	}
+	var speaker api.Speaker
+	if c.MouthpieceURL != "" {
+		speaker = mouthpiece.New(system1.SplitList(c.MouthpieceURL), system1.SplitKeys(c.MouthpieceKey))
+		log.Info("reading aloud on", "mouthpiece", len(system1.SplitList(c.MouthpieceURL)))
+	}
 	s.API = api.New(api.Config{
 		Store: st, Assets: as, Log: log, BaseURL: c.BaseURL,
-		Transcriber: transcriber, TranscribeTimeout: c.EarshotTimeout,
+		Transcriber: transcriber, TranscribeTimeout: c.EarshotTimeout, Speaker: speaker,
 		MaxFileBytes: c.MaxFileBytes, RoomBudget: c.RoomBudget, DailyUpload: c.DailyUpload,
 		Sessions:        s.sessionPrincipal,
 		OnRoomDeleted:   s.Wake,
@@ -319,7 +325,7 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 	ui, err := web.New(web.Config{SignUp: links, SetupCommand: setupCmd, Store: st, API: s.API, RP: rpc, BaseURL: c.BaseURL, Log: log, Version: Version, Insecure: c.Insecure,
 		AllowSharedAgents: c.AllowSharedAgents, DownloadsDir: c.DownloadsDir, RunQueueTTL: c.RunQueueTTL, ArchiveKeep: c.RoomArchiveKeep,
 		Invites: s.inviteSettings(), InviteOnly: c.InviteOnly(), PushKey: c.Push.PublicKey,
-		EmailOn: s.Digest != nil, DigestKey: digestKey, Voice: transcriber != nil, Update: s.Updates.Available})
+		EmailOn: s.Digest != nil, DigestKey: digestKey, Voice: transcriber != nil, Speech: speaker != nil, Update: s.Updates.Available})
 	if err != nil {
 		return nil, err
 	}
@@ -630,7 +636,7 @@ func wsOrigin(base string) string {
 func securityHeaders(insecure bool, issuer, ws string, embedded bool, next http.Handler) http.Handler {
 	// Sign-out may redirect a form post on to the identity provider.
 	idCSP := "frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
-	csp := "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self' " + ws + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self' " + issuer
+	csp := "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; connect-src 'self' " + ws + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self' " + issuer
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")

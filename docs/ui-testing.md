@@ -158,6 +158,11 @@ is running.
   Node's built-in WebSocket, no dependencies. Prefer real input
   (`Input.dispatchMouseEvent`, `Input.insertText`) over calling `click()`
   from script.
+- **Voice** (`scripts/ui/voice.mjs`): each case is a Chromium of its own whose
+  microphone plays a made-up voice, so nothing listens to the room you are in.
+  `ONLY="a pause"` runs the cases with that in their name. The VM has no
+  microphone or sound, so `ui-test.sh` builds Agora with
+  `scripts/ui/fake-mic.js` in front of `listen.mjs`, which only an iPhone uses.
 - **iOS Safari** (`tests/ios-safari/UITests`): find web content through
   `safari.webViews` by accessible label (`aria-label`, link text, button
   text). Give new controls labels; that is also what screen readers use.

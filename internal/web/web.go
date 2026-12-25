@@ -75,6 +75,8 @@ type Config struct {
 	DigestKey []byte
 	// Voice shows the composer's microphone button (EARSHOT_URL, 0120).
 	Voice bool
+	// Speech shows Listen on messages (MOUTHPIECE_URL, 0272).
+	Speech bool
 	// Update returns a newer release and its notes, "" for none (0204).
 	Update func() (version, notesURL string)
 }
@@ -129,7 +131,8 @@ func New(cfg Config) (*UI, error) {
 	}
 
 	funcs := template.FuncMap{
-		"icon": u.icon,
+		"icon":    u.icon,
+		"voiceOn": func() bool { return u.cfg.Voice },
 		// build is the running version, on every page as
 		// <meta name="agora-build">, for the stale-tab check (0080).
 		"build":  func() string { return u.cfg.Version },
@@ -464,7 +467,7 @@ func (u *UI) serveStatic(w http.ResponseWriter, r *http.Request) {
 	switch path.Ext(p) {
 	case ".woff2":
 		ct = "font/woff2"
-	case ".js":
+	case ".js", ".mjs":
 		ct = "text/javascript; charset=utf-8"
 	case ".css":
 		ct = "text/css; charset=utf-8"
@@ -477,6 +480,10 @@ func (u *UI) serveStatic(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", ct)
 	if r.URL.Query().Get("v") == u.staticV {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else if ext := path.Ext(p); ext == ".mjs" || ext == ".js" {
+		// A module imports others without a version (0271): asked again each
+		// time, so that a page never mixes two releases.
+		w.Header().Set("Cache-Control", "no-cache")
 	} else {
 		// Fonts are referenced from the CSS without a version.
 		w.Header().Set("Cache-Control", "public, max-age=86400")

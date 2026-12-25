@@ -154,4 +154,38 @@ final class AgoraSafariUITests: XCTestCase {
         shot("07-sent")
         XCTAssertFalse(((field.value as? String) ?? "").contains(text), "the composer was not cleared after sending")
     }
+
+    /// Talks hands-free (0271) and hears the message read (0272). The VM has
+    /// no microphone: ui-test.sh's build gives the page a made-up voice.
+    func testTalkAndListen() throws {
+        let room = try need("AGORA_VOICE_ROOM")
+        try signIn()
+        element(web().links, containing: "Rooms").tap()
+        let link = element(web().links, containing: room)
+        XCTAssertTrue(link.waitForExistence(timeout: 10), "room \(room) is not in the menu")
+        link.tap()
+        let mic = element(web().buttons, containing: "Record a voice message")
+        XCTAssertTrue(mic.waitForExistence(timeout: 15), "no microphone in \(room)")
+        let said = web().staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "안녕하세요"))
+        let before = said.count
+        mic.tap()
+        Thread.sleep(forTimeInterval: 1)
+        shot("11-listening")
+        // Nothing else is tapped: the pause ends it, and the words are sent.
+        let sent = expectation(for: NSPredicate(format: "count > %d", before), evaluatedWith: said)
+        if XCTWaiter().wait(for: [sent], timeout: 30) != .completed {
+            shot("12-not-sent")
+            XCTFail("what was said did not become a message")
+        }
+        shot("12-said")
+        let listen = element(web().buttons, containing: "Read this message aloud")
+        XCTAssertTrue(listen.waitForExistence(timeout: 10), "no Listen button")
+        listen.tap()
+        Thread.sleep(forTimeInterval: 0.3)
+        print("Listen after the tap: \(listen.debugDescription.prefix(400))")
+        shot("13-reading")
+        // ui-test.sh then checks that the stand-in was asked to say it.
+        Thread.sleep(forTimeInterval: 3)
+        shot("14-read")
+    }
 }

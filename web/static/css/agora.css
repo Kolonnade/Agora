@@ -1297,6 +1297,11 @@ a.file-chip:hover { border-color: var(--border-strong); background: var(--bg-sub
 .msg-pinned .icon { width: 12px; height: 12px; }
 .msg-action-form { display: contents; }
 .msg-actions .icon-btn.is-on { color: var(--accent); }
+.msg-listen[hidden] { display: none; }
+.msg-listen .icon-speaker, .msg-listen.is-reading .icon-stop { display: inline-flex; }
+.msg-listen.is-reading .icon-speaker { display: none; }
+.msg-listen.is-reading { color: var(--accent); }
+.msg:has(.msg-listen.is-reading) > .msg-actions { opacity: 1; }
 /* Deleting a message (0129): the confirmation opens under the actions. */
 .msg-delete { position: relative; }
 .msg-delete > summary.icon-btn { display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }

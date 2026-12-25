@@ -77,6 +77,8 @@ type Config struct {
 	// 0120); TranscribeTimeout bounds one transcription.
 	Transcriber       Transcriber
 	TranscribeTimeout time.Duration
+	// Speaker, if set, reads messages aloud (MOUTHPIECE_URL, 0272).
+	Speaker Speaker
 	// Posted, if set, is told about every message posted through the API
 	// after it is stored (System 1 routing). It must not block.
 	Posted func(store.Message)
@@ -154,6 +156,8 @@ type API struct {
 	tickets frameTickets
 	// openRouter reads OpenRouter's model catalogue (0094).
 	openRouter *openrouter.Client
+	// clips are messages read aloud lately (0272).
+	clips clipCache
 }
 
 // SetNow replaces the clock team instructions and their pause are judged

@@ -211,7 +211,10 @@ type composerData struct {
 	// language select.
 	Voice     bool
 	VoiceLang string
-	Languages []voice.Language
+	// VoiceEnd, VoiceWait and VoiceReplies are the viewer's settings for
+	// talking hands-free (0271) and hearing the answer (0272).
+	VoiceEnd, VoiceWait, VoiceReplies string
+	Languages                         []voice.Language
 }
 
 func roomURL(slug string) string { return "/r/" + url.PathEscape(slug) }
@@ -720,6 +723,10 @@ func (u *UI) composerPrefs(ctx context.Context, v *viewer, c *composerData) {
 	}
 	c.SendKey, c.SendKeyTouch = p.SendKey, p.SendKeyTouch
 	c.Voice, c.VoiceLang = u.cfg.Voice, p.VoiceLanguage
+	c.VoiceEnd, c.VoiceWait, c.VoiceReplies = p.VoiceEnd, p.VoiceWait, "off"
+	if u.cfg.Speech {
+		c.VoiceReplies = p.VoiceReplies
+	}
 	if c.Voice {
 		c.Languages = voice.ByEnglish()
 	}

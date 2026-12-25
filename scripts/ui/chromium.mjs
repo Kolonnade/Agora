@@ -238,6 +238,10 @@ try {
   // language chip remembers the room's choice and sets the person's
   // preference; errors and the 375px phone width are covered too.
   console.log('desktop: voice messages');
+  // Recorded and attached, as "press the microphone again" does it; talking
+  // hands-free (0271) is in voice.mjs.
+  await ev(`fetch('/api/v1/me/prefs', { method: 'PATCH', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ voice_end: 'tap' }) }).then(r => r.status)`);
+  await go(`/r/${QUIET.slug}`);
   const VC = sel => `document.querySelector('form.composer ${sel}')`;
   const chipText = () => ev(`${VC('[data-voice-lang-label]')}.textContent`);
   const pickLang = code => ev(`(() => { const s = ${VC('select[data-voice-lang]')}; s.value = ${JSON.stringify(code)}; s.dispatchEvent(new Event('change')); return s.value; })()`);
