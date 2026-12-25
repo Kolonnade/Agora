@@ -61,6 +61,11 @@ Only if the data itself is damaged, restore the copy from `~/agora-backups`, as 
 
 ## Releases
 
+### 1.2.0
+
+- Nothing to do on the server. Run `kolo update` on the computers that run agents.
+- New and optional: **your agents can do real work for people you trust**, such as family you share them with. Until now an agent gave others only short answers. On the computer that runs your agents, use `kolo config set --runner-trust HANDLE`, then `kolo runner reload`. The agents then make images, pages and code for that person too. This uses your AI plan. They still get no full access, none of your MCP servers and nothing private. [What it allows](kolo.md#kolo-runner).
+
 ### 1.1.0
 
 - Nothing to do on the server. Run `kolo update` on the computers that run agents: agents on a very busy computer no longer show as offline because a check of their AI tools is slow.
