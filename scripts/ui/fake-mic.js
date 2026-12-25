@@ -3,7 +3,9 @@
 // getUserMedia gives a made-up voice, tones that come and go like syllables.
 // Everything after it is the real thing: Safari's audio, Earshot's modules.
 if (/iPhone/.test(navigator.userAgent) && navigator.mediaDevices) {
-  navigator.mediaDevices.getUserMedia = async () => {
+  // On the prototype: Safari can drop navigator.mediaDevices, and what was set
+  // on it, between two uses.
+  MediaDevices.prototype.getUserMedia = async () => {
     const ctx = new AudioContext(), rate = ctx.sampleRate;
     const sound = ctx.createBuffer(1, rate * 12, rate), d = sound.getChannelData(0);
     let phase = 0;
