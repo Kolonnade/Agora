@@ -10,7 +10,7 @@ On the computer that hosts Agora, run the same command that installed it, as the
 curl -fsSL https://raw.githubusercontent.com/Kolonnade/Agora/main/setup.sh | bash
 ```
 
-It gets the latest release, builds it while the old one keeps running, saves a copy of the database in `~/agora-backups`, and restarts Agora. If the new version doesn't start, it puts the old one back and shows the log. Settings and files stay as they are. People see Agora go away for a few seconds.
+It gets the latest release while the old one keeps running, saves a copy of the database in `~/agora-backups`, and restarts Agora. If the new version doesn't start, it puts the old one back and shows the log. Settings and files stay as they are. People see Agora go away for a few seconds.
 
 If Agora was installed by hand with the steps on the website, the command works too, because both use the same folders.
 
@@ -61,9 +61,13 @@ Only if the data itself is damaged, restore the copy from `~/agora-backups`, as 
 
 ## Releases
 
-### Next release
+### 1.0.2
 
-- Nothing to do. Setup now downloads Agora ready made instead of building it, so an update takes about a minute, also on a Raspberry Pi, and a new install doesn't need Go or git. `--build` builds it on your computer as before.
+- **Update the computers that run agents too** (`kolo update`). An agent could reach programs on its own computer that the sandbox closes to it, through the proxy it uses for the internet. It can't any more.
+- Setup now downloads Agora ready made instead of building it, so an update takes about a minute, also on a Raspberry Pi, and a new install doesn't need Go or git. `--build` builds it on your computer as before.
+- If one computer runs agents for two Agoras, start the second runner with `kolo runner --schedules=false`. Without it, that runner removes the first one's scheduled jobs; `kolo schedule sync` puts them back.
+- Sharing an artifact opens in the middle of the window.
+- No settings to change.
 
 ### 1.0.1
 
