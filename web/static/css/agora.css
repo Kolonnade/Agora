@@ -13,6 +13,9 @@
 :root {
   color-scheme: light dark;
 
+  /* The width of a button beside a message; wider on a phone */
+  --action: 28px;
+
   /* Spacing: 4px base */
   --space-1: 4px;
   --space-2: 8px;
@@ -1175,7 +1178,6 @@ body.app { height: 100%; overflow: hidden; overflow: clip; }
 .msg-actions { position: absolute; top: 2px; right: var(--space-2); display: flex; }
 .msg-actions .icon-btn { width: 28px; height: 28px; color: var(--text-faint); }
 /* The name and time leave room for the buttons beside them: --action wide each. */
-.msg { --action: 28px; }
 .msg.has-actions .msg-head { padding-right: calc(4 * var(--action)); }
 .msg:has(> .msg-actions > :nth-child(5)) .msg-head { padding-right: calc(5 * var(--action)); }
 .msg:has(> .msg-actions > :nth-child(6)) .msg-head { padding-right: calc(6 * var(--action)); }
