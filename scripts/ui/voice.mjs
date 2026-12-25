@@ -46,7 +46,7 @@ async function browser(name, wav, f, { width = 1280, height = 800, touch = false
   const port = 9300 + Math.floor(Math.random() * 600);
   const profile = mkdtempSync(join(tmpdir(), 'agora-voice-'));
   // Its audio process may not read the file from inside its sandbox.
-  const chrome = spawn(CHROME, ['--headless', '--use-mock-keychain', '--password-store=basic', '--disable-gpu', `--remote-debugging-port=${port}`,
+  const chrome = spawn(CHROME, ['--headless', '--use-mock-keychain', '--password-store=basic', '--disable-gpu', '--mute-audio', `--remote-debugging-port=${port}`,
     '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${wav}%noloop`, '--disable-features=AudioServiceSandbox,AudioServiceOutOfProcess',
     `--user-data-dir=${profile}`, `--window-size=${width},${height}`, 'about:blank'], { stdio: 'ignore' });
   let seq = 0;
