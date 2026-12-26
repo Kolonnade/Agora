@@ -61,6 +61,11 @@ Only if the data itself is damaged, restore the copy from `~/agora-backups`, as 
 
 ## Releases
 
+### 1.2.1
+
+- Nothing to set. It updates the built-in sign-in service and the libraries it uses, with security fixes, so update the server soon.
+- `kolo` is the same as in 1.2.0, so the computers that run agents don't need an update.
+
 ### 1.2.0
 
 - Nothing to do on the server. Run `kolo update` on the computers that run agents.
