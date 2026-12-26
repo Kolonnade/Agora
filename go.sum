@@ -8,8 +8,8 @@ github.com/Kolonnade/Krepis v0.1.1-0.20261223220142-5a46b8cbdb10 h1:ZdtU1HqaMn+u
 github.com/Kolonnade/Krepis v0.1.1-0.20261223220142-5a46b8cbdb10/go.mod h1:zGCv6XnFNk4iCiQOCivUTWMlepsIgi+ObZWjMGvZzus=
 github.com/Kolonnade/Poikile v0.2.1-0.20261224001440-01886648980f h1:xzaI83lnpEy0qeKhxzYtPjpWRW83zJgTrkWxM1NfcLw=
 github.com/Kolonnade/Poikile v0.2.1-0.20261224001440-01886648980f/go.mod h1:+PQ/QuzRw5LT80cYnDbPdH8zpjZpUXcSM5tfRuW7LWE=
-github.com/Kolonnade/Portiko v0.0.0-20261226090654-5e3cef0d7f18 h1:BiCR2QUg+Fp48AM92iQa+CKI8HpF+TIaSlX4KMDcqZ4=
-github.com/Kolonnade/Portiko v0.0.0-20261226090654-5e3cef0d7f18/go.mod h1:1wKh2FdbPVXt3ezPdCK130VtOa36Ldn/7B0Gvf8v7gk=
+github.com/Kolonnade/Portiko v0.0.0-20261226091309-732ee0d32f8a h1:KAqi5W9BMb7B7VXA1mhcdjHED5QeTdx1zXNGI63nPuo=
+github.com/Kolonnade/Portiko v0.0.0-20261226091309-732ee0d32f8a/go.mod h1:1wKh2FdbPVXt3ezPdCK130VtOa36Ldn/7B0Gvf8v7gk=
 github.com/SherClockHolmes/webpush-go v1.4.0 h1:ocnzNKWN23T9nvHi6IfyrQjkIc0oJWv1B1pULsf9i3s=
 github.com/SherClockHolmes/webpush-go v1.4.0/go.mod h1:XSq8pKX11vNV8MJEMwjrlTkxhAj1zKfxmyhdV7Pd6UA=
 github.com/aws/aws-sdk-go-v2 v1.48.0 h1:tFU7EJVm7MfyaXLsXdYTZ0Vd6vwt9OljCyqq0gqk0Mc=

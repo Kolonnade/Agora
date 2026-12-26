@@ -8,7 +8,7 @@ require (
 	github.com/Kolonnade/Klimax v0.1.0
 	github.com/Kolonnade/Krepis v0.1.1-0.20261223220142-5a46b8cbdb10
 	github.com/Kolonnade/Poikile v0.2.1-0.20261224001440-01886648980f
-	github.com/Kolonnade/Portiko v0.0.0-20261226090654-5e3cef0d7f18
+	github.com/Kolonnade/Portiko v0.0.0-20261226091309-732ee0d32f8a
 	github.com/aws/aws-sdk-go-v2 v1.48.0
 	github.com/aws/aws-sdk-go-v2/config v1.33.21
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.3
