@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -1088,7 +1089,7 @@ func (r *Runner) verify(ctx context.Context, checkout, dir string) (string, bool
 	if err != nil {
 		return "", false, err
 	}
-	defer os.RemoveAll(tmp)
+	defer removeTree(tmp)
 	prog := filepath.Join(tmp, filepath.Base(sc.Run))
 	if err := os.WriteFile(prog, snap.bodies[filepath.Clean(sc.Run)], 0o700); err != nil {
 		return "", false, err
@@ -1105,10 +1106,10 @@ func (r *Runner) verify(ctx context.Context, checkout, dir string) (string, bool
 	inv := &confine.Command{Bin: prog, Args: args, Dir: dir}
 	cleanup := func() {}
 	if r.Outer != "" {
-		tro, trw := confine.Toolchains(r.Home)
+		tro, _ := confine.Toolchains(r.Home)
 		gitDir := filepath.Join(checkout, ".git")
 		j := NewJail(confine.Jail{Home: r.Home, RO: append(append([]string{gitDir, tmp}, tro...), r.SandboxRead...),
-			RW: append(append([]string{dir, scratch}, trw...), r.SandboxWrite...), SessionSockets: confine.SessionSocketPaths(r.environ())})
+			RW: append([]string{dir, scratch}, r.SandboxWrite...), SessionSockets: confine.SessionSocketPaths(r.environ())})
 		j.Deny = confine.DenyPatterns(dir, r.Home, append(append([]string{}, confine.DefaultWorkspaceDeny()...), r.WorkspaceDeny...))
 		if r.Outer == "seatbelt" {
 			if r.postgresOpen() && !r.grantedAnyone(postgresTool) {
@@ -1123,6 +1124,20 @@ func (r *Runner) verify(ctx context.Context, checkout, dir string) (string, bool
 			u := p.URL()
 			env = append(env, "HTTPS_PROXY="+u, "HTTP_PROXY="+u, "https_proxy="+u, "http_proxy="+u, "NO_PROXY=localhost,127.0.0.1,::1")
 		}
+		// Caches of this one build: what an agent's code puts in a cache
+		// must not reach the next build, or yours. npm and pip read the
+		// shared ones, because a build can't download.
+		own, done, err := j.Own(r.Outer, filepath.Join(scratch, ".caches"), "")
+		if err != nil {
+			cleanup()
+			return "", false, err
+		}
+		own = slices.DeleteFunc(own, func(kv string) bool {
+			return strings.HasPrefix(kv, "npm_config_cache=") || strings.HasPrefix(kv, "PIP_CACHE_DIR=")
+		})
+		env = append(own, env...)
+		stop := cleanup
+		cleanup = func() { stop(); done() }
 		w, err := j.Wrap(r.Outer, inv)
 		if err != nil {
 			cleanup()

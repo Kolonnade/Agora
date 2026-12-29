@@ -324,7 +324,7 @@ func (r *Runner) CheckTool(ctx context.Context, name string, argv []string) (*To
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(tmp)
+	defer removeTree(tmp)
 	path := envValue(r.environ(), "PATH")
 	bin, err := exec.LookPath(argv[0])
 	if err != nil && !strings.Contains(argv[0], "/") {
@@ -346,8 +346,8 @@ func (r *Runner) CheckTool(ctx context.Context, name string, argv []string) (*To
 	inv := &confine.Command{Bin: bin, Args: argv[1:], Dir: tmp}
 	cleanup := func() {}
 	if outer != "" {
-		tro, trw := confine.Toolchains(r.Home)
-		j := NewJail(confine.Jail{Home: r.Home, RO: tro, RW: append(trw, tmp), SessionSockets: confine.SessionSocketPaths(r.environ())})
+		tro, _ := confine.Toolchains(r.Home)
+		j := NewJail(confine.Jail{Home: r.Home, RO: tro, RW: []string{tmp}, SessionSockets: confine.SessionSocketPaths(r.environ())})
 		applyCapability(j, c, r.Home)
 		if outer == "seatbelt" {
 			p := &confine.Proxy{Allow: c.Hosts, Logf: r.logf}
@@ -359,6 +359,14 @@ func (r *Runner) CheckTool(ctx context.Context, name string, argv []string) (*To
 			u := p.URL()
 			env = append(env, "HTTPS_PROXY="+u, "HTTP_PROXY="+u, "https_proxy="+u, "http_proxy="+u, "NO_PROXY=localhost,127.0.0.1,::1")
 		}
+		own, done, err := j.Own(outer, filepath.Join(tmp, ".caches"), "")
+		if err != nil {
+			cleanup()
+			return nil, err
+		}
+		env = append(own, env...)
+		stop := cleanup
+		cleanup = func() { stop(); done() }
 		w, err := j.Wrap(outer, inv)
 		if err != nil {
 			cleanup()

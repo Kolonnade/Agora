@@ -14,9 +14,9 @@ import (
 // outer sandbox, for runs with a shell: each tool's caches and install
 // prefixes point into the agent's scratch directory for the room
 // (<scratch>/.tools/<tool>), its registry hosts are added to the network
-// allow list, and the shared caches in the home folder it would otherwise
-// write stop being writable, so one agent can't poison a cache another
-// agent or the owner builds from. Installed toolchains stay read only. No
+// allow list. The shared caches in the home folder are read only with or
+// without a preset, so one agent can't poison a cache another agent or the
+// owner builds from. Installed toolchains stay read only. No
 // preset passes a credential: publishing, pushing images and anything else
 // that needs one goes through the broker.
 
@@ -26,9 +26,6 @@ type toolPreset struct {
 	// is a path under the preset's folder.
 	env   []string
 	hosts []string
-	// homeCaches are shared caches in the home folder (relative) that
-	// stop being writable.
-	homeCaches []string
 	// readOnly are absolute paths made read only (Homebrew's prefix).
 	readOnly []string
 }
@@ -37,24 +34,20 @@ var toolPresets = map[string]toolPreset{
 	"npm": {
 		env: []string{"npm_config_cache=@/npm/cache", "npm_config_prefix=@/npm/prefix", "npm_config_update_notifier=false",
 			"npm_config_fund=false", "YARN_CACHE_FOLDER=@/yarn", "npm_config_store_dir=@/pnpm-store", "COREPACK_HOME=@/corepack"},
-		hosts:      []string{"registry.npmjs.org", "registry.yarnpkg.com", "repo.yarnpkg.com"},
-		homeCaches: []string{".npm"},
+		hosts: []string{"registry.npmjs.org", "registry.yarnpkg.com", "repo.yarnpkg.com"},
 	},
 	"pip": {
 		env: []string{"PIP_CACHE_DIR=@/pip", "UV_CACHE_DIR=@/uv", "PIPX_HOME=@/pipx", "PIPX_BIN_DIR=@/pipx/bin",
 			"PYTHONUSERBASE=@/python", "PIP_DISABLE_PIP_VERSION_CHECK=1"},
-		hosts:      []string{"pypi.org", "files.pythonhosted.org"},
-		homeCaches: []string{".cache/pip", ".cache/uv"},
+		hosts: []string{"pypi.org", "files.pythonhosted.org"},
 	},
 	"go": {
-		env:        []string{"GOPATH=@/go", "GOMODCACHE=@/go/pkg/mod", "GOCACHE=@/go-build"},
-		hosts:      []string{"proxy.golang.org", "sum.golang.org"},
-		homeCaches: []string{"Library/Caches/go-build", "go/pkg/mod"},
+		env:   []string{"GOPATH=@/go", "GOMODCACHE=@/go/pkg/mod", "GOCACHE=@/go-build"},
+		hosts: []string{"proxy.golang.org", "sum.golang.org"},
 	},
 	"cargo": {
-		env:        []string{"CARGO_HOME=@/cargo"},
-		hosts:      []string{"crates.io", "index.crates.io", "static.crates.io"},
-		homeCaches: []string{".cargo/registry"},
+		env:   []string{"CARGO_HOME=@/cargo"},
+		hosts: []string{"crates.io", "index.crates.io", "static.crates.io"},
 	},
 	"gem": {
 		env:   []string{"GEM_HOME=@/gem", "GEM_SPEC_CACHE=@/gem/specs", "BUNDLE_USER_HOME=@/bundle"},
@@ -150,24 +143,13 @@ func (r *Runner) presetHosts(run *Run) []string {
 	return out
 }
 
-// presetJail applies the run's presets to its sandbox: the tools folder is
-// open (the deny list, anchored at the scratch directory when it is the
-// workspace, would otherwise refuse a cached package's test key), shared
-// home caches become read only, and Homebrew's prefix is read only.
+// presetJail applies the run's presets to its sandbox: the tools folder,
+// where every run has its caches, is open (the deny list, anchored at the
+// scratch directory when it is the workspace, would otherwise refuse a cached
+// package's test key), and Homebrew's prefix is read only.
 func (r *Runner) presetJail(run *Run, j *confine.Jail, scratch string) {
-	ps := r.presetsFor(run)
-	if len(ps) == 0 {
-		return
-	}
 	j.Allow = append(j.Allow, ToolsDir(scratch)+"/**")
-	for _, p := range ps {
-		for _, c := range p.homeCaches {
-			abs := filepath.Join(r.Home, c)
-			if i := slices.Index(j.RW, abs); i >= 0 {
-				j.RW = slices.Delete(j.RW, i, i+1)
-				j.RO = append(j.RO, abs)
-			}
-		}
+	for _, p := range r.presetsFor(run) {
 		for _, d := range p.readOnly {
 			if exists(d) {
 				j.ReadOnly = append(j.ReadOnly, d)

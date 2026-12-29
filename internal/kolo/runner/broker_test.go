@@ -602,6 +602,14 @@ func TestToolPresets(t *testing.T) {
 	if !slices.Contains(j.Allow, scratch+"/.tools/**") {
 		t.Errorf("allow %v", j.Allow)
 	}
+	// Without a preset the shared caches are read only too, for every access.
+	for _, rt := range []string{cli.Claude, cli.Codex, cli.OpenCode} {
+		for _, p := range r.jail(rt, ws, "/tmp/state", "/Users/b/.codex").RW {
+			if p != scratch && p != "/tmp/state" && p != home+"/.claude" && p != home+"/.codex/auth.json" {
+				t.Errorf("%s: a run can write in %s; say in the review why nothing outside runs or trusts what is there", rt, p)
+			}
+		}
+	}
 	// Chat runs have no shell: no presets.
 	run.Agent.Access = AccessChat
 	if len(r.presetEnv(run, scratch)) != 0 || slices.Contains(r.netHosts(run, cli.Claude), "pypi.org") {

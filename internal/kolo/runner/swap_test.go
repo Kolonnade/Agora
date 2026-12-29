@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -224,6 +225,29 @@ func TestReposAfterRun(t *testing.T) {
 				t.Errorf("%d from kolo, %d others", ours, others)
 			}
 		})
+	}
+}
+
+// TestRepoLine: a name from a file in the workspace can hold a token or be long.
+func TestRepoLine(t *testing.T) {
+	tok := "ghp_" + strings.Repeat("a1B2", 9)
+	if got := repoLine("x has git settings that may run a program: url.https://u:" + tok + "@github.com/.insteadof"); strings.Contains(got, tok) {
+		t.Error(got)
+	}
+	if got := repoLine(strings.Repeat("é", 50000)); len([]rune(got)) != 201 {
+		t.Errorf("%d characters", len([]rune(got)))
+	}
+	ws := t.TempDir()
+	var logged strings.Builder
+	r := &Runner{Workspace: ws, Logf: func(f string, a ...any) { fmt.Fprintf(&logged, f+"\n", a...) }}
+	run := sampleRun()
+	r.reposBefore(run)
+	writeFiles(t, ws, map[string]string{"n/.git/config": "[filter \"" + tok + "\"]\n\tclean = ./x\n", "n/.git/HEAD": "ref: refs/heads/main\n"})
+	r.reposAfter(run)
+	said := ""
+	r.sayRepos(run, func(b string) error { said = b; return nil })
+	if said == "" || strings.Contains(said, tok) || strings.Contains(logged.String(), tok) {
+		t.Errorf("said %q, logged %q", said, logged.String())
 	}
 }
 

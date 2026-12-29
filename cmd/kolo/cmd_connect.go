@@ -34,9 +34,9 @@ agents' sandbox, with the rule Ubuntu needs for it. It runs nothing you don't ag
 
   - saves a runner key for the profile (default "agora"; in the Keychain on
     macOS) and makes it the default profile,
-  - lets your agents work in ~/Developer if you have one (it asks first;
-    --workspace DIR picks another folder, --no-workspace keeps each agent in
-    a private folder),
+  - gives each agent a private folder to work in. If you have ~/Developer, it
+    asks whether all of them may work there instead (--workspace DIR picks a
+    folder for all, --no-workspace doesn't ask),
   - starts kolo runner now and at every login: a LaunchAgent on macOS, a
     systemd user service on Linux (--no-service skips this).
 
@@ -104,7 +104,7 @@ var runtimeDisplay = map[string]string{"claude": "Claude Code", "codex": "Codex"
 func cmdConnect(a *app, args []string) error {
 	f := newFlags("connect")
 	name := f.String("name", "", "runner name shown in Agora (default: this computer's name)")
-	workspace := f.String("workspace", "", "the folder your agents work in (default: ~/Developer, if you have one)")
+	workspace := f.String("workspace", "", "the folder your agents work in (default: a private folder for each)")
 	noWorkspace := f.Bool("no-workspace", false, "keep each agent in its own private folder")
 	noService := f.Bool("no-service", false, "do not install or start the runner service")
 	noOpen := f.Bool("no-open", false, "do not open the browser")
@@ -131,19 +131,24 @@ func cmdConnect(a *app, args []string) error {
 		return usagef("%v", err)
 	}
 	in := bufio.NewReader(a.stdin)
-	ask := func(q string) bool {
+	askOr := func(q string, def bool) bool {
 		if *yes {
-			return true
+			return def
 		}
-		a.printf("%s [Y/n] ", q)
+		choice := "[y/N]"
+		if def {
+			choice = "[Y/n]"
+		}
+		a.printf("%s %s ", q, choice)
 		line, err := in.ReadString('\n')
 		if err != nil && line == "" {
 			a.printf("\n")
-			return true // no terminal: take the default
+			return def // no terminal: take the default
 		}
 		l := strings.ToLower(strings.TrimSpace(line))
-		return l == "" || l == "y" || l == "yes"
+		return l == "" && def || l == "y" || l == "yes"
 	}
+	ask := func(q string) bool { return askOr(q, true) }
 
 	host, _ := os.Hostname()
 	if *name == "" {
@@ -244,7 +249,7 @@ func cmdConnect(a *app, args []string) error {
 	case p.Runner == nil: // with settings, an empty workspace was chosen
 		dev := filepath.Join(home, "Developer")
 		if fi, err := os.Stat(dev); err == nil && fi.IsDir() &&
-			ask("Let your agents work on the projects in ~/Developer? (Secrets there stay off limits.)") {
+			askOr("Each agent gets a private folder to work in. Let all of them read and change your projects in ~/Developer instead? What they change there, you may later run.", false) {
 			if d, err := confine.CheckWorkspace(dev, home); err == nil {
 				if p.Runner == nil {
 					p.Runner = &config.Runner{}

@@ -52,7 +52,7 @@ func (r *Runner) reposBefore(run *Run) {
 	known := map[string]bool{}
 	for _, s := range look.All() {
 		known[s] = true
-		r.logf("workspace %s: already there before the first run: %s", dir, s)
+		r.logf("workspace %s: already there before the first run: %s", dir, repoLine(s))
 	}
 	r.repos.known[dir] = known
 	r.repoLookCut(dir, look)
@@ -82,9 +82,19 @@ func (r *Runner) reposAfter(run *Run) {
 		if !known[s] {
 			known[s] = true
 			run.newRepos = append(run.newRepos, s)
-			r.logf("run %s: WARNING: new in workspace %s: %s", short(run.ID), dir, s)
+			r.logf("run %s: WARNING: new in workspace %s: %s", short(run.ID), dir, repoLine(s))
 		}
 	}
+}
+
+// repoLine is one find for a message or the log: its name comes from files in
+// the workspace, so it may hold an address with a token, or be very long.
+func repoLine(s string) string {
+	s = redactText(s)
+	if r := []rune(s); len(r) > 200 {
+		s = string(r[:200]) + "…"
+	}
+	return s
 }
 
 // sayRepos posts what reposAfter found as a message of its own, so it doesn't
@@ -97,9 +107,13 @@ func (r *Runner) sayRepos(run *Run, post func(string) error) {
 	}
 	run.newRepos = nil
 	if post != nil {
-		show, more := found, ""
-		if len(show) > 5 {
-			show, more = show[:5], fmt.Sprintf("\n- and %d more, in the runner's log", len(found)-5)
+		more := ""
+		var show []string
+		for _, s := range found[:min(len(found), 5)] {
+			show = append(show, repoLine(s))
+		}
+		if len(found) > 5 {
+			more = fmt.Sprintf("\n- and %d more, in the runner's log", len(found)-5)
 		}
 		err := post("**From kolo, not the agent:** git could run a program from these new places in the workspace. Don't use git there, or open them in an editor or a shell that asks git for the status, before you have looked at them:\n- " +
 			strings.Join(show, "\n- ") + more)

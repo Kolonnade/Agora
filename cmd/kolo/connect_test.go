@@ -95,7 +95,7 @@ func TestConnectApproved(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(home, "Developer"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	ta.stdin = strings.NewReader("\n") // Return: take ~/Developer
+	ta.stdin = strings.NewReader("y\n") // share ~/Developer
 
 	if code := ta.do("connect", f.URL); code != 0 {
 		t.Fatalf("connect: %d\n%s\n%s", code, ta.out, ta.errb)
@@ -131,6 +131,30 @@ func TestConnectApproved(t *testing.T) {
 	}
 	if k, err := ta.store.Keys.Get("agora"); err != nil || k != connectKey {
 		t.Fatalf("key %q %v", k, err)
+	}
+}
+
+// TestConnectPrivateFolders: without a yes, agents don't get ~/Developer.
+func TestConnectPrivateFolders(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		args []string
+	}{{"\n", nil}, {"", nil}, {"n\n", nil}, {"", []string{"--yes"}}} {
+		stubConnect(t, []string{"claude"})
+		f := newFakeConnect(t, 0, http.StatusOK, map[string]any{"status": "approved", "key": connectKey, "label": "runner-x",
+			"member": map[string]any{"handle": "mina"}})
+		ta := newTestApp(t)
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		os.Mkdir(filepath.Join(home, "Developer"), 0o755)
+		ta.stdin = strings.NewReader(c.in)
+		if code := ta.do(append([]string{"connect", f.URL, "--no-service", "--no-open"}, c.args...)...); code != 0 {
+			t.Fatalf("connect: %d\n%s\n%s", code, ta.out, ta.errb)
+		}
+		file, _ := ta.store.Load()
+		if p := file.Profiles["agora"]; p == nil || p.Runner != nil && p.Runner.Workspace != "" || !strings.Contains(ta.out.String(), "private folder of its own") {
+			t.Errorf("%q %v: %+v\n%s", c.in, c.args, p, ta.out)
+		}
 	}
 }
 
