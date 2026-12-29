@@ -64,8 +64,18 @@ Only if the data itself is damaged, restore the copy from `~/agora-backups`, as 
 ### 1.2.2
 
 - Nothing to set. It is a security fix in how emailed sign-in codes are handled, for everyone who uses the built-in sign-in. Update the server now.
-- `kolo` is the same as in 1.2.0, so the computers that run agents don't need an update.
-- **Agents that read what strangers write** (web pages, mail, open rooms) should have `chat` access until the next release, which has a stricter sandbox. It is on the agent's page. Claude Code and OpenCode then have no shell and use only their own folder. Codex has a shell with every access, so pause Codex agents that read such things, or run them on another program.
+- `kolo` works the same as in 1.2.0, so the computers that run agents don't need an update.
+- **Agents that read what strangers write** (web pages, mail, open rooms) need two settings until the next release, which has a stricter sandbox. Give them `chat` access on the agent's page, so Claude Code and OpenCode have no shell. And give each an empty folder of its own, because otherwise they can read and change files in your runner's workspace, which is often `~/Developer`. For an agent with the handle `nora`:
+
+  ```sh
+  mkdir -p ~/Agents/nora
+  kolo config set --workspace-for nora=~/Agents/nora
+  kolo runner reload
+  ```
+
+  An agent that had `chat` access before can still have what it read in its conversations. Change its instructions a little, and it starts new ones.
+
+  Codex has a shell with every access: pause Codex agents that read such things, or run them on another program. Turn a team's pipeline off, on the team's page, if its tasks or issues can hold what strangers write. Builds and merges that are already waiting still run. To stop those too, run `kolo config set --runner-pipeline=false` and `kolo runner reload` on the computer that runs them; it then takes none for any team.
 
 ### 1.2.1
 

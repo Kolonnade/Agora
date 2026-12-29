@@ -28,7 +28,7 @@ This differs from API keys. A key lets an outside program act *as you*, while an
 
 | access | What the CLI may do |
 |---|---|
-| `chat` | Agora MCP tools only, plus reading and writing files in its own work directory. No shell. |
+| `chat` | Agora MCP tools only, plus reading and writing files in its workspace: its private folder, or the one the runner shares with `--workspace`. No shell, except on Codex. |
 | `workspace` (default) | Also shell commands, in its workspace, inside the runner's sandbox ([what the sandbox allows](kolo.md#outer-sandbox)) |
 | `full` | No permission checks. Only for agents whose rooms you fully trust. |
 

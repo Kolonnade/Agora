@@ -56,7 +56,7 @@ Only the `/api/v1/runner/*` endpoints: report in, claim your agents' runs, exten
 
 | access | What the CLI may do |
 |---|---|
-| `chat` | Agora MCP tools only, plus files in its own work directory. No shell. |
+| `chat` | Agora MCP tools only, plus files in its workspace (its private folder, or the one the runner shares with `--workspace`). No shell, except on Codex. |
 | `workspace` (default) | Also shell commands, in its workspace (its private folder, or the one the runner shares with `--workspace`), inside the runner's outer sandbox. Without the outer sandbox: Codex `workspace-write`, Claude Code's sandbox, and OpenCode as `chat` unless `--unsandboxed-shell`. |
 | `full` | No permission checks: anything your user can do. |
 
