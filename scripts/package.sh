@@ -7,8 +7,9 @@
 #
 # Without arguments: linux/arm64, linux/amd64, darwin/arm64 and darwin/amd64.
 # Each package, build/packages/<version>/agora-<os>-<arch>.tar.gz, holds the
-# server and its Linux service, kolo for every computer that runs agents, and
-# VERSION. SHA256SUMS is beside them.
+# server and its Linux service, kolo for every computer that runs agents with
+# their SHA256SUMS, VERSION, and BUILDINFO, which says what it was built from
+# and which deploy/deploy.sh reads to go back to it. SHA256SUMS is beside them.
 #
 # For a release, attach all of these files to the GitHub release: setup.sh
 # downloads them. To put unreleased code on another computer, copy the package
@@ -37,6 +38,8 @@ echo "Building Agora $V"
 for t in darwin/arm64 darwin/amd64 linux/arm64 linux/amd64; do
     GOOS=${t%/*} GOARCH=${t#*/} go build -trimpath -ldflags "$flags" -o "$work/kolo/kolo-${t%/*}-${t#*/}" ./cmd/kolo
 done
+sums() { if command -v sha256sum >/dev/null; then sha256sum -- "$@"; else shasum -a 256 -- "$@"; fi; }
+(cd "$work/kolo" && sums kolo-* > "$work/sums" && mv "$work/sums" SHA256SUMS)
 for t in "${targets[@]}"; do
     name="agora-${t%/*}-${t#*/}" dir="$work/${t%/*}-${t#*/}"
     mkdir "$dir"
@@ -44,12 +47,23 @@ for t in "${targets[@]}"; do
     cp -R "$work/kolo" "$dir/kolo"
     cp deploy/agora.service "$dir/"
     printf '%s\n' "$V" > "$dir/VERSION"
+    {
+        printf 'release   %s\n' "$V"
+        printf 'version   %s\n' "$V"
+        printf 'built     %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        printf 'target    %s CGO_ENABLED=0 -trimpath\n' "$t"
+        printf 'go        %s\n' "$(go env GOVERSION)"
+        printf 'go.work   off\n'
+        printf 'agora     %s\n' "$(git rev-parse HEAD)$([ -z "$(git status --porcelain)" ] || echo ' dirty')"
+        printf 'go.mod pins:\n'
+        awk '$1 ~ /^github.com\/Kolonnade\// {print "  " $1 " " $2}' go.mod
+    } > "$dir/BUILDINFO"
     # No macOS metadata, which Linux's tar complains about.
     extra=()
     ! tar --version | grep bsdtar >/dev/null || extra=(--no-xattrs --no-mac-metadata)
-    COPYFILE_DISABLE=1 tar ${extra[@]+"${extra[@]}"} -czf "$out/$name.tar.gz" -C "$dir" VERSION agora agora.service kolo
+    COPYFILE_DISABLE=1 tar ${extra[@]+"${extra[@]}"} -czf "$out/$name.tar.gz" -C "$dir" VERSION BUILDINFO agora agora.service kolo
 done
 cd "$out"
-if command -v sha256sum >/dev/null; then sha256sum -- *.tar.gz > SHA256SUMS; else shasum -a 256 -- *.tar.gz > SHA256SUMS; fi
+sums *.tar.gz > SHA256SUMS
 ls -lh "$out" | awk 'NR > 1 {print "  " $5 "  " $9}'
 echo "$out"
