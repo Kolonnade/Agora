@@ -151,8 +151,8 @@ func TestShareKeepsDeny(t *testing.T) {
 	// after the other, and export can change in between.
 	os.Chmod(filepath.Join(ws, "hidden"), 0o555)
 	t.Cleanup(func() { os.Chmod(filepath.Join(ws, "hidden"), 0o755) })
-	swapping(t, filepath.Join(ws, "export", "sub"), filepath.Join(ws, "hidden"))
-	swapping(t, filepath.Join(ws, "export"), filepath.Join(ws, "hidden"))
+	swapping(t, filepath.Join(ws, "export", "sub"), "../hidden") // os.Root itself refuses whole paths
+	swapping(t, filepath.Join(ws, "export"), "hidden")
 	n := 0
 	for range 3000 {
 		dir, done, err := r.copyShare(ws, filepath.Join(ws, "export"), allow)
