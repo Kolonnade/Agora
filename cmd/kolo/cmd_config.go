@@ -453,7 +453,7 @@ func configSet(a *app, args []string) error {
 		for _, n := range runnerUnset {
 			a.printf("  runner: forgot --%s\n", strings.TrimPrefix(strings.TrimLeft(strings.TrimSpace(n), "-"), "runner-"))
 		}
-		if len(saved) > 0 || len(runnerUnset) > 0 {
+		if len(saved) > 0 || len(runnerUnset) > 0 || set["workspace"] || set["workspace-for"] {
 			a.printf("  apply it to a running runner with: kolo runner reload (runs in progress keep going)\n")
 		}
 	}

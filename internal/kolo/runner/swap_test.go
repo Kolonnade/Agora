@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/Kolonnade/Karyatid/cli"
 )
 
 // swapping has another process of the agent change path between the folder it
@@ -173,30 +176,70 @@ func TestShareKeepsDeny(t *testing.T) {
 	t.Logf("%d copies made", n)
 }
 
-// TestReposAfterRun: a repository that a run prepared is named under its answer,
-// once, and what was there before isn't. Every access can write in the workspace.
+// TestReposAfterRun: a repository that a run prepared is named in the room,
+// once, whatever the agent's access and however the run ends; what was there
+// before isn't.
 func TestReposAfterRun(t *testing.T) {
-	for _, access := range []string{AccessChat, AccessWorkspace, AccessFull} {
-		t.Run(access, func(t *testing.T) {
+	const body = `mkdir -p "$WS/new/.git"; echo "ref: refs/heads/main" > "$WS/new/.git/HEAD"; printf '[core]\n\tfsmonitor = ./x\n' > "$WS/new/.git/config"
+`
+	reply := func(s string) string {
+		return `echo '{"type":"result","subtype":"success","is_error":false,"result":"` + s + `","session_id":"s1"}'` + "\n"
+	}
+	for _, c := range []struct {
+		name, access, end string
+		posted            bool // the agent posted a message itself
+		others            int  // messages beside kolo's
+	}{
+		{"chat", AccessChat, reply("done"), false, 1},
+		{"workspace", AccessWorkspace, reply("done"), false, 1},
+		{"full", AccessFull, reply("done"), false, 1},
+		{"no reply", AccessChat, reply("NO_REPLY"), false, 0},
+		{"already posted", AccessChat, reply("I posted it"), true, 0},
+		{"failed", AccessWorkspace, "exit 1\n", false, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
 			ws := t.TempDir()
-			conf := "[core]\n\tfsmonitor = ./x\n"
-			writeFiles(t, ws, map[string]string{"old/.git/config": conf, "old/.git/HEAD": "ref: refs/heads/main\n"})
-			r := &Runner{Workspace: ws, Logf: t.Logf}
+			s := newSetup(t, cli.Claude, "WS="+ws+"\n"+body+c.end)
+			writeFiles(t, ws, map[string]string{"old/.git/config": "[core]\n\tfsmonitor = ./x\n", "old/.git/HEAD": "ref: refs/heads/main\n"})
+			s.r.Workspace = ws
 			run := sampleRun()
-			run.effAccess = access
-			r.reposBefore(run)
-			out := &Output{Text: "done"}
-			if r.reposAfter(run, out); out.Text != "done" {
-				t.Errorf("nothing new: %q", out.Text)
+			run.Agent.Access = c.access
+			if c.posted {
+				s.f.listed = []map[string]any{{"id": "m-mine", "seq": 13, "author": map[string]any{"id": "ag1"}, "body": "Summary"}}
 			}
-			writeFiles(t, ws, map[string]string{"new/.git/config": conf, "new/.git/HEAD": "ref: refs/heads/main\n"})
-			if r.reposAfter(run, out); !strings.Contains(out.Text, "new has git settings that may run a program: core.fsmonitor") || strings.Contains(out.Text, "old") {
-				t.Errorf("%q", out.Text)
+			s.runOne(t, run)
+			ours, others := 0, 0
+			for _, p := range s.f.posts() {
+				b := p.Body["body"].(string)
+				if !strings.HasPrefix(b, "**From kolo, not the agent:**") {
+					others++
+					continue
+				}
+				ours++
+				if !strings.Contains(b, "new has git settings that may run a program: core.fsmonitor") || strings.Contains(b, "old has") {
+					t.Errorf("%q", b)
+				}
 			}
-			again := &Output{Text: "done"}
-			if r.reposAfter(run, again); again.Text != "done" {
-				t.Errorf("said twice: %q", again.Text)
+			if ours != 1 || others != c.others {
+				t.Errorf("%d from kolo, %d others", ours, others)
 			}
 		})
+	}
+}
+
+// TestReposSaidLater: what couldn't be said in the room is new for the next run.
+func TestReposSaidLater(t *testing.T) {
+	ws := t.TempDir()
+	r := &Runner{Workspace: ws, Logf: t.Logf}
+	run := sampleRun()
+	r.reposBefore(run)
+	writeFiles(t, ws, map[string]string{"new/.git/config": "[core]\n\tfsmonitor = ./x\n", "new/.git/HEAD": "ref: refs/heads/main\n"})
+	said := 0
+	for _, post := range []func(string) error{nil, func(string) error { return errors.New("down") }, func(string) error { said++; return nil }, func(string) error { said += 10; return nil }} {
+		r.reposAfter(run)
+		r.sayRepos(run, post)
+	}
+	if said != 1 {
+		t.Errorf("said %d", said)
 	}
 }

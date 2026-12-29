@@ -174,6 +174,7 @@ type Run struct {
 	worktree    string          // the task's worktree, for a pipeline coder ("" otherwise)
 	wtNote      string          // why a pipeline coder has no worktree ("" when it has one)
 	wtStart     string          // how a moved task's worktree was made here, for the coder ("" when not moved)
+	newRepos    []string        // prepared repositories found after the run, not yet said in the room
 	live        *guard.Liveness // when the run last showed progress (0064)
 	budget      time.Duration   // the time the agent is told it has (0064)
 	pgClosed    bool            // kept away from the local PostgreSQL server (0241)

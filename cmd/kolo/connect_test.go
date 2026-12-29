@@ -168,6 +168,15 @@ func TestConnectNoServiceNoWorkspace(t *testing.T) {
 	if p := file.Profiles["work"]; p == nil || (p.Runner != nil && p.Runner.Workspace != "") {
 		t.Fatalf("profile %+v", p)
 	}
+	// Connecting again keeps that, without asking.
+	ta.stdin = strings.NewReader("\n")
+	if code := ta.do("--profile", "work", "connect", f.URL, "--no-service", "--no-open"); code != 0 {
+		t.Fatalf("connect again: %d\n%s\n%s", code, ta.out, ta.errb)
+	}
+	file, _ = ta.store.Load()
+	if p := file.Profiles["work"]; p.Runner == nil || p.Runner.Workspace != "" {
+		t.Errorf("connecting again opened %+v", p.Runner)
+	}
 	if code := ta.do("connect"); code != exitUsage {
 		t.Errorf("no URL: %d", code)
 	}

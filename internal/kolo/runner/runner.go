@@ -1453,8 +1453,9 @@ func (r *Runner) Handle(ctx context.Context, run *Run) {
 	}
 	r.reposBefore(run)
 	out, err := r.Execute(rctx, run)
-	r.reposAfter(run, out)
+	r.reposAfter(run)
 	lock.Unlock()
+	defer r.sayRepos(run, nil) // if deliver didn't
 	// Once the run is finished in Agora: a task's files folder goes when the
 	// task is done, cancelled or moved (0053).
 	defer r.afterTaskRun(ctx, run, run.taskFolder)
@@ -2222,6 +2223,8 @@ func (r *Runner) deliver(ctx context.Context, run *Run, tag string, out *Output,
 		return orStr(resp.Message.ID, resp.ID), nil
 	}
 	finish := func(status, errMsg, replyID string) {
+		// Before the run is finished, while its token can post.
+		r.sayRepos(run, func(body string) error { _, err := post(body, nil); return err })
 		in := map[string]any{"status": status}
 		if u := run.usage; u != nil && (u.Tokens() > 0 || u.CostUSD != nil || u.PromptChars > 0) {
 			if u.CostKind == "" {

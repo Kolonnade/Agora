@@ -228,9 +228,10 @@ func cmdConnect(a *app, args []string) error {
 	home, _ := os.UserHomeDir()
 	switch {
 	case *noWorkspace:
-		if p.Runner != nil {
-			p.Runner.Workspace = ""
+		if p.Runner == nil {
+			p.Runner = &config.Runner{} // chosen: don't ask the next time
 		}
+		p.Runner.Workspace = ""
 	case *workspace != "":
 		d, err := confine.CheckWorkspace(*workspace, home)
 		if err != nil {
@@ -240,7 +241,7 @@ func cmdConnect(a *app, args []string) error {
 			p.Runner = &config.Runner{}
 		}
 		p.Runner.Workspace = d
-	case p.Runner == nil || p.Runner.Workspace == "":
+	case p.Runner == nil: // with settings, an empty workspace was chosen
 		dev := filepath.Join(home, "Developer")
 		if fi, err := os.Stat(dev); err == nil && fi.IsDir() &&
 			ask("Let your agents work on the projects in ~/Developer? (Secrets there stay off limits.)") {
@@ -263,6 +264,8 @@ func cmdConnect(a *app, args []string) error {
 	a.printf("Saved profile %q (runner key %q in %s).\n", profile, res.Label, st.Keys.Kind())
 	if p.Runner != nil && p.Runner.Workspace != "" {
 		a.printf("Agents work in %s.\n", p.Runner.Workspace)
+	} else {
+		a.printf("Each agent works in a private folder of its own (--workspace DIR gives them another).\n")
 	}
 
 	if *noService {

@@ -1074,17 +1074,6 @@ The folder is the agent's private scratch directory, never the shared workspace,
 
 By default each agent works in a private, empty directory, `<dir>/<agent>/<room>/`. To let agents work on your projects, give the runner a **workspace**: a directory with your repositories and nothing personal.
 
-**A workspace that you use too isn't safe from the agents in it.** Every agent can write there, also one with chat access. Git, an editor or a shell prompt can run a program that something in the folder names, and that program runs as you, outside the sandbox. kolo protects the settings of the repositories you have and names what looks prepared after each run, but it can't prevent all of it. So don't open a folder that an agent can write in with git, an editor or a shell outside the sandbox, unless you trust what the agent did there. Agents that read what strangers write shouldn't work in such a folder at all.
-
-**To close it,** give agents no folder of yours. Clear the default workspace, which every agent without a setting of its own gets, new ones too:
-
-```
-kolo config set --workspace ""
-kolo runner reload
-```
-
-Each agent then works in its private directory, and your other runner settings stay. An agent that has a `--workspace-for` keeps that folder: point it at an empty one that you don't use yourself. Leave out `--repo-path` and `--sandbox-write` for your checkouts too. The price: agents don't see your projects, rooms with a project folder don't start in it, and pipeline coders get no task worktree.
-
 ```
 kolo config set --profile runner --workspace ~/Developer --workspace-deny '~/Developer/AWS/**'
 kolo --profile runner runner
@@ -1093,6 +1082,23 @@ kolo runner: denied in workspaces (read, write and upload): **/.env* **/*.pem **
 kolo runner: /Users/you/Developer: 6 secret-looking files, denied to agents: AWS/Secrets.md, app/.env, …
 kolo runner: WARNING: /Users/you/Developer: 1 secret-looking files NOT on the deny list: tools/service-account-prod.json; add --workspace-deny for them
 ```
+
+**A workspace that you use too isn't safe from the agents in it.** Every agent can write there, also one with chat access. Git, an editor or a shell prompt can run a program that something in the folder names, and that program runs as you, outside the sandbox. kolo protects the settings of the repositories you have. After each run it names what looks prepared in its log and in a message of its own in the room, but it can't prevent all of it. So don't open a folder that an agent can write in with git, an editor or a shell outside the sandbox, unless you trust what the agent did there. Agents that read what strangers write shouldn't work in such a folder at all.
+
+**To close it,** give agents no folder of yours. Clear the default workspace, which every agent without a setting of its own gets, new ones too:
+
+```
+kolo config set --workspace ""
+kolo runner reload
+```
+
+New runs then work in the agent's private directory, and your other runner settings stay. Runs in progress finish in the old folder first. What else to look at:
+
+- An agent with a `--workspace-for` keeps that folder. Point it at an empty one that you don't use yourself.
+- `--repo-path` and `--sandbox-write` for your checkouts keep a part of them open. Leave them out.
+- The setting is for one profile: repeat it with `--profile` for each one that has a runner. A runner that you start with `--workspace` on the command line keeps that folder.
+
+The price: agents don't see your projects, rooms with a project folder don't start in it, and pipeline coders, without a `--repo-path`, get no task worktree.
 
 **Dependency trees.** The deny list matches anywhere in a workspace, including `.venv/` and `node_modules/`, which hold public CA bundles (`certifi/cacert.pem`) and test keys. So `python3 -m venv` fails at `ensurepip`, and some `npm ci` installs fail too. `--workspace-allow '**/.venv/**'` (and `'**/node_modules/**'`) exempts those trees in the outer sandbox, Seatbelt and bubblewrap alike. The same file names elsewhere stay denied, home-folder secrets (`~/.ssh`, `~/.aws`, …) stay closed, and the outbox never uploads `*.pem` or `*.key` files. Two limits: Claude Code's own file tools (Read, Edit) still refuse those files, which only shell commands need; and without the outer sandbox, Claude Code's sandbox keeps denying them.
 

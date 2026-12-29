@@ -21,7 +21,7 @@ import (
 // the owner, their editor or their shell prompt asks it for a status. The
 // sandbox closes the ways to that it can. After each run in the owner's
 // workspace the runner looks for repositories that are prepared all the same,
-// and says so in the log and under the agent's answer.
+// and says so in the log and in the room.
 
 const (
 	repoLookFirst = 30 * time.Second
@@ -64,8 +64,8 @@ func (r *Runner) repoLookCut(dir string, look *confine.Repositories) {
 	}
 }
 
-// reposAfter reports what is new since, and adds it to the answer.
-func (r *Runner) reposAfter(run *Run, out *Output) {
+// reposAfter keeps what is new since on the run, for sayRepos.
+func (r *Runner) reposAfter(run *Run) {
 	dir := r.agentWorkspace(run.Agent.Handle)
 	if dir == "" {
 		return
@@ -78,24 +78,41 @@ func (r *Runner) reposAfter(run *Run, out *Output) {
 	}
 	look := confine.LookAtRepositories(dir, repoLookAfter)
 	r.repoLookCut(dir, look)
-	var found []string
 	for _, s := range look.All() {
 		if !known[s] {
 			known[s] = true
-			found = append(found, s)
+			run.newRepos = append(run.newRepos, s)
 			r.logf("run %s: WARNING: new in workspace %s: %s", short(run.ID), dir, s)
 		}
 	}
-	if len(found) == 0 || out == nil {
+}
+
+// sayRepos posts what reposAfter found as a message of its own, so it doesn't
+// depend on what the agent answered, or whether it did. What can't be posted,
+// as after a cancelled run (post is nil), is new again for the next run.
+func (r *Runner) sayRepos(run *Run, post func(string) error) {
+	found := run.newRepos
+	if len(found) == 0 {
 		return
 	}
-	more := ""
-	if len(found) > 5 {
-		more = fmt.Sprintf("\n- and %d more, in the runner's log", len(found)-5)
-		found = found[:5]
+	run.newRepos = nil
+	if post != nil {
+		show, more := found, ""
+		if len(show) > 5 {
+			show, more = show[:5], fmt.Sprintf("\n- and %d more, in the runner's log", len(found)-5)
+		}
+		err := post("**From kolo, not the agent:** git could run a program from these new places in the workspace. Don't use git there, or open them in an editor or a shell that asks git for the status, before you have looked at them:\n- " +
+			strings.Join(show, "\n- ") + more)
+		if err == nil {
+			return
+		}
+		r.logf("run %s: posting what is new in the workspace: %v", short(run.ID), err)
 	}
-	out.Text = strings.TrimSpace(out.Text+"\n\n**From kolo, not the agent:** git could run a program from these new places in the workspace. Don't use git there, or open them in an editor or a shell that asks git for the status, before you have looked at them:\n- "+
-		strings.Join(found, "\n- ")) + more
+	r.repos.mu.Lock()
+	defer r.repos.mu.Unlock()
+	for _, s := range found {
+		delete(r.repos.known[r.agentWorkspace(run.Agent.Handle)], s)
+	}
 }
 
 // CollectGit is gitstatus.Collect for a checkout an agent may have written to,
