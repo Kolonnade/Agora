@@ -174,24 +174,29 @@ func TestShareKeepsDeny(t *testing.T) {
 }
 
 // TestReposAfterRun: a repository that a run prepared is named under its answer,
-// once, and what was there before isn't.
+// once, and what was there before isn't. Every access can write in the workspace.
 func TestReposAfterRun(t *testing.T) {
-	ws := t.TempDir()
-	conf := "[core]\n\tfsmonitor = ./x\n"
-	writeFiles(t, ws, map[string]string{"old/.git/config": conf, "old/.git/HEAD": "ref: refs/heads/main\n"})
-	r := &Runner{Workspace: ws, Logf: t.Logf}
-	run := sampleRun()
-	r.reposBefore(run)
-	out := &Output{Text: "done"}
-	if r.reposAfter(run, out); out.Text != "done" {
-		t.Errorf("nothing new: %q", out.Text)
-	}
-	writeFiles(t, ws, map[string]string{"new/.git/config": conf, "new/.git/HEAD": "ref: refs/heads/main\n"})
-	if r.reposAfter(run, out); !strings.Contains(out.Text, "new has git settings that may run a program: core.fsmonitor") || strings.Contains(out.Text, "old") {
-		t.Errorf("%q", out.Text)
-	}
-	again := &Output{Text: "done"}
-	if r.reposAfter(run, again); again.Text != "done" {
-		t.Errorf("said twice: %q", again.Text)
+	for _, access := range []string{AccessChat, AccessWorkspace, AccessFull} {
+		t.Run(access, func(t *testing.T) {
+			ws := t.TempDir()
+			conf := "[core]\n\tfsmonitor = ./x\n"
+			writeFiles(t, ws, map[string]string{"old/.git/config": conf, "old/.git/HEAD": "ref: refs/heads/main\n"})
+			r := &Runner{Workspace: ws, Logf: t.Logf}
+			run := sampleRun()
+			run.effAccess = access
+			r.reposBefore(run)
+			out := &Output{Text: "done"}
+			if r.reposAfter(run, out); out.Text != "done" {
+				t.Errorf("nothing new: %q", out.Text)
+			}
+			writeFiles(t, ws, map[string]string{"new/.git/config": conf, "new/.git/HEAD": "ref: refs/heads/main\n"})
+			if r.reposAfter(run, out); !strings.Contains(out.Text, "new has git settings that may run a program: core.fsmonitor") || strings.Contains(out.Text, "old") {
+				t.Errorf("%q", out.Text)
+			}
+			again := &Output{Text: "done"}
+			if r.reposAfter(run, again); again.Text != "done" {
+				t.Errorf("said twice: %q", again.Text)
+			}
+		})
 	}
 }

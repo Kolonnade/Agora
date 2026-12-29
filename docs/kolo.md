@@ -1074,6 +1074,17 @@ The folder is the agent's private scratch directory, never the shared workspace,
 
 By default each agent works in a private, empty directory, `<dir>/<agent>/<room>/`. To let agents work on your projects, give the runner a **workspace**: a directory with your repositories and nothing personal.
 
+**A workspace that you use too isn't safe from the agents in it.** Every agent can write there, also one with chat access. Git, an editor or a shell prompt can run a program that something in the folder names, and that program runs as you, outside the sandbox. kolo protects the settings of the repositories you have and names what looks prepared after each run, but it can't prevent all of it. So don't open a folder that an agent can write in with git, an editor or a shell outside the sandbox, unless you trust what the agent did there. Agents that read what strangers write shouldn't work in such a folder at all.
+
+**To close it,** give agents no folder of yours. Clear the default workspace, which every agent without a setting of its own gets, new ones too:
+
+```
+kolo config set --workspace ""
+kolo runner reload
+```
+
+Each agent then works in its private directory, and your other runner settings stay. An agent that has a `--workspace-for` keeps that folder: point it at an empty one that you don't use yourself. Leave out `--repo-path` and `--sandbox-write` for your checkouts too. The price: agents don't see your projects, rooms with a project folder don't start in it, and pipeline coders get no task worktree.
+
 ```
 kolo config set --profile runner --workspace ~/Developer --workspace-deny '~/Developer/AWS/**'
 kolo --profile runner runner

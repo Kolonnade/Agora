@@ -33,10 +33,11 @@ type repoLooks struct {
 	known map[string]map[string]bool // workspace → what was found so far
 }
 
-// reposBefore looks at the workspace before the first run in it.
+// reposBefore looks at the workspace before the first run in it. A chat run
+// counts: it can write there too, and Codex has a shell even then.
 func (r *Runner) reposBefore(run *Run) {
 	dir := r.agentWorkspace(run.Agent.Handle)
-	if dir == "" || run.access() == AccessChat {
+	if dir == "" {
 		return
 	}
 	r.repos.mu.Lock()
@@ -66,7 +67,7 @@ func (r *Runner) repoLookCut(dir string, look *confine.Repositories) {
 // reposAfter reports what is new since, and adds it to the answer.
 func (r *Runner) reposAfter(run *Run, out *Output) {
 	dir := r.agentWorkspace(run.Agent.Handle)
-	if dir == "" || run.access() == AccessChat {
+	if dir == "" {
 		return
 	}
 	r.repos.mu.Lock()
