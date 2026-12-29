@@ -119,11 +119,13 @@ type vmGate struct {
 // the folders it may share. It ends with the run (one-shot) or the run's
 // turn (live): its VMs are stopped and deleted and its lease released.
 type vmRun struct {
-	g      *vmGate
-	run    *Run
-	roots  []string
-	deny   confine.Globs
-	base   confine.Globs
+	g     *vmGate
+	run   *Run
+	roots []string
+	// names are the closed names in roots, whole paths and last parts. The first
+	// use makes them: the next turn may already run, and Bind must not keep it
+	// waiting for its VM access.
+	names  func() (deny, base confine.Globs)
 	ctx    context.Context
 	cancel context.CancelFunc
 	calls  sync.WaitGroup
@@ -221,10 +223,6 @@ func (g *vmGate) Bind(lease context.Context, run *Run, ws *Workspace) {
 	if g.r.GrantsPath != "" {
 		v.helpers = VMHelpersDir(filepath.Dir(g.r.GrantsPath))
 	}
-	if ws != nil {
-		v.deny = confine.NewGlobs(ws.Deny)
-		v.base = basenamePatterns(ws.Deny)
-	}
 	var dirs []string
 	if ws != nil {
 		dirs = append(dirs, ws.Dir, ws.Scratch)
@@ -238,16 +236,21 @@ func (g *vmGate) Bind(lease context.Context, run *Run, ws *Workspace) {
 			v.roots = append(v.roots, real)
 		}
 	}
-	if ws != nil {
+	v.names = sync.OnceValues(func() (deny, base confine.Globs) {
+		if ws == nil {
+			return nil, nil
+		}
+		deny = confine.NewGlobs(ws.Deny)
 		// The list is about the workspace; the other folders get it too.
 		for _, p := range ws.Deny {
 			if rel, ok := strings.CutPrefix(p, strings.TrimSuffix(ws.Dir, "/")+"/"); ok && strings.HasPrefix(rel, "**/") {
 				for _, d := range v.roots {
-					v.deny = append(v.deny, confine.NewGlobs([]string{strings.TrimSuffix(d, "/") + "/" + rel})...)
+					deny = append(deny, confine.NewGlobs([]string{strings.TrimSuffix(d, "/") + "/" + rel})...)
 				}
 			}
 		}
-	}
+		return deny, basenamePatterns(ws.Deny)
+	})
 	v.ctx, v.cancel = context.WithCancel(g.ctx)
 	if lease != nil {
 		stop := context.AfterFunc(lease, v.cancel)
@@ -926,13 +929,14 @@ func (g *vmRun) share(spec string) (_ string, done func(), _ error) {
 			root = r
 		}
 	}
+	deny, base := g.names()
 	dir, done, err := g.g.r.copyShare(root, real, func(p string, fi fs.FileInfo, link string) error {
 		if hidden(p) {
 			return fmt.Errorf("%s belongs to the owner's own sessions and can't go to a VM", p)
 		}
 		// Also in the other form of letters such as ä, whichever the list has.
 		if slices.ContainsFunc([]string{p, norm.NFC.String(p), norm.NFD.String(p)}, func(p string) bool {
-			return g.deny.Match(p) || g.base.Match("/"+filepath.Base(p)) || (!fi.IsDir() && BlockedFile(p))
+			return deny.Match(p) || base.Match("/"+filepath.Base(p)) || (!fi.IsDir() && BlockedFile(p))
 		}) {
 			return fmt.Errorf("%s is hidden from you by the deny list and can't go to a VM", p)
 		}

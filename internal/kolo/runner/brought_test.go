@@ -102,7 +102,9 @@ func TestShareOtherNames(t *testing.T) {
 	}
 	r := &Runner{Dir: filepath.Join(base, "dir"), Home: base + "/home", Logf: testLogf(t)}
 	g := &vmRun{g: &vmGate{r: r}, roots: []string{ws, "/tmp", realPath("/tmp")},
-		deny: confine.NewGlobs(confine.DenyPatterns(ws, r.Home, append(confine.DefaultWorkspaceDeny(), "**/ordner-ä/**")))}
+		names: func() (deny, base confine.Globs) {
+			return confine.NewGlobs(confine.DenyPatterns(ws, r.Home, append(confine.DefaultWorkspaceDeny(), "**/ordner-ä/**"))), nil
+		}}
 	temp := confine.OwnerTemp(nil)[0]
 	mine := false
 	if _, err := os.Lstat(temp); err != nil {

@@ -14,7 +14,7 @@ import (
 // gitIn runs git in dir with in as its input.
 func gitIn(t *testing.T, dir, in string, args ...string) string {
 	t.Helper()
-	c := exec.Command("git", args...)
+	c := exec.Command("git", append([]string{"-c", "user.name=x", "-c", "user.email=x@x"}, args...)...)
 	c.Dir, c.Stdin = dir, strings.NewReader(in)
 	return strings.TrimSpace(output(t, c))
 }

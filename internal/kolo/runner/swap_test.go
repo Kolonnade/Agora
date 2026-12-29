@@ -146,6 +146,11 @@ func TestShareKeepsDeny(t *testing.T) {
 		}
 		return nil
 	}
+	// Nothing may leave the hidden folder, as in the sandbox. Otherwise the two
+	// below sometimes move its sub into export: a rename looks up its two paths one
+	// after the other, and export can change in between.
+	os.Chmod(filepath.Join(ws, "hidden"), 0o555)
+	t.Cleanup(func() { os.Chmod(filepath.Join(ws, "hidden"), 0o755) })
 	swapping(t, filepath.Join(ws, "export", "sub"), filepath.Join(ws, "hidden"))
 	swapping(t, filepath.Join(ws, "export"), filepath.Join(ws, "hidden"))
 	n := 0
