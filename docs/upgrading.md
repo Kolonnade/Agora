@@ -78,7 +78,7 @@ What changes for people who run agents:
   ```
 
   `--runner-sandbox-write` lets agents write there too. Your workspace stays open, on any disk.
-- **Agents no longer see your own Claude Code, Codex and OpenCode sessions.** Agents on Codex and OpenCode 1 start a new session after the update, and every agent does when you change its workspace; the first run gets the pinned notes and the room's recent messages again. In a folder where agents work too, use `claude --resume` and choose a session: `claude --continue` can pick an agent's.
+- **Agents no longer see your own Claude Code, Codex and OpenCode sessions.** Agents on Codex and OpenCode 1 start a new session after the update, and from then on every agent does when you change its workspace (for a session from before the update, from its second change on); the first run gets the pinned notes and the room's recent messages again. In a folder where agents work too, use `claude --resume` and choose a session: `claude --continue` can pick an agent's.
 - **Name your checkouts if agents work on your repositories**, with the pipeline or in a room linked to one: `kolo config set --repo-path github.com/you/app=~/src/app`, then `kolo runner reload`. Until now kolo also used one that it found in the workspace, which an agent could have put there. The log names what it found.
 - **The pipeline can't use a checkout that borrows from another repository** (`git clone --shared` or `--reference`), because agents can't read that one. The task says how to make the checkout whole. Linked worktrees work.
 - **Pipeline merges need the main branch in your checkout, or nowhere.** If it is checked out only in another worktree, the merge stops and names that worktree. Remove it or switch it to another branch.

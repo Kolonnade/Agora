@@ -459,3 +459,47 @@ func TestPipelineOffHoldsJobs(t *testing.T) {
 	pipeline(true)
 	x.noClaim(t, "a merge approved while the pipeline was off")
 }
+
+// A step that a pause held is gone too once the task moves with the pipeline off,
+// and a job is only for a task at its step.
+func TestPipelineOffDropsHeldStep(t *testing.T) {
+	x := newPipeEnv(t)
+	task := newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": "Held", "assignee": "@elliot"})
+	c, _ := x.agentRun(t, "elliot", task)
+	c.Do("POST", "/api/v1/tasks/"+task.ID+"/claim", nil).Expect(t, http.StatusOK)
+	set := func(status string) {
+		x.b.Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"status": status}).Expect(t, http.StatusOK)
+	}
+	pipeline := func(on bool) {
+		x.b.Do("PATCH", "/api/v1/teams/"+x.team.Slug, map[string]any{"pipeline": on}).Expect(t, http.StatusOK)
+	}
+	path := "/api/v1/teams/" + x.team.Slug + "/instruction"
+	clock := useClock(x.e)
+	held := func() (n int) {
+		if err := x.e.Pool.QueryRow(context.Background(), `SELECT count(*) FROM team_held_wakes WHERE task_id = $1 AND kind = 'route'`, task.ID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	x.b.Do("PUT", path, map[string]any{"text": "wait", "pause_new_work_at": clock.Now()}).Expect(t, http.StatusOK)
+	set("needs_build")
+	if held() != 1 {
+		t.Fatal("the pause held nothing")
+	}
+	pipeline(false)
+	set("changes_requested")
+	set("needs_build")
+	pipeline(true)
+	if held() != 0 {
+		t.Error("the step is still held")
+	}
+	x.b.Do("DELETE", path, nil).Expect(t, http.StatusNoContent)
+	x.noClaim(t, "a build held before the pipeline was off")
+
+	set("changes_requested")
+	set("needs_build")
+	if _, err := x.e.Pool.Exec(context.Background(), `UPDATE tasks SET status = 'changes_requested' WHERE id = $1`, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	x.noClaim(t, "a build of a task that left its step")
+}

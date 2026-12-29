@@ -331,6 +331,12 @@ func (s *Store) TakeHeldWakes(ctx context.Context, teamID string) ([]HeldWake, e
 	return hs, nil
 }
 
+// DropHeldStep forgets the pipeline step of a task that a pause held.
+func (s *Store) DropHeldStep(ctx context.Context, taskID string) error {
+	_, err := s.Pool.Exec(ctx, `DELETE FROM team_held_wakes WHERE task_id = $1 AND kind = 'route'`, taskID)
+	return err
+}
+
 // TaskAssigneeID is the member a task is assigned to ("" for nobody).
 func (s *Store) TaskAssigneeID(ctx context.Context, taskID string) (string, error) {
 	var id string

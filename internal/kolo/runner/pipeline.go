@@ -587,6 +587,7 @@ func (r *Runner) fetchTask(ctx context.Context, checkout, wt string, j *TaskJob)
 	if err != nil {
 		return "", err
 	}
+	sweepOld(r.Dir, ".task-")
 	out, err := os.MkdirTemp(r.Dir, ".task-")
 	if err != nil {
 		return "", err

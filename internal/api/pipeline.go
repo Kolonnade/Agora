@@ -62,7 +62,11 @@ func (a *API) routeTask(ctx context.Context, prev, cur store.Task, why, diff str
 	}
 	if !tp.On {
 		// A job from before it was turned off waits for the task's step. Once
-		// the task moves without the pipeline's checks, it must never run.
+		// the task moves without the pipeline's checks, it must never run, nor may
+		// a step that a pause held.
+		if err := a.st.DropHeldStep(ctx, cur.ID); err != nil {
+			a.log.Warn("pipeline", "task", cur.ID, "status", cur.Status, "err", err)
+		}
 		if err := a.st.CancelTaskJobs(ctx, cur.ID); err != nil {
 			a.log.Warn("pipeline", "task", cur.ID, "status", cur.Status, "err", err)
 		}

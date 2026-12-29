@@ -2396,18 +2396,10 @@ func looksText(b []byte) bool {
 	return true
 }
 
-// workspaceOf is the workspace the owner set for an agent, "" for none.
-func (r *Runner) workspaceOf(handle string) string {
-	if d, ok := r.WorkspaceFor[handle]; ok {
-		return d
-	}
-	return r.Workspace
-}
-
-// sessionWorkspace is workspaceOf for Session.Workspace. (A task's worktree
+// sessionWorkspace is agentWorkspace for Session.Workspace. (A task's worktree
 // isn't in it: one session can span tasks.)
 func (r *Runner) sessionWorkspace(handle string) string {
-	if d := r.workspaceOf(handle); d != "" {
+	if d := r.agentWorkspace(handle); d != "" {
 		return realPath(d)
 	}
 	return "none"
@@ -2415,7 +2407,7 @@ func (r *Runner) sessionWorkspace(handle string) string {
 
 // workspace decides where a run's CLI works.
 func (r *Runner) workspace(run *Run, scratch, outbox string) *Workspace {
-	dir := r.workspaceOf(run.Agent.Handle)
+	dir := r.agentWorkspace(run.Agent.Handle)
 	ws := &Workspace{Dir: scratch, Scratch: scratch, Outbox: outbox}
 	if dir != "" {
 		ws.Dir, ws.Shared = dir, true

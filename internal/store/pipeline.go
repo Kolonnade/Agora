@@ -37,7 +37,7 @@ const (
 
 // JobLease is how long a claimed job may run before another claim of its
 // runner may take it again (the runner died mid-job).
-const JobLease = 40 * time.Minute
+const JobLease = 60 * time.Minute
 
 // MaxJobAttempts: a job claimed this many times without finishing is
 // given up as an error, so a job that crashes its runner can't loop.

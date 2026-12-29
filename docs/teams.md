@@ -288,7 +288,7 @@ The build/test runner is kolo, not an agent: the coder's own runner, started wit
   ```
 
 - **Merge**, one at a time: the server hands out one merge per team at a time, and the runner holds a lock per repository. Rebase the task branch on main; a conflict goes back to the coder with the files. If main moved since the build, verify again. If the task has an issue, mark `issues/NNNN.md` resolved (Closed, Commit) in a commit of its own (`#NNNN Resolve: …`), as the Issues workflow does. Then fast-forward main: in the worktree that has main checked out, only when it is clean (it never touches your uncommitted work; it says so and blocks the task instead), or by moving the ref. **Pushing is off**; `--pipeline-push` pushes main to `origin` after each merge (and each built task branch, for [moving a task](#several-computers)). Finally the worktree, the branch ref and the build worktree are removed.
-- `--verify-timeout` (default 15 minutes) bounds a verify script that names no timeout. A job a runner dies in is taken again after 40 minutes, and given up after three attempts (the task is blocked with why).
+- `--verify-timeout` (default 15 minutes) bounds a verify script that names no timeout. A job a runner dies in is taken again after 60 minutes, and given up after three attempts (the task is blocked with why).
 
 #### Several computers
 

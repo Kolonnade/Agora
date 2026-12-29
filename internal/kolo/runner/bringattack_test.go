@@ -2,13 +2,18 @@ package runner
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
+	"math/rand"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Kolonnade/Agora/internal/kolo/client"
 )
 
 // gitIn runs git in dir with in as its input.
@@ -52,7 +57,7 @@ func TestBundleCantHideCommits(t *testing.T) {
 	// The clone says that the big commit is one of main's: it isn't in the bundle's
 	// commits then, but among those that it builds on.
 	os.WriteFile(grafts, []byte(main+" "+big+"\n"), 0o644)
-	if c, err := b.bring(t, child, main); err == nil {
+	if c, err := b.bring(t, child, main); err == nil || !strings.Contains(err.Error(), "build on others") {
 		t.Errorf("a commit on one that the checkout doesn't have was taken: %s", c)
 	} else {
 		t.Log(err)
@@ -81,7 +86,7 @@ func TestBundleCantHideCommits(t *testing.T) {
 	gitT(t, b.own, "fetch", "-q", b.clone, "refs/heads/big:refs/heads/big")
 	gitT(t, b.own, "update-ref", "-d", "refs/heads/big")
 	os.WriteFile(grafts, []byte(main+" "+big+"\n"), 0o644)
-	if c, err := b.bring(t, child, main); err == nil {
+	if c, err := b.bring(t, child, main); err == nil || !strings.Contains(err.Error(), "build on others") {
 		t.Errorf("a commit on one that no branch of the owner's has was taken: %s", c)
 	} else {
 		t.Log(err)
@@ -188,6 +193,11 @@ func TestTaskFromOtherCheckouts(t *testing.T) {
 		gitT(t, wt, "commit", "-qm", "work")
 		j := &TaskJob{Branch: fixBranch, Base: base}
 		j.Task.ID = "t-" + name
+		// The owner's main moves on meanwhile.
+		gitT(t, checkout, "-c", "user.name=x", "-c", "user.email=x@x", "commit", "-q", "--allow-empty", "-m", "moved")
+		if name == "linked" {
+			gitT(t, checkout, "update-ref", "refs/heads/main", "HEAD")
+		}
 		c, err := b.r.fetchTask(ctx, checkout, wt, j)
 		if err != nil || c != strings.TrimSpace(gitT(t, wt, "rev-parse", "HEAD")) {
 			t.Errorf("%s: %s %v", name, c, err)
@@ -246,5 +256,213 @@ func TestBringManyCommits(t *testing.T) {
 	t.Logf("2,001 commits of 50,000 files took %s", d.Round(time.Millisecond))
 	if d > time.Minute {
 		t.Error("too long")
+	}
+}
+
+// Git takes 40755 and 240000 for a folder too, and what is in it counts.
+func TestBringFolderModes(t *testing.T) {
+	b := newBring(t)
+	main := strings.TrimSpace(gitT(t, b.own, "rev-parse", "HEAD"))
+	blob := gitIn(t, b.clone, strings.Repeat("x", 1<<20), "hash-object", "-w", "--stdin")
+	var l strings.Builder
+	for i := range 6000 { // 6 GB
+		fmt.Fprintf(&l, "100644 blob %s\tf%d\n", blob, i)
+	}
+	id, _ := hex.DecodeString(gitIn(t, b.clone, l.String(), "mktree"))
+	for _, mode := range []string{"40000", "40755", "240000"} {
+		tree := gitIn(t, b.clone, mode+" d\x00"+string(id), "hash-object", "-w", "-t", "tree", "--literally", "--stdin")
+		c := gitIn(t, b.clone, "", "commit-tree", "-m", "x", "-p", main, tree)
+		if _, err := b.bring(t, c, main); err == nil || !strings.Contains(err.Error(), "far more") {
+			t.Errorf("%s: %v", mode, err)
+		}
+	}
+}
+
+// Large files that differ little take little space in an agent's file, and git
+// may write them out whole.
+func TestBringGrowsNoFurther(t *testing.T) {
+	b := newBring(t)
+	defer func(n int64) { repackMax = n }(repackMax)
+	repackMax = 20 << 20
+	main := strings.TrimSpace(gitT(t, b.own, "rev-parse", "HEAD"))
+	for k, v := range map[string]string{"core.bigFileThreshold": "1g", "pack.depth": "1", "pack.window": "20"} {
+		gitT(t, b.clone, "config", k, v)
+	}
+	big := make([]byte, 9<<20)
+	rand.New(rand.NewSource(1)).Read(big)
+	add := func(b2 []byte) string { return gitIn(t, b.clone, string(b2), "hash-object", "-w", "--stdin") }
+	// All are kept as what differs from one file, which the branch doesn't lead to.
+	first := add(append(slices.Clone(big), make([]byte, 5000)...))
+	hidden := gitIn(t, b.clone, "", "commit-tree", "-m", "x", "-p", main, gitIn(t, b.clone, "100644 blob "+first+"\tbig\n", "mktree"))
+	id := main
+	for i := range 8 {
+		big[i*1000]++
+		id = gitIn(t, b.clone, "", "commit-tree", "-m", "x", "-p", id, gitIn(t, b.clone, "100644 blob "+add(big)+"\tbig\n", "mktree"))
+	}
+	gitT(t, b.clone, "update-ref", "refs/heads/hidden", hidden)
+	gitT(t, b.clone, "update-ref", "refs/heads/keep", id)
+	gitT(t, b.clone, "repack", "-adfq")
+	os.MkdirAll(b.clone+"/.git/info", 0o755)
+	os.WriteFile(b.clone+"/.git/info/grafts", []byte(id+" "+strings.TrimSpace(gitT(t, b.clone, "rev-parse", id+"^"))+" "+hidden+"\n"), 0o644)
+	before := b.state(t) + objectFiles(t, b.own)
+	if _, err := b.bring(t, id, main); err == nil {
+		t.Error("72 MB came over with a limit of 20 to 40")
+	} else {
+		t.Log(err)
+	}
+	if s := b.state(t) + objectFiles(t, b.own); s != before {
+		t.Error("the checkout changed")
+	}
+	repackMax = 200 << 20
+	if c, err := b.bring(t, id, main); err != nil || c != id {
+		t.Errorf("within the limit: %s %v", c, err)
+	}
+}
+
+// A checkout that lacks objects gets none for an agent, and a commit can't use
+// what is missing without end.
+func TestBringPartialCheckout(t *testing.T) {
+	b := newBring(t)
+	gitT(t, b.own, "config", "uploadpack.allowFilter", "true")
+	gitT(t, b.own, "config", "uploadpack.allowAnySHA1InWant", "true")
+	os.WriteFile(b.own+"/old", []byte(strings.Repeat("old", 1000)), 0o644)
+	gitT(t, b.own, "add", "old")
+	gitT(t, b.own, "commit", "-qm", "old")
+	old := strings.TrimSpace(gitT(t, b.own, "rev-parse", "HEAD:old"))
+	gitT(t, b.own, "rm", "-q", "old")
+	gitT(t, b.own, "commit", "-qm", "no old")
+	main := strings.TrimSpace(gitT(t, b.own, "rev-parse", "HEAD"))
+	gitT(t, b.tmp, "clone", "-q", "--single-branch", "--filter=blob:none", "file://"+b.own, "partial")
+	secret := gitIn(t, b.own, "", "commit-tree", "-m", "another branch", "-p", main, "HEAD^{tree}")
+	gitT(t, b.own, "update-ref", "refs/heads/other", secret)
+	gitT(t, b.clone, "fetch", "-q", b.own, "main", "other")
+	origin := b.own
+	b.own = b.tmp + "/partial"
+	has := func(id string) bool {
+		c := exec.Command("git", "-C", b.own, "cat-file", "-e", id)
+		c.Env = append(os.Environ(), "GIT_NO_LAZY_FETCH=1")
+		return c.Run() == nil
+	}
+
+	child := gitIn(t, b.clone, "", "commit-tree", "-m", "x", "-p", secret, "HEAD^{tree}")
+	gitT(t, b.clone, "update-ref", "refs/heads/"+fixBranch, child)
+	out := b.out(t)
+	gitT(t, b.clone, "bundle", "create", "-q", out+"/commits", "refs/heads/"+fixBranch, "--not", secret)
+	if _, err := b.r.readBundle(context.Background(), b.own, out, fixBranch, "refs/agora/x", main); err == nil {
+		t.Error("a commit on one that the checkout doesn't have was taken")
+	}
+	if has(secret) {
+		t.Error("git fetched a commit that the agent named")
+	}
+
+	var l strings.Builder
+	for i := range 5000 {
+		fmt.Fprintf(&l, "100644 blob %s\tf%d\n", old, i)
+	}
+	if has(old) {
+		t.Fatal("the checkout isn't partial")
+	}
+	many := gitIn(t, b.clone, "", "commit-tree", "-m", "x", "-p", main, gitIn(t, b.clone, l.String(), "mktree"))
+	// The file itself isn't in it.
+	po := exec.Command("git", "-C", b.clone, "pack-objects", "--stdout", "-q")
+	po.Stdin = strings.NewReader(many + "\n" + strings.TrimSpace(gitT(t, b.clone, "rev-parse", many+"^{tree}")) + "\n")
+	pack, _ := po.Output()
+	out = b.out(t)
+	os.WriteFile(out+"/commits", []byte("# v2 git bundle\n-"+main+" x\n"+many+" refs/heads/"+fixBranch+"\n\n"+string(pack)), 0o644)
+	if _, err := b.r.readBundle(context.Background(), b.own, out, fixBranch, "refs/agora/x", main); err == nil || !strings.Contains(err.Error(), "far more") {
+		t.Errorf("a missing file 5,000 times: %v", err)
+	}
+	one := gitIn(t, b.clone, "", "commit-tree", "-m", "x", "-p", main, gitIn(t, b.clone, "100644 blob "+old+"\told\n", "mktree"))
+	if c, err := b.bring(t, one, main); err != nil || c != one {
+		t.Errorf("a file that came back: %s %v (origin %s)", c, err, origin)
+	}
+}
+
+// An owner's git replace doesn't hide the commit that a branch builds on.
+func TestBringReplaced(t *testing.T) {
+	b := newBring(t)
+	old := strings.TrimSpace(gitT(t, b.own, "rev-parse", "HEAD"))
+	for range 2 {
+		gitT(t, b.own, "commit", "-q", "--allow-empty", "-m", "more")
+	}
+	gitT(t, b.own, "replace", "--graft", "HEAD") // as if history began here
+	work := gitIn(t, b.clone, "", "commit-tree", "-m", "x", "-p", old, "HEAD^{tree}")
+	gitT(t, b.clone, "fetch", "-q", b.own, "main")
+	if c, err := b.bring(t, work, strings.TrimSpace(gitT(t, b.own, "rev-parse", "HEAD"))); err != nil || c != work {
+		t.Errorf("%s %v", c, err)
+	}
+}
+
+func TestSweepOld(t *testing.T) {
+	d := t.TempDir()
+	for _, n := range []string{".task-old", ".task-new", "other-old"} {
+		os.MkdirAll(d+"/"+n+"/x", 0o700)
+		if strings.HasSuffix(n, "old") {
+			was := time.Now().Add(-25 * time.Hour)
+			os.Chtimes(d+"/"+n, was, was)
+		}
+	}
+	sweepOld(d, ".task-")
+	var left []string
+	es, _ := os.ReadDir(d)
+	for _, e := range es {
+		left = append(left, e.Name())
+	}
+	if s := strings.Join(left, " "); s != ".task-new other-old" {
+		t.Error(s)
+	}
+}
+
+// A run in a task's worktree may read the objects of the checkout it is from,
+// also when that is a linked worktree itself.
+func TestRunJailOpensObjects(t *testing.T) {
+	b := newBring(t)
+	b.r.Client = client.New("https://agora.example", "")
+	gitT(t, b.own, "worktree", "add", "-q", "-b", "side", b.tmp+"/linked")
+	for _, checkout := range []string{b.own, b.tmp + "/linked"} {
+		b.r.RepoPaths = map[string]string{"github.com/acme/demo": checkout}
+		run := &Run{Agent: Agent{ID: "a1", Handle: "elliot", Access: "workspace"}, worktree: b.tmp + "/wt",
+			Pipeline: &RunPipeline{Repo: &RunRepo{Remote: "github.com/acme/demo"}}}
+		if j := b.r.runJail(run, "claude", &Workspace{Dir: b.tmp + "/wt", Scratch: b.tmp + "/wt"}, b.tmp, "", ""); !slices.Contains(j.RO, b.own+"/.git/objects") {
+			t.Errorf("%s: %v", checkout, j.RO)
+		}
+	}
+}
+
+// A turn gets its VM access without waiting for the list of closed names, which
+// takes long to make.
+func TestVMGateBindIsQuick(t *testing.T) {
+	ws := &Workspace{Dir: t.TempDir(), Shared: true, Deny: []string{"/nothing"}}
+	g := &vmGate{r: &Runner{Dir: t.TempDir(), Logf: testLogf(t)}}
+	g.ctx, g.cancel = context.WithCancel(context.Background())
+	defer g.cancel()
+	g.Bind(nil, &Run{}, ws)
+	ws.Deny = []string{ws.Dir + "/**/late"} // seen only by a list made after Bind
+	if deny, _ := g.cur.names(); !deny.Match(ws.Dir + "/x/late") {
+		t.Error("Bind made the list")
+	}
+}
+
+// A shallow checkout that fetches anew no longer has the commit that the task
+// began at in its branches, only in its log.
+func TestTaskFromShallowFetchedAnew(t *testing.T) {
+	b := newBring(t)
+	b.r.Outer = b.outer
+	gitT(t, b.own, "commit", "-q", "--allow-empty", "-m", "more")
+	gitT(t, b.tmp, "clone", "-q", "--depth=1", "file://"+b.own, "shallow")
+	ctx, checkout, wt := context.Background(), b.tmp+"/shallow", b.tmp+"/wt/x"
+	if _, err := b.r.makeWorktree(ctx, wt, checkout, "t-1", fixBranch, "main", nil, "Elliot", "elliot", false); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(wt+"/work.txt", []byte("x"), 0o644)
+	gitT(t, wt, "add", "work.txt")
+	gitT(t, wt, "commit", "-qm", "work")
+	gitT(t, b.own, "commit", "-q", "--allow-empty", "-m", "moved")
+	gitT(t, checkout, "fetch", "-q", "--depth=1", "origin", "main")
+	gitT(t, checkout, "reset", "-q", "--hard", "origin/main")
+	j := &TaskJob{Branch: fixBranch, Base: "main"}
+	j.Task.ID = "t-1"
+	if c, err := b.r.fetchTask(ctx, checkout, wt, j); err != nil || c != strings.TrimSpace(gitT(t, wt, "rev-parse", "HEAD")) {
+		t.Errorf("%s %v", c, err)
 	}
 }

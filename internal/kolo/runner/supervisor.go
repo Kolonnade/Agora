@@ -237,6 +237,7 @@ func (s *Supervisor) Run(ctx context.Context, reload <-chan struct{}) error {
 				again = true
 				continue
 			}
+			again = false
 			swap()
 
 		case now := <-tick.C:
