@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Karyatid/cli"
+	"github.com/Kolonnade/Karyatid/codexhome"
 	"github.com/Kolonnade/Karyatid/confine"
 )
 
@@ -367,7 +368,9 @@ echo '{"type":"result","is_error":false,"result":"it is `+fakeKey+` .","session_
 // also one of a kolo from before 0201 (kolo-run-*); the owner's own files and a running run's profile stay.
 func TestCodexProfileLeftoversSwept(t *testing.T) {
 	s := newSetup(t, cli.Codex, fakeAnswers[cli.Codex])
-	dir := filepath.Join(s.dir, ".codex-home")
+	run := sampleRun()
+	run.Agent.Runtime = cli.Codex
+	dir := codexhome.AgentDir(s.home, (&Runner{Dir: s.dir}).WorkDir(run))
 	os.MkdirAll(dir, 0o700)
 	old := time.Now().Add(-25 * time.Hour)
 	for _, n := range []string{"kolo-run-old.config.toml", "karyatid-run-old.config.toml", "mine.config.toml", "kolo-run-new.config.toml"} {
@@ -376,8 +379,6 @@ func TestCodexProfileLeftoversSwept(t *testing.T) {
 			os.Chtimes(filepath.Join(dir, n), old, old)
 		}
 	}
-	run := sampleRun()
-	run.Agent.Runtime = cli.Codex
 	s.runOne(t, run)
 	for n, want := range map[string]bool{"kolo-run-old.config.toml": false, "karyatid-run-old.config.toml": false, "mine.config.toml": true, "kolo-run-new.config.toml": true} {
 		if exists(filepath.Join(dir, n)) != want {

@@ -146,18 +146,24 @@ func (r *Runner) WorktreePath(remote, taskID string) string {
 // signing prompts, no terminal prompts. identity adds a committer (and
 // author) when the repository has none configured.
 //
-// It trusts the repository's own config: dir must be the owner's checkout or
-// a worktree the runner made and no agent has touched. For an agent's
-// worktree, pass linkedEnv to gitEnv.
+// It trusts the repository's own config, which agents can't write: dir must be
+// the owner's checkout or a worktree the runner made and no agent has touched.
+// For an agent's worktree, pass linkedEnv to gitEnv.
 func (r *Runner) gitRun(ctx context.Context, dir string, args ...string) (string, error) {
-	return r.gitEnv(ctx, dir, nil, args...)
+	var env []string
+	if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+		if env, err = gitstatus.Pin(dir); err != nil {
+			return "", fmt.Errorf("git %s: %w", args[0], err)
+		}
+	}
+	return r.gitEnv(ctx, dir, env, args...)
 }
 
 func (r *Runner) gitEnv(ctx context.Context, dir string, env []string, args ...string) (string, error) {
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	full := append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "commit.gpgsign=false",
-		"-c", "tag.gpgsign=false", "-c", "protocol.file.allow=always", "-c", "advice.detachedHead=false"}, args...)
+		"-c", "tag.gpgsign=false", "-c", "safe.bareRepository=explicit", "-c", "protocol.file.allow=always", "-c", "advice.detachedHead=false"}, args...)
 	cmd := exec.CommandContext(cctx, "git", full...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_EDITOR=true", "GIT_SEQUENCE_EDITOR=true", "LC_ALL=C")
@@ -225,7 +231,7 @@ func (r *Runner) linkedEnv(ctx context.Context, checkout, wt string) ([]string, 
 	}
 	// With extensions.worktreeConfig git reads this file too, which the
 	// agent can write; git worktree add copies the checkout's own.
-	if b, err := os.ReadFile(filepath.Join(gd, "config.worktree")); !errors.Is(err, os.ErrNotExist) {
+	if b, err := readRegular(gd, "config.worktree", 1<<20); !errors.Is(err, os.ErrNotExist) {
 		own, _ := os.ReadFile(filepath.Join(common, "config.worktree"))
 		if err != nil || !bytes.Equal(b, own) {
 			return nil, fmt.Errorf("%s has git settings of its own", wt)
@@ -693,7 +699,7 @@ func (r *Runner) resolveIssue(ctx context.Context, dir string, j *TaskJob, code 
 	if rel == "" {
 		return "", nil
 	}
-	b, err := root.ReadFile(rel)
+	b, err := readIn(root, rel, 16<<20)
 	if err != nil {
 		return "", err
 	}

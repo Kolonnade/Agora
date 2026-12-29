@@ -5,14 +5,20 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+
+	"github.com/Kolonnade/Agora/internal/gitstatus"
 )
 
 // Where the sync reads issues/ from (0051): the checkout's working copy
@@ -32,7 +38,7 @@ type source interface {
 
 func (y *Syncer) source() (source, error) {
 	if y.Ref == "" {
-		return workTree{dir: filepath.Join(y.Repo, "issues")}, nil
+		return workTree{repo: y.Repo}, nil
 	}
 	if err := CheckRef(y.Ref); err != nil {
 		return nil, err
@@ -48,47 +54,121 @@ func CheckRef(ref string) error {
 	return nil
 }
 
-type workTree struct{ dir string }
+// maxIssue is the size of the largest issue file that is read.
+const maxIssue = 16 << 20
 
-func (w workTree) names(context.Context) ([]string, error) {
-	ents, err := os.ReadDir(w.dir)
+type workTree struct{ repo string }
+
+// open opens the issues folder. An agent can change the checkout: a link in
+// the folder's place, which could lead to another project's issues, is refused.
+func (w workTree) open() (*os.Root, error) {
+	r, err := os.OpenRoot(w.repo)
 	if err != nil {
 		return nil, err
 	}
-	var out []string
+	defer r.Close()
+	fi, err := r.Lstat("issues")
+	if err != nil {
+		return nil, err
+	}
+	if !fi.IsDir() {
+		return nil, fmt.Errorf("issue sync: %s is not a folder", filepath.Join(w.repo, "issues"))
+	}
+	d, err := r.OpenRoot("issues")
+	if err != nil {
+		return nil, err
+	}
+	if now, err := d.Stat("."); err != nil || !os.SameFile(fi, now) {
+		d.Close()
+		return nil, errors.New("issue sync: the issues folder was replaced")
+	}
+	return d, nil
+}
+
+// files are the issue files in the folder, sorted by name.
+func (w workTree) files(d *os.Root) ([]fs.FileInfo, error) {
+	f, err := d.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	ents, err := f.ReadDir(-1)
+	if err != nil {
+		return nil, err
+	}
+	var out []fs.FileInfo
 	for _, e := range ents {
-		if e.Type().IsRegular() && NumberOf(e.Name()) != "" {
-			out = append(out, e.Name())
+		if NumberOf(e.Name()) == "" {
+			continue
+		}
+		if fi, err := d.Lstat(e.Name()); err == nil && fi.Mode().IsRegular() {
+			out = append(out, fi)
 		}
 	}
-	sort.Strings(out)
+	sort.Slice(out, func(i, j int) bool { return out[i].Name() < out[j].Name() })
 	return out, nil
 }
 
+func (w workTree) names(context.Context) ([]string, error) {
+	d, err := w.open()
+	if err != nil {
+		return nil, err
+	}
+	defer d.Close()
+	fs, err := w.files(d)
+	var out []string
+	for _, f := range fs {
+		out = append(out, f.Name())
+	}
+	return out, err
+}
+
 func (w workTree) read(_ context.Context, name string) ([]byte, error) {
-	return os.ReadFile(filepath.Join(w.dir, name))
+	d, err := w.open()
+	if err != nil {
+		return nil, err
+	}
+	defer d.Close()
+	// No link here either, and no waiting for a pipe.
+	f, err := d.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil {
+		return nil, err
+	} else if !fi.Mode().IsRegular() || fi.Size() > maxIssue {
+		return nil, fmt.Errorf("issue sync: %s is not a file, or too large", name)
+	}
+	return io.ReadAll(io.LimitReader(f, maxIssue))
 }
 
 func (w workTree) modTime(_ context.Context, name string) time.Time {
-	fi, err := os.Stat(filepath.Join(w.dir, name))
+	d, err := w.open()
+	if err != nil {
+		return time.Time{}
+	}
+	defer d.Close()
+	fi, err := d.Lstat(name)
 	if err != nil {
 		return time.Time{}
 	}
 	return fi.ModTime()
 }
 
-func (w workTree) fingerprint(ctx context.Context) (string, error) {
-	ns, err := w.names(ctx)
+func (w workTree) fingerprint(context.Context) (string, error) {
+	d, err := w.open()
+	if err != nil {
+		return "", err
+	}
+	defer d.Close()
+	fs, err := w.files(d)
 	if err != nil {
 		return "", err
 	}
 	h := sha256.New()
-	for _, n := range ns {
-		fi, err := os.Stat(filepath.Join(w.dir, n))
-		if err != nil {
-			continue
-		}
-		fmt.Fprintf(h, "%s %d %d\n", n, fi.Size(), fi.ModTime().UnixNano())
+	for _, f := range fs {
+		fmt.Fprintf(h, "%s %d %d\n", f.Name(), f.Size(), f.ModTime().UnixNano())
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
@@ -145,9 +225,14 @@ func (g gitRef) fingerprint(ctx context.Context) (string, error) {
 func Git(ctx context.Context, repo string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	full := append([]string{"-C", repo, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.DevNull}, args...)
+	pin, err := gitstatus.Pin(repo)
+	if err != nil {
+		return nil, fmt.Errorf("git %s: %w", args[0], err)
+	}
+	full := append([]string{"-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.DevNull, "-c", "safe.bareRepository=explicit"}, args...)
 	cmd := exec.CommandContext(ctx, "git", full...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
+	cmd.Dir = repo
+	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"), pin...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

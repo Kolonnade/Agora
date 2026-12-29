@@ -710,7 +710,7 @@ func TestBwrapBrokerArgs(t *testing.T) {
 	e := newBrokerEnv(t)
 	writeFiles(t, e.home, repoFiles(e))
 	e.approve(t)
-	outside := t.TempDir()
+	outside, _ := filepath.EvalSymlinks(t.TempDir()) // mounts go by the real path
 	os.MkdirAll(filepath.Join(outside, ".broker"), 0o700)
 	j := &confine.Jail{Home: e.home, RW: []string{e.ws}, ReadOnly: []string{filepath.Join(e.repo, ".agora"), filepath.Join(e.repo, "scripts", "hello.sh")},
 		Hide: []string{filepath.Join(e.dir, ".broker"), filepath.Join(outside, ".broker")}}

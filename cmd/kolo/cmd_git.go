@@ -180,7 +180,7 @@ func (a *app) relayGit(c *client.Client, res *config.Resolved, room string, forc
 		return
 	}
 	home, _ := os.UserHomeDir()
-	s := gitstatus.Collect(ctx, dir, gitstatus.Options{Remote: rm.Room.Repo.Remote, DefaultBranch: rm.Room.Repo.Branch, Commits: g.LogCount,
+	s := runner.CollectGitHere(ctx, dir, gitstatus.Options{Remote: rm.Room.Repo.Remote, DefaultBranch: rm.Room.Repo.Branch, Commits: g.LogCount,
 		Deny: runner.GitDeny(dir, home, nil)})
 	runner.RedactSummary(&s)
 	s.Clamp()

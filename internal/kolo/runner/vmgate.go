@@ -82,7 +82,6 @@ const (
 	frameIn    byte = 4
 	frameInEOF byte = 5
 	frameMax        = 1 << 20
-	shareMax        = 100000
 )
 
 var vmNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
@@ -845,10 +844,11 @@ func (g *vmRun) runVM(ctx context.Context, args []string, out, errw io.Writer) i
 				i++
 				spec = args[i]
 			}
-			d, err := g.share(spec)
+			d, done, err := g.share(spec)
 			if err != nil {
 				return refuse(errw, "tart run --dir %s: %v", spec, err)
 			}
+			defer done()
 			argv = append(argv, "--dir="+d)
 		case !strings.HasPrefix(a, "-") && vm == "":
 			vm = a
@@ -876,55 +876,58 @@ func (g *vmRun) runVM(ctx context.Context, args []string, out, errw io.Writer) i
 	return g.exec(rctx, argv, nil, out, errw)
 }
 
-// share checks a --dir spec and returns it read only.
-func (g *vmRun) share(spec string) (string, error) {
+// share checks a --dir spec and returns it read only, with a copy of the
+// folder (see copyShare). done removes the copy.
+func (g *vmRun) share(spec string) (_ string, done func(), _ error) {
 	name, path := "", spec
 	if !strings.HasPrefix(spec, "/") {
 		n, p, ok := strings.Cut(spec, ":")
 		if !ok || !regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`).MatchString(n) {
-			return "", errors.New("give an absolute path, optionally after a name: name:/path")
+			return "", nil, errors.New("give an absolute path, optionally after a name: name:/path")
 		}
 		name, path = n, p
 	}
 	path = strings.TrimSuffix(path, ":ro")
 	if strings.Contains(path, ":") || !filepath.IsAbs(path) {
-		return "", errors.New("give an absolute path; the only option is :ro, which is always applied")
+		return "", nil, errors.New("give an absolute path; the only option is :ro, which is always applied")
 	}
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if fi, err := os.Stat(real); err != nil || !fi.IsDir() {
-		return "", errors.New("not a folder")
+		return "", nil, errors.New("not a folder")
 	}
 	if !g.inRoots(real) {
-		return "", errors.New("share a folder inside your workspace, scratch or temporary folder")
+		return "", nil, errors.New("share a folder inside your workspace, scratch or temporary folder")
 	}
-	n := 0
-	err = filepath.WalkDir(real, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
+	root := "" // the outermost: a folder in it could be replaced by a link
+	for _, r := range g.roots {
+		if (real == r || within(real, r)) && (root == "" || len(r) < len(root)) {
+			root = r
 		}
-		if n++; n > shareMax {
-			return fmt.Errorf("more than %d files; share a smaller folder (an export of what the VM needs)", shareMax)
-		}
-		if g.deny.Match(p) || g.base.Match("/"+d.Name()) || (!d.IsDir() && BlockedFile(p)) {
+	}
+	dir, done, err := g.g.r.copyShare(root, real, func(p string, fi fs.FileInfo, link string) error {
+		if g.deny.Match(p) || g.base.Match("/"+fi.Name()) || (!fi.IsDir() && BlockedFile(p)) {
 			return fmt.Errorf("%s is hidden from you by the deny list and can't go to a VM", p)
 		}
-		if d.Type()&fs.ModeSymlink != 0 {
-			if t, err := filepath.EvalSymlinks(p); err == nil && !g.inRoots(t) {
+		if link != "" {
+			if !filepath.IsAbs(link) {
+				link = filepath.Join(filepath.Dir(p), link)
+			}
+			if t, err := filepath.EvalSymlinks(link); err == nil && !g.inRoots(t) {
 				return fmt.Errorf("%s links outside your workspace", p)
 			}
 		}
 		return nil
 	})
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if name != "" {
-		return name + ":" + real + ":ro", nil
+		return name + ":" + dir + ":ro", done, nil
 	}
-	return real + ":ro", nil
+	return dir + ":ro", done, nil
 }
 
 func (g *vmRun) inRoots(p string) bool {

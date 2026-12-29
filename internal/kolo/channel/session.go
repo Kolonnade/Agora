@@ -834,7 +834,7 @@ func (l *live) relayGit(ctx context.Context, rooms []sessRoom) {
 		return
 	}
 	home, _ := os.UserHomeDir()
-	sum := gitstatus.Collect(ctx, l.root, gitstatus.Options{Remote: l.remote, Commits: l.s.GitLogCount, Deny: runner.GitDeny(l.root, home, nil)})
+	sum := runner.CollectGitHere(ctx, l.root, gitstatus.Options{Remote: l.remote, Commits: l.s.GitLogCount, Deny: runner.GitDeny(l.root, home, nil)})
 	runner.RedactSummary(&sum)
 	sum.Clamp()
 	checkout := gitstatus.CheckoutID(salt, l.root)

@@ -64,12 +64,16 @@ func (e *errTooLarge) Error() string { return e.msg }
 // a sweep by another worker of this runner leaves it alone while the run
 // lasts.
 func newRunFiles(scratch string, c *client.Client, fileMax, totalMax int64) (*runFiles, error) {
-	dir, err := os.MkdirTemp(scratch, filesPrefix)
+	// Through a handle on scratch: a link another run of the agent puts there
+	// must not lead out of it.
+	sr, err := os.OpenRoot(scratch)
 	if err != nil {
 		return nil, err
 	}
-	if err := os.Chmod(dir, 0o700); err != nil {
-		os.RemoveAll(dir)
+	defer sr.Close()
+	name := filesPrefix + rand.Text()
+	dir := filepath.Join(scratch, name)
+	if err := sr.Mkdir(name, 0o700); err != nil {
 		return nil, err
 	}
 	unlock, ok, err := filelock.TryLockDir(dir)
@@ -80,7 +84,7 @@ func newRunFiles(scratch string, c *client.Client, fileMax, totalMax int64) (*ru
 		}
 		return nil, err
 	}
-	root, err := os.OpenRoot(dir)
+	root, err := sr.OpenRoot(name)
 	if err != nil {
 		unlock()
 		os.RemoveAll(dir)

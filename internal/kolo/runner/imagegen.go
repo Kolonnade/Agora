@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Kolonnade/Karyatid/cli"
@@ -108,11 +109,17 @@ func (r *Runner) openRouterKey() (key, source string, err error) {
 	if path == "" {
 		return "", "", errNoOpenRouterKey
 	}
-	st, err := os.Stat(path)
+	// An agent on OpenCode 1 can change it: don't wait for a pipe.
+	h, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return "", "", errNoOpenRouterKey
+	}
+	defer h.Close()
+	st, err := h.Stat()
 	if err != nil || !st.Mode().IsRegular() || st.Size() > maxAuthFile {
 		return "", "", errNoOpenRouterKey
 	}
-	b, err := os.ReadFile(path)
+	b, err := io.ReadAll(io.LimitReader(h, maxAuthFile))
 	if err != nil {
 		return "", "", errNoOpenRouterKey
 	}

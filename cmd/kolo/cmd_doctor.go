@@ -163,7 +163,9 @@ var doctorEnv = doctorDeps{
 	version: func(bin string) (string, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		out, err := exec.CommandContext(ctx, bin, "--version").Output()
+		cmd := exec.CommandContext(ctx, bin, "--version")
+		cmd.Dir = "/" // not in a workspace, whose settings it could load
+		out, err := cmd.Output()
 		return detect.ParseVersion(string(out)), err
 	},
 	belfry: func(ctx context.Context, socket string) error {

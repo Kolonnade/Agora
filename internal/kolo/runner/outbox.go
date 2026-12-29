@@ -86,6 +86,29 @@ func openRegular(dir *os.Root, name string) (*os.File, int64, error) {
 	return h, st.Size(), nil
 }
 
+// readIn reads the regular file name in dir (see openRegular), up to limit bytes.
+func readIn(dir *os.Root, name string, limit int64) ([]byte, error) {
+	h, size, err := openRegular(dir, name)
+	if err != nil {
+		return nil, err
+	}
+	defer h.Close()
+	if size > limit {
+		return nil, fmt.Errorf("%s is too large", name)
+	}
+	return io.ReadAll(io.LimitReader(h, limit))
+}
+
+// readRegular is readIn for a file in the folder at path.
+func readRegular(path, name string, limit int64) ([]byte, error) {
+	r, err := os.OpenRoot(path)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	return readIn(r, name, limit)
+}
+
 // realDir makes name in dir a folder of its own, replacing a link or file
 // the agent put there, and opens it.
 func realDir(dir *os.Root, name string) (*os.Root, error) {
@@ -164,21 +187,15 @@ func listFiles(dir *os.Root, since time.Time) []string {
 }
 
 // codexImages opens the folder of the images Codex made in session. Codex
-// runs with a mirror of the owner's CODEX_HOME whose generated_images links
-// to the owner's, or is the mirror's own when the owner has none; both can
-// be changed by the agent, so a link to anywhere else is not followed.
+// keeps them in the agent's own mirror of CODEX_HOME, which the agent can
+// change, so a link there is not followed.
 func codexImages(mirror codexhome.Mirror, session string) (*os.Root, error) {
-	home := mirror.Dir
-	const images = "generated_images"
-	if l, err := os.Readlink(filepath.Join(mirror.Dir, images)); err == nil && l == filepath.Join(mirror.Real, images) {
-		home = mirror.Real
-	}
-	h, err := os.OpenRoot(home)
+	h, err := os.OpenRoot(mirror.Dir)
 	if err != nil {
 		return nil, err
 	}
 	defer h.Close()
-	return h.OpenRoot(filepath.Join(images, session))
+	return h.OpenRoot(filepath.Join("generated_images", session))
 }
 
 // moveAside moves outbox files into outbox/<sub>.

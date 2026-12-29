@@ -7,7 +7,6 @@ import (
 	"errors"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -161,7 +160,11 @@ func brokerAllow(a *app, dir string) error {
 func gitNote(ctx context.Context, root, rel string) string {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "git", "-C", root, "-c", "log.showSignature=false", "--no-pager", "log", "-1", "--format=%h %an, %ar", "--", rel).Output()
+	var out []byte
+	cmd, err := gitstatus.Command(ctx, root, "log", "-1", "--format=%h %an, %ar", "--", rel)
+	if err == nil {
+		out, err = cmd.Output()
+	}
 	note := ""
 	if err == nil && len(strings.TrimSpace(string(out))) > 0 {
 		note = "  (last commit " + strings.TrimSpace(string(out)) + ")"

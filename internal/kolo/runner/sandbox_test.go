@@ -152,14 +152,14 @@ func TestSeatbeltEnforces(t *testing.T) {
 func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }
 
 func TestBwrapArgs(t *testing.T) {
-	home := t.TempDir()
+	home, _ := filepath.EvalSymlinks(t.TempDir())
 	ws := filepath.Join(home, "Developer")
 	os.MkdirAll(filepath.Join(ws, "app"), 0o700)
 	os.WriteFile(filepath.Join(ws, "app", ".env"), []byte("S"), 0o600)
 	j := testJail(home, ws, filepath.Join(home, "missing"))
 	denied := confine.ScanDenied(ws, j.Deny, 8, 1000, time.Second)
 	a := strings.Join(j.Bwrap(denied), " ")
-	for _, want := range []string{"--ro-bind / /", "--tmpfs " + home, "--bind " + ws + " " + ws, "--ro-bind /dev/null " + filepath.Join(ws, "app", ".env")} {
+	for _, want := range []string{"--tmpfs / ", "--tmpfs " + home, "--bind " + ws + " " + ws, "--ro-bind /dev/null " + filepath.Join(ws, "app", ".env")} {
 		if !strings.Contains(a, want) {
 			t.Errorf("bwrap args lack %q: %s", want, a)
 		}
@@ -173,7 +173,7 @@ func shared(t *testing.T, rt, access string, outer bool) *agentrt.Job {
 	j := job(t, rt, access, "", "", "")
 	os.MkdirAll(j.StateDir, 0o700)
 	j.Scratch = filepath.Join(j.StateDir, "scratch")
-	j.WorkDir = "/Users/b/Developer"
+	j.WorkDir, j.Home = "/Users/b/Developer", t.TempDir()
 	j.Deny = confine.DenyPatterns(j.WorkDir, "/Users/b", confine.DefaultWorkspaceDeny())
 	j.Outer = outer
 	j.NetHosts = []string{"api.anthropic.com", "github.com"}
@@ -350,7 +350,7 @@ echo "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\"
 	run.Agent.Runtime = cli.Codex
 	s.runOne(t, run)
 	home := s.f.posts()[0].Body["body"].(string)
-	if home != filepath.Join(s.dir, ".codex-home") {
+	if filepath.Dir(home) != filepath.Join(s.home, ".local/share/karyatid/codex") {
 		t.Fatalf("CODEX_HOME %q", home)
 	}
 	if _, err := os.Lstat(filepath.Join(home, "AGENTS.md")); err == nil {
@@ -358,6 +358,36 @@ echo "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\"
 	}
 	if _, err := os.Readlink(filepath.Join(home, "auth.json")); err != nil {
 		t.Error("auth.json not linked")
+	}
+}
+
+// What an agent leaves in the folders it can change leads kolo nowhere: a link
+// as Codex's last message, and one in the state folder of a try that crashed.
+// The session's file in the agent's own CODEX_HOME names the model.
+func TestRunnerFollowsNoAgentLinks(t *testing.T) {
+	s := newSetup(t, cli.Codex, `d="$CODEX_HOME/sessions/2026/12/29"; mkdir -p "$d"
+echo '{"type":"turn_context","payload":{"model":"gpt-6-sol"}}' > "$d/rollout-1-th-1.jsonl"
+while [ $# -gt 0 ]; do if [ "$1" = -o ]; then rm -f "$2"; ln -s "$(dirname "$0")/secret" "$2"; fi; shift; done
+echo '{"type":"thread.started","thread_id":"th-1"}'
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"Done."}}'
+echo '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":5}}'`)
+	secret := filepath.Join(s.bin, "secret")
+	os.WriteFile(secret, []byte("the owner's file"), 0o600)
+	run := sampleRun()
+	run.Agent.Runtime, run.Agent.Model = cli.Codex, ""
+	old := filepath.Join(s.dir, ".runs", safeName(run.ID, "run"))
+	os.MkdirAll(old, 0o700)
+	os.Symlink(secret, filepath.Join(old, "last-message.txt"))
+	os.Symlink(secret, filepath.Join(old, "instructions.md"))
+	fin := s.runOne(t, run)
+	if p := s.f.posts(); len(p) != 1 || p[0].Body["body"] != "Done." {
+		t.Errorf("posts %v", p)
+	}
+	if b, _ := os.ReadFile(secret); string(b) != "the owner's file" {
+		t.Errorf("the owner's file is now %q", b)
+	}
+	if u, _ := fin["usage"].(map[string]any); u["model"] != "gpt-6-sol" {
+		t.Errorf("usage %v", fin["usage"])
 	}
 }
 

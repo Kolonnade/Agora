@@ -40,6 +40,7 @@ import (
 
 // Runner claims runs and runs them.
 type Runner struct {
+	repos repoLooks
 	// Client uses the runner key (scope agents:run).
 	Client *client.Client
 	// OnSchedules is called after each heartbeat with the version of the
@@ -1449,7 +1450,9 @@ func (r *Runner) Handle(ctx context.Context, run *Run) {
 			r.goGit(func(gctx context.Context) { r.RelayGit(gctx, run.Room, run.Agent, run.Repo, false) })
 		}
 	}
+	r.reposBefore(run)
 	out, err := r.Execute(rctx, run)
+	r.reposAfter(run, out)
 	lock.Unlock()
 	// Once the run is finished in Agora: a task's files folder goes when the
 	// task is done, cancelled or moved (0053).
@@ -1605,9 +1608,13 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		_ = ob.Chmod(".", 0o700)
 		ob.Close()
 	}
+	// A new one: a crash may have left what an earlier try of this run put
+	// there.
 	stateDir := filepath.Join(r.Dir, ".runs", safeName(run.ID, "run"))
-	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+	if d, err := newDir(stateDir); err != nil {
 		return nil, err
+	} else {
+		d.Close()
 	}
 	defer os.RemoveAll(stateDir)
 	ws := r.workspace(run, work, outbox)
@@ -1804,9 +1811,9 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	codexEnvHome := codexHome
 	if rt == cli.Codex && !live {
 		// Agent runs see the user's Codex login and settings, but not the
-		// user's own global AGENTS.md.
+		// user's own sessions and global AGENTS.md. Each agent keeps its own.
 		r.mu.Lock()
-		mirror := codexMirror(codexHome, filepath.Join(r.Dir, ".codex-home"))
+		mirror := codexMirror(codexHome, codexhome.AgentDir(r.homeDir(), work))
 		err := mirror.Link()
 		r.mu.Unlock()
 		if err != nil {
@@ -1914,10 +1921,11 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 			switch rt {
 			case cli.Codex:
 				// exec resume prints the thread's running totals (0185).
-				if job.SessionID != "" && !usage.CodexRunUsage(u, codexHome, orStr(res.SessionID, job.SessionID)) {
+				if job.SessionID != "" && !usage.CodexRunUsage(u, codexEnvHome, orStr(res.SessionID, job.SessionID)) {
 					r.logf("run %s: Codex rollout for thread %s not found; usage is the thread's total so far", short(run.ID), orStr(res.SessionID, job.SessionID))
 				}
-				usage.CodexPriced(u, run.Agent.Model, codexHome, env, res.SessionID)
+				// The agent's sessions are in its own mirror.
+				usage.CodexPriced(u, orStr(strings.TrimSpace(run.Agent.Model), usage.CodexSessionModel(codexEnvHome, res.SessionID)), codexHome, env, "")
 			case cli.OpenCode:
 				u.Model = strings.TrimSpace(run.Agent.Model)
 				u.CostKind = usage.OpenCodeCostKind(u)
@@ -2570,9 +2578,9 @@ func (r *Runner) jail(rt string, ws *Workspace, stateDir, codexHome string) *con
 func (r *Runner) describeSandbox() {
 	switch r.Outer {
 	case "seatbelt":
-		r.logf("outer sandbox: Seatbelt (sandbox-exec): your home folder is closed to agents except their workspace, scratch and CLI state; network only through the runner's allow-list proxy")
+		r.logf("outer sandbox: Seatbelt (sandbox-exec): your home folder, other disks and everything but system folders are closed to agents, except their workspace, scratch and CLI state (open a path with --sandbox-read or --sandbox-write); network only through the runner's allow-list proxy")
 	case "bwrap":
-		r.logf("outer sandbox: bubblewrap: your home folder is hidden from agents except their workspace, scratch and CLI state (no network filtering on Linux)")
+		r.logf("outer sandbox: bubblewrap: your home folder, other disks and everything but system folders are hidden from agents, except their workspace, scratch and CLI state (open a path with --sandbox-read or --sandbox-write; no network filtering on Linux)")
 	default:
 		r.logf("WARNING: no outer sandbox (--outer-sandbox=false): agents are confined only by their CLI's own sandbox, and Codex can read your home folder")
 	}

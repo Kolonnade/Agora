@@ -20,15 +20,16 @@ import (
 //   - Git never fetches: a repository can name a transport that is a
 //     command, and a partial clone fetches what it misses.
 //   - The working tree is dir, whatever core.worktree says, so git lists no
-//     other folder.
+//     other folder, and the repository is the checkout's own (see Pin).
 //
 // The caller turns off hooks and fsmonitor with -c, and submodules with
 // --ignore-submodules=all: git runs a process of its own in each.
 func Guard(ctx context.Context, bin, dir string, environ []string) ([]string, error) {
-	env := append([]string{}, environ...)
-	if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
-		env = append(env, "GIT_WORK_TREE="+dir)
+	pin, err := Pin(dir)
+	if err != nil {
+		return nil, err
 	}
+	env := append(append([]string{}, environ...), pin...)
 	env = append(env, "GIT_ALLOW_PROTOCOL=none", "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0")
 	cmd := exec.CommandContext(ctx, bin, "config", "--includes", "--name-only", "-z", "--get-regexp", `^filter\.`)
 	cmd.Dir, cmd.Env = dir, env
@@ -80,7 +81,7 @@ func Dirty(ctx context.Context, dir, path string) (bool, error) {
 	if path != "" {
 		args = append(args, "--", path)
 	}
-	out, err := git(ctx, "git", dir, env, args...)
+	out, err := git(ctx, nil, "git", dir, env, args...)
 	return err == nil && len(strings.TrimSpace(string(out))) > 0, err
 }
 

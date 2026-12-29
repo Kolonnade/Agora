@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -235,7 +234,7 @@ func (r *Runner) RelayGit(ctx context.Context, room Room, agent Agent, repo *Run
 	if g.salt == nil {
 		return
 	}
-	s := gitstatus.Collect(ctx, dir, gitstatus.Options{Remote: repo.Remote, DefaultBranch: repo.Branch, Commits: r.GitCommits, Deny: GitDeny(dir, r.Home, r.WorkspaceDeny)})
+	s := CollectGit(ctx, r.Outer, r.Home, dir, gitstatus.Options{Remote: repo.Remote, DefaultBranch: repo.Branch, Commits: r.GitCommits, Deny: GitDeny(dir, r.Home, r.WorkspaceDeny)})
 	RedactSummary(&s)
 	s.Clamp()
 	checkout := gitstatus.CheckoutID(g.salt, dir)
@@ -337,13 +336,10 @@ func folderRepo(ctx context.Context, dir string) *RunRepo {
 	if len(remotes) == 0 {
 		return nil
 	}
-	repo := &RunRepo{Remote: remotes[0]}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	if out, err := exec.CommandContext(ctx, "git", "-C", dir, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").Output(); err == nil {
-		if b := strings.TrimPrefix(strings.TrimSpace(string(out)), "origin/"); gitstatus.ValidBranch(b) {
-			repo.Branch = b
-		}
+	if _, err := gitstatus.Pin(dir); err != nil {
+		return nil // another repository's remotes, for one
 	}
+	repo := &RunRepo{Remote: remotes[0]}
+	repo.Branch = gitstatus.DefaultBranch(dir)
 	return repo
 }

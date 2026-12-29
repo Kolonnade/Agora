@@ -1,0 +1,192 @@
+package runner
+
+import (
+	"context"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+// swapping has another process of the agent change path between the folder it
+// is and a link to secret, until the test ends.
+func swapping(t *testing.T, path, secret string) {
+	t.Helper()
+	var stop atomic.Bool
+	done := make(chan struct{})
+	aside := path + ".aside"
+	go func() {
+		defer close(done)
+		for !stop.Load() {
+			_ = os.Rename(path, aside)
+			_ = os.Symlink(secret, path)
+			_ = os.Remove(path)
+			_ = os.Rename(aside, path)
+		}
+	}()
+	t.Cleanup(func() { stop.Store(true); <-done })
+}
+
+// TestShareIsACopy: a VM gets what was checked, whatever the agent puts in the
+// folder's place meanwhile.
+func TestShareIsACopy(t *testing.T) {
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	ws, secret := filepath.Join(base, "ws"), filepath.Join(base, "secret")
+	writeFiles(t, base, map[string]string{"ws/export/sub/f": "mine", "ws/export/run.sh": "sh", "secret/sub/f": "secret", "secret/run.sh": "secret"})
+	os.Chmod(filepath.Join(ws, "export", "run.sh"), 0o755)
+	os.Symlink("sub/f", filepath.Join(ws, "export", "l"))
+	r := &Runner{Dir: filepath.Join(base, "runner")}
+	ok := func(string, fs.FileInfo, string) error { return nil }
+	dir, done, err := r.copyShare(ws, filepath.Join(ws, "export"), ok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n, want := range map[string]string{"sub/f": "mine", "run.sh": "sh", "l": "mine"} {
+		if b, _ := os.ReadFile(filepath.Join(dir, n)); string(b) != want {
+			t.Errorf("%s: %q", n, b)
+		}
+	}
+	if fi, err := os.Stat(filepath.Join(dir, "run.sh")); err != nil || fi.Mode().Perm()&0o100 == 0 {
+		t.Errorf("run.sh: %v %v", fi, err)
+	}
+	done()
+	if _, err := os.Lstat(dir); err == nil {
+		t.Error("the copy is left")
+	}
+	swapping(t, filepath.Join(ws, "export", "sub"), filepath.Join(secret, "sub"))
+	swapping(t, filepath.Join(ws, "export"), secret)
+	n := 0
+	for range 2000 {
+		dir, done, err := r.copyShare(ws, filepath.Join(ws, "export"), ok)
+		if err != nil {
+			continue
+		}
+		n++
+		for _, f := range []string{"sub/f", "run.sh"} {
+			if fi, err := os.Lstat(filepath.Join(dir, filepath.Dir(f))); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+				continue // a link for the VM's own disk
+			}
+			if b, _ := os.ReadFile(filepath.Join(dir, f)); strings.Contains(string(b), "secret") {
+				t.Fatalf("the copy has the secret in %s", f)
+			}
+		}
+		done()
+	}
+	t.Logf("%d copies made", n)
+}
+
+// TestCommandStaysInItsFolder: a command the owner allows runs in the folder
+// they named, in the workspace, not where a link of the agent's leads.
+func TestCommandStaysInItsFolder(t *testing.T) {
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	ws, out := filepath.Join(base, "ws"), filepath.Join(base, "out")
+	writeFiles(t, base, map[string]string{"ws/app/f": "", "out/f": ""})
+	run := func() (string, error) {
+		bin, args, err := startIn(ws, filepath.Join(ws, "app"), "/bin/pwd", nil)
+		if err != nil {
+			return "", err
+		}
+		cmd := exec.Command(bin, args...)
+		cmd.Dir = "/"
+		b, err := cmd.Output()
+		return strings.TrimSpace(string(b)), err
+	}
+	if o, err := run(); err != nil || o != filepath.Join(ws, "app") {
+		t.Fatalf("%q %v", o, err)
+	}
+	os.Rename(filepath.Join(ws, "app"), filepath.Join(ws, "was"))
+	os.Symlink(out, filepath.Join(ws, "app"))
+	if o, err := run(); err == nil {
+		t.Errorf("ran in %q", o)
+	}
+	os.Remove(filepath.Join(ws, "app"))
+	os.Rename(filepath.Join(ws, "was"), filepath.Join(ws, "app"))
+	swapping(t, filepath.Join(ws, "app"), out)
+	ok := 0
+	for range 150 {
+		o, err := run()
+		if err == nil {
+			ok++
+		}
+		if strings.HasPrefix(o, out) {
+			t.Fatalf("ran in %q", o)
+		}
+	}
+	t.Logf("%d of 150 ran", ok)
+}
+
+func TestBrokerFolderLink(t *testing.T) {
+	e := newBrokerEnv(t)
+	e.add(t, `{"name":"x","argv":["aws"],"cwd":"sub"}`)
+	out := t.TempDir()
+	os.Symlink(out, filepath.Join(e.ws, "sub"))
+	if res, err := e.session(nil).call(context.Background(), "x", nil); err == nil {
+		t.Errorf("ran: %+v", res)
+	}
+	os.Remove(filepath.Join(e.ws, "sub"))
+	os.Mkdir(filepath.Join(e.ws, "sub"), 0o700)
+	if res, err := e.session(nil).call(context.Background(), "x", nil); err != nil || !strings.Contains(res.Stdout, "/sub\n") {
+		t.Errorf("%+v %v", res, err)
+	}
+}
+
+// TestShareKeepsDeny: a file the deny list hides stays out of the copy, also
+// when the agent swaps folders inside its workspace.
+func TestShareKeepsDeny(t *testing.T) {
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	ws := filepath.Join(base, "ws")
+	writeFiles(t, base, map[string]string{"ws/export/sub/f": "mine", "ws/hidden/f": "hidden", "ws/hidden/sub/f": "hidden"})
+	r := &Runner{Dir: filepath.Join(base, "runner")}
+	allow := func(p string, _ fs.FileInfo, _ string) error {
+		if within(p, filepath.Join(ws, "hidden")) {
+			return os.ErrPermission
+		}
+		return nil
+	}
+	swapping(t, filepath.Join(ws, "export", "sub"), filepath.Join(ws, "hidden"))
+	swapping(t, filepath.Join(ws, "export"), filepath.Join(ws, "hidden"))
+	n := 0
+	for range 3000 {
+		dir, done, err := r.copyShare(ws, filepath.Join(ws, "export"), allow)
+		if err != nil {
+			continue
+		}
+		n++
+		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, _ error) error {
+			if d != nil && d.Type().IsRegular() {
+				if b, _ := os.ReadFile(p); string(b) == "hidden" {
+					t.Fatalf("the copy has the hidden file, as %s", p)
+				}
+			}
+			return nil
+		})
+		done()
+	}
+	t.Logf("%d copies made", n)
+}
+
+// TestReposAfterRun: a repository that a run prepared is named under its answer,
+// once, and what was there before isn't.
+func TestReposAfterRun(t *testing.T) {
+	ws := t.TempDir()
+	conf := "[core]\n\tfsmonitor = ./x\n"
+	writeFiles(t, ws, map[string]string{"old/.git/config": conf, "old/.git/HEAD": "ref: refs/heads/main\n"})
+	r := &Runner{Workspace: ws, Logf: t.Logf}
+	run := sampleRun()
+	r.reposBefore(run)
+	out := &Output{Text: "done"}
+	if r.reposAfter(run, out); out.Text != "done" {
+		t.Errorf("nothing new: %q", out.Text)
+	}
+	writeFiles(t, ws, map[string]string{"new/.git/config": conf, "new/.git/HEAD": "ref: refs/heads/main\n"})
+	if r.reposAfter(run, out); !strings.Contains(out.Text, "new has git settings that may run a program: core.fsmonitor") || strings.Contains(out.Text, "old") {
+		t.Errorf("%q", out.Text)
+	}
+	again := &Output{Text: "done"}
+	if r.reposAfter(run, again); again.Text != "done" {
+		t.Errorf("said twice: %q", again.Text)
+	}
+}

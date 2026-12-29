@@ -202,8 +202,9 @@ config, .envrc and editor/agent settings are write-protected. At start the
 runner lists secret-looking files it finds and which ones the list misses.
 
 Outer sandbox (on by default). Every CLI runs inside the runner's own
-sandbox: Seatbelt (sandbox-exec) on macOS, bubblewrap on Linux. The home
-folder is closed except the workspace, the agent's directory, the CLI's
+sandbox: Seatbelt (sandbox-exec) on macOS, bubblewrap on Linux. Only the
+system's and installed programs' folders are open, read only. The home folder,
+other disks and any other folder are closed except the workspace, the agent's directory, the CLI's
 own state (~/.claude, ~/.codex, ~/.local/share/opencode, ...), Git settings
 and toolchains (read only) and build caches; secrets in the workspace stay
 denied. On macOS the network is limited to a per-run proxy that allows the
@@ -212,8 +213,8 @@ CLI's provider, Agora, GitHub/GitLab for agents with a shell, and
 nest, so the CLIs' own sandboxes are turned off under it. If the sandbox
 cannot start, the runner refuses to start; --outer-sandbox=false falls back
 to the CLIs' own sandboxes (Codex can then read your home folder). Linux
-has no network filtering. --sandbox-read and --sandbox-write open more home
-paths.
+has no network filtering. --sandbox-read and --sandbox-write open more paths,
+in your home folder or on any disk.
 
 Tools. --tool-preset npm,pip,go,cargo,gem,brew (or all) makes those tools
 work inside the sandbox for agents with a shell: their caches and install
@@ -412,7 +413,7 @@ func newRunnerFlags() (*flags, *runnerOpts) {
 	o.codexNet = f.Bool("codex-network", false, "give Codex agents open network access (git push, package installs)")
 	o.outer = f.Bool("outer-sandbox", true, "confine every CLI in the runner's own sandbox (Seatbelt on macOS, bubblewrap on Linux)")
 	f.Var(&o.allowHosts, "allow-host", "another host runs may reach through the outer sandbox (repeatable; *.example.com for subdomains)")
-	f.Var(&o.sbRead, "sandbox-read", "another home path the outer sandbox lets CLIs read (repeatable)")
+	f.Var(&o.sbRead, "sandbox-read", "another path the outer sandbox lets CLIs read (repeatable)")
 	f.Var(&o.sbWrite, "sandbox-write", "another home path the outer sandbox lets CLIs read and write (repeatable)")
 	o.toolProfile = f.String("tool-profile", "auto", "the Agora tools a run's tool list carries: auto (core for local models, work for task runs, chat otherwise), core, chat, work, manager or full; agora_read and agora_call reach the rest")
 	o.gitStatus = f.Bool("git-status", true, "report the git status of agents' checkouts of their room's repository (see kolo config set --repo-path)")

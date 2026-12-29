@@ -601,8 +601,19 @@ func (s *brokerRun) call(ctx context.Context, name string, args map[string]strin
 	start := time.Now()
 	cctx, cancel := context.WithTimeout(ctx, t.timeout)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, prog, tail...)
-	cmd.Dir, cmd.Env = cwd, env
+	// The agent can change its workspace, and what is in it.
+	base := cwd
+	for _, d := range []string{s.ws.Scratch, s.ws.Dir} {
+		if d != "" && within(cwd, d) {
+			base = d
+		}
+	}
+	bin, argv, err := startIn(base, cwd, prog, tail)
+	if err != nil {
+		return refuse(err)
+	}
+	cmd := exec.CommandContext(cctx, bin, argv...)
+	cmd.Dir, cmd.Env = "/", env
 	stdout, stderr := &capWriter{max: BrokerOutputCap}, &capWriter{max: BrokerOutputCap}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	setProcessGroup(cmd)

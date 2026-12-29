@@ -34,6 +34,8 @@ func TestVMGateLive(t *testing.T) {
 	scratch := filepath.Join(home, ".local/share/agora-runner/.kolo-live-test")
 	os.MkdirAll(scratch, 0o700)
 	defer os.RemoveAll(scratch)
+	r.Dir = scratch + "-runner"
+	defer os.RemoveAll(r.Dir)
 	ws := &Workspace{Dir: filepath.Join(home, "Developer"), Scratch: scratch}
 	ws.Deny = confine.DenyPatterns(ws.Dir, home, confine.DefaultWorkspaceDeny())
 	run := &Run{ID: "11111111-0000-4000-8000-00000000live", Token: "live-token", Agent: Agent{Handle: "elliot"}, Room: Room{Slug: "x"}}
@@ -48,7 +50,7 @@ func TestVMGateLive(t *testing.T) {
 	}
 	j := r.jail(cli.Claude, ws, scratch, "")
 	j.RO = append(j.RO, filepath.Dir(kolo))
-	j.ProxyPort = 9
+	j.ProxyPort, j.Ports = 9, []int{confine.Port(gate.ln)}
 	prof := filepath.Join(t.TempDir(), "p.sb")
 	os.WriteFile(prof, []byte(j.Seatbelt()), 0o600)
 	script := `set -eu

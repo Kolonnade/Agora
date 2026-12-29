@@ -613,7 +613,6 @@ echo '{"type":"item.completed","item":{"type":"agent_message","text":"Drew a cat
 	run := sampleRun()
 	run.Agent.Runtime = cli.Codex
 	run.ThreadID = nil
-	os.MkdirAll(filepath.Join(s.home, ".codex", "generated_images"), 0o700)
 	fin := s.runOne(t, run)
 	if fin["status"] != "done" {
 		t.Fatalf("finish %v", fin)
@@ -626,8 +625,8 @@ echo '{"type":"item.completed","item":{"type":"agent_message","text":"Drew a cat
 		t.Errorf("attachments %v", p[0].Body["attachments"])
 	}
 	// Generated images stay where Codex put them.
-	if _, err := os.Stat(filepath.Join(s.home, ".codex", "generated_images", "th-1", "cat.png")); err != nil {
-		t.Error(err)
+	if m, _ := filepath.Glob(filepath.Join(s.home, ".local/share/karyatid/codex/*/generated_images/th-1/cat.png")); len(m) != 1 {
+		t.Error(m)
 	}
 }
 

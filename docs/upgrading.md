@@ -61,6 +61,34 @@ Only if the data itself is damaged, restore the copy from `~/agora-backups`, as 
 
 ## Releases
 
+### 1.2.3
+
+**A security update for every computer that runs agents: run `kolo update` there.**
+
+- **`kolo`: the sandbox around agents.** In 1.2.2 and older, an agent with a shell that follows bad instructions, for example from a web page, could get at files the sandbox should keep from it. Now everything is closed to it except system and temporary folders, its workspace, what its program needs and what you open, and the ways around the rules for protected files that we found are fixed.
+- Nothing to do on the server.
+
+What changes for people who run agents:
+
+- **Tools and folders in other places are closed**, such as those in `/srv` or on another disk. The agent gets "Operation not permitted" on a Mac or "No such file or directory" on Linux, and tells you which path it needs. Open one that holds no secrets, then reload:
+
+  ```sh
+  kolo config set --runner-sandbox-read /srv/tools
+  kolo runner reload
+  ```
+
+  `--runner-sandbox-write` lets agents write there too. Your workspace stays open, on any disk.
+- **Agents no longer see your own Claude Code, Codex and OpenCode sessions.** Agents on Codex and OpenCode 1 start a new session after the update; the first run gets the pinned notes and the room's recent messages again. In a folder where agents work too, use `claude --resume` and choose a session: `claude --continue` can pick an agent's.
+- **Name your checkouts if agents work on your repositories**, with the pipeline or in a room linked to one: `kolo config set --repo-path github.com/you/app=~/src/app`, then `kolo runner reload`. Until now kolo also used one that it found in the workspace, which an agent could have put there. The log names what it found.
+- **Git in a folder where agents work.** Git runs programs that a repository's settings name, also when an editor or a shell prompt asks it for the status. Agents can't write the settings of repositories that were there before a run, or the files that lead git to others. They can still bring a repository of their own, or damage one so that git takes the folder around it for a repository. After each run kolo looks for both in the workspace and names what is new under the answer and in its log. Don't use git, or an editor that does, in a folder where agents work unless you trust what they did there. With a large workspace, an answer comes a few seconds later (up to 10). On Linux each repository in the workspace has a small file, `.git/commondir`, while an agent works. It changes nothing for git, and kolo removes it after the last run. If a crash leaves one that holds only `./`, you can delete it.
+- **An agent's VM gets a copy of the folder it shares**, made when the VM starts. Later changes in the folder don't reach the VM. From another disk than the one with kolo's runner folder, 4 GB is the most.
+- **`brew install` on a Mac** by an agent needs `kolo config set --runner-sandbox-write /opt/homebrew` (`/usr/local` on an Intel Mac). Installed programs work without it.
+- **On a Mac, agents can't move a git repository**, or a folder that holds one, and can't mount disk images. Do that yourself.
+- **On a Mac, protected names are closed in agents' own and temporary folders too**: an agent can't make an `.env`, `.mcp.json` or `.vscode` there, and cloning a repository that has one reports errors for those files. On Linux, agents can't move a folder that holds a protected file.
+- **A run may be refused** if its workspace, or another folder you opened, is reached through a link that agents could have made, such as one inside a project. The message names the real folder; set that one. A link in your home folder, such as `~/Developer`, works. A workspace with more than a million files may be refused too.
+- **Look at a repository an agent made or brought in** before you use git in it: it can have hooks of its own.
+- With a very large workspace on a Mac, such as all of `~/Developer`, a run starts about a second later. A smaller workspace is safer too: `kolo config set --workspace-for HANDLE=DIR`.
+
 ### 1.2.2
 
 - Nothing to set. It is a security fix in how emailed sign-in codes are handled, for everyone who uses the built-in sign-in. Update the server now.

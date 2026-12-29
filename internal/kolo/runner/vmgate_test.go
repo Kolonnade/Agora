@@ -18,6 +18,8 @@ import (
 type fakeTart struct {
 	mu    sync.Mutex
 	calls []string
+	// shared is what tart run finds in src/app.js of the shared folder.
+	shared string
 }
 
 func (f *fakeTart) run(_ context.Context, argv []string, in io.Reader, out, errw io.Writer) int {
@@ -25,6 +27,10 @@ func (f *fakeTart) run(_ context.Context, argv []string, in io.Reader, out, errw
 	f.calls = append(f.calls, strings.Join(argv, " "))
 	f.mu.Unlock()
 	switch {
+	case argv[0] == "tart" && argv[1] == "run":
+		_, dir, _ := strings.Cut(argv[len(argv)-1], "run:")
+		b, _ := os.ReadFile(filepath.Join(strings.TrimSuffix(dir, ":ro"), "src", "app.js"))
+		f.shared = string(b)
 	case argv[0] == "tart-lease" && argv[1] == "acquire":
 		io.WriteString(out, "lease-7\n")
 	case argv[0] == "tart-golden" && argv[1] == "path":
@@ -149,9 +155,12 @@ func TestVMGate(t *testing.T) {
 	if code, _, e := call(t, "", "tart", "run", "play-1", "--dir=run:"+export); code != 0 {
 		t.Fatalf("run: %d %s", code, e)
 	}
-	real, _ := filepath.EvalSymlinks(export)
-	if !f.ran("tart run play-1 --no-graphics --no-audio --dir=run:" + real + ":ro") {
-		t.Errorf("run as %v", f.calls)
+	shares := filepath.Join(g.r.Dir, ".vm-shares")
+	if !f.ran("tart run play-1 --no-graphics --no-audio --dir=run:"+shares+"/") || f.shared != "x" {
+		t.Errorf("run as %v, with %q", f.calls, f.shared)
+	}
+	if es, _ := os.ReadDir(shares); len(es) != 0 {
+		t.Errorf("copies left: %v", es)
 	}
 	os.WriteFile(filepath.Join(export, "src", ".env"), []byte("SECRET=1"), 0o644)
 	if code, _, e := call(t, "", "tart", "run", "play-1", "--dir=run:"+export); code == 0 || !strings.Contains(e, ".env") {

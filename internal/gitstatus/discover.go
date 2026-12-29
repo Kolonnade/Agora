@@ -8,11 +8,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -24,7 +26,7 @@ func Remotes(dir string) []string {
 	if cfg == "" {
 		return nil
 	}
-	f, err := os.Open(cfg)
+	f, err := openFile(cfg)
 	if err != nil {
 		return nil
 	}
@@ -53,6 +55,43 @@ func Remotes(dir string) []string {
 		}
 	}
 	return out
+}
+
+// openFile opens a regular file. An agent may have put a pipe there, which
+// would never end.
+func openFile(p string) (*os.File, error) {
+	return regular(os.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK, 0))
+}
+
+func regular(f *os.File, err error) (*os.File, error) {
+	if err != nil {
+		return nil, err
+	}
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		f.Close()
+		return nil, errors.New("not a regular file")
+	}
+	return f, nil
+}
+
+// readFile is what such a file holds, up to 64 KB.
+func readFile(p string) ([]byte, error) {
+	f, err := openFile(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, 64<<10))
+}
+
+// readIn is readFile for a file in r.
+func readIn(r *os.Root, name string) ([]byte, error) {
+	f, err := regular(r.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0))
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, 64<<10))
 }
 
 type limitedReader struct {
@@ -86,7 +125,7 @@ func configFile(dir string) string {
 	if !fi.Mode().IsRegular() || fi.Size() > 4096 {
 		return ""
 	}
-	b, err := os.ReadFile(dotgit)
+	b, err := readFile(dotgit)
 	if err != nil {
 		return ""
 	}
@@ -98,7 +137,7 @@ func configFile(dir string) string {
 	if !filepath.IsAbs(gd) {
 		gd = filepath.Join(dir, gd)
 	}
-	if c, err := os.ReadFile(filepath.Join(gd, "commondir")); err == nil {
+	if c, err := readFile(filepath.Join(gd, "commondir")); err == nil {
 		cd := strings.TrimSpace(string(bytes.TrimSpace(c)))
 		if !filepath.IsAbs(cd) {
 			cd = filepath.Join(gd, cd)

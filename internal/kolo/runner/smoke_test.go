@@ -271,7 +271,7 @@ func TestSmokeCodexProfile(t *testing.T) {
 		whole := strings.Join(stream, "\n")
 		mu.Unlock()
 		t.Logf("%s answered:\n%s", run.ID, out.Text)
-		if left, _ := filepath.Glob(filepath.Join(r.Dir, ".codex-home", "kolo-run-*.config.toml")); len(left) > 0 {
+		if left, _ := filepath.Glob(filepath.Join(codexhome.AgentDir(r.homeDir(), r.WorkDir(run)), "kolo-run-*.config.toml")); len(left) > 0 {
 			t.Errorf("the run's profile outlived it: %q", left)
 		}
 		return out.Text, whole
