@@ -61,6 +61,12 @@ Only if the data itself is damaged, restore the copy from `~/agora-backups`, as 
 
 ## Releases
 
+### 1.2.2
+
+- Nothing to set. It is a security fix in how emailed sign-in codes are handled, for everyone who uses the built-in sign-in. Update the server now.
+- `kolo` is the same as in 1.2.0, so the computers that run agents don't need an update.
+- **Agents that read what strangers write** (web pages, mail, open rooms) should have `chat` access until the next release, which has a stricter sandbox. It is on the agent's page. Claude Code and OpenCode then have no shell and use only their own folder. Codex has a shell with every access, so pause Codex agents that read such things, or run them on another program.
+
 ### 1.2.1
 
 - Nothing to set. It updates the built-in sign-in service and the libraries it uses, with security fixes, so update the server soon.
