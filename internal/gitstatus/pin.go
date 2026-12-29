@@ -235,3 +235,24 @@ func Command(ctx context.Context, dir string, args ...string) (*exec.Cmd, error)
 	cmd.Dir, cmd.Env = dir, env
 	return cmd, nil
 }
+
+// CommonDir is the folder with the settings, refs and objects of the repository
+// that env, from Pin, names.
+func CommonDir(env []string) string {
+	for _, v := range env {
+		if d, ok := strings.CutPrefix(v, "GIT_COMMON_DIR="); ok {
+			return d
+		}
+	}
+	return ""
+}
+
+// Objects is the folder with the objects of the checkout in dir, a linked
+// worktree's too.
+func Objects(dir string) (string, error) {
+	env, err := Pin(dir)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(CommonDir(env), "objects"), nil
+}

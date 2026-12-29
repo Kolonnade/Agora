@@ -326,6 +326,16 @@ func (r *Runner) makeWorktree(ctx context.Context, wt, checkout, taskID, branch,
 		return rep, err
 	}
 	_ = os.RemoveAll(wt) // a half-made one
+	if r.Outer != "" {
+		// The sandbox opens the checkout's own objects only.
+		objects, err := gitstatus.Objects(checkout)
+		if err != nil {
+			return rep, err
+		}
+		if fi, err := os.Stat(filepath.Join(objects, "info", "alternates")); err == nil && fi.Size() > 0 {
+			return rep, fmt.Errorf("%s borrows objects from another repository (git clone --shared or --reference), which agents can't read. Run git repack -a -d in it, then remove %s", checkout, filepath.Join(objects, "info", "alternates"))
+		}
+	}
 	start := "origin/" + base
 	if mv != nil && !mv.Main {
 		rep.Remote = orStr(mv.Remote, "origin")
@@ -557,7 +567,10 @@ func (r *Runner) jobCheckout(ctx context.Context, j *TaskJob) (checkout, wt stri
 // objects are open (see makeBundle).
 func (r *Runner) fetchTask(ctx context.Context, checkout, wt string, j *TaskJob) (string, error) {
 	ref := "refs/agora/" + safeName(short(j.Task.ID), "task")
-	objects := filepath.Join(checkout, ".git", "objects")
+	objects, err := gitstatus.Objects(checkout)
+	if err != nil {
+		return "", err
+	}
 	if r.Outer == "" {
 		if err := gitstatus.OwnObjects(wt, objects); err != nil {
 			return "", err
@@ -587,7 +600,7 @@ func (r *Runner) fetchTask(ctx context.Context, checkout, wt string, j *TaskJob)
 	case err != nil:
 		return "", err
 	default:
-		if _, err := r.readBundle(ctx, checkout, out, j.Branch, ref); err != nil {
+		if _, err := r.readBundle(ctx, checkout, out, j.Branch, ref, base); err != nil {
 			return "", err
 		}
 	}
@@ -605,16 +618,18 @@ func (r *Runner) scratchTree(ctx context.Context, checkout string, j *TaskJob, k
 	_, _ = r.gitRun(ctx, checkout, "worktree", "remove", "--force", dir)
 	_ = os.RemoveAll(dir)
 	_, _ = r.gitRun(ctx, checkout, "worktree", "prune")
-	if _, err := r.gitRun(ctx, checkout, "worktree", "add", "--quiet", "--detach", dir, commit); err != nil {
-		return "", nil, err
-	}
-	return dir, func() {
+	remove = func() {
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
 		_, _ = r.gitRun(rctx, checkout, "worktree", "remove", "--force", dir)
 		_ = os.RemoveAll(dir)
 		_, _ = r.gitRun(rctx, checkout, "worktree", "prune")
-	}, nil
+	}
+	if _, err := r.gitRun(ctx, checkout, "worktree", "add", "--quiet", "--detach", dir, commit); err != nil {
+		remove() // git, when it was stopped, leaves what it had written
+		return "", nil, err
+	}
+	return dir, remove, nil
 }
 
 func (r *Runner) buildJob(ctx context.Context, j *TaskJob) JobResult {

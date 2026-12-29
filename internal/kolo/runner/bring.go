@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,8 +31,8 @@ const (
 	bundleTime = 5 * time.Minute
 	// What a commit may have more than the owner's own: a small file can hold
 	// commits that take any amount of space once they are checked out.
-	growBytes = 4 << 30
-	growFiles = 200_000
+	growBytes   = 4 << 30
+	growEntries = 200_000 // files and folders
 )
 
 // makeBundle has git write the commits of branch that aren't in have, commits
@@ -71,7 +70,8 @@ func makeBundle(ctx context.Context, outer, home, clone, branch, out string, hav
 		"GIT_TERMINAL_PROMPT=0", "GIT_NO_LAZY_FETCH=1", "LC_ALL=C"}
 	said := capped{max: 1 << 20}
 	cmd.Stdout, cmd.Stderr = &said, &said
-	if err := runGroup(cmd); err != nil {
+	inGroup(cmd)
+	if err := cmd.Run(); err != nil {
 		b := said.Bytes()
 		if bytes.Contains(b, []byte("empty bundle")) {
 			return errNoCommits
@@ -86,12 +86,13 @@ var errNoCommits = errors.New("no new commits")
 var objectID = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 
 // readBundle reads branch from the file "commits" in out into checkout, which
-// the owner named, as ref, and returns its commit. The file is an agent's: it is
-// copied out of its reach and its head is checked. A repository made for it takes
-// the commits first, so that nothing of a refused file, or of a git that was
-// stopped, stays in the checkout. Only then does the checkout take them. git
-// checks every object both times. Nothing else in the checkout changes.
-func (r *Runner) readBundle(ctx context.Context, checkout, out, branch, ref string) (commit string, err error) {
+// the owner named, as ref, and returns its commit. base is the owner's commit
+// that the branch builds on, "" for the checkout's HEAD. The file is an agent's:
+// it is copied out of its reach and its head is checked. A repository made for it
+// takes the commits first, and only if they pass there does the checkout take the
+// branch, from that repository, so that nothing else in the file comes along. git
+// checks every object. Nothing else in the checkout changes.
+func (r *Runner) readBundle(ctx context.Context, checkout, out, branch, ref, base string) (commit string, err error) {
 	if !gitstatus.ValidBranch(branch) {
 		return "", fmt.Errorf("%.80q isn't a branch name", branch)
 	}
@@ -132,16 +133,25 @@ func (r *Runner) readBundle(ctx context.Context, checkout, out, branch, ref stri
 	if err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(ctx, bundleTime)
-	defer cancel()
 	pin, err := gitstatus.Pin(checkout)
 	if err != nil {
 		return "", err
 	}
-	if err := tryBundle(ctx, checkout, filepath.Join(mine, "try"), file, branch, commit, before, pin); err != nil {
+	try := filepath.Join(mine, "try")
+	first, cancel := context.WithTimeout(ctx, bundleTime)
+	defer cancel()
+	if err := tryBundle(first, checkout, try, file, branch, commit, base, before, pin); err != nil {
 		return "", err
 	}
-	if err := bringGit(ctx, checkout, pin, nil, nil, fetchBundle(file, branch, ref)...); err != nil {
+	from, name := try, "refs/new"
+	if partial(first, checkout, pin) {
+		// try lacks what the checkout lacks, so git can't read a branch from it.
+		from, name = file, "refs/heads/"+branch
+	}
+	// More time than the first took: a git stopped here leaves a part of a file.
+	second, cancel2 := context.WithTimeout(ctx, 2*bundleTime)
+	defer cancel2()
+	if err := bringGit(second, checkout, pin, nil, nil, fetchChecked(from, name, ref)...); err != nil {
 		return "", err
 	}
 	got, err := r.gitRun(ctx, checkout, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
@@ -151,30 +161,48 @@ func (r *Runner) readBundle(ctx context.Context, checkout, out, branch, ref stri
 	return commit, nil
 }
 
-func fetchBundle(file, branch, ref string) []string {
+// partial says whether the checkout leaves out objects (git clone --filter).
+func partial(ctx context.Context, checkout string, pin []string) bool {
+	return bringGit(ctx, checkout, pin, nil, nil, "config", "--get-regexp", `^(extensions\.partialclone|remote\..*\.promisor)$`) == nil
+}
+
+func fetchChecked(from, name, ref string) []string {
 	return []string{"-c", "fetch.fsckObjects=true", "-c", "transfer.fsckObjects=true", "-c", "fetch.writeCommitGraph=false", "-c", "fetch.unpackLimit=1", "-c", "transfer.unpackLimit=1", "-c", "gc.auto=0", "-c", "maintenance.auto=false",
 		"-c", "pack.threads=2", "-c", "core.bigFileThreshold=8m", "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-maintenance", "--no-prune",
-		file, "+refs/heads/" + branch + ":" + ref}
+		from, "+" + name + ":" + ref}
 }
 
 // tryBundle takes the commits in file into try, a new repository that borrows
-// the checkout's objects, and checks how much each of them would check out.
-func tryBundle(ctx context.Context, checkout, try, file, branch, commit string, before, pin []string) error {
-	ask := func(args ...string) (string, error) {
-		out := capped{max: 1 << 20}
-		err := bringGit(ctx, checkout, pin, nil, &out, args...)
+// the checkout's objects, and checks how much each of them would check out. Only
+// the owner's commits say how much is usual and which commits are new: what the
+// file says about itself is the agent's word.
+func tryBundle(ctx context.Context, checkout, try, file, branch, commit, base string, before, pin []string) error {
+	ask := func(dir string, env []string, in string, args ...string) (string, error) {
+		out := capped{max: 16 << 20}
+		err := bringGit(ctx, dir, env, strings.NewReader(in), &out, args...)
 		return strings.TrimSpace(out.String()), err
 	}
-	format, err := ask("rev-parse", "--show-object-format")
+	format, err := ask(checkout, pin, "", "rev-parse", "--show-object-format")
 	if err != nil {
 		return err
 	}
-	common := ""
-	for _, v := range pin {
-		if d, ok := strings.CutPrefix(v, "GIT_COMMON_DIR="); ok {
-			common = d
+	head, _ := ask(checkout, pin, "", "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+	if base == "" {
+		base = head
+	}
+	var own []string // the owner's commits
+	for _, c := range []string{base, head} {
+		if objectID.MatchString(c) {
+			own = append(own, c)
 		}
 	}
+	if len(before) > 0 {
+		strange, err := ask(checkout, pin, strings.Join(before, "\n")+"\n^"+strings.Join(own, "\n^")+"\n", "rev-list", "--max-count=1", "--stdin")
+		if err != nil || strange != "" || len(own) == 0 {
+			return errors.New("the commits build on others that the checkout doesn't have")
+		}
+	}
+	common := gitstatus.CommonDir(pin)
 	if common == "" || strings.ContainsAny(common, "\n") || common[0] == '"' {
 		return fmt.Errorf("%q can't be shared with another repository", common)
 	}
@@ -193,109 +221,54 @@ func tryBundle(ctx context.Context, checkout, try, file, branch, commit string, 
 			return err
 		}
 	}
-	env := []string{"GIT_DIR=" + try, "GIT_NO_LAZY_FETCH=1"}
-	var refs strings.Builder
-	for i, c := range before {
-		fmt.Fprintf(&refs, "create refs/before/%d %s\n", i, c)
+	env := []string{"GIT_DIR=" + try, "GIT_NO_LAZY_FETCH=1", "GIT_NO_REPLACE_OBJECTS=1"}
+	for i, c := range own {
+		if err := bringGit(ctx, try, env, nil, nil, "update-ref", "refs/own/"+strconv.Itoa(i), c); err != nil {
+			return err
+		}
 	}
-	if err := bringGit(ctx, try, env, strings.NewReader(refs.String()), nil, "update-ref", "--stdin"); err != nil {
-		return fmt.Errorf("the commits build on others that the checkout doesn't have: %w", err)
-	}
-	if err := bringGit(ctx, try, env, nil, nil, fetchBundle(file, branch, "refs/new")...); err != nil {
+	if err := bringGit(ctx, try, env, nil, nil, fetchChecked(file, "refs/heads/"+branch, "refs/new")...); err != nil {
 		return err
 	}
-	// The owner's own commits say how much is usual.
-	own := before[:min(len(before), 4)]
-	if h, err := ask("rev-parse", "--verify", "--quiet", "HEAD^{commit}"); err == nil {
-		own = append([]string{h}, own...)
+	if kind, err := ask(try, env, "", "cat-file", "-t", commit); err != nil || kind != "commit" {
+		return fmt.Errorf("the branch is a %q, not a commit", kind)
 	}
-	limit, sizes := treeSize{files: growFiles, bytes: growBytes}, true
+	sizes, err := newTreeSizes(ctx, try, env, len(commit)/2)
+	if err != nil {
+		return err
+	}
+	defer sizes.close()
+	limit := treeSize{growEntries, growBytes}
 	for _, c := range own {
-		var n treeSize
-		if err := bringGit(ctx, try, env, nil, &n, lsTree(c, sizes)...); err != nil && sizes {
-			// A checkout can leave out large files (git clone --filter).
-			sizes, n = false, treeSize{}
-			err = bringGit(ctx, try, env, nil, &n, lsTree(c, sizes)...)
-			if err != nil {
-				return err
-			}
-		} else if err != nil {
+		n, err := sizes.of(c+"^{tree}", 0)
+		if err != nil {
 			return err
 		}
-		limit.files, limit.bytes = max(limit.files, n.files+growFiles), max(limit.bytes, n.bytes+growBytes)
+		limit.entries, limit.bytes = max(limit.entries, n.entries+growEntries), max(limit.bytes, n.bytes+growBytes)
 	}
-	trees := capped{max: 16 << 20}
-	if err := bringGit(ctx, try, env, nil, &trees, "log", "--format=%T", commit, "--not", "--glob=refs/before/*"); err != nil {
+	news, err := ask(try, env, "", "rev-list", commit, "--not", "--glob=refs/own/*")
+	if err != nil {
 		return err
 	}
-	seen := map[string]bool{}
-	for _, t := range strings.Fields(trees.String()) {
-		if seen[t] {
-			continue
-		}
-		seen[t] = true
-		n := treeSize{max: &limit}
-		if err := bringGit(ctx, try, env, nil, &n, lsTree(t, sizes)...); n.over {
-			return fmt.Errorf("a commit has far more in it than the checkout: over %d files or %d MB", limit.files, limit.bytes>>20)
-		} else if err != nil {
+	for _, c := range strings.Fields(news) {
+		n, err := sizes.of(c+"^{tree}", 0)
+		if err != nil {
 			return err
+		}
+		if n.entries > limit.entries || n.bytes > limit.bytes {
+			return fmt.Errorf("the commit %s has far more in it than the checkout: over %d files and folders or %d MB", c, limit.entries, limit.bytes>>20)
 		}
 	}
 	return nil
 }
 
-func lsTree(id string, sizes bool) []string {
-	if sizes {
-		return []string{"ls-tree", "-r", "-l", "-z", id}
-	}
-	return []string{"ls-tree", "-r", "-z", id}
-}
-
-// treeSize counts what git ls-tree -r -z lists, with -l its bytes too, and stops
-// git at max.
-type treeSize struct {
-	files, bytes int64
-	max          *treeSize
-	over         bool
-	head         []byte // the start of an entry, before the name
-	name         bool
-}
-
-func (n *treeSize) Write(p []byte) (int, error) {
-	for _, c := range p {
-		switch {
-		case c == 0:
-			n.files++
-			if f := strings.Fields(string(n.head)); len(f) == 4 {
-				size, _ := strconv.ParseInt(f[3], 10, 64)
-				if n.bytes += size; n.bytes < 0 {
-					n.bytes = math.MaxInt64 / 2
-				}
-			}
-			n.head, n.name = n.head[:0], false
-			if n.max != nil && (n.files > n.max.files || n.bytes > n.max.bytes) {
-				n.over = true
-				return 0, errors.New("too much")
-			}
-		case n.name:
-		case c == '\t':
-			n.name = true
-		case len(n.head) < 256:
-			n.head = append(n.head, c)
-		}
-	}
-	return len(p), nil
-}
-
 // bringGit runs git, outside the sandbox, on what came from an agent: with less
 // memory for one object, and stopped with all that it started.
 func bringGit(ctx context.Context, dir string, env []string, in io.Reader, out io.Writer, args ...string) error {
-	cmd := exec.CommandContext(ctx, "git", append(ownGit(), args...)...)
-	cmd.Dir, cmd.Stdin, cmd.Stdout = dir, in, out
-	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "GIT_ALLOC_LIMIT=512m"), env...)
+	cmd := bringCmd(ctx, dir, env, args...)
 	said := capped{max: 1 << 20}
-	cmd.Stderr = &said
-	if err := runGroup(cmd); err != nil {
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, &said
+	if err := cmd.Run(); err != nil {
 		for len(args) > 1 && args[0] == "-c" {
 			args = args[2:]
 		}
@@ -307,12 +280,19 @@ func bringGit(ctx context.Context, dir string, env []string, in io.Reader, out i
 	return nil
 }
 
-// runGroup runs cmd and, when its context ends, stops its children too.
-func runGroup(cmd *exec.Cmd) error {
+func bringCmd(ctx context.Context, dir string, env []string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", append(ownGit(), args...)...)
+	cmd.Dir = dir
+	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C", "GIT_ALLOC_LIMIT=512m"), env...)
+	inGroup(cmd)
+	return cmd
+}
+
+// inGroup has the end of cmd's context stop its children too.
+func inGroup(cmd *exec.Cmd) {
 	setProcessGroup(cmd)
 	cmd.Cancel = func() error { return killGroup(cmd, syscall.SIGKILL) }
 	cmd.WaitDelay = 5 * time.Second
-	return cmd.Run()
 }
 
 // bundleHead checks the head of the bundle in file: one branch, ref, and

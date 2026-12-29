@@ -27,6 +27,7 @@ import (
 
 	"github.com/Kolonnade/Karyatid/runtime"
 
+	"github.com/Kolonnade/Agora/internal/gitstatus"
 	"github.com/Kolonnade/Agora/internal/kolo/client"
 	"github.com/Kolonnade/Agora/internal/kolo/taskfiles"
 	"github.com/Kolonnade/Karyatid/authretry"
@@ -2512,7 +2513,9 @@ func (r *Runner) runJail(run *Run, rt string, ws *Workspace, stateDir, codexHome
 	if run.worktree != "" {
 		// The worktree shares the checkout's objects (alternates).
 		if checkout := r.OwnerCheckout(run.Agent.Handle, run.Pipeline.Repo.Remote); checkout != "" {
-			j.RO = append(j.RO, filepath.Join(checkout, ".git", "objects"))
+			if objects, err := gitstatus.Objects(checkout); err == nil {
+				j.RO = append(j.RO, objects)
+			}
 		}
 	}
 	return j

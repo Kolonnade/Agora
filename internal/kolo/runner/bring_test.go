@@ -77,7 +77,7 @@ func TestBringCommits(t *testing.T) {
 		t.Fatal(err)
 	}
 	ref := "refs/remotes/agents/elliot/fix"
-	commit, err := b.r.readBundle(ctx, b.own, out, "agent/elliot/fix", ref)
+	commit, err := b.r.readBundle(ctx, b.own, out, "agent/elliot/fix", ref, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,13 +199,13 @@ func TestReadBundleRefuses(t *testing.T) {
 		n++
 		b.own = fmt.Sprint(b.tmp, "/own", n)
 		gitT(t, b.tmp, "clone", "-q", "--no-hardlinks", first, b.own)
-		before := b.state(t)
-		if ref, err := b.r.readBundle(ctx, b.own, out, branch, "refs/remotes/agents/elliot/fix"); err == nil {
+		before := b.state(t) + objectFiles(t, b.own)
+		if ref, err := b.r.readBundle(ctx, b.own, out, branch, "refs/remotes/agents/elliot/fix", ""); err == nil {
 			t.Errorf("%s: took it as %s", name, ref)
 		} else {
 			t.Logf("%s: %.150v", name, err)
 		}
-		if s := b.state(t); s != before {
+		if s := b.state(t) + objectFiles(t, b.own); s != before {
 			t.Errorf("%s: the checkout changed:\n%s\nbefore\n%s", name, s, before)
 		}
 		// The same branch again, without the objects: none may be there now.
@@ -213,7 +213,7 @@ func TestReadBundleRefuses(t *testing.T) {
 			c, _ := os.ReadFile(out + "/commits")
 			again := b.out(t)
 			os.WriteFile(again+"/commits", c[:strings.Index(string(c), "\n\n")+2], 0o600)
-			if ref, err := b.r.readBundle(ctx, b.own, again, branch, "refs/remotes/agents/elliot/fix"); err == nil {
+			if ref, err := b.r.readBundle(ctx, b.own, again, branch, "refs/remotes/agents/elliot/fix", ""); err == nil {
 				t.Errorf("%s: the second time it was taken as %s", name, ref)
 			}
 		}
@@ -242,7 +242,7 @@ func TestBringLargeFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	fi, _ := os.Stat(out + "/commits")
-	if _, err := b.r.readBundle(context.Background(), b.own, out, "agent/elliot/fix", "refs/remotes/agents/elliot/fix"); err != nil {
+	if _, err := b.r.readBundle(context.Background(), b.own, out, "agent/elliot/fix", "refs/remotes/agents/elliot/fix", ""); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("300 MB came over in %d KB", fi.Size()>>10)
@@ -310,7 +310,7 @@ func TestReadBundleRefusesBombs(t *testing.T) {
 			}
 			before := b.state(t) + objectFiles(t, b.own)
 			start := time.Now()
-			if _, err := b.r.readBundle(context.Background(), b.own, out, branch, "refs/remotes/agents/elliot/fix"); err == nil || !strings.Contains(err.Error(), "far more") {
+			if _, err := b.r.readBundle(context.Background(), b.own, out, branch, "refs/remotes/agents/elliot/fix", ""); err == nil || !strings.Contains(err.Error(), "far more") {
 				t.Errorf("%v", err)
 			}
 			t.Logf("%d KB, refused after %s", fi.Size()>>10, time.Since(start).Round(time.Millisecond))
@@ -358,7 +358,7 @@ func TestBringStops(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	start := time.Now()
-	if _, err := b.r.readBundle(ctx, b.own, out, branch, "refs/remotes/agents/elliot/fix"); err == nil {
+	if _, err := b.r.readBundle(ctx, b.own, out, branch, "refs/remotes/agents/elliot/fix", ""); err == nil {
 		t.Error("it was taken")
 	}
 	if d := time.Since(start); d > 20*time.Second {
@@ -398,7 +398,7 @@ func TestBringIntoOtherCheckouts(t *testing.T) {
 		if err := makeBundle(context.Background(), b.outer, b.r.Home, b.clone, branch, out, []string{head}, nil); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := b.r.readBundle(context.Background(), dir, out, branch, "refs/remotes/agents/elliot/fix"); err != nil {
+		if _, err := b.r.readBundle(context.Background(), dir, out, branch, "refs/remotes/agents/elliot/fix", head); err != nil {
 			t.Errorf("%s: %v", filepath.Base(dir), err)
 		}
 	}
