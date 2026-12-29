@@ -1094,7 +1094,7 @@ func (d *doctorRun) checkCheckout(dir, remote, branch string) {
 	if !gitstatus.ValidBranch(branch) {
 		branch = "main"
 	}
-	s := gitstatus.Collect(context.Background(), dir, gitstatus.Options{Remote: remote, DefaultBranch: branch, Commits: 1})
+	s := runner.CollectGitHere(context.Background(), dir, gitstatus.Options{Remote: remote, DefaultBranch: branch, Commits: 1})
 	if s.Unavailable != "" {
 		d.add("checkout", dir, statusWarn, "git status unavailable: "+s.Unavailable, "", false)
 		return

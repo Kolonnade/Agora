@@ -136,6 +136,70 @@ func whole(gd, common string) error {
 	return nil
 }
 
+// OwnObjects checks that the clone in dir, an agent's, is whole and has its
+// objects in its own folder or in shared, and nowhere else.
+func OwnObjects(dir, shared string) error {
+	env, err := Pin(dir)
+	if err != nil {
+		return err
+	}
+	common := strings.TrimPrefix(env[1], "GIT_COMMON_DIR=")
+	if b, err := readFile(filepath.Join(common, "commondir")); !errors.Is(err, fs.ErrNotExist) && (err != nil || strings.TrimSpace(string(b)) != "./") {
+		return fmt.Errorf("%s has its repository elsewhere", dir)
+	}
+	return ownObjects(common, shared)
+}
+
+func ownObjects(common, shared string) error {
+	b, err := readFile(filepath.Join(common, "objects", "info", "alternates"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if len(b) >= 64<<10 { // readFile's limit: there may be more
+		return fmt.Errorf("%s has too long a list of other objects", common)
+	}
+	real, _ := filepath.EvalSymlinks(shared)
+	for _, l := range strings.Split(string(b), "\n") {
+		if l == "" {
+			continue
+		}
+		if p, err := filepath.EvalSymlinks(l); shared == "" || real == "" || err != nil || !filepath.IsAbs(l) || p != real {
+			return fmt.Errorf("%s takes objects from another repository", common)
+		}
+	}
+	return nil
+}
+
+// onlyOwn checks that the repository env names has its objects and its refs in
+// itself: settings and files an agent can write may lead git to another's.
+func onlyOwn(ctx context.Context, bin, dir string, env []string) error {
+	common := ""
+	for _, e := range env {
+		if d, ok := strings.CutPrefix(e, "GIT_COMMON_DIR="); ok {
+			common = d
+		}
+	}
+	if err := ownObjects(common, ""); err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, bin, "config", "--includes", "--get-all", "extensions.refstorage")
+	cmd.Dir, cmd.Env = dir, env
+	out, err := cmd.Output()
+	var ee *exec.ExitError
+	if err != nil && !(errors.As(err, &ee) && ee.ExitCode() == 1) { // 1: not set
+		return err
+	}
+	for _, v := range strings.Fields(string(out)) {
+		if v != "files" && v != "reftable" {
+			return fmt.Errorf("%s keeps its refs elsewhere", dir)
+		}
+	}
+	return nil
+}
+
 // DefaultBranch is the branch origin/HEAD names in the checkout in dir, "" if
 // that isn't known. No git runs.
 func DefaultBranch(dir string) string {

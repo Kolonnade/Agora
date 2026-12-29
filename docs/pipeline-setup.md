@@ -134,5 +134,5 @@ If something stalls, the thread says why:
 
 - **"No runner can take it"**: no runner of yours that takes pipeline jobs is online. Start it, or do step 5.
 - **"not approved"**: `.agora/config.json` or the script changed since you approved it, or the runner uses a different checkout. Run `kolo broker allow` in the checkout and check with `kolo broker list`.
-- **"has no checkout of …"**: the runner can't find your checkout. Set `--repo-path` as in step 3.
+- **"no checkout of … is set"** or **"has no checkout of …"**: the runner doesn't know your checkout. Set `--repo-path` as in step 3.
 - **A build that fails only in the pipeline**: something the sandbox refuses (step 1). The build output in the task's thread shows the error.

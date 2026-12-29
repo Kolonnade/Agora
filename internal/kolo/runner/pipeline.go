@@ -163,7 +163,9 @@ func (r *Runner) gitEnv(ctx context.Context, dir string, env []string, args ...s
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	full := append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "commit.gpgsign=false",
-		"-c", "tag.gpgsign=false", "-c", "safe.bareRepository=explicit", "-c", "protocol.file.allow=always", "-c", "advice.detachedHead=false"}, args...)
+		"-c", "tag.gpgsign=false", "-c", "safe.bareRepository=explicit", "-c", "protocol.file.allow=always", "-c", "advice.detachedHead=false",
+		// Git runs a process in a submodule, with the settings of its own.
+		"-c", "submodule.recurse=false", "-c", "push.recurseSubmodules=no", "-c", "diff.submodule=short", "-c", "status.submoduleSummary=false"}, args...)
 	cmd := exec.CommandContext(cctx, "git", full...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_EDITOR=true", "GIT_SEQUENCE_EDITOR=true", "LC_ALL=C")
@@ -350,7 +352,7 @@ func (r *Runner) fetchMoved(ctx context.Context, checkout, remote, branch, taskI
 	ref := "refs/agora/" + safeName(short(taskID), "task")
 	var first error
 	for _, src := range []string{"refs/heads/" + branch, ref} {
-		if _, err := r.gitRun(ctx, checkout, "fetch", "--quiet", "--no-tags", "--force", remote, "+"+src+":"+ref); err != nil {
+		if _, err := r.gitRun(ctx, checkout, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--force", remote, "+"+src+":"+ref); err != nil {
 			if first == nil {
 				first = err
 			}
@@ -523,12 +525,45 @@ func (r *Runner) jobCheckout(ctx context.Context, j *TaskJob) (checkout, wt stri
 }
 
 // fetchTask fetches the task branch from its worktree into the checkout as
-// refs/agora/<task> and returns its commit. Fetching runs upload-pack in
-// the worktree, which honours none of the worktree's hooks.
+// refs/agora/<task> and returns its commit. The coder can write the
+// worktree's .git, and lead git to another repository of the owner's: git
+// reads it in the outer sandbox, where only the worktree and the checkout's
+// objects are open (see makeBundle).
 func (r *Runner) fetchTask(ctx context.Context, checkout, wt string, j *TaskJob) (string, error) {
 	ref := "refs/agora/" + safeName(short(j.Task.ID), "task")
-	if _, err := r.gitRun(ctx, checkout, "fetch", "--quiet", "--no-tags", "--force", wt, "refs/heads/"+j.Branch+":"+ref); err != nil {
+	objects := filepath.Join(checkout, ".git", "objects")
+	if r.Outer == "" {
+		if err := gitstatus.OwnObjects(wt, objects); err != nil {
+			return "", err
+		}
+		if _, err := r.gitRun(ctx, checkout, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--force", wt, "refs/heads/"+j.Branch+":"+ref); err != nil {
+			return "", err
+		}
+		return r.gitRun(ctx, checkout, "rev-parse", "--verify", ref+"^{commit}")
+	}
+	if !gitstatus.ValidBranch(j.Branch) {
+		return "", fmt.Errorf("%.80q isn't a branch name", j.Branch)
+	}
+	base, err := r.gitRun(ctx, checkout, "rev-parse", "--verify", "refs/heads/"+orStr(j.Base, "main")+"^{commit}")
+	if err != nil {
 		return "", err
+	}
+	out, err := os.MkdirTemp(r.Dir, ".task-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(out)
+	switch err := makeBundle(ctx, r.Outer, r.Home, wt, j.Branch, out, []string{base}, []string{objects}); {
+	case errors.Is(err, errNoCommits):
+		if _, err := r.gitRun(ctx, checkout, "update-ref", ref, base); err != nil {
+			return "", err
+		}
+	case err != nil:
+		return "", err
+	default:
+		if _, err := r.readBundle(ctx, checkout, out, j.Branch, ref); err != nil {
+			return "", err
+		}
 	}
 	return r.gitRun(ctx, checkout, "rev-parse", "--verify", ref+"^{commit}")
 }
@@ -724,9 +759,10 @@ func (r *Runner) resolveIssue(ctx context.Context, dir string, j *TaskJob, code 
 	return r.gitRun(ctx, dir, "rev-parse", "HEAD")
 }
 
-// advanceMain fast-forwards base from old to head: in the worktree that
-// has base checked out (when it is clean), so its files follow, or by
-// moving the ref when none has. It never overwrites someone's changes.
+// advanceMain fast-forwards base from old to head: in the checkout when it has
+// base checked out and is clean, so its files follow, or by moving the ref when
+// nobody has. It never overwrites someone's changes, and never runs git in
+// another worktree that has base: an agent can add one (1.2.3).
 func (r *Runner) advanceMain(ctx context.Context, checkout, base, old, head string) error {
 	list, err := r.gitRun(ctx, checkout, "worktree", "list", "--porcelain")
 	if err != nil {
@@ -739,14 +775,19 @@ func (r *Runner) advanceMain(ctx context.Context, checkout, base, old, head stri
 		case strings.HasPrefix(l, "worktree "):
 			cur = strings.TrimPrefix(l, "worktree ")
 		case l == "branch refs/heads/"+base:
-			where = cur
+			if where == "" || realPath(cur) == realPath(checkout) {
+				where = cur
+			}
 		}
+	}
+	if where != "" && realPath(where) != realPath(checkout) {
+		return fmt.Errorf("%s is checked out in %s, a worktree and not your checkout %s; remove it or switch it to another branch, then set the task back to approved", base, where, checkout)
 	}
 	if where == "" {
 		_, err := r.gitRun(ctx, checkout, "update-ref", "refs/heads/"+base, head, old)
 		return err
 	}
-	if st, err := r.gitRun(ctx, where, "status", "--porcelain", "--untracked-files=no"); err != nil {
+	if st, err := r.gitRun(ctx, where, "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all"); err != nil {
 		return err
 	} else if st != "" {
 		return fmt.Errorf("%s is checked out in %s with uncommitted changes; commit or stash them, then set the task back to approved", base, where)
@@ -948,7 +989,7 @@ func (r *Runner) chatWorktree(ctx context.Context, run *Run, checkout, work stri
 	// origin/<branch> the checkout already has.
 	if fetchForWorktree {
 		fctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		if _, err := r.gitRun(fctx, checkout, "fetch", "--quiet", "--no-tags", "origin", branch); err != nil {
+		if _, err := r.gitRun(fctx, checkout, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "origin", branch); err != nil {
 			r.noteOnce("fetch "+checkout, "run %s: fetching %s in %s: %v", short(run.ID), branch, checkout, err)
 		}
 		cancel()

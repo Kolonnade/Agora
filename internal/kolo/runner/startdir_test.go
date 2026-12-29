@@ -194,11 +194,11 @@ func TestOwnerCheckouts(t *testing.T) {
 		os.MkdirAll(filepath.Join(tmp, d), 0o700)
 	}
 	r := &Runner{Home: tmp, RepoPaths: map[string]string{"x": filepath.Join(ws, "b"), "y": outside},
-		RepoPathsFor: map[string]map[string]string{"elliot": {"z": "~/ws/c"}, "other": {"z": filepath.Join(ws, "nope")}}}
+		RepoPathsFor: map[string]map[string]string{"elliot": {"z": "~/ws/c"}, "other": {"z": filepath.Join(ws, "d")}}}
 	run := sampleRun()
 	run.Agent.Handle, run.repoDir = "elliot", filepath.Join(ws, "a")
 	got := r.ownerCheckouts(run, &Workspace{Dir: ws, Shared: true})
-	want := []string{filepath.Join(ws, "a"), filepath.Join(ws, "b"), filepath.Join(ws, "c")}
+	want := []string{filepath.Join(ws, "a"), filepath.Join(ws, "b"), filepath.Join(ws, "c"), filepath.Join(ws, "d")}
 	if !slices.Equal(got, want) {
 		t.Errorf("checkouts %q, want %q", got, want)
 	}

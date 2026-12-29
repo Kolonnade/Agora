@@ -80,7 +80,7 @@ func (w *Watcher) Run(ctx context.Context) error {
 // Pass is one pass: it reports whether it synced, and what the sync did.
 func (w *Watcher) Pass(ctx context.Context) (bool, Report, error) {
 	if w.Fetch {
-		if _, err := Git(ctx, w.Syncer.Repo, "fetch", "--quiet", "--no-tags", "origin"); err != nil {
+		if _, err := Git(ctx, w.Syncer.Repo, "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "origin"); err != nil {
 			// The last fetched state is still worth syncing.
 			w.logf("issue sync (team %s): %v", w.Syncer.Team, err)
 		}

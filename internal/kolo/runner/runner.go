@@ -2498,8 +2498,8 @@ func (r *Runner) runJail(run *Run, rt string, ws *Workspace, stateDir, codexHome
 }
 
 // ownerCheckouts are the owner's checkouts a run must not change (0116):
-// the agent's checkout of the room's repository, and the --repo-path and
-// --repo-path-for checkouts, those of them inside a shared workspace. One
+// the agent's checkout of the room's repository, and the --repo-path and every
+// agent's --repo-path-for checkouts, those of them inside a shared workspace. One
 // outside it is not writable to the run anyway, and left alone.
 func (r *Runner) ownerCheckouts(run *Run, ws *Workspace) []string {
 	if !ws.Shared {
@@ -2509,8 +2509,10 @@ func (r *Runner) ownerCheckouts(run *Run, ws *Workspace) []string {
 	for _, d := range r.RepoPaths {
 		cands = append(cands, d)
 	}
-	for _, d := range r.RepoPathsFor[run.Agent.Handle] {
-		cands = append(cands, d)
+	for _, m := range r.RepoPathsFor { // other agents' too
+		for _, d := range m {
+			cands = append(cands, d)
+		}
 	}
 	root := realPath(ws.Dir)
 	if root == "" {

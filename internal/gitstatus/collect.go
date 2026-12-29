@@ -110,6 +110,11 @@ func Collect(ctx context.Context, dir string, o Options) Summary {
 	if err != nil {
 		return fail(err)
 	}
+	if o.Wrap == nil { // no sandbox that keeps git in the repository
+		if err := onlyOwn(ctx, o.Git, dir, env); err != nil {
+			return fail(err)
+		}
+	}
 	out, err := git(ctx, o.Wrap, o.Git, dir, env, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal", "--ignore-submodules=all")
 	if err != nil {
 		return fail(err)

@@ -238,6 +238,16 @@ func (g *vmGate) Bind(lease context.Context, run *Run, ws *Workspace) {
 			v.roots = append(v.roots, real)
 		}
 	}
+	if ws != nil {
+		// The list is about the workspace; the other folders get it too.
+		for _, p := range ws.Deny {
+			if rel, ok := strings.CutPrefix(p, strings.TrimSuffix(ws.Dir, "/")+"/"); ok && strings.HasPrefix(rel, "**/") {
+				for _, d := range v.roots {
+					v.deny = append(v.deny, confine.NewGlobs([]string{strings.TrimSuffix(d, "/") + "/" + rel})...)
+				}
+			}
+		}
+	}
 	v.ctx, v.cancel = context.WithCancel(g.ctx)
 	if lease != nil {
 		stop := context.AfterFunc(lease, v.cancel)

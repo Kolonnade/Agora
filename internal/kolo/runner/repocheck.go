@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -98,15 +99,24 @@ func (r *Runner) reposAfter(run *Run, out *Output) {
 
 // CollectGit is gitstatus.Collect for a checkout an agent may have written to,
 // for a summary that goes to a room: git runs in the outer sandbox and can read
-// nothing but the checkout and its repository, wherever links in them lead.
+// nothing but the checkout and its repository, wherever links in them lead, and
+// a copy of the owner's settings that a status needs (see statusSettings).
 func CollectGit(ctx context.Context, outer, home, dir string, o gitstatus.Options) gitstatus.Summary {
 	if outer != "" {
+		settings, err := settingsFolder()
+		if err != nil {
+			return gitstatus.Summary{Remote: o.Remote, Unavailable: "status unavailable: no folder for the settings", AheadOfDefault: -1, BehindDefault: -1}
+		}
+		defer os.RemoveAll(settings)
+		var once sync.Once
+		var bad error
 		o.Wrap = func(cmd *exec.Cmd) (*exec.Cmd, error) {
-			ro := append([]string{dir}, gitConfigFiles(ctx, home)...)
-			for _, e := range cmd.Env {
-				if d, ok := strings.CutPrefix(e, "GIT_COMMON_DIR="); ok {
-					ro = append(ro, d)
-				}
+			if once.Do(func() { bad = statusSettings(ctx, home, settings, cmd.Env) }); bad != nil {
+				return nil, bad
+			}
+			ro := []string{dir, settings}
+			if d := lastEnv(cmd.Env, "GIT_COMMON_DIR"); d != "" {
+				ro = append(ro, d)
 			}
 			j := NewJail(confine.Jail{Home: home, RO: ro, ProxyPort: 9})
 			w, err := j.Wrap(outer, &confine.Command{Bin: cmd.Path, Args: cmd.Args[1:], Dir: cmd.Dir})
@@ -114,41 +124,118 @@ func CollectGit(ctx context.Context, outer, home, dir string, o gitstatus.Option
 				return nil, err
 			}
 			in := exec.CommandContext(ctx, w.Bin, w.Args...)
-			in.Dir, in.Env, in.WaitDelay = cmd.Dir, cmd.Env, cmd.WaitDelay
+			in.Dir, in.WaitDelay = cmd.Dir, cmd.WaitDelay
+			in.Env = append(slices.DeleteFunc(slices.Clone(cmd.Env), func(kv string) bool { return strings.HasPrefix(kv, "XDG_CONFIG_HOME=") }),
+				"HOME="+settings, "GIT_CONFIG_GLOBAL="+filepath.Join(settings, ".gitconfig"), "GIT_CONFIG_NOSYSTEM=1")
 			return in, nil
 		}
 	}
 	return gitstatus.Collect(ctx, dir, o)
 }
 
-// gitConfigFiles are the owner's own git settings and the files they name:
-// without the ignore file, a status would list what the owner hides.
-func gitConfigFiles(ctx context.Context, home string) []string {
-	files := []string{filepath.Join(home, ".gitconfig"), filepath.Join(home, ".config", "git")}
-	for _, scope := range []string{"--global", "--system"} {
-		cmd := exec.CommandContext(ctx, "git", "config", scope, "--includes", "--show-origin", "-z", "--list")
+// settingsFolder makes a folder where no agent can write, unlike the temporary
+// one.
+func settingsFolder() (string, error) {
+	base, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	base = filepath.Join(base, "kolo")
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		return "", err
+	}
+	if base, err = filepath.EvalSymlinks(base); err != nil {
+		return "", err
+	}
+	return os.MkdirTemp(base, "git-")
+}
+
+// statusSettings writes to dir/.gitconfig what a status needs of the owner's
+// global and system git settings, with copies of the ignore and attributes
+// files they name: without them it would list what the owner hides. environ
+// names the repository, which the conditions of includes ask about.
+func statusSettings(ctx context.Context, home, dir string, environ []string) error {
+	files := map[string]string{} // unset is not the same as empty
+	var set [][2]string
+	for _, scope := range []string{"--system", "--global"} {
+		cmd := exec.CommandContext(ctx, "git", "config", scope, "--includes", "-z", "--list")
 		cmd.Dir = "/" // no repository's settings
-		cmd.Env = append(os.Environ(), "HOME="+home, "GIT_DIR=/dev/null", "GIT_TERMINAL_PROMPT=0")
+		cmd.Env = append(os.Environ(), "HOME="+home, "GIT_DIR="+lastEnv(environ, "GIT_DIR"), "GIT_COMMON_DIR="+lastEnv(environ, "GIT_COMMON_DIR"), "GIT_TERMINAL_PROMPT=0")
 		out, err := cmd.Output()
 		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			continue // none
 		}
-		f := strings.Split(string(out), "\x00") // origin, then key and value
-		for i := 0; i+1 < len(f); i += 2 {
-			from := strings.TrimPrefix(f[i], "file:")
-			files = append(files, from)
-			k, v, _ := strings.Cut(f[i+1], "\n")
-			if k == "core.excludesfile" || k == "core.attributesfile" || k == "include.path" || strings.HasPrefix(k, "includeif.") && strings.HasSuffix(k, ".path") {
-				if v = confine.ExpandHome(v, home); !filepath.IsAbs(v) {
-					v = filepath.Join(filepath.Dir(from), v)
-				}
-				files = append(files, v)
+		for _, l := range strings.Split(string(out), "\x00") {
+			switch k, v, _ := strings.Cut(l, "\n"); k {
+			case "core.excludesfile", "core.attributesfile":
+				files[k] = v
+			case "core.autocrlf", "core.eol", "safe.directory":
+				set = append(set, [2]string{k, v})
 			}
 		}
 	}
-	files = slices.DeleteFunc(files, func(p string) bool { _, err := os.Stat(p); return !filepath.IsAbs(p) || err != nil })
-	slices.Sort(files)
-	return slices.Compact(files)
+	xdg := lastEnv(environ, "XDG_CONFIG_HOME")
+	if xdg == "" {
+		xdg = filepath.Join(home, ".config")
+	}
+	for k, name := range map[string]string{"core.excludesfile": "ignore", "core.attributesfile": "attributes"} {
+		from, ok := files[k]
+		if !ok {
+			from = filepath.Join(xdg, "git", name)
+		}
+		if from = confine.ExpandHome(from, home); !filepath.IsAbs(from) {
+			set = append(set, [2]string{k, from}) // empty, or in the checkout
+			continue
+		}
+		b, err := readRegularFile(from, 4<<20)
+		if errors.Is(err, os.ErrNotExist) {
+			b, err = nil, nil
+		}
+		if err != nil {
+			return fmt.Errorf("reading your git settings: %w", err)
+		}
+		to := filepath.Join(dir, name)
+		if err := os.WriteFile(to, b, 0o600); err != nil {
+			return err
+		}
+		set = append(set, [2]string{k, to})
+	}
+	for _, kv := range set {
+		cmd := exec.CommandContext(ctx, "git", "config", "--file", filepath.Join(dir, ".gitconfig"), "--add", kv[0], kv[1])
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("git config: %w: %.200s", err, out)
+		}
+	}
+	return nil
+}
+
+// readRegularFile reads a file of the owner's, also through links, up to limit
+// bytes.
+func readRegularFile(p string, limit int64) ([]byte, error) {
+	p, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.OpenRoot(filepath.Dir(p))
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	return readIn(dir, filepath.Base(p), limit)
+}
+
+// lastEnv is the value of name in environ that a program gets: the last.
+func lastEnv(environ []string, name string) string {
+	for _, kv := range slices.Backward(environ) {
+		if v, ok := strings.CutPrefix(kv, name+"="); ok {
+			return v
+		}
+	}
+	return ""
 }
 
 // CollectGitHere is CollectGit for a program that isn't a runner.
