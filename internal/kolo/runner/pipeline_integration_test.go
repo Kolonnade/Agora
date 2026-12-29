@@ -125,7 +125,7 @@ func TestPipelineEndToEnd(t *testing.T) {
 pwd > "$FAKE_CTRL/pwd"
 if [ -f "$FAKE_CTRL/step.sh" ]; then . "$FAKE_CTRL/step.sh" > "$FAKE_CTRL/step.out" 2>&1 || { echo step failed >&2; cat "$FAKE_CTRL/step.out" >&2; exit 1; }; fi
 echo '{"type":"result","is_error":false,"result":"Done.","session_id":"sess-1"}'`)
-	r := &Runner{Client: client.New(e.URL, rkey), Name: "mac", Hostname: "mac", Dir: dir, Home: home, Workspace: ws,
+	r := &Runner{Client: client.New(e.URL, rkey), Name: "mac", Hostname: "mac", Dir: dir, Home: home, Workspace: ws, RepoPaths: map[string]string{"github.com/acme/demo": filepath.Join(ws, "demo")},
 		Detector: &detect.Detector{Bins: map[string]string{cli.Claude: fake}, Only: []string{cli.Claude}, Home: home},
 		Environ:  []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "FAKE_CTRL=" + ctrl, "GIT_CONFIG_GLOBAL=/dev/null"},
 		ExtraEnv: []string{"FAKE_CTRL", "GIT_CONFIG_GLOBAL"}, Timeout: time.Minute, ClaimWait: 0,

@@ -99,7 +99,7 @@ func whole(gd, common string) error {
 	for _, d := range []struct {
 		dir   string
 		parts []string
-	}{{gd, []string{"HEAD", "index", "logs"}}, {common, []string{"config", "packed-refs", "objects", "refs", "logs", "config.worktree", "shallow"}}} {
+	}{{gd, []string{"HEAD", "index", "logs"}}, {common, []string{"config", "packed-refs", "objects", "refs", "logs", "config.worktree", "shallow", "worktrees"}}} {
 		for _, p := range d.parts {
 			root := filepath.Join(d.dir, p)
 			depth := strings.Count(root, "/")

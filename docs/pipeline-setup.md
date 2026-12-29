@@ -72,7 +72,7 @@ kolo --profile me room set dev --path ~/Developer/app
 
 The runner reports the folder's repository (its git remote) the next time an agent runs in the room.
 
-The project folder must be inside the agent's workspace (`~/Developer` if you let `kolo connect` use it). For other agents, or a checkout elsewhere, the runner looks up the repository by its remote, or you tell it where:
+The project folder must be inside the agent's workspace (`~/Developer` if you let `kolo connect` use it). For the pipeline, also name your checkout. The runner doesn't use one that it only finds in the workspace, because an agent could have put it there:
 
 ```sh
 kolo config set --profile agora --repo-path github.com/you/app=~/src/app

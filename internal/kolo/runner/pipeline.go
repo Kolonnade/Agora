@@ -146,8 +146,8 @@ func (r *Runner) WorktreePath(remote, taskID string) string {
 // signing prompts, no terminal prompts. identity adds a committer (and
 // author) when the repository has none configured.
 //
-// It trusts the repository's own config, which agents can't write: dir must be
-// the owner's checkout or a worktree the runner made and no agent has touched.
+// It trusts the repository's own config: dir must be a checkout that the owner
+// named (OwnerCheckout), whose config the sandbox closes, or a worktree the runner made and no agent has touched.
 // For an agent's worktree, pass linkedEnv to gitEnv.
 func (r *Runner) gitRun(ctx context.Context, dir string, args ...string) (string, error) {
 	var env []string
@@ -247,9 +247,9 @@ func (r *Runner) taskWorktree(ctx context.Context, run *Run) (wt, checkout strin
 	if p == nil || p.Repo == nil || run.TaskID == "" {
 		return "", "", errors.New("no pipeline repository")
 	}
-	checkout = r.CheckoutFor(run.Agent.Handle, p.Repo.Remote)
+	checkout = r.OwnerCheckout(run.Agent.Handle, p.Repo.Remote)
 	if checkout == "" {
-		return "", "", fmt.Errorf("@%s has no checkout of %s in its workspace", run.Agent.Handle, p.Repo.Remote)
+		return "", "", fmt.Errorf("no checkout of %s is set for @%s: kolo config set --repo-path %s=DIR", p.Repo.Remote, run.Agent.Handle, p.Repo.Remote)
 	}
 	if c, err := filepath.EvalSymlinks(checkout); err == nil {
 		checkout = c
@@ -489,9 +489,9 @@ func (r *Runner) jobCheckout(ctx context.Context, j *TaskJob) (checkout, wt stri
 		x := jobErr("the team has no room linked to a repository")
 		return "", "", &x
 	}
-	checkout = r.CheckoutFor(j.Agent.Handle, j.Repo.Remote)
+	checkout = r.OwnerCheckout(j.Agent.Handle, j.Repo.Remote)
 	if checkout == "" {
-		x := jobErr("@%s has no checkout of %s on runner %s", j.Agent.Handle, j.Repo.Remote, r.Name)
+		x := jobErr("runner %s has no checkout of %s set for @%s: kolo config set --repo-path %s=DIR", r.Name, j.Repo.Remote, j.Agent.Handle, j.Repo.Remote)
 		return "", "", &x
 	}
 	if c, err := filepath.EvalSymlinks(checkout); err == nil {

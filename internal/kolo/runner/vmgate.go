@@ -1,6 +1,8 @@
 package runner
 
 import (
+	"golang.org/x/text/unicode/norm"
+
 	"bufio"
 	"bytes"
 	"context"
@@ -901,6 +903,13 @@ func (g *vmRun) share(spec string) (_ string, done func(), _ error) {
 	if !g.inRoots(real) {
 		return "", nil, errors.New("share a folder inside your workspace, scratch or temporary folder")
 	}
+	closed := confine.OwnerTemp(g.g.r.environ())
+	hidden := func(p string) bool {
+		return slices.ContainsFunc(closed, func(c string) bool { return p == c || within(p, c) })
+	}
+	if hidden(real) {
+		return "", nil, errors.New("that folder belongs to the owner's own sessions")
+	}
 	root := "" // the outermost: a folder in it could be replaced by a link
 	for _, r := range g.roots {
 		if (real == r || within(real, r)) && (root == "" || len(r) < len(root)) {
@@ -908,7 +917,13 @@ func (g *vmRun) share(spec string) (_ string, done func(), _ error) {
 		}
 	}
 	dir, done, err := g.g.r.copyShare(root, real, func(p string, fi fs.FileInfo, link string) error {
-		if g.deny.Match(p) || g.base.Match("/"+fi.Name()) || (!fi.IsDir() && BlockedFile(p)) {
+		if hidden(p) {
+			return fmt.Errorf("%s belongs to the owner's own sessions and can't go to a VM", p)
+		}
+		// Also in the other form of letters such as ä, whichever the list has.
+		if slices.ContainsFunc([]string{p, norm.NFC.String(p), norm.NFD.String(p)}, func(p string) bool {
+			return g.deny.Match(p) || g.base.Match("/"+filepath.Base(p)) || (!fi.IsDir() && BlockedFile(p))
+		}) {
 			return fmt.Errorf("%s is hidden from you by the deny list and can't go to a VM", p)
 		}
 		if link != "" {

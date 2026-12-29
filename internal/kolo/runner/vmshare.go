@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -84,6 +85,12 @@ func openFolder(r *os.Root, rel string) (*os.Root, error) {
 			continue
 		}
 		fi, err := d.Lstat(n)
+		if err == nil {
+			// The deny list is asked about the name on the disk, and a Mac's
+			// disk also opens it by others: in capitals, or another form of
+			// the same letters.
+			err = nameOnDisk(d, n)
+		}
 		if err == nil && !fi.IsDir() {
 			err = fmt.Errorf("%s is not a folder", n)
 		}
@@ -104,6 +111,27 @@ func openFolder(r *os.Root, rel string) (*os.Root, error) {
 		d = in
 	}
 	return d, nil
+}
+
+// nameOnDisk checks that the folder d has an entry with exactly this name.
+func nameOnDisk(d *os.Root, name string) error {
+	if name == ".." {
+		return errors.New("a path with .. can't be shared")
+	}
+	f, err := d.Open(".")
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	for {
+		names, err := f.Readdirnames(1000)
+		if slices.Contains(names, name) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("%q is written differently on the disk; give the name as ls shows it", name)
+		}
+	}
 }
 
 type shareCopy struct {

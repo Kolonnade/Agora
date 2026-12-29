@@ -86,7 +86,7 @@ echo '{"type":"result","is_error":false,"result":"Done.","session_id":"sess-1"}'
 		// the shared repository.
 		gitT(t, checkout, "config", "remote.origin.pushurl", bare)
 		_, key := e.Key(brennan, api.KeyRequest{Label: name, Preset: "runner"})
-		r := &Runner{Client: client.New(e.URL, key), Name: name, Hostname: name, Dir: dir, Home: home, Workspace: ws,
+		r := &Runner{Client: client.New(e.URL, key), Name: name, Hostname: name, Dir: dir, Home: home, Workspace: ws, RepoPaths: map[string]string{"github.com/acme/demo": filepath.Join(ws, "demo")},
 			Detector: &detect.Detector{Bins: map[string]string{cli.Claude: fake}, Only: []string{cli.Claude}, Home: home},
 			Environ:  []string{"HOME=" + home, "PATH=" + os.Getenv("PATH"), "FAKE_CTRL=" + ctrl, "GIT_CONFIG_GLOBAL=/dev/null"},
 			ExtraEnv: []string{"FAKE_CTRL", "GIT_CONFIG_GLOBAL"}, Timeout: time.Minute, ClaimWait: 0,

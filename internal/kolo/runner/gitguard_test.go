@@ -91,7 +91,7 @@ func TestMergeCommitsInACleanTree(t *testing.T) {
 	if err := SaveApprovals(approvals, a); err != nil {
 		t.Fatal(err)
 	}
-	r := &Runner{Name: "mac", Dir: dir, Home: home, Workspace: ws, Detector: &detect.Detector{Home: home},
+	r := &Runner{Name: "mac", Dir: dir, Home: home, Workspace: ws, RepoPaths: map[string]string{"github.com/acme/demo": repo}, Detector: &detect.Detector{Home: home},
 		Environ: []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}, PipelineApprovals: approvals, Logf: testLogf(t)}
 	j := &TaskJob{ID: "j1", Kind: "merge", Branch: "task/x", Base: "main", Repo: &RunRepo{Remote: "github.com/acme/demo"}}
 	j.Task.ID, j.Task.Issue, j.Agent.Handle = "0a1b2c3d-0000", "1", "elliot"

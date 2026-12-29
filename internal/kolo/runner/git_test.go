@@ -112,6 +112,7 @@ func TestRunnerRelaysGitStatus(t *testing.T) {
 	os.WriteFile(filepath.Join(repo, "new.go"), []byte("package x"), 0o644)
 	os.WriteFile(filepath.Join(repo, ".env.local"), []byte("TOKEN=abc"), 0o644)
 	s.r.Workspace = ws
+	s.r.RepoPaths = map[string]string{"github.com/brennanMKE/Agora": repo}
 	run := sampleRun()
 	run.Repo = &RunRepo{Remote: "github.com/brennanMKE/Agora", Branch: "main"}
 	if fin := s.runOne(t, run); fin["status"] != "done" {

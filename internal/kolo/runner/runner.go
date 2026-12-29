@@ -1640,7 +1640,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	}
 	// Any other run in a room linked to a repository starts in the agent's
 	// own worktree of it, never in the owner's checkout (0116).
-	if checkout := chatStartDir(run, ws.Dir); run.startDir == "" && checkout != "" {
+	if checkout := chatStartDir(run, ws.Dir); run.startDir == "" && checkout != "" && realPath(r.OwnerCheckout(run.Agent.Handle, run.Repo.Remote)) == checkout {
 		if wt, err := r.chatWorktree(ctx, run, checkout, work); err != nil {
 			r.logf("run %s: no worktree of %s: %v; starting in the workspace", short(run.ID), checkout, err)
 		} else {
@@ -2490,7 +2490,7 @@ func (r *Runner) runJail(run *Run, rt string, ws *Workspace, stateDir, codexHome
 	j.Checkouts = r.ownerCheckouts(run, ws)
 	if run.worktree != "" {
 		// The worktree shares the checkout's objects (alternates).
-		if checkout := r.CheckoutFor(run.Agent.Handle, run.Pipeline.Repo.Remote); checkout != "" {
+		if checkout := r.OwnerCheckout(run.Agent.Handle, run.Pipeline.Repo.Remote); checkout != "" {
 			j.RO = append(j.RO, filepath.Join(checkout, ".git", "objects"))
 		}
 	}

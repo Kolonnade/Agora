@@ -78,6 +78,15 @@ func TestOtherRepository(t *testing.T) {
 			t.Errorf("%s: %+v", to, s)
 		}
 	}
+	// An agent's repository whose list of worktrees is the other one's.
+	mine := filepath.Join(tmp, "mine")
+	os.MkdirAll(mine, 0o755)
+	runGit(t, mine, "init", "-q")
+	runGit(t, mine, "commit", "-q", "--allow-empty", "-m", "mine")
+	os.Symlink(private+"/.git/worktrees", mine+"/.git/worktrees")
+	if s := Collect(context.Background(), mine, Options{Timeout: 20e9}); s.Unavailable == "" {
+		t.Errorf("worktrees: %+v", s)
+	}
 	if s := Collect(context.Background(), private+"/sub", Options{Timeout: 20e9}); len(s.Commits) != 1 {
 		t.Errorf("a submodule: %+v", s)
 	}

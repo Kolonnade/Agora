@@ -99,8 +99,30 @@ func (r *Runner) agentWorkspace(handle string) string {
 // A configured path whose remotes do not match is not used. It returns ""
 // when there is none.
 func (r *Runner) CheckoutFor(handle, remote string) string {
+	if d, named := r.namedCheckout(handle, remote); named || remote == "" {
+		return d
+	}
+	return r.foundCheckout(handle, remote)
+}
+
+// OwnerCheckout is the checkout of remote that the owner named for the agent,
+// "" if there is none. Only in that one does the runner start git outside the
+// sandbox: any other in the workspace may have been brought by an agent, with
+// settings that name programs.
+func (r *Runner) OwnerCheckout(handle, remote string) string {
+	d, _ := r.namedCheckout(handle, remote)
+	if d == "" && remote != "" {
+		if f := r.foundCheckout(handle, remote); f != "" {
+			r.noteOnce("unnamed "+handle+" "+remote, "%s is a checkout of %s, but an agent could have put it there, so kolo doesn't work in it. If it is yours: kolo config set --repo-path %s=%s", f, remote, remote, f)
+		}
+	}
+	return d
+}
+
+// namedCheckout is the configured checkout; named also when it can't be used.
+func (r *Runner) namedCheckout(handle, remote string) (dir string, named bool) {
 	if remote == "" {
-		return ""
+		return "", false
 	}
 	try := func(d, from string) string {
 		d = confine.ExpandHome(d, r.Home)
@@ -115,12 +137,17 @@ func (r *Runner) CheckoutFor(handle, remote string) string {
 	}
 	if m, ok := r.RepoPathsFor[handle]; ok {
 		if d, ok := m[remote]; ok {
-			return try(d, "--repo-path-for @"+handle)
+			return try(d, "--repo-path-for @"+handle), true
 		}
 	}
 	if d, ok := r.RepoPaths[remote]; ok {
-		return try(d, "--repo-path")
+		return try(d, "--repo-path"), true
 	}
+	return "", false
+}
+
+// foundCheckout is the first checkout of remote in the agent's workspace.
+func (r *Runner) foundCheckout(handle, remote string) string {
 	ws := r.agentWorkspace(handle)
 	if ws == "" {
 		return ""

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -101,7 +102,7 @@ func (r *Runner) reposAfter(run *Run, out *Output) {
 func CollectGit(ctx context.Context, outer, home, dir string, o gitstatus.Options) gitstatus.Summary {
 	if outer != "" {
 		o.Wrap = func(cmd *exec.Cmd) (*exec.Cmd, error) {
-			ro := []string{dir, filepath.Join(home, ".gitconfig"), filepath.Join(home, ".config", "git")}
+			ro := append([]string{dir}, gitConfigFiles(ctx, home)...)
 			for _, e := range cmd.Env {
 				if d, ok := strings.CutPrefix(e, "GIT_COMMON_DIR="); ok {
 					ro = append(ro, d)
@@ -120,9 +121,42 @@ func CollectGit(ctx context.Context, outer, home, dir string, o gitstatus.Option
 	return gitstatus.Collect(ctx, dir, o)
 }
 
+// gitConfigFiles are the owner's own git settings and the files they name:
+// without the ignore file, a status would list what the owner hides.
+func gitConfigFiles(ctx context.Context, home string) []string {
+	files := []string{filepath.Join(home, ".gitconfig"), filepath.Join(home, ".config", "git")}
+	for _, scope := range []string{"--global", "--system"} {
+		cmd := exec.CommandContext(ctx, "git", "config", scope, "--includes", "--show-origin", "-z", "--list")
+		cmd.Dir = "/" // no repository's settings
+		cmd.Env = append(os.Environ(), "HOME="+home, "GIT_DIR=/dev/null", "GIT_TERMINAL_PROMPT=0")
+		out, err := cmd.Output()
+		if err != nil {
+			continue // none
+		}
+		f := strings.Split(string(out), "\x00") // origin, then key and value
+		for i := 0; i+1 < len(f); i += 2 {
+			from := strings.TrimPrefix(f[i], "file:")
+			files = append(files, from)
+			k, v, _ := strings.Cut(f[i+1], "\n")
+			if k == "core.excludesfile" || k == "core.attributesfile" || k == "include.path" || strings.HasPrefix(k, "includeif.") && strings.HasSuffix(k, ".path") {
+				if v = confine.ExpandHome(v, home); !filepath.IsAbs(v) {
+					v = filepath.Join(filepath.Dir(from), v)
+				}
+				files = append(files, v)
+			}
+		}
+	}
+	files = slices.DeleteFunc(files, func(p string) bool { _, err := os.Stat(p); return !filepath.IsAbs(p) || err != nil })
+	slices.Sort(files)
+	return slices.Compact(files)
+}
+
 // CollectGitHere is CollectGit for a program that isn't a runner.
 func CollectGitHere(ctx context.Context, dir string, o gitstatus.Options) gitstatus.Summary {
-	outer, _ := confine.OuterSandbox(ctx)
+	outer, err := confine.OuterSandbox(ctx)
+	if err != nil {
+		return gitstatus.Summary{Remote: o.Remote, Unavailable: "no sandbox to read it in", AheadOfDefault: -1, BehindDefault: -1}
+	}
 	home, _ := os.UserHomeDir()
 	return CollectGit(ctx, outer, home, dir, o)
 }
