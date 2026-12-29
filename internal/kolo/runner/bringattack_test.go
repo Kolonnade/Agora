@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math/rand"
 	"os"
@@ -306,7 +307,7 @@ func TestBringGrowsNoFurther(t *testing.T) {
 	os.WriteFile(b.clone+"/.git/info/grafts", []byte(id+" "+strings.TrimSpace(gitT(t, b.clone, "rev-parse", id+"^"))+" "+hidden+"\n"), 0o644)
 	before := b.state(t) + objectFiles(t, b.own)
 	if _, err := b.bring(t, id, main); err == nil {
-		t.Error("72 MB came over with a limit of 20 to 40")
+		t.Error("72 MB came over with a limit of 20")
 	} else {
 		t.Log(err)
 	}
@@ -464,5 +465,67 @@ func TestTaskFromShallowFetchedAnew(t *testing.T) {
 	j.Task.ID = "t-1"
 	if c, err := b.r.fetchTask(ctx, checkout, wt, j); err != nil || c != strings.TrimSpace(gitT(t, wt, "rev-parse", "HEAD")) {
 		t.Errorf("%s %v", c, err)
+	}
+}
+
+// Another build of a branch adds only what is new since the last one.
+func TestBringAgainAddsLittle(t *testing.T) {
+	b := newBring(t)
+	main := strings.TrimSpace(gitT(t, b.own, "rev-parse", "HEAD"))
+	big := make([]byte, 5<<20)
+	rand.New(rand.NewSource(1)).Read(big)
+	tree := gitIn(t, b.clone, "100644 blob "+gitIn(t, b.clone, string(big), "hash-object", "-w", "--stdin")+"\tbig\n", "mktree")
+	first := gitIn(t, b.clone, "", "commit-tree", "-m", "1", "-p", main, tree)
+	second := gitIn(t, b.clone, "", "commit-tree", "-m", "2", "-p", first, tree)
+	// A new one, the same again, and back to the first.
+	for _, c := range []string{first, second, second, first} {
+		if got, err := b.bring(t, c, main); err != nil || got != c || strings.TrimSpace(gitT(t, b.own, "rev-parse", "refs/agora/x")) != c {
+			t.Fatalf("%s: %s %v", c, got, err)
+		}
+	}
+	var size int64
+	filepath.WalkDir(b.own+"/.git/objects", func(_ string, d os.DirEntry, _ error) error {
+		if fi, err := d.Info(); err == nil && !d.IsDir() {
+			size += fi.Size()
+		}
+		return nil
+	})
+	if size > 6<<20 {
+		t.Errorf("a file of 5 MB takes %d MB after four builds", size>>20)
+	}
+}
+
+// Measuring stops as soon as the folders it is in have too much between them.
+func TestTreeSizesStopEarly(t *testing.T) {
+	b := newBring(t)
+	blob := gitIn(t, b.clone, "x", "hash-object", "-w", "--stdin")
+	// Reading on would find a file in a folder's place.
+	in := "040000 tree " + blob + "\ta\n"
+	for range 3 {
+		var l strings.Builder
+		l.WriteString(in)
+		for i := range 5 {
+			fmt.Fprintf(&l, "100644 blob %s\tf%d\n", blob, i)
+		}
+		mk := exec.Command("git", "-C", b.clone, "mktree", "--missing")
+		mk.Stdin = strings.NewReader(l.String())
+		out, err := mk.Output()
+		if err != nil {
+			raw, _ := hex.DecodeString(blob)
+			out = []byte(gitIn(t, b.clone, "40000 a\x00"+string(raw), "hash-object", "-w", "-t", "tree", "--literally", "--stdin"))
+		}
+		in = "040000 tree " + strings.TrimSpace(string(out)) + "\ta\n"
+	}
+	id := strings.Fields(in)[2]
+	for limit, want := range map[int64]bool{10: true, 1000: false} {
+		s, err := newTreeSizes(context.Background(), b.clone, nil, len(id)/2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.limit = &treeSize{entries: limit, bytes: 1 << 30}
+		if _, err := s.of(id, 0); err == nil || errors.Is(err, errTooMuch) != want {
+			t.Errorf("limit %d: %v", limit, err)
+		}
+		s.close()
 	}
 }

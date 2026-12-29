@@ -170,10 +170,22 @@ func (r *Runner) readBundle(ctx context.Context, checkout, out, branch, ref, bas
 		err = bringGit(second, checkout, pin, nil, nil, fetchChecked(from, name, ref)...)
 	default:
 		from, name = filepath.Join(mine, "checked"), "refs/new"
+		// Nor what an earlier build of the branch brought.
+		if c, err := r.gitRun(first, checkout, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err == nil && objectID.MatchString(c) {
+			own = append(own, c)
+		}
 		args := []string{"-c", "pack.threads=2", "-c", "core.bigFileThreshold=8m", "bundle", "create", "--quiet", from, name, "--not"}
 		cmd := bringCmd(first, try, env, append(args, own...)...)
 		limitFiles(cmd, repackMax)
-		if err := runBring(first, cmd, "bundle"); err != nil {
+		err = runBring(first, cmd, "bundle")
+		if err != nil && strings.Contains(err.Error(), "empty bundle") {
+			err = bringGit(second, checkout, pin, nil, nil, "update-ref", ref, commit)
+			break
+		}
+		if fi, serr := os.Stat(from); err == nil && (serr != nil || fi.Size() > repackMax) {
+			err = errors.New("they take more")
+		}
+		if err != nil {
 			return "", fmt.Errorf("packing the commits again, into at most %d MB: %w", repackMax>>20, err)
 		}
 		err = bringGit(second, checkout, pin, nil, nil, fetchChecked(from, name, ref)...)
