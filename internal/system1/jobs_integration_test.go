@@ -117,7 +117,7 @@ func TestJobCheckWakesLead(t *testing.T) {
 	finish(runner, openClaim(t, runner))
 
 	// A job running past its lease: its runner stopped.
-	exec(`UPDATE task_jobs SET status = 'running', attempt = 1, claimed_at = now() - interval '50 minutes' WHERE status = 'queued'`)
+	exec(`UPDATE task_jobs SET status = 'running', attempt = 1, claimed_at = now() - interval '70 minutes' WHERE status = 'queued'`)
 	rs = tick()
 	if len(rs) != 1 || rs[0].Message == nil || !strings.Contains(rs[0].Message.Body, "the runner that took it stopped reporting it (attempt 1)") {
 		t.Fatalf("stopped runner: %+v", rs)
