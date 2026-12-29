@@ -3,12 +3,14 @@ package runner
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/Kolonnade/Karyatid/confine"
 )
@@ -244,4 +246,175 @@ func TestBringLargeFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("300 MB came over in %d KB", fi.Size()>>10)
+}
+
+// A small file can hold commits that fill the disk when they are checked out,
+// or keep git busy. None of it reaches the checkout.
+func TestReadBundleRefusesBombs(t *testing.T) {
+	if testing.Short() {
+		t.Skip("slow")
+	}
+	b := newBring(t)
+	const branch = "agent/elliot/fix"
+	hash := func(kind, body string) string {
+		c := exec.Command("git", "hash-object", "-w", "--stdin", "-t", kind)
+		c.Dir, c.Stdin = b.clone, strings.NewReader(body)
+		return strings.TrimSpace(output(t, c))
+	}
+	mktree := func(lines string) string {
+		c := exec.Command("git", "mktree")
+		c.Dir, c.Stdin = b.clone, strings.NewReader(lines)
+		return strings.TrimSpace(output(t, c))
+	}
+	repeat := func(n int, mode, kind, id string) string {
+		var s strings.Builder
+		for i := range n {
+			fmt.Fprintf(&s, "%s %s %s\tf%04d\n", mode, kind, id, i)
+		}
+		return mktree(s.String())
+	}
+	nest := func(tree string, depth int) string {
+		for range depth {
+			tree = repeat(16, "040000", "tree", tree)
+		}
+		return tree
+	}
+	os.WriteFile(b.clone+"/zeros", make([]byte, 50<<20), 0o644)
+	zeros := strings.TrimSpace(gitT(t, b.clone, "hash-object", "-w", "zeros"))
+	commit := func(tree string, parent ...string) string {
+		a := []string{"commit-tree", "-m", "x", tree}
+		for _, p := range parent {
+			a = append(a, "-p", p)
+		}
+		return strings.TrimSpace(gitT(t, b.clone, a...))
+	}
+	main := strings.TrimSpace(gitT(t, b.own, "rev-parse", "HEAD"))
+	plain := strings.TrimSpace(gitT(t, b.clone, "rev-parse", "HEAD^{tree}"))
+	many := nest(repeat(100, "100644", "blob", hash("blob", "x")), 8) // 429 billion files
+	large := repeat(100, "100644", "blob", zeros)                     // 5 GB
+	for name, c := range map[string]string{
+		"files without end":   commit(many, main),
+		"large files":         commit(large, main),
+		"an earlier commit":   commit(plain, commit(many, main)),
+		"a merge's other one": commit(plain, main, commit(large, main)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			gitT(t, b.clone, "update-ref", "refs/heads/"+branch, c)
+			out := b.out(t)
+			if err := makeBundle(context.Background(), b.outer, b.r.Home, b.clone, branch, out, []string{main}, nil); err != nil {
+				t.Fatal(err)
+			}
+			fi, err := os.Stat(out + "/commits")
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := b.state(t) + objectFiles(t, b.own)
+			start := time.Now()
+			if _, err := b.r.readBundle(context.Background(), b.own, out, branch, "refs/remotes/agents/elliot/fix"); err == nil || !strings.Contains(err.Error(), "far more") {
+				t.Errorf("%v", err)
+			}
+			t.Logf("%d KB, refused after %s", fi.Size()>>10, time.Since(start).Round(time.Millisecond))
+			if b.state(t)+objectFiles(t, b.own) != before {
+				t.Error("the checkout changed")
+			}
+			if es, _ := os.ReadDir(b.r.Dir); len(es) != 0 {
+				t.Errorf("left %v", es)
+			}
+		})
+	}
+}
+
+func output(t *testing.T, c *exec.Cmd) string {
+	t.Helper()
+	o, err := c.Output()
+	if err != nil {
+		t.Fatalf("%v: %v", c.Args, err)
+	}
+	return string(o)
+}
+
+func objectFiles(t *testing.T, dir string) (all string) {
+	filepath.WalkDir(dir+"/.git/objects", func(p string, _ os.DirEntry, _ error) error { all += p + "\n"; return nil })
+	return all
+}
+
+// A git that runs too long is stopped with all it started, and leaves nothing
+// in the checkout.
+func TestBringStops(t *testing.T) {
+	b := newBring(t)
+	const branch = "agent/elliot/fix"
+	out := b.out(t)
+	if err := makeBundle(context.Background(), b.outer, b.r.Home, b.clone, branch, out, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	before := b.state(t) + objectFiles(t, b.own)
+	pids := b.tmp + "/pid"
+	bin := b.tmp + "/bin"
+	os.MkdirAll(bin, 0o755)
+	git := must(exec.LookPath("git"))
+	// This git has a child that would go on after it.
+	os.WriteFile(bin+"/git", []byte("#!/bin/sh\ncase \" $* \" in *' fetch '*) sleep 300 & echo $! >"+pids+"; wait;; *) exec "+git+" \"$@\";; esac\n"), 0o755)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	start := time.Now()
+	if _, err := b.r.readBundle(ctx, b.own, out, branch, "refs/remotes/agents/elliot/fix"); err == nil {
+		t.Error("it was taken")
+	}
+	if d := time.Since(start); d > 20*time.Second {
+		t.Errorf("stopped after %s", d)
+	}
+	var pid int
+	b2, _ := os.ReadFile(pids)
+	fmt.Sscan(string(b2), &pid)
+	time.Sleep(200 * time.Millisecond)
+	if pid == 0 || syscall.Kill(pid, 0) == nil {
+		t.Errorf("its child %d still runs", pid)
+		syscall.Kill(pid, syscall.SIGKILL)
+	}
+	if b.state(t)+objectFiles(t, b.own) != before {
+		t.Error("the checkout changed")
+	}
+	if es, _ := os.ReadDir(b.r.Dir); len(es) != 0 {
+		t.Errorf("left %v", es)
+	}
+}
+
+// A checkout with only the last commits, or in a linked worktree, takes them too.
+func TestBringIntoOtherCheckouts(t *testing.T) {
+	b := newBring(t)
+	const branch = "agent/elliot/fix"
+	for i := range 3 {
+		gitT(t, b.own, "commit", "-q", "--allow-empty", "-m", fmt.Sprint(i))
+	}
+	gitT(t, b.tmp, "clone", "-q", "--depth=1", "file://"+b.own, b.tmp+"/shallow")
+	gitT(t, b.own, "worktree", "add", "-q", "--detach", b.tmp+"/linked")
+	for _, dir := range []string{b.tmp + "/shallow", b.tmp + "/linked"} {
+		head := strings.TrimSpace(gitT(t, dir, "rev-parse", "HEAD"))
+		gitT(t, b.clone, "fetch", "-q", "origin")
+		gitT(t, b.clone, "switch", "-qC", branch, head)
+		gitT(t, b.clone, "commit", "-q", "--allow-empty", "-m", "work")
+		out := b.out(t)
+		if err := makeBundle(context.Background(), b.outer, b.r.Home, b.clone, branch, out, []string{head}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.r.readBundle(context.Background(), dir, out, branch, "refs/remotes/agents/elliot/fix"); err != nil {
+			t.Errorf("%s: %v", filepath.Base(dir), err)
+		}
+	}
+}
+
+func TestCapped(t *testing.T) {
+	c := capped{max: 5}
+	if n, err := c.Write([]byte("abc")); n != 3 || err != nil {
+		t.Error(n, err)
+	}
+	if _, err := c.Write([]byte("defg")); err == nil || c.String() != "abcde" {
+		t.Error(c.String(), err)
+	}
+	// As os/exec copies what a program writes.
+	c = capped{max: 5}
+	if _, err := io.Copy(&c, struct{ io.Reader }{strings.NewReader("abcdefgh")}); err == nil || c.String() != "abcde" {
+		t.Error(c.String(), err)
+	}
 }

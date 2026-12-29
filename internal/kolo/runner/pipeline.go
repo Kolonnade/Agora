@@ -162,18 +162,14 @@ func (r *Runner) gitRun(ctx context.Context, dir string, args ...string) (string
 func (r *Runner) gitEnv(ctx context.Context, dir string, env []string, args ...string) (string, error) {
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	full := append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "commit.gpgsign=false",
-		"-c", "tag.gpgsign=false", "-c", "safe.bareRepository=explicit", "-c", "protocol.file.allow=always", "-c", "advice.detachedHead=false",
-		// Git runs a process in a submodule, with the settings of its own.
-		"-c", "submodule.recurse=false", "-c", "push.recurseSubmodules=no", "-c", "diff.submodule=short", "-c", "status.submoduleSummary=false"}, args...)
-	cmd := exec.CommandContext(cctx, "git", full...)
+	cmd := exec.CommandContext(cctx, "git", append(ownGit(), args...)...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_EDITOR=true", "GIT_SEQUENCE_EDITOR=true", "LC_ALL=C")
 	cmd.Env = append(cmd.Env, env...)
 	if ident := r.identity(ctx, dir); ident != nil {
 		cmd.Env = append(cmd.Env, ident...)
 	}
-	var out, errb bytes.Buffer
+	out, errb := capped{max: gitOutputMax}, capped{max: 1 << 20}
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	err := cmd.Run()
 	if err != nil {
@@ -181,6 +177,36 @@ func (r *Runner) gitEnv(ctx context.Context, dir string, env []string, args ...s
 	}
 	return strings.TrimSpace(out.String()), nil
 }
+
+// ownGit are the settings for every git that the runner runs outside the sandbox.
+func ownGit() []string {
+	return []string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "commit.gpgsign=false",
+		"-c", "tag.gpgsign=false", "-c", "safe.bareRepository=explicit", "-c", "protocol.file.allow=always", "-c", "advice.detachedHead=false",
+		// Git runs a process in a submodule, with the settings of its own.
+		"-c", "submodule.recurse=false", "-c", "push.recurseSubmodules=no", "-c", "diff.submodule=short", "-c", "status.submoduleSummary=false"}
+}
+
+// gitOutputMax is the most kolo reads from one git command: an agent's commits
+// can make a diff of any length.
+const gitOutputMax = 64 << 20
+
+// capped keeps what is written to it up to max bytes, and then fails.
+// (The buffer isn't embedded: io.Copy would use its ReadFrom, which has no limit.)
+type capped struct {
+	buf bytes.Buffer
+	max int
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	if room := c.max - c.buf.Len(); len(p) > room {
+		c.buf.Write(p[:max(room, 0)])
+		return 0, fmt.Errorf("more than %d bytes of output", c.max)
+	}
+	return c.buf.Write(p)
+}
+
+func (c *capped) Bytes() []byte  { return c.buf.Bytes() }
+func (c *capped) String() string { return c.buf.String() }
 
 // identity is the committer for the runner's own commits (rebase, the
 // issue's resolution) when the repository has no user.email.
