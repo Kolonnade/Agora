@@ -282,26 +282,25 @@ func (s *Store) TeamTimeZone(ctx context.Context, teamID string) (string, error)
 type HeldWake struct {
 	ID, TeamID, TaskID string
 	// Kind is "assign" (AgentID was assigned the task by By*) or "route"
-	// (the pipeline's step at Status, with Why and Diff).
+	// (the pipeline's step at Status, with Why).
 	Kind      string
 	Status    string
 	AgentID   string
 	ByMember  string
 	ByKey     string
 	ByLabel   string
-	Why, Diff string
+	Why       string
 	CreatedAt time.Time
 }
 
 // HoldWake records a wake the pause held back. A task has at most one of
 // each kind: a later one replaces it.
 func (s *Store) HoldWake(ctx context.Context, h HeldWake) error {
-	_, err := s.Pool.Exec(ctx, `INSERT INTO team_held_wakes (team_id, task_id, kind, status, agent_id, by_member, by_key, by_label, why, diff)
-		VALUES ($1, $2, $3, $4, NULLIF($5, '')::uuid, NULLIF($6, '')::uuid, NULLIF($7, '')::uuid, $8, $9, $10)
+	_, err := s.Pool.Exec(ctx, `INSERT INTO team_held_wakes (team_id, task_id, kind, status, agent_id, by_member, by_key, by_label, why)
+		VALUES ($1, $2, $3, $4, NULLIF($5, '')::uuid, NULLIF($6, '')::uuid, NULLIF($7, '')::uuid, $8, $9)
 		ON CONFLICT (task_id, kind) DO UPDATE SET team_id = EXCLUDED.team_id, status = EXCLUDED.status, agent_id = EXCLUDED.agent_id,
-			by_member = EXCLUDED.by_member, by_key = EXCLUDED.by_key, by_label = EXCLUDED.by_label, why = EXCLUDED.why,
-			diff = EXCLUDED.diff, created_at = now()`,
-		h.TeamID, h.TaskID, h.Kind, h.Status, h.AgentID, h.ByMember, h.ByKey, h.ByLabel, h.Why, h.Diff)
+			by_member = EXCLUDED.by_member, by_key = EXCLUDED.by_key, by_label = EXCLUDED.by_label, why = EXCLUDED.why, created_at = now()`,
+		h.TeamID, h.TaskID, h.Kind, h.Status, h.AgentID, h.ByMember, h.ByKey, h.ByLabel, h.Why)
 	return err
 }
 
@@ -310,13 +309,13 @@ func (s *Store) HoldWake(ctx context.Context, h HeldWake) error {
 // a share, never the same one.
 func (s *Store) TakeHeldWakes(ctx context.Context, teamID string) ([]HeldWake, error) {
 	rows, err := s.Pool.Query(ctx, `DELETE FROM team_held_wakes WHERE team_id = $1 RETURNING id, team_id, task_id, kind, status,
-		COALESCE(agent_id::text, ''), COALESCE(by_member::text, ''), COALESCE(by_key::text, ''), by_label, why, diff, created_at`, teamID)
+		COALESCE(agent_id::text, ''), COALESCE(by_member::text, ''), COALESCE(by_key::text, ''), by_label, why, created_at`, teamID)
 	if err != nil {
 		return nil, err
 	}
 	hs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (HeldWake, error) {
 		var h HeldWake
-		err := r.Scan(&h.ID, &h.TeamID, &h.TaskID, &h.Kind, &h.Status, &h.AgentID, &h.ByMember, &h.ByKey, &h.ByLabel, &h.Why, &h.Diff, &h.CreatedAt)
+		err := r.Scan(&h.ID, &h.TeamID, &h.TaskID, &h.Kind, &h.Status, &h.AgentID, &h.ByMember, &h.ByKey, &h.ByLabel, &h.Why, &h.CreatedAt)
 		return h, err
 	})
 	if err != nil {

@@ -687,10 +687,6 @@ func (a *API) claimTask(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
-	t, ok := a.task(w, r)
-	if !ok {
-		return
-	}
 	var in struct {
 		Status *string `json:"status"`
 		Title  *string `json:"title"`
@@ -724,8 +720,20 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 		// (#0002) or task ids of its team; next "waiting: #0002" sets it
 		// too.
 		WaitsOn *[]string `json:"waits_on"`
+		// Build is the one that an approval is for.
+		Build *string `json:"build"`
 	}
 	if !decode(w, r, &in) || !checkNext(w, in.Next) {
+		return
+	}
+	// Only now that the whole request is here: a client can take its time to send
+	// it, and the checks below are for the task as it is.
+	t, ok := a.task(w, r)
+	if !ok {
+		return
+	}
+	if in.Team != nil && in.Status != nil && (*in.Status == "needs_build" || *in.Status == "approved") {
+		bad(w, "move the task first, then set it to "+*in.Status)
 		return
 	}
 	if in.Requires != nil && !checkRequires(w, *in.Requires) {
@@ -741,7 +749,11 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if in.Status != nil && !a.checkPipelineStatus(w, r, t, *in.Status) {
+	if in.Issue != nil && t.ReviewBuild != "" && principal(r).IsAgent() && (t.Issue == nil || *in.Issue != *t.Issue) {
+		writeErr(w, http.StatusConflict, "in_review", "the task is under review, and its merge marks its issue resolved: only a person can change the issue now")
+		return
+	}
+	if in.Status != nil && !a.checkPipelineStatus(w, r, t, *in.Status, in.Build) {
 		return
 	}
 	if in.Status != nil && *in.Status == "claimed" && t.Status == "open" && a.refusePaused(w, r, t) {
@@ -831,9 +843,17 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Status != nil || in.Title != nil || in.Body != nil || in.StatusNote != nil || in.Issue != nil || in.Requires != nil || rv.Reviewer != nil || rv.Reviewers != nil || rv.WaitsOn != nil {
 		var err error
-		if out, err = a.st.UpdateTask(r.Context(), t.ID, store.TaskUpdate{Status: in.Status, Title: in.Title, Body: in.Body,
+		var seen *store.Task
+		if in.Status != nil || in.Issue != nil {
+			seen = &t // what the checks were made with
+		}
+		if out, err = a.st.UpdateTask(r.Context(), t.ID, store.TaskUpdate{Seen: seen, Status: in.Status, Title: in.Title, Body: in.Body,
 			StatusNote: in.StatusNote, NoteBy: p.MemberID, By: p.MemberID, Issue: in.Issue, Why: strings.TrimSpace(in.Note), Requires: in.Requires,
 			Reviewer: rv.Reviewer, Reviewers: rv.Reviewers, WaitsOn: rv.WaitsOn}); err != nil {
+			if err == store.ErrTaskChanged {
+				writeErr(w, http.StatusConflict, "task_changed", "the task changed while this request was made; read it again")
+				return
+			}
 			if err == store.ErrIssueTaken {
 				writeErr(w, http.StatusConflict, "issue_taken", "team "+t.Team+" already has a task for issue "+*in.Issue)
 				return
@@ -873,7 +893,7 @@ func (a *API) updateTask(w http.ResponseWriter, r *http.Request) {
 	// The pipeline takes the next step after the note is posted, so its
 	// hand-off comes after the note that explains it (0018).
 	if in.Status != nil {
-		a.routeTask(r.Context(), before, out, "", "")
+		a.routeTask(r.Context(), before, out, "")
 		// Without the pipeline, the change wakes the one member it is for
 		// (0153).
 		refused = append(refused, a.statusChanged(r.Context(), before, out, p.MemberID)...)

@@ -106,6 +106,7 @@ func TestMergeCommitsInACleanTree(t *testing.T) {
 		"git -c filter.x.clean= -c user.name=x -c user.email=x@example.com commit -qm extra\nrm -f '"+mark+"'\n"), 0o644)
 	gitT(t, wt, "add", "build.sh")
 	gitT(t, wt, "commit", "-qm", "work")
+	j.Commit, j.Main = gitT(t, wt, "rev-parse", "HEAD"), gitT(t, repo, "rev-parse", "main")
 	// main moved, so the merge builds again.
 	os.WriteFile(filepath.Join(repo, "shared.txt"), []byte("later\n"), 0o644)
 	gitT(t, repo, "commit", "-qam", "later")

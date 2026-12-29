@@ -27,7 +27,7 @@ func homeState(h *store.HomeRunner, job bool) string {
 	case !h.Online:
 		return "offline"
 	case job && !h.Pipeline:
-		return "not started with --pipeline"
+		return "not started with --pipeline, or has an older kolo"
 	}
 	return ""
 }
@@ -75,7 +75,7 @@ func (a *API) jobWaitsForHome(ctx context.Context, tp store.TeamPipeline, t stor
 	}
 	fix := h.Name + " is offline: start its runner with `kolo runner --pipeline`."
 	if state != "offline" {
-		fix = h.Name + " is online but was not started with `--pipeline`, so it doesn't take build and merge jobs: " +
+		fix = h.Name + " is online but was not started with `--pipeline`, or has a kolo older than 1.2.3 (`kolo update`), so it doesn't take build and merge jobs: " +
 			"run `kolo runner --pipeline` there (or save it with `kolo config set --runner-pipeline` and run `kolo runner reload`)."
 	}
 	body += "\n\n**No runner can take it:** " + waitingFor(h) + ". " + fix +
@@ -290,7 +290,7 @@ func (a *API) moveWorktree(w http.ResponseWriter, r *http.Request) {
 		// The work to build, review or merge is not on the new runner.
 		st, note := "changes_requested", "Moved to "+name+"; starting again from main."
 		if next, err := a.st.UpdateTask(ctx, t.ID, store.TaskUpdate{Status: &st, StatusNote: &note}); err == nil {
-			a.routeTask(ctx, cur, next, "The task's worktree was moved to "+name+" and starts again from main: redo the work there.", "")
+			a.routeTask(ctx, cur, next, "The task's worktree was moved to "+name+" and starts again from main: redo the work there.")
 		} else {
 			a.log.Warn("worktree moved", "task", t.ID, "err", err)
 		}

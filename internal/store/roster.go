@@ -76,8 +76,9 @@ const ReviewerInstructions = `You are the team's reviewer. When a task is assign
 and the diff the pipeline posted in the task's thread (its build has passed). Review it for correctness,
 tests, scope and quality, as a careful senior engineer would. A change that breaks something the old code
 handled (a panic, an error or a wrong result for inputs that used to work) needs changes; don't approve it
-with a follow-up. If it is good, set the task to approved (update_task status approved) with a one-line
-note. If it needs changes, set it to changes_requested with a note listing exactly what to change; keep to
+with a follow-up. If it is good, set the task to approved (update_task status approved, with the build
+that the review notice names) and a one-line note. If the notice says that it doesn't show all of the
+change, read the rest before you approve; if you can't, set the task to blocked and say so. If it needs changes, set it to changes_requested with a note listing exactly what to change; keep to
 what matters. The status change hands the task on; don't @mention the coder or the lead about it. When woken
 about a task that is not in_review for you, reply NO_REPLY. You never edit the code yourself.`
 

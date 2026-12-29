@@ -108,7 +108,7 @@ func TestJobCheckWakesLead(t *testing.T) {
 		t.Fatalf("Lead offline: %+v", rs)
 	}
 	heartbeat(t, runner, "claude")
-	exec(`UPDATE runners SET kinds = '{task_job}'`)
+	exec(`UPDATE runners SET kinds = '{task_job,task_review}'`)
 	// Online and taking task jobs, but it hasn't taken this one.
 	rs = tick()
 	if len(rs) != 1 || rs[0].Message == nil || !strings.Contains(rs[0].Message.Body, "brennan's runner takes pipeline jobs but has not taken it (busy)") {
@@ -148,13 +148,13 @@ func TestJobWhy(t *testing.T) {
 		want string
 	}{
 		{j("queued", "build", false, false), "no runner of mina is online"},
-		{j("queued", "build", true, false), "mina's runner is online but was not started with --pipeline"},
+		{j("queued", "build", true, false), "mina's runner is online but was not started with --pipeline, or has an older kolo"},
 		{j("queued", "build", true, true), "mina's runner takes pipeline jobs but has not taken it (busy)"},
 		{j("queued", "merge", true, true), "mina's runner takes pipeline jobs but has not taken it (busy, or another merge of the team is running)"},
 		{j("running", "merge", true, true), "the runner that took it stopped reporting it (attempt 2)"},
 		// The task's home runner (0055), when the owner has others.
 		{home(j("queued", "build", true, true), false, false), "waiting for studio, which holds the task's worktree (offline; or move the task: kolo task move-worktree)"},
-		{home(j("queued", "merge", true, true), true, false), "waiting for studio, which holds the task's worktree (not started with --pipeline)"},
+		{home(j("queued", "merge", true, true), true, false), "waiting for studio, which holds the task's worktree (not started with --pipeline, or has an older kolo)"},
 		{home(j("queued", "build", true, true), true, true), "mina's runner takes pipeline jobs but has not taken it (busy)"},
 	} {
 		if got := system1.JobWhy(c.j); got != c.want {

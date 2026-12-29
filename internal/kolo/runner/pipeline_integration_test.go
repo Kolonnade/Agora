@@ -78,12 +78,27 @@ type act struct {
 	do    func(t *testing.T, tok *tu.Client, task string)
 }
 
+// reviewBuild is the build under review, as a reviewer names it.
+func reviewBuild(t *testing.T, tok *tu.Client, task string) string {
+	t.Helper()
+	var out struct {
+		Task struct {
+			Build string `json:"review_build"`
+		} `json:"task"`
+	}
+	tok.Do("GET", "/api/v1/tasks/"+task, nil).Expect(t, http.StatusOK).JSON(t, &out)
+	return out.Task.Build
+}
+
 func setStatus(status string, extra ...string) func(t *testing.T, tok *tu.Client, task string) {
 	return func(t *testing.T, tok *tu.Client, task string) {
 		t.Helper()
 		body := map[string]any{"status": status}
 		if len(extra) > 0 {
 			body["note"] = extra[0]
+		}
+		if status == "approved" {
+			body["build"] = reviewBuild(t, tok, task)
 		}
 		tok.Do("PATCH", "/api/v1/tasks/"+task, body).Expect(t, http.StatusOK)
 	}
@@ -234,10 +249,10 @@ if ! git rebase -q origin/main; then printf 'A\nB\n' > shared.txt; git add share
 	}
 	if a.BuildFailures != 1 || bb.ReviewRounds < 2 || a.ReviewRounds+bb.ReviewRounds != 3 {
 		// A: one failed build; B: one review; and one more for whichever
-		// lost the merge race (exactly one conflicts).
+		// lost the race: its next build conflicts with the main that has the other.
 		t.Fatalf("rounds: A %d (builds failed %d), B %d", a.ReviewRounds, a.BuildFailures, bb.ReviewRounds)
 	}
-	if jobs["merge"] != 3 || jobs["build"] != 5 {
+	if jobs["merge"] != 2 || jobs["build"] != 5 {
 		t.Fatalf("jobs %v", jobs)
 	}
 	// main has both, merged one at a time with the conflict resolved, and

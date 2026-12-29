@@ -15,6 +15,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/Kolonnade/Agora/internal/gitstatus"
 	"github.com/Kolonnade/Agora/internal/kolo/client"
@@ -57,6 +58,10 @@ import (
 // KindTaskJob is a claim that asks for a build or merge job, without
 // starting a model.
 const KindTaskJob = "task_job"
+
+// KindTaskReview tells the server that this kolo merges only what was reviewed
+// and reports the main that a build was compared with. It gives jobs to no other.
+const KindTaskReview = "task_review"
 
 // RunPipeline is what a task run's claim says about the pipeline.
 type RunPipeline struct {
@@ -105,6 +110,13 @@ type TaskJob struct {
 	Branch string   `json:"branch"`
 	Base   string   `json:"base"`
 	Repo   *RunRepo `json:"repo"`
+	// Commit is the one that was built and reviewed: what a merge takes. Main
+	// is the main branch's commit that the review compared it with.
+	Commit string `json:"commit"`
+	Main   string `json:"main"`
+	// Reviews: the server takes Main with a build's result. An older one
+	// refuses fields that it doesn't know.
+	Reviews bool `json:"reviews"`
 	// Move: the task was moved to this runner, which has no worktree for
 	// it yet (0055).
 	Move *WorktreeMove `json:"move"`
@@ -116,6 +128,7 @@ type JobResult struct {
 	Output string `json:"output"`
 	Diff   string `json:"diff"`
 	Commit string `json:"commit"`
+	Main   string `json:"main,omitempty"` // what a build was compared with
 }
 
 // DefaultVerifyTimeout bounds the verify script when it names no timeout.
@@ -493,6 +506,9 @@ func (r *Runner) runJob(ctx context.Context, run *Run) {
 		res = JobResult{Status: "error", Output: "this kolo does not know job kind " + j.Kind}
 	}
 	res.clean()
+	if !j.Reviews {
+		res.Main = ""
+	}
 	r.logf("%s: %s after %s", tag, res.Status, time.Since(start).Round(time.Second))
 	err := retry(context.WithoutCancel(ctx), func() error {
 		fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -509,7 +525,7 @@ func (r *Runner) runJob(ctx context.Context, run *Run) {
 // diff, which goes into the task's thread (0259), before each is cut.
 func (res *JobResult) clean() {
 	res.Output = tailBytes(redactText(res.Output), maxJobOutput)
-	res.Diff = redactText(res.Diff)
+	res.Diff = redactDiff(res.Diff)
 	if len(res.Diff) > maxJobDiff {
 		res.Diff = res.Diff[:maxJobDiff] + "\n… (diff cut here)"
 	}
@@ -645,12 +661,24 @@ func (r *Runner) buildJob(ctx context.Context, j *TaskJob) JobResult {
 		return jobErr("fetching the task branch: %v", err)
 	}
 	base := orStr(j.Base, "main")
-	n, err := r.gitRun(ctx, checkout, "rev-list", "--count", "refs/heads/"+base+".."+sha)
+	main, err := r.gitRun(ctx, checkout, "rev-parse", "--verify", "refs/heads/"+base+"^{commit}")
+	if err != nil {
+		return jobErr("reading %s: %v", base, err)
+	}
+	n, err := r.gitRun(ctx, checkout, "rev-list", "--count", main+".."+sha)
 	if err != nil {
 		return jobErr("comparing with %s: %v", base, err)
 	}
 	if n == "0" {
 		return JobResult{Status: "failed", Output: "Nothing to build: branch " + j.Branch + " has no commits beyond " + base + ". Commit your work in the task worktree first."}
+	}
+	change, bad := r.changeOn(ctx, checkout, j, main, sha)
+	if bad != nil {
+		return *bad
+	}
+	diff, err := r.reviewDiff(ctx, checkout, main, sha, change)
+	if err != nil {
+		return jobErr("the diff for the review: %v", err)
 	}
 	dir, remove, err := r.scratchTree(ctx, checkout, j, "build", sha)
 	if err != nil {
@@ -664,8 +692,6 @@ func (r *Runner) buildJob(ctx context.Context, j *TaskJob) JobResult {
 	if !ok {
 		return JobResult{Status: "failed", Output: out, Commit: sha}
 	}
-	stat, _ := r.gitRun(ctx, checkout, "diff", "--stat", base+"..."+sha)
-	diff, _ := r.gitRun(ctx, checkout, "diff", base+"..."+sha)
 	if r.PipelinePush {
 		// The built branch on origin, so the task can move to another
 		// computer without losing its work (0055).
@@ -674,10 +700,16 @@ func (r *Runner) buildJob(ctx context.Context, j *TaskJob) JobResult {
 			out += "\nBuilt; pushing branch " + j.Branch + " to origin failed: " + err.Error() + po
 		}
 	}
-	return JobResult{Status: "passed", Output: out, Diff: strings.TrimSpace(stat + "\n\n" + diff), Commit: sha}
+	return JobResult{Status: "passed", Output: out, Diff: diff, Commit: sha, Main: main}
 }
 
+// mergeJob merges the commit that was built and reviewed, and no other. When
+// main has moved since, what lands is the reviewed change on the new main, built
+// again: the same files as if all that the reviewer saw were applied to it.
 func (r *Runner) mergeJob(ctx context.Context, j *TaskJob) JobResult {
+	if !objectID.MatchString(j.Commit) || !objectID.MatchString(j.Main) {
+		return jobErr("Agora didn't say which commit was built and reviewed. Update the Agora server, then set the task to needs_build")
+	}
 	checkout, wt, bad := r.jobCheckout(ctx, j)
 	if bad != nil {
 		return *bad
@@ -689,39 +721,69 @@ func (r *Runner) mergeJob(ctx context.Context, j *TaskJob) JobResult {
 		return jobErr("fetching the task branch: %v", err)
 	}
 	base := orStr(j.Base, "main")
-	oldMain, err := r.gitRun(ctx, checkout, "rev-parse", "--verify", "refs/heads/"+base)
+	oldMain, err := r.gitRun(ctx, checkout, "rev-parse", "--verify", "refs/heads/"+base+"^{commit}")
 	if err != nil {
 		return jobErr("reading %s: %v", base, err)
 	}
-	dir, remove, err := r.scratchTree(ctx, checkout, j, "build", sha)
-	if err != nil {
-		return jobErr("checking out the task branch: %v", err)
+	if sha == oldMain && r.leadsTo(ctx, checkout, j.Commit, oldMain) {
+		sha = j.Commit // merged before; the runner stopped before it said so
 	}
-	defer remove()
-	if _, err := r.gitRun(ctx, dir, "rebase", "--quiet", oldMain); err != nil {
-		files, _ := r.gitRun(ctx, dir, "diff", "--name-only", "--diff-filter=U")
-		_, _ = r.gitRun(ctx, dir, "rebase", "--abort")
-		out := "Rebasing " + j.Branch + " on " + base + " (" + short(oldMain) + ") conflicts"
-		if files != "" {
-			out += " in:\n" + files
+	if sha != j.Commit {
+		return JobResult{Status: "failed", Output: fmt.Sprintf("%s was built and reviewed, but %s is at %s now. Set the task to needs_build to have that built and reviewed.",
+			short(j.Commit), j.Branch, short(sha))}
+	}
+	head, verifyOut := oldMain, ""
+	if !r.leadsTo(ctx, checkout, sha, oldMain) {
+		if !r.leadsTo(ctx, checkout, j.Main, oldMain) {
+			return JobResult{Status: "failed", Output: fmt.Sprintf("%s was at %s when %s was built, and isn't based on that now (%s). Set the task to needs_build to have it built and reviewed again.",
+				base, short(j.Main), short(sha), short(oldMain))}
 		}
-		return JobResult{Status: "conflict", Output: out + "\n\nIn your task worktree: git fetch origin && git rebase origin/" + base + ", resolve, commit, and set the task to needs_build again."}
-	}
-	head, err := r.gitRun(ctx, dir, "rev-parse", "HEAD")
-	if err != nil {
-		return jobErr("%v", err)
-	}
-	verifyOut := ""
-	if mb, _ := r.gitRun(ctx, checkout, "merge-base", sha, oldMain); mb != oldMain {
-		// main moved since the build: test the rebased work again.
-		out, ok, err := r.verify(ctx, checkout, dir)
+		// What the reviewer saw, as one commit on the main of that time: with the
+		// branch's own history, git would take what the branch undid of a commit
+		// that has landed since for a change to make.
+		change, bad := r.changeOn(ctx, checkout, j, j.Main, sha)
+		if bad != nil {
+			return *bad
+		}
+		if change, err = r.oneCommit(ctx, checkout, j, j.Main, change+"^{tree}"); err != nil {
+			return jobErr("%v", err)
+		}
+		if change, bad = r.changeOn(ctx, checkout, j, oldMain, change); bad != nil {
+			return *bad
+		}
+		built := r.leadsTo(ctx, checkout, oldMain, sha) // with all that main has
+		want, err := r.gitRun(ctx, checkout, "rev-parse", "--verify", change+"^{tree}")
 		if err != nil {
 			return jobErr("%v", err)
 		}
-		if !ok {
-			return JobResult{Status: "failed", Output: "After rebasing on " + base + ":\n" + out}
+		head = sha
+		dir := ""
+		if !built {
+			d, remove, err := r.scratchTree(ctx, checkout, j, "build", sha)
+			if err != nil {
+				return jobErr("checking out the task branch: %v", err)
+			}
+			defer remove()
+			dir = d
+			if head, bad = r.rebase(ctx, dir, j, base, oldMain); bad != nil {
+				return *bad
+			}
 		}
-		verifyOut = out
+		if got, err := r.gitRun(ctx, checkout, "rev-parse", "--verify", head+"^{tree}"); err != nil {
+			return jobErr("%v", err)
+		} else if got != want {
+			return *conflictWith(j, base, oldMain, "gives something else than what was reviewed. The branch may have merges in it, or changes that are in "+base+" now.")
+		}
+		if !built {
+			out, ok, err := r.verify(ctx, checkout, dir)
+			if err != nil {
+				return jobErr("%v", err)
+			}
+			if !ok {
+				return JobResult{Status: "failed", Output: "After rebasing on " + base + ":\n" + out}
+			}
+			verifyOut = out
+		}
 	}
 	code := head
 	if j.Task.Issue != "" {
@@ -732,7 +794,7 @@ func (r *Runner) mergeJob(ctx context.Context, j *TaskJob) JobResult {
 			return jobErr("checking out the rebased branch: %v", err)
 		}
 		defer removeClean()
-		if h, err := r.resolveIssue(ctx, clean, j, code); err != nil {
+		if h, err := r.resolveIssue(ctx, clean, j, code, code == oldMain); err != nil {
 			return jobErr("marking issue %s resolved: %v", j.Task.Issue, err)
 		} else if h != "" {
 			head = h
@@ -756,10 +818,133 @@ func (r *Runner) mergeJob(ctx context.Context, j *TaskJob) JobResult {
 	return JobResult{Status: "passed", Output: verifyOut, Commit: code}
 }
 
+// leadsTo reports whether from has c in its history.
+func (r *Runner) leadsTo(ctx context.Context, checkout, c, from string) bool {
+	_, err := r.gitRun(ctx, checkout, "merge-base", "--is-ancestor", c, from)
+	return err == nil
+}
+
+// conflictWith sends the task back to have its branch rebased on main.
+func conflictWith(j *TaskJob, base, main, what string) *JobResult {
+	return &JobResult{Status: "conflict", Output: "Putting " + j.Branch + " on " + base + " (" + short(main) + ") " + what +
+		"\n\nIn your task worktree: git fetch origin && git rebase origin/" + base + ", resolve, commit, and set the task to needs_build again."}
+}
+
+// unmerged says which files have conflicts in dir.
+func (r *Runner) unmerged(ctx context.Context, dir string) string {
+	if files, _ := r.gitRun(ctx, dir, "diff", "--name-only", "--diff-filter=U"); files != "" {
+		return "gives conflicts in:\n" + files
+	}
+	return "gives conflicts"
+}
+
+// changeOn is all that merging commit c into main changes, as one commit on
+// main: c itself if it is based on main.
+func (r *Runner) changeOn(ctx context.Context, checkout string, j *TaskJob, main, c string) (string, *JobResult) {
+	if r.leadsTo(ctx, checkout, main, c) {
+		return c, nil
+	}
+	failed := func(err error) *JobResult { x := jobErr("comparing with %s: %v", short(main), err); return &x }
+	dir, remove, err := r.scratchTree(ctx, checkout, j, "merge", main)
+	if err != nil {
+		return "", failed(err)
+	}
+	defer remove()
+	if _, err := r.gitRun(ctx, dir, "-c", "merge.verifySignatures=false", "merge", "--quiet", "--no-commit", "--no-ff", c); err != nil {
+		return "", conflictWith(j, orStr(j.Base, "main"), main, r.unmerged(ctx, dir))
+	}
+	tree, err := r.gitRun(ctx, dir, "write-tree")
+	if err != nil {
+		return "", failed(err)
+	}
+	one, err := r.oneCommit(ctx, checkout, j, main, tree)
+	if err != nil {
+		return "", failed(err)
+	}
+	return one, nil
+}
+
+// oneCommit makes a commit of tree on parent.
+func (r *Runner) oneCommit(ctx context.Context, checkout string, j *TaskJob, parent, tree string) (string, error) {
+	return r.gitRun(ctx, checkout, "commit-tree", "-m", "All changes of "+j.Branch, "-p", parent, tree)
+}
+
+// rebase puts the reviewed commit, checked out in dir, on top of main and
+// returns the new head. It takes the commits one by one and leaves merges out,
+// with what they changed: the caller compares the result with what was reviewed.
+func (r *Runner) rebase(ctx context.Context, dir string, j *TaskJob, base, main string) (string, *JobResult) {
+	if _, err := r.gitRun(ctx, dir, "-c", "rebase.backend=merge", "-c", "rebase.autoSquash=false", "-c", "rebase.updateRefs=false", "-c", "rebase.rebaseMerges=false",
+		"rebase", "--quiet", main); err != nil {
+		what := conflictWith(j, base, main, r.unmerged(ctx, dir))
+		_, _ = r.gitRun(ctx, dir, "rebase", "--abort")
+		return "", what
+	}
+	head, err := r.gitRun(ctx, dir, "rev-parse", "HEAD")
+	if err != nil {
+		x := jobErr("%v", err)
+		return "", &x
+	}
+	return head, nil
+}
+
+// reviewDiff is what the reviewer reads: all that merging sha into main
+// changes, after the git command that shows it, and the commits that would land.
+func (r *Runner) reviewDiff(ctx context.Context, checkout, main, sha, change string) (string, error) {
+	commits, err := r.gitRun(ctx, checkout, "-c", "log.showSignature=false", "log", "--no-color", "--max-count=51", "--format=%h %an: %s", main+".."+sha)
+	if err != nil {
+		return "", err
+	}
+	l := strings.Split(commits, "\n")
+	if len(l) > 50 {
+		l = append(l[:50], "… (more commits)")
+	}
+	for i := range l {
+		if c := []rune(l[i]); len(c) > 120 {
+			l[i] = string(c[:120]) + "…"
+		}
+	}
+	commits = strings.Join(l, "\n")
+	// None of the owner's settings may leave a part out.
+	diff := func(more ...string) (string, error) {
+		return r.gitRun(ctx, checkout, append(append([]string{"diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--ignore-submodules=none", "--submodule=short"}, more...), main, change, "--")...)
+	}
+	stat, err := diff("--stat=200")
+	if err != nil {
+		return "", err
+	}
+	patch, err := diff()
+	if err != nil {
+		return "", err
+	}
+	return "git diff " + main + " " + change + "\n\n" + visible("Commits:\n"+commits+"\n\n"+stat+"\n\n"+patch), nil
+}
+
+// visible writes out the characters that could make a line of a diff look like
+// another one, or like several, or that show nothing: control characters as ^M,
+// others as <U+202E>.
+func visible(s string) string {
+	var b strings.Builder
+	for _, c := range s {
+		switch {
+		case c == '\n' || c == '\t':
+			b.WriteRune(c)
+		case c < 0x20:
+			b.WriteByte('^')
+			b.WriteRune(c + '@')
+		case unicode.IsControl(c) || unicode.In(c, unicode.Cf, unicode.Zl, unicode.Zp, unicode.Variation_Selector) || c == 0x115f || c == 0x1160 || c == 0x3164 || c == 0xffa0:
+			fmt.Fprintf(&b, "<U+%04X>", c)
+		default:
+			b.WriteRune(c)
+		}
+	}
+	return b.String()
+}
+
 // resolveIssue marks the task's issue resolved in a commit of its own on
 // top of the rebased work, as the Issues skill's two-commit workflow does,
-// and returns the new head ("" when the repository has no such issue).
-func (r *Runner) resolveIssue(ctx context.Context, dir string, j *TaskJob, code string) (string, error) {
+// and returns the new head ("" when the repository has no such issue, or main had
+// all of it before, merged, and says that the issue is resolved).
+func (r *Runner) resolveIssue(ctx context.Context, dir string, j *TaskJob, code string, merged bool) (string, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return "", err
@@ -783,6 +968,9 @@ func (r *Runner) resolveIssue(ctx context.Context, dir string, j *TaskJob, code 
 	is, err := issuesync.Parse(issuesync.NumberOf(filepath.Base(rel)), b)
 	if err != nil {
 		return "", err
+	}
+	if merged && is.Status == "resolved" {
+		return "", nil
 	}
 	nb, err := issuesync.Resolve(b, time.Now().Format("2006-01-02"), short(code)[:min(7, len(short(code)))])
 	if err != nil {
@@ -823,7 +1011,7 @@ func (r *Runner) advanceMain(ctx context.Context, checkout, base, old, head stri
 		}
 	}
 	if where != "" && realPath(where) != realPath(checkout) {
-		return fmt.Errorf("%s is checked out in %s, a worktree and not your checkout %s; remove it or switch it to another branch, then set the task back to approved", base, where, checkout)
+		return fmt.Errorf("%s is checked out in %s, a worktree and not your checkout %s; remove it or switch it to another branch, then set the task to in_review and approve it again", base, where, checkout)
 	}
 	if where == "" {
 		_, err := r.gitRun(ctx, checkout, "update-ref", "refs/heads/"+base, head, old)
@@ -832,12 +1020,12 @@ func (r *Runner) advanceMain(ctx context.Context, checkout, base, old, head stri
 	if st, err := r.gitRun(ctx, where, "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all"); err != nil {
 		return err
 	} else if st != "" {
-		return fmt.Errorf("%s is checked out in %s with uncommitted changes; commit or stash them, then set the task back to approved", base, where)
+		return fmt.Errorf("%s is checked out in %s with uncommitted changes; commit or stash them, then set the task to in_review and approve it again", base, where)
 	}
 	if now, err := r.gitRun(ctx, where, "rev-parse", "HEAD"); err != nil {
 		return err
 	} else if now != old {
-		return fmt.Errorf("%s moved during the merge; set the task back to approved to merge again", base)
+		return fmt.Errorf("%s moved during the merge; set the task to in_review and approve it again", base)
 	}
 	_, err = r.gitRun(ctx, where, "merge", "--ff-only", "--quiet", head)
 	return err
@@ -987,6 +1175,17 @@ func tailBytes(s string, n int) string {
 
 // redactText redacts secrets from job output with the runner's redactor.
 func redactText(s string) string { s, _ = Redact(s); return s }
+
+// redactDiff redacts each file of a diff by itself: what looks like the start of
+// a key, with no end, must not hide the files after it.
+func redactDiff(s string) string {
+	const file = "\ndiff --git "
+	parts := strings.Split(s, file)
+	for i := range parts {
+		parts[i] = redactText(parts[i])
+	}
+	return strings.Join(parts, file)
+}
 
 // fetchForWorktree: chatWorktree fetches the default branch first. Tests
 // turn it off, so that no test reaches a real remote.

@@ -59,7 +59,7 @@ func TestPipelineDutiesAndJobs(t *testing.T) {
 	if err != nil || j == nil {
 		t.Fatalf("claim %v %v", j, err)
 	}
-	if _, err := e.st.FinishTaskJob(ctx, j.ID, e.alex.ID, store.JobFailed, "--- FAIL: TestLogin <b>", "-return 302\n+return 200", ""); err != nil {
+	if _, err := e.st.FinishTaskJob(ctx, j.ID, e.alex.ID, store.JobFailed, "--- FAIL: TestLogin <b>", "-return 302\n+return 200", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.st.EnqueueTaskJob(ctx, task, store.JobBuild, agent); err != nil {
@@ -90,7 +90,7 @@ func TestPipelineHomeRunnerOnThread(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := e.st.RunnerReport(ctx, k.ID, e.alex.ID, name, name+".lan", "kolo v1", []byte(`{"claude":{"version":"2"}}`),
-			store.RunnerLoad{Kinds: []string{store.KindTaskJob}}); err != nil {
+			store.RunnerLoad{Kinds: []string{store.KindTaskReview}}); err != nil {
 			t.Fatal(err)
 		}
 		keys = append(keys, k.ID)

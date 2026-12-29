@@ -261,13 +261,13 @@ var pausedSteps = map[string]string{"needs_build": "the build", "approved": "the
 
 // holdRoute records a pipeline step the pause holds back, and says so in
 // the task's thread.
-func (a *API) holdRoute(ctx context.Context, tp store.TeamPipeline, t store.Task, why, diff string, i *store.TeamInstruction) {
+func (a *API) holdRoute(ctx context.Context, tp store.TeamPipeline, t store.Task, why string, i *store.TeamInstruction) {
 	coder, _, err := a.st.TaskClaimant(ctx, t.ID)
 	if err != nil {
 		a.log.Warn("hold pipeline step", "task", t.ID, "err", err)
 	}
 	if err := a.st.HoldWake(ctx, store.HeldWake{TeamID: t.TeamID, TaskID: t.ID, Kind: "route", Status: t.Status, AgentID: coder.ID,
-		ByMember: tp.OwnerID, Why: why, Diff: diff}); err != nil {
+		ByMember: tp.OwnerID, Why: why}); err != nil {
 		a.log.Warn("hold pipeline step", "task", t.ID, "err", err)
 		return
 	}
@@ -307,7 +307,7 @@ func (a *API) resumeHeld(ctx context.Context, teamID string) {
 			if !tp.On || t.Status != h.Status {
 				continue
 			}
-			if err := a.route(ctx, tp, t, h.Why, h.Diff); err != nil {
+			if err := a.route(ctx, tp, t, h.Why); err != nil {
 				a.log.Warn("resume pipeline step", "task", t.ID, "err", err)
 			}
 		case "assign":

@@ -76,7 +76,7 @@ func (s *Store) TaskHome(ctx context.Context, taskID string) (*HomeRunner, error
 	err := s.Pool.QueryRow(ctx, `SELECT u.key_id::text, u.member_id::text, `+runnerNameSQL("u")+`, u.seen_at,
 		(k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())), $2 = ANY(u.kinds), t.pipeline_move
 		FROM tasks t JOIN runners u ON u.key_id = t.pipeline_runner_id JOIN api_keys k ON k.id = u.key_id
-		WHERE t.id::text = $1`, taskID, KindTaskJob).Scan(&h.KeyID, &h.MemberID, &h.Name, &seen, &live, &h.Pipeline, &mv)
+		WHERE t.id::text = $1`, taskID, KindTaskReview).Scan(&h.KeyID, &h.MemberID, &h.Name, &seen, &live, &h.Pipeline, &mv)
 	if err == pgx.ErrNoRows {
 		return nil, nil
 	}

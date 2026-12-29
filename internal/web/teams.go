@@ -341,7 +341,7 @@ func pipelineRunnerText(ctx context.Context, st *store.Store, ownerID string) st
 	case pipeline:
 		return "its runner takes pipeline jobs"
 	case online:
-		return "its owner's runner is online but not started with --pipeline: builds and merges wait"
+		return "its owner's runner is online but not started with --pipeline, or has an older kolo: builds and merges wait"
 	}
 	return "no runner of its owner is online: builds and merges wait"
 }

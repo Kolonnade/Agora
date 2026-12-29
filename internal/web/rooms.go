@@ -417,6 +417,10 @@ func (u *UI) setTaskStatus(w http.ResponseWriter, r *http.Request, v *viewer) {
 		return
 	}
 	in := map[string]any{"status": status}
+	// The page may show an earlier build than the one under review now.
+	if c, ok := r.PostForm["build"]; ok && status == "approved" {
+		in["build"] = c[0]
+	}
 	if note := strings.TrimSpace(r.PostFormValue("note")); note != "" {
 		in["note"] = note
 	}

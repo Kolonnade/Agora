@@ -738,13 +738,14 @@ func init() {
 	type updateTask struct {
 		TaskID     string    `json:"task_id"`
 		Status     string    `json:"status,omitempty" jsonschema:"open, claimed, blocked, needs_review, needs_build, in_review, changes_requested, approved, done or cancelled"`
-		Note       string    `json:"note,omitempty" jsonschema:"a reply posted in its thread"`
-		StatusNote *string   `json:"status_note,omitempty" jsonschema:"one line: done, next, or blocked on what; empty clears it"`
-		Assignee   *string   `json:"assignee,omitempty" jsonschema:"@handle on the task's team (woken to work it); empty clears it"`
-		Next       string    `json:"next,omitempty" jsonschema:"your next step when this run ends: continue (another run of you is queued), blocked: <why>, waiting: #<issue or task>, or done"`
-		Reviewer   *string   `json:"reviewer,omitempty" jsonschema:"@handle who reviews it, with needs_review (one of reviewers)"`
+		Note       string    `json:"note,omitempty" jsonschema:"a reply in its thread"`
+		StatusNote *string   `json:"status_note,omitempty" jsonschema:"one line: done, next, blocked on what; empty clears it"`
+		Assignee   *string   `json:"assignee,omitempty" jsonschema:"@handle on its team (woken); empty clears it"`
+		Next       string    `json:"next,omitempty" jsonschema:"your next step when this run ends: continue (another run is queued), blocked: <why>, waiting: #<issue or task>, or done"`
+		Reviewer   *string   `json:"reviewer,omitempty" jsonschema:"@handle, with needs_review (one of reviewers)"`
 		Reviewers  *[]string `json:"reviewers,omitempty" jsonschema:"@handles who may review it"`
-		WaitsOn    *[]string `json:"waits_on,omitempty" jsonschema:"tasks it waits on: #issue or task id"`
+		WaitsOn    *[]string `json:"waits_on,omitempty" jsonschema:"#issue or task id"`
+		Build      string    `json:"build,omitempty" jsonschema:"approved: id of the build reviewed"`
 	}
 	passthrough("update_task", "Move a task along (needs_review with a reviewer, or done): its status wakes whoever acts next. While you work it, keep its status note current and give your next step (next) before your run ends.", "tasks:write",
 		func(in updateTask) (string, string, any, error) {
@@ -754,6 +755,9 @@ func init() {
 			}
 			if in.Status != "" {
 				b["status"] = in.Status
+			}
+			if in.Build != "" {
+				b["build"] = in.Build
 			}
 			if in.StatusNote != nil {
 				b["status_note"] = *in.StatusNote

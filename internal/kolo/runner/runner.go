@@ -1238,7 +1238,7 @@ func (r *Runner) claimKinds() []string {
 		kinds = append(kinds, KindGitStatus)
 	}
 	if r.Pipeline {
-		kinds = append(kinds, KindTaskJob)
+		kinds = append(kinds, KindTaskJob, KindTaskReview)
 	}
 	if r.LiveRuntimes && r.Live != nil {
 		// Live runtimes (0173): an agent may run in several rooms at once,

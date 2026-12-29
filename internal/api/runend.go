@@ -317,7 +317,7 @@ func (x *runEnd) review(ctx context.Context) {
 		a.log.Warn("run end: review", "task", t.ID, "err", err)
 		return
 	}
-	a.routeTask(ctx, t, cur, "", "")
+	a.routeTask(ctx, t, cur, "")
 }
 
 // wakeLead wakes the team's lead in the task's thread about what happened

@@ -142,7 +142,7 @@ func TestHeartbeatReportsKinds(t *testing.T) {
 		}
 		kinds, ok := last["kinds"].([]any)
 		switch {
-		case !older && (!ok || !slices.Equal(kinds, []any{"git_status", "task_job"})):
+		case !older && (!ok || !slices.Equal(kinds, []any{"git_status", "task_job", "task_review"})):
 			t.Errorf("kinds %v", last["kinds"])
 		case older && ok:
 			t.Errorf("an older server got kinds: %v", last)

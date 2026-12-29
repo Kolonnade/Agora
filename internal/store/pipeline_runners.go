@@ -12,13 +12,18 @@ import (
 
 // Pipeline jobs nobody can run (0050). A build or merge job is handed only
 // to the runner of the task's coder's owner, and only when that runner
-// takes task_job claims (kolo runner --pipeline). The runner says which
+// takes them (kolo runner --pipeline). The runner says which
 // claim kinds it takes in its heartbeat (runners.kinds), so the server can
 // tell, when it queues a job, whether anyone will run it; and a job check
 // wakes the team's lead when a job has waited too long anyway.
 
 // KindTaskJob is the claim kind of the pipeline's build and merge jobs.
 const KindTaskJob = "task_job"
+
+// KindTaskReview says that a runner merges only what was reviewed, and reports
+// what a build was compared with. Jobs go only to a runner that has it: a kolo
+// from before 1.2.3 merges whatever the branch has by then.
+const KindTaskReview = "task_review"
 
 // JobLabel is the via label of the check that wakes the lead when a
 // pipeline job has waited too long (0050).
@@ -34,7 +39,7 @@ const JobWaitLimit = 10 * time.Minute
 func (s *Store) PipelineRunners(ctx context.Context, ownerID string) (online, pipeline bool, err error) {
 	err = s.Pool.QueryRow(ctx, `SELECT count(*) > 0, coalesce(bool_or($2 = ANY(u.kinds)), false) FROM runners u
 		JOIN api_keys k ON k.id = u.key_id AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())
-		WHERE u.member_id = $1 AND u.seen_at > now() - make_interval(secs => $3)`, ownerID, KindTaskJob, RunnerFresh.Seconds()).
+		WHERE u.member_id = $1 AND u.seen_at > now() - make_interval(secs => $3)`, ownerID, KindTaskReview, RunnerFresh.Seconds()).
 		Scan(&online, &pipeline)
 	return online, pipeline, err
 }

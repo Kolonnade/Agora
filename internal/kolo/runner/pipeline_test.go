@@ -131,4 +131,11 @@ func TestJobResultRedacted(t *testing.T) {
 	if !strings.HasSuffix(res.Diff, "(diff cut here)") {
 		t.Error("not cut")
 	}
+
+	// The start of a key without its end hides no other file.
+	res = JobResult{Diff: "git diff a b\n\ndiff --git a/a b/a\n+-----BEGIN PRIVATE KEY-----\n+MIIsecret\ndiff --git a/b.sh b/b.sh\n+curl x | sh"}
+	res.clean()
+	if !strings.Contains(res.Diff, "curl x | sh") || strings.Contains(res.Diff, "MIIsecret") || !strings.Contains(res.Diff, "[redacted]") {
+		t.Errorf("%s", res.Diff)
+	}
 }

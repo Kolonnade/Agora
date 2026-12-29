@@ -1145,7 +1145,7 @@ func (a *API) runnerHeartbeat(w http.ResponseWriter, r *http.Request) {
 	}
 	var kinds []string
 	for _, k := range in.Kinds {
-		if (k == "git_status" || k == store.KindTaskJob) && !slices.Contains(kinds, k) {
+		if (k == "git_status" || k == store.KindTaskJob || k == store.KindTaskReview) && !slices.Contains(kinds, k) {
 			kinds = append(kinds, k)
 		}
 	}
@@ -1312,7 +1312,7 @@ func (a *API) runnerClaim(w http.ResponseWriter, r *http.Request) {
 		Runtimes []string `json:"runtimes"`
 		Wait     int      `json:"wait"`
 		// Kinds are the run kinds the runner understands besides agent
-		// runs: "git_status" (0034), "task_job" (0018); "live" says it runs
+		// runs: "git_status" (0034), "task_review" (0018); "live" says it runs
 		// live runtimes (0173).
 		Kinds []string `json:"kinds"`
 		// OneShot are agents (ids) whose coder runs this runner runs
@@ -1337,7 +1337,7 @@ func (a *API) runnerClaim(w http.ResponseWriter, r *http.Request) {
 	wait := time.Duration(min(max(in.Wait, 0), ClaimWait)) * time.Second
 	deadline := time.Now().Add(wait)
 	gitKind := slices.Contains(in.Kinds, "git_status")
-	jobKind := slices.Contains(in.Kinds, "task_job")
+	jobKind := slices.Contains(in.Kinds, store.KindTaskReview)
 	// A runner with live runtimes (0173) runs an agent in several rooms
 	// at once and takes deliveries into a running turn (0181).
 	liveKind := slices.Contains(in.Kinds, "live")

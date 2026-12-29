@@ -189,7 +189,7 @@ echo '{"type":"result","is_error":false,"result":"Done.","session_id":"sess-1"}'
 	// Move the task to studio, fetching from its "shared" remote.
 	b.Do("POST", "/api/v1/tasks/"+task.ID+"/move-worktree", map[string]any{"runner": "studio", "remote": "shared"}).Expect(t, http.StatusOK)
 	work(studio, run, "", func(tok *tu.Client) {
-		tok.Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"status": "approved"}).Expect(t, http.StatusOK)
+		tok.Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"status": "approved", "build": reviewBuild(t, tok, task.ID)}).Expect(t, http.StatusOK)
 	})
 	if job := claim(mac); job != nil {
 		t.Fatalf("mac claimed after the move: %+v", job)

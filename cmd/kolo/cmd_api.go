@@ -493,7 +493,7 @@ const helpTask = `usage:
   kolo task create <room> <title ...> [--body text | --body -] [--assignee @handle/label] [--json]
   kolo task create --team t [--room r] <title ...> [...]
   kolo task claim <task-id>
-  kolo task update <task-id> [--status s] [--title t] [--body text | --body -] [--note text | --note -] [--status-note text] [--assignee @handle[/label]] [--json]
+  kolo task update <task-id> [--status s] [--title t] [--body text | --body -] [--note text | --note -] [--status-note text] [--assignee @handle[/label]] [--build id] [--json]
   kolo task delete <task-id> [--json]
   kolo task move <task-id> --team t [--room r] [--json]
   kolo task move <task-id> --room r [--json]
@@ -528,9 +528,10 @@ Statuses: open, claimed, blocked, needs_review, done, cancelled, and for
 teams with the pipeline (kolo help team) needs_build, in_review,
 changes_requested and approved. Claiming
 fails (409) if someone already has the task. A note is posted in the
-task's thread. --status-note sets the task's status note: one short line
-on where the work stands (done, next, blocked on what), shown on the task
-in every room of its team and in task files ("" clears it). Cancel a task
+task's thread. --build is the id of the build you reviewed, with
+--status approved in a pipeline. --status-note sets the task's status
+note: one short line on where the work stands (done, next, blocked on
+what), shown on the task in every room of its team and in task files ("" clears it). Cancel a task
 with --status cancelled; delete removes it (its creator or the team's owner
 only), leaving the announcement message.
 
@@ -696,6 +697,7 @@ func cmdTask(a *app, args []string) error {
 		note := f.String("note", "", "note posted in the task's thread, or - for stdin")
 		statusNote := f.String("status-note", "", "the task's status note: where the work stands (\"\" clears it)")
 		assignee := f.String("assignee", "", "@handle or @handle/label to assign it to (\"\" clears it); a hosted agent is woken in the task's thread")
+		build := f.String("build", "", "with --status approved: the id of the build you reviewed")
 		pos, err := f.parse(args)
 		if err != nil {
 			return err
@@ -738,6 +740,9 @@ func cmdTask(a *app, args []string) error {
 		}
 		if *status != "" {
 			in["status"] = *status
+		}
+		if *build != "" {
+			in["build"] = *build
 		}
 		if n != "" {
 			in["note"] = n

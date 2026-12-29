@@ -102,11 +102,11 @@ func JobWhy(j store.WaitingJob) string {
 	case j.Home != nil && !j.Home.Online:
 		return "waiting for " + inert(j.Home.Name) + ", which holds the task's worktree (offline; or move the task: kolo task move-worktree)"
 	case j.Home != nil && !j.Home.Pipeline:
-		return "waiting for " + inert(j.Home.Name) + ", which holds the task's worktree (not started with --pipeline)"
+		return "waiting for " + inert(j.Home.Name) + ", which holds the task's worktree (not started with --pipeline, or has an older kolo)"
 	case !j.Online:
 		return "no runner of " + owner + " is online"
 	case !j.Pipeline:
-		return owner + "'s runner is online but was not started with --pipeline"
+		return owner + "'s runner is online but was not started with --pipeline, or has an older kolo"
 	case j.Kind == store.JobMerge:
 		return owner + "'s runner takes pipeline jobs but has not taken it (busy, or another merge of the team is running)"
 	default:

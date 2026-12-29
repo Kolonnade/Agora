@@ -184,7 +184,15 @@ type TaskJob struct {
 	Attempt int    `json:"attempt"`
 	Output  string `json:"output"`
 	Diff    string `json:"diff"`
-	Commit  string `json:"commit"`
+	// Commit is what a build was made from. A merge has the commit it is for,
+	// then the one that it made.
+	Commit string `json:"commit"`
+	// Main is the main branch's commit that a build was compared with, and
+	// Remote and Branch the repository and that branch. A merge has them from
+	// the build that was reviewed.
+	Main   string `json:"main"`
+	Remote string `json:"remote"`
+	Branch string `json:"branch"`
 	// Runner is the name of the runner that claimed it ("" before).
 	Runner     string     `json:"runner"`
 	CreatedAt  time.Time  `json:"created_at"`
@@ -193,21 +201,21 @@ type TaskJob struct {
 }
 
 var jobSelect = `SELECT j.id, j.task_id, j.team_id, j.kind, j.agent_id, m.handle, j.owner_id, j.status, j.attempt, j.output, j.diff,
-	j.commit_sha, COALESCE(` + runnerNameSQL("ru") + `, ''), j.created_at, j.claimed_at, j.finished_at
+	j.commit_sha, j.main_sha, j.repo_remote, j.repo_branch, COALESCE(` + runnerNameSQL("ru") + `, ''), j.created_at, j.claimed_at, j.finished_at
 	FROM task_jobs j JOIN members m ON m.id = j.agent_id LEFT JOIN runners ru ON ru.key_id = j.runner_id`
 
 func scanJobs(rows pgx.Rows) ([]TaskJob, error) {
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (TaskJob, error) {
 		var j TaskJob
 		err := r.Scan(&j.ID, &j.TaskID, &j.TeamID, &j.Kind, &j.AgentID, &j.Agent, &j.OwnerID, &j.Status, &j.Attempt, &j.Output, &j.Diff,
-			&j.Commit, &j.Runner, &j.CreatedAt, &j.ClaimedAt, &j.FinishedAt)
+			&j.Commit, &j.Main, &j.Remote, &j.Branch, &j.Runner, &j.CreatedAt, &j.ClaimedAt, &j.FinishedAt)
 		return j, err
 	})
 }
 
 // EnqueueTaskJob queues a job for the runner of agent (the task's coder),
 // cancelling the task's jobs that are still queued or running: only the
-// latest step counts.
+// latest step counts. A merge is for the build under review.
 func (s *Store) EnqueueTaskJob(ctx context.Context, t Task, kind string, agent PipelineAgent) (TaskJob, error) {
 	var id string
 	err := s.tx(ctx, func(tx pgx.Tx) error {
@@ -215,13 +223,21 @@ func (s *Store) EnqueueTaskJob(ctx context.Context, t Task, kind string, agent P
 			WHERE task_id = $1 AND status IN ('queued', 'running')`, t.ID); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, `INSERT INTO task_jobs (task_id, team_id, kind, agent_id, owner_id) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+		return tx.QueryRow(ctx, `INSERT INTO task_jobs (task_id, team_id, kind, agent_id, owner_id, commit_sha, main_sha, repo_remote, repo_branch)
+			SELECT t.id, $2, $3::text, $4, $5, COALESCE(j.commit_sha, ''), COALESCE(j.main_sha, ''), COALESCE(j.repo_remote, ''), COALESCE(j.repo_branch, '')
+			FROM tasks t LEFT JOIN task_jobs j ON j.id = t.review_job_id AND $3::text = 'merge' WHERE t.id = $1 RETURNING id`,
 			t.ID, t.TeamID, kind, agent.ID, agent.OwnerID).Scan(&id)
 	})
 	if err != nil {
 		return TaskJob{}, err
 	}
 	return s.TaskJob(ctx, id)
+}
+
+// SetJobRepo records the repository and the branch that a claimed build is for.
+func (s *Store) SetJobRepo(ctx context.Context, id, remote, branch string) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE task_jobs SET repo_remote = $2, repo_branch = $3 WHERE id::text = $1`, id, remote, branch)
+	return err
 }
 
 // CancelTaskJobs cancels a task's queued and running jobs.
@@ -304,10 +320,12 @@ func (s *Store) ClaimTaskJob(ctx context.Context, ownerID, keyID string) (*TaskJ
 // handed to another claim).
 var ErrJobDone = fmt.Errorf("store: the job is not running")
 
-// FinishTaskJob records a job's outcome, reported by ownerID's runner.
-func (s *Store) FinishTaskJob(ctx context.Context, id, ownerID, status, output, diff, commit string) (TaskJob, error) {
-	tag, err := s.Pool.Exec(ctx, `UPDATE task_jobs SET status = $3, output = $4, diff = $5, commit_sha = $6, finished_at = now()
-		WHERE id::text = $1 AND owner_id = $2 AND status = 'running'`, id, ownerID, status, output, diff, commit)
+// FinishTaskJob records a job's outcome, reported by ownerID's runner. main is
+// the commit that a build was compared with.
+func (s *Store) FinishTaskJob(ctx context.Context, id, ownerID, status, output, diff, commit, main string) (TaskJob, error) {
+	tag, err := s.Pool.Exec(ctx, `UPDATE task_jobs SET status = $3, output = $4, diff = $5, commit_sha = COALESCE(NULLIF($6, ''), commit_sha),
+			main_sha = COALESCE(NULLIF($7, ''), main_sha), finished_at = now()
+		WHERE id::text = $1 AND owner_id = $2 AND status = 'running'`, id, ownerID, status, output, diff, commit, main)
 	if err != nil {
 		return TaskJob{}, notFound(err)
 	}

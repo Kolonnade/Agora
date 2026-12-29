@@ -26,9 +26,9 @@ func TestPipelineJobWithoutRunner(t *testing.T) {
 	var rt struct {
 		Runners []store.Runner `json:"runners"`
 	}
-	beat("git_status", "task_job", "future_kind", "task_job")
+	beat("git_status", "task_job", "future_kind", "task_job", "task_review")
 	x.b.Do("GET", "/api/v1/agents/runtimes", nil).Expect(t, http.StatusOK).JSON(t, &rt)
-	if len(rt.Runners) != 1 || !slices.Equal(rt.Runners[0].Kinds, []string{"git_status", "task_job"}) {
+	if len(rt.Runners) != 1 || !slices.Equal(rt.Runners[0].Kinds, []string{"git_status", "task_job", "task_review"}) {
 		t.Fatalf("runners %+v", rt.Runners)
 	}
 
@@ -42,12 +42,12 @@ func TestPipelineJobWithoutRunner(t *testing.T) {
 	elliot.Do("PATCH", path, map[string]any{"status": "needs_build", "status_note": "Fixed the redirect."}).Expect(t, http.StatusOK)
 	m := x.lastInThread(t, task)
 	if !strings.Contains(m.Body, "**Build queued** for @elliot's runner") ||
-		!strings.Contains(m.Body, "**No runner can take it:** @brennan's runner is online but was not started with `--pipeline`") ||
+		!strings.Contains(m.Body, "**No runner can take it:** @brennan's runner is online but was not started with `--pipeline`, or has a kolo older than 1.2.3") ||
 		!strings.Contains(m.Body, "kolo runner --pipeline") || !strings.Contains(m.Body, "/docs/pipeline-setup#5-let-the-runner-take-pipeline-jobs") {
 		t.Fatalf("thread: %q", m.Body)
 	}
 	got := x.task(t, task.ID)
-	if got.Status != "needs_build" || got.StatusNote != "Pipeline: Build waiting: @brennan's runner was not started with --pipeline." {
+	if got.Status != "needs_build" || got.StatusNote != "Pipeline: Build waiting: @brennan's runner was not started with --pipeline, or has a kolo older than 1.2.3." {
 		t.Fatalf("task: %q %q", got.Status, got.StatusNote)
 	}
 	// brennan is flagged: an inbox item for the task.
@@ -88,7 +88,7 @@ func TestPipelineJobWithoutRunner(t *testing.T) {
 
 	// The runner comes back with --pipeline and takes the job: the note
 	// says it runs.
-	beat("git_status", "task_job")
+	beat("git_status", "task_job", "task_review")
 	j := x.job(t, "build", task)
 	if got := x.task(t, task.ID); got.StatusNote != "Build running on the runner." {
 		t.Fatalf("note after the claim %q", got.StatusNote)

@@ -63,12 +63,12 @@ func newHomeEnv(t *testing.T) *homeEnv {
 func (x *homeEnv) beat(t *testing.T, rc *tu.Client, name string) *tu.Resp {
 	t.Helper()
 	return rc.Do("POST", "/api/v1/runner/heartbeat", map[string]any{"name": name, "runtimes": map[string]any{"claude": map[string]any{"version": "2"}},
-		"kinds": []string{"git_status", "task_job"}}).Expect(t, http.StatusOK)
+		"kinds": []string{"git_status", "task_job", "task_review"}}).Expect(t, http.StatusOK)
 }
 
 func (x *homeEnv) claimOn(t *testing.T, rc *tu.Client) *homeClaim {
 	t.Helper()
-	r := rc.Do("POST", "/api/v1/runner/claim", map[string]any{"wait": 0, "kinds": []string{"git_status", "task_job"}})
+	r := rc.Do("POST", "/api/v1/runner/claim", map[string]any{"wait": 0, "kinds": []string{"git_status", "task_job", "task_review"}})
 	if r.Status == http.StatusNoContent {
 		return nil
 	}
@@ -184,9 +184,9 @@ func TestPipelineHomeRunner(t *testing.T) {
 	// A passed build goes to vera: a reviewer's run goes to any runner.
 	elliot.Do("PATCH", path, map[string]any{"status": "needs_build"}).Expect(t, http.StatusOK)
 	j = x.jobOn(t, x.studio, "build", a)
-	x.studio.Do("POST", "/api/v1/runner/jobs/"+j.Run.Job.ID+"/finish", map[string]any{"status": "passed", "diff": "d"}).Expect(t, http.StatusOK)
+	x.studio.Do("POST", "/api/v1/runner/jobs/"+j.Run.Job.ID+"/finish", map[string]any{"status": "passed", "diff": "d", "commit": builtCommit, "main": builtCommit}).Expect(t, http.StatusOK)
 	vera, _ := x.runOn(t, x.runner, "vera", a)
-	vera.Do("PATCH", path, map[string]any{"status": "approved"}).Expect(t, http.StatusOK)
+	vera.Do("PATCH", path, map[string]any{"status": "approved", "build": x.task(t, a.ID).ReviewBuild}).Expect(t, http.StatusOK)
 	// The merge goes only to studio.
 	x.none(t, x.runner, "mac and A's merge")
 	m := x.jobOn(t, x.studio, "merge", a)
@@ -313,7 +313,7 @@ func TestPipelineHomeOneRunner(t *testing.T) {
 	if got := x.task(t, a.ID); got.StatusNote != "Pipeline: Build waiting: no runner of @brennan is online." {
 		t.Fatalf("note %q", got.StatusNote)
 	}
-	x.runner.Do("POST", "/api/v1/runner/heartbeat", map[string]any{"name": "mac", "kinds": []string{"task_job"}}).Expect(t, http.StatusOK)
+	x.runner.Do("POST", "/api/v1/runner/heartbeat", map[string]any{"name": "mac", "kinds": []string{"task_job", "task_review"}}).Expect(t, http.StatusOK)
 	x.job(t, "build", a)
 }
 
@@ -371,7 +371,7 @@ func TestPipelineMoveWorktree(t *testing.T) {
 	if m := x.lastInThread(t, a); !strings.Contains(m.Body, "**Worktree on mac:** branch `agora/"+a.ID[:8]+"` was fetched from `origin` (at `abcdef12`)") {
 		t.Fatalf("thread: %q", m.Body)
 	}
-	x.runner.Do("POST", "/api/v1/runner/jobs/"+j.Run.Job.ID+"/finish", map[string]any{"status": "passed", "diff": "d"}).Expect(t, http.StatusOK)
+	x.runner.Do("POST", "/api/v1/runner/jobs/"+j.Run.Job.ID+"/finish", map[string]any{"status": "passed", "diff": "d", "commit": builtCommit, "main": builtCommit}).Expect(t, http.StatusOK)
 	x.runOn(t, x.studio, "vera", a) // a reviewer's run: any runner
 	x.finishRun(t, "vera")
 

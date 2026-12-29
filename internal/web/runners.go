@@ -279,7 +279,7 @@ func (u *UI) renderRunners(w http.ResponseWriter, r *http.Request, v *viewer, st
 			row := runnerRow{Name: rn.Name, Host: rn.Hostname, Label: rn.KeyLabel, Version: rn.Version, Online: rn.Online,
 				Runtimes: runtimeList(rn.Runtimes), Seen: ago(rn.SeenAt.In(v.Loc), now), SeenISO: rn.SeenAt.UTC().Format(time.RFC3339),
 				Action: "/agents/runners/" + url.PathEscape(rn.KeyID) + "/revoke", Remove: "/agents/runners/" + url.PathEscape(rn.KeyID) + "/removal", Concurrency: rn.Concurrency,
-				Pipeline: slices.Contains(rn.Kinds, store.KindTaskJob), Env: rn.Environment.Summary(), Notes: rn.Notes, Pinned: rn.Agents}
+				Pipeline: slices.Contains(rn.Kinds, store.KindTaskReview), Env: rn.Environment.Summary(), Notes: rn.Notes, Pinned: rn.Agents}
 			for _, t := range rn.Tasks {
 				row.Tasks = append(row.Tasks, runnerTaskRow{Title: t.Title, Status: t.Status, Short: shortTaskID(t.ID),
 					URL: roomURL(t.Room) + "/t/" + url.PathEscape(t.MessageID)})

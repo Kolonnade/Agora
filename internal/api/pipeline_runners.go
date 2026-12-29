@@ -43,8 +43,8 @@ func (a *API) jobQueued(ctx context.Context, tp store.TeamPipeline, t store.Task
 	short := "no runner of " + owner + " is online"
 	why := "no runner of " + owner + " is online, so nothing will run it."
 	if online {
-		short = owner + "'s runner was not started with --pipeline"
-		why = owner + "'s runner is online but was not started with `--pipeline`, so it doesn't take build and merge jobs."
+		short = owner + "'s runner was not started with --pipeline, or has a kolo older than 1.2.3"
+		why = owner + "'s runner is online but was not started with `--pipeline`, or has a kolo older than 1.2.3 (`kolo update`), so it doesn't take build and merge jobs."
 	}
 	h.Body += "\n\n**No runner can take it:** " + why + " " + owner + " needs to run `kolo runner --pipeline` " +
 		"(or save it with `kolo config set --runner-pipeline` and run `kolo runner reload`). " +

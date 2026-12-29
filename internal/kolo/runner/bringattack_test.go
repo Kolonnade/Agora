@@ -306,10 +306,13 @@ func TestBringGrowsNoFurther(t *testing.T) {
 	os.MkdirAll(b.clone+"/.git/info", 0o755)
 	os.WriteFile(b.clone+"/.git/info/grafts", []byte(id+" "+strings.TrimSpace(gitT(t, b.clone, "rev-parse", id+"^"))+" "+hidden+"\n"), 0o644)
 	before := b.state(t) + objectFiles(t, b.own)
-	if _, err := b.bring(t, id, main); err == nil {
-		t.Error("72 MB came over with a limit of 20")
-	} else {
-		t.Log(err)
+	// Some shells count in blocks of twice the size, and let git write 72 MB with
+	// a limit of 40.
+	for _, mb := range []int64{20, 40} {
+		repackMax = mb << 20
+		if _, err := b.bring(t, id, main); err == nil {
+			t.Errorf("72 MB came over with a limit of %d", mb)
+		}
 	}
 	if s := b.state(t) + objectFiles(t, b.own); s != before {
 		t.Error("the checkout changed")

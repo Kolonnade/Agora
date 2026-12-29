@@ -58,6 +58,11 @@ type Task struct {
 	ReviewRounds  int    `json:"review_rounds"`
 	BuildFailures int    `json:"build_failures"`
 	MergeCommit   string `json:"merge_commit"`
+	// ReviewBuild is the passed build under review (a job id), and ReviewCommit
+	// the commit it was made from: the only
+	// one that a merge takes.
+	ReviewBuild  string `json:"review_build,omitempty"`
+	ReviewCommit string `json:"review_commit,omitempty"`
 	// PipelineRunner is the task's home runner (0055): the computer that
 	// holds its worktree, where its build, merge and coder runs go. Nil
 	// until a runner first runs its coder.
@@ -89,7 +94,7 @@ const taskSelect = `SELECT t.id, t.team_id, tm.slug, t.room_id, r.slug, t.messag
 	CASE WHEN ak.id IS NOT NULL THEN am.handle || '/' || ak.label WHEN am.id IS NOT NULL THEN am.handle END,
 	CASE WHEN ck.id IS NOT NULL THEN cm.handle || '/' || ck.label WHEN cm.id IS NOT NULL THEN cm.handle END,
 	cb.handle, t.due_at, t.created_at, t.updated_at, t.claimed_at, wr.since, t.status_note, t.status_note_at, nb.handle,
-	t.issue, t.review_rounds, t.build_failures, t.merge_commit,
+	t.issue, t.review_rounds, t.build_failures, t.merge_commit, COALESCE(t.review_job_id::text, ''), COALESCE((SELECT j.commit_sha FROM task_jobs j WHERE j.id = t.review_job_id), ''),
 	pr.key_id::text, CASE WHEN pr.name <> '' THEN pr.name ELSE pr.hostname END, pr.seen_at,
 	(prk.id IS NOT NULL AND prk.revoked_at IS NULL AND (prk.expires_at IS NULL OR prk.expires_at > now())), t.pipeline_move IS NOT NULL,
 	pg.progress_at, COALESCE(pg.progress_doing, ''), pg.progress_eta_at, pg.progress_percent, t.requires,
@@ -120,7 +125,7 @@ func (s *Store) tasksWhere(ctx context.Context, q querier, where string, args ..
 		var pPct *int
 		err := r.Scan(&t.ID, &t.TeamID, &t.Team, &t.RoomID, &t.Room, &t.MessageID, &t.Title, &t.Body, &t.Status, &t.Assignee, &t.ClaimedBy, &t.CreatedBy, &t.DueAt, &t.CreatedAt, &t.UpdatedAt,
 			&t.ClaimedAt, &t.WorkingSince, &t.StatusNote, &t.StatusNoteAt, &t.StatusNoteBy,
-			&t.Issue, &t.ReviewRounds, &t.BuildFailures, &t.MergeCommit, &hid, &hname, &hseen, &hlive, &moving,
+			&t.Issue, &t.ReviewRounds, &t.BuildFailures, &t.MergeCommit, &t.ReviewBuild, &t.ReviewCommit, &hid, &hname, &hseen, &hlive, &moving,
 			&pAt, &pDoing, &pETA, &pPct, &t.Requires, &t.Reviewer, &t.Reviewers, &t.WaitsOn)
 		t.Progress = progressOf(pAt, pDoing, pETA, pPct)
 		if hid != nil {
@@ -478,6 +483,13 @@ type TaskUpdate struct {
 	Issue *string
 	// MergeCommit records the commit the pipeline merged (0018).
 	MergeCommit *string
+	// ReviewJob is the passed build to review from now on. Without it, a task
+	// that goes back to work, or whose team has no pipeline, loses the one it had.
+	ReviewJob *string
+	// Seen, if set, is the task as the caller checked it. If its team, status or
+	// build under review is another one by now, the update fails with
+	// ErrTaskChanged.
+	Seen *Task
 	// Requires replaces what the task needs (0141); nil keeps it.
 	Requires *[]string
 	// Reviewer sets who reviews the task (a member id, "" clears it);
@@ -487,6 +499,15 @@ type TaskUpdate struct {
 	// WaitsOn replaces the tasks it waits on (task ids, 0156).
 	WaitsOn *[]string
 }
+
+// changed reports whether a task that the caller checked as t (nil: it didn't)
+// has another team, status or build under review by now.
+func (t *Task) changed(team, status, build string) bool {
+	return t != nil && (t.TeamID != team || t.Status != status || t.ReviewBuild != build)
+}
+
+// ErrTaskChanged: the task isn't any more as the caller saw it.
+var ErrTaskChanged = fmt.Errorf("store: the task changed meanwhile")
 
 // MaxStatusNote is the longest status note, in characters.
 const MaxStatusNote = 500
@@ -498,8 +519,12 @@ func (s *Store) UpdateTask(ctx context.Context, id string, u TaskUpdate) (Task, 
 	var wasStatus string
 	err := s.tx(ctx, func(tx pgx.Tx) error {
 		var roomID string
-		if err := tx.QueryRow(ctx, `SELECT status FROM tasks WHERE id = $1 FOR UPDATE`, id).Scan(&wasStatus); err != nil {
+		var team, build string
+		if err := tx.QueryRow(ctx, `SELECT status, team_id, COALESCE(review_job_id::text, '') FROM tasks WHERE id = $1 FOR UPDATE`, id).Scan(&wasStatus, &team, &build); err != nil {
 			return notFound(err)
+		}
+		if u.Seen.changed(team, wasStatus, build) {
+			return ErrTaskChanged
 		}
 		// Sending a task back for changes (needs_review → open) is a review
 		// round; hand-offs in its thread are capped by those.
@@ -512,6 +537,9 @@ func (s *Store) UpdateTask(ctx context.Context, id string, u TaskUpdate) (Task, 
 				build_failures = build_failures + CASE WHEN $2 = 'changes_requested' AND status = 'needs_build' THEN 1 ELSE 0 END,
 				issue = CASE WHEN $7::text IS NULL THEN issue ELSE NULLIF($7, '') END,
 				merge_commit = COALESCE($8, merge_commit),
+				review_job_id = CASE WHEN $14::text IS NOT NULL THEN $14::uuid
+					WHEN COALESCE($2, status) IN ('in_review', 'needs_review', 'approved', 'blocked')
+						AND (SELECT pipeline FROM teams WHERE id = team_id) THEN review_job_id END,
 				requires = COALESCE($9::text[], requires),
 				reviewer_member_id = CASE WHEN $10::text IS NULL THEN reviewer_member_id ELSE NULLIF($10, '')::uuid END,
 				reviewers = COALESCE($11::uuid[], reviewers),
@@ -536,7 +564,7 @@ func (s *Store) UpdateTask(ctx context.Context, id string, u TaskUpdate) (Task, 
 				run_end_at = CASE WHEN $2::text IS NOT NULL AND $2 <> status THEN NULL ELSE run_end_at END,
 				updated_at = now()
 			WHERE id = $1 RETURNING room_id`, id, u.Status, u.Title, u.Body, u.StatusNote, u.NoteBy, u.Issue, u.MergeCommit, requiresArg(u.Requires),
-			u.Reviewer, requiresArg(u.Reviewers), requiresArg(u.WaitsOn), u.By).Scan(&roomID)
+			u.Reviewer, requiresArg(u.Reviewers), requiresArg(u.WaitsOn), u.By, u.ReviewJob).Scan(&roomID)
 		if isUnique(err) {
 			return ErrIssueTaken
 		}
@@ -612,6 +640,9 @@ type TaskMove struct {
 	Announce Post
 	// FromTeam names the source team in the new announcement.
 	FromTeam string
+	// Seen, if set, is the task as the caller checked it: if its team, status
+	// or build under review is another one by now, it isn't moved.
+	Seen *Task
 }
 
 // TaskMoved is the result of a move.
@@ -627,7 +658,7 @@ type TaskMoved struct {
 }
 
 // ErrMovedMeanwhile is returned when the task changed team or room while it
-// was being moved.
+// was being moved, or isn't as TaskMove.Seen has it.
 var ErrMovedMeanwhile = fmt.Errorf("store: the task was moved by someone else meanwhile")
 
 // MoveTask moves a task to another team. An assignee who is not on the
@@ -643,6 +674,9 @@ func (s *Store) MoveTask(ctx context.Context, m TaskMove, lim Limits) (TaskMoved
 	}
 	if len(cur) == 0 {
 		return out, ErrNotFound
+	}
+	if m.Seen.changed(cur[0].TeamID, cur[0].Status, cur[0].ReviewBuild) {
+		return out, ErrMovedMeanwhile
 	}
 	out.From = cur[0]
 	msgID := out.From.MessageID
@@ -670,17 +704,17 @@ func (s *Store) MoveTask(ctx context.Context, m TaskMove, lim Limits) (TaskMoved
 		out.Reannounced = true
 	}
 	err = s.tx(ctx, func(tx pgx.Tx) error {
-		var team, room string
+		var team, room, status, build string
 		var keepAssignee, keepClaim bool
-		err := tx.QueryRow(ctx, `SELECT team_id, room_id,
+		err := tx.QueryRow(ctx, `SELECT team_id, room_id, status, COALESCE(review_job_id::text, ''),
 				assignee_member_id IS NULL OR (EXISTS (SELECT 1 FROM team_members x WHERE x.team_id = $2 AND x.member_id = t.assignee_member_id)
 					AND EXISTS (SELECT 1 FROM room_members x WHERE x.room_id = $3 AND x.member_id = t.assignee_member_id)),
 				claimed_member_id IS NULL OR EXISTS (SELECT 1 FROM team_members x WHERE x.team_id = $2 AND x.member_id = t.claimed_member_id)
-			FROM tasks t WHERE id = $1 FOR UPDATE`, out.From.ID, m.ToTeamID, m.RoomID).Scan(&team, &room, &keepAssignee, &keepClaim)
+			FROM tasks t WHERE id = $1 FOR UPDATE`, out.From.ID, m.ToTeamID, m.RoomID).Scan(&team, &room, &status, &build, &keepAssignee, &keepClaim)
 		if err != nil {
 			return notFound(err)
 		}
-		if team != out.From.TeamID || room != out.From.RoomID {
+		if team != out.From.TeamID || room != out.From.RoomID || m.Seen.changed(team, status, build) {
 			return ErrMovedMeanwhile
 		}
 		if _, err := tx.Exec(ctx, `UPDATE tasks SET team_id = $2, room_id = $3, message_id = $4,
@@ -690,6 +724,7 @@ func (s *Store) MoveTask(ctx context.Context, m TaskMove, lim Limits) (TaskMoved
 				claimed_key_id = CASE WHEN $6 THEN claimed_key_id END,
 				claimed_at = CASE WHEN $6 THEN claimed_at END,
 				status = CASE WHEN NOT $6 AND status = 'claimed' THEN 'open' ELSE status END,
+				review_job_id = CASE WHEN team_id = $2 THEN review_job_id END,
 				updated_at = now()
 			WHERE id = $1`, out.From.ID, m.ToTeamID, m.RoomID, msgID, keepAssignee, keepClaim); err != nil {
 			return err

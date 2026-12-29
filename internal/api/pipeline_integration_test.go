@@ -2,10 +2,14 @@ package api_test
 
 import (
 	"context"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/Kolonnade/Agora/internal/api"
 	"github.com/Kolonnade/Agora/internal/store"
@@ -51,7 +55,7 @@ func newPipeEnv(t *testing.T) *pipeEnv {
 	_, rs := e.Key(brennan, api.KeyRequest{Label: "mac", Preset: "runner"})
 	runner := e.Bearer(rs)
 	runner.Do("POST", "/api/v1/runner/heartbeat", map[string]any{"name": "mac", "runtimes": map[string]any{"claude": map[string]any{"version": "2"}},
-		"kinds": []string{"git_status", "task_job"}}).Expect(t, http.StatusOK)
+		"kinds": []string{"git_status", "task_job", "task_review"}}).Expect(t, http.StatusOK)
 	return &pipeEnv{e: e, b: b, room: core, team: out.Team, runner: runner, open: map[string]string{}}
 }
 
@@ -84,6 +88,8 @@ type pipeClaim struct {
 				Issue string `json:"issue"`
 			} `json:"task"`
 			Branch string          `json:"branch"`
+			Commit string          `json:"commit"`
+			Main   string          `json:"main"`
 			Base   string          `json:"base"`
 			Repo   *store.RoomRepo `json:"repo"`
 		} `json:"job"`
@@ -92,7 +98,7 @@ type pipeClaim struct {
 
 func (x *pipeEnv) claim(t *testing.T) *pipeClaim {
 	t.Helper()
-	r := x.runner.Do("POST", "/api/v1/runner/claim", map[string]any{"wait": 0, "kinds": []string{"git_status", "task_job"}})
+	r := x.runner.Do("POST", "/api/v1/runner/claim", map[string]any{"wait": 0, "kinds": []string{"git_status", "task_job", "task_review"}})
 	if r.Status == http.StatusNoContent {
 		return nil
 	}
@@ -128,8 +134,17 @@ func (x *pipeEnv) job(t *testing.T, kind string, task store.Task) *pipeClaim {
 	return c
 }
 
+// builtCommit is what finishJob says a build was made from.
+const builtCommit = "0123456789abcdef0123456789abcdef01234567"
+
 func (x *pipeEnv) finishJob(t *testing.T, c *pipeClaim, body map[string]any) {
 	t.Helper()
+	if c.Run.Job.Kind == "build" && body["status"] == "passed" && body["commit"] == nil {
+		body["commit"] = builtCommit
+	}
+	if c.Run.Job.Kind == "build" && body["main"] == nil {
+		body["main"] = strings.Repeat("0", 40)
+	}
 	x.runner.Do("POST", "/api/v1/runner/jobs/"+c.Run.Job.ID+"/finish", body).Expect(t, http.StatusOK)
 }
 
@@ -236,7 +251,7 @@ func TestPipelineRoutesStatusChanges(t *testing.T) {
 	x.finishJob(t, x.job(t, "build", task), map[string]any{"status": "passed", "diff": "d"})
 	vera, _ = x.agentRun(t, "vera", task)
 	// Approval comes from review only.
-	vera.Do("PATCH", path, map[string]any{"status": "approved"}).Expect(t, http.StatusOK)
+	x.approve(t, vera, task)
 	m := x.job(t, "merge", task)
 	x.noClaim(t, "the merge job is running")
 	x.finishJob(t, m, map[string]any{"status": "passed", "commit": "0123456789abcdef"})
@@ -281,10 +296,10 @@ func TestPipelineMergesOneAtATime(t *testing.T) {
 	x.finishJob(t, b1, map[string]any{"status": "passed", "diff": "d"})
 	x.finishJob(t, b0, map[string]any{"status": "passed", "diff": "d"})
 	vera, _ := x.agentRun(t, "vera", tasks[1])
-	vera.Do("PATCH", "/api/v1/tasks/"+tasks[1].ID, map[string]any{"status": "approved"}).Expect(t, http.StatusOK)
+	x.approve(t, vera, tasks[1])
 	second := x.job(t, "merge", tasks[1])
 	vera, _ = x.agentRun(t, "vera", tasks[0])
-	vera.Do("PATCH", "/api/v1/tasks/"+tasks[0].ID, map[string]any{"status": "approved"}).Expect(t, http.StatusOK)
+	x.approve(t, vera, tasks[0])
 	x.noClaim(t, "a second merge while the first runs")
 	x.finishJob(t, second, map[string]any{"status": "error", "output": "main is checked out in /x with uncommitted changes"})
 	first := x.job(t, "merge", tasks[0])
@@ -452,7 +467,7 @@ func TestPipelineOffHoldsJobs(t *testing.T) {
 	pipeline(true)
 	x.finishJob(t, x.job(t, "build", task), map[string]any{"status": "passed", "diff": "d"})
 	v, _ := x.agentRun(t, "vera", task)
-	v.Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"status": "approved"}).Expect(t, http.StatusOK)
+	x.approve(t, v, task)
 	pipeline(false)
 	set("changes_requested")
 	set("approved")
@@ -502,4 +517,416 @@ func TestPipelineOffDropsHeldStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	x.noClaim(t, "a build of a task that left its step")
+}
+
+// reviewed is a task of elliot's whose build of commit passed, with vera's run to
+// review it.
+func (x *pipeEnv) reviewed(t *testing.T, title, commit string) (task store.Task, elliot, vera *tu.Client) {
+	t.Helper()
+	task = newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": title, "assignee": "@elliot"})
+	elliot, _ = x.agentRun(t, "elliot", task)
+	elliot.Do("POST", "/api/v1/tasks/"+task.ID+"/claim", nil).Expect(t, http.StatusOK)
+	elliot.Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"status": "needs_build"}).Expect(t, http.StatusOK)
+	x.finishJob(t, x.job(t, "build", task), map[string]any{"status": "passed", "diff": "the diff", "commit": commit})
+	vera, _ = x.agentRun(t, "vera", task)
+	return task, elliot, vera
+}
+
+// approve approves the build under review now.
+func (x *pipeEnv) approve(t *testing.T, c *tu.Client, task store.Task) {
+	t.Helper()
+	c.Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"status": "approved", "build": x.task(t, task.ID).ReviewBuild}).Expect(t, http.StatusOK)
+}
+
+// A merge is for the commit whose build was reviewed.
+func TestPipelineMergesWhatWasReviewed(t *testing.T) {
+	x := newPipeEnv(t)
+	one, two, three := strings.Repeat("1", 40), strings.Repeat("1", 39)+"2", strings.Repeat("3", 40)
+	task, elliot, vera := x.reviewed(t, "Reviewed", one)
+	path := "/api/v1/tasks/" + task.ID
+	x.b.Do("PATCH", path, map[string]any{"issue": "0012"}).Expect(t, http.StatusOK)
+	other := newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": "Another", "assignee": "@quinn"})
+	quinn, _ := x.agentRun(t, "quinn", other)
+	set := func(c *tu.Client, status string) {
+		t.Helper()
+		c.Do("PATCH", path, map[string]any{"status": status}).Expect(t, http.StatusOK)
+	}
+	build := func(commit string) {
+		t.Helper()
+		x.finishJob(t, x.job(t, "build", task), map[string]any{"status": "passed", "diff": "the diff", "commit": commit, "main": three})
+	}
+	if m := x.lastInThread(t, task); !strings.Contains(m.Body, "commit `"+one+"`") {
+		t.Errorf("the thread doesn't say which commit: %q", m.Body)
+	}
+	refused := func(c *tu.Client, code string, build any) {
+		t.Helper()
+		body := map[string]any{"status": "approved"}
+		if build != nil {
+			body["build"] = build
+		}
+		if r := c.Do("PATCH", path, body); r.ErrCode() != code {
+			t.Fatalf("approved %v: %d %s, want %s", build, r.Status, r.ErrCode(), code)
+		}
+	}
+	first := x.task(t, task.ID).ReviewBuild
+	refused(quinn, "not_reviewer", first)
+	if r := elliot.Do("PATCH", path, map[string]any{"issue": "0013"}); r.ErrCode() != "in_review" {
+		t.Errorf("the coder changed the issue: %d", r.Status)
+	}
+	elliot.Do("PATCH", path, map[string]any{"issue": "0012"}).Expect(t, http.StatusOK)
+
+	// The same commit is built again, against another main.
+	set(elliot, "needs_build")
+	build(one)
+	refused(vera, "newer_build", first)
+	vera, _ = x.agentRun(t, "vera", task)
+	first = x.task(t, task.ID).ReviewBuild
+	if m := x.lastInThread(t, task); !strings.Contains(m.Body, "build `"+first+"`") || !strings.Contains(m.Body, "issue 0012 resolved") {
+		t.Errorf("the thread doesn't say which build and issue: %q", m.Body)
+	}
+
+	// The coder has another commit built while the first is read.
+	set(elliot, "needs_build")
+	build(two)
+	refused(vera, "newer_build", first)
+	refused(vera, "build_needed", nil)
+	refused(x.b, "newer_build", first) // a person, on a page from before
+	refused(x.b, "newer_build", "")
+	vera, _ = x.agentRun(t, "vera", task)
+	refused(vera, "build_needed", nil)
+	x.approve(t, vera, task)
+	m := x.job(t, "merge", task)
+	if m.Run.Job.Commit != two || m.Run.Job.Main != three {
+		t.Fatalf("the merge is for %q on %q", m.Run.Job.Commit, m.Run.Job.Main)
+	}
+
+	// The branch had moved. Refused work, set to in_review by hand, is built and
+	// reviewed again before anything is merged.
+	x.finishJob(t, m, map[string]any{"status": "failed", "output": "it is at another commit"})
+	if got := x.task(t, task.ID); got.Status != "changes_requested" || got.ReviewCommit != "" {
+		t.Fatalf("after a refused merge: %+v", got)
+	}
+	var jobs struct {
+		Jobs []store.TaskJob `json:"jobs"`
+	}
+	x.b.Do("GET", path+"/jobs", nil).Expect(t, http.StatusOK).JSON(t, &jobs)
+	if j := jobs.Jobs[len(jobs.Jobs)-1]; j.Kind != "merge" || j.Commit != two {
+		t.Errorf("the refused merge says it was for %q", j.Commit)
+	}
+	elliot, _ = x.agentRun(t, "elliot", task)
+	set(elliot, "in_review")
+	vera, _ = x.agentRun(t, "vera", task)
+	set(vera, "approved")
+	if got := x.task(t, task.ID); got.Status != "needs_build" {
+		t.Fatalf("approved without a build: %+v", got)
+	}
+	build(three)
+	vera, _ = x.agentRun(t, "vera", task)
+
+	// Blocked and back, the review is still for that build, and shows its diff.
+	set(vera, "blocked")
+	set(x.b, "in_review")
+	if m := x.lastInThread(t, task); !strings.Contains(m.Body, "commit `"+three+"`") || !strings.Contains(m.Body, "the diff") {
+		t.Errorf("in review again: %q", m.Body)
+	}
+	vera, _ = x.agentRun(t, "vera", task)
+	x.approve(t, vera, task)
+
+	// Back to work: the merge that waits is gone, with its commit.
+	set(x.b, "claimed")
+	if got := x.task(t, task.ID); got.ReviewCommit != "" {
+		t.Errorf("still has %s", got.ReviewCommit)
+	}
+	x.noClaim(t, "a merge of a task that is back at work")
+}
+
+// A task that was on a team without the pipeline has nothing reviewed: whoever
+// set its status there wasn't checked.
+func TestPipelineReviewEndsWithTheTeam(t *testing.T) {
+	x := newPipeEnv(t)
+	other := x.e.Team(store.Member{ID: x.team.OwnerID}, x.e.Room(store.Member{ID: x.team.OwnerID}, "Other"))
+	task, _, vera := x.reviewed(t, "Moved", builtCommit)
+	path := "/api/v1/tasks/" + task.ID
+	move := func(team string) { x.b.Do("PATCH", path, map[string]any{"team": team}).Expect(t, http.StatusOK) }
+	for _, st := range []string{"approved", "needs_build"} {
+		x.b.Do("PATCH", path, map[string]any{"team": other.Slug, "status": st}).Expect(t, http.StatusBadRequest)
+	}
+	move(other.Slug)
+	if got := x.task(t, task.ID); got.ReviewCommit != "" {
+		t.Errorf("moved with %s", got.ReviewCommit)
+	}
+	_ = vera
+
+	// The same with the pipeline off for a while.
+	task, elliot, vera := x.reviewed(t, "Off", builtCommit)
+	path = "/api/v1/tasks/" + task.ID
+	pipeline := func(on bool) {
+		x.b.Do("PATCH", "/api/v1/teams/"+x.team.Slug, map[string]any{"pipeline": on}).Expect(t, http.StatusOK)
+	}
+	pipeline(false)
+	elliot.Do("PATCH", path, map[string]any{"status": "approved"}).Expect(t, http.StatusOK)
+	pipeline(true)
+	if got := x.task(t, task.ID); got.Status != "approved" || got.ReviewCommit != "" {
+		t.Errorf("approved with the pipeline off: %+v", got)
+	}
+	x.noClaim(t, "a merge that the coder approved")
+	_ = vera
+}
+
+// A change reviewed for one branch isn't merged into another.
+func TestPipelineMergesIntoTheReviewedBranch(t *testing.T) {
+	x := newPipeEnv(t)
+	for _, when := range []string{"before the approval", "after it"} {
+		task, _, vera := x.reviewed(t, "Branch "+when, builtCommit)
+		link := func(remote, branch string) { x.e.LinkRepo(x.room.Slug, remote, branch) }
+		if when == "after it" {
+			x.approve(t, vera, task)
+			link("https://github.com/acme/other.git", "main")
+		} else {
+			link("https://github.com/acme/demo.git", "develop")
+			x.approve(t, vera, task)
+		}
+		b := x.job(t, "build", task)
+		if got := x.task(t, task.ID); got.Status != "needs_build" || got.ReviewCommit != "" {
+			t.Fatalf("%s: %+v", when, got)
+		}
+		x.finishJob(t, b, map[string]any{"status": "passed", "diff": "d"})
+		vera, _ = x.agentRun(t, "vera", task)
+		x.approve(t, vera, task)
+		if m := x.job(t, "merge", task); m.Run.Job.Base != b.Run.Job.Base || m.Run.Job.Repo.Remote != b.Run.Job.Repo.Remote {
+			t.Fatalf("%s: built for %s, merged into %s", when, b.Run.Job.Base, m.Run.Job.Base)
+		} else {
+			x.finishJob(t, m, map[string]any{"status": "passed", "commit": builtCommit})
+		}
+		link("https://github.com/acme/demo.git", "main")
+	}
+}
+
+// A kolo from before 1.2.3 gets no jobs, and one that got a build before the
+// server was updated can't have it reviewed.
+func TestPipelineOldKolo(t *testing.T) {
+	x := newPipeEnv(t)
+	task := newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": "Old", "assignee": "@elliot"})
+	elliot, _ := x.agentRun(t, "elliot", task)
+	elliot.Do("POST", "/api/v1/tasks/"+task.ID+"/claim", nil).Expect(t, http.StatusOK)
+	old := []string{"git_status", "task_job"}
+	x.runner.Do("POST", "/api/v1/runner/heartbeat", map[string]any{"name": "mac", "kinds": old}).Expect(t, http.StatusOK)
+	elliot.Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"status": "needs_build"}).Expect(t, http.StatusOK)
+	if m := x.lastInThread(t, task); !strings.Contains(m.Body, "**No runner can take it:**") || !strings.Contains(m.Body, "older than 1.2.3") {
+		t.Errorf("the thread: %q", m.Body)
+	}
+	x.runner.Do("POST", "/api/v1/runner/claim", map[string]any{"wait": 0, "kinds": old}).Expect(t, http.StatusNoContent)
+	j := x.job(t, "build", task)
+	x.runner.Do("POST", "/api/v1/runner/jobs/"+j.Run.Job.ID+"/finish", map[string]any{"status": "passed", "diff": "d", "commit": builtCommit}).Expect(t, http.StatusOK)
+	if got := x.task(t, task.ID); got.Status != "blocked" || !strings.Contains(got.StatusNote, "older than 1.2.3") || got.ReviewCommit != "" {
+		t.Errorf("after an old kolo's build: %+v", got)
+	}
+}
+
+// The reviewer is told when the diff in the thread isn't all of it.
+func TestPipelineReviewSaysWhatIsMissing(t *testing.T) {
+	for name, c := range map[string]struct {
+		diff string
+		want bool
+	}{
+		"all of it":     {"git diff a b\n\n+x", false},
+		"cut here":      {strings.Repeat("+x\n", 10000), true},
+		"cut by kolo":   {"+x\n… (diff cut here)", true},
+		"a binary file": {"+x\nBinary files a/x and b/x differ", false},
+		"with a secret": {"+key = [redacted]", true},
+	} {
+		x := newPipeEnv(t)
+		task := newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": "Diff", "assignee": "@elliot"})
+		elliot, _ := x.agentRun(t, "elliot", task)
+		elliot.Do("POST", "/api/v1/tasks/"+task.ID+"/claim", nil).Expect(t, http.StatusOK)
+		elliot.Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"status": "needs_build"}).Expect(t, http.StatusOK)
+		x.finishJob(t, x.job(t, "build", task), map[string]any{"status": "passed", "diff": c.diff})
+		m := x.lastInThread(t, task)
+		if strings.Contains(m.Body, "This is not all of the change") != c.want {
+			t.Errorf("%s: %.600q", name, m.Body)
+		}
+		if strings.Contains(m.Body, "takes them for binary") != (name == "a binary file") {
+			t.Errorf("%s, binary: %.600q", name, m.Body)
+		}
+	}
+}
+
+// A review step that a pause held shows the diff of the build under review when
+// the pause ends.
+func TestPipelineHeldReviewShowsTheRightDiff(t *testing.T) {
+	x := newPipeEnv(t)
+	task := newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": "Paused", "assignee": "@elliot"})
+	path, ipath := "/api/v1/tasks/"+task.ID, "/api/v1/teams/"+x.team.Slug+"/instruction"
+	elliot, _ := x.agentRun(t, "elliot", task)
+	elliot.Do("POST", path+"/claim", nil).Expect(t, http.StatusOK)
+	elliot.Do("PATCH", path, map[string]any{"status": "needs_build"}).Expect(t, http.StatusOK)
+	j := x.job(t, "build", task)
+	clock := useClock(x.e)
+	x.b.Do("PUT", ipath, map[string]any{"text": "wait", "pause_new_work_at": clock.Now()}).Expect(t, http.StatusOK)
+	x.finishJob(t, j, map[string]any{"status": "passed", "diff": "diff one"})
+	// Another build comes under review meanwhile.
+	var id string
+	if err := x.e.Pool.QueryRow(context.Background(), `INSERT INTO task_jobs (task_id, team_id, kind, agent_id, owner_id, status, diff, commit_sha, main_sha)
+		SELECT task_id, team_id, kind, agent_id, owner_id, status, 'diff two', commit_sha, main_sha FROM task_jobs WHERE task_id = $1 RETURNING id::text`, task.ID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.e.Pool.Exec(context.Background(), `UPDATE tasks SET review_job_id = $2::uuid WHERE id = $1`, task.ID, id); err != nil {
+		t.Fatal(err)
+	}
+	x.b.Do("DELETE", ipath, nil).Expect(t, http.StatusNoContent)
+	if m := x.lastInThread(t, task); !strings.Contains(m.Body, id) || !strings.Contains(m.Body, "diff two") || strings.Contains(m.Body, "diff one") {
+		t.Errorf("%q", m.Body)
+	}
+}
+
+// The checks are for the task as it is when the whole request is there: a client
+// can begin one and hold its body back.
+func TestTaskChecksWaitForTheRequest(t *testing.T) {
+	x := newPipeEnv(t)
+	x.b.Do("PATCH", "/api/v1/teams/"+x.team.Slug, map[string]any{"pipeline": false}).Expect(t, http.StatusOK)
+	task := newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": "Slow", "assignee": "@elliot"})
+	path := "/api/v1/tasks/" + task.ID
+	elliot, _ := x.agentRun(t, "elliot", task)
+	elliot.Do("POST", path+"/claim", nil).Expect(t, http.StatusOK)
+	slow := func(body string) (finish func() *http.Response) {
+		pr, pw := io.Pipe()
+		began := make(chan struct{})
+		req := httptest.NewRequest("PATCH", path, &signalReader{r: pr, began: began})
+		req.Header.Set("Authorization", elliot.Auth)
+		req.Header.Set("Content-Type", "application/json")
+		w, done := httptest.NewRecorder(), make(chan struct{})
+		go func() { x.e.Server.Config.Handler.ServeHTTP(w, req); close(done) }()
+		<-began
+		return func() *http.Response {
+			io.WriteString(pw, body)
+			pw.Close()
+			<-done
+			return w.Result()
+		}
+	}
+	approve, issue := slow(`{"status": "approved"}`), slow(`{"issue": "0777"}`)
+	x.b.Do("PATCH", "/api/v1/teams/"+x.team.Slug, map[string]any{"pipeline": true}).Expect(t, http.StatusOK)
+	elliot.Do("PATCH", path, map[string]any{"status": "needs_build"}).Expect(t, http.StatusOK)
+	x.finishJob(t, x.job(t, "build", task), map[string]any{"status": "passed", "diff": "d"})
+	if r := approve(); r.StatusCode != http.StatusForbidden {
+		t.Errorf("the coder approved its own work: %d", r.StatusCode)
+	}
+	if r := issue(); r.StatusCode != http.StatusConflict {
+		t.Errorf("the coder changed the issue: %d", r.StatusCode)
+	}
+	if got := x.task(t, task.ID); got.Status != "in_review" || got.Issue != nil {
+		t.Errorf("%+v", got)
+	}
+}
+
+// signalReader says when it is read first.
+type signalReader struct {
+	r     io.Reader
+	began chan struct{}
+	once  sync.Once
+}
+
+func (s *signalReader) Read(p []byte) (int, error) {
+	s.once.Do(func() { close(s.began) })
+	return s.r.Read(p)
+}
+
+// The task can change between the checks and the update.
+func TestUpdateOfAChangedTaskFails(t *testing.T) {
+	x := newPipeEnv(t)
+	task, _, _ := x.reviewed(t, "Race", builtCommit)
+	ctx, st := context.Background(), "approved"
+	for name, change := range map[string]func(*store.Task){
+		"build":  func(k *store.Task) { k.ReviewBuild = "" },
+		"status": func(k *store.Task) { k.Status = "claimed" },
+		"team":   func(k *store.Task) { k.TeamID = "00000000-0000-0000-0000-000000000000" },
+	} {
+		seen := x.task(t, task.ID)
+		change(&seen)
+		if _, err := x.e.Store.UpdateTask(ctx, task.ID, store.TaskUpdate{Status: &st, Seen: &seen}); err != store.ErrTaskChanged {
+			t.Errorf("another %s: %v", name, err)
+		}
+	}
+	seen := x.task(t, task.ID)
+	if seen.Status != "in_review" {
+		t.Fatalf("%+v", seen)
+	}
+	if _, err := x.e.Store.UpdateTask(ctx, task.ID, store.TaskUpdate{Status: &st, Seen: &seen}); err != nil {
+		t.Error(err)
+	}
+}
+
+// A move is for the task as it was checked, too.
+func TestMoveOfAChangedTaskFails(t *testing.T) {
+	x := newPipeEnv(t)
+	task, _, _ := x.reviewed(t, "Race", builtCommit)
+	ctx := context.Background()
+	to := x.e.Team(store.Member{ID: x.team.OwnerID}, x.e.Room(store.Member{ID: x.team.OwnerID}, "Other"))
+	seen := x.task(t, task.ID)
+	// At once, and when it changes while the move is under way.
+	early := seen
+	early.ReviewBuild = ""
+	if _, err := x.e.Store.MoveTask(ctx, store.TaskMove{TaskID: task.ID, ToTeamID: to.ID, RoomID: task.RoomID, Seen: &early}, store.Limits{}); err != store.ErrMovedMeanwhile {
+		t.Errorf("%v", err)
+	}
+	err := x.whileLocked(t, `UPDATE tasks SET status = 'claimed' WHERE id = $1`, []any{task.ID}, func() error {
+		_, err := x.e.Store.MoveTask(ctx, store.TaskMove{TaskID: task.ID, ToTeamID: to.ID, RoomID: task.RoomID, Seen: &seen}, store.Limits{})
+		return err
+	})
+	if err != store.ErrMovedMeanwhile {
+		t.Errorf("under way: %v", err)
+	}
+	if got := x.task(t, task.ID); got.TeamID != x.team.ID {
+		t.Error("it was moved")
+	}
+}
+
+// whileLocked makes a change, runs do until it waits for that change, and then
+// commits it.
+func (x *pipeEnv) whileLocked(t *testing.T, sql string, args []any, do func() error) error {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := x.e.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, sql, args...); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- do() }()
+	for range 500 {
+		var n int
+		if err := x.e.Pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n > 0 {
+			if err := tx.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			return <-done
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("nothing waited")
+	return nil
+}
+
+// A build's result isn't lost when the task moves to another team just then.
+func TestResultOfATaskThatMoves(t *testing.T) {
+	x := newPipeEnv(t)
+	task := newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": "Moves", "assignee": "@elliot"})
+	elliot, _ := x.agentRun(t, "elliot", task)
+	elliot.Do("POST", "/api/v1/tasks/"+task.ID+"/claim", nil).Expect(t, http.StatusOK)
+	elliot.Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"status": "needs_build"}).Expect(t, http.StatusOK)
+	j := x.job(t, "build", task)
+	to := x.e.Team(store.Member{ID: x.team.OwnerID}, x.e.Room(store.Member{ID: x.team.OwnerID}, "Other"))
+	x.whileLocked(t, `UPDATE tasks SET team_id = $2 WHERE id = $1`, []any{task.ID, to.ID}, func() error {
+		x.finishJob(t, j, map[string]any{"status": "passed", "diff": "d"})
+		return nil
+	})
+	if got := x.task(t, task.ID); got.TeamID != to.ID || got.Status != "in_review" {
+		t.Errorf("%+v", got)
+	}
 }
