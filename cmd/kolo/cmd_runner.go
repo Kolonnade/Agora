@@ -760,6 +760,9 @@ func runnerWorker(a *app, f *flags, o *runnerOpts, saved *config.Runner, link *r
 		}
 		mech = m
 	}
+	if err := openToAll(mech, append(slices.Collect(maps.Values(wsMap)), ws, d)); err != nil {
+		return err
+	}
 	var gitCfg config.Git
 	if res.Profile != nil && res.Profile.Git != nil {
 		gitCfg = *res.Profile.Git
@@ -1130,4 +1133,37 @@ func imagesPerRun(n int) int {
 		return -1
 	}
 	return n
+}
+
+// openToAll refuses folders in the temporary folders of Linux, which its
+// sandbox shows to every agent: each could read the others' work there.
+func openToAll(mech string, dirs []string) error {
+	if mech != "bwrap" {
+		return nil
+	}
+	for _, d := range dirs {
+		if d == "" {
+			continue
+		}
+		real, err := filepath.Abs(d)
+		if err != nil {
+			return err
+		}
+		// The runner's folder may not exist yet: resolve what does.
+		for p, rest := real, ""; ; p, rest = filepath.Dir(p), filepath.Join(filepath.Base(p), rest) {
+			if r, err := filepath.EvalSymlinks(p); err == nil {
+				real = filepath.Join(r, rest)
+				break
+			}
+			if p == filepath.Dir(p) {
+				break
+			}
+		}
+		for _, t := range []string{"/tmp", "/var/tmp"} {
+			if real == t || strings.HasPrefix(real, t+"/") {
+				return usagef("%s is in %s, which every agent can read: use a folder in your home folder for --dir and workspaces", d, t)
+			}
+		}
+	}
+	return nil
 }

@@ -95,6 +95,7 @@ func (s *Supervisor) Run(ctx context.Context, reload <-chan struct{}) error {
 	var workers []*supWorker
 	var active, pending *supWorker
 	stopping := false
+	again := false // a reload asked for while a worker was starting
 	if s.StatusPath != "" {
 		defer os.Remove(s.StatusPath)
 	}
@@ -163,6 +164,18 @@ func (s *Supervisor) Run(ctx context.Context, reload <-chan struct{}) error {
 		}
 	}
 
+	swap := func() {
+		s.logf("reload: starting a new worker with the saved settings and the kolo on disk")
+		w, err := start()
+		if err != nil {
+			s.logf("reload: could not start a new worker: %v; worker %d keeps running", err, active.p.Pid())
+			return
+		}
+		w.readyBy = time.Now().Add(readyTimeout)
+		pending = w
+		s.logf("reload: started worker %d", w.p.Pid())
+	}
+
 	w, err := start()
 	if err != nil {
 		return fmt.Errorf("starting the runner worker: %w", err)
@@ -219,20 +232,18 @@ func (s *Supervisor) Run(ctx context.Context, reload <-chan struct{}) error {
 				continue
 			}
 			if pending != nil {
-				s.logf("reload: worker %d is still starting; not starting another", pending.p.Pid())
+				// It may have read the settings before they were changed.
+				s.logf("reload: worker %d is still starting; a new one follows it", pending.p.Pid())
+				again = true
 				continue
 			}
-			s.logf("reload: starting a new worker with the saved settings and the kolo on disk")
-			w, err := start()
-			if err != nil {
-				s.logf("reload: could not start a new worker: %v; worker %d keeps running", err, active.p.Pid())
-				continue
-			}
-			w.readyBy = time.Now().Add(readyTimeout)
-			pending = w
-			s.logf("reload: started worker %d", w.p.Pid())
+			swap()
 
 		case now := <-tick.C:
+			if again && pending == nil && active != nil && !stopping {
+				again = false
+				swap()
+			}
 			if pending != nil && active != nil && !pending.readyBy.IsZero() && now.After(pending.readyBy) {
 				s.logf("reload: worker %d has not reported to the server after %s; stopping it, worker %d keeps running", pending.p.Pid(), readyTimeout, active.p.Pid())
 				pending.st.State = WorkerStopping

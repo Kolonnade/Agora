@@ -650,3 +650,31 @@ func TestSupervisorStop(t *testing.T) {
 		}
 	}
 }
+
+// A reload while a worker is starting isn't lost: that worker may have read the
+// settings before they were changed.
+func TestSupervisorReloadWhileStarting(t *testing.T) {
+	h := newSupHarness(t)
+	first := h.run(t)
+	h.reload <- struct{}{}
+	h.reload <- struct{}{}
+	select {
+	case p := <-h.procs:
+		t.Fatalf("worker %d started beside one that is starting", p.pid)
+	case <-time.After(100 * time.Millisecond):
+	}
+	first.events <- WorkerEvent{Type: "ready"}
+	second := h.next(t)
+	second.events <- WorkerEvent{Type: "ready"}
+	for i := 0; first.drained() == 0; i++ {
+		if i > 200 {
+			t.Fatalf("the first worker isn't draining: %s", h.states(t))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	select {
+	case p := <-h.procs:
+		t.Errorf("worker %d started without a reload", p.pid)
+	case <-time.After(100 * time.Millisecond):
+	}
+}

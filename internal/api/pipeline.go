@@ -57,7 +57,15 @@ func (a *API) routeTask(ctx context.Context, prev, cur store.Task, why, diff str
 		return
 	}
 	tp, err := a.st.TeamPipelineOf(ctx, cur.TeamID)
-	if err != nil || !tp.On {
+	if err != nil {
+		return
+	}
+	if !tp.On {
+		// A job from before it was turned off waits for the task's step. Once
+		// the task moves without the pipeline's checks, it must never run.
+		if err := a.st.CancelTaskJobs(ctx, cur.ID); err != nil {
+			a.log.Warn("pipeline", "task", cur.ID, "status", cur.Status, "err", err)
+		}
 		return
 	}
 	// A pause by the team's instruction holds steps that start new work

@@ -26,6 +26,10 @@ type Session struct {
 	// started with. A different one starts a new session, so a changed rule,
 	// owner or requester never inherits an earlier conversation.
 	Fingerprint string `json:"fingerprint,omitempty"`
+	// Workspace is the agent's workspace when the session was last used, or
+	// "none": with another one the next run starts a new session. Missing (a
+	// session saved before 1.2.3): not known, and it goes on.
+	Workspace string `json:"workspace,omitempty"`
 	// Profile is the id of the agent profile the session started with
 	// (0037): after a switch the next run starts a new session.
 	Profile string `json:"profile,omitempty"`

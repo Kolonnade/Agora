@@ -262,12 +262,16 @@ func (s *Store) TaskJobs(ctx context.Context, taskID string) ([]TaskJob, error) 
 // 0055) is left for that one. A merge is handed out only while no other
 // merge of the same team is running, so merges into the team's main branch
 // happen one at a time. A job past MaxJobAttempts is marked error instead
-// and returned with that status, for the caller to route.
+// and returned with that status, for the caller to route. While the team's
+// pipeline is off its jobs wait, and a job whose task has left its step is
+// never handed out.
 func (s *Store) ClaimTaskJob(ctx context.Context, ownerID, keyID string) (*TaskJob, error) {
 	var id string
 	err := s.Pool.QueryRow(ctx, `UPDATE task_jobs SET status = 'running', claimed_at = now(), attempt = attempt + 1, runner_id = NULLIF($3, '')::uuid
 		WHERE id = (SELECT j.id FROM task_jobs j JOIN tasks t ON t.id = j.task_id JOIN rooms r ON r.id = t.room_id AND r.status = 'active'
+			JOIN teams tm ON tm.id = j.team_id AND tm.pipeline
 			WHERE j.owner_id = $1
+			  AND t.status = CASE j.kind WHEN 'merge' THEN 'approved' ELSE 'needs_build' END
 			  AND (t.pipeline_runner_id IS NULL OR t.pipeline_runner_id = NULLIF($3, '')::uuid
 				OR NOT EXISTS (SELECT 1 FROM runners hr WHERE hr.key_id = t.pipeline_runner_id AND hr.member_id = j.owner_id))
 			  AND (j.status = 'queued' OR (j.status = 'running' AND j.claimed_at < now() - make_interval(secs => $2)))

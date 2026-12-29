@@ -1692,6 +1692,13 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 		_ = r.state.Forget(agentKey, roomKey)
 		resumed, freshWhy = false, usage.FreshChanged
 	}
+	in := r.sessionWorkspace(run.Agent.Handle)
+	if resumed && sess.Workspace != "" && sess.Workspace != in {
+		// The conversation holds what the agent read in the old one.
+		r.logf("run %s: @%s has another workspace since the last session; starting a new one", short(run.ID), run.Agent.Handle)
+		_ = r.state.Forget(agentKey, roomKey)
+		resumed, freshWhy = false, usage.FreshChanged
+	}
 	if resumed && profileSwitched(sess, run) {
 		// A new profile never continues another profile's conversation
 		// (0037), even with the same runtime, model and effort.
@@ -1984,7 +1991,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 	// for whoever looks at the folder before the next run.
 	r.syncTasks(ctx, run, work)
 	if res.SessionID != "" {
-		next := Session{Runtime: rt, OpenCode: ocMajor, SessionID: res.SessionID, LastSeq: maxSeq, Fingerprint: fp, Profile: run.Agent.ActiveProfileID, Turns: 1,
+		next := Session{Runtime: rt, OpenCode: ocMajor, SessionID: res.SessionID, LastSeq: maxSeq, Fingerprint: fp, Workspace: in, Profile: run.Agent.ActiveProfileID, Turns: 1,
 			Chars: len(prompt.System) + len(prompt.User) + len(res.Text)}
 		if resumed {
 			next.Turns, next.Chars, next.Seen = sess.Turns+1, sess.Chars+len(prompt.User)+len(res.Text), sess.Seen
@@ -2388,12 +2395,26 @@ func looksText(b []byte) bool {
 	return true
 }
 
+// workspaceOf is the workspace the owner set for an agent, "" for none.
+func (r *Runner) workspaceOf(handle string) string {
+	if d, ok := r.WorkspaceFor[handle]; ok {
+		return d
+	}
+	return r.Workspace
+}
+
+// sessionWorkspace is workspaceOf for Session.Workspace. (A task's worktree
+// isn't in it: one session can span tasks.)
+func (r *Runner) sessionWorkspace(handle string) string {
+	if d := r.workspaceOf(handle); d != "" {
+		return realPath(d)
+	}
+	return "none"
+}
+
 // workspace decides where a run's CLI works.
 func (r *Runner) workspace(run *Run, scratch, outbox string) *Workspace {
-	dir := r.Workspace
-	if d, ok := r.WorkspaceFor[run.Agent.Handle]; ok {
-		dir = d
-	}
+	dir := r.workspaceOf(run.Agent.Handle)
 	ws := &Workspace{Dir: scratch, Scratch: scratch, Outbox: outbox}
 	if dir != "" {
 		ws.Dir, ws.Shared = dir, true

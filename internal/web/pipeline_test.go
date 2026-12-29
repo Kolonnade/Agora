@@ -48,6 +48,10 @@ func TestPipelineDutiesAndJobs(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent := store.PipelineAgent{ID: coder.ID, Handle: coder.Handle, OwnerID: e.alex.ID}
+	step := "needs_build"
+	if _, err := e.st.UpdateTask(ctx, task.ID, store.TaskUpdate{Status: &step}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := e.st.EnqueueTaskJob(ctx, task, store.JobBuild, agent); err != nil {
 		t.Fatal(err)
 	}

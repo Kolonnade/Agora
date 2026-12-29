@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,5 +66,37 @@ echo '{"type":"result","is_error":false,"result":"ok","session_id":"sess-'$n'"}'
 	st, _ = LoadState(filepath.Join(s.dir, "state.json"))
 	if ss, _ := st.Get("ag1", "r1", cli.Claude); ss.Profile != "pc" || ss.SessionID != "sess-5" {
 		t.Fatalf("saved session %+v", ss)
+	}
+}
+
+// A conversation holds what the agent read in its workspace: with another
+// workspace it starts a new one. A session saved before 1.2.3, or the same
+// folder spelled another way, goes on.
+func TestRunnerSessionPerWorkspace(t *testing.T) {
+	s := newSetup(t, cli.Claude, `echo '{"type":"result","is_error":false,"result":"ok","session_id":"sess"}'`)
+	a, b := t.TempDir(), t.TempDir()
+	link := filepath.Join(b, "link")
+	if err := os.Symlink(a, link); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := LoadState(filepath.Join(s.dir, "state.json"))
+	if err := st.Put("ag1", "r1", Session{Runtime: cli.Claude, SessionID: "old", LastSeq: 5, Fingerprint: sessionFingerprint(sampleRun())}); err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range []struct {
+		all, own string
+		resumes  bool
+	}{{a, "", true}, {a, "", true}, {link, "", true}, {a, b, false}, {a, b, true}, {b, "", true}, {"", "", false}, {"", "", true}, {a, "", false}} {
+		s.r.Workspace, s.r.WorkspaceFor = c.all, nil
+		if c.own != "" {
+			s.r.WorkspaceFor = map[string]string{"elliot": c.own}
+		}
+		run := sampleRun()
+		run.ID = fmt.Sprintf("run-%d", i)
+		s.runOne(t, run)
+		args, _ := os.ReadFile(s.argsF)
+		if got := strings.Contains(string(args), "--resume\n"); got != c.resumes {
+			t.Errorf("%d: %+v: resumed %v", i, c, got)
+		}
 	}
 }

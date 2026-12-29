@@ -432,3 +432,30 @@ func TestPipelineStartFailure(t *testing.T) {
 		t.Fatalf("%d failed runs, want 1", fails)
 	}
 }
+
+// Turning the pipeline off holds the jobs that wait, and a task that moves
+// meanwhile, without the pipeline's checks, loses its job for good.
+func TestPipelineOffHoldsJobs(t *testing.T) {
+	x := newPipeEnv(t)
+	task := newTask(t, x.b, map[string]any{"room": x.room.Slug, "title": "Held", "assignee": "@elliot"})
+	c, _ := x.agentRun(t, "elliot", task)
+	c.Do("POST", "/api/v1/tasks/"+task.ID+"/claim", nil).Expect(t, http.StatusOK)
+	set := func(status string) {
+		x.b.Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"status": status}).Expect(t, http.StatusOK)
+	}
+	pipeline := func(on bool) {
+		x.b.Do("PATCH", "/api/v1/teams/"+x.team.Slug, map[string]any{"pipeline": on}).Expect(t, http.StatusOK)
+	}
+	set("needs_build")
+	pipeline(false)
+	x.noClaim(t, "a build with the pipeline off")
+	pipeline(true)
+	x.finishJob(t, x.job(t, "build", task), map[string]any{"status": "passed", "diff": "d"})
+	v, _ := x.agentRun(t, "vera", task)
+	v.Do("PATCH", "/api/v1/tasks/"+task.ID, map[string]any{"status": "approved"}).Expect(t, http.StatusOK)
+	pipeline(false)
+	set("changes_requested")
+	set("approved")
+	pipeline(true)
+	x.noClaim(t, "a merge approved while the pipeline was off")
+}
