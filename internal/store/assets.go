@@ -170,10 +170,20 @@ func (s *Store) ListAssets(ctx context.Context, roomID string, before time.Time,
 // DeleteAsset removes an asset's row and refunds its bytes, returning the
 // asset so the caller can delete its objects.
 func (s *Store) DeleteAsset(ctx context.Context, id string) (Asset, error) {
+	return s.deleteAsset(ctx, id, "")
+}
+
+// DeletePendingAsset is DeleteAsset for an upload that failed: a file that is
+// ready is ErrNotFound, and stays.
+func (s *Store) DeletePendingAsset(ctx context.Context, id string) (Asset, error) {
+	return s.deleteAsset(ctx, id, "pending")
+}
+
+func (s *Store) deleteAsset(ctx context.Context, id, status string) (Asset, error) {
 	var a Asset
 	err := s.tx(ctx, func(tx pgx.Tx) error {
 		var err error
-		a, err = scanAssetWith(tx.QueryRow(ctx, `DELETE FROM assets s WHERE s.id = $1 RETURNING `+assetCols, id))
+		a, err = scanAssetWith(tx.QueryRow(ctx, `DELETE FROM assets s WHERE s.id = $1 AND ($2 = '' OR s.status = $2) RETURNING `+assetCols, id, status))
 		if err != nil {
 			return err
 		}

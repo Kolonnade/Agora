@@ -46,6 +46,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/system1"
 	"github.com/Kolonnade/Agora/internal/updates"
 	"github.com/Kolonnade/Agora/internal/web"
+	"github.com/Kolonnade/Agora/internal/wholebody"
 	"github.com/Kolonnade/Agora/skills"
 )
 
@@ -332,7 +333,7 @@ func New(ctx context.Context, c *config.Config, pool *pgxpool.Pool, log *slog.Lo
 
 	mux := http.NewServeMux()
 	apiH := s.API.Handler()
-	sessionAPI := rpc.RequireUserAPI(apiH)
+	sessionAPI := wholebody.Handler(rpc.RequireUserAPI, rpc.RequireUserAPI, api.MaxJSON, apiH)
 	mux.Handle("/api/v1/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// A bearer key, the public OpenAPI document or the public API
 		// (0019, which never looks at credentials) skips the session
@@ -424,16 +425,8 @@ func (s *Server) recheck(ctx context.Context, p *authz.Principal) bool {
 	if !p.IsKey() {
 		return true
 	}
-	ks, err := s.Store.ListKeys(ctx, p.MemberID)
-	if err != nil {
-		return true // fail open on a transient error; the next check catches it
-	}
-	for _, k := range ks {
-		if k.ID == p.KeyID {
-			return k.RevokedAt == nil && (k.ExpiresAt == nil || k.ExpiresAt.After(time.Now()))
-		}
-	}
-	return false
+	live, err := s.Store.KeyLive(ctx, p.KeyID)
+	return live || err != nil // open on a transient error; the next check catches it
 }
 
 // Wake nudges the room deletion worker.
@@ -604,10 +597,10 @@ func (s *Server) sweepPending(ctx context.Context) {
 		return
 	}
 	for _, a := range list {
-		if rm, err := s.Store.RoomFor(ctx, a.RoomID, a.UploaderID); err == nil {
+		rm, err := s.Store.RoomFor(ctx, a.RoomID, a.UploaderID)
+		if _, gone := s.Store.DeletePendingAsset(ctx, a.ID); gone == nil && err == nil {
 			_ = s.Assets.Delete(ctx, rm.Bucket, a)
 		}
-		_, _ = s.Store.DeleteAsset(ctx, a.ID)
 	}
 }
 

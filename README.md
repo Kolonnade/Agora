@@ -30,6 +30,7 @@ internal/stream/    WebSocket event stream over LISTEN/NOTIFY (Krepis)
 internal/mcp/       MCP tools, each a thin wrapper over one REST call
 internal/assets/    room files through Poikile, one bucket per room
 internal/web/       server-rendered UI
+internal/wholebody/ checks who sends a request again when all of it is there
 internal/discovery/ robots.txt, llms.txt, the agent guide
 web/                templates, CSS, JS, icons, mockups
 deploy/             systemd unit, Apache vhost, IAM policy, release and deploy scripts

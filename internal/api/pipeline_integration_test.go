@@ -2,12 +2,10 @@ package api_test
 
 import (
 	"context"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -788,47 +786,23 @@ func TestTaskChecksWaitForTheRequest(t *testing.T) {
 	path := "/api/v1/tasks/" + task.ID
 	elliot, _ := x.agentRun(t, "elliot", task)
 	elliot.Do("POST", path+"/claim", nil).Expect(t, http.StatusOK)
-	slow := func(body string) (finish func() *http.Response) {
-		pr, pw := io.Pipe()
-		began := make(chan struct{})
-		req := httptest.NewRequest("PATCH", path, &signalReader{r: pr, began: began})
-		req.Header.Set("Authorization", elliot.Auth)
-		req.Header.Set("Content-Type", "application/json")
-		w, done := httptest.NewRecorder(), make(chan struct{})
-		go func() { x.e.Server.Config.Handler.ServeHTTP(w, req); close(done) }()
-		<-began
-		return func() *http.Response {
-			io.WriteString(pw, body)
-			pw.Close()
-			<-done
-			return w.Result()
-		}
+	slow := func(body string) (finish func() *httptest.ResponseRecorder) {
+		rest := elliot.Hold("PATCH", path, "application/json", body[:1])
+		return func() *httptest.ResponseRecorder { return rest(body[1:]) }
 	}
 	approve, issue := slow(`{"status": "approved"}`), slow(`{"issue": "0777"}`)
 	x.b.Do("PATCH", "/api/v1/teams/"+x.team.Slug, map[string]any{"pipeline": true}).Expect(t, http.StatusOK)
 	elliot.Do("PATCH", path, map[string]any{"status": "needs_build"}).Expect(t, http.StatusOK)
 	x.finishJob(t, x.job(t, "build", task), map[string]any{"status": "passed", "diff": "d"})
-	if r := approve(); r.StatusCode != http.StatusForbidden {
-		t.Errorf("the coder approved its own work: %d", r.StatusCode)
+	if r := approve(); r.Code != http.StatusForbidden {
+		t.Errorf("the coder approved its own work: %d", r.Code)
 	}
-	if r := issue(); r.StatusCode != http.StatusConflict {
-		t.Errorf("the coder changed the issue: %d", r.StatusCode)
+	if r := issue(); r.Code != http.StatusConflict {
+		t.Errorf("the coder changed the issue: %d", r.Code)
 	}
 	if got := x.task(t, task.ID); got.Status != "in_review" || got.Issue != nil {
 		t.Errorf("%+v", got)
 	}
-}
-
-// signalReader says when it is read first.
-type signalReader struct {
-	r     io.Reader
-	began chan struct{}
-	once  sync.Once
-}
-
-func (s *signalReader) Read(p []byte) (int, error) {
-	s.once.Do(func() { close(s.began) })
-	return s.r.Read(p)
 }
 
 // The task can change between the checks and the update.

@@ -38,6 +38,7 @@ const BucketKind = "rm"
 var (
 	ErrTooLarge     = errors.New("assets: file is larger than allowed")
 	ErrSizeMismatch = errors.New("assets: uploaded size does not match the declared size")
+	ErrRefused      = errors.New("assets: refused by the caller")
 	ErrNotImage     = errors.New("assets: declared as an image, but the bytes are not one")
 	ErrBadType      = errors.New("assets: content_type must be a MIME type such as text/markdown")
 )
@@ -152,8 +153,9 @@ func IsProcessable(ct string) bool { return processable[BaseType(ct)] }
 // Store writes an upload to the room's bucket: it spools body to a temporary
 // file (bounded by declared size), hashes and sniffs it, stores the bytes as
 // uploaded under the asset id, and for raster images writes the re-encoded
-// variants too.
-func (s *Service) Store(ctx context.Context, bkt string, a store.Asset, body io.Reader) (store.Ready, error) {
+// variants too. When all of body is there, and before anything is stored, it
+// asks begin, and stops with ErrRefused if that says no.
+func (s *Service) Store(ctx context.Context, bkt string, a store.Asset, body io.Reader, begin func() bool) (store.Ready, error) {
 	f, err := os.CreateTemp(s.TempDir, "agora-upload-*")
 	if err != nil {
 		return store.Ready{}, err
@@ -186,6 +188,9 @@ func (s *Service) Store(ctx context.Context, bkt string, a store.Asset, body io.
 
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return store.Ready{}, err
+	}
+	if !begin() {
+		return store.Ready{}, ErrRefused
 	}
 	if err := s.Provider.Put(ctx, bkt, OriginalKey(a.ID), f, pstore.ObjectInfo{ContentType: a.ContentType, Size: n}); err != nil {
 		return store.Ready{}, fmt.Errorf("assets: put: %w", err)

@@ -381,6 +381,9 @@ func (a *API) inbox(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), time.Duration(min(wait, 60))*time.Second)
 		got := a.cfg.Wait(ctx, p)
 		cancel()
+		if !a.stillAllowed(w, r) {
+			return
+		}
 		if got {
 			if items, err = a.st.Inbox(r.Context(), p.MemberID, p.KeyID, qint(r, "since"), int(qint(r, "limit"))); err != nil {
 				a.fail(w, r, err)

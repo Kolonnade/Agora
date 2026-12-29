@@ -19,6 +19,7 @@ import (
 	pstore "github.com/Kolonnade/Poikile/store"
 
 	"github.com/Kolonnade/Agora/internal/api"
+	"github.com/Kolonnade/Agora/internal/keys"
 	"github.com/Kolonnade/Agora/internal/store"
 	tu "github.com/Kolonnade/Agora/internal/testutil"
 )
@@ -243,5 +244,79 @@ func TestRecheckClosesStream(t *testing.T) {
 	// And their agents' streams (0227).
 	if err := closed(agent, 3*time.Second); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
 		t.Fatalf("the disabled member's agent's stream: %v", err)
+	}
+}
+
+// A run's token ends with the key of the runner that got the run, for a stream
+// that is open too.
+func TestRecheckRunToken(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	srv := &Server{Store: e.Store}
+	ctx := context.Background()
+	alex := e.Member("alex")
+	a := e.As(alex)
+	room := e.Room(alex, "Core")
+	a.Do("POST", "/api/v1/agents", map[string]any{"handle": "elliot", "runtime": "claude"}).Expect(t, http.StatusCreated)
+	a.Do("POST", "/api/v1/rooms/"+room.Slug+"/members", map[string]string{"member": "elliot"}).Expect(t, http.StatusOK)
+	id, secret := e.Key(alex, api.KeyRequest{Label: "mac", Preset: "runner"})
+	a.Post(room.Slug, "@elliot hello")
+	var c struct {
+		Run struct {
+			Token string `json:"token"`
+		} `json:"run"`
+	}
+	e.Bearer(secret).Do("POST", "/api/v1/runner/claim", map[string]any{"wait": 0}).Expect(t, http.StatusOK).JSON(t, &c)
+	p, err := e.Store.Authenticate(ctx, keys.Hash(c.Run.Token))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !srv.recheck(ctx, p) {
+		t.Error("a running run's token is refused")
+	}
+	a.Do("DELETE", "/api/v1/keys/"+id, nil).Expect(t, http.StatusNoContent)
+	if srv.recheck(ctx, p) {
+		t.Error("the token outlives the runner's key")
+	}
+}
+
+// The sweep of unfinished uploads leaves one that finishes just then.
+func TestSweepPendingKeepsFinished(t *testing.T) {
+	e := tu.NewEnv(t, tu.Options{})
+	srv := &Server{Store: e.Store, Assets: e.Assets}
+	ctx := context.Background()
+	alex := e.Member("alex")
+	a := e.As(alex)
+	room := e.Room(alex, "Core")
+	id := a.StartUpload(room.Slug, "a.txt", "text/plain", 3)
+	if _, err := e.Pool.Exec(ctx, `UPDATE assets SET created_at = now() - interval '2 days' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	// It finishes while the sweep is at it: the sweep waits for this row.
+	tx, err := e.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `UPDATE assets SET status = 'ready' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { srv.sweepPending(ctx); close(done) }()
+	time.Sleep(300 * time.Millisecond)
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if as, err := e.Store.Asset(ctx, id); err != nil || as.Status != "ready" {
+		t.Errorf("%+v %v", as, err)
+	}
+	// One that didn't finish goes.
+	id = a.StartUpload(room.Slug, "b.txt", "text/plain", 3)
+	if _, err := e.Pool.Exec(ctx, `UPDATE assets SET created_at = now() - interval '2 days' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	srv.sweepPending(ctx)
+	if _, err := e.Store.Asset(ctx, id); err != store.ErrNotFound {
+		t.Errorf("%v", err)
 	}
 }

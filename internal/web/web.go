@@ -37,6 +37,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/docsite"
 	"github.com/Kolonnade/Agora/internal/shortid"
 	"github.com/Kolonnade/Agora/internal/store"
+	"github.com/Kolonnade/Agora/internal/wholebody"
 	webroot "github.com/Kolonnade/Agora/web"
 	kampanile "github.com/Kolonnade/Kampanile/web"
 )
@@ -274,6 +275,11 @@ func (u *UI) Register(mux *http.ServeMux) {
 
 	get := func(pat string, h viewerHandler) { mux.Handle("GET "+pat, u.signedIn(h)) }
 	post := func(pat string, h viewerHandler) { mux.Handle("POST "+pat, u.signedIn(u.sameOriginOnly(h))) }
+	// An avatar's form is small enough for post, which would refuse a larger one
+	// without saying what the limit is.
+	postFiles := func(pat string, h viewerHandler) {
+		mux.Handle("POST "+pat, u.signedInFiles(u.sameOriginOnly(h)))
+	}
 
 	get("/rooms/new", u.roomsNew)
 	post("/rooms", u.createRoom)
@@ -308,7 +314,7 @@ func (u *UI) Register(mux *http.ServeMux) {
 	get("/t/{id}", u.threadLink)
 	get("/r/{room}/m/{id}", u.messagePartial)
 	get("/r/{room}/messages", u.messagesPartial)
-	post("/r/{room}/messages", u.postMessage)
+	postFiles("/r/{room}/messages", u.postMessage)
 	post("/r/{room}/m/{id}/continue", u.continueHeld)
 
 	get("/r/{room}/tasks", u.tasksPage)
@@ -419,7 +425,7 @@ func (u *UI) Register(mux *http.ServeMux) {
 	post("/agents/{agent}/fix", u.fixAgentRisk)
 	post("/agents/{agent}/warnings/{kind}/dismiss", u.dismissAgentRisk)
 	post("/agents/{agent}/delete", u.deleteAgent)
-	post("/agents/{agent}/avatar", u.agentAvatar)
+	postFiles("/agents/{agent}/avatar", u.agentAvatar)
 	post("/agents/{agent}/avatar/remove", u.agentAvatarRemove)
 	post("/agents/{agent}/rooms", u.agentAddRoom)
 	post("/agents/{agent}/rooms/{room}/remove", u.agentRemoveRoom)
@@ -436,7 +442,7 @@ func (u *UI) Register(mux *http.ServeMux) {
 	get("/settings/profile/handle-check", u.handleCheck)
 	post("/settings/profile/details", u.profileDetails)
 	post("/admin/members/{id}/handle", u.adminRename)
-	post("/settings/profile/avatar", u.profileAvatar)
+	postFiles("/settings/profile/avatar", u.profileAvatar)
 	post("/settings/profile/prefs", u.profilePrefs)
 	post("/settings/profile/notifications", u.profileNotifications)
 	post("/settings/profile/push/{id}/remove", u.profilePushRemove)
@@ -554,7 +560,45 @@ func (u *UI) current(r *http.Request) (store.Member, bool, bool) {
 
 // signedIn runs h for a signed-in, active member. Signed-out visitors are sent
 // to sign in and brought back; disabled members get a page that says so.
+//
+// A form is acted on only for someone who still is when all of it is there.
 func (u *UI) signedIn(h viewerHandler) http.Handler {
+	return u.signedInFiles(func(w http.ResponseWriter, r *http.Request, v *viewer) {
+		if !wholebody.Complete(r) {
+			u.renderError(w, r, http.StatusRequestEntityTooLarge, errPage{Status: "[FAIL] 413 too large", Title: "This form is too large, or only a part of it arrived.",
+				Lede: "Agora did not act on it. Go back and try again."})
+			return
+		}
+		h(w, r, v)
+	})
+}
+
+// maxForm is the most that a form without files may have, as in ParseForm.
+const maxForm = 10 << 20
+
+// signedInFiles is signedIn for a form with files, which can be larger: h has
+// to ask stillSignedIn when it has read it.
+func (u *UI) signedInFiles(h viewerHandler) http.Handler {
+	check := wholebody.Check(u.requireMember)
+	return wholebody.Handler(check, check, maxForm, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		v, _ := r.Context().Value(viewerKey{}).(*viewer)
+		h(w, r, v)
+	}))
+}
+
+// stillSignedIn sends someone who isn't signed in any more to sign in.
+func (u *UI) stillSignedIn(w http.ResponseWriter, r *http.Request) bool {
+	if wholebody.Still(r) {
+		return true
+	}
+	http.Redirect(w, r, "/auth/login?return_to=%2F", http.StatusFound)
+	return false
+}
+
+type viewerKey struct{}
+
+// requireMember runs next with the signed-in, active member as its viewer.
+func (u *UI) requireMember(next http.Handler) http.Handler {
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		m, ok, disabled := u.current(r)
 		if !ok {
@@ -573,7 +617,8 @@ func (u *UI) signedIn(h viewerHandler) http.Handler {
 			http.Redirect(w, r, welcomeURL(r), http.StatusFound)
 			return
 		}
-		h(w, r, &viewer{M: m, Loc: viewerLocation(r), Now: time.Now(), LeadDismissed: leadDismissed(r), Floor: floorCookie(r)})
+		v := &viewer{M: m, Loc: viewerLocation(r), Now: time.Now(), LeadDismissed: leadDismissed(r), Floor: floorCookie(r)}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), viewerKey{}, v)))
 	})
 	if u.cfg.RP != nil && u.member == nil {
 		return u.cfg.RP.RequireUser(inner)

@@ -18,7 +18,9 @@ import (
 	"time"
 
 	"github.com/Kolonnade/Agora/internal/config"
+	"github.com/Kolonnade/Agora/internal/store"
 	tu "github.com/Kolonnade/Agora/internal/testutil"
+	"github.com/Kolonnade/Agora/internal/wholebody/wholebodytest"
 )
 
 // codeLog captures the sign-in codes the provider logs for a test mail domain.
@@ -261,5 +263,35 @@ func TestEmbeddedProvider(t *testing.T) {
 		if c.Name == "accounts_sso" {
 			t.Fatal("the provider's cookie is sent to Agora's own paths")
 		}
+	}
+
+	// What a browser began to send before its person signed out isn't done.
+	hold := func(path, contentType, first string) func(string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", base+path, nil)
+		for _, c := range b2.c.Jar.Cookies(u) {
+			r.AddCookie(c)
+		}
+		r.Header.Set("Origin", base)
+		r.Header.Set("Content-Type", contentType)
+		return wholebodytest.Hold(h, r, first)
+	}
+	const form = "application/x-www-form-urlencoded"
+	if w := hold("/api/v1/rooms", "application/json", `{"name": `)(`"In time"}`); w.Code != http.StatusCreated {
+		t.Fatalf("a held request: %d %s", w.Code, w.Body)
+	}
+	if err := store.New(pool).MarkOnboarded(ctx, id.(string)); err != nil {
+		t.Fatal(err)
+	}
+	viaAPI, viaPage := hold("/api/v1/rooms", "application/json", `{"name": `), hold("/rooms", form, "name=")
+	b2.do("POST", "/auth/logout", nil)
+	if w := viaAPI(`"Too late"}`); w.Code != http.StatusUnauthorized {
+		t.Errorf("API after signing out: %d %s", w.Code, w.Body)
+	}
+	if w := viaPage("Too+late"); w.Code != http.StatusFound || !strings.HasPrefix(w.Header().Get("Location"), "/auth/login") {
+		t.Errorf("page after signing out: %d %.200s", w.Code, w.Body)
+	}
+	var late int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM rooms WHERE name = 'Too late'`).Scan(&late); err != nil || late != 0 {
+		t.Errorf("%d rooms, %v", late, err)
 	}
 }

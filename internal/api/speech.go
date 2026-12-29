@@ -73,6 +73,9 @@ func (a *API) hear(w http.ResponseWriter, r *http.Request) {
 		bad(w, "the recording broke off")
 		return
 	}
+	if !a.stillAllowed(w, r) {
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), hearTimeout)
 	defer cancel()
 	res, err := a.cfg.Transcriber.Transcribe(ctx, sound, "speech", ct, lang)

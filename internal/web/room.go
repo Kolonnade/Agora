@@ -590,6 +590,9 @@ func (u *UI) postMessage(w http.ResponseWriter, r *http.Request, v *viewer) {
 	} else {
 		err = r.ParseForm()
 	}
+	if !u.stillSignedIn(w, r) {
+		return
+	}
 	threadID := r.PostFormValue("thread_id")
 	fail := func(msg string) {
 		w.Header().Set("Cache-Control", "no-store")

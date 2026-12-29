@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +23,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/openrouter"
 	"github.com/Kolonnade/Agora/internal/store"
 	"github.com/Kolonnade/Agora/internal/system1"
+	"github.com/Kolonnade/Agora/internal/wholebody"
 )
 
 // SessionResolver returns the principal for a browser session, or nil when
@@ -154,6 +156,8 @@ type API struct {
 	// tickets are the one-time passes that let an artifact's frame load its
 	// page (0091).
 	tickets frameTickets
+	// storing are the assets (ids) whose bytes are being written now.
+	storing sync.Map
 	// openRouter reads OpenRouter's model catalogue (0094).
 	openRouter *openrouter.Client
 	// clips are messages read aloud lately (0272).
@@ -228,8 +232,14 @@ func New(cfg Config) *API {
 // Config returns the API's configuration.
 func (a *API) Config() Config { return a.cfg }
 
-// Handler authenticates every request and routes it.
+// MaxJSON is the most that a request's JSON may have.
+const MaxJSON = 1 << 20
+
+// Handler authenticates every request and routes it. One with a body is
+// authenticated again when all of it is there; handlers that take more than
+// MaxJSON ask again themselves (stillAllowed).
 func (a *API) Handler() http.Handler {
+	h := wholebody.Handler(func(next http.Handler) http.Handler { return a.authenticated(a.limited(next)) }, a.authenticated, MaxJSON, a.mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -242,6 +252,13 @@ func (a *API) Handler() http.Handler {
 			a.servePublic(w, r)
 			return
 		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+// authenticated runs next with the caller as the request's principal.
+func (a *API) authenticated(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, status, msg := a.authenticate(r)
 		if p == nil {
 			if status == http.StatusUnauthorized {
@@ -250,13 +267,38 @@ func (a *API) Handler() http.Handler {
 			writeErr(w, status, codeFor(status), msg)
 			return
 		}
-		if p.IsKey() && !a.rate.allow(p.KeyID) {
+		next.ServeHTTP(w, r.WithContext(authz.With(r.Context(), p)))
+	})
+}
+
+// limited refuses a key that makes too many requests.
+func (a *API) limited(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if p := principal(r); p.IsKey() && !a.rate.allow(p.KeyID) {
 			w.Header().Set("Retry-After", "10")
 			writeErr(w, http.StatusTooManyRequests, "rate_limited", "too many requests for this API key; slow down")
 			return
 		}
-		a.mux.ServeHTTP(w, r.WithContext(authz.With(r.Context(), p)))
+		next.ServeHTTP(w, r)
 	})
+}
+
+// stillAllowed is for a handler that waited, or read a body larger than
+// MaxJSON: the caller must be the same as when it began, with the same rights.
+func (a *API) stillAllowed(w http.ResponseWriter, r *http.Request) bool {
+	rights := func(p *authz.Principal) authz.Principal {
+		return authz.Principal{MemberID: p.MemberID, OwnerID: p.OwnerID, IsAdmin: p.IsAdmin, KeyID: p.KeyID, Scopes: p.Scopes, RoomIDs: p.RoomIDs}
+	}
+	p, status, msg := a.authenticate(r)
+	if p != nil && reflect.DeepEqual(rights(p), rights(principal(r))) && (p.IsKey() || wholebody.Still(r)) {
+		return true
+	}
+	if status >= 500 {
+		writeErr(w, status, codeFor(status), msg)
+		return false
+	}
+	writeErr(w, http.StatusUnauthorized, "unauthorized", "your access changed while the request was sent")
+	return false
 }
 
 // authenticate resolves the caller: an API key in the Authorization header,
@@ -274,6 +316,11 @@ func (a *API) authenticate(r *http.Request) (*authz.Principal, int, string) {
 			return nil, http.StatusUnauthorized, "invalid API key"
 		}
 		p, err := a.st.Authenticate(r.Context(), hash)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			// Not an answer about the key: a runner that got a 401 would stop.
+			a.log.Warn("api: authenticate", "err", err)
+			return nil, http.StatusServiceUnavailable, "Agora can't check API keys right now; try again"
+		}
 		if err != nil {
 			return nil, http.StatusUnauthorized, "invalid, revoked or expired API key, or its member is disabled"
 		}
@@ -412,7 +459,7 @@ func principal(r *http.Request) *authz.Principal {
 }
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	r.Body = http.MaxBytesReader(w, r.Body, MaxJSON)
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {

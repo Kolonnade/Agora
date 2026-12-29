@@ -67,6 +67,7 @@ Only if the data itself is damaged, restore the copy from `~/agora-backups`, as 
 
 - **`kolo`: the sandbox around agents.** In 1.2.2 and older, an agent with a shell that follows bad instructions, for example from a web page, could get at files the sandbox should keep from it. Now everything is closed to it except system and temporary folders, its workspace, what its program needs and what you open, and the ways around the rules for protected files that we found are fixed.
 - **Agora: turning a team's pipeline off stops the builds and merges that wait.** They go on when you turn it on again, except for tasks that someone moved meanwhile. Until now they still ran. Nothing to set on the server.
+- **Agora: access that ends counts for requests under way too.** Who may do something is checked when all of the request is there, not only when it begins. When you revoke a runner's key, the runs it has lose their access too, and a runner that waits for work gets none.
 
 What changes for people who run agents:
 

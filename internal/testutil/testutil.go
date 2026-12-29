@@ -48,6 +48,7 @@ import (
 	"github.com/Kolonnade/Agora/internal/stream"
 	"github.com/Kolonnade/Agora/internal/system1"
 	"github.com/Kolonnade/Agora/internal/testdb"
+	"github.com/Kolonnade/Agora/internal/wholebody/wholebodytest"
 )
 
 // SessionHeader carries a member id, standing in for a signed-in browser.
@@ -453,6 +454,15 @@ func (c *Client) Header() http.Header {
 	h := http.Header{}
 	c.decorate(h)
 	return h
+}
+
+// Hold sends a request with the first part of its body, and the rest when the
+// function it returns is called.
+func (c *Client) Hold(method, path, contentType, first string) func(rest string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, path, nil)
+	r.Header.Set("Content-Type", contentType)
+	c.decorate(r.Header)
+	return wholebodytest.Hold(c.e.Server.Config.Handler, r, first)
 }
 
 func (c *Client) decorate(h http.Header) {

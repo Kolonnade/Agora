@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -144,11 +145,62 @@ func (a *API) uploadContent(w http.ResponseWriter, r *http.Request) {
 		bad(w, fmt.Sprintf("Content-Length must be %d, the size declared when the upload started", as.Size))
 		return
 	}
+	// Two uploads of one asset can begin; only one at a time stores or removes
+	// its content.
+	mine := false
+	begin := func() bool {
+		if !mine {
+			_, busy := a.storing.LoadOrStore(as.ID, true)
+			mine = !busy
+		}
+		return mine
+	}
+	defer func() {
+		if mine {
+			a.storing.Delete(as.ID)
+		}
+	}()
+	// discard removes what an upload that failed leaves behind, but not a file
+	// that another one has finished.
+	bkt := rm.Bucket
+	discard := func(ready store.Ready) {
+		if !begin() {
+			return
+		}
+		ctx := context.WithoutCancel(r.Context())
+		_, _ = a.st.DeletePendingAsset(ctx, as.ID)
+		if _, err := a.st.Asset(ctx, as.ID); errors.Is(err, store.ErrNotFound) {
+			as.Variants = ready.Variants
+			_ = a.cfg.Assets.Delete(ctx, bkt, as)
+		}
+	}
+	answered := false
 	body := http.MaxBytesReader(w, r.Body, as.Size+1)
-	ready, err := a.cfg.Assets.Store(r.Context(), rm.Bucket, as, body)
+	ready, err := a.cfg.Assets.Store(r.Context(), bkt, as, body, func() bool {
+		// All of it is here, and nothing is stored yet.
+		answered = true
+		if !a.stillAllowed(w, r) {
+			return false
+		}
+		if rm, ok = a.roomByID(w, r, as.RoomID); !ok || refuseRetired(w, rm) {
+			return false
+		}
+		if !begin() {
+			writeErr(w, http.StatusConflict, "conflict", "this file is being uploaded already")
+			return false
+		}
+		if now, err := a.st.Asset(r.Context(), as.ID); err != nil || now.Status != "pending" {
+			writeErr(w, http.StatusConflict, "conflict", "this file was already uploaded")
+			return false
+		}
+		answered = false
+		return true
+	})
+	if answered {
+		return // an upload that never finished is removed after a day
+	}
 	if err != nil {
-		_ = a.cfg.Assets.Delete(r.Context(), rm.Bucket, as)
-		_, _ = a.st.DeleteAsset(r.Context(), as.ID)
+		discard(ready)
 		switch {
 		case errors.Is(err, assets.ErrSizeMismatch):
 			bad(w, fmt.Sprintf("the body was not %d bytes; start the upload again", as.Size))
@@ -162,9 +214,7 @@ func (a *API) uploadContent(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := a.st.MarkAssetReady(r.Context(), as.ID, ready, a.cfg.RoomBudget, a.cfg.DailyUpload)
 	if err != nil {
-		as.Variants = ready.Variants
-		_ = a.cfg.Assets.Delete(r.Context(), rm.Bucket, as)
-		_, _ = a.st.DeleteAsset(r.Context(), as.ID)
+		discard(ready)
 		if errors.Is(err, store.ErrBudget) {
 			writeErr(w, http.StatusRequestEntityTooLarge, "room_full", "this room has used its storage budget; delete files to make space")
 			return

@@ -288,7 +288,7 @@ func (a *API) decodeArtifact(w http.ResponseWriter, r *http.Request, v any) bool
 		bad(w, "invalid JSON body: "+err.Error())
 		return false
 	}
-	return true
+	return a.stillAllowed(w, r)
 }
 
 // cleanArtifactPath checks a file's path in an artifact: relative, with
@@ -576,14 +576,19 @@ func writeStale(w http.ResponseWriter, current int) {
 	})
 }
 
+// editableArtifact is the artifact in the path, for a caller who may change it.
+func (a *API) editableArtifact(w http.ResponseWriter, r *http.Request) (store.Artifact, ArtifactAccess, bool) {
+	art, acc, ok := a.artifact(w, r)
+	if ok && !acc.Edit {
+		writeErr(w, http.StatusForbidden, "forbidden", "you can see this artifact but not change it")
+		return art, acc, false
+	}
+	return art, acc, ok
+}
+
 func (a *API) updateArtifact(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
-	art, acc, ok := a.artifact(w, r)
-	if !ok {
-		return
-	}
-	if !acc.Edit {
-		writeErr(w, http.StatusForbidden, "forbidden", "you can see this artifact but not change it")
+	if _, _, ok := a.editableArtifact(w, r); !ok {
 		return
 	}
 	var in struct {
@@ -596,6 +601,10 @@ func (a *API) updateArtifact(w http.ResponseWriter, r *http.Request) {
 		Room        string           `json:"room"`
 	}
 	if !a.decodeArtifact(w, r, &in) || !checkArtifactText(w, in.Title, in.Description, false) {
+		return
+	}
+	art, acc, ok := a.editableArtifact(w, r) // as it is now that the files are here
+	if !ok {
 		return
 	}
 	// Publishing in a room shares the artifact with it, so it takes the

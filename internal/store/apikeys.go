@@ -96,8 +96,25 @@ func (s *Store) KeyByLabel(ctx context.Context, handle, label string) (APIKey, e
 		  AND (k.expires_at IS NULL OR k.expires_at > now())`, handle, label))
 }
 
+// keyLiveSQL: key k of member m, whose owner is o if it is an agent, can be used
+// now. A run's token can't when the key of the runner that got the run can't.
+const keyLiveSQL = `k.revoked_at IS NULL AND m.status = 'active'
+	AND (m.owner_id IS NULL OR o.status = 'active')
+	AND (k.expires_at IS NULL OR k.expires_at > now())
+	AND NOT EXISTS (SELECT 1 FROM agent_runs x JOIN api_keys rk ON rk.id = x.runner_key_id
+		WHERE x.token_key_id = k.id AND (rk.revoked_at IS NOT NULL OR rk.expires_at <= now()))`
+
+// KeyLive reports whether Authenticate would take the key with this id.
+func (s *Store) KeyLive(ctx context.Context, id string) (bool, error) {
+	var live bool
+	err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM api_keys k JOIN members m ON m.id = k.member_id
+		LEFT JOIN members o ON o.id = m.owner_id WHERE k.id = $1 AND `+keyLiveSQL+`)`, id).Scan(&live)
+	return live, err
+}
+
 // Authenticate resolves a presented key hash to its principal. A revoked or
-// expired key, or one whose member is disabled, is ErrNotFound. last_used_at
+// expired key, or one whose member is disabled, is ErrNotFound; so is a run's
+// token when the key of the runner that got it is. last_used_at
 // is bumped at most once a minute.
 func (s *Store) Authenticate(ctx context.Context, hash []byte) (*authz.Principal, error) {
 	var (
@@ -110,9 +127,7 @@ func (s *Store) Authenticate(ctx context.Context, hash []byte) (*authz.Principal
 			m.id, m.handle, m.name, m.is_admin, COALESCE(m.owner_id::text, '')
 		FROM api_keys k JOIN members m ON m.id = k.member_id
 		LEFT JOIN members o ON o.id = m.owner_id
-		WHERE k.secret_hash = $1 AND k.revoked_at IS NULL AND m.status = 'active'
-		  AND (m.owner_id IS NULL OR o.status = 'active')
-		  AND (k.expires_at IS NULL OR k.expires_at > now())`, hash).
+		WHERE k.secret_hash = $1 AND `+keyLiveSQL, hash).
 		Scan(&p.KeyID, &p.KeyLabel, &scopes, &rooms, &last, &p.MemberID, &p.Handle, &p.Name, &p.IsAdmin, &p.OwnerID)
 	if err != nil {
 		return nil, notFound(err)

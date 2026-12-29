@@ -975,6 +975,9 @@ func (a *API) readAvatar(w http.ResponseWriter, r *http.Request) ([]byte, bool) 
 			writeErr(w, http.StatusRequestEntityTooLarge, "too_large", "avatars are limited to 8 MB")
 			return nil, false
 		}
+		if !a.stillAllowed(w, r) {
+			return nil, false
+		}
 	}
 	png, err := avatar.Make(raw)
 	if err != nil {
@@ -1400,6 +1403,10 @@ func (a *API) runnerClaim(w http.ResponseWriter, r *http.Request) {
 		case <-t.C:
 		}
 		t.Stop()
+		// The runner's key can have been revoked while it waited.
+		if !a.stillAllowed(w, r) {
+			return
+		}
 	}
 }
 
