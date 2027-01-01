@@ -11,7 +11,7 @@ kolo connect <AGORA_URL> [--name studio-mac] [--workspace ~/Developer | --no-wor
 `kolo connect` shows a code and opens `<AGORA_URL>/connect`; the **user** approves it in the browser (you can't). It then:
 
 - saves a runner key (`agents:run`) for profile `agora` in the Keychain and makes it the default,
-- asks whether agents may work in `~/Developer` (`--workspace` picks another folder; `--no-workspace` keeps each agent in a private folder),
+- asks whether agents may work in `~/Developer`; the default, also with `--yes`, is no: a private folder for each agent (`--workspace` picks a shared folder),
 - installs and starts `kolo runner` at login (LaunchAgent `dev.kolonnade.kolo.runner` on macOS, systemd user unit on Linux).
 
 Check: `kolo runner status` shows a worker `active`; the web's Runners page lists the computer and its CLIs.

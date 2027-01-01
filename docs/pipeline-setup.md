@@ -35,7 +35,7 @@ The script runs **inside the runner's sandbox**, because a build runs the coder'
 
 - **Start from a clean environment.** It gets only `PATH`, `HOME`, `LANG`, a private `TMPDIR`, `AGORA_REPO` (the commit being built), `AGORA_PIPELINE=1`, `CI=1` and `NO_COLOR=1`. Change into `$AGORA_REPO` first and set any other variable your build needs in the script.
 - **The network reaches only this computer.** Reach databases and other services over `localhost` TCP, not a Unix socket in `/tmp`. Anything on the internet is refused unless its host is on the runner's allow list (`--allow-host`).
-- **Dependencies come from your caches.** The script can read the caches in your home folder, but it can't download. For Go, set `GOPROXY=off`; download a new module yourself (`go mod download`) before a task that needs it is built.
+- **Dependencies come from your caches.** The script can read the caches in your home folder, but it can't change them or download. What it builds goes to caches of its own, which are deleted after the build, so each build compiles from the start. For Go, set `GOPROXY=off`; download a new module yourself (`go mod download`) before a task that needs it is built.
 - **Some things a sandbox refuses** on macOS: `sendfile` on loopback sockets, starting another sandbox (`sandbox-exec`), and Go's version-control stamping (build with `-buildvcs=false`). Skip the tests that need them when `AGORA_PIPELINE=1`, and print that you did, so the build output says so.
 
 Run the script yourself before you rely on it: once as it is, and once with `AGORA_PIPELINE=1` to check the sandbox branch.

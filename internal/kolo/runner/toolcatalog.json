@@ -12,7 +12,7 @@
     "os": ["darwin"],
     "bin": "xcodebuild",
     "about": "Xcode builds and tests, and the iOS Simulator: DerivedData, simulators and SwiftPM caches",
-    "note": "xcodebuild and xcrun simctl work; build with CODE_SIGNING_ALLOWED=NO (your sandbox can't reach the Keychain, so nothing can be signed). Boot only the simulators you need and shut them down when you're done.",
+    "note": "xcrun simctl works. xcodebuild fails when it links, because your user's shared temporary folder is closed: build in a Tart VM if you have one, or say so. Build with CODE_SIGNING_ALLOWED=NO (your sandbox can't reach the Keychain, so nothing can be signed). Boot only the simulators you need and shut them down when you're done.",
     "write": ["~/Library/Developer/Xcode", "~/Library/Developer/CoreSimulator", "~/Library/Developer/XCTestDevices", "~/Library/Caches/com.apple.dt.xcodebuild", "~/Library/Caches/org.swift.swiftpm", "~/Library/org.swift.swiftpm"],
     "probe": ["xcodebuild", "-version"]
   },
@@ -21,6 +21,7 @@
     "os": ["darwin", "linux"],
     "bin": "swift",
     "about": "Swift Package Manager: its caches and package registry",
+    "note": "On a Mac, use swift build and swift test with --disable-sandbox --build-system native, and with --scratch-path in your scratch folder if the package is on another disk. The default build system fails when it links.",
     "write": ["~/Library/Caches/org.swift.swiftpm", "~/Library/org.swift.swiftpm", "~/.cache/org.swift.swiftpm", "~/.swiftpm"],
     "hosts": ["swiftpackageindex.com"],
     "probe": ["swift", "package", "--version"]

@@ -68,7 +68,7 @@ Do these in order; check each before moving on. Steps 2 and 5 need the user's OK
 It runs from an approved private copy, **inside the outer sandbox**, with `AGORA_REPO` (the checkout of the task branch), `AGORA_PIPELINE=1`, `CI=1`, `TMPDIR` set to a scratch folder. The sandbox:
 
 - allows network **only to localhost** and the run's proxy allow list → reach databases over `localhost` TCP, not Unix sockets in `/tmp`;
-- has no internet for package managers unless a tool preset/allow-host permits it → use what's in local caches (Go: `GOPROXY=off`, `GOFLAGS=-mod=readonly`);
+- has no internet for package managers unless a tool preset/allow-host permits it → use what's in local caches, which are read only; build output goes to caches of this one build (Go: `GOPROXY=off`, `GOFLAGS=-mod=readonly`);
 - on macOS refuses nested `sandbox-exec` and `sendfile` on loopback sockets, and git metadata may be unreadable → `go build -buildvcs=false`, and skip tests that need those when `AGORA_PIPELINE=1`, printing that you skipped them.
 
 Example (Agora's own):
