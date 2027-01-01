@@ -306,7 +306,6 @@ var freeModels = []FreeModel{
 	{ID: "opencode/deepseek-v4.1-flash-free", Name: "DeepSeek V4.1 Flash"},
 	{ID: "opencode/hy4-flash-free", Name: "Hy4 Flash"},
 	{ID: "opencode/muse-ember-1.1-free", Name: "Muse Ember 1.1", Keeps: true},
-	{ID: "opencode/subq-savant-1.4-free", Name: "SubQ Savant 1.4", Keeps: true},
 }
 
 // SetupChoice is what a person's setup agent runs on.
