@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/Kolonnade/Kampanile v0.0.0-20261223220129-625226360979
-	github.com/Kolonnade/Karyatid v0.2.1-0.20261225011624-7276aca7edab
+	github.com/Kolonnade/Karyatid v0.2.1-0.20270101061449-52e527fc2d1d
 	github.com/Kolonnade/Klimax v0.1.0
 	github.com/Kolonnade/Krepis v0.1.1-0.20261223220142-5a46b8cbdb10
 	github.com/Kolonnade/Poikile v0.2.1-0.20261224001440-01886648980f
