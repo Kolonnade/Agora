@@ -164,6 +164,7 @@ type Run struct {
 	toolProfile string            // the Agora tool profile its MCP serves (0117)
 	bearer      string            // what the CLI gets for its MCP server: kolo's own secret, or the run token without a local one
 	ports       []int             // the run ports of what kolo serves for this run alone
+	vm          *vmGate           // its Tart gateway, when granted one; a live process has its own
 	// untrusted is set once the run has read a connected MCP server's
 	// results (0138): from then on its network and outward tools narrow.
 	untrusted   int32           // atomic

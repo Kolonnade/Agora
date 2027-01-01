@@ -941,7 +941,7 @@ func workspaceNote(r *Run) string {
 	}
 	b.WriteString("\n")
 	b.WriteString("- Outside your working directory only system folders and what your owner opened can be read. If a tool or folder the task needs is closed (\"Operation not permitted\", or \"No such file or directory\" on Linux), don't work around it: tell your owner the path, and that on this computer they can open one that holds no secrets with `kolo config set --runner-sandbox-read PATH` (`--runner-sandbox-write PATH` to write there), then `kolo runner reload`.\n")
-	b.WriteString("- Put temporary files in $TMPDIR (`mktemp \"$TMPDIR/x.XXXXXX\"`), not in /tmp, which you can't write to.\n")
+	b.WriteString("- Put temporary files in $TMPDIR (`mktemp \"$TMPDIR/x.XXXXXX\"`), not in /tmp.\n")
 	return strings.TrimRight(b.String(), "\n")
 }
 

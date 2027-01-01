@@ -166,6 +166,17 @@ func TestVMGate(t *testing.T) {
 	if code, _, e := call(t, "", "tart", "run", "play-1", "--dir=run:"+export); code == 0 || !strings.Contains(e, ".env") {
 		t.Errorf("shared a .env: %d %q", code, e)
 	}
+	// The run's own temporary folder can be shared, another's can't.
+	own, other := filepath.Join(t.TempDir(), "run-a"), filepath.Join(t.TempDir(), "run-b")
+	writeFiles(t, own, map[string]string{"e/src/app.js": "x"})
+	writeFiles(t, other, map[string]string{"e/src/app.js": "x"})
+	g.setTemp(&confine.Sandbox{Prebuilt: &confine.Jail{Temp: own}})
+	if code, _, e := call(t, "", "tart", "run", "play-1", "--dir=run:"+own+"/e"); code != 0 {
+		t.Errorf("the run's own temporary folder: %d %s", code, e)
+	}
+	if code, _, e := call(t, "", "tart", "run", "play-1", "--dir=run:"+other+"/e"); code == 0 || !strings.Contains(e, "share a folder inside") {
+		t.Errorf("another temporary folder: %d %s", code, e)
+	}
 	if code, _, _ := call(t, "", "tart", "run", "play-1", "--dir=h:"+g.r.Home); code == 0 {
 		t.Error("shared the home folder")
 	}

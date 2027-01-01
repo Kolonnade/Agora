@@ -946,6 +946,7 @@ func (r *Runner) openLive(ctx context.Context, a *liveArgs, key string, prompt P
 		sb.Ports = append(sb.Ports, m.port)
 		if vm != nil {
 			sb.Ports = append(sb.Ports, confine.Port(vm.ln))
+			vm.setTemp(sb)
 		}
 	}
 	scope := strings.SplitN(a.roomKey, ":", 2)[0]

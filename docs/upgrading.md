@@ -96,7 +96,7 @@ What changes for people who run agents:
 - **`kolo connect` gives each agent a private folder** unless you choose to share `~/Developer`. Computers that are connected already keep their setting.
 - **On a Mac, protected names are closed in agents' own folders too**: an agent can't make an `.env`, `.mcp.json` or `.vscode` there, and cloning a repository that has one reports errors for those files. On Linux, agents can't move a folder that holds a protected file.
 - **A run may be refused** if its workspace, or another folder you opened, is reached through a link that agents could have made, such as one inside a project. The message names the real folder; set that one. A link in your home folder, such as `~/Developer`, works. A workspace with more than a million files may be refused too.
-- **On Linux, the runner doesn't start with a workspace or `--dir` in `/tmp` or `/var/tmp`**: every agent can read those. Use a folder in your home folder.
+- **On Linux, the runner doesn't start with a workspace or `--dir` in `/tmp` or `/var/tmp`**: other programs use those too. Use a folder in your home folder.
 - **Look at a repository an agent made or brought in** before you use git in it: it can have hooks of its own.
 - With a very large workspace on a Mac, such as all of `~/Developer`, a run starts about a second later. A smaller workspace is safer too: `kolo config set --workspace-for HANDLE=DIR`.
 

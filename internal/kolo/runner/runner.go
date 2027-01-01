@@ -1812,6 +1812,7 @@ func (r *Runner) Execute(ctx context.Context, run *Run) (*Output, error) {
 			r.logf("run %s: Tart VM gateway: %v (tart is unavailable this run)", short(run.ID), err)
 		} else if gate != nil {
 			defer gate.Close()
+			run.vm = gate
 			run.ports = append(run.ports, confine.Port(gate.ln))
 			env = setEnv(env, gate.Env(envValue(env, "PATH")))
 		}
@@ -2462,6 +2463,7 @@ func (r *Runner) confine(run *Run, rt string, inv *runtime.Invocation, ws *Works
 	if sb == nil {
 		return inv, func() {}, nil
 	}
+	run.vm.setTemp(sb)
 	sb.Narrow = run.isUntrusted
 	sb.Ports = append(sb.Ports, run.ports...)
 	sb.Logf = func(f string, a ...any) { r.logf("run %s: "+f, append([]any{short(run.ID)}, a...)...) }
@@ -2489,6 +2491,7 @@ func (r *Runner) sandbox(run *Run, rt string, ws *Workspace, stateDir, codexHome
 // runJail is a run's file policy in the outer sandbox.
 func (r *Runner) runJail(run *Run, rt string, ws *Workspace, stateDir, codexHome, codexEnvHome string) *confine.Jail {
 	j := r.jail(rt, ws, stateDir, codexHome)
+	j.Temp = confine.TempPath(r.Home)
 	if codexEnvHome != "" && codexEnvHome != codexHome {
 		j.RW = append(j.RW, codexEnvHome)
 	}

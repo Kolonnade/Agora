@@ -101,6 +101,7 @@ type vmGate struct {
 	ln     net.Listener
 	token  string
 	bin    string
+	temp   string // the temporary folder of the run or live process, set before it starts
 	shell  string // kolo's zsh and bash startup wrappers (0188)
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -227,7 +228,7 @@ func (g *vmGate) Bind(lease context.Context, run *Run, ws *Workspace) {
 	if ws != nil {
 		dirs = append(dirs, ws.Dir, ws.Scratch)
 	}
-	for _, d := range append(dirs, run.filesDir, envValue(g.r.environ(), "TMPDIR"), "/tmp") {
+	for _, d := range append(dirs, run.filesDir) { // and its own temporary folder (setTemp), not the shared ones
 		if d == "" {
 			continue
 		}
@@ -244,7 +245,7 @@ func (g *vmGate) Bind(lease context.Context, run *Run, ws *Workspace) {
 		// The list is about the workspace; the other folders get it too.
 		for _, p := range ws.Deny {
 			if rel, ok := strings.CutPrefix(p, strings.TrimSuffix(ws.Dir, "/")+"/"); ok && strings.HasPrefix(rel, "**/") {
-				for _, d := range v.roots {
+				for _, d := range v.open() {
 					deny = append(deny, confine.NewGlobs([]string{strings.TrimSuffix(d, "/") + "/" + rel})...)
 				}
 			}
@@ -914,7 +915,7 @@ func (g *vmRun) share(spec string) (_ string, done func(), _ error) {
 		return "", nil, errors.New("not a folder")
 	}
 	if !g.inRoots(real) {
-		return "", nil, errors.New("share a folder inside your workspace, scratch or temporary folder")
+		return "", nil, errors.New("share a folder inside your workspace, your scratch folder or $TMPDIR")
 	}
 	closed := confine.OwnerTemp(g.g.r.environ())
 	hidden := func(p string) bool {
@@ -924,7 +925,7 @@ func (g *vmRun) share(spec string) (_ string, done func(), _ error) {
 		return "", nil, errors.New("that folder belongs to the owner's own sessions")
 	}
 	root := "" // the outermost: a folder in it could be replaced by a link
-	for _, r := range g.roots {
+	for _, r := range g.open() {
 		if (real == r || within(real, r)) && (root == "" || len(r) < len(root)) {
 			root = r
 		}
@@ -959,8 +960,33 @@ func (g *vmRun) share(spec string) (_ string, done func(), _ error) {
 	return dir + ":ro", done, nil
 }
 
+// open are the folders a share may come from.
+func (g *vmRun) open() []string {
+	g.g.mu.Lock()
+	t := g.g.temp
+	g.g.mu.Unlock()
+	if t == "" {
+		return g.roots
+	}
+	out := append(slices.Clone(g.roots), t)
+	if real := realPath(t); real != "" && real != t {
+		out = append(out, real)
+	}
+	return out
+}
+
+// setTemp names the temporary folder of what the gateway serves.
+func (g *vmGate) setTemp(sb *confine.Sandbox) {
+	if g == nil || sb == nil || sb.Prebuilt == nil {
+		return
+	}
+	g.mu.Lock()
+	g.temp = sb.Prebuilt.Temp
+	g.mu.Unlock()
+}
+
 func (g *vmRun) inRoots(p string) bool {
-	for _, r := range g.roots {
+	for _, r := range g.open() {
 		if p == r || within(p, r) {
 			if p == g.g.r.Home {
 				return false
@@ -1032,7 +1058,7 @@ func (g *vmRun) tartPath() (string, error) {
 			continue
 		}
 		real, _ := filepath.EvalSymlinks(c)
-		for _, w := range g.roots {
+		for _, w := range g.open() {
 			if within(real, w) || within(c, w) {
 				return "", fmt.Errorf("tart resolves to %s, which agents can write", real)
 			}
@@ -1094,7 +1120,7 @@ var gateways = map[string]gateway{
 			"then `tart clone \"$(tart-golden require)\" <project>-<run-id>`, `tart run <clone> --no-graphics --no-audio --dir=run:<folder>:ro &`, " +
 			"`tart exec <clone> ...`, `tart stop`/`tart delete` your clone, and `tart-lease release --id \"$LEASE\"` as soon as you are done. " +
 			"Do the build and the setup before you acquire, so you hold the slot only for the VM itself. Without a lease, clone and run are refused; " +
-			"a lease lasts at most 30 minutes; your VMs are stopped and deleted when your run ends. Share a folder you made (an export under $TMPDIR or your scratch), " +
+			"a lease lasts at most 30 minutes; your VMs are stopped and deleted when your run ends. Share a folder you made (an export under $TMPDIR or your scratch; /tmp is refused), " +
 			"never the whole workspace: files the deny list hides are refused. A VM's own network is not limited by your sandbox. " +
 			"These three commands are kolo's, in the folder $KOLO_VM_BIN, which is first on your PATH. If `command -v tart-golden` (or tart, tart-lease) names another path, " +
 			"such as ~/bin or /opt/homebrew/bin, a shell profile put your owner's own tool ahead of kolo's: it can't see the VMs from your sandbox, " +

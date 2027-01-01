@@ -1161,7 +1161,7 @@ func openToAll(mech string, dirs []string) error {
 		}
 		for _, t := range []string{"/tmp", "/var/tmp"} {
 			if real == t || strings.HasPrefix(real, t+"/") {
-				return usagef("%s is in %s, which every agent can read: use a folder in your home folder for --dir and workspaces", d, t)
+				return usagef("%s is in %s, which other programs use too: use a folder in your home folder for --dir and workspaces", d, t)
 			}
 		}
 	}
