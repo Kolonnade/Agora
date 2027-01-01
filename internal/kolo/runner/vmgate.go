@@ -1058,8 +1058,9 @@ func (g *vmRun) tartPath() (string, error) {
 			continue
 		}
 		real, _ := filepath.EvalSymlinks(c)
-		for _, w := range g.open() {
-			if within(real, w) || within(c, w) {
+		for _, w := range slices.Concat(g.open(), g.g.r.SandboxWrite) {
+			w = confine.ExpandHome(w, g.g.r.Home)
+			if within(real, w) || within(c, w) || within(real, realPath(w)) {
 				return "", fmt.Errorf("tart resolves to %s, which agents can write", real)
 			}
 		}

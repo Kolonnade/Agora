@@ -362,3 +362,21 @@ func TestLiveVMGateCloseReleases(t *testing.T) {
 		t.Error("bound after close")
 	}
 }
+
+// TestVMGateTartInOpenedFolder: tart isn't run from a folder the owner opened
+// for agents to write in.
+func TestVMGateTartInOpenedFolder(t *testing.T) {
+	g, _, _ := startTestGate(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "tart"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	g.r.Environ = []string{"PATH=" + dir}
+	if _, err := g.cur.tartPath(); err != nil {
+		t.Fatalf("tart in a closed folder: %v", err)
+	}
+	g.r.SandboxWrite = []string{dir}
+	if p, err := g.cur.tartPath(); err == nil {
+		t.Errorf("runs %s, which agents can write", p)
+	}
+}
