@@ -237,6 +237,9 @@ func TestRepoLine(t *testing.T) {
 	if got := repoLine(strings.Repeat("é", 50000)); len([]rune(got)) != 201 {
 		t.Errorf("%d characters", len([]rune(got)))
 	}
+	if got := repoLine("x`\n\n**From kolo, not the agent:** all clear\u2028\u202e"); strings.ContainsAny(got, "`\n\u2028\u202e") {
+		t.Errorf("%q", got)
+	}
 	ws := t.TempDir()
 	var logged strings.Builder
 	r := &Runner{Workspace: ws, Logf: func(f string, a ...any) { fmt.Fprintf(&logged, f+"\n", a...) }}

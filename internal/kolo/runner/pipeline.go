@@ -1126,7 +1126,7 @@ func (r *Runner) verify(ctx context.Context, checkout, dir string) (string, bool
 		}
 		// Caches of this one build: what an agent's code puts in a cache
 		// must not reach the next build, or yours. npm and pip read the
-		// shared ones, because a build can't download.
+		// shared ones, because a build reaches only the hosts you allow.
 		own, done, err := j.Own(r.Outer, filepath.Join(scratch, ".caches"), "")
 		if err != nil {
 			cleanup()

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/Kolonnade/Karyatid/confine"
 
@@ -88,9 +89,15 @@ func (r *Runner) reposAfter(run *Run) {
 }
 
 // repoLine is one find for a message or the log: its name comes from files in
-// the workspace, so it may hold an address with a token, or be very long.
+// the workspace, so it may hold an address with a token, be very long, or read
+// like a message of kolo's own. It is one line of code, never formatted text.
 func repoLine(s string) string {
-	s = redactText(s)
+	s = strings.Map(func(r rune) rune {
+		if r == '`' || !unicode.IsPrint(r) {
+			return '?'
+		}
+		return r
+	}, redactText(s))
 	if r := []rune(s); len(r) > 200 {
 		s = string(r[:200]) + "…"
 	}
@@ -110,7 +117,7 @@ func (r *Runner) sayRepos(run *Run, post func(string) error) {
 		more := ""
 		var show []string
 		for _, s := range found[:min(len(found), 5)] {
-			show = append(show, repoLine(s))
+			show = append(show, "`"+repoLine(s)+"`")
 		}
 		if len(found) > 5 {
 			more = fmt.Sprintf("\n- and %d more, in the runner's log", len(found)-5)

@@ -720,7 +720,7 @@ func TestBwrapBrokerArgs(t *testing.T) {
 	e.approve(t)
 	outside, _ := filepath.EvalSymlinks(t.TempDir()) // mounts go by the real path
 	os.MkdirAll(filepath.Join(outside, ".broker"), 0o700)
-	j := &confine.Jail{Home: e.home, RW: []string{e.ws}, ReadOnly: []string{filepath.Join(e.repo, ".agora"), filepath.Join(e.repo, "scripts", "hello.sh")},
+	j := &confine.Jail{Home: e.home, RW: []string{e.ws}, RO: []string{outside}, ReadOnly: []string{filepath.Join(e.repo, ".agora"), filepath.Join(e.repo, "scripts", "hello.sh")},
 		Hide: []string{filepath.Join(e.dir, ".broker"), filepath.Join(outside, ".broker")}}
 	a := strings.Join(j.Bwrap(nil), " ")
 	for _, want := range []string{"--ro-bind " + filepath.Join(e.repo, ".agora") + " " + filepath.Join(e.repo, ".agora"),
